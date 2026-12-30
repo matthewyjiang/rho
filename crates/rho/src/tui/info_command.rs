@@ -11,12 +11,12 @@ use super::{
     workspace::git_branch,
     App,
 };
-use crate::app::compaction_report::CompactionReport;
-use crate::commands::SessionEngine;
-use crate::presentation::number::format_usd;
-use crate::presentation::number::grouped as format_number;
 use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_other_agents::claude_runtime::auth;
+use rho_sessions::app::compaction_report::CompactionReport;
+use rho_sessions::commands::SessionEngine;
+use rho_sessions::presentation::number::format_usd;
+use rho_sessions::presentation::number::grouped as format_number;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BillingInfo {
@@ -95,7 +95,7 @@ pub(super) struct RuntimeInfo {
     /// opens.
     compaction: CompactionSection,
     model_metadata: Option<ModelMetadata>,
-    tree: Option<crate::session::tree::SessionTreeFacts>,
+    tree: Option<rho_sessions::session::tree::SessionTreeFacts>,
     tree_error: Option<String>,
     /// Session tree is read off the open path so a large file cannot delay the overlay.
     tree_loading: bool,
@@ -141,7 +141,7 @@ impl RuntimeInfo {
 
     pub(super) fn set_tree(
         &mut self,
-        tree: Option<crate::session::tree::SessionTreeFacts>,
+        tree: Option<rho_sessions::session::tree::SessionTreeFacts>,
         error: Option<String>,
     ) {
         self.tree = tree;

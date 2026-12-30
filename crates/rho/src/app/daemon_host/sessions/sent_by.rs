@@ -7,7 +7,7 @@ use std::sync::Arc;
 use rho_protocol::MessageOrigin;
 
 use super::{limit::SessionLimit, reopen::parse_session, LoadedSession, Sessions};
-use crate::app::{mesh::addressed::Addressed, triggers::By};
+use rho_sessions::app::{session_address::Addressed, triggers::By};
 
 /// Who speaks to a session with a message, as its triggers count it: the
 /// agent of this daemon's session `from`, or else a person if one sent it.

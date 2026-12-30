@@ -1,6 +1,6 @@
 //! `rho/mcp/secret/set` and `rho/mcp/secret/delete`: the secrets MCP servers
 //! read from the daemon's own credential store (#2103,
-//! [`crate::tools::mcp::secrets`]).
+//! [`rho_sessions::tools::mcp::secrets`]).
 //!
 //! Each write goes to the store the daemon's config selects when the request
 //! runs, never one a client's environment names, since the servers that read
@@ -19,8 +19,8 @@ use super::{
     auth::{off_workers, repository},
     settings::ConfigStore,
 };
-use crate::config::mcp::validate::{validate_identity, validate_secret_name};
-use crate::{
+use rho_sessions::config::mcp::validate::{validate_identity, validate_secret_name};
+use rho_sessions::{
     app::credential_writes,
     credential_store::UntrackedCredentialStore,
     tools::mcp::{secrets, McpSightings},

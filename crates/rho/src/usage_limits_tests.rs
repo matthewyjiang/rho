@@ -19,7 +19,7 @@ pub(super) struct TestStore {
 
 impl CredentialStore for TestStore {
     fn environment_variable(&self, name: &str) -> Option<String> {
-        if name == crate::credential_store::ENV_BACKEND {
+        if name == rho_sessions::credential_store::ENV_BACKEND {
             self.backend.clone()
         } else {
             None

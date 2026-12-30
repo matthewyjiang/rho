@@ -129,10 +129,10 @@ impl App {
         };
         // Read as `rho doctor` reads it: what a session in this workspace
         // would load now.
-        let plugins = crate::plugins::discover(
+        let plugins = rho_sessions::plugins::discover(
             &self.info.runtime.cwd,
             rho_other_agents::paths::home_dir().as_deref(),
-            crate::workspace::ProjectTrusts::of_this_process(),
+            rho_sessions::workspace::ProjectTrusts::of_this_process(),
         );
         let report = build_report(DoctorInputs {
             provider: &self.info.runtime.provider,
@@ -148,10 +148,12 @@ impl App {
             mcp,
             plugins_report: &plugins.report,
             permission_classifier: config
-                .internal_agent_model(crate::config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID)
-                .and_then(crate::config::InternalAgentModelConfig::rho),
+                .internal_agent_model(
+                    rho_sessions::config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID,
+                )
+                .and_then(rho_sessions::config::InternalAgentModelConfig::rho),
             permission_screen: config
-                .internal_agent_model(crate::config::agent_keys::DECISION_SCREEN_ID),
+                .internal_agent_model(rho_sessions::config::agent_keys::DECISION_SCREEN_ID),
             rtk_enabled: config.rtk,
             probes: &probes,
         });

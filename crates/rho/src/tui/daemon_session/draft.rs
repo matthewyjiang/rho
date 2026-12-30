@@ -16,7 +16,7 @@ use super::{
     DaemonSession, Following, Target, LOST, NOT_OPENED,
 };
 use crate::{
-    app::{daemon_client::Link, DraftOptions, SettingChangeError, SettingOrigin},
+    app::daemon_client::Link,
     tui::{
         daemon_events::DaemonView,
         daemon_launch::{DaemonLaunch, InitialSettings},
@@ -25,6 +25,7 @@ use crate::{
         daemon_settings_read::{load_settings, route_settings, settings_loaded},
     },
 };
+use rho_sessions::app::{DraftOptions, SettingChangeError, SettingOrigin};
 
 /// Why a draft could not open while no model is set up, which the TUI
 /// can choose itself.

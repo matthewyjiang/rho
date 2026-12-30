@@ -1015,7 +1015,7 @@ fn refresh_follows_the_run_status_to_completion() {
         [&running[0], &running[2]],
         [
             "rho  attach abc123 · explorer · running",
-            crate::title::WRITING
+            rho_sessions::title::WRITING
         ]
     );
     assert!(
@@ -1075,7 +1075,7 @@ fn an_agents_plan_replaces_its_card_from_an_older_journal() {
         ),
         (
             vec!["acp-plan".to_owned()],
-            Some(crate::presentation::checklist::plan_card(&entries).into()),
+            Some(rho_sessions::presentation::checklist::plan_card(&entries).into()),
         ),
     );
 }

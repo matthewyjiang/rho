@@ -1,5 +1,6 @@
-use crate::config::agent_keys::internal_agent_requires_model;
-use crate::{
+use rho_other_agents::prompt_policy::PromptPolicy;
+use rho_sessions::config::agent_keys::internal_agent_requires_model;
+use rho_sessions::{
     agent::{
         configured_model::{self, check_override_change, OverrideChange, OverrideState},
         AgentAccess, AgentCatalog, AgentCatalogEntry, AgentCatalogError, AgentOrigin,
@@ -7,7 +8,6 @@ use crate::{
     },
     config::{InternalAgentModelConfig, InternalAgentTarget},
 };
-use rho_other_agents::prompt_policy::PromptPolicy;
 
 use super::{
     model_picker::{ClaudeCodeRows, FallbackModelRow, InternalAgentSelection},
@@ -86,8 +86,8 @@ impl<'a> From<&'a RuntimeModelView> for AgentModelView<'a> {
 }
 
 #[cfg(test)]
-impl<'a> From<&'a crate::config::Config> for AgentModelView<'a> {
-    fn from(config: &'a crate::config::Config) -> Self {
+impl<'a> From<&'a rho_sessions::config::Config> for AgentModelView<'a> {
+    fn from(config: &'a rho_sessions::config::Config) -> Self {
         Self {
             provider: config
                 .conversation_model
@@ -134,43 +134,41 @@ pub(super) fn agent_picker(catalog: AgentCatalog, models: AgentModelView<'_>) ->
 
 /// How `/agents` shows each [`AgentAccess`]: the nav marker, the Enter
 /// verb, and the detail tag.
-impl AgentAccess {
-    fn selection_verb(self) -> &'static str {
-        match self {
-            Self::Editable => "edit",
-            Self::Internal | Self::ModelOnly => "configure",
-            Self::ReadOnly => "view prompt",
-        }
+fn selection_verb(access: AgentAccess) -> &'static str {
+    match access {
+        AgentAccess::Editable => "edit",
+        AgentAccess::Internal | AgentAccess::ModelOnly => "configure",
+        AgentAccess::ReadOnly => "view prompt",
     }
+}
 
-    fn tone(self) -> PickerBadgeTone {
-        match self {
-            Self::Editable => PickerBadgeTone::Editable,
-            Self::Internal | Self::ModelOnly => PickerBadgeTone::Warning,
-            Self::ReadOnly => PickerBadgeTone::Muted,
-        }
+fn tone(access: AgentAccess) -> PickerBadgeTone {
+    match access {
+        AgentAccess::Editable => PickerBadgeTone::Editable,
+        AgentAccess::Internal | AgentAccess::ModelOnly => PickerBadgeTone::Warning,
+        AgentAccess::ReadOnly => PickerBadgeTone::Muted,
     }
+}
 
-    /// One-glyph nav marker; editable agents get the accent.
-    fn marker(self) -> PickerBadge {
-        PickerBadge {
-            text: "●".into(),
-            tone: self.tone(),
-        }
+/// One-glyph nav marker; editable agents get the accent.
+fn marker(access: AgentAccess) -> PickerBadge {
+    PickerBadge {
+        text: "●".into(),
+        tone: tone(access),
     }
+}
 
-    /// Right-aligned tag on the detail title.
-    fn tag(self) -> PickerBadge {
-        let text = match self {
-            Self::Editable => "● editable",
-            Self::Internal => "● internal",
-            Self::ModelOnly => "● model only",
-            Self::ReadOnly => "● read-only",
-        };
-        PickerBadge {
-            text: text.into(),
-            tone: self.tone(),
-        }
+/// Right-aligned tag on the detail title.
+fn tag(access: AgentAccess) -> PickerBadge {
+    let text = match access {
+        AgentAccess::Editable => "● editable",
+        AgentAccess::Internal => "● internal",
+        AgentAccess::ModelOnly => "● model only",
+        AgentAccess::ReadOnly => "● read-only",
+    };
+    PickerBadge {
+        text: text.into(),
+        tone: tone(access),
     }
 }
 
@@ -193,8 +191,8 @@ fn agent_item(entry: &AgentCatalogEntry, models: &AgentModelView<'_>) -> PickerI
     PickerItem {
         section: Some(agent_section(entry.metadata.origin).1.into()),
         detail: Some(agent_detail(entry, access, models).into()),
-        badge: Some(access.marker()),
-        selection_verb: Some(access.selection_verb()),
+        badge: Some(marker(access)),
+        selection_verb: Some(selection_verb(access)),
         ..PickerItem::new(definition.id.to_string(), definition.id.to_string())
     }
 }
@@ -283,7 +281,7 @@ fn agent_detail(
 
     let mut blocks = vec![DetailBlock::Title {
         text: definition.id.to_string(),
-        tag: Some(access.tag()),
+        tag: Some(tag(access)),
     }];
     if !definition.description.is_empty() {
         blocks.push(DetailBlock::Paragraph(definition.description.to_string()));
@@ -369,14 +367,14 @@ fn model_policy_field(policy: &ModelPolicy) -> DetailField {
     }
 }
 
-fn reasoning_field(level: Option<crate::agent::ReasoningLevel>) -> DetailField {
+fn reasoning_field(level: Option<rho_sessions::agent::ReasoningLevel>) -> DetailField {
     match level {
         Some(level) => DetailField::new("Reasoning", level.to_string(), DetailTone::Normal),
         None => DetailField::new("Reasoning", "inherit", DetailTone::Muted),
     }
 }
 
-fn agent_tools_field(definition: &crate::agent::AgentDefinition) -> DetailField {
+fn agent_tools_field(definition: &rho_sessions::agent::AgentDefinition) -> DetailField {
     let summary = definition.tools_summary();
     let tone = if summary == "none" {
         DetailTone::Muted
@@ -406,7 +404,7 @@ fn agent_source_field(entry: &AgentCatalogEntry) -> DetailField {
 /// configures its model instead, so the scrollable detail pane is the only
 /// place its full prompt can appear, and it shows all of it.
 fn agent_prompt_blocks(
-    definition: &crate::agent::AgentDefinition,
+    definition: &rho_sessions::agent::AgentDefinition,
     access: AgentAccess,
 ) -> Vec<DetailBlock> {
     let (policy, text) = prompt_policy_parts(&definition.prompt);
@@ -613,7 +611,7 @@ impl super::App {
     }
 
     pub(super) fn open_selected_internal_agent_model_picker(&mut self, id: &str) -> bool {
-        let internal = crate::config::agent_keys::is_internal_agent_id(id);
+        let internal = rho_sessions::config::agent_keys::is_internal_agent_id(id);
         if internal {
             self.open_internal_agent_model_picker(id, InternalAgentModelPickerOrigin::AgentsPicker);
         }
@@ -655,7 +653,7 @@ impl super::App {
     pub(super) fn load_agents_or_report(&mut self) -> Option<AgentCatalog> {
         match AgentCatalog::discover(
             &self.info.runtime.cwd,
-            crate::workspace::ProjectTrusts::of_this_process(),
+            rho_sessions::workspace::ProjectTrusts::of_this_process(),
         ) {
             Ok(catalog) => Some(catalog),
             Err(error) => {

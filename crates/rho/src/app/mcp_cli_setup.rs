@@ -9,7 +9,6 @@ use rho_protocol::{methods, NetworkService, StatusParams};
 use super::serve;
 use crate::{
     app::{
-        config_repository::ConfigRepository,
         daemon_cli,
         daemon_http::{
             setup::{mcp_service_note, service, store_to_name},
@@ -24,6 +23,7 @@ use crate::{
     cli::{Cli, DaemonServiceCommand, McpServeArgs},
     daemon::DaemonPaths,
 };
+use rho_sessions::app::config_repository::ConfigRepository;
 
 pub(super) async fn setup(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> {
     let listen = args.http.context("--http is required")?;

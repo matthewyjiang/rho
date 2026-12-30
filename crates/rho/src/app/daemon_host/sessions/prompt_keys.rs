@@ -25,7 +25,7 @@ use super::{
     super::jobs::{JobRecord, TurnRecord},
     PromptStart,
 };
-use crate::{app::session_events::user_message_id, session::tree::MessageKey};
+use rho_sessions::{app::session_events::user_message_id, session::tree::MessageKey};
 
 /// A prompt's or a steer's idempotency key as the session keeps it: a
 /// one-way digest of the session's id and the key, so a key names nothing in another session

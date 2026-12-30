@@ -360,11 +360,7 @@ use turn_prompt::TurnPrompt;
 use workflow_panel::WorkflowPanel;
 
 use {
-    crate::app::config_repository::ConfigRepository,
-    crate::commands::{self, CommandId, CommandInvocation},
     crate::herdr::{HerdrReporter, HerdrState},
-    crate::keybindings::Keybindings,
-    crate::session::Session,
     rho_other_agents::permission::PermissionMode,
     rho_providers::credentials::CredentialStore,
     rho_providers::model::{
@@ -372,6 +368,10 @@ use {
         favorites, ModelMetadata, ReasoningRequestSource,
     },
     rho_providers::reasoning::ReasoningLevel,
+    rho_sessions::app::config_repository::ConfigRepository,
+    rho_sessions::commands::{self, CommandId, CommandInvocation},
+    rho_sessions::keybindings::Keybindings,
+    rho_sessions::session::Session,
 };
 /// Viewport height used by line-level tests that render without a real terminal.
 #[cfg(test)]
@@ -393,14 +393,14 @@ pub struct RuntimeModelView {
     pub cwd: PathBuf,
     pub provider: String,
     pub model: String,
-    pub(crate) model_aliases: crate::model_aliases::ModelAliases,
+    pub(crate) model_aliases: rho_sessions::model_aliases::ModelAliases,
     pub reasoning: ReasoningLevel,
     pub service_tier: Option<rho_sdk::model::ServiceTier>,
     pub reasoning_source: ReasoningRequestSource,
     pub permission_mode: PermissionMode,
     /// Mirror of the live session's added workspace directories, synced after
     /// `/add-dir`, `/new`, and `/resume`.
-    pub(crate) added_dirs: crate::added_dirs::AddedDirs,
+    pub(crate) added_dirs: rho_sessions::added_dirs::AddedDirs,
     pub show_reasoning_output: bool,
     pub zen_mode: bool,
     /// The talk with the bot that this session is.
@@ -416,17 +416,17 @@ pub struct RuntimeModelView {
     pub notifications: bool,
     pub auth: String,
     pub internal_agents:
-        std::collections::BTreeMap<String, crate::config::InternalAgentModelConfig>,
+        std::collections::BTreeMap<String, rho_sessions::config::InternalAgentModelConfig>,
     pub favorite_models: Vec<String>,
     pub max_tool_output_lines: usize,
     /// `icons` from the TUI settings.
-    pub(crate) icons: crate::config::IconMode,
+    pub(crate) icons: rho_sessions::config::IconMode,
     /// What the screen means for icons, as the startup probe found.
     pub(crate) icon_screen: IconScreen,
     pub keybindings: Keybindings,
     /// Inline `[prompt_templates]` from config, overriding live-discovered files
     /// with the same name; see `App::prompt_templates`.
-    pub config_prompt_templates: crate::prompt_templates::PromptTemplates,
+    pub config_prompt_templates: rho_sessions::prompt_templates::PromptTemplates,
     /// Home root for template discovery, injected so tests never read user files.
     pub prompt_template_home: Option<PathBuf>,
 }
@@ -534,8 +534,8 @@ pub struct ApplicationServices {
     /// Bat grammar dump loading off the UI thread. First paint stays plain if
     /// this is still running; completion rebuilds history so roles appear.
     pub pending_syntax_warmup: Option<tokio::task::JoinHandle<()>>,
-    pub pending_prompt_history: Option<crate::prompt_history::PromptHistoryLoadHandle>,
-    pub diagnostics: crate::diagnostics::RuntimeDiagnostics,
+    pub pending_prompt_history: Option<rho_sessions::prompt_history::PromptHistoryLoadHandle>,
+    pub diagnostics: rho_sessions::diagnostics::RuntimeDiagnostics,
     pub herdr: HerdrReporter,
 }
 pub(crate) use daemon_launch::{DaemonLaunch, InitialSettings, LaunchChange};
@@ -671,7 +671,7 @@ struct App {
     persistent_reasoning: Option<bool>,
     /// What runs the session's turns, and what it cannot do; see
     /// `session_engine`.
-    session_engine: Arc<crate::commands::SessionEngine>,
+    session_engine: Arc<rho_sessions::commands::SessionEngine>,
     daemon_option_requests: daemon_options::OptionRequests,
     /// The launch's `--model` on a saved session, until the person answers
     /// whether it may hand the conversation off.
@@ -688,7 +688,7 @@ struct App {
     /// Why the session's hooks did not reload, as the transcript last said.
     hooks_refusal_shown: Option<String>,
     /// The hooks the session runs without, as last read.
-    missing_hooks: Vec<crate::hooks::MissingHookView>,
+    missing_hooks: Vec<rho_sessions::hooks::MissingHookView>,
     /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
     /// The session's pull requests, and when to ask for them again.
@@ -706,7 +706,7 @@ struct App {
     told_approvals: Vec<crate::app::machines_sync::Setting>,
     sync_set_up: sync_setup::SetUp,
     /// Latest native checklist, mirrored for commands while a turn is running.
-    todo_list: Option<crate::tools::todo::TodoList>,
+    todo_list: Option<rho_sessions::tools::todo::TodoList>,
     clipboard: Box<dyn Clipboard + Send>,
     media_attach_tasks: Vec<media_attach::MediaAttachTask>,
     /// Shared composer attachment layout for the current frame/width.

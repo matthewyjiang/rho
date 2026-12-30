@@ -13,7 +13,8 @@ use super::{
     journal::{self, JournalItem, Place},
     keys, store_error, stored, SecretSync,
 };
-use crate::{app::daemon_host::settings::ConfigStore, config::mcp_server};
+use crate::app::daemon_host::settings::ConfigStore;
+use rho_sessions::config::mcp_server;
 
 /// An item a revert restores: its place in the revert's outcomes, what the
 /// sync journaled of it, and whether the revert overwrites it even if it

@@ -5,7 +5,7 @@
 use rho_protocol::SessionId;
 
 use super::{agent_rail::ChildTarget, daemon_launch::DaemonTarget, App, DefaultTerminal, Entry};
-use crate::session::{Session, SessionTarget};
+use rho_sessions::session::{Session, SessionTarget};
 
 impl App {
     /// Opens `child`, saying why when it cannot.
@@ -70,7 +70,7 @@ impl App {
             "the session has saved nothing yet, so its agent cannot be checked against --agent; \
              attach once its first turn saves"
         );
-        let short = crate::presentation::label::short_id(session.as_str());
+        let short = rho_sessions::presentation::label::short_id(session.as_str());
         self.switch_daemon_session(
             DaemonTarget::Resume(session),
             &format!("attached session {short}"),

@@ -2,7 +2,7 @@
 //! daemon shows for a session whose work is over.
 //!
 //! The mark a person sets is saved with the session, beside its title (see
-//! `crate::session`'s `mark`), so it needs no loaded session. The daemon
+//! `rho_sessions::session`'s `mark`), so it needs no loaded session. The daemon
 //! saves none of its own: each time a session is listed, or something that
 //! may finish it changes, it works out when the work was over from what the
 //! session's job and pull request record keep ([`Work::finished_at`]), and
@@ -32,18 +32,18 @@ use super::{
     store::store_blocking,
     LoadedSession, Sessions,
 };
-use crate::{
+use crate::app::daemon_host::jobs::{JobId, JobListing, JobRegistry, Left, TurnEnd};
+use rho_pull_requests::{
+    checkout::{Checkout, Worktree},
+    LINKED_POLL,
+};
+use rho_sessions::{
     app::{
-        daemon_host::jobs::{JobId, JobListing, JobRegistry, Left, TurnEnd},
         peer_sessions::PeerTurnEnd,
         starter_report::{ReportKind, StarterReport},
         unix_ms,
     },
     session::{NewMark, Session as StoredSession, SessionMark},
-};
-use rho_pull_requests::{
-    checkout::{Checkout, Worktree},
-    LINKED_POLL,
 };
 
 impl Sessions {

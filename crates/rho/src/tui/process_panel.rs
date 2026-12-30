@@ -8,8 +8,8 @@ use super::{
     stacked_rail::{RailHit, RailItem, RailPointerPolicy, StackedRail},
     theme::Theme,
 };
-use crate::tools::process::{LiveProcessSummary, State};
 use rho_other_agents::subagent;
+use rho_sessions::tools::process::{LiveProcessSummary, State};
 
 /// Short hover hint shown on the right edge of a process row.
 pub(super) const ACTION_HINT: &str = "peek";

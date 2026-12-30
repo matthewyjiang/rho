@@ -32,8 +32,8 @@ use super::{
     sessions::{session_environment, Sessions},
     settings::ConfigStore,
 };
-use crate::config::mcp::McpSignIn;
-use crate::{
+use rho_sessions::config::mcp::McpSignIn;
+use rho_sessions::{
     session_environment::SessionEnvironment,
     tools::mcp::{
         begin_login, ClientRedirect, McpAuthorizationMode, McpLoginRedirect,

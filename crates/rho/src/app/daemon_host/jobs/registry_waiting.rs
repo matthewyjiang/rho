@@ -20,13 +20,11 @@ use rho_protocol::JobWaiting;
 use serde::{Deserialize, Serialize};
 
 use super::{persist, JobRegistry};
-use crate::{
-    app::{
-        daemon_host::jobs::{unix_now_ms, JobId, JobRecord},
-        push::Reach,
-    },
-    tools::ui::{Found, WaitingItem, WaitingItemId},
+use crate::app::{
+    daemon_host::jobs::{unix_now_ms, JobId, JobRecord},
+    push::Reach,
 };
+use rho_sessions::tools::ui::{Found, WaitingItem, WaitingItemId};
 
 /// How many items a job remembers, those that wait now and those that did.
 ///
@@ -176,7 +174,7 @@ impl WaitingOnSurfaces {
         let due = new.into_iter().map(|item| DueItem {
             id: item.id.clone(),
             waits: true,
-            title: item.title.as_deref().and_then(crate::title::label),
+            title: item.title.as_deref().and_then(rho_sessions::title::label),
         });
         match (&mut self.push, pushes) {
             (ItemsPush::Due(joined), _) | (ItemsPush::Sending { joined, .. }, Pushes::On) => {

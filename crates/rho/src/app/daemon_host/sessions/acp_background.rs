@@ -5,7 +5,7 @@
 //!
 //! The work outlives the turn that started it, as a Rho session's does, and
 //! its results reach the agent by the same rules a Rho session's turns
-//! follow (see [`crate::app::background_delivery`]), rendered by the same
+//! follow (see [`rho_sessions::app::background_delivery`]), rendered by the same
 //! renderer:
 //!
 //! - As a turn starts, what waits rides ahead of its prompt, as a content
@@ -65,7 +65,17 @@
 
 use std::future::Future;
 
-use crate::{
+use rho_other_agents::{
+    cli_runtime::{
+        parent_messages::{
+            message_channel, DeliveryReceipt, ParentMessage, ParentMessageHandle,
+            ParentMessageInbox,
+        },
+        PromptKind,
+    },
+    run_artifacts::AttachmentEvent,
+};
+use rho_sessions::{
     app::{
         background_delivery::{
             self, BackgroundDelivery, BackgroundSources, Batch, CountedWork, HeldNotices, Notices,
@@ -80,16 +90,6 @@ use crate::{
         sdk_registry::{AppToolSet, IdleDelivery},
         workflow_tracker::WorkflowRunTracker,
     },
-};
-use rho_other_agents::{
-    cli_runtime::{
-        parent_messages::{
-            message_channel, DeliveryReceipt, ParentMessage, ParentMessageHandle,
-            ParentMessageInbox,
-        },
-        PromptKind,
-    },
-    run_artifacts::AttachmentEvent,
 };
 
 use super::{
@@ -262,7 +262,7 @@ impl TurnMailbox {
     }
 
     /// Gives `launch` the inbox, and its prompt the results that wait.
-    pub(super) fn install(self, launch: &mut crate::app::agent_binding::ExternalLaunch) {
+    pub(super) fn install(self, launch: &mut rho_sessions::app::agent_binding::ExternalLaunch) {
         let Self {
             inbox,
             prompt_results,

@@ -48,10 +48,11 @@ use super::{
     unattended::{NotUnattended, OpenedFor},
     LoadedSession, Sessions,
 };
-use crate::app::{daemon_host::wire::session_to_wire, unix_ms};
+use crate::app::daemon_host::wire::session_to_wire;
 #[cfg(test)]
 use rho_pull_requests::ScriptedForge;
 use rho_pull_requests::{ForgeRegistry, PullRequestInbox, PullRequests};
+use rho_sessions::app::unix_ms;
 
 /// The daemon's pull request service, owned by [`Sessions`], and what it
 /// keeps to wake the unloaded sessions its news, or a trigger's run, is for.

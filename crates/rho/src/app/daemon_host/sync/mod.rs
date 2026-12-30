@@ -48,7 +48,7 @@ use super::{
     sessions::{session_environment, Sessions},
     settings::ConfigStore,
 };
-use crate::app::credential_writes;
+use rho_sessions::app::credential_writes;
 
 /// HPKE `info` for every bundle, which binds it to this use and version.
 const INFO: &[u8] = b"rho sync secrets v1";
@@ -253,8 +253,8 @@ impl SecretSync {
             StoreSource::Daemon => {
                 let environment = session_environment(&ClientEnvironment::default())?;
                 (
-                    crate::credential_store::credentials(&environment),
-                    crate::credential_store::untracked_credentials(&environment),
+                    rho_sessions::credential_store::credentials(&environment),
+                    rho_sessions::credential_store::untracked_credentials(&environment),
                     true,
                 )
             }

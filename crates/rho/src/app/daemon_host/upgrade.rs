@@ -32,7 +32,8 @@ use rho_protocol::ClientInfo;
 use tokio::sync::Notify;
 
 use super::{machine_update::Follow, DaemonHost};
-use crate::daemon::{Executable, FileIdentity, ProbeError};
+use crate::daemon::{Executable, ProbeError};
+use rho_atomic_file::FileIdentity;
 
 /// How often the daemon checks whether its executable was replaced and,
 /// once it was, whether it is idle.

@@ -7,8 +7,8 @@ use anyhow::{ensure, Context};
 use crate::{
     cli::{Cli, ModelPromptCommand},
     external_editor::{editor_command, resolve_editor},
-    prompt::model_prompt_edit::{EditOutcome, ModelPromptEdit},
 };
+use rho_sessions::prompt::model_prompt_edit::{EditOutcome, ModelPromptEdit};
 
 pub(super) async fn run(command: &ModelPromptCommand, cli: &Cli) -> anyhow::Result<()> {
     let ModelPromptCommand::Edit { provider, model } = command;
@@ -20,12 +20,13 @@ pub(super) async fn run(command: &ModelPromptCommand, cli: &Cli) -> anyhow::Resu
         model.is_none() || cli.model.is_none(),
         "pass --model either before the command or after edit, not both"
     );
-    let config = super::config_repository::ConfigRepository::new(cli.config.clone()).load()?;
+    let config =
+        rho_sessions::app::config_repository::ConfigRepository::new(cli.config.clone()).load()?;
     let model_reference = model.as_deref().or(cli.model.as_deref());
     // Nonterminal callers need the model flag even if no editor is configured.
     ensure!(
         model_reference.is_some()
-            || (crate::stdio::stdin_is_terminal() && std::io::stdout().is_terminal()),
+            || (rho_sessions::stdio::stdin_is_terminal() && std::io::stdout().is_terminal()),
         "model selection requires an interactive terminal; pass --model <MODEL> to edit directly"
     );
     let editor = resolve_editor(env::var_os("VISUAL"), env::var_os("EDITOR"))
@@ -49,7 +50,7 @@ pub(super) async fn run(command: &ModelPromptCommand, cli: &Cli) -> anyhow::Resu
                     .conversation_model
                     .as_ref()
                     .map(|chosen| chosen.provider.as_str()))
-                .ok_or(crate::config::ModelRequired)?,
+                .ok_or(rho_sessions::config::ModelRequired)?,
         );
         (provider.to_owned(), resolved.model)
     } else {

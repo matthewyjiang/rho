@@ -1,0 +1,323 @@
+//! Where a session sits among the sessions that started it, and the most
+//! the call that started its turn may let it do (#1765).
+//!
+//! One [`CallerContext`] travels the whole chain:
+//! - the session-control core (`app::session_control`) names it as the grant
+//!   of every session it starts or prompts, one level deeper and with the
+//!   caller's scope; the daemon records it on the session's job and writes
+//!   it into the session's environment (#1780), which the session's
+//!   processes inherit, so a `rho mcp serve` a session's shell runs reads it
+//!   from its environment;
+//! - rho's MCP client sends the calling session's current context with every
+//!   call to a server that accepts it ([`CallerContext::to_send`]), so a long-running
+//!   server, such as a stdio `rho mcp serve` started when the session loaded,
+//!   or one reached over HTTP, answers for the turn that calls it, not for the
+//!   one that was current when it started.
+//!
+//! The depth guards against runaway recursion and the scope keeps a grant's
+//! limits on the sessions it starts. Neither is a sandbox: a session with a
+//! shell can reach the daemon's socket directly.
+
+use std::ffi::OsString;
+
+use anyhow::Context;
+use serde::{Deserialize, Serialize};
+
+use rho_other_agents::grant_limits::{ModeCap, Workspaces};
+#[cfg(test)]
+use rho_other_agents::permission::PermissionMode;
+
+/// The variable that carries a session's nesting depth to the processes it
+/// starts. A session a person starts has none, depth 0.
+pub(crate) const SESSION_DEPTH_ENV: &str = "RHO_SESSION_DEPTH";
+
+/// The variable that carries a session's [`Scope`], as JSON, to the processes
+/// it starts. Absent when the scope is [`Scope::FULL`].
+pub(crate) const SESSION_SCOPE_ENV: &str = "RHO_SESSION_SCOPE";
+
+/// Both variables of a context, for code that forwards or clears them together.
+pub const ENV_NAMES: [&str; 2] = [SESSION_DEPTH_ENV, SESSION_SCOPE_ENV];
+
+/// The variable that names a session to the commands it runs, which so say
+/// whose they are: `rho triggers` counts what one adds as that session's
+/// agent's. Only the daemon sets it, for each session it runs
+/// ([`crate::session_environment::SessionEnvironment::name_session`]), and
+/// none for what a person runs. A value a client sent reaches no command; in
+/// a prompt it says whose shell sent it.
+pub const SESSION_ID_ENV: &str = "RHO_SESSION_ID";
+
+/// Excluded from the process environment when running outside a session.
+pub const SESSION_NAMES: &[&str] = &[SESSION_DEPTH_ENV, SESSION_SCOPE_ENV, SESSION_ID_ENV];
+
+/// The key of the context in a request's `_meta`, and of the experimental
+/// capability a server declares to say it reads it. A client sends the
+/// context in `_meta` only to a server that declares it. The environment
+/// variables still reach every process a session starts, stdio MCP servers
+/// included, since a client cannot tell a rho server before starting it.
+pub(crate) const META_KEY: &str = "rho/caller";
+
+/// What a grant lets its holder do to sessions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    /// List, read, and wait for sessions.
+    Read,
+    /// Also start, prompt, steer, and cancel them, and answer their
+    /// questions: a session's agent only those of sessions it started, or
+    /// passed up to it.
+    Write,
+}
+
+impl Access {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+        }
+    }
+}
+
+/// The most a caller may do through session control: its access, the
+/// workspaces it reaches, and, for a line of sessions a linked machine
+/// started (`docs/mesh.md`), that machine and the most permissive mode its
+/// sessions may run in. Only a writer starts or prompts sessions, so the
+/// access a session inherits is write today; it is carried so the contract
+/// stays one scope on both sides.
+///
+/// Unknown fields are refused: a newer rho's narrowing field must fail at an
+/// older server rather than be dropped and widen the caller.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scope {
+    pub access: Access,
+    pub workspaces: Workspaces,
+    /// The linked machine whose call this line of sessions descends from:
+    /// its sessions use session control on this machine only, so a link is
+    /// never chained through a second (the origin stamp). Never cleared:
+    /// every scope below it keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<rho_protocol::DaemonId>,
+    /// The most permissive mode a session this caller starts may run in,
+    /// and one it prompts may be running in: a linked machine's grant's,
+    /// carried down the line it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_mode: Option<ModeCap>,
+}
+
+impl Scope {
+    /// No limit: a person's own authority over their sessions.
+    pub const FULL: Self = Self::of(Access::Write, Workspaces::Any);
+
+    /// `access` to `workspaces`, on this machine or any linked one, in any
+    /// mode.
+    pub const fn of(access: Access, workspaces: Workspaces) -> Self {
+        Self {
+            access,
+            workspaces,
+            origin: None,
+            max_mode: None,
+        }
+    }
+
+    /// What both scopes allow, so a scope passed down only ever narrows: a
+    /// linked machine's origin stamp, once either has one, stays.
+    pub(crate) fn intersect(&self, other: &Self) -> Self {
+        Self {
+            access: self.access.min(other.access),
+            workspaces: self.workspaces.intersect(&other.workspaces),
+            origin: self.origin.clone().or_else(|| other.origin.clone()),
+            max_mode: match (self.max_mode, other.max_mode) {
+                (Some(left), Some(right)) => Some(left.lower(right)),
+                (cap, None) | (None, cap) => cap,
+            },
+        }
+    }
+}
+
+/// A calling session's place and scope. There is deliberately no `Default`:
+/// the root context has full scope, and should be asked for by name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallerContext {
+    pub depth: u32,
+    pub scope: Scope,
+}
+
+impl CallerContext {
+    /// A person's, or an outside agent's, or a process no session started:
+    /// depth 0 and [`Scope::FULL`].
+    pub const ROOT: Self = Self {
+        depth: 0,
+        scope: Scope::FULL,
+    };
+
+    /// Whether this is [`Self::ROOT`], which limits nothing.
+    pub fn is_root(&self) -> bool {
+        *self == Self::ROOT
+    }
+
+    /// The context of a session this one's turn starts: one level deeper,
+    /// with the same scope.
+    pub fn child(&self) -> Self {
+        Self {
+            depth: self.depth.saturating_add(1),
+            scope: self.scope.clone(),
+        }
+    }
+
+    /// This context held to `limit`: no shallower, and with no more scope.
+    pub fn within(&self, limit: &Self) -> Self {
+        Self {
+            depth: self.depth.max(limit.depth),
+            scope: self.scope.intersect(&limit.scope),
+        }
+    }
+
+    /// This context, at its own depth, with no more scope than `scope`.
+    pub fn narrowed_to(&self, scope: &Scope) -> Self {
+        Self {
+            depth: self.depth,
+            scope: self.scope.intersect(scope),
+        }
+    }
+
+    /// The context in an environment, read through `read`: a process's own,
+    /// or a session's. A variable that is set but does not parse is an
+    /// error, never the unlimited default.
+    pub fn from_env(read: impl Fn(&str) -> Option<OsString>) -> anyhow::Result<Self> {
+        let text = |name: &str| {
+            read(name)
+                .map(|value| {
+                    value
+                        .into_string()
+                        .map_err(|value| anyhow::anyhow!("{name}={value:?} is not UTF-8"))
+                })
+                .transpose()
+        };
+        let depth = match text(SESSION_DEPTH_ENV)? {
+            Some(depth) => depth
+                .parse()
+                .with_context(|| format!("{SESSION_DEPTH_ENV}={depth:?} is not a depth"))?,
+            None => 0,
+        };
+        let scope = match text(SESSION_SCOPE_ENV)? {
+            Some(scope) => serde_json::from_str(&scope)
+                .with_context(|| format!("{SESSION_SCOPE_ENV}={scope:?} is not a scope"))?,
+            None => Scope::FULL,
+        };
+        Ok(Self { depth, scope })
+    }
+
+    /// The variables that carry this context to a child: the depth always,
+    /// the scope unless it is [`Scope::FULL`].
+    pub fn env(&self) -> Vec<(&'static str, String)> {
+        let mut variables = vec![(SESSION_DEPTH_ENV, self.depth.to_string())];
+        if self.scope != Scope::FULL {
+            let scope = serde_json::to_string(&self.scope)
+                .expect("a scope is plain data and always encodes");
+            variables.push((SESSION_SCOPE_ENV, scope));
+        }
+        variables
+    }
+
+    /// The context a request's `_meta` carries under [`META_KEY`], if it
+    /// carries one.
+    pub fn from_meta(
+        meta: &serde_json::Map<String, serde_json::Value>,
+    ) -> anyhow::Result<Option<Self>> {
+        meta.get(META_KEY)
+            .map(|value| {
+                Self::deserialize(value)
+                    .with_context(|| format!("request `_meta.{META_KEY}` is not a caller context"))
+            })
+            .transpose()
+    }
+
+    /// A request's `_meta` carrying this context, for [`Self::from_meta`].
+    pub fn to_meta(&self) -> serde_json::Map<String, serde_json::Value> {
+        let value =
+            serde_json::to_value(self).expect("a caller context is plain data and always encodes");
+        serde_json::Map::from_iter([(META_KEY.to_owned(), value)])
+    }
+
+    /// The context to send a server with `capabilities` on a call from a
+    /// session whose environment is now `environment`: `None` unless the
+    /// server declared [`META_KEY`]. A context the environment holds but that
+    /// does not parse is an error, so the call fails rather than going out
+    /// without its limits.
+    pub(crate) fn to_send(
+        capabilities: &rmcp::model::ServerCapabilities,
+        environment: &rho_other_agents::ambient::Ambient,
+    ) -> anyhow::Result<Option<Self>> {
+        if !Self::accepted_by(capabilities) {
+            return Ok(None);
+        }
+        Self::from_env(|name| environment.read_os(name)).map(Some)
+    }
+
+    /// Whether a server with `capabilities` declared it reads the context.
+    pub fn accepted_by(capabilities: &rmcp::model::ServerCapabilities) -> bool {
+        capabilities
+            .experimental
+            .as_ref()
+            .is_some_and(|accepted| accepted.contains_key(META_KEY))
+    }
+
+    /// The experimental capability a server that reads the context declares.
+    pub fn capability() -> rmcp::model::ExperimentalCapabilities {
+        [(META_KEY.to_owned(), serde_json::Map::new())].into()
+    }
+}
+
+impl From<rho_protocol::SessionGrant> for CallerContext {
+    fn from(grant: rho_protocol::SessionGrant) -> Self {
+        let rho_protocol::SessionGrant {
+            depth,
+            access,
+            workspaces,
+            origin,
+            max_permission_mode,
+        } = grant;
+        Self {
+            depth,
+            scope: Scope {
+                access: match access {
+                    rho_protocol::GrantAccess::Read => Access::Read,
+                    rho_protocol::GrantAccess::Write => Access::Write,
+                },
+                workspaces: workspaces.into(),
+                origin,
+                max_mode: max_permission_mode.map(ModeCap::from_wire),
+            },
+        }
+    }
+}
+
+impl From<CallerContext> for rho_protocol::SessionGrant {
+    fn from(context: CallerContext) -> Self {
+        let CallerContext {
+            depth,
+            scope:
+                Scope {
+                    access,
+                    workspaces,
+                    origin,
+                    max_mode,
+                },
+        } = context;
+        Self {
+            depth,
+            access: match access {
+                Access::Read => rho_protocol::GrantAccess::Read,
+                Access::Write => rho_protocol::GrantAccess::Write,
+            },
+            workspaces: workspaces.into(),
+            origin,
+            max_permission_mode: max_mode.map(|cap| cap.0.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "caller_context_tests.rs"]
+mod tests;

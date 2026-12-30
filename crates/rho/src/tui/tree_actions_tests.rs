@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::{outline, tree_label};
-use crate::session::tree::{
+use rho_sessions::session::tree::{
     DisplayRowOrigin, NodeId, RowPrompt, SessionTreeItem, SessionTreeItemContent,
 };
 

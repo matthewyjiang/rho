@@ -10,8 +10,8 @@ use super::super::{
     theme::Theme,
     usage_cost::{context_fill_percent, format_usage_token_summary, resolved_context_window},
 };
-use crate::presentation::number::{format_token_count, format_usd};
 use rho_other_agents::subagent::{self, RunState, RunStatus};
+use rho_sessions::presentation::number::{format_token_count, format_usd};
 
 /// Separator between attach header fields. Matches the main TUI statusline.
 const FIELD_SEP: &str = " · ";
@@ -48,7 +48,7 @@ pub(super) fn footer_line(parent_notice: Option<ParentNotice>, width: usize) -> 
 /// Middle header row: model, reasoning, runtime, turn, elapsed, optional runtime session, cost.
 pub(super) fn identity_line(
     status: Option<&RunStatus>,
-    reasoning: Option<crate::agent::ReasoningLevel>,
+    reasoning: Option<rho_sessions::agent::ReasoningLevel>,
     run_usage: Option<&ModelUsage>,
     now_unix_secs: u64,
 ) -> String {
@@ -56,8 +56,8 @@ pub(super) fn identity_line(
         return String::new();
     };
     let mut parts = Vec::new();
-    if let Some(model) =
-        crate::model_identity::PromptModel::from_run_status(status).map(|model| model.describe())
+    if let Some(model) = rho_sessions::model_identity::PromptModel::from_run_status(status)
+        .map(|model| model.describe())
     {
         parts.push(model);
     }
@@ -140,7 +140,7 @@ fn join_fields(parts: Vec<String>) -> String {
     parts.join(FIELD_SEP)
 }
 
-pub(super) fn attach_reasoning(status: &RunStatus) -> Option<crate::agent::ReasoningLevel> {
+pub(super) fn attach_reasoning(status: &RunStatus) -> Option<rho_sessions::agent::ReasoningLevel> {
     let reasoning = status.reasoning?;
     let provider = status.provider.as_deref()?;
     reasoning_is_configurable(provider, status.model.as_deref().unwrap_or("")).then_some(reasoning)

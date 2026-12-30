@@ -12,14 +12,14 @@ use super::{
     mode_cap, open::config_for_new, reopen::parse_session, runtime_modes::opens_in_auto,
     LoadedSession, Sessions, TurnSlot,
 };
-use crate::{
-    app::mesh::addressed::Addressed,
-    caller_context::{Access, CallerContext, Scope},
-};
 use rho_bot::Modes;
 use rho_other_agents::{
     grant_limits::{ModeCap, Workspaces},
     permission::PermissionMode,
+};
+use rho_sessions::{
+    app::session_address::Addressed,
+    caller_context::{Access, CallerContext, Scope},
 };
 
 /// The most a linked machine's call may reach.

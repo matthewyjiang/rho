@@ -22,7 +22,7 @@ use rho_providers::{
     provider::ProviderDescriptor,
 };
 
-use crate::{
+use rho_sessions::{
     app::{config_repository::ConfigRepository, endpoint_login},
     config::LoginRecord,
 };
@@ -162,7 +162,7 @@ impl Approval {
                     Ok(true)
                 })??;
                 if changed {
-                    crate::credential_store::AppCredentialStore::note_changed();
+                    rho_sessions::credential_store::AppCredentialStore::note_changed();
                 }
                 return Ok(());
             }

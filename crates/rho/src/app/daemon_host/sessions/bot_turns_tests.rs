@@ -12,25 +12,20 @@ use super::{
     super::{engine::Engine, queue::tests::message, reopen::FirstTurn},
     *,
 };
-use crate::{agent::BOT_AGENT_ID, caller_context::CallerContext};
-use crate::{
-    app::{
-        daemon_host::{
-            jobs::{JobRegistry, JobState, JobStore},
-            sessions::test_sessions::{
-                insert, isolated_delete_home, load_on, opened, prompts_shown, shown, until, Load,
-                TEST_BUDGET,
-            },
-        },
-        session_runtime::HangUntilCancel,
+use crate::app::daemon_host::{
+    jobs::{JobRegistry, JobState, JobStore},
+    sessions::test_sessions::{
+        insert, isolated_delete_home, load_on, opened, prompts_shown, shown, until, Load,
+        TEST_BUDGET,
     },
-    session::Session as StoredSession,
 };
 use rho_bot::{
     test_support::{Fake, CHANNEL, JOHN, OWNER},
     WorkStop,
 };
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::{agent::BOT_AGENT_ID, caller_context::CallerContext};
+use rho_sessions::{app::session_runtime::HangUntilCancel, session::Session as StoredSession};
 
 /// A daemon whose bot is in the fake's channel, where a session on
 /// `provider` answers.
@@ -146,7 +141,7 @@ async fn open_bot(
 #[tokio::test]
 async fn news_of_other_conversations_comes_once_with_the_owners_message() {
     use super::super::held_context::UnsentContext;
-    use crate::app::prompt_content::PromptContext;
+    use rho_sessions::app::prompt_content::PromptContext;
 
     let provider = scripted([text("ok"), text("ok"), text("ok")]);
     let root = TempDir::new().unwrap();
@@ -502,7 +497,7 @@ async fn an_ask_and_its_owners_message_are_answered_in_the_order_they_came() {
 /// A session of the agent `bot`, saved in `home` with a prompt, that works in
 /// `folder`.
 fn saved_in(home: &std::path::Path, folder: &std::path::Path) -> wire::SessionId {
-    let root = crate::session::session_root_in(home);
+    let root = rho_sessions::session::session_root_in(home);
     let saved = StoredSession::create_in_root_with_agent(&root, folder, BOT_AGENT_ID, "any");
     let saved = saved.unwrap();
     saved.append_message(&Message::user_text("hi")).unwrap();
@@ -614,7 +609,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
 
     // The shell and those of the web are offered only where the owner allows them.
     let mut own = [
-        crate::tools::channel_shell::TOOL_NAME,
+        rho_sessions::tools::channel_shell::TOOL_NAME,
         "codemode",
         "fetch_content",
         "get_search_content",
@@ -685,7 +680,7 @@ fn a_channel_is_not_told_what_is_wrong_with_a_hook() {
         .enable_all()
         .build()
         .unwrap();
-    let log = crate::logging::journal_lines(|| {
+    let log = rho_sessions::journal::journal_lines(|| {
         runtime.block_on(async {
             let fake = Fake::start_in(home.clone()).await;
             let bots = fake.in_channel().await;

@@ -87,9 +87,9 @@ use super::{
     queue::CutOff,
     LoadedSession, Sessions,
 };
-use crate::app::{
-    mesh::addressed::Addressed,
+use rho_sessions::app::{
     peer_sessions::{Expectation, PeerInbox, PeerTurnEnd, Receipt, Stop},
+    session_address::Addressed,
     session_runtime::SessionRuntime,
     starter_report::{Report, ReportKind, StarterReport},
 };

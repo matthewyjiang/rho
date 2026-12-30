@@ -41,15 +41,15 @@ use super::{
     budget::ModelSlot,
     LoadedSession,
 };
-use crate::{
+use rho_other_agents::{
+    acp_runtime::person::{Asked, AskedCall, PersonAnswer, PersonAsk},
+    permission::PermissionMode,
+};
+use rho_sessions::{
     app::session_runtime::{
         ApprovalId, PlanApprovalId, PlanApprovalRequest, SessionEvent, TurnControl,
     },
     tools::plan_exit::PlanExitDecision,
-};
-use rho_other_agents::{
-    acp_runtime::person::{Asked, AskedCall, PersonAnswer, PersonAsk},
-    permission::PermissionMode,
 };
 
 /// What a person allowed for the session ([`AskedCall::covers`]).

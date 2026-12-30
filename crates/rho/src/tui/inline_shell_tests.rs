@@ -178,7 +178,7 @@ async fn streams_output_before_command_finishes() {
             &command,
             Path::new("."),
             Some(updates_tx),
-            crate::config::DEFAULT_MAX_OUTPUT_BYTES,
+            rho_sessions::config::DEFAULT_MAX_OUTPUT_BYTES,
         )
         .await
     });

@@ -31,7 +31,7 @@ use super::{
     text_input::TextInput,
     App, ComposerMode, Entry, PanelOverlay, PickerItem, TuiSettings, UiPicker,
 };
-use crate::config::SearchBackend;
+use rho_sessions::config::SearchBackend;
 
 /// A settings page, rebuilt from the cached settings whenever they change,
 /// so returning to it shows what a child page saved.

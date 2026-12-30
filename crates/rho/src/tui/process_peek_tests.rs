@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::{peek_body_model, PeekBodyLine, ProcessPeekView};
-use crate::tools::process::{Chunk, HostProcessView, LiveProcessSummary, State, Stream};
+use rho_sessions::tools::process::{Chunk, HostProcessView, LiveProcessSummary, State, Stream};
 
 fn chunk(stream: Stream, text: &str) -> Chunk {
     Chunk {

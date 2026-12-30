@@ -33,7 +33,7 @@ use std::sync::Arc;
 use rho_protocol as wire;
 
 use super::{super::jobs::HeldBy, inputs::Inputs, peer_wake::ask_of, LoadedSession};
-use crate::app::peer_sessions::PassedUp;
+use rho_sessions::app::peer_sessions::PassedUp;
 
 /// Whether a move of held questions outlives the daemon.
 pub(super) enum Kept {

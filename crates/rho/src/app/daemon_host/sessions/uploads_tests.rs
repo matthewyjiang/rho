@@ -585,11 +585,11 @@ async fn incomplete_cleanup_does_not_refund_the_charge() {
         .unwrap();
     done.cancelled().await;
     assert!(client.request::<UploadBegin>(&params).await.is_err());
-    let mut inventory = crate::session::uploads::Inventory::default();
+    let mut inventory = rho_sessions::session::uploads::Inventory::default();
     assert!(inventory.refresh(&sessions.rho_home, |n| n + 1).is_err());
     staging.rmdir("obstacle").unwrap();
     drop(staging);
-    crate::session::uploads::reconcile(&sessions.rho_home).unwrap();
+    rho_sessions::session::uploads::reconcile(&sessions.rho_home).unwrap();
     assert!(dir.names().unwrap().is_empty());
 }
 
@@ -789,7 +789,7 @@ async fn retirement_failure_does_not_veto_restart_or_remove_saved_files() {
         if defer {
             assert!(marker(&sessions, &unsaved).is_file());
             fs::remove_dir(obstacle).unwrap();
-            crate::session::uploads::reconcile(&sessions.rho_home).unwrap();
+            rho_sessions::session::uploads::reconcile(&sessions.rho_home).unwrap();
         }
         assert_eq!(fs::read(&paths[0]).unwrap(), [42]);
         assert_eq!(paths[1].exists(), denied);
@@ -858,7 +858,7 @@ async fn retirement_precedes_stop_and_only_applies_to_upload_owners() {
         .start_turn(
             &session.job,
             TurnRecord::starting(/*key*/ None),
-            crate::caller_context::CallerContext::ROOT,
+            rho_sessions::caller_context::CallerContext::ROOT,
         )
         .unwrap();
     let cancel = session.turn().cancel.clone();

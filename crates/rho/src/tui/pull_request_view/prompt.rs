@@ -19,10 +19,8 @@ use super::{
     },
     body::commits,
 };
-use crate::{
-    presentation::label::plural,
-    tui::{display_width, Theme},
-};
+use crate::tui::{display_width, Theme};
+use rho_sessions::presentation::label::plural;
 
 /// The most rows a comment takes while it is typed: with the rule above it
 /// and the panel's own rows, a 24-row terminal still shows 9 of the pull

@@ -11,7 +11,7 @@
 use std::env;
 
 use super::TerminalScreen;
-use crate::config::IconMode;
+use rho_sessions::config::IconMode;
 
 #[cfg(test)]
 #[path = "terminal_icons_tests.rs"]

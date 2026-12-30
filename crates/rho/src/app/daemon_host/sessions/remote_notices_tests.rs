@@ -4,12 +4,10 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{DaemonId, MeshNoticeEvent, SessionAddress, SessionId};
 
 use super::{hand_over_ends, remote_stops, Addressed, Outbox};
-use crate::{
-    app::daemon_host::jobs::{
-        JobId, JobRecord, JobRegistry, JobStore, QuestionState, SavedQuestion, TurnRecord,
-    },
-    caller_context::CallerContext,
+use crate::app::daemon_host::jobs::{
+    JobId, JobRecord, JobRegistry, JobStore, QuestionState, SavedQuestion, TurnRecord,
 };
+use rho_sessions::caller_context::CallerContext;
 
 // Covers: losing the daemon mid-turn must not wake a reporting child's starter
 // twice, and the one notice names a question the child still waits on.

@@ -8,13 +8,11 @@ use rho_protocol::ContentBlock;
 use rho_sdk::{model::Message, UserInput};
 
 use super::{prompt_of, AcpTurns, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME};
-use crate::{
-    app::daemon_host::{jobs::JobRecord, sessions::prompt_keys::row_is_of},
-    session::tree::MessageKey,
-};
+use crate::app::daemon_host::{jobs::JobRecord, sessions::prompt_keys::row_is_of};
 use rho_other_agents::run_artifacts::{
     AttachmentEvent, AttachmentReader, AttachmentWriter, JournalStart,
 };
+use rho_sessions::session::tree::MessageKey;
 
 impl AcpTurns {
     /// `job` as the session's file tells it, `saved` being the keys of its

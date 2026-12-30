@@ -5,23 +5,18 @@ use rho_protocol::{self as wire, SessionChange, SessionConfigureParams};
 use rho_sdk::ReasoningLevel;
 use tempfile::TempDir;
 
-use crate::{
-    app::{
-        daemon_host::{
-            jobs::{JobRecord, JobRegistry, JobStore},
-            sessions::{
-                configure::{set_up_new_session, NewModel},
-                options::started_session_defaults,
-                test_sessions::{load, load_started, Load},
-                Sessions,
-            },
-            wire::session_to_wire,
-        },
-        session_options::reasoning_to_wire,
+use crate::app::daemon_host::{
+    jobs::{JobRecord, JobRegistry, JobStore},
+    sessions::{
+        configure::{set_up_new_session, NewModel},
+        options::started_session_defaults,
+        test_sessions::{load, load_started, Load},
+        Sessions,
     },
-    config::Config,
+    wire::session_to_wire,
 };
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::{app::session_options::reasoning_to_wire, config::Config};
 
 /// A daemon's sessions with nothing loaded, recording jobs under `home`.
 fn new_sessions(home: &TempDir) -> Arc<Sessions> {
@@ -122,7 +117,7 @@ async fn admission_refuses_a_starter_deleted_after_choice_resolution() {
         &sessions,
         &root,
         Load::Unsaved,
-        Arc::new(crate::app::session_runtime::HangUntilCancel),
+        Arc::new(rho_sessions::app::session_runtime::HangUntilCancel),
         /*parent*/ None,
     )
     .await;
@@ -130,7 +125,7 @@ async fn admission_refuses_a_starter_deleted_after_choice_resolution() {
     // An independent store caller takes no daemon locks.
     assert!(matches!(
         super::StoredSession::delete_exact(id.as_str(), Default::default()).unwrap(),
-        crate::session::ExactDelete::Deleted(_)
+        rho_sessions::session::ExactDelete::Deleted(_)
     ));
     let result = sessions
         .add(
@@ -171,7 +166,7 @@ async fn admission_rechecks_the_mode_before_registering_a_follower() {
             &sessions,
             &root,
             Load::Unsaved,
-            Arc::new(crate::app::session_runtime::HangUntilCancel),
+            Arc::new(rho_sessions::app::session_runtime::HangUntilCancel),
             Some(&lead.job),
         )
         .await;

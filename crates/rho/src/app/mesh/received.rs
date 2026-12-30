@@ -41,8 +41,8 @@ use rho_protocol::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::store::Unlinker;
 use rho_atomic_file::state_file;
+use rho_sessions::app::peer_sessions::Unlinker;
 
 /// The file's name in the daemon's state directory.
 const FILE: &str = "mesh-received.json";

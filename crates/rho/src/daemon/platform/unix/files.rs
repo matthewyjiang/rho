@@ -1,13 +1,12 @@
 //! Private directories and files, and which file a path names.
 
+use rho_atomic_file::FileIdentity;
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io,
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
-
-use rho_local_ipc::current_uid;
 
 /// Why the daemon's files cannot be used.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -59,52 +58,6 @@ impl DaemonPathError {
     }
 }
 
-/// Creates `path` with mode 0700, or verifies an existing one is a real
-/// directory owned by this user and closed to everyone else.
-pub(crate) fn prepare_private_dir(path: &Path) -> Result<(), DaemonPathError> {
-    let io_error = |error: io::Error| DaemonPathError::Io {
-        path: path.to_path_buf(),
-        message: error.to_string(),
-    };
-    match rho_atomic_file::create_private_dir(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(io_error(error)),
-    }
-    // Not following symlinks: a link could point anywhere.
-    let metadata = fs::symlink_metadata(path).map_err(io_error)?;
-    verify_private_dir(path, &metadata)
-}
-
-/// Verifies that `metadata`, read from `path` without following symlinks, is
-/// of a real directory owned by this user and closed to everyone else.
-pub(super) fn verify_private_dir(
-    path: &Path,
-    metadata: &fs::Metadata,
-) -> Result<(), DaemonPathError> {
-    if !metadata.is_dir() {
-        return Err(DaemonPathError::NotADirectory {
-            path: path.to_path_buf(),
-        });
-    }
-    let uid = current_uid();
-    if metadata.uid() != uid {
-        return Err(DaemonPathError::WrongOwner {
-            path: path.to_path_buf(),
-            owner: metadata.uid(),
-            uid,
-        });
-    }
-    let mode = metadata.permissions().mode() & 0o777;
-    if mode & 0o077 != 0 {
-        return Err(DaemonPathError::InsecureMode {
-            path: path.to_path_buf(),
-            mode,
-        });
-    }
-    Ok(())
-}
-
 /// Opens the lock file `path` for reading and writing, creating it with
 /// mode 0600, and never through a symlink.
 pub(in crate::daemon) fn open_lock_file(path: &Path) -> io::Result<File> {
@@ -137,28 +90,6 @@ pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// Which file a path names: equal identities are the same file, unchanged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FileIdentity {
-    device: u64,
-    inode: u64,
-    size: u64,
-    modified_secs: i64,
-    modified_nanos: i64,
-}
-
-impl FileIdentity {
-    pub(crate) fn of(metadata: &fs::Metadata) -> Self {
-        Self {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            size: metadata.size(),
-            modified_secs: metadata.mtime(),
-            modified_nanos: metadata.mtime_nsec(),
-        }
-    }
-}
-
 /// Whether an installer can put a new executable at the daemon's path while
 /// the daemon runs. It can: a rename over the path leaves the running
 /// daemon on the old file until it re-executes.
@@ -173,7 +104,7 @@ pub(crate) const STARTS_BESIDE_A_STOPPED_ONE: bool = true;
 /// path's file at startup.
 pub(in crate::daemon) fn running_identity() -> Option<FileIdentity> {
     #[cfg(target_os = "linux")]
-    return fs::metadata("/proc/self/exe")
+    return std::fs::metadata("/proc/self/exe")
         .ok()
         .map(|metadata| FileIdentity::of(&metadata));
     #[cfg(not(target_os = "linux"))]

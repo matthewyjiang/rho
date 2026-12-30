@@ -20,7 +20,7 @@ use super::{
     auth::{self, credentials_changed},
     sessions::{session_environment, Sessions},
 };
-use crate::credential_store::{self, wire, SetBackendError};
+use rho_sessions::credential_store::{self, wire, SetBackendError};
 
 /// The store the daemon's environment and config select now, and whether
 /// the daemon can reach it. `environment` is the daemon's parsed

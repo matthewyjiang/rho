@@ -21,7 +21,7 @@ use super::{
     replay::{shifted, Stamped},
     Feed,
 };
-use crate::app::session_events::{
+use rho_sessions::app::session_events::{
     encoded_len, newest_fitting, Boundary, FeedEvent, SavedSurfaces, WholeSurfaces,
 };
 

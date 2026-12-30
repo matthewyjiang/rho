@@ -9,10 +9,8 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
-use crate::app::{
-    credential_writes::api_key_account,
-    daemon_host::sync::{keys::Stores, test_stores, test_stores::Refusing, unix_now},
-};
+use crate::app::daemon_host::sync::{keys::Stores, test_stores, test_stores::Refusing, unix_now};
+use rho_sessions::app::credential_writes::api_key_account;
 
 const ANTHROPIC: &str = "anthropic-api-key";
 

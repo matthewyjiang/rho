@@ -6,7 +6,7 @@
 use rho_protocol::{CredentialStoreKind, CredentialStoreStatus, StoreSelectedBy};
 
 use super::report::{DoctorCheck, DoctorCheckId, DoctorStatus};
-use crate::credential_store::wire;
+use rho_sessions::credential_store::wire;
 
 pub(super) const LABEL: &str = "Daemon credential store";
 

@@ -4,7 +4,7 @@ use tempfile::TempDir;
 
 use super::super::{tests::test_app, ComposerMode, InlineChoicePending};
 use super::MAX_PERSISTED_PROMPT_BYTES;
-use crate::prompt_history::PromptHistoryStore;
+use rho_sessions::prompt_history::PromptHistoryStore;
 
 fn app_with_store() -> (TempDir, super::super::App) {
     let directory = tempfile::tempdir().unwrap();

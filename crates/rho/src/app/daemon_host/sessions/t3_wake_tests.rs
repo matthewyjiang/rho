@@ -8,7 +8,7 @@ use rho_sdk::{
 use serde_json::{json, Value};
 
 use super::{super::background::Sources, signal::PARENT_ENDED, *};
-use crate::tools::{
+use rho_sessions::tools::{
     mcp::exported_name::namespaced_tool_name,
     process::{ProcessLimits, ProcessManager, ProcessRole},
     sdk_registry::{AppToolSet, StaticToolBundle},

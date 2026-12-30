@@ -17,15 +17,15 @@ use super::{
     Entry, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout, RuntimeModelView, UiPicker,
 };
 
-use crate::agent::{
-    AgentDefinition, AgentOrigin, AgentRuntimeSpec, ModelPolicy, ReasoningLevel, ToolCapabilitySet,
-    ToolsAllToggle,
-};
-use crate::model_aliases::ModelAliases;
 use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_other_agents::claude_runtime::models as claude_models;
 use rho_other_agents::prompt_policy::PromptPolicy;
 use rho_providers::model::{models_dev, ReasoningCapabilities};
+use rho_sessions::agent::{
+    AgentDefinition, AgentOrigin, AgentRuntimeSpec, ModelPolicy, ReasoningLevel, ToolCapabilitySet,
+    ToolsAllToggle,
+};
+use rho_sessions::model_aliases::ModelAliases;
 
 /// Stable field-picker values (choice/model phases dispatch by session phase).
 pub(super) const AGENT_FIELD_DESCRIPTION: &str = AgentField::Description.value();
@@ -220,7 +220,7 @@ fn authorize_editable_path(
     path: &Path,
     cwd: &Path,
 ) -> anyhow::Result<PathBuf> {
-    crate::agent::authorize_existing_agent_file(
+    rho_sessions::agent::authorize_existing_agent_file(
         origin,
         path,
         cwd,
@@ -734,7 +734,7 @@ fn selectable_agent_reasoning_levels(
     let (capabilities, fallback) = match draft.runtime.runtime() {
         AgentRuntime::ClaudeCli => (
             ReasoningCapabilities::Unknown,
-            crate::config::CLAUDE_EFFORT_LEVELS.levels(),
+            rho_sessions::config::CLAUDE_EFFORT_LEVELS.levels(),
         ),
         AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => {
             (ReasoningCapabilities::Unknown, &[] as &[ReasoningLevel])

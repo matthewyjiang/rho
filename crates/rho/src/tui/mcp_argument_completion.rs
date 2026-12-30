@@ -16,7 +16,7 @@
 use std::{collections::VecDeque, ops::Range};
 
 use super::{App, CommandChoice, CommandChoiceKind, ComposerMode};
-use crate::{
+use rho_sessions::{
     commands,
     tools::mcp::{
         catalog::{McpPrompt, McpPromptArgument},
@@ -153,8 +153,9 @@ impl App {
             return None;
         }
         let text = self.input_ui.text();
-        let (server, name) =
-            crate::tools::mcp::prompt_command::parse_command(commands::command_prefix(text)?)?;
+        let (server, name) = rho_sessions::tools::mcp::prompt_command::parse_command(
+            commands::command_prefix(text)?,
+        )?;
         let (prompt, support) = self.mcp_prompt(&server, &name)?;
         argument_under_cursor(text, self.input_ui.cursor(), &prompt, support)
     }

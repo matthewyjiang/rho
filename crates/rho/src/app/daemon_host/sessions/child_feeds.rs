@@ -24,8 +24,8 @@ use tokio::sync::watch;
 
 use super::{attach_response, feed::Feed};
 use crate::app::daemon_host::jobs::{JobState, Moved, TransitionError};
-use crate::app::session_events::Wanted;
-use crate::hooks::Watch;
+use rho_sessions::app::session_events::Wanted;
+use rho_sessions::hooks::Watch;
 
 /// The streams of the runs under way, by the session each writes.
 #[derive(Clone, Default)]

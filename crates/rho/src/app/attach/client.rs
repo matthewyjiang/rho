@@ -27,12 +27,14 @@ use super::{
 use crate::{
     app::{
         automation::{self, AutomationExit},
-        automation_protocol::{JsonlStream, TerminalReason},
         daemon_client,
-        shutdown_signal::ShutdownSignals,
     },
     cli::{AttachInput, AttachOutput},
     daemon::{self, ConnectAs, Connection},
+};
+use rho_sessions::app::{
+    automation_protocol::{JsonlStream, TerminalReason},
+    shutdown_signal::ShutdownSignals,
 };
 
 pub(in crate::app) async fn run(

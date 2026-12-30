@@ -2,10 +2,8 @@
 //! session. Keep this match exhaustive: every new builtin needs an
 //! intentional classification.
 
-use crate::{
-    app::workflow_cli::discover,
-    commands::{CommandId, CommandInvocation, CommandParseError},
-};
+use rho_sessions::app::session_workflows as discover;
+use rho_sessions::commands::{CommandId, CommandInvocation, CommandParseError};
 
 use super::App;
 
@@ -157,7 +155,7 @@ impl App {
         &self,
         text: &str,
     ) -> Result<Option<CommandInvocation>, CommandParseError> {
-        let parsed = crate::commands::parse_command(text)?;
+        let parsed = rho_sessions::commands::parse_command(text)?;
         match parsed {
             Some(invocation)
                 if text[1..].starts_with(&invocation.name)
@@ -202,7 +200,7 @@ impl App {
         if self.wait_for_command(name) {
             return SlashWord::Unsettled;
         }
-        if let Some(removed) = crate::commands::removed_command_notice(name) {
+        if let Some(removed) = rho_sessions::commands::removed_command_notice(name) {
             return SlashWord::Refused(removed.to_owned());
         }
         if let Some(command) = self.command_one_slip_from(name) {
@@ -245,7 +243,7 @@ impl App {
             .flat_map(|options| &options.commands)
             .filter(|command| command.kind == rho_protocol::CommandKind::Slash)
             .map(|command| command.name.as_str());
-        crate::commands::COMMANDS
+        rho_sessions::commands::COMMANDS
             .iter()
             .map(|command| command.name)
             .chain(listed)
@@ -270,7 +268,7 @@ impl App {
     /// under any of its names: `/agents create` runs as the `/create-agent`
     /// it lists.
     pub(super) fn daemon_offers_built_in(&self, id: CommandId) -> bool {
-        crate::commands::COMMANDS
+        rho_sessions::commands::COMMANDS
             .iter()
             .filter(|spec| spec.id == id)
             .any(|spec| self.daemon_prompt_command_available(spec.name))

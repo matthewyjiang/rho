@@ -13,11 +13,15 @@ use super::{
     },
     idle_delivery, of_sources, TurnDelivery,
 };
-use crate::{
+use rho_other_agents::{
+    acp_runtime::agent_tools::Readied,
+    cli_runtime::{parent_messages::Delivered, PromptKind},
+};
+use rho_sessions::{
     app::{
         agent_concurrency::RuntimePermits,
         background_delivery::{BackgroundDelivery, BackgroundSources},
-        mesh::addressed::here,
+        session_address::here,
         session_runtime::{BackgroundWait, ChildAgents, IdleTurns},
         starter_report::{ReportKind, StarterReport},
         subagent_manager::SubagentManager,
@@ -25,19 +29,16 @@ use crate::{
     },
     tools::workflow_tracker::{WorkflowFinishedSnapshot, WorkflowRunTracker},
 };
-use rho_other_agents::{
-    acp_runtime::agent_tools::Readied,
-    cli_runtime::{parent_messages::Delivered, PromptKind},
-};
 
 const SESSION_ID: &str = "acp-background-fixture";
 
 fn manager(root: &std::path::Path) -> SubagentManager {
     SubagentManager::new(
-        crate::config::Config::default(),
+        crate::tools::sessions::host(),
+        rho_sessions::config::Config::default(),
         root.join("config.toml"),
         root.to_path_buf(),
-        crate::app::subagent_pool::SubagentPool::Own,
+        rho_sessions::app::subagent_pool::SubagentPool::Own,
     )
 }
 
@@ -127,7 +128,7 @@ async fn a_turn_commits_only_the_results_its_run_delivered() {
         let mut next =
             BackgroundDelivery::bind(SESSION_ID.to_owned(), sources(&manager, &workflows), held);
         let left = {
-            let lock = crate::app::notification_delivery::lock();
+            let lock = rho_sessions::app::notification_delivery::lock();
             next.collect(RunBatch::default(), &lock)
         };
         seen.push((carried, left.has_results()));
@@ -349,7 +350,7 @@ async fn a_turn_that_marked_a_report_is_sent_no_result() {
             BackgroundDelivery::bind(SESSION_ID.to_owned(), sources(&manager, &workflows), held);
         let left = {
             let mut next = next;
-            let lock = crate::app::notification_delivery::lock();
+            let lock = rho_sessions::app::notification_delivery::lock();
             next.collect(RunBatch::default(), &lock).has_results()
         };
         seen.push((marks, next_turn, left));

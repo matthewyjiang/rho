@@ -16,9 +16,8 @@ use super::{
     Caller, ControlError, News, PromptParams, PromptedTurn, Refusal, SessionControl, SteerParams,
     SteerResult,
 };
-use crate::app::{
-    daemon_client::Link, peer_sessions::Registration, session_commands::may_be_command,
-};
+use crate::app::daemon_client::Link;
+use rho_sessions::app::{peer_sessions::Registration, session_commands::may_be_command};
 
 /// The connection checked for this steer. A local daemon can reconnect
 /// and a peer link can be replaced, so never look either up again to send.
@@ -78,7 +77,7 @@ impl SessionControl {
                     }
                     _ => None,
                 };
-                let caller = caller.on(&at.target);
+                let caller = at.target.caller(caller);
                 self.send_prompt(
                     &caller,
                     at,
@@ -92,7 +91,7 @@ impl SessionControl {
             };
             let refused = match started.await {
                 Ok(true) => return Ok((PromptedTurn::Queued, News::None)),
-                Ok(false) => return Ok((PromptedTurn::Started, caller.started_news())),
+                Ok(false) => return Ok((PromptedTurn::Started, super::started_news(caller))),
                 Err(error) if own => return Err(error),
                 Err(error) => error,
             };

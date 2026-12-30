@@ -17,14 +17,14 @@ use super::{
     turn::{DaemonView, NotAccepted},
     LoadedSession,
 };
-use crate::app::{
+use rho_sessions::app::{
     session_events::CompactionEnd,
     session_runtime::{
         CommandRejected, InsertedMessage, PlannedHandoff, PromptScope, SavedCompaction,
         SessionRuntime, UnsavedCompaction,
     },
 };
-use crate::{config::Config, display_transcript::side_label};
+use rho_sessions::{config::Config, display_transcript::side_label};
 
 /// Why a handoff did not complete.
 pub(super) enum NotHandedOff {
@@ -84,7 +84,7 @@ pub(super) async fn run(
                 },
                 None => CompactionEnd::Completed(&saved.outcome),
             },
-            Ok(crate::compaction::outcome_counts(&saved.outcome)),
+            Ok(rho_sessions::compaction::outcome_counts(&saved.outcome)),
         ),
         Ok(None) => (CompactionEnd::Cancelled, Err(NotHandedOff::Cancelled)),
         Err(error) => {
@@ -220,7 +220,7 @@ pub(super) async fn command(
             return Err(error.context(format!("could not hand off to {to}")))
         }
     };
-    let text = crate::compaction::handoff_summary(&to, &counts);
+    let text = rho_sessions::compaction::handoff_summary(&to, &counts);
     let reply = view
         .session
         .live()

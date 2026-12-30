@@ -6,8 +6,8 @@ use super::{
     super::jobs::SessionJob, engine::Engine, reopen::parse_session, unattended::OpenedFor,
     LoadedSession, Sessions,
 };
-use crate::agent::LEAD_AGENT_ID;
 use rho_bot::{Asker, FirstMessage};
+use rho_sessions::agent::LEAD_AGENT_ID;
 
 fn not_lead() -> RpcError {
     RpcError::new(
@@ -43,7 +43,10 @@ impl LoadedSession {
         }
         Ok(runtime.is_some_and(|runtime| {
             let replies = runtime.peer_sessions().and_then(|it| it.bots.as_ref());
-            replies.is_some() && runtime.tools().contains(crate::session::search::TOOL_NAME)
+            replies.is_some()
+                && runtime
+                    .tools()
+                    .contains(rho_sessions::session::search::TOOL_NAME)
         }))
     }
 }

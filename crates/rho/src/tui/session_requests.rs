@@ -96,6 +96,6 @@ pub(super) async fn open(daemon: &Daemon, params: &SessionNewParams) -> anyhow::
     let query = SessionNewQuery::from(params.clone()).unattended();
     let opened = daemon.ask::<SessionNewQueried>(&query).await?;
     // Nothing runs in a checkout the person kept it out of.
-    crate::worktree::require(params.worktree, opened.worktree.as_ref())?;
+    rho_sessions::worktree::require(params.worktree, opened.worktree.as_ref())?;
     Ok(opened.session)
 }

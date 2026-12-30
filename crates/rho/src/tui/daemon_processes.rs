@@ -12,7 +12,9 @@ use rho_protocol::{
 };
 
 use super::App;
-use crate::tools::process::{Chunk, HostProcessView, LiveProcessSummary, Snapshot, State, Stream};
+use rho_sessions::tools::process::{
+    Chunk, HostProcessView, LiveProcessSummary, Snapshot, State, Stream,
+};
 
 impl App {
     /// Asks the daemon for the session's processes when the rail is due a

@@ -13,7 +13,7 @@ use std::{
 };
 
 use super::tree::{self, LocalState, Target};
-use crate::tools::ui::surface_children;
+use rho_sessions::tools::ui::surface_children;
 
 /// Both dynamic parts of an event, evaluated without dispatching it.
 pub(super) fn payload(surface: &Surface, scope: &Scope, action: &Action) -> Option<Value> {

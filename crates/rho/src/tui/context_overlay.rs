@@ -11,7 +11,7 @@ use ratatui::{
 };
 use rho_providers::model::ModelMetadata;
 
-use crate::app::context_report::{ContextBasis, ContextReport};
+use rho_sessions::app::context_report::{ContextBasis, ContextReport};
 
 use super::{
     command_block::CommandBlock,
@@ -22,7 +22,7 @@ use super::{
     usage_cost::context_fill_percent,
     App, ComposerMode, PanelOverlay,
 };
-use crate::presentation::number::format_token_count;
+use rho_sessions::presentation::number::format_token_count;
 
 const TITLE: &str = "Context";
 const FOOTER: &str = "c copy  Enter/Esc close";

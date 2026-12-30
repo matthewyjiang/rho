@@ -1,11 +1,11 @@
 use super::{command_palette::slash_command_args, paste_burst::normalize_paste, *};
-use crate::presentation::view_model_event::ViewModelEvent;
 use crate::tui::composer_buffer::ComposerEditKey;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::Line;
 use rho_providers::credentials::{
     save_provider_api_key, CredentialError, CredentialResult, MemoryCredentialStore,
 };
+use rho_sessions::presentation::view_model_event::ViewModelEvent;
 use std::time::Instant;
 
 #[path = "tests/activity_phase_tests.rs"]
@@ -61,7 +61,7 @@ pub(super) fn test_bootstrap() -> TuiBootstrap {
             internal_agents: Default::default(),
             favorite_models: Vec::new(),
             max_tool_output_lines: 10,
-            icons: crate::config::IconMode::Plain,
+            icons: rho_sessions::config::IconMode::Plain,
             icon_screen: crate::tui::IconScreen::FontDependent,
             keybindings: Keybindings::default(),
             config_prompt_templates: Default::default(),
@@ -87,7 +87,7 @@ pub(super) fn test_bootstrap() -> TuiBootstrap {
             pending_custom_models: None,
             pending_syntax_warmup: None,
             pending_prompt_history: None,
-            diagnostics: crate::diagnostics::test_diagnostics("openai", "gpt-test"),
+            diagnostics: rho_sessions::diagnostics::test_diagnostics("openai", "gpt-test"),
             herdr: HerdrReporter::default(),
         },
     }
@@ -325,7 +325,7 @@ fn secret_input_masks_api_key() {
 async fn logout_provider_picker_propagates_credential_store_errors() {
     let error = provider_picker::logout_provider_picker(
         &FailingCredentialStore,
-        &crate::config::ProviderConfigs::default(),
+        &rho_sessions::config::ProviderConfigs::default(),
         /*claude_signed_in*/ false,
     )
     .unwrap_err();

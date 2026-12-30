@@ -19,12 +19,10 @@ use crate::{
             worktree::{Pass, Prune, Restore, Restored},
         },
     },
-    caller_context::CallerContext,
     git::test_git::git,
-    workspace::ProjectTrust,
-    worktree::Start,
 };
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::{caller_context::CallerContext, workspace::ProjectTrust, worktree::Start};
 
 /// A repository on `main` and a daemon's sessions, their rho home beside it.
 struct Fixture {
@@ -75,11 +73,11 @@ impl Fixture {
 
     /// The name and path of a worktree added for a session, not loaded.
     async fn worktree(&self) -> (String, PathBuf) {
-        let added = crate::worktree::add(
+        let added = rho_sessions::worktree::add(
             &self.sessions.worktrees.root,
             &self.repository,
             Start::Head,
-            crate::worktree::Allowed::Nothing,
+            rho_sessions::worktree::Allowed::Nothing,
         )
         .await
         .unwrap();
@@ -555,7 +553,7 @@ async fn a_worktree_in_use_or_holding_a_repository_stays_as_it_was() {
         .unwrap();
     cases.push(("running", running, WorktreeRefusal::InUse));
 
-    kept.push(Box::new(crate::worktree::opening(&opening)));
+    kept.push(Box::new(rho_sessions::worktree::opening(&opening)));
     cases.push(("opening", opening, WorktreeRefusal::InUse));
 
     let at = locked.to_str().unwrap();

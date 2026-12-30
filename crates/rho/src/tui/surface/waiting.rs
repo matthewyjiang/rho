@@ -10,17 +10,15 @@ use super::{
     tree::{Properties, Target},
     SurfaceFocus, Surfaces,
 };
-use crate::{
-    tools::ui::walk_surface_parts,
-    tui::{
-        frame_context::FrameContext, line_editor::LineEditor, render::padded_content_width, App,
-        Entry, Theme,
-    },
+use crate::tui::{
+    frame_context::FrameContext, line_editor::LineEditor, render::padded_content_width, App, Entry,
+    Theme,
 };
 use ratatui::{
     layout::Rect,
     text::{Line, Span},
 };
+use rho_sessions::tools::ui::walk_surface_parts;
 
 #[derive(Clone)]
 pub(super) struct Destination {

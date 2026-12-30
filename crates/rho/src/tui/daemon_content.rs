@@ -2,7 +2,7 @@
 
 use rho_protocol::{ContentBlock, PlanEntry, PlanStatus};
 
-use crate::tools::todo::{TodoItem, TodoList, TodoStatus};
+use rho_sessions::tools::todo::{TodoItem, TodoList, TodoStatus};
 
 /// A user message's blocks as the transcript shows them, one per line.
 pub(super) fn user_text(content: &[ContentBlock]) -> String {

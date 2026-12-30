@@ -63,16 +63,16 @@ use super::{
     reopen::FirstTurn,
     writing, LoadedSession, SessionLimit, Sessions,
 };
-use crate::{
-    app::{mesh::addressed::Addressed, session_options, session_runtime::CurrentModel},
+use rho_other_agents::grant_limits::ModeCap;
+use rho_other_agents::permission::PermissionMode;
+use rho_sessions::{
+    app::{session_address::Addressed, session_options, session_runtime::CurrentModel},
     caller_context::CallerContext,
 };
-use crate::{
+use rho_sessions::{
     workspace::{ProjectTrust, ProjectTrusts},
     worktree::Allowed,
 };
-use rho_other_agents::grant_limits::ModeCap;
-use rho_other_agents::permission::PermissionMode;
 
 /// What a session's job keeps of its last opening, to open it again with no
 /// client. No field can hold a variable, a server or a credential. A field
@@ -264,7 +264,7 @@ impl SavedOpening {
         workspace: &Path,
     ) -> Result<Self, NotUnattended> {
         let may_define_hooks =
-            || !workspace.is_dir() || crate::hooks::project_may_have_hooks(workspace);
+            || !workspace.is_dir() || rho_sessions::hooks::project_may_have_hooks(workspace);
         let mut opening = self.clone();
         match setting {
             Some(true) => {}
@@ -284,7 +284,7 @@ impl SavedOpening {
     /// Who lets git start what its repository names, for a worktree of the
     /// session that rho adds back while it trusts hooks as `trust` says.
     pub(super) fn allowed(&self, trust: ProjectTrust) -> Allowed {
-        crate::permission_policy::worktree_programs(trust, Some(self.permission_mode.0))
+        rho_sessions::permission_policy::worktree_programs(trust, Some(self.permission_mode.0))
     }
 
     /// The mode the session was last in.

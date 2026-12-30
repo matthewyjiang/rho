@@ -1,18 +1,16 @@
 use std::{path::Path, sync::Arc};
 
 use super::*;
-use crate::{
-    app::daemon_host::{
-        jobs::{JobRegistry, JobStore},
-        sessions::{
-            test_sessions::{isolated_delete_home, load, sessions_folder, Load, TEST_BUDGET},
-            LoadedSession,
-        },
+use crate::app::daemon_host::{
+    jobs::{JobRegistry, JobStore},
+    sessions::{
+        test_sessions::{isolated_delete_home, load, sessions_folder, Load, TEST_BUDGET},
+        LoadedSession,
     },
-    session::Session as StoredSession,
 };
 use rho_bot::test_support::{Fake, CHANNEL};
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::session::Session as StoredSession;
 
 fn sessions(home: &Path, bots: Bots) -> Arc<Sessions> {
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home).unwrap()));

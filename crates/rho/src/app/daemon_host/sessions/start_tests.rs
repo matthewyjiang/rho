@@ -19,8 +19,8 @@ use crate::app::daemon_host::{
     },
     wire::session_to_wire,
 };
-use crate::settled_file::clock;
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::settled_file::clock;
 
 /// Bounds each wait on an explicit signal; never the way a test syncs.
 const TEST_BUDGET: Duration = Duration::from_secs(5);

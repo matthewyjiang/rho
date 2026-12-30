@@ -8,14 +8,14 @@ use super::{
     super::wire::session_to_wire, background_history::BackgroundHistory,
     pull_request_wake::PullRequestWake, Sessions,
 };
-use crate::{
+use rho_bot::BotRegistry;
+use rho_sessions::{
     app::{
         lost_work::LostInbox,
         triggers::{TriggerInbox, Triggers},
     },
     browser::Browsers,
 };
-use rho_bot::BotRegistry;
 
 #[derive(Clone, Copy)]
 pub(super) struct RunServices<'a> {

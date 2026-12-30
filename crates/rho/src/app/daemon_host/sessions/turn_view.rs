@@ -18,7 +18,7 @@ use super::{
     },
     failed, PromptStart, UNEXPECTED_STOP,
 };
-use crate::{
+use rho_sessions::{
     app::{
         session_commands,
         session_events::FeedEvent,

@@ -8,40 +8,39 @@ use rho_protocol::{
 use rho_sdk::CancellationToken;
 
 use super::*;
-use crate::app::agent_binding::CapacityClass;
 use crate::{
-    app::{
-        daemon_host::{
-            jobs::{JobRegistry, JobStore, TurnRecord},
-            sessions::{
-                feed::ResumeFrom,
-                limit::SessionLimit,
-                new::RemoteStarter,
-                prompt_keys::KeyDigest,
-                pull_request_wake::watch_for_tests,
-                queue::{tests::message, Owner},
-                test_connection::connect_person,
-                test_sessions::{
-                    isolated_delete_home, load, load_budgeted, load_on, prompts_shown, until, Load,
-                    TEST_BUDGET,
-                },
-                turn::PromptStart,
+    app::daemon_host::{
+        jobs::{JobRegistry, JobStore, TurnRecord},
+        sessions::{
+            feed::ResumeFrom,
+            limit::SessionLimit,
+            new::RemoteStarter,
+            prompt_keys::KeyDigest,
+            pull_request_wake::watch_for_tests,
+            queue::{tests::message, Owner},
+            test_connection::connect_person,
+            test_sessions::{
+                isolated_delete_home, load, load_budgeted, load_on, prompts_shown, until, Load,
+                TEST_BUDGET,
             },
+            turn::PromptStart,
         },
-        session_runtime::HangUntilCancel,
-        triggers::By,
     },
-    caller_context::CallerContext,
     git::test_git::git,
-};
-use crate::{
-    session::Session as StoredSession,
-    tools::process::{KeepWarm, ProcessRole},
 };
 use rho_bot::test_support::{Fake, CHANNEL, JOHN, OWNER};
 use rho_other_agents::grant_limits::{ModeCap, Workspaces};
 use rho_other_agents::permission::PermissionMode;
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::app::agent_binding::CapacityClass;
+use rho_sessions::{
+    app::{session_runtime::HangUntilCancel, triggers::By},
+    caller_context::CallerContext,
+};
+use rho_sessions::{
+    session::Session as StoredSession,
+    tools::process::{KeepWarm, ProcessRole},
+};
 
 // Covers: work stopped by a limit or a refusal told as done, or an end told as
 // another kind than it was

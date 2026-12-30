@@ -24,7 +24,7 @@ use super::{
     reopen::{not_found, parse_session, saved_file, unknown_engine},
     LoadedSession, SessionJob, Sessions,
 };
-use crate::{
+use rho_sessions::{
     app::{
         session_events::row_user_message_id,
         session_runtime::{

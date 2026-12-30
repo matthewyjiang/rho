@@ -5,7 +5,7 @@
 use rho_protocol::{self as wire, Published, Publisher, StreamEvent};
 
 use super::{super::ANSWER_LIMIT, deferred};
-use crate::{
+use rho_sessions::{
     app::session_events::{encoded_len, Deferrables, OwedSurfaces, SavedTranscript},
     tools::ui::SurfaceViewer,
 };

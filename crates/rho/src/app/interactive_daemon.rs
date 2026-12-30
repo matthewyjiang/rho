@@ -12,9 +12,11 @@
 
 use std::path::Path;
 
-use crate::{added_dirs::AddedDirs, cli::Cli, config::Config, tui};
+use crate::{cli::Cli, tui};
+use rho_sessions::{added_dirs::AddedDirs, config::Config};
 
-use super::{super::agent_binding::BoundAgent, StartupSession};
+use super::StartupSession;
+use rho_sessions::app::agent_binding::BoundAgent;
 
 /// Resumes the session `startup` names in the daemon, which starts when
 /// none runs, and attaches to it, or connects for a new one its first
@@ -33,10 +35,10 @@ pub(super) async fn open(
         ChildThreads, IdleWake, ModelRef, SessionChange, SessionPart, SessionSetup, SignIn,
     };
 
-    use crate::{
+    use crate::tui::LaunchChange;
+    use rho_sessions::{
         app::{session_options::reasoning_to_wire, LaunchFlag, SettingOrigins},
         session::Session,
-        tui::LaunchChange,
     };
 
     let Cli {
@@ -115,7 +117,7 @@ pub(super) async fn open(
     .filter_map(|(part, left_out)| left_out.then_some(part))
     .collect();
     // Startup read it a moment ago; it loads unless edited since.
-    let config_file = std::sync::Arc::new(crate::app::read_config_file()?);
+    let config_file = std::sync::Arc::new(rho_sessions::app::read_config_file()?);
     let launch = tui::DaemonLaunch {
         cwd: cwd.to_path_buf(),
         agent: agent.clone(),
@@ -204,8 +206,10 @@ pub(super) async fn open(
 /// The options a new session of `launch` starts with, as its config and
 /// its agent give them: the commands it lists before its MCP servers
 /// connect, as the daemon's would.
-async fn new_options(launch: &tui::DaemonLaunch) -> crate::app::session_options::DraftOptions {
-    use crate::app::session_options::{available_auths, DraftOptions};
+async fn new_options(
+    launch: &tui::DaemonLaunch,
+) -> rho_sessions::app::session_options::DraftOptions {
+    use rho_sessions::app::session_options::{available_auths, DraftOptions};
 
     // A session that lists none still opens, and its daemon lists them.
     let commands = launch.drafted_commands().await.unwrap_or_else(|error| {
@@ -215,7 +219,7 @@ async fn new_options(launch: &tui::DaemonLaunch) -> crate::app::session_options:
     DraftOptions::new(
         (*launch.config).clone(),
         available_auths(std::sync::Arc::new(
-            crate::credential_store::AppCredentialStore,
+            rho_sessions::credential_store::AppCredentialStore,
         ))
         .await,
         commands,
@@ -226,12 +230,12 @@ async fn new_options(launch: &tui::DaemonLaunch) -> crate::app::session_options:
 /// Resuming `session`. It runs as the agent it was saved as, so `--agent`
 /// may only name that one.
 fn resumed(
-    session: crate::session::SessionTarget,
+    session: rho_sessions::session::SessionTarget,
     agent: &Option<String>,
     bound: &BoundAgent,
 ) -> anyhow::Result<rho_protocol::SessionId> {
     if agent.is_some() {
-        crate::session::Session::validate_launch_agent_of(&session, bound.definition())?;
+        rho_sessions::session::Session::validate_launch_agent_of(&session, bound.definition())?;
     }
     Ok(rho_protocol::SessionId::new(session.id))
 }

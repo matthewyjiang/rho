@@ -14,13 +14,14 @@ use rho_protocol::{
 };
 
 use super::{bot_work::NotOpened, engine::Engine, inputs::Answered, LoadedSession, Sessions};
-use crate::{
-    app::{daemon_http::device_pair::machine_name, session_events::card},
+use crate::app::daemon_http::device_pair::machine_name;
+use rho_bot::paths::BotPlace;
+use rho_bot::{BotSession, Bots, Ended, Refused, WorkSession};
+use rho_sessions::{
+    app::session_events::card,
     display_transcript::{DisplayRow, NotificationRow},
     hooks::Presence,
 };
-use rho_bot::paths::BotPlace;
-use rho_bot::{BotSession, Bots, Ended, Refused, WorkSession};
 
 /// The wait before the next look while something is open: the chat may not
 /// have opened, or a delete that failed took it out of the daemon.

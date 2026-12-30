@@ -17,8 +17,8 @@ use super::{
     waiting::Destination,
     Editing, Keyboard, SurfaceEntry, SurfaceFocus, SurfaceView, Surfaces,
 };
-use crate::drafts::DraftOwner;
 use crate::tui::{line_editor::LineEditor, tool_call_batch::LiveToolKey, App, ComposerMode, Entry};
+use rho_sessions::drafts::DraftOwner;
 
 /// What a press on a control says while its answer is with the session.
 const ANSWER_SENT: &str = "answer already sent";

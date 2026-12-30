@@ -73,7 +73,7 @@ pub(super) enum UiOutput {
     UsageLimits(Option<rho_protocol::LimitsSectionId>, LimitsFetchResult),
     DoctorProbe(DoctorProbeOutcome),
     InfoRuntimes(Result<Vec<String>, JoinError>),
-    InfoTree(Result<anyhow::Result<crate::session::tree::SessionTreeFacts>, JoinError>),
+    InfoTree(Result<anyhow::Result<rho_sessions::session::tree::SessionTreeFacts>, JoinError>),
     SpendLoad(super::spend_overlay::LoadResult),
     DiffPatch(usize, anyhow::Result<Vec<rho_protocol::display::DiffRow>>),
     Changelog(Result<ChangelogFetchResult, JoinError>),

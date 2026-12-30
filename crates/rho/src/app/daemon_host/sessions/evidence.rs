@@ -7,7 +7,7 @@ use rho_protocol::{ErrorCode, RpcError, SessionEvidenceParams, SessionEvidenceRe
 use serde_json::Value;
 
 use super::Sessions;
-use crate::{
+use rho_sessions::{
     app::row_locations,
     session::{
         search::{for_linked, Request, LINKED_BUDGET},
@@ -34,7 +34,7 @@ impl Sessions {
                 "a linked machine searches this machine alone, none it is linked with".to_owned(),
             ));
         }
-        let root = crate::session::session_root_in(&self.rho_home);
+        let root = rho_sessions::session::session_root_in(&self.rho_home);
         let stopping = self.stopping.clone();
         let result = tokio::task::spawn_blocking(move || {
             // Also for a reconcile: the machine that asks gives up after 10 s

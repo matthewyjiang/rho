@@ -39,7 +39,6 @@ use super::{
 };
 use crate::{
     app::{
-        config_repository::ConfigRepository,
         daemon_listen::record::{self, ListenAddress, ListenRecord, Serves},
         http_guard::{is_private, validate_name, AllowedHost},
         mcp_server::token_store,
@@ -49,6 +48,7 @@ use crate::{
         find_services, DaemonPaths, ServiceFiles, ServiceManager, LAUNCHD_LABEL, SYSTEMD_UNIT,
     },
 };
+use rho_sessions::app::config_repository::ConfigRepository;
 
 /// The bridge's port when setup picks its address: the one `docs/daemon.md`
 /// gives the bridge, beside `rho mcp serve --http`'s 8765.
@@ -308,7 +308,7 @@ pub(super) fn keep_running_after_logout(service: &ServiceFiles) -> Linger {
 /// connection.
 pub(super) fn keyring_warning(service: &ServiceFiles) -> anyhow::Result<Option<&'static str>> {
     Ok((service.manager == ServiceManager::Systemd
-        && crate::credential_store::configured_backend()? == CredentialStoreBackend::Os)
+        && rho_sessions::credential_store::configured_backend()? == CredentialStoreBackend::Os)
         .then_some(
             "the bridge's tokens are in the OS keyring, which stays locked after a reboot until you log in to the desktop; for a bridge that answers from boot, run `rho credential-store set file` and set it up again",
         ))
@@ -468,7 +468,8 @@ pub(crate) async fn store_to_name(
         "the running daemon is rho {running}; run `rho daemon restart`, which interrupts running turns and then continues them, and then this again"
     );
     let status = daemon.client.request::<StatusAnswered>(&StatusParams {});
-    let own = crate::credential_store::wire::backend(status.await?.status.credential_store.store);
+    let own =
+        rho_sessions::credential_store::wire::backend(status.await?.status.credential_store.store);
     Ok(store.filter(|_| store != own))
 }
 

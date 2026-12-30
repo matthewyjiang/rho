@@ -37,13 +37,13 @@ use super::{
     peer_wake::ask_of,
     LoadedSession, Sessions,
 };
-use crate::app::{
+use rho_other_agents::question_id::QuestionId;
+use rho_sessions::app::{
     peer_sessions::{PassedUp, Receipt},
     self_questions::{Answer, AnswerInbox, Asked, Form, SelfQuestions},
     session_runtime::{SessionRuntime, TurnControl},
 };
-use crate::tools::questionnaire_tool::{answer_content, form, form_answers};
-use rho_other_agents::question_id::QuestionId;
+use rho_sessions::tools::questionnaire_tool::{answer_content, form, form_answers};
 
 /// A session's side of its watcher.
 pub(super) struct OwnQuestions {

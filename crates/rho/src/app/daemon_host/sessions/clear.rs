@@ -1,13 +1,13 @@
 //! Clears what deleted sessions left in Rho's databases and job records (see
-//! [`crate::session::clearing`]), while the daemon runs.
+//! [`rho_sessions::session::clearing`]), while the daemon runs.
 
 use std::{collections::HashSet, path::Path};
 
 use rho_sdk::SessionId;
 
 use super::Sessions;
-use crate::{
-    app::daemon_host::jobs::JobSubject,
+use crate::app::daemon_host::jobs::JobSubject;
+use rho_sessions::{
     session::{
         clearing::{self, Gone},
         Session as StoredSession,
@@ -182,7 +182,7 @@ impl Sessions {
         &self,
         work: impl FnOnce(&Path) -> anyhow::Result<T> + Send + 'static,
     ) -> anyhow::Result<T> {
-        let root = crate::session::session_root_in(&self.rho_home);
+        let root = rho_sessions::session::session_root_in(&self.rho_home);
         tokio::task::spawn_blocking(move || work(&root)).await?
     }
 }

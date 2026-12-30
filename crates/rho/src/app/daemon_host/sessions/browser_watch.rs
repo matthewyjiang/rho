@@ -8,7 +8,7 @@ use rho_protocol::{
 };
 
 use super::Sessions;
-use crate::browser::WatchRefused;
+use rho_sessions::browser::WatchRefused;
 
 impl Sessions {
     /// Starts watching the session's tab. A session that is not loaded, or

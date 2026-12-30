@@ -9,7 +9,7 @@ use ratatui::{
     Terminal,
 };
 
-use crate::keybindings::ReservedComposerKey;
+use rho_sessions::keybindings::ReservedComposerKey;
 
 use super::{
     activity, history_cache::HistoryRenderSettings, screen_layout::ScreenLayout, App, ComposerMode,

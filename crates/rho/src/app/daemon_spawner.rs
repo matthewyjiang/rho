@@ -12,7 +12,7 @@ pub(super) struct CheckedSpawner(pub(super) daemon::ProcessSpawner);
 
 impl daemon::DaemonSpawner for CheckedSpawner {
     fn check<'a>(&'a self, paths: &'a DaemonPaths) -> daemon::SpawnFuture<'a> {
-        if let Err(error) = crate::credential_store::environment_backend() {
+        if let Err(error) = rho_sessions::credential_store::environment_backend() {
             let error = std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 format!("RHO_CREDENTIAL_STORE in this environment: {error}"),

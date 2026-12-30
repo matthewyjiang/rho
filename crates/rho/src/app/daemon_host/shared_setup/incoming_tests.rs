@@ -17,7 +17,7 @@ use crate::app::daemon_host::shared_setup::tests::{
     all_but_limited, bring, call, change, edit, get, held, id, limited, reset, restarted, sharing,
     start, stopping, store, timeout, writer, TIMEOUT,
 };
-use crate::settled_file::clock;
+use rho_sessions::settled_file::clock;
 
 /// A change `writer` made without having seen any other.
 fn change_by(writer: &SharedWriter, seconds: u64) -> SharedRecord {

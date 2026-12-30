@@ -24,7 +24,7 @@ use rho_sdk::{hooks::HookDispatcher, CancellationToken, SessionId};
 use tokio::sync::mpsc;
 
 use super::{acp_tools::ServedTools, inputs::Asker, LoadedSession, Sessions};
-use crate::app::{
+use rho_sessions::app::{
     session_runtime::{SessionEvent, SessionRuntime, TurnControl},
     subagent_host_input::{OpenChildQuestions, SubagentHostInputRequest},
 };

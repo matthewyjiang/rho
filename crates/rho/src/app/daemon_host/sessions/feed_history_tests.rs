@@ -2,14 +2,12 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, EntryId, ErrorCode, HistoryEvent};
 
 use super::fit_message;
-use crate::app::{
-    daemon_host::sessions::feed::{
-        replay::surfaces_tests::{self, feed_of, CREATE},
-        tests::{idle_feed, notice, saved, saved_ended, shown},
-    },
-    session_events::{Boundary, SavedTranscript},
+use crate::app::daemon_host::sessions::feed::{
+    replay::surfaces_tests::{self, feed_of, CREATE},
+    tests::{idle_feed, notice, saved, saved_ended, shown},
 };
-use crate::session::settled_turn::TurnEnd;
+use rho_sessions::app::session_events::{Boundary, SavedTranscript};
+use rho_sessions::session::settled_turn::TurnEnd;
 
 fn id(entry: &str) -> EntryId {
     EntryId::new(entry)

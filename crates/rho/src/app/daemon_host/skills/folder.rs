@@ -11,7 +11,7 @@ use rho_protocol::{ConfigRevision, SkillFile};
 use sha2::{Digest, Sha256};
 
 use super::super::text_file;
-use crate::{paths::opens_another_entry, skills::SKILL_FILE};
+use rho_sessions::{paths::opens_another_entry, skills::SKILL_FILE};
 
 /// A skill's folder as it was read.
 ///

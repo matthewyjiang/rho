@@ -5,8 +5,12 @@ use std::{
 };
 
 mod access;
+mod identity;
+mod private_dir;
 mod replace;
 
+pub use identity::FileIdentity;
+pub use private_dir::{prepare_private_dir, verify_private_dir, PrivateDirError};
 #[cfg(feature = "test-support")]
 pub use replace::meanwhile;
 pub use replace::{

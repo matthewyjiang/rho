@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{JobId, JobKind, JobState, JobSummary};
 
 use super::{drive_row, shown_drives};
-use crate::tools::workflow_tracker::WorkflowRailSummary;
+use rho_sessions::tools::workflow_tracker::WorkflowRailSummary;
 use rho_workflow::{RunId, RunLifecycle, WorkflowOutcome};
 
 fn drive(id: &str, run: RunId, created_at: u64, state: JobState) -> JobSummary {

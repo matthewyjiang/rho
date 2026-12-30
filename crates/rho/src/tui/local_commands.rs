@@ -1,4 +1,4 @@
-use {crate::commands::CommandInvocation, crate::export};
+use {crate::export, rho_sessions::commands::CommandInvocation};
 
 use super::{App, Entry};
 

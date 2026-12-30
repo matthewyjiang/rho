@@ -13,6 +13,7 @@ name = "rho"
 path = "src/main.rs"
 
 [dependencies]
+rho-sessions = { path = "internal/rho-sessions", default-features = false }
 rho-bot = { path = "internal/rho-bot" }
 rho-gateways = { path = "internal/rho-gateways" }
 rho-other-agents = { path = "internal/rho-other-agents" }
@@ -44,7 +45,6 @@ toml = "1.1"
 # Edits config.toml in place so saves keep the user's comments and key order.
 toml_edit = { version = "0.25", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
-async-trait = "0.1"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 txm = { version = "0.1.6", default-features = false, features = ["ratatui"] }
 ratatui-image = { version = "12.0.0", default-features = false, features = ["crossterm"] }
@@ -55,17 +55,13 @@ image = { version = "0.25.6", default-features = false, features = ["png", "jpeg
 # (crossterm-rs/crossterm#1126, rho #1286).
 crossterm = { version = "0.29.0", features = ["event-stream", "osc52", "use-dev-tty"] }
 futures-util = { version = "0.3", features = ["io", "sink"] }
-# Names the SSE item type in rmcp's StreamableHttpClient trait (tools/mcp/http_client.rs).
-sse-stream = "0.2"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 rustls = { workspace = true }
-rustls-platform-verifier = "0.7"
 # Signs the ES256 token APNs takes (`app/push/jwt.rs`); already rustls's
 # crypto provider, so no new crate.
 ring = "0.17"
 regex = "1"
 rusqlite = { version = "0.44", features = ["fallible_uint", "hooks"] }
-keyring = "4.1.2"
 rand = "0.10"
 sha2 = "0.11"
 hmac = "0.13"
@@ -78,13 +74,9 @@ subtle = "2"
 zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
 zeroize = { version = "1", features = ["derive"] }
 digest-io = "0.1"
-starlark = "=0.14.3"
 schemars = "1"
 base64 = "0.23"
 url = "2"
-percent-encoding = "2"
-# Strips escape sequences from tool output; clap already builds it.
-anstream = { version = "1", default-features = false }
 libc = "0.2"
 unicase = "2"
 unicode-normalization = "0.1"
@@ -133,7 +125,6 @@ rmcp = { version = "3.11", default-features = false, features = [
 # Finds an MCP server's executable on its session's PATH (#1659).
 which = "8"
 http = "1"
-jsonschema = { version = "0.66", default-features = false }
 # `rho acp` reads and writes stdio through it, as the ACP SDK's `Stdio` does
 # (app/acp/transport.rs).
 blocking = "1.6"
@@ -173,10 +164,11 @@ default = ["bundled-sqlite", "browser"]
 # The daemon's browser and `rho browser install`. Without it, rho still reads
 # `[browser]` config but has no browser.
 # The browser reads the user's proxy settings as reqwest does.
-browser = ["dep:rho-browser", "hyper-util/client-proxy", "hyper-util/client-proxy-system"]
-bundled-sqlite = ["rusqlite/bundled", "rho-providers/bundled-sqlite"]
+browser = ["rho-sessions/browser", "dep:rho-browser", "hyper-util/client-proxy", "hyper-util/client-proxy-system"]
+bundled-sqlite = ["rho-sessions/bundled-sqlite", "rusqlite/bundled", "rho-providers/bundled-sqlite"]
 
 [dev-dependencies]
+rho-sessions = { path = "internal/rho-sessions", default-features = false, features = ["test-support"] }
 rho-bot = { path = "internal/rho-bot", features = ["test-support"] }
 rho-gateways = { path = "internal/rho-gateways", features = ["test-support"] }
 rho-other-agents = { path = "internal/rho-other-agents", features = ["test-support"] }

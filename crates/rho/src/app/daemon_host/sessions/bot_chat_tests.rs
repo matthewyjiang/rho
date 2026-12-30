@@ -18,32 +18,32 @@ use std::{
 };
 
 use super::*;
-use crate::app::{
-    daemon_host::{
-        jobs::{JobEvent, JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},
-        sessions::{
-            prompt_keys::KeyDigest,
-            queue::{tests::message, Message, Owner},
-            reopen::parse_session,
-            start::{Entered, StartedTurn},
-            suggestion::PersonTurn,
-            test_connection::connect_person,
-            test_sessions::{insert, isolated_delete_home, opened, opened_waking, until, Load},
-            turn::TurnInput,
-            LoadedSession, OpenWith,
-        },
+use crate::app::daemon_host::{
+    jobs::{JobEvent, JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},
+    sessions::{
+        prompt_keys::KeyDigest,
+        queue::{tests::message, Message, Owner},
+        reopen::parse_session,
+        start::{Entered, StartedTurn},
+        suggestion::PersonTurn,
+        test_connection::connect_person,
+        test_sessions::{insert, isolated_delete_home, opened, opened_waking, until, Load},
+        turn::TurnInput,
+        LoadedSession, OpenWith,
     },
+};
+use rho_bot::{test_support::Fake, Asker, BotSession, Part, REMINDER};
+use rho_pull_requests::ScriptedForge;
+use rho_sessions::app::{
     peer_sessions::{PeerTurnEnd, Receipt},
     prompt_content::Prompt,
     unix_ms,
 };
-use crate::{
+use rho_sessions::{
     caller_context::CallerContext,
     session::{session_root_in, Session as StoredSession},
     tools::ui::SurfaceRequest,
 };
-use rho_bot::{test_support::Fake, Asker, BotSession, Part, REMINDER};
-use rho_pull_requests::ScriptedForge;
 
 // Covers: a request paid for a next message suggested in the bot's chat,
 // which shows none

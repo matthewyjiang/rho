@@ -6,7 +6,7 @@
 use std::{future::Future, sync::Arc};
 
 use super::{options::available_auths, LoadedSession};
-use crate::app::session_runtime::SessionRuntime;
+use rho_sessions::app::session_runtime::SessionRuntime;
 
 impl LoadedSession {
     /// After `runtime`'s tool list changed as its tool sources attached:

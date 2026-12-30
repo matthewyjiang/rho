@@ -7,13 +7,11 @@ use super::{
     command_block::CommandBlock,
     App, Entry,
 };
-use crate::{
-    changelog::{
-        bundled_current_display, fetch_latest_display, parse_request, ChangelogDisplay,
-        ChangelogRequest, ChangelogSource,
-    },
-    commands::CommandInvocation,
+use crate::changelog::{
+    bundled_current_display, fetch_latest_display, parse_request, ChangelogDisplay,
+    ChangelogRequest, ChangelogSource,
 };
+use rho_sessions::commands::CommandInvocation;
 
 pub(super) type ChangelogFetchResult = anyhow::Result<ChangelogDisplay>;
 

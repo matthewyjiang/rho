@@ -50,10 +50,7 @@ use rho_protocol::{
     SessionListParams, SessionPart, SubagentRef,
 };
 
-use super::{
-    daemon_client::Daemon,
-    shutdown_signal::{ShutdownSignals, TerminalClosed},
-};
+use super::daemon_client::Daemon;
 use crate::{
     cli::Cli,
     herdr::{HerdrReporter, HerdrSource},
@@ -61,6 +58,7 @@ use crate::{
 use auth::LoginFlight;
 use host_features::{NegotiatedFeatures, Turns};
 use requests::{Launch, LaunchHost};
+use rho_sessions::app::shutdown_signal::{ShutdownSignals, TerminalClosed};
 use sessions::{Close, IfOpen, Sessions, Started};
 
 /// Outbound ACP host port: session updates, permission prompts, and
@@ -267,7 +265,7 @@ pub(super) struct Adapter {
 impl Adapter {
     fn new(cli: &Cli) -> anyhow::Result<Self> {
         let cwd = std::env::current_dir()?;
-        let added_dirs = crate::added_dirs::launch_added_dirs(&cli.add_dirs, &cwd)?;
+        let added_dirs = rho_sessions::added_dirs::launch_added_dirs(&cli.add_dirs, &cwd)?;
         let without = [
             (cli.no_tools, SessionPart::Tools),
             (cli.no_system_prompt, SessionPart::SystemPrompt),
@@ -389,7 +387,7 @@ impl Started {
 pub(super) async fn run(cli: Cli) -> anyhow::Result<()> {
     // Probe stdin before the transport starts reading it. See
     // `stdin_is_terminal`.
-    let _ = crate::stdio::stdin_is_terminal();
+    let _ = rho_sessions::stdio::stdin_is_terminal();
     // Installed before the host can reach this agent, so a stop signal
     // always detaches its sessions.
     let mut stops = ShutdownSignals::install()?;

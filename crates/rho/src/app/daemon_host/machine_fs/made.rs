@@ -128,7 +128,7 @@ impl MadeFolders {
         OpeningIn {
             folders: self,
             folder: folder.to_owned(),
-            _in_worktree: crate::worktree::opening(folder),
+            _in_worktree: rho_sessions::worktree::opening(folder),
         }
     }
 
@@ -168,8 +168,8 @@ impl MadeFolders {
     /// Whether any session is saved in workspace `folder`, by a rho outside
     /// the daemon too, which no job names. One that cannot be told counts.
     fn has_saved_session(&self, folder: &Path) -> bool {
-        let saved = crate::session::session_root_in(&self.rho_home)
-            .join(crate::session::workspace_key(folder));
+        let saved = rho_sessions::session::session_root_in(&self.rho_home)
+            .join(rho_sessions::session::workspace_key(folder));
         match std::fs::read_dir(saved) {
             Ok(mut entries) => entries.next().is_some(),
             Err(error) => error.kind() != io::ErrorKind::NotFound,
@@ -187,7 +187,7 @@ impl MadeFolders {
 pub(in crate::app::daemon_host) struct OpeningIn<'a> {
     folders: &'a MadeFolders,
     folder: PathBuf,
-    _in_worktree: crate::worktree::Opening,
+    _in_worktree: rho_sessions::worktree::Opening,
 }
 
 impl Drop for OpeningIn<'_> {

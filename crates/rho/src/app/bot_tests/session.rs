@@ -10,12 +10,12 @@ use rho_sdk::{
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-use crate::{
+use rho_other_agents::permission::PermissionMode;
+use rho_pull_requests::PullRequestInbox;
+use rho_sessions::{
     app::policy::AppPolicy,
     tools::{channel_shell::TOOL_NAME, sdk_registry::AppToolSet},
 };
-use rho_other_agents::permission::PermissionMode;
-use rho_pull_requests::PullRequestInbox;
 
 const SESSION: &str = "session";
 
@@ -39,17 +39,22 @@ pub async fn obeying(fake: &Fake) -> (Bots, ChannelSession, ToolHost) {
 
 /// The tools of `session` on a model that searches by itself.
 fn channel_tools(session: &ChannelSession, pull_requests: Option<&PullRequestInbox>) -> AppToolSet {
-    let config = crate::config::Config {
-        conversation_model: Some(crate::config::ConversationModel::new(
+    let config = rho_sessions::config::Config {
+        conversation_model: Some(rho_sessions::config::ConversationModel::new(
             "openai",
             "gpt-5.5",
             "openai-api-key",
-            crate::config::AuthOrigin::Configured,
+            rho_sessions::config::AuthOrigin::Configured,
         )),
         ..Default::default()
     };
     let mut tools = AppToolSet::disabled();
-    tools.add_channel_tools(session, pull_requests, &config);
+    tools.add_channel_tools(
+        crate::tools::sessions::host(),
+        session,
+        pull_requests,
+        &config,
+    );
     tools.bind_session_search(SESSION);
     tools
 }
@@ -579,7 +584,7 @@ async fn it_runs_commands_only_while_it_may_and_on_its_projects() {
     bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await.unwrap();
     assert!(is_offered());
     {
-        let _other = crate::tools::channel_shell::RUNNING.lock().await;
+        let _other = rho_sessions::tools::channel_shell::RUNNING.lock().await;
         let refused = run().await.unwrap_err();
         assert!(refused.contains("Limit reached: 1 command"), "{refused}");
     }

@@ -5,8 +5,9 @@ use std::sync::Arc;
 use rho_protocol::BotLevel;
 use serde_json::json;
 
-use crate::{app::unix_ms, git::test_git::git};
+use crate::git::test_git::git;
 use rho_pull_requests::{PullRequests, ScriptedForge};
+use rho_sessions::app::unix_ms;
 
 // Covers: news told in another place than where it was asked for, twice, to
 // nobody because whoever asked may not ask any more or its turn began another
@@ -53,7 +54,7 @@ async fn news_is_told_once_in_each_place_that_asked() {
     forge.set_open("acme/shop#12", &[], &["lint"]);
     polled(2).await;
     while let Some(watch) = next() {
-        assert!(crate::app::pull_request_news::updates(watch.news()).contains("lint"));
+        assert!(rho_sessions::app::pull_request_news::updates(watch.news()).contains("lint"));
         session.turn_began(Asker::Watcher(watch.ask.clone()));
         session.post("It failed.", &[]).await.unwrap();
         bots.news_was_told(CHANNEL, &watch, /*finished*/ true);

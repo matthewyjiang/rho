@@ -11,33 +11,33 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
+use crate::app::daemon_host::{
+    jobs::{
+        JobId, JobRegistry, JobState, JobStore, StarterNotice, TurnEnd, TurnRecord, WordChange,
+        WorkLeft,
+    },
+    sessions::{
+        acp_turns::{settings::tests::claude_code, AcpTurns},
+        job_record::SessionJobRecord,
+        pull_request_wake::watch_for_tests,
+        test_sessions::{isolated_delete_home, load, opened_unadded, Load},
+    },
+    wire::session_to_wire,
+};
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::grant_limits::Workspaces;
+use rho_pull_requests::ScriptedForge;
+use rho_sessions::{
     app::{
-        daemon_host::{
-            jobs::{
-                JobId, JobRegistry, JobState, JobStore, StarterNotice, TurnEnd, TurnRecord,
-                WordChange, WorkLeft,
-            },
-            sessions::{
-                acp_turns::{settings::tests::claude_code, AcpTurns},
-                job_record::SessionJobRecord,
-                pull_request_wake::watch_for_tests,
-                test_sessions::{isolated_delete_home, load, opened_unadded, Load},
-            },
-            wire::session_to_wire,
-        },
         peer_sessions::{PeerEvent, PeerTurnEnd},
         session_runtime::HangUntilCancel,
     },
     caller_context::{Access, Scope},
 };
-use crate::{
+use rho_sessions::{
     session::{SavedAgent, Session, SessionOrigin, SessionProvenance},
     workspace::{HooksSaid, ProjectTrust},
 };
-use rho_other_agents::agent_runtime::AgentRuntime;
-use rho_other_agents::grant_limits::Workspaces;
-use rho_pull_requests::ScriptedForge;
 
 fn environment(variables: &[(&str, &str)]) -> ClientEnvironment {
     variables
@@ -111,7 +111,7 @@ fn a_saved_session_opens_with_the_rights_it_had() {
     assert_eq!(
         (
             with.hooks,
-            crate::workspace::ProjectTrusts::from_ambient(environment),
+            rho_sessions::workspace::ProjectTrusts::from_ambient(environment),
             CallerContext::from_env(|name| environment.read_os(name)).unwrap(),
             environment.read("PATH"),
             with.grant,

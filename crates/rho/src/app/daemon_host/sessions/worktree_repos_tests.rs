@@ -18,10 +18,12 @@ use crate::{
         },
     },
     git::test_git::git,
+};
+use rho_pull_requests::ScriptedForge;
+use rho_sessions::{
     workspace::ProjectTrust,
     worktree::{Allowed, Start},
 };
-use rho_pull_requests::ScriptedForge;
 
 // Covers: the repositories a session's worktree is added of are those
 // named, by their folders with `/` between parts, each once and in the

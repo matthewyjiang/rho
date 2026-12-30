@@ -4,15 +4,10 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::{Delivered, OwedAs, OwedWord, StarterNotice, Word, WordChange};
-use crate::{
-    app::{
-        daemon_host::jobs::{
-            JobId, JobRecord, JobRegistry, JobStore, TurnEnd, TurnRecord, WorkLeft,
-        },
-        mesh::addressed::Addressed,
-    },
-    caller_context::CallerContext,
+use crate::app::daemon_host::jobs::{
+    JobId, JobRecord, JobRegistry, JobStore, TurnEnd, TurnRecord, WorkLeft,
 };
+use rho_sessions::{app::session_address::Addressed, caller_context::CallerContext};
 
 /// One thing that happens to a reporting session's job.
 #[derive(Clone, Debug)]
@@ -211,14 +206,14 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
                         registry
                             .stop_word(&id, &starter)
                             .map(|stopped| match stopped.stop {
-                                crate::app::peer_sessions::Stop::Unreported { answer } => {
+                                rho_sessions::app::peer_sessions::Stop::Unreported { answer } => {
                                     Some(answer)
                                 }
-                                crate::app::peer_sessions::Stop::Interrupted => None,
-                                crate::app::peer_sessions::Stop::Asking { ask } => {
+                                rho_sessions::app::peer_sessions::Stop::Interrupted => None,
+                                rho_sessions::app::peer_sessions::Stop::Asking { ask } => {
                                     panic!("{name}: asks {ask:?}, which no step does")
                                 }
-                                crate::app::peer_sessions::Stop::Held => {
+                                rho_sessions::app::peer_sessions::Stop::Held => {
                                     panic!("{name}: holds a message, which no step queues")
                                 }
                             });

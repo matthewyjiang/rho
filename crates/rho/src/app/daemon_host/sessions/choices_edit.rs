@@ -13,11 +13,11 @@ use super::{
     },
     LoadedSession, Sessions,
 };
-use crate::app::{
+use rho_other_agents::{agent_runtime::AgentRuntime, permission::PermissionMode};
+use rho_sessions::app::{
     session_options::reasoning_from_wire,
     session_runtime::{config_in_mode, ChildChoice, ChoiceWrite, StartedModel},
 };
-use rho_other_agents::{agent_runtime::AgentRuntime, permission::PermissionMode};
 
 enum Edit {
     Mode(Option<PermissionMode>),
@@ -62,7 +62,7 @@ impl Edit {
         let auths = available_auths(session.environment.credentials()).await;
         let current = (session.runtime == AgentRuntime::Rho).then(|| {
             let model = session.feed.options().model;
-            crate::app::session_runtime::CurrentModel {
+            rho_sessions::app::session_runtime::CurrentModel {
                 provider: model.current.provider,
                 model: model.current.model,
                 auth: model.auth,

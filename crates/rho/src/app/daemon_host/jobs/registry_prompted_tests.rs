@@ -4,10 +4,8 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    app::daemon_host::jobs::{JobStore, StarterNotice, TurnEnd, TurnRecord, WordChange},
-    caller_context::CallerContext,
-};
+use crate::app::daemon_host::jobs::{JobStore, StarterNotice, TurnEnd, TurnRecord, WordChange};
+use rho_sessions::caller_context::CallerContext;
 
 /// What happens to the job.
 #[derive(Clone, Copy)]

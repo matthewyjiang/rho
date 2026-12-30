@@ -26,8 +26,8 @@ use rho_protocol::{
 };
 
 use super::machine::{absolute, failed, log_call, Machine};
-use crate::blocking::host_work as blocking;
 use rho_other_agents::client_variables;
+use rho_sessions::blocking::host_work as blocking;
 
 mod kept;
 mod modes;

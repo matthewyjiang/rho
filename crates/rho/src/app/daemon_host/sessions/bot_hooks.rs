@@ -7,9 +7,9 @@
 use rho_protocol::{ErrorCode, PromptedBy, RpcError};
 
 use super::{LoadedSession, Sessions};
-use crate::hooks::HookConfigError;
 use rho_bot::BotSession;
 use rho_other_agents::paths::{home_dir, shown_folder};
+use rho_sessions::hooks::HookConfigError;
 
 /// `problem` as part of a sentence.
 pub(super) fn wrong_hook(problem: &HookConfigError) -> String {

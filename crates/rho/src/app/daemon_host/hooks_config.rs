@@ -1,7 +1,7 @@
 //! `rho/hooks/config/*`: the user's or a project's hooks file read and
 //! edited one `[[hook]]` at a time, for a settings screen that adds, edits,
 //! turns off, or removes one hook. The text edits are
-//! `crate::hooks::apply_hook_changes`; the revision, lock, check, and write
+//! `rho_sessions::hooks::apply_hook_changes`; the revision, lock, check, and write
 //! are the store's (`hooks_store.rs`), as for `rho/hooks/file/*`.
 //!
 //! A project's file is found as `rho/hooks/list` finds it, and a write is
@@ -20,7 +20,7 @@ use super::{
     hooks_store::{HooksStore, HooksTarget, Replacement},
     sessions::Workspace,
 };
-use crate::hooks::HookEditError;
+use rho_sessions::hooks::HookEditError;
 
 /// Answers `rho/hooks/config/get`.
 pub(super) fn get(
@@ -30,9 +30,8 @@ pub(super) fn get(
     let snapshot = store.snapshot(&target_of(store, &params.scope)?)?;
     let hooks = match snapshot.text()? {
         None => Vec::new(),
-        Some(text) => {
-            crate::hooks::hook_entries(text).map_err(|error| refused(&snapshot.path, error))?
-        }
+        Some(text) => rho_sessions::hooks::hook_entries(text)
+            .map_err(|error| refused(&snapshot.path, error))?,
     };
     Ok(HooksConfigGetResponse::new(
         snapshot.path,
@@ -52,7 +51,7 @@ pub(super) async fn set(
     let target = target_of(store, &params.scope)?;
     let revision = store
         .edit(&target, &params.revision, |current| {
-            crate::hooks::apply_hook_changes(current.text()?, &params.changes)
+            rho_sessions::hooks::apply_hook_changes(current.text()?, &params.changes)
                 .map(Replacement::Edited)
                 .map_err(|error| refused(&current.path, error))
         })

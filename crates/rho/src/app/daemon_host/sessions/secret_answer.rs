@@ -9,7 +9,7 @@ use rho_protocol::{AskFingerprint, ErrorCode, InputRequestId, RpcError, SecretVa
 use zeroize::Zeroizing;
 
 use super::{inputs::invalid, LoadedSession};
-use crate::tools::request_secret::SecretTarget;
+use rho_sessions::tools::request_secret::SecretTarget;
 
 /// Gives `value` to secret ask `request`'s target. The request stays open
 /// while the value is put there and is answered once it is. An empty value,

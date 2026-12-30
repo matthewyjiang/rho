@@ -321,7 +321,7 @@ fn title(job: Option<&JobSummary>, saved: Option<&DetailedSessionSummary>) -> St
     let title = filled(live.and_then(|live| live.title.as_ref()))
         .or_else(|| filled(saved.and_then(|saved| saved.summary.title.as_ref())))
         // As plain text: the message may be Markdown.
-        .or_else(|| crate::title::placeholder(saved?.summary.first_user_message.as_deref()?))
+        .or_else(|| rho_sessions::title::placeholder(saved?.summary.first_user_message.as_deref()?))
         .or_else(|| job.map(daemon_job::title))
         .unwrap_or_else(|| "New session".to_owned());
     title.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -346,7 +346,7 @@ fn facts(job: &JobSummary) -> Vec<String> {
     if let Some(live) = &job.live {
         facts.push(live.model.model.clone());
         if let Some(cost) = live.usage.and_then(|usage| usage.cost_usd_micros) {
-            facts.push(crate::presentation::number::format_usd(cost));
+            facts.push(rho_sessions::presentation::number::format_usd(cost));
         }
     }
     facts

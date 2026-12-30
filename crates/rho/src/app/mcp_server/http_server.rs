@@ -66,8 +66,8 @@ use crate::app::{
     http_refusal_log::RefusalLog,
     http_upgrade::{adopted_listener, Drain, Upgrade},
     server_log::ServerLog,
-    session_control::Limits,
 };
+use rho_sessions::app::session_policy::Limits;
 
 /// The log of `rho mcp serve --http`.
 const LOG: ServerLog = ServerLog::Stderr("rho mcp serve");

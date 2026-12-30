@@ -1,5 +1,6 @@
 use super::*;
-use crate::{commands::COMMANDS, tui::tests::test_app};
+use crate::tui::tests::test_app;
+use rho_sessions::commands::COMMANDS;
 
 // Covers: a mistyped command is told from a word that only looks like one,
 // so `/modle` is not sent to the model and `/tmp` is.

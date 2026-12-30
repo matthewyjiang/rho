@@ -22,10 +22,10 @@ use super::{
     reopen::parse_session,
     Entered, KeyDigest, LoadedSession, OpenWith, Sessions, TurnTask,
 };
-use crate::app::{prompt_content::Prompt, unix_ms};
 pub(in crate::app::daemon_host) use install::GuestInstalls;
 use pack::Pack;
 use rho_bot::Asker;
+use rho_sessions::app::{prompt_content::Prompt, unix_ms};
 
 const ADDRESS: &str = "127.0.0.1:8788";
 const LIFETIME: Duration = Duration::from_hours(1);

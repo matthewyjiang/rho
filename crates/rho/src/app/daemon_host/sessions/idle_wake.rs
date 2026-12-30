@@ -43,7 +43,7 @@ use super::{
     awaited::AwaitedWork, restart_resume, DaemonTurn, Entered, LoadedSession, OpenWith, Sessions,
     TurnTask,
 };
-use crate::app::session_runtime::{BackgroundWait, SessionRuntime};
+use rho_sessions::app::session_runtime::{BackgroundWait, SessionRuntime};
 
 /// A session's side of its watcher.
 pub(super) struct IdleWatch {

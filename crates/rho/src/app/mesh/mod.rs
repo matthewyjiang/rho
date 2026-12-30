@@ -1,7 +1,7 @@
 //! Machines: this daemon as one of a person's linked rho daemons
 //! (`rho/mesh/*`, `docs/mesh.md`): its own identity (`identity.rs`), which
 //! every hello and status names, how it names a session here or on another
-//! machine (`addressed.rs`), the machines linked with it (`store.rs`), what
+//! machine (`session_address.rs`), the machines linked with it (`store.rs`), what
 //! each may do here (`grants.rs`), linking with another (`link.rs`),
 //! keeping each link up (`supervisor.rs`) by dialing the other's bridge
 //! (`dial.rs`), each step of reaching a bridge bounded (`dial_budget.rs`),
@@ -14,7 +14,6 @@
 //! still expect to hear of (`expected.rs`). Whether this machine accepts a
 //! device or a machine a linked machine vouches for (`vouch.rs`).
 
-pub(crate) mod addressed;
 pub(crate) mod children;
 mod dial;
 pub(crate) mod dial_budget;

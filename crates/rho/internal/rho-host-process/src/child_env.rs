@@ -35,6 +35,15 @@ const BASE_NAMES: &[&str] = &[
 const RHO_HOME_NAME: &str = "RHO_HOME";
 const RUNTIME_DIR_NAME: &str = "XDG_RUNTIME_DIR";
 
+/// A nested rho uses the serving daemon's runtime root without changing
+/// XDG_RUNTIME_DIR for the rest of the command.
+pub const DAEMON_RUNTIME_ENV: &str = "RHO_DAEMON_RUNTIME_DIR";
+
+/// An empty override selects the home fallback even when the client has a runtime directory.
+pub fn daemon_runtime_root(env: impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
+    env(DAEMON_RUNTIME_ENV).or_else(|| env(RUNTIME_DIR_NAME))
+}
+
 /// Names [`apply_base`] may give a child, part of the hook spawn contract
 /// that diagnostics print before a project is trusted.
 pub fn base_names() -> impl Iterator<Item = &'static str> {

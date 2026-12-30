@@ -24,25 +24,23 @@ use super::{
     open::OpenedSession,
     LoadedSession, Owner, SavedOpening, Sessions,
 };
-use crate::{
-    app::{
-        daemon_host::{
-            jobs::{Admission, JobId, JobRecord, TurnRecord},
-            wire::session_to_wire,
-        },
-        session_runtime::{
-            idle_woken_runtime_on, reporting_runtime_on, unattended_runtime_on,
-            unsaved_unattended_runtime_on, HangUntilCancel, QuestionSupport,
-        },
+use crate::app::daemon_host::{
+    jobs::{Admission, JobId, JobRecord, TurnRecord},
+    wire::session_to_wire,
+};
+use rho_other_agents::grant_limits::Workspaces;
+use rho_sessions::{
+    app::session_runtime::{
+        idle_woken_runtime_on, reporting_runtime_on, unattended_runtime_on,
+        unsaved_unattended_runtime_on, HangUntilCancel, QuestionSupport,
     },
     caller_context::{Access, CallerContext, Scope},
     config::Config,
 };
-use crate::{
+use rho_sessions::{
     session::{SessionOrigin, SessionProvenance},
     session_environment::SessionEnvironment,
 };
-use rho_other_agents::grant_limits::Workspaces;
 
 // The catalog resolves the process-wide RHO_HOME. Give each delete test its
 // own store without changing the environment of other library tests.
@@ -186,7 +184,7 @@ pub(super) async fn load_owned(
 pub(super) async fn load_browsing(
     sessions: &Sessions,
     root: &TempDir,
-    browser: crate::browser::SessionBrowser,
+    browser: rho_sessions::browser::SessionBrowser,
 ) -> Arc<LoadedSession> {
     let session = opened(
         sessions,
@@ -356,7 +354,7 @@ pub(super) async fn opened(
                 .start_turn(
                     &job,
                     TurnRecord::starting(/*key*/ None),
-                    crate::caller_context::CallerContext::ROOT,
+                    rho_sessions::caller_context::CallerContext::ROOT,
                 )
                 .unwrap();
         }
@@ -422,7 +420,7 @@ pub(super) async fn opened_unadded(
             let questions = runtime
                 .self_questions()
                 .expect("a reporting session's questions");
-            let form = crate::tools::questionnaire_tool::form(
+            let form = rho_sessions::tools::questionnaire_tool::form(
                 serde_json::json!({"questions": [{"id": "color", "question": "Which color?", "choices": ["Red", "Blue"]}]}),
             )
             .expect("a form");

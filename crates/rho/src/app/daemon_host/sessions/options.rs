@@ -1,6 +1,6 @@
 //! A daemon session's options on the wire: its settings and their choices,
 //! and the commands its prompts run, which the ACP adapter (#1670) and the
-//! TUI client (#1667) render. [`crate::app::session_options`] builds them
+//! TUI client (#1667) render. [`rho_sessions::app::session_options`] builds them
 //! with the daemon's commands; this keeps each session's feed current.
 
 use std::sync::Arc;
@@ -10,8 +10,8 @@ use rho_protocol as wire;
 use super::engine::Engine;
 use super::{LoadedSession, Sessions};
 use crate::app::daemon_host::jobs::JobAgent;
-pub(super) use crate::app::session_options::available_auths;
-use crate::{
+pub(super) use rho_sessions::app::session_options::available_auths;
+use rho_sessions::{
     app::{
         session_options::{self, CommandMenu},
         session_runtime::{
@@ -38,7 +38,7 @@ impl LoadedSession {
             .mcp
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            crate::app::session_mcp::SessionMcp::of(runtime);
+            rho_sessions::app::session_mcp::SessionMcp::of(runtime);
         self.background.refresh(runtime);
         // Before the options, so a client knows whose they are; the job's
         // record keeps it for a list that names the agent once the session

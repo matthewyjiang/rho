@@ -38,8 +38,6 @@ mod shutdown;
 mod spawn;
 mod spawn_env;
 mod stop;
-#[cfg(debug_assertions)]
-pub(crate) mod test_owner;
 #[cfg(test)]
 pub(crate) mod test_support;
 
@@ -59,7 +57,6 @@ pub(crate) use login_session::{restart_moves_into_gui, LoginSession};
 pub(crate) use paths::{DaemonPaths, SocketFound};
 pub(crate) use pipe::{pipes, Opener, Pipes};
 pub(crate) use platform::Stream as RawStream;
-pub(crate) use platform::{upload_component, uploads::Dir as UploadDir};
 pub(crate) use served_here::ending_here;
 // For an HTTP server an upgrade started on Windows (`app::http_upgrade`).
 #[cfg(windows)]
@@ -71,14 +68,12 @@ pub(crate) use platform::{current_user_sid, end_process, keep_user_services_runn
 pub(crate) use platform::process_image;
 // Named outside this module only by the Unix tests of what `rho doctor`
 // reports.
-#[cfg(target_os = "linux")]
-pub(crate) use platform::isolate_process_helper;
 #[cfg(all(test, unix))]
 pub(crate) use platform::DaemonPathError;
 pub(crate) use platform::{
     account_lock_path, create_private_file, limit_memory_arenas, lock_account_file,
-    prepare_private_dir, raise_open_file_limit, release_freed_memory, stderr_is_journal_stream,
-    FileIdentity, StopRequests, REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
+    raise_open_file_limit, release_freed_memory, stderr_is_journal_stream, StopRequests,
+    REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
 };
 #[cfg(unix)]
 pub(crate) use platform::{adopt, reap_exited_children, set_close_on_exec};

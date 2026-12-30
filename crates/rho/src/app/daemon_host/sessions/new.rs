@@ -37,25 +37,27 @@ use super::{
     worktree_repos::{self, needs_programs, NotOpened, ReadOn},
     Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
-use crate::{
+use crate::app::{
+    daemon_host::{runtimes, wire::session_to_wire},
+    daemon_http::device_pair::machine_name,
+};
+use rho_bot::paths::BotPlace;
+use rho_other_agents::{agent_runtime::AgentRuntime, permission::PermissionMode};
+use rho_sessions::{
     agent::SessionAge,
     app::{
         agent_binding::{root_host_tools, AgentBinder, ExternalAgent, LaunchTools},
-        daemon_host::{runtimes, wire::session_to_wire},
-        daemon_http::device_pair::machine_name,
-        mesh::addressed::Addressed,
+        session_address::Addressed,
         session_runtime::StartedSessionDefaults,
     },
     display_transcript::NotificationRow,
 };
-use crate::{
+use rho_sessions::{
     session::{Session as StoredSession, SessionTarget},
     session_environment::SessionEnvironment,
     workspace::{HooksSaid, ProjectTrust},
     worktree::Allowed,
 };
-use rho_bot::paths::BotPlace;
-use rho_other_agents::{agent_runtime::AgentRuntime, permission::PermissionMode};
 
 /// The agent a new session runs as and what runs it, given the `runtime`
 /// and `agent` its client named. On rho's loop the agent may not be another
@@ -70,7 +72,7 @@ fn runtime_agent(
     let invalid = |message: String| RpcError::new(ErrorCode::InvalidParams, message);
     let named = agent
         .as_deref()
-        .and_then(crate::agent::session_agent_runtime);
+        .and_then(rho_sessions::agent::session_agent_runtime);
     let Some(runtime) = runtime else {
         return Ok((agent, named.unwrap_or(AgentRuntime::Rho)));
     };
@@ -94,7 +96,7 @@ async fn worktree_external(
     agent: Option<&str>,
     runtime: AgentRuntime,
     workspace: &Path,
-    global: &crate::config::Config,
+    global: &rho_sessions::config::Config,
     with: &OpenWith,
 ) -> anyhow::Result<ExternalAgent> {
     let id = match agent {
@@ -113,19 +115,19 @@ async fn worktree_external(
 /// reads plugin manifests from a checkout the session won't run in.
 fn worktree_agent(
     runtime: AgentRuntime,
-    config: &crate::config::Config,
+    config: &rho_sessions::config::Config,
     with: &OpenWith,
 ) -> anyhow::Result<ExternalAgent> {
     let definition = runtime
         .session_agent()
-        .and_then(crate::agent::builtin_definition)
+        .and_then(rho_sessions::agent::builtin_definition)
         .context("missing built-in session agent")?;
     AgentBinder::bind_session(
         definition.into(),
         (runtime, SessionAge::New),
         root_host_tools(config, LaunchTools::All),
         config,
-        crate::credential_store::credentials(&with.environment).as_ref(),
+        rho_sessions::credential_store::credentials(&with.environment).as_ref(),
     )?
     .into_external()
     .map_err(|_| anyhow::anyhow!("{runtime}'s session agent runs on rho's own loop"))
@@ -434,7 +436,7 @@ impl Sessions {
                 let request = StartRequest {
                     workspace: workspace.path(),
                     agent: agent.as_deref(),
-                    trust: crate::workspace::ProjectTrusts::from_ambient(&with.environment),
+                    trust: rho_sessions::workspace::ProjectTrusts::from_ambient(&with.environment),
                     choosing: &choosing.id,
                     chosen: chosen.runtime,
                     names: match (&with.setup.model, &runtime) {
@@ -512,7 +514,7 @@ impl Sessions {
                             .map(|(owner, choice)| (&owner.id, choice.permission_mode)),
                     )?;
                 }
-                let start = crate::worktree::Start::of(global.worktree_from_remote);
+                let start = rho_sessions::worktree::Start::of(global.worktree_from_remote);
                 let allowed = match persons_own {
                     true => Allowed::All,
                     false => {
@@ -530,7 +532,10 @@ impl Sessions {
                                 parent.as_ref().and_then(|id| self.loaded_mode(id))
                             }
                         };
-                        crate::permission_policy::worktree_programs(with.hooks.decide(trust), mode)
+                        rho_sessions::permission_policy::worktree_programs(
+                            with.hooks.decide(trust),
+                            mode,
+                        )
                     }
                 };
                 let found = self
@@ -655,7 +660,7 @@ impl Sessions {
             if persons_own
                 && with.hooks == HooksSaid::Nothing
                 && opened.global.trust_project_hooks.is_none()
-                && crate::hooks::project_may_have_hooks(runtime.cwd())
+                && rho_sessions::hooks::project_may_have_hooks(runtime.cwd())
             {
                 runtime.card_with_next_turn(hooks_off_card());
             }
@@ -668,8 +673,8 @@ impl Sessions {
             parent_address: started_by,
             started_by_machine,
             keeping: match opened.engine.persistence() {
-                crate::session::SessionPersistence::Saved => Keeping::Stored,
-                crate::session::SessionPersistence::Ephemeral => Keeping::MemoryOnly,
+                rho_sessions::session::SessionPersistence::Saved => Keeping::Stored,
+                rho_sessions::session::SessionPersistence::Ephemeral => Keeping::MemoryOnly,
             },
             // A session that opens under a limit keeps it: no later
             // prompt widens it (#1796).

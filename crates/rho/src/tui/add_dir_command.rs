@@ -24,7 +24,7 @@ impl App {
             )));
             return Ok(());
         }
-        let dir = match crate::added_dirs::resolve(
+        let dir = match rho_sessions::added_dirs::resolve(
             std::path::Path::new(raw),
             &self.info.runtime.cwd,
             rho_other_agents::paths::home_dir().as_deref(),

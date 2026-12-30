@@ -6,7 +6,7 @@ use rho_protocol::BotLevel;
 use rho_tools::SeenFiles;
 use serde_json::json;
 
-use crate::tools::channel_shell::TOOL_NAME;
+use rho_sessions::tools::channel_shell::TOOL_NAME;
 
 // Covers: work asked for by an account that may not, in a folder nobody
 // allowed, with more than a person reads, or as part of telling how other work

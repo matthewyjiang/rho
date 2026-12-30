@@ -3,7 +3,7 @@ use pretty_assertions::assert_eq;
 use rho_sdk::model::ModelUsage;
 
 use super::{usd_micros, Spend, TurnCost};
-use crate::usage::{report::Valuation, session_tokens::request_tokens};
+use rho_sessions::usage::{report::Valuation, session_tokens::request_tokens};
 
 fn turn() -> TurnCost {
     TurnCost::unpriced()

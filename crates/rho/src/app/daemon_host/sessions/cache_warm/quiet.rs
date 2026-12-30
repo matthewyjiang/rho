@@ -32,17 +32,15 @@ use rho_protocol::DeleteWork;
 use rho_sdk::CancellationToken;
 
 use super::{now, KeepWarm, Warming, HOLD_POLL};
-use crate::{
-    app::{
-        daemon_host::sessions::{
-            engine::Engine,
-            handoff::{self, NotHandedOff},
-            hold::Held,
-            queued::Queued,
-            LoadedSession, TurnSlot,
-        },
-        session_runtime::CancelCause,
-    },
+use crate::app::daemon_host::sessions::{
+    engine::Engine,
+    handoff::{self, NotHandedOff},
+    hold::Held,
+    queued::Queued,
+    LoadedSession, TurnSlot,
+};
+use rho_sessions::{
+    app::session_runtime::CancelCause,
     quiet_compaction::{quiet_step, CachedPrefix, QuietStep},
 };
 

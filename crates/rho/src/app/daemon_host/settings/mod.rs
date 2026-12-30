@@ -14,7 +14,7 @@
 //! ([`ConfigStore::config_to_open`]), and fails otherwise, rather than run
 //! on the last good values: a session opened after an edit never runs on
 //! the config before it. A read just after someone else changed the file
-//! waits until it stops changing ([`crate::settled_file`]); one still
+//! waits until it stops changing ([`rho_sessions::settled_file`]); one still
 //! changing then fails such an open too, and leaves turns the last good
 //! values.
 //!
@@ -52,7 +52,7 @@ use self::{
     file::{Contents, Edit},
     writer_run::WriterRun,
 };
-use crate::{
+use rho_sessions::{
     app::agent_concurrency::AgentConcurrency,
     config::{
         agent_revision, agent_schema, agent_values, apply_agent_changes, apply_config_edit,
@@ -469,7 +469,7 @@ fn listed(errors: &[WireError]) -> String {
         .join("\n")
 }
 
-fn log_warnings(path: &Path, warnings: &[crate::config::ConfigWarning]) {
+fn log_warnings(path: &Path, warnings: &[rho_sessions::config::ConfigWarning]) {
     for warning in warnings {
         tracing::warn!(path = %path.display(), "{}", warning.message());
     }

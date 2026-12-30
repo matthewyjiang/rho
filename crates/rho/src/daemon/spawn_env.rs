@@ -7,7 +7,7 @@
 //! variables allowed here, which say where its files are, how it reaches the
 //! network, and how the daemon itself is set up. Everything a session needs
 //! from a client arrives with that client's requests instead (see
-//! [`crate::session_environment`]): its API keys, its choice of credential
+//! [`rho_sessions::session_environment`]): its API keys, its choice of credential
 //! store, and where it keeps its Ollama device key among them, so none is
 //! listed here.
 //!
@@ -58,9 +58,9 @@ const FIXTURE_PREFIXES: &[&str] = &["RHO_AUTOMATION_TEST_", "RHO_TUI_TEST_", "RH
 const FIXTURE_PREFIXES: &[&str] = &[];
 
 /// What a test sandbox tells the daemon its clients start: the test that
-/// owns it ([`super::test_owner`]). Release builds pass none.
+/// owns it ([`rho_host_process::test_owner`]). Release builds pass none.
 #[cfg(debug_assertions)]
-const TEST_HARNESS: &[&str] = &[super::test_owner::VARIABLE];
+const TEST_HARNESS: &[&str] = &[rho_host_process::test_owner::VARIABLE];
 #[cfg(not(debug_assertions))]
 const TEST_HARNESS: &[&str] = &[];
 

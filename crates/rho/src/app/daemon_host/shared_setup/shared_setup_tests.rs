@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::*;
-use crate::app::agent_concurrency::AgentConcurrency;
+use rho_sessions::app::agent_concurrency::AgentConcurrency;
 
 pub(super) const TIMEOUT: &str = "questionnaire.timeout_seconds";
 

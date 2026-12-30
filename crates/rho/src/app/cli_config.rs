@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tracing::Instrument;
 
-use super::agent_binding::settlement::ProviderRefreshStatus;
+use rho_sessions::app::agent_binding::settlement::ProviderRefreshStatus;
 
 #[path = "cli_config_draft.rs"]
 mod draft;
@@ -10,11 +10,6 @@ use draft::CliDraft;
 pub(super) use draft::ProviderWithoutModel;
 use {
     crate::cli::{Cli, Command, TriggersCommand},
-    crate::config::{
-        provider_auth_with_credentials, provider_auths_with_credentials, unchosen_auth, Config,
-        ConversationModel, ProviderConfigs,
-    },
-    crate::model_aliases::ResolvedModelReference,
     rho_providers::credentials::{self, CredentialStore},
     rho_providers::model::{
         catalog,
@@ -25,6 +20,11 @@ use {
         },
     },
     rho_providers::provider::{self, ProviderAuthKind, ProviderModelSource},
+    rho_sessions::config::{
+        provider_auth_with_credentials, provider_auths_with_credentials, unchosen_auth, Config,
+        ConversationModel, ProviderConfigs,
+    },
+    rho_sessions::model_aliases::ResolvedModelReference,
 };
 
 pub(super) fn validate(cli: &Cli) -> anyhow::Result<()> {
@@ -513,7 +513,7 @@ fn apply_provider_override(
     let profile = inferred_auth(provider, /*model*/ None, draft.named_auth(), store)
         .ok_or_else(|| anyhow::anyhow!("unknown provider '{provider}' for --provider"))?;
     let provider = profile.provider_name();
-    crate::config::ensure_serves_chat(provider)?;
+    rho_sessions::config::ensure_serves_chat(provider)?;
     let model = if has_model_override {
         None
     } else if let Some(model) = catalog::default_model_for_provider(provider) {

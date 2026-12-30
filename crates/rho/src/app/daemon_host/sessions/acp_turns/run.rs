@@ -20,7 +20,6 @@ use super::{
     heard::{Told, TurnObserver},
     AcpTurns, UnsentPrompt,
 };
-use crate::app::{agent_binding::CliRunInputs, session_events::ExternalEvents};
 use rho_other_agents::{
     acp_runtime::person::{Attendance, Heard, Person},
     ambient::Ambient,
@@ -29,6 +28,7 @@ use rho_other_agents::{
     run_artifacts::{JournalStart, PromptRecord},
     subagent::{RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
+use rho_sessions::app::{agent_binding::CliRunInputs, session_events::ExternalEvents};
 
 impl AcpTurns {
     /// The sink keeps a sender until its last write, even when it detached.

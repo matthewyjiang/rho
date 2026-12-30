@@ -13,11 +13,11 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 
 use super::super::turn::UNSAVED_COMPACTION;
 use super::{model_selection, setting_error, Applied};
-use crate::app::{
-    daemon_host::sessions::{cost, LoadedSession},
-    session_runtime::{ModelSwitch, SessionRuntime, UnplannedHandoff, UnsavedCompaction},
+use crate::app::daemon_host::sessions::{cost, LoadedSession};
+use rho_sessions::app::session_runtime::{
+    ModelSwitch, SessionRuntime, UnplannedHandoff, UnsavedCompaction,
 };
-use crate::{config::Config, display_transcript::side_label};
+use rho_sessions::{config::Config, display_transcript::side_label};
 
 /// A `model` change, as [`wire::SessionChange::Model`] asks for it.
 pub(super) struct ModelChange<'a> {

@@ -11,7 +11,7 @@ use std::{
 use rho_protocol as wire;
 
 use super::{ConfigStore, LoadedSession};
-use crate::browser::{
+use rho_sessions::browser::{
     view::{BrowserState, BrowserView, Driver},
     Browsers,
 };

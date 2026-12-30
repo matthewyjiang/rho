@@ -5,10 +5,10 @@ use std::fs;
 use crate::tui::DefaultTerminal;
 
 use super::*;
-use crate::agent::{save_definition, SaveDefinitionError};
 use crate::tui::text_input::{AgentField, TextInput};
 use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_other_agents::prompt_policy::PromptPolicy;
+use rho_sessions::agent::{save_definition, SaveDefinitionError};
 
 impl App {
     /// Handles Enter on an agent in the `/agents` picker.
@@ -36,7 +36,7 @@ impl App {
                 return Ok(());
             }
         };
-        use crate::agent::AgentAccess;
+        use rho_sessions::agent::AgentAccess;
         let access = AgentAccess::of(entry);
         if access == AgentAccess::ModelOnly {
             self.open_catalog_agent_model_picker(entry);
@@ -82,7 +82,7 @@ impl App {
                 return Ok(());
             }
         };
-        let draft = match crate::agent::parse_definition(&path, value, &original_contents) {
+        let draft = match rho_sessions::agent::parse_definition(&path, value, &original_contents) {
             Ok(draft) => draft,
             Err(error) => {
                 self.insert_entry(&Entry::Error(format!(
@@ -190,7 +190,7 @@ impl App {
     fn open_agent_choice(
         &mut self,
         field: AgentChoiceField,
-        draft: &crate::agent::AgentDefinition,
+        draft: &rho_sessions::agent::AgentDefinition,
     ) {
         if let Some(session) = &mut self.agent_editor_session {
             session.set_phase(AgentEditPhase::Choosing(field));
@@ -297,7 +297,7 @@ impl App {
         self.reopen_agent_field_picker(AGENT_FIELD_MODEL);
     }
 
-    fn open_agent_tools_picker(&mut self, draft: &crate::agent::AgentDefinition) {
+    fn open_agent_tools_picker(&mut self, draft: &rho_sessions::agent::AgentDefinition) {
         if let Some(session) = &mut self.agent_editor_session {
             session.set_phase(AgentEditPhase::PickingTools);
         }
@@ -367,7 +367,7 @@ impl App {
         self.set_status(format!("tools: {}", draft.tools_summary()));
     }
 
-    fn open_agent_model_or_text(&mut self, draft: &crate::agent::AgentDefinition) {
+    fn open_agent_model_or_text(&mut self, draft: &rho_sessions::agent::AgentDefinition) {
         // Claude models are not catalog rows: the CLI resolves the value itself
         // and cannot enumerate models, so the editor offers the family aliases.
         match draft.runtime.runtime() {

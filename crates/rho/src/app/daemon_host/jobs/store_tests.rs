@@ -9,14 +9,12 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::{name_of, JobStore};
-use crate::app::{
-    daemon_host::jobs::{
-        HeldBy, JobEvent, JobId, JobRecord, JobRegistry, JobState, OwedWord, QuestionState,
-        RegisterError, SavedQuestion, SentSteer, TurnEnd, TurnRecord, Word,
-    },
-    mesh::addressed::{here, Addressed},
+use crate::app::daemon_host::jobs::{
+    HeldBy, JobEvent, JobId, JobRecord, JobRegistry, JobState, OwedWord, QuestionState,
+    RegisterError, SavedQuestion, SentSteer, TurnEnd, TurnRecord, Word,
 };
-use crate::caller_context::CallerContext;
+use rho_sessions::app::session_address::{here, Addressed};
+use rho_sessions::caller_context::CallerContext;
 
 fn record(state: JobState) -> JobRecord {
     JobRecord {

@@ -63,7 +63,7 @@ pub(super) struct PaletteCaches {
     /// Matches for the active `@` query.
     file: Option<FileMatchCache>,
     /// Discovered skills for `/` palette matching.
-    pub(super) skills: Option<DiscoveryCache<Vec<crate::skills::Skill>>>,
+    pub(super) skills: Option<DiscoveryCache<Vec<rho_sessions::skills::Skill>>>,
     /// Workspace walk shared by different `@` queries against the same root.
     workspace: WorkspacePathCache,
 }

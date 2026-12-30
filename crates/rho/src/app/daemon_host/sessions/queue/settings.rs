@@ -12,13 +12,11 @@ use rho_protocol::{ErrorCode, RpcError, SessionChange};
 use rho_sdk::SessionId;
 
 use super::Queue;
-use crate::app::{
-    daemon_host::sessions::{
-        acp_turns::AcpTurns, configure::Counted, options::available_auths, LoadedSession, Sessions,
-    },
-    session_runtime::SessionRuntime,
+use crate::app::daemon_host::sessions::{
+    acp_turns::AcpTurns, configure::Counted, options::available_auths, LoadedSession, Sessions,
 };
 use rho_other_agents::{grant_limits::ModeCap, permission::PermissionMode};
+use rho_sessions::app::session_runtime::SessionRuntime;
 
 /// `change`, if it is a setting a later daemon can apply: not one that ends
 /// with the loaded session or depends on its last turn, nor an edit to the

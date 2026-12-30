@@ -7,7 +7,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
-use crate::tools::todo::{TodoList, TodoStatus};
+use rho_sessions::tools::todo::{TodoList, TodoStatus};
 
 use super::{
     overlay_panel::{

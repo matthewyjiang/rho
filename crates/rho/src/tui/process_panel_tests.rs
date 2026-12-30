@@ -5,10 +5,8 @@ use super::{
     command_identity, process_activity, process_trailing_style, ProcessPanel, ProcessPeekTarget,
     QUIET_WARN_AFTER,
 };
-use crate::{
-    tools::process::{LiveProcessSummary, State},
-    tui::{activity, theme::Theme},
-};
+use crate::tui::{activity, theme::Theme};
+use rho_sessions::tools::process::{LiveProcessSummary, State};
 
 fn summary(id: &str, command: &str, elapsed_seconds: u64) -> LiveProcessSummary {
     LiveProcessSummary {

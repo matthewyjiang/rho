@@ -50,7 +50,8 @@ fn a_damaged_journal_is_deleted_without_quoting_it() {
         .set_secret(JOURNAL_ACCOUNT, "{\n\"sync\": 918273}")
         .unwrap();
 
-    let logged = crate::logging::journal_lines(|| assert!(load(&store, NOW).unwrap().is_none()));
+    let logged =
+        rho_sessions::journal::journal_lines(|| assert!(load(&store, NOW).unwrap().is_none()));
     assert!(logged.contains("line=2"), "{logged}");
     assert!(!logged.contains("918273"), "{logged}");
     assert_eq!(store.get_secret(JOURNAL_ACCOUNT).unwrap(), None);

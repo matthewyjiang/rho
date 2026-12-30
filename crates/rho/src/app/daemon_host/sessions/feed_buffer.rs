@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 use rho_protocol::{Seq, StreamEvent};
 
-use crate::app::session_events::Deferrables;
+use rho_sessions::app::session_events::Deferrables;
 
 /// How many bytes of encoded events the buffer keeps for reattaching
 /// clients.

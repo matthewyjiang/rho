@@ -18,7 +18,7 @@ use std::{
 };
 
 use super::LoadedSession;
-use crate::app::prompt_content::PromptContext;
+use rho_sessions::app::prompt_content::PromptContext;
 
 /// Where in the folder of a session another runtime's agent runs its context
 /// is kept.

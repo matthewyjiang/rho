@@ -40,7 +40,8 @@ use rho_protocol::{ErrorCode, RpcError, SessionAddress, TurnId};
 use rho_sdk::SessionId;
 
 use super::{super::jobs::JobId, marks::Sender, LoadedSession, Sessions};
-use crate::app::{daemon_host::jobs::JobRegistry, mesh::addressed::Addressed};
+use crate::app::daemon_host::jobs::JobRegistry;
+use rho_sessions::app::session_address::Addressed;
 
 /// What a message does to the conversations of the session it is sent to,
 /// once its turn started ([`Tally::record`]) or took it ([`Tally::count`]).

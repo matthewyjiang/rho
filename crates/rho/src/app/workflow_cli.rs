@@ -1,31 +1,30 @@
+use rho_sessions::app::session_workflows::{
+    cancel::{request_cancellation, CancellationState},
+    diagnostics::diagnostic_for_error,
+    ops::WorkflowOps,
+};
+use rho_sessions::workflow_planner::{valid_planner_token, PLANNER_WORKER_ENV};
+use rho_workflow::RunLifecycle;
 use std::{
     collections::BTreeMap,
-    io::{self, IsTerminal, Read, Write},
+    io::{self, IsTerminal, Write},
     num::NonZeroUsize,
     path::{Path, PathBuf},
-    process::Stdio,
-    sync::{atomic::AtomicBool, Arc},
-    time::Duration,
 };
 
-use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-
-use crate::presentation::label::short_id;
-use crate::{
-    cli::{Cli, WorkflowCommand, WorkflowDocumentFormat, WorkflowRunFormat},
-    session_environment::SessionEnvironment,
-};
+use crate::cli::{Cli, WorkflowCommand, WorkflowDocumentFormat, WorkflowRunFormat};
+use rho_sessions::presentation::label::short_id;
+use rho_sessions::session_environment::SessionEnvironment;
 use rho_workflow::{
-    planning_limits, CollectedSources, Diagnostic, InputName, PlanInventory, PlanInventoryItem,
-    PlanningLimitValues, PlanningLimits, PreparedPlan, RunInventory, RunInventoryItem,
-    SourceManifest, StarlarkPlanner, WorkflowError, WorkflowResult, WorkflowService, WorkflowStore,
+    planning_limits, Diagnostic, InputName, PlanInventory, PlanInventoryItem, PreparedPlan,
+    RunInventory, RunInventoryItem, SourceManifest, WorkflowError, WorkflowService, WorkflowStore,
     WorkflowValue,
 };
+use serde::Serialize;
 
-use super::{
+use super::{automation, cli_config};
+use rho_sessions::app::{
     agent_binding::{root_host_tools, settlement, LaunchTools},
-    automation, cli_config,
     config_repository::ConfigRepository,
 };
 
@@ -33,47 +32,16 @@ use super::{
 use rho_workflow::driver::WorkflowRunner;
 use rho_workflow::driver::{AttemptRecovery, ResetReason};
 
-#[path = "workflow_cli/cancel.rs"]
-mod cancel;
-#[path = "workflow_cli/discover.rs"]
-pub(crate) mod discover;
 #[path = "workflow_cli/documents.rs"]
 mod documents;
-#[path = "workflow_cli/ops.rs"]
-mod ops;
-#[path = "workflow_cli/plan_host.rs"]
-mod plan_host;
-#[path = "workflow_cli/runtime.rs"]
-mod runtime;
 #[path = "workflow_cli/runtime_present.rs"]
 mod runtime_present;
 #[path = "workflow_cli/runtime_tui.rs"]
 mod runtime_tui;
-#[path = "workflow_cli/tool_service.rs"]
-mod tool_service;
-
-use cancel::run_cancel;
-#[cfg(test)]
-use cancel::{cancellation_state, wait_for_cancellation_ack};
-pub(super) use cancel::{request_cancellation, CancellationState};
 use documents::{run_status, write_plan};
-pub(crate) use ops::WorkflowOps;
-#[cfg(test)]
-pub(super) use plan_host::{resolve_nodes_with_host, AuthorizedPlanHost};
-pub(crate) use runtime::{spawn_background_run, BackgroundRun};
 pub(crate) use runtime_tui::watch_run;
-pub(super) use tool_service::workflow_tool_service;
+mod foreground;
 
-const PLANNER_WORKER_ENV: &str = "RHO_WORKFLOW_PLANNER_WORKER";
-// A 256-bit bearer token authenticates the internal one-shot channel.
-const PLANNER_TOKEN_BYTES: usize = 32;
-const PLANNER_REQUEST_FRAME_BYTES: u64 = 16 * 1024 * 1024;
-pub(super) const PLANNER_RESPONSE_FRAME_BYTES: u64 = 16 * 1024 * 1024;
-const PLANNER_STDERR_BYTES: usize = 64 * 1024;
-// Coarse OS address-space ceiling (RLIMIT_AS except macOS; Windows job
-// ProcessMemoryLimit). Product memory policy is the planning budgets, not this backstop.
-#[cfg(any(all(unix, not(target_os = "macos")), windows))]
-const PLANNER_ADDRESS_SPACE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const WORKFLOW_WIRE_VERSION: u32 = 2;
 pub(super) fn planner_worker_requested(cli: &Cli) -> bool {
     matches!(
@@ -347,11 +315,11 @@ async fn prepare_plan(file: &Path, inputs: &[String], cli: &Cli) -> anyhow::Resu
     // `apply_overrides` picks the auth the plan freezes.
     config.providers.activate()?;
     let config_path = config_repository.absolute_path()?;
-    crate::credential_store::initialize_from_config(&mut config, &config_path)?;
+    rho_sessions::credential_store::initialize_from_config(&mut config, &config_path)?;
     cli_config::apply_overrides(
         &mut config,
         cli,
-        &crate::credential_store::AppCredentialStore,
+        &rho_sessions::credential_store::AppCredentialStore,
     )?;
     settlement::normalize_reasoning(
         &mut config,
@@ -395,13 +363,6 @@ fn parse_inputs(values: &[String]) -> anyhow::Result<BTreeMap<InputName, Workflo
     Ok(inputs)
 }
 
-mod planner_worker;
-
-#[cfg(test)]
-use planner_worker::read_frame_sync;
-pub(crate) use planner_worker::run_planner_worker;
-use planner_worker::valid_planner_token;
-
 async fn run_frozen_plan(
     prefix: &str,
     yes: bool,
@@ -426,7 +387,7 @@ async fn run_frozen_plan(
         ),
     )?;
     let run = ops.create_confirmed_run(&plan)?;
-    runtime::execute_run(
+    foreground::execute_run(
         run,
         rho_workflow::driver::RecoveryDecision::NormalResume,
         output,
@@ -436,7 +397,7 @@ async fn run_frozen_plan(
 }
 
 fn confirm_exact_plan(yes: bool, action: &str) -> anyhow::Result<()> {
-    let terminal = crate::stdio::stdin_is_terminal() && io::stderr().is_terminal();
+    let terminal = rho_sessions::stdio::stdin_is_terminal() && io::stderr().is_terminal();
     match confirmation_requirement(yes, terminal) {
         ConfirmationRequirement::Confirmed => Ok(()),
         ConfirmationRequirement::FlagRequired => {
@@ -498,7 +459,7 @@ async fn run_resume(
             run.manifest.run_id, run.manifest.program_digest.0
         ),
     )?;
-    runtime::execute_run(run, recovery, output, config_path).await
+    foreground::execute_run(run, recovery, output, config_path).await
 }
 
 fn print_recovery_preview(
@@ -541,6 +502,29 @@ fn print_recovery_preview(
     }
 }
 
+#[derive(Serialize)]
+struct CancelDocument {
+    run_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_id: Option<String>,
+    cancellation_state: CancellationState,
+    lifecycle: RunLifecycle,
+}
+
+async fn run_cancel(prefix: &str) -> anyhow::Result<()> {
+    let service = workflow_service()?;
+    let run_id = service.store().resolve_run(prefix)?;
+    let run = service.store().load_run(run_id)?;
+    let rho_home = rho_other_agents::paths::rho_dir()?;
+    let outcome = request_cancellation(&rho_home, run_id, run.state.state.lifecycle).await?;
+    write_json_document(&CancelDocument {
+        run_id: run_id.to_string(),
+        request_id: outcome.request_id,
+        cancellation_state: outcome.state,
+        lifecycle: outcome.lifecycle,
+    })
+}
+
 pub(super) fn workflow_service() -> anyhow::Result<WorkflowService> {
     Ok(WorkflowService::new(WorkflowStore::new(
         &rho_other_agents::paths::rho_dir()?,
@@ -553,139 +537,6 @@ pub(super) fn write_json_document(value: &impl Serialize) -> anyhow::Result<()> 
     serde_json::to_writer(&mut output, value)?;
     output.write_all(b"\n")?;
     Ok(())
-}
-
-#[derive(Clone, Copy)]
-enum DiagnosticAudience {
-    LocalCli,
-    Model,
-}
-
-pub(super) fn diagnostic_for_error(error: &anyhow::Error) -> Diagnostic {
-    diagnostic_for_error_for(error, DiagnosticAudience::LocalCli)
-}
-
-pub(super) fn diagnostic_for_model_error(error: &anyhow::Error) -> Diagnostic {
-    diagnostic_for_error_for(error, DiagnosticAudience::Model)
-}
-
-fn diagnostic_for_error_for(error: &anyhow::Error, audience: DiagnosticAudience) -> Diagnostic {
-    if let Some(error) = error.downcast_ref::<WorkflowError>() {
-        let code = match error {
-            WorkflowError::InvalidId { .. } => "invalid_id",
-            WorkflowError::BudgetExceeded { .. } => "budget_exceeded",
-            WorkflowError::Cycle { .. } => "cycle",
-            WorkflowError::MissingDependency { .. } => "missing_dependency",
-            WorkflowError::NonAncestorReference { .. } => "non_ancestor_reference",
-            WorkflowError::InvalidAccess { .. } => "invalid_access",
-            WorkflowError::Schema { .. } => "schema",
-            WorkflowError::Condition(_) => "condition",
-            WorkflowError::IllegalTransition { .. } => "illegal_transition",
-            WorkflowError::Scheduler(_) => "scheduler",
-            WorkflowError::InvalidModuleLabel { .. } => "invalid_module_label",
-            WorkflowError::SourceOutsideRoot { .. } => "source_outside_root",
-            WorkflowError::SourceSymlink { .. } => "source_symlink",
-            WorkflowError::ImportCycle { .. } => "import_cycle",
-            WorkflowError::MissingWorkflow => "missing_workflow",
-            WorkflowError::UnsupportedValue { .. } => "unsupported_value",
-            WorkflowError::MissingInput(_) => "missing_input",
-            WorkflowError::UnknownInput(_) => "unknown_input",
-            WorkflowError::InvalidInput { .. } => "invalid_input",
-            WorkflowError::Corrupt { .. } => "corrupt",
-            WorkflowError::UnsupportedVersion { .. } => "unsupported_version",
-            WorkflowError::UnsupportedRecord { .. } => "unsupported_record",
-            WorkflowError::LiveRun { .. } => "live_run",
-            WorkflowError::AmbiguousId { .. } => "ambiguous_id",
-            WorkflowError::UnknownId(_) => "unknown_id",
-            WorkflowError::UnsupportedPlatform => "unsupported_platform",
-            WorkflowError::UntrustedDirectory(_) => "untrusted_directory",
-            WorkflowError::Io(_) => "io",
-            WorkflowError::Json(_) => "json",
-            WorkflowError::Starlark(_) => "starlark",
-        };
-        let span = None;
-        Diagnostic {
-            code: code.to_owned(),
-            message: workflow_error_message(error, audience),
-            span,
-        }
-    } else if matches!(audience, DiagnosticAudience::Model) {
-        if error
-            .downcast_ref::<crate::agent::AgentCatalogError>()
-            .is_some()
-        {
-            Diagnostic {
-                code: "agent_catalog".to_owned(),
-                message: "agent catalog is invalid at <redacted>".to_owned(),
-                span: None,
-            }
-        } else {
-            Diagnostic {
-                code: "workflow_cli".to_owned(),
-                message: "workflow operation failed".to_owned(),
-                span: None,
-            }
-        }
-    } else {
-        Diagnostic {
-            code: "workflow_cli".to_owned(),
-            message: error.to_string(),
-            span: None,
-        }
-    }
-}
-
-fn workflow_error_message(error: &WorkflowError, audience: DiagnosticAudience) -> String {
-    if matches!(audience, DiagnosticAudience::Model) {
-        return match error {
-            WorkflowError::SourceOutsideRoot { .. } => {
-                "workflow source path is outside module root: <redacted>".to_owned()
-            }
-            WorkflowError::SourceSymlink { .. } => {
-                "workflow source path contains a symlink: <redacted>".to_owned()
-            }
-            WorkflowError::Corrupt { .. } => {
-                // Corruption reasons can wrap lower-level errors whose text contains
-                // paths. Treat the full reason as path-bearing rather than trying to
-                // identify every host path syntax in arbitrary text.
-                "workflow data is corrupt at <redacted>: <redacted>".to_owned()
-            }
-            WorkflowError::UntrustedDirectory(_) => {
-                "workflow store boundary is not a trusted directory: <redacted>".to_owned()
-            }
-            // These variants contain only static labels, validated portable
-            // identifiers, or measured numbers.
-            WorkflowError::BudgetExceeded { .. }
-            | WorkflowError::Cycle { .. }
-            | WorkflowError::MissingDependency { .. }
-            | WorkflowError::NonAncestorReference { .. }
-            | WorkflowError::MissingWorkflow
-            | WorkflowError::UnsupportedVersion { .. }
-            | WorkflowError::LiveRun { .. }
-            | WorkflowError::UnsupportedRecord { .. }
-            | WorkflowError::UnsupportedPlatform => error.to_string(),
-            WorkflowError::Starlark(_) => "workflow evaluation failed".to_owned(),
-            // Keep these cases opaque. Their strings can contain source text,
-            // lower-level diagnostics, or local paths.
-            WorkflowError::InvalidId { .. }
-            | WorkflowError::InvalidAccess { .. }
-            | WorkflowError::Schema { .. }
-            | WorkflowError::Condition(_)
-            | WorkflowError::IllegalTransition { .. }
-            | WorkflowError::Scheduler(_)
-            | WorkflowError::InvalidModuleLabel { .. }
-            | WorkflowError::ImportCycle { .. }
-            | WorkflowError::UnsupportedValue { .. }
-            | WorkflowError::MissingInput(_)
-            | WorkflowError::UnknownInput(_)
-            | WorkflowError::InvalidInput { .. }
-            | WorkflowError::AmbiguousId { .. }
-            | WorkflowError::UnknownId(_)
-            | WorkflowError::Io(_)
-            | WorkflowError::Json(_) => "workflow operation failed".to_owned(),
-        };
-    }
-    error.to_string()
 }
 
 fn workflow_exit(message: &str) -> anyhow::Error {

@@ -15,10 +15,9 @@ use sha2::{Digest, Sha256};
 use url::{Host, Url};
 use uuid::Uuid;
 
-use crate::{
-    config::Config, credential_store, edit_lock::acquire_edit_lock, usage_limits_cache::Binding,
-};
+use crate::usage_limits_cache::Binding;
 use rho_atomic_file::write_atomically;
+use rho_sessions::{config::Config, credential_store, edit_lock::acquire_edit_lock};
 
 const STORE_ERROR: &str = "could not access the daemon's CLIProxyAPI monitoring credential";
 

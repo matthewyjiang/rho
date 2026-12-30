@@ -6,13 +6,11 @@ use std::sync::atomic::Ordering;
 use rho_protocol::{MessageId, TurnId};
 
 use super::{persist, prompted, JobRegistry, Moved, StartTurnError, UnknownJob, Word};
-use crate::{
-    app::daemon_host::{
-        jobs::{Admission, JobEvent, JobId, SentSteer, TurnEnd, TurnRecord},
-        sessions::KeyDigest,
-    },
-    caller_context::CallerContext,
+use crate::app::daemon_host::{
+    jobs::{Admission, JobEvent, JobId, SentSteer, TurnEnd, TurnRecord},
+    sessions::KeyDigest,
 };
+use rho_sessions::caller_context::CallerContext;
 
 impl JobRegistry {
     /// Starts a new turn, `turn`, on session job `id`, asking for `grant`,

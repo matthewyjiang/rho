@@ -141,7 +141,7 @@ pub(crate) fn cursor_after_reader(
     const LIMIT: Duration = Duration::from_secs(2);
     // After bytes that decode to no event, such as a stray paste end, crossterm
     // reads again without a timeout, which would block until the next key.
-    let _nonblocking = crate::stdio::NonblockingStdin::acquire().ok()?;
+    let _nonblocking = rho_sessions::stdio::NonblockingStdin::acquire().ok()?;
     drop(EventStream::new());
     while crossterm::event::poll(LIMIT).ok()? {
         read_ahead.push_back(crossterm::event::read());

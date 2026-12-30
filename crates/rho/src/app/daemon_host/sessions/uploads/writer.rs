@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 mod names;
 
 use super::{check, invalid, storage_error, Batch, Sessions};
-use crate::session::uploads::{Inventory, Owner, Staging};
+use rho_sessions::session::uploads::{Inventory, Owner, Staging};
 
 pub(super) const CHUNK: u32 = 256 * 1024;
 pub(super) const WRITERS: u64 = 4;

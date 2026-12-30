@@ -7,7 +7,8 @@ use rho_providers::credentials::{
 };
 
 use super::{SecretSync, StoreSource};
-use crate::app::{agent_concurrency::AgentConcurrency, daemon_host::settings::ConfigStore};
+use crate::app::daemon_host::settings::ConfigStore;
+use rho_sessions::app::agent_concurrency::AgentConcurrency;
 
 /// `inner`, except that it refuses every write to `account`.
 pub(super) struct Refusing<S> {
@@ -53,6 +54,6 @@ pub(super) fn settings(home: &Path, file: &str) -> ConfigStore {
     std::fs::write(home.join("config.toml"), file).unwrap();
     ConfigStore::new(
         home,
-        AgentConcurrency::from_config(Some(crate::config::DEFAULT_AGENT_CONCURRENCY)),
+        AgentConcurrency::from_config(Some(rho_sessions::config::DEFAULT_AGENT_CONCURRENCY)),
     )
 }

@@ -27,7 +27,6 @@ use super::{
     sessions::{new_session_modes, session_environment},
     settings::ConfigStore,
 };
-use crate::app::session_events::runtime_model;
 use rho_other_agents::{
     acp_runtime::{
         adapters::{AdapterFacts, ADAPTERS},
@@ -39,6 +38,7 @@ use rho_other_agents::{
     cli_runtime::CliExecutable,
     runtime_options::RuntimeOptions,
 };
+use rho_sessions::app::session_events::runtime_model;
 
 /// Answers `rho/runtime/list` for the client whose environment `params`
 /// carries: every runtime, rho's first.

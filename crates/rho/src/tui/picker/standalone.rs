@@ -1,10 +1,8 @@
 //! Terminal ownership for a picker without a conversation or provider.
 
 use super::{runner, UiPicker};
-use crate::{
-    keybindings::Keybindings,
-    tui::{keyboard_modes, mouse_capture, Theme},
-};
+use crate::tui::{keyboard_modes, mouse_capture, Theme};
+use rho_sessions::keybindings::Keybindings;
 
 pub(in crate::tui) async fn select(
     picker: UiPicker,

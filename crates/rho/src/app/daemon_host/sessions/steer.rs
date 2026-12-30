@@ -4,7 +4,7 @@
 //! A steer answers with the id the run accepted it under, and the session's
 //! live mapper keeps its content until the run applies it, which shows as a
 //! user message carrying that id (see
-//! [`crate::app::session_events::LiveEvents::steered`]). A session an agent
+//! [`rho_sessions::app::session_events::LiveEvents::steered`]). A session an agent
 //! of another runtime runs takes the steer into its turn's run instead, which
 //! journals it as [`rho_other_agents::run_artifacts::AttachmentEvent::Steered`] once the
 //! agent took it ([`super::acp_steer`]). Neither request loads a session:
@@ -44,16 +44,16 @@ use super::{
     sent_by::speaker,
     steer_keys, KeyDigest, LoadedSession, SessionLimit, Sessions,
 };
-use crate::app::{
-    mesh::addressed::Addressed,
-    peer_sessions::Receipt,
-    prompt_content::{steer_input, Prompt},
-    session_events::{steer_to_wire, user_message_id},
-    session_runtime::{stamp_origin, KeptSteer, SteerError},
-};
 use rho_bot::BotSession;
 use rho_other_agents::grant_limits::ModeCap;
 use rho_other_agents::{agent_runtime::AgentRuntime, cli_runtime::CliPrompt};
+use rho_sessions::app::{
+    peer_sessions::Receipt,
+    prompt_content::{steer_input, Prompt},
+    session_address::Addressed,
+    session_events::{steer_to_wire, user_message_id},
+    session_runtime::{stamp_origin, KeptSteer, SteerError},
+};
 
 impl Sessions {
     /// Stages the steer's text and attachments for the running turn's next

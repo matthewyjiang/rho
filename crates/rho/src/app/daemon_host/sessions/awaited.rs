@@ -16,7 +16,8 @@ use std::future::Future;
 use rho_protocol as wire;
 
 use super::{super::jobs::WorkLeft, background::Sources};
-use crate::{
+use rho_pull_requests::PullRequestInbox;
+use rho_sessions::{
     app::{
         boundary_sources::{any_arrived, BoundarySource},
         lost_work::LostInbox,
@@ -32,7 +33,6 @@ use crate::{
         workflow_tracker::{WorkflowRailSummary, WorkflowRunTracker},
     },
 };
-use rho_pull_requests::PullRequestInbox;
 
 /// Whether a session that waits on `awaited` waits on `item` of its
 /// background work between turns, as `rho/session/background/list` says:
@@ -316,7 +316,7 @@ impl AwaitedWork {
             }
             #[cfg(debug_assertions)]
             if let Some(subagents) = &self.subagents {
-                crate::app::quiet_notice_signal::parent_looked(
+                rho_sessions::app::quiet_notice_signal::parent_looked(
                     subagents.undelivered_notices(&self.session_id).len(),
                 );
             }

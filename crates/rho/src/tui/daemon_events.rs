@@ -56,8 +56,8 @@ use super::{
     turn_end::{PastTurn, TurnEnd, TurnEnds},
     StreamKind,
 };
-use crate::presentation::compaction::CompactionUiOutcome;
-use crate::{
+use rho_sessions::presentation::compaction::CompactionUiOutcome;
+use rho_sessions::{
     app::streamed_reply::{MissingReply, StreamedReply},
     cache_warm::WarmProgress,
     commands::SessionEngine,
@@ -218,7 +218,7 @@ pub(super) enum DaemonView {
         result: Result<serde_json::Value, super::daemon_reports::ReportRefusal>,
     },
     /// The hooks the session runs without, all of them.
-    MissingHooks(Vec<crate::hooks::MissingHookView>),
+    MissingHooks(Vec<rho_sessions::hooks::MissingHookView>),
     /// The daemon answered `/hooks`' reload: `refused` says why the session
     /// keeps the hooks it had. The hooks report follows.
     HooksReloaded {

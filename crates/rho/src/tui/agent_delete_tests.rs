@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::super::{tests::test_app, ComposerMode, UiPicker};
-use crate::agent::{AgentOrigin, UserAgentFile};
+use rho_sessions::agent::{AgentOrigin, UserAgentFile};
 
 // Covers: cancelling the confirmation keeps the file and returns to the
 // agents picker.

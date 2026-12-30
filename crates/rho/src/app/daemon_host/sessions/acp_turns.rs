@@ -53,11 +53,18 @@ use super::{
     turn::{DaemonView, Ran},
     LoadedSession,
 };
-use crate::{
+use crate::app::daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event};
+use rho_other_agents::{
+    ambient::Ambient,
+    cli_runtime::{CliPrompt, PromptKind},
+    permission::PermissionMode,
+    run_artifacts::{AttachmentReader, PromptRecord},
+    subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
+};
+use rho_sessions::{
     added_dirs::{saved_dirs, AddedDirs, METADATA_KEY},
     app::{
         agent_binding::ExternalAgent,
-        daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
         prompt_content::{Prompt, PromptContext},
         session_options::available_auths,
         session_runtime::{first_user_message, stamp_origin, TitleJob, TitleState},
@@ -68,13 +75,6 @@ use crate::{
         tree::{MessageKey, ProjectedMessage},
         DeleteOptions, Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance,
     },
-};
-use rho_other_agents::{
-    ambient::Ambient,
-    cli_runtime::{CliPrompt, PromptKind},
-    permission::PermissionMode,
-    run_artifacts::{AttachmentReader, PromptRecord},
-    subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
 
 mod attendance;
@@ -410,7 +410,7 @@ impl AcpTurns {
     /// Rewires the tools the session serves its agent for its mode, with
     /// the classifier models of `config`, as a client set the mode (see
     /// [`ServedTools::reapply`]).
-    pub(super) async fn reapply_served_mode(&mut self, config: crate::config::Config) {
+    pub(super) async fn reapply_served_mode(&mut self, config: rho_sessions::config::Config) {
         if let Some(tools) = &mut self.tools {
             tools.reapply(self.agent.permission_mode(), config).await;
         }
@@ -659,13 +659,14 @@ impl AcpTurns {
         }
         Some(TitleJob::new(
             TitleRequest {
+                session_host: crate::tools::sessions::host(),
                 config,
                 config_path: session.settings.agent_path().to_path_buf(),
                 cwd: self.workspace.clone(),
                 added_dirs: self.added_dirs.clone(),
                 environment: session.environment.clone(),
                 session: self.id.clone(),
-                input: crate::title::session_input(first),
+                input: rho_sessions::title::session_input(first),
             },
             self.file.id().to_owned(),
         ))

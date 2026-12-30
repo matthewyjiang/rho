@@ -2,15 +2,17 @@
 
 use std::{cmp::Reverse, str::FromStr};
 
-use crate::presentation::label::short_id;
 use crate::tui::DefaultTerminal;
+use rho_sessions::presentation::label::short_id;
 
 use super::{
     picker::OverlayChrome, App, ComposerMode, Entry, InlineChoice, InlineChoiceModal,
     InlineChoiceOption, InlineChoicePending, PickerBadge, PickerBadgeTone, PickerItem,
     PickerLayout, UiPicker,
 };
-use crate::app::workflow_cli::{self, discover, WorkflowOps};
+use crate::app::workflow_cli;
+use rho_sessions::app::session_workflows as discover;
+use rho_sessions::app::session_workflows::ops::WorkflowOps;
 use rho_workflow::{
     PlanId, PlanInventory, RunId, RunInventory, RunInventoryItem, RunLifecycle, StoredRun,
     UnsupportedRecord, WorkflowError, WorkflowOutcome,
@@ -496,7 +498,7 @@ impl App {
         WorkflowOps::open(
             self.info.runtime.cwd.clone(),
             path,
-            &crate::session_environment::SessionEnvironment::default(),
+            &rho_sessions::session_environment::SessionEnvironment::default(),
         )
     }
 

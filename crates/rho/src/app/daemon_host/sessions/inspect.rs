@@ -11,10 +11,10 @@ use rho_protocol::{
 };
 
 use super::{LoadedSession, Sessions};
-use crate::app::{
+use crate::app::daemon_host::jobs::SessionJob;
+use rho_sessions::app::{
     compaction_report::{session_compaction_report, CompactionReport},
     context_report::ContextReport,
-    daemon_host::jobs::SessionJob,
 };
 
 /// One report both ways: the typed data and the presentation view derived

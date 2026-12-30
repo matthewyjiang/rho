@@ -4,18 +4,20 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::{
-    app::{
-        daemon_host::{
-            jobs::JobStore,
-            sessions::test_sessions::{until, TEST_BUDGET},
-        },
-        mesh::addressed::{here, Addressed},
-        unix_ms,
+    app::daemon_host::{
+        jobs::JobStore,
+        sessions::test_sessions::{until, TEST_BUDGET},
     },
-    caller_context::CallerContext,
     daemon::Ending,
 };
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::{
+    app::{
+        session_address::{here, Addressed},
+        unix_ms,
+    },
+    caller_context::CallerContext,
+};
 
 /// A message of `text` that `owner` asked to keep.
 pub(in crate::app::daemon_host::sessions) fn message(text: &str, owner: Owner) -> Arc<Message> {

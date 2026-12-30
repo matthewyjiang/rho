@@ -277,7 +277,7 @@ fn read(held: Held) -> SyncUpdate {
     ];
     let view = View::new(
         SharedSetup::new(held.syncs.then(|| writer.clone()), items),
-        crate::config::agent_schema(),
+        rho_sessions::config::agent_schema(),
         DaemonIdentity::new(this, "workstation"),
         Ok(Vec::new()),
     );
@@ -309,7 +309,7 @@ fn open_config(page: &ConfigPage, row: &str, held: Held) -> App {
         errors: Vec::new(),
     };
     app.daemon_settings = Some(DaemonSettings::new(
-        crate::config::agent_schema(),
+        rho_sessions::config::agent_schema(),
         Vec::new(),
         no_values(),
         no_values(),

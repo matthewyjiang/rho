@@ -7,7 +7,9 @@ use std::{
 
 use futures_util::FutureExt;
 
-use crate::prompt_history::{PromptHistoryError, PromptHistoryLoadHandle, PromptHistoryStore};
+use rho_sessions::prompt_history::{
+    PromptHistoryError, PromptHistoryLoadHandle, PromptHistoryStore,
+};
 
 use super::{
     config_row::ConfigRow, App, ComposerMode, Entry, InlineChoice, InlineChoiceModal,

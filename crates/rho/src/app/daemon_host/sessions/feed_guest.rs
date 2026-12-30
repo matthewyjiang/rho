@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use super::super::guest::MAX_TEXT;
 use super::{Feed, FeedEvent};
-use crate::app::streamed_reply::StreamedReply;
+use rho_sessions::app::streamed_reply::StreamedReply;
 
 #[derive(Default)]
 pub(super) struct History {

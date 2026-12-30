@@ -9,8 +9,8 @@ use rho_protocol::{DeleteWork, ErrorCode, RpcError, SessionDeleteParams};
 use rho_sdk::SessionId;
 
 use super::{super::wire::session_to_wire, Sessions};
-use crate::session::clearing;
 use rho_bot::{Bots, Part, Refused, Removal};
+use rho_sessions::session::clearing;
 
 /// The wait before what could not be deleted is tried again: it waits for a
 /// person, who closes a conversation or unlocks the credential store.

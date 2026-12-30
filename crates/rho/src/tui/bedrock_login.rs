@@ -20,7 +20,7 @@ use rho_providers::{
 use super::{
     custom_provider_login::CustomHostStep, login::SecretInput, App, ComposerMode, DefaultTerminal,
 };
-use crate::app::endpoint_login::HostLogin;
+use rho_sessions::app::endpoint_login::HostLogin;
 
 /// The region a field offers when neither config nor the environment names
 /// one.

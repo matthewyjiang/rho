@@ -34,13 +34,13 @@ use super::{
     Caller, ControlError, Daemon, DaemonError, Grant, Holder, MachineReach, SessionControl,
 };
 use crate::app::mesh::{
-    addressed::Addressed,
     children::Heard,
     reach::MeshReach,
     supervisor::{LinkUnavailable, PeerLink},
 };
-use crate::session::handles;
 use rho_other_agents::grant_limits::Workspaces;
+use rho_sessions::app::session_address::Addressed;
+use rho_sessions::session::handles;
 
 /// The longest session control waits for a linked machine to answer a
 /// request, past which the machine is taken for unreachable for this call:
@@ -436,12 +436,12 @@ impl SessionControl {
             .links
             .lookup(machine)
             .map_err(MachineError::from)?
-            .filter(|peer| caller.grant.names(peer));
+            .filter(|peer| names(&caller.grant, peer));
         let Some(peer) = found else {
             if machine == this.name {
                 return Ok(Target::Local);
             }
-            if let Some(refused) = caller.grant.unnamed(machine) {
+            if let Some(refused) = unnamed(&caller.grant, machine) {
                 return Err(refused.into());
             }
             return Err(MachineError::Unknown {
@@ -450,7 +450,7 @@ impl SessionControl {
                     .links
                     .machines()
                     .into_iter()
-                    .filter(|linked| caller.grant.names(linked))
+                    .filter(|linked| names(&caller.grant, linked))
                     .map(|linked| linked.name)
                     .collect(),
             }
@@ -474,7 +474,7 @@ impl SessionControl {
         let name = reach
             .links
             .find(address.machine.as_str())
-            .filter(|peer| caller.grant.names(peer))
+            .filter(|peer| names(&caller.grant, peer))
             .map_or_else(|| address.machine.to_string(), |peer| peer.name);
         qualified(&name, &address.session)
     }
@@ -498,66 +498,62 @@ pub(super) fn starts_nothing_there(caller: &Caller) -> bool {
     caller.session.is_none() && matches!(sessionless(caller), Sender::Nobody)
 }
 
-impl Grant {
-    /// Whether the grant reaches linked machine `peer`, so it may learn its
-    /// name: a token only the machines it names.
-    pub(super) fn names(&self, peer: &DaemonIdentity) -> bool {
-        match &self.machines {
-            MachineReach::Scoped => true,
-            MachineReach::Named(named) => named.keys().any(|name| is_called(peer, name)),
-        }
-    }
-
-    /// Why a token may not reach `machine`, as a call names it, when it
-    /// names no such machine; `None` for a grant that may name any.
-    fn unnamed(&self, machine: &str) -> Option<MachineError> {
-        let MachineReach::Named(named) = &self.machines else {
-            return None;
-        };
-        (!named.contains_key(machine)).then(|| MachineError::Token {
-            holder: self.holder.clone(),
-            machine: machine.to_owned(),
-            reaches: named.keys().cloned().collect(),
-        })
-    }
-
-    /// The folders the grant reaches on linked machine `peer`, or why it
-    /// reaches none there.
-    pub(super) fn folders_on(&self, peer: &DaemonIdentity) -> Result<Workspaces, MachineError> {
-        match &self.machines {
-            MachineReach::Scoped => match self.scope.workspaces {
-                Workspaces::Any => Ok(Workspaces::Any),
-                Workspaces::Only(_) => Err(MachineError::Folders {
-                    machine: peer.name.clone(),
-                }),
-            },
-            MachineReach::Named(named) => named
-                .iter()
-                .filter(|(name, _)| is_called(peer, name))
-                .map(|(_, folders)| folders.clone())
-                .reduce(|both, folders| both.union(&folders))
-                .ok_or_else(|| MachineError::Token {
-                    holder: self.holder.clone(),
-                    machine: peer.name.clone(),
-                    reaches: named.keys().cloned().collect(),
-                }),
-        }
+/// Whether the grant reaches linked machine `peer`, so it may learn its
+/// name: a token only the machines it names.
+pub(super) fn names(grant: &Grant, peer: &DaemonIdentity) -> bool {
+    match &grant.machines {
+        MachineReach::Scoped => true,
+        MachineReach::Named(named) => named.keys().any(|name| is_called(peer, name)),
     }
 }
 
-impl Caller {
+/// Why a token may not reach `machine`, as a call names it, when it
+/// names no such machine; `None` for a grant that may name any.
+fn unnamed(grant: &Grant, machine: &str) -> Option<MachineError> {
+    let MachineReach::Named(named) = &grant.machines else {
+        return None;
+    };
+    (!named.contains_key(machine)).then(|| MachineError::Token {
+        holder: grant.holder.clone(),
+        machine: machine.to_owned(),
+        reaches: named.keys().cloned().collect(),
+    })
+}
+
+/// The folders the grant reaches on linked machine `peer`, or why it
+/// reaches none there.
+pub(super) fn folders_on(grant: &Grant, peer: &DaemonIdentity) -> Result<Workspaces, MachineError> {
+    match &grant.machines {
+        MachineReach::Scoped => match grant.scope.workspaces {
+            Workspaces::Any => Ok(Workspaces::Any),
+            Workspaces::Only(_) => Err(MachineError::Folders {
+                machine: peer.name.clone(),
+            }),
+        },
+        MachineReach::Named(named) => named
+            .iter()
+            .filter(|(name, _)| is_called(peer, name))
+            .map(|(_, folders)| folders.clone())
+            .reduce(|both, folders| both.union(&folders))
+            .ok_or_else(|| MachineError::Token {
+                holder: grant.holder.clone(),
+                machine: peer.name.clone(),
+                reaches: named.keys().cloned().collect(),
+            }),
+    }
+}
+
+impl Target {
     /// The caller as a call it makes on `target` holds it: on a linked
     /// machine, its grant reaches the folders it reaches there, or none
     /// when it reaches none there, which the router refuses first.
-    pub(super) fn on(&self, target: &Target) -> std::borrow::Cow<'_, Self> {
-        let Target::Peer(peer) = target else {
-            return std::borrow::Cow::Borrowed(self);
+    pub(super) fn caller<'a>(&self, caller: &'a Caller) -> std::borrow::Cow<'a, Caller> {
+        let Target::Peer(peer) = self else {
+            return std::borrow::Cow::Borrowed(caller);
         };
-        let mut there = self.clone();
-        there.grant.scope.workspaces = self
-            .grant
-            .folders_on(peer)
-            .unwrap_or_else(|_| Workspaces::Only(Vec::new()));
+        let mut there = caller.clone();
+        there.grant.scope.workspaces =
+            folders_on(&caller.grant, peer).unwrap_or_else(|_| Workspaces::Only(Vec::new()));
         std::borrow::Cow::Owned(there)
     }
 }
@@ -582,7 +578,7 @@ pub(super) fn permit_peer(
         }
         .into());
     }
-    caller.grant.folders_on(&peer)?;
+    folders_on(&caller.grant, &peer)?;
     Ok(Target::Peer(peer))
 }
 

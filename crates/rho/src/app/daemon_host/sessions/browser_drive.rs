@@ -15,7 +15,7 @@ use rho_protocol::{
 };
 
 use super::Sessions;
-use crate::browser::{drive::Refused, wire_viewport, SessionBrowser, VIEWPORT};
+use rho_sessions::browser::{drive::Refused, wire_viewport, SessionBrowser, VIEWPORT};
 
 impl Sessions {
     /// Hands the session's browser to the person at `connection`, or back

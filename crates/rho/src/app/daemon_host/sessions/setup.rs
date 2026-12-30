@@ -32,7 +32,7 @@ use rho_protocol::{
 };
 
 use super::open_failed;
-use crate::{
+use rho_sessions::{
     added_dirs::{session_added_dirs, AddedDirs},
     app::{
         host_mcp::host_mcp_config,

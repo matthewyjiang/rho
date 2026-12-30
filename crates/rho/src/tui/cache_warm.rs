@@ -1,10 +1,10 @@
 //! The status-line counter and `/info` spend of the keep-warm policy in
-//! [`crate::cache_warm`]. The daemon session's host steps the warmer, sends
+//! [`rho_sessions::cache_warm`]. The daemon session's host steps the warmer, sends
 //! each ping, and reports the counter and the spend, which this module only
 //! records for the next frame.
 
 use super::App;
-use crate::cache_warm::WarmProgress;
+use rho_sessions::cache_warm::WarmProgress;
 
 #[cfg(test)]
 #[path = "cache_warm_tests.rs"]

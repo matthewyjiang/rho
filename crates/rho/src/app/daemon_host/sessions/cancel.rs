@@ -16,7 +16,7 @@ use super::{
     turn::{DaemonView, TurnInput},
     LoadedSession, Sessions, TurnSlot,
 };
-use crate::app::session_runtime::CancelCause;
+use rho_sessions::app::session_runtime::CancelCause;
 
 /// A turn's place in the queue on its session's runtime.
 type Place = Queued<Option<Engine>>;

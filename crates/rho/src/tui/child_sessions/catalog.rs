@@ -6,8 +6,8 @@ use rho_protocol::methods::{
 };
 use rho_providers::reasoning::ReasoningLevel as Level;
 
-use crate::app::{reasoning_from_wire, reasoning_to_wire, ModelIds};
 use rho_other_agents::agent_runtime::AgentRuntime as Runtime;
+use rho_sessions::app::{reasoning_from_wire, reasoning_to_wire, ModelIds};
 
 pub(super) struct Catalog<'a> {
     pub(super) models: Option<&'a [ModelChoice]>,

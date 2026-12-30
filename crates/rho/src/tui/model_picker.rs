@@ -1,7 +1,7 @@
 use super::{PickerBadge, PickerBadgeTone, PickerItem, PickerKeyHints, RuntimeModelView, UiPicker};
-use crate::keybindings::Keybindings;
 use rho_other_agents::claude_runtime::models::{self as claude_models, CLAUDE_CLI_RUNTIME_KEY};
 use rho_providers::model::{catalog, favorites};
+use rho_sessions::keybindings::Keybindings;
 
 /// Which models a conversation or internal-agent picker lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -692,7 +692,7 @@ fn catalog_picker(
     } = current;
     // A current alias (`mistral-small-latest`) takes the row it is listed
     // under, or its own row where a daemon lists it in that row's place.
-    let identity = crate::app::ModelIds::new(current_provider, current_model);
+    let identity = rho_sessions::app::ModelIds::new(current_provider, current_model);
     let is_current =
         |entry: &catalog::ModelCatalogEntry| identity.is(&entry.provider, &entry.model);
     let favorites = favorites::normalized_favorite_models(favorite_models);

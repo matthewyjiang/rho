@@ -5,8 +5,8 @@ use rho_protocol::{
 use rho_providers::credentials::{CredentialStore, MemoryCredentialStore};
 
 use super::*;
-use crate::app::credential_writes::api_key_account;
 use crate::app::daemon_host::sync::{journal::JOURNAL_LIFETIME, test_stores::Refusing};
+use rho_sessions::app::credential_writes::api_key_account;
 
 const NOW: u64 = 1_000;
 const ANTHROPIC: &str = "anthropic-api-key";

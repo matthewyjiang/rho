@@ -57,21 +57,16 @@ use rho_protocol::{
 };
 
 use super::{load_links, Mesh};
-use crate::{
-    app::{
-        daemon_host::{
-            auth::off_workers,
-            sessions::{Asker, Opener, RemoteStarter, SessionLimit, Sessions, Workspace},
-        },
-        mesh::addressed::Addressed,
-    },
-    caller_context::CallerContext,
+use crate::app::daemon_host::{
+    auth::off_workers,
+    sessions::{Asker, Opener, RemoteStarter, SessionLimit, Sessions, Workspace},
 };
 use rho_bot::FirstMessage;
 use rho_other_agents::{
     grant_limits::{ModeCap, Workspaces},
     permission::PermissionMode,
 };
+use rho_sessions::{app::session_address::Addressed, caller_context::CallerContext};
 
 /// What a linked machine may do with the sessions here.
 pub(super) enum Allowed {

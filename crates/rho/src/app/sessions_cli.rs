@@ -18,10 +18,12 @@ use crate::{
     cli::SessionsCommand,
     daemon::ConnectAs,
     export::{self, ExportWriteOptions},
+};
+use rho_other_agents::presentation::format_updated_ago;
+use rho_sessions::{
     presentation::label::short_id,
     session::{is_cross_project, DeleteOptions, Session, SessionSummary},
 };
-use rho_other_agents::presentation::format_updated_ago;
 
 pub(super) async fn run(command: &SessionsCommand) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
@@ -152,7 +154,7 @@ fn print_session_list(
 
     for session in sessions {
         // `--json` keeps the messages as saved.
-        let title = crate::title::session_name(session)
+        let title = rho_sessions::title::session_name(session)
             .as_deref()
             .map(one_line)
             .unwrap_or_else(|| "(untitled)".into());
@@ -183,7 +185,8 @@ fn session_matches(session: &SessionSummary, query: &str) -> bool {
     let contains = |text: &str| text.to_ascii_lowercase().contains(&query);
     let message = |message: &Option<String>| {
         message.as_deref().is_some_and(|message| {
-            contains(message) || crate::title::label(message).is_some_and(|plain| contains(&plain))
+            contains(message)
+                || rho_sessions::title::label(message).is_some_and(|plain| contains(&plain))
         })
     };
     if contains(&session.id)
@@ -366,7 +369,7 @@ fn confirm_missing_workspace_cleanup(
     directories: &BTreeMap<PathBuf, usize>,
     session_count: usize,
 ) -> anyhow::Result<()> {
-    if !crate::stdio::stdin_is_terminal() {
+    if !rho_sessions::stdio::stdin_is_terminal() {
         anyhow::bail!(
             "cleanup would delete {session_count} session(s) from {} missing workspace director{}; pass --yes to confirm",
             directories.len(),
@@ -421,7 +424,7 @@ pub(super) fn resolve_candidate(cwd: &Path, id_prefix: &str) -> anyhow::Result<S
 }
 
 fn confirm_cross_project(session: &SessionSummary) -> anyhow::Result<()> {
-    if !crate::stdio::stdin_is_terminal() {
+    if !rho_sessions::stdio::stdin_is_terminal() {
         anyhow::bail!(
             "session {} belongs to workspace {}; pass --yes to delete cross-project sessions without a prompt",
             short_id(&session.id),

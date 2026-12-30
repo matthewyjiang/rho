@@ -17,10 +17,8 @@ use super::{
     theme::Theme,
     App, Entry,
 };
-use crate::{
-    app::daemon_client::Daemon,
-    hooks::{HookReport, MissingHookView},
-};
+use crate::app::daemon_client::Daemon;
+use rho_sessions::hooks::{HookReport, MissingHookView};
 
 const SEE: &str = "/hooks";
 

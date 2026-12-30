@@ -8,7 +8,7 @@
 //! `feed_suggestion.rs`). It is never saved, and a request that fails shows
 //! nothing.
 
-use crate::config::agent_keys::PROMPT_SUGGESTION_AGENT_ID;
+use rho_sessions::config::agent_keys::PROMPT_SUGGESTION_AGENT_ID;
 use std::{
     sync::{Arc, Weak},
     time::Duration,
@@ -31,7 +31,7 @@ use super::{
     turn::TurnInput,
     LoadedSession,
 };
-use crate::{
+use rho_sessions::{
     agent::ResolvedRhoModel,
     app::{prompt_content::text_of, session_runtime::CurrentModel},
     config::{Config, InternalAgentModelConfig, ProviderConfigs},
@@ -250,7 +250,7 @@ impl Asked {
         let built = tokio::select! {
             biased;
             () = self.withdrawn.cancelled() => return None,
-            built = crate::credential_store::build_provider(
+            built = rho_sessions::credential_store::build_provider(
                 providers, provider, model, *reasoning, &auth, self.credentials,
             ) => built,
         };
@@ -265,7 +265,7 @@ impl Asked {
             .with_session_id(session.clone())
             .with_workspace_path(&self.usage.workspace);
         let mut cut_off = false;
-        let response = crate::usage::send_recorded_observing(
+        let response = rho_sessions::usage::send_recorded_observing(
             provider.as_ref(),
             ModelRequest {
                 messages: &messages,

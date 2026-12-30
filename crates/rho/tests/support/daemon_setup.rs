@@ -536,7 +536,7 @@ async fn an_edited_agents_sessions_reopen_with_their_own_instructions() {
 async fn a_lead_saved_under_an_earlier_text_reopens_with_it() {
     // The last line of the current `lead.md`, and what an earlier text said
     // in its place: as long, so the prompt's saved byte counts hold.
-    let current = include_str!("../../src/builtin_agents/lead.md")
+    let current = include_str!("../../internal/rho-sessions/src/builtin_agents/lead.md")
         .lines()
         .rfind(|line| !line.trim().is_empty())
         .unwrap();

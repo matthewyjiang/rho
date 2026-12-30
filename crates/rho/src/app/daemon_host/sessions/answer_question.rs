@@ -27,7 +27,8 @@ use super::{
     inputs::{self, AgentAnswerer},
     reopen, LoadedSession, SessionLimit, Sessions,
 };
-use crate::app::{daemon_host::jobs::AnswerRefused, mesh::addressed::Addressed, triggers::By};
+use crate::app::daemon_host::jobs::AnswerRefused;
+use rho_sessions::app::{session_address::Addressed, triggers::By};
 
 impl Sessions {
     /// Hands `by`'s answer to one of a session's open questions, when `by`

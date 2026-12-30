@@ -1,5 +1,5 @@
 #[cfg(test)]
-use crate::title::sanitize_title;
+use rho_sessions::title::sanitize_title;
 
 use super::App;
 

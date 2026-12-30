@@ -6,11 +6,13 @@ use super::{
     super::acp_background, antigravity_reach, claude_reach, inbox_for, listed, served_capabilities,
     served_within, McpClient, Reach, CLAUDE_MCP_DESCRIPTION_LIMIT,
 };
-use crate::{
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
+use rho_pull_requests::{PullRequests, ScriptedForge};
+use rho_sessions::{
     agent::{AgentCapabilities, ToolCapability},
     app::{
-        peer_sessions::PeerInbox, session_runtime::QuestionSupport, subagent_pool::SubagentPool,
-        workflow_cli::workflow_tool_service,
+        peer_sessions::PeerInbox, session_runtime::QuestionSupport,
+        session_workflows::tool_service::workflow_tool_service, subagent_pool::SubagentPool,
     },
     browser::Browsers,
     config::Config,
@@ -21,8 +23,6 @@ use crate::{
         workflow_tracker::WorkflowRunTracker,
     },
 };
-use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
-use rho_pull_requests::{PullRequests, ScriptedForge};
 
 /// Every capability rho may serve an agent.
 fn every_served() -> AgentCapabilities {
@@ -149,18 +149,24 @@ fn served_set(root: &std::path::Path, idle: IdleDelivery) -> AppToolSet {
             root.to_owned(),
             root.join("config.toml"),
             Some(Arc::new(
-                crate::agent::AgentCatalog::from_sources(Default::default()).unwrap(),
+                rho_sessions::agent::AgentCatalog::from_sources(Default::default()).unwrap(),
             )),
             SubagentPool::Own,
         ))
         .workflow(workflow_tool_service(
+            crate::tools::sessions::host(),
             root.to_owned(),
             Some(root.join("config.toml")),
             tracker,
             SubagentPool::Own,
             Default::default(),
         ));
-    AppToolSet::new(&config, RuntimeDiagnostics::new(&config), options)
+    AppToolSet::new(
+        crate::tools::sessions::host(),
+        &config,
+        RuntimeDiagnostics::new(&config, crate::usage::ledger()),
+        options,
+    )
 }
 
 // Covers: every tool rho serves an agent, as listed to it, fits the

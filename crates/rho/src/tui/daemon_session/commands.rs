@@ -11,7 +11,8 @@ use rho_protocol::{
 };
 
 use super::{DaemonSession, Following, LOST};
-use crate::{tools::mcp::prompt_command, tui::daemon_requests::on_attachment};
+use crate::tui::daemon_requests::on_attachment;
+use rho_sessions::tools::mcp::prompt_command;
 
 /// What a read of the session's commands answered.
 #[derive(Debug)]

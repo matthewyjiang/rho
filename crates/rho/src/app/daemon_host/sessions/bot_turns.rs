@@ -38,7 +38,9 @@ use super::{
     unattended::cannot_open,
     LoadedSession, Sessions, TurnTask,
 };
-use crate::{
+use rho_bot::paths::BotPlace;
+use rho_bot::{Ask, AskedTurn, Asker, Bots, NextTurn, OverWork, TurnWas};
+use rho_sessions::{
     app::{
         prompt_content::Prompt,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
@@ -47,8 +49,6 @@ use crate::{
     config::searches_x,
     hooks::Presence,
 };
-use rho_bot::paths::BotPlace;
-use rho_bot::{Ask, AskedTurn, Asker, Bots, NextTurn, OverWork, TurnWas};
 
 /// The first wait before a channel is tried again, doubled each time.
 const MIN_PAUSE: Duration = Duration::from_secs(2);
@@ -265,7 +265,7 @@ impl Sessions {
             NextTurn::Ask(ask) => bot.read_ask(channel, ask).await,
             NextTurn::News(watch) => {
                 use rho_protocol::{MessageOrigin, RhoNotice};
-                let news = crate::app::pull_request_news::updates(watch.news());
+                let news = rho_sessions::app::pull_request_news::updates(watch.news());
                 Ok(Some(        rho_bot::AskedTurn {
             prompt: format!("[Rho] News of a pull request you watch for someone here. Post only if it is what they asked for: else end your turn without a post.\n\n{news}"),
             images: Vec::new(),

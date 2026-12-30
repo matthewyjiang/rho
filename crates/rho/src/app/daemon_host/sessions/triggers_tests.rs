@@ -3,19 +3,14 @@ use rho_protocol::{ChildThreads, Trigger, TriggerHold, TriggerRunAnswer, Trigger
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    app::{
-        daemon_host::{
-            jobs::JobStore,
-            sessions::test_sessions::{load, Load},
-            wire::session_to_wire,
-        },
-        triggers::By,
-    },
-    workspace::ProjectTrusts,
+use crate::app::daemon_host::{
+    jobs::JobStore,
+    sessions::test_sessions::{load, Load},
+    wire::session_to_wire,
 };
 use rho_other_agents::permission::PermissionMode;
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::{app::triggers::By, workspace::ProjectTrusts};
 
 // Covers: a run opening its closed session before the clients are back, which
 // takes the session from the one that had it; one never opened after that; and
@@ -81,7 +76,7 @@ async fn a_run_opens_its_closed_session_once_clients_had_time_to_come_back() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn the_users_hook_runs_when_a_trigger_is_held() {
-    use crate::daemon::DaemonPaths;
+    use rho_host_process::child_env::daemon_runtime_root;
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
@@ -122,7 +117,7 @@ async fn the_users_hook_runs_when_a_trigger_is_held() {
         .await
         .expect("the hook never ran")
         .map(|line| line.unwrap().unwrap());
-    let listens = DaemonPaths::runtime_root(|key| std::env::var_os(key)).unwrap_or_default();
+    let listens = daemon_runtime_root(|key| std::env::var_os(key)).unwrap_or_default();
     assert_eq!(dir, format!("dir={}", listens.display()));
     let event: serde_json::Value = serde_json::from_str(&event).unwrap();
     assert_eq!(event["payload"]["held"]["kind"], "check_failed");

@@ -10,7 +10,8 @@ use rho_protocol::{
     TurnOutcome,
 };
 
-use crate::{app::automation::CUT_OFF, tools::message_channel::TOOL_NAME, usage::CONTENT_FILTERED};
+use crate::app::automation::CUT_OFF;
+use rho_sessions::{tools::message_channel::TOOL_NAME, usage::CONTENT_FILTERED};
 
 /// The text a session's events build, block by block.
 #[derive(Default)]
@@ -101,7 +102,9 @@ impl Transcript {
                 ..
             } => self
                 .blocks
-                .push(Block::Note(crate::compaction::counts_summary(counts))),
+                .push(Block::Note(rho_sessions::compaction::counts_summary(
+                    counts,
+                ))),
             _ => {}
         }
     }

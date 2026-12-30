@@ -10,7 +10,7 @@
 
 use rho_protocol::{SettingChange, SettingKey, SettingValue};
 
-use crate::config::CodemodeMode;
+use rho_sessions::config::CodemodeMode;
 
 use super::{daemon_settings::SettingsNamespace, App, Entry};
 

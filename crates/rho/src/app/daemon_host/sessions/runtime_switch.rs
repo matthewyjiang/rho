@@ -31,20 +31,19 @@ use super::{
     setup::{Base, Setup},
     stopping, Held, LoadedSession, Sessions,
 };
-use crate::{
+use crate::app::daemon_host::{jobs::SessionJob, runtimes};
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::{acp_runtime::person::Attendance, permission::PermissionMode};
+use rho_sessions::{
     agent::StarterHears,
     app::{
-        agent_binding::ExternalAgent,
-        background_delivery::CountedWork,
-        daemon_host::{jobs::SessionJob, runtimes},
+        agent_binding::ExternalAgent, background_delivery::CountedWork,
         session_runtime::SessionRuntime,
     },
     caller_context::CallerContext,
     display_transcript::side_label,
     hooks::Presence,
 };
-use rho_other_agents::agent_runtime::AgentRuntime;
-use rho_other_agents::{acp_runtime::person::Attendance, permission::PermissionMode};
 
 /// What a session an agent of another runtime can run brings to the
 /// switch, once [`Sessions::switchable`] found nothing refuses it.
@@ -213,10 +212,10 @@ impl Sessions {
                 "it waits on notices, its questions, or word it owes its starter; let it finish first",
             );
         }
-        let Some(folder) = crate::session::Session::agent_dir(stored) else {
+        let Some(folder) = rho_sessions::session::Session::agent_dir(stored) else {
             return refused("the session was saved before sessions had folders, so it has nowhere to keep the agent's files");
         };
-        let started = crate::session::Session::started_by(stored)
+        let started = rho_sessions::session::Session::started_by(stored)
             .map_err(|error| {
                 Unswitchable::Failed(RpcError::new(
                     ErrorCode::InternalError,

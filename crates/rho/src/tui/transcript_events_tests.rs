@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use crate::presentation::view_model_event::ViewModelEvent;
 use crate::tui::{app_state::SessionUiPhase, tests::test_app, turn_end::TurnReceipt};
+use rho_sessions::presentation::view_model_event::ViewModelEvent;
 
 // Covers: a new step drops what the last one streamed.
 // Owner: tui transcript events

@@ -11,8 +11,8 @@ use rho_protocol::{
 };
 
 use super::daemon_events::DaemonView;
-use crate::presentation::label::short_id;
-use crate::{app::RESUME_NOTICE, session::discord_line, title::placeholder};
+use rho_sessions::presentation::label::short_id;
+use rho_sessions::{app::RESUME_NOTICE, session::discord_line, title::placeholder};
 
 /// Who wrote a message the person did not, as its card names them.
 struct Sender {

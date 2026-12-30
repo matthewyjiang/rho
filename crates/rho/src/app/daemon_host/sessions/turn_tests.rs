@@ -19,13 +19,15 @@ use crate::app::daemon_host::sessions::{
         approval, approval_withdrawn, plan, plan_withdrawn, question, question_withdrawn,
     },
 };
-use crate::app::{daemon_host::settings::ConfigStore, prompt_content::Prompt};
-use crate::{
+use crate::app::daemon_host::settings::ConfigStore;
+use crate::app::daemon_host::{
+    jobs::{JobId, JobRecord, JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},
+    sessions::{open::OpenedSession, t3_wake::WakeDir, LoadedSession},
+};
+use rho_pull_requests::{PullRequests, ScriptedForge};
+use rho_sessions::app::prompt_content::Prompt;
+use rho_sessions::{
     app::{
-        daemon_host::{
-            jobs::{JobId, JobRecord, JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},
-            sessions::{open::OpenedSession, t3_wake::WakeDir, LoadedSession},
-        },
         session_runtime::{
             host_woken_runtime_on, unattended_runtime_on, HangUntilCancel, InsertedMessage,
             QuestionSupport, SessionEvent, TurnKeys,
@@ -35,7 +37,6 @@ use crate::{
     config::Config,
     session_environment::SessionEnvironment,
 };
-use rho_pull_requests::{PullRequests, ScriptedForge};
 
 /// A prompt of `text` alone.
 fn text_prompt(text: &str) -> Prompt {
@@ -54,7 +55,7 @@ fn message(text: &str, author: rho_protocol::PromptAuthor) -> Arc<Message> {
         shell_of: None,
         triggered: false,
         written_by: None,
-        grant: crate::caller_context::CallerContext::ROOT,
+        grant: rho_sessions::caller_context::CallerContext::ROOT,
         timeout_ms: None,
         answers: false,
         unattended: false,
@@ -86,7 +87,7 @@ fn started_job(jobs: &JobRegistry) -> JobId {
     jobs.start_turn(
         &job,
         TurnRecord::starting(/*key*/ None),
-        crate::caller_context::CallerContext::ROOT,
+        rho_sessions::caller_context::CallerContext::ROOT,
     )
     .unwrap();
     job
@@ -213,8 +214,8 @@ async fn loaded_session_under(
         &WakeDir::in_home(root),
         &Arc::new(ConfigStore::new(
             root,
-            crate::app::agent_concurrency::AgentConcurrency::from_config(Some(
-                crate::config::DEFAULT_AGENT_CONCURRENCY,
+            rho_sessions::app::agent_concurrency::AgentConcurrency::from_config(Some(
+                rho_sessions::config::DEFAULT_AGENT_CONCURRENCY,
             )),
         )),
     ))

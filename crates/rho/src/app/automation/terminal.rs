@@ -7,7 +7,7 @@ use std::time::Duration;
 use rho_protocol::{AnswerStop, TurnError, TurnErrorKind, TurnOutcome};
 
 use super::{AutomationExit, TerminalReason};
-use crate::{app::session_runtime, config::Config, usage::CONTENT_FILTERED};
+use rho_sessions::{app::session_runtime, config::Config, usage::CONTENT_FILTERED};
 
 /// How a turn that failed with `error` failed, in a session whose model
 /// runs as `model` selects: as the daemon tells its clients, unless
@@ -47,9 +47,7 @@ pub(super) fn failure(error: &anyhow::Error, turn: TurnError) -> AutomationExit 
     failed(turn)
 }
 
-/// What a run whose answer is cut off says, though it ends well.
-pub(in crate::app) const CUT_OFF: &str =
-    "the answer was cut off at the provider's output token limit";
+pub(in crate::app) use rho_sessions::app::headless_host::CUT_OFF;
 
 /// The exit of a turn that ended as `outcome`: none for an answer, unless the
 /// provider's content filter stopped it.

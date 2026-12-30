@@ -64,7 +64,7 @@ pub(super) struct DiscoveredFilePaths {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum FilePaletteEntry {
     WorkspaceFile(String),
-    McpResource(crate::tools::mcp::McpResource),
+    McpResource(rho_sessions::tools::mcp::McpResource),
 }
 
 /// The `@` palette's rows: matched server resources, then workspace paths.
@@ -77,7 +77,7 @@ pub(super) enum FilePaletteEntry {
 /// than copied.
 #[derive(Clone, Debug)]
 pub(super) struct FilePaletteMatches {
-    resources: Arc<Vec<crate::tools::mcp::McpResource>>,
+    resources: Arc<Vec<rho_sessions::tools::mcp::McpResource>>,
     paths: Arc<Vec<String>>,
     /// True when workspace discovery stopped early.
     pub(super) incomplete: bool,
@@ -148,7 +148,7 @@ impl FilePaletteMatches {
 /// what a template inserts, so what a person types lines up with what they read.
 pub(super) fn file_palette_matches(
     discovered: DiscoveredFilePaths,
-    resources: &[crate::tools::mcp::McpResource],
+    resources: &[rho_sessions::tools::mcp::McpResource],
     query: &str,
 ) -> FilePaletteMatches {
     let keys = resources

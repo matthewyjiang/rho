@@ -3,22 +3,19 @@ use std::sync::Arc;
 use rho_sdk::SessionId;
 
 use super::*;
-use crate::{
-    app::daemon_host::{
-        jobs::{JobRegistry, JobStore, TurnRecord},
-        sessions::{
-            grant::OpenWith,
-            queue::{
-                message::{Message, Owner},
-                tests::message,
-            },
-            test_sessions::{isolated_delete_home, load, sessions_folder, Load},
+use crate::app::daemon_host::{
+    jobs::{JobRegistry, JobStore, TurnRecord},
+    sessions::{
+        grant::OpenWith,
+        queue::{
+            message::{Message, Owner},
+            tests::message,
         },
+        test_sessions::{isolated_delete_home, load, sessions_folder, Load},
     },
-    caller_context::CallerContext,
-    session::SessionPersistence,
 };
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::{caller_context::CallerContext, session::SessionPersistence};
 
 /// Who opens the session whose queue waits.
 #[derive(Clone, Copy, Debug)]

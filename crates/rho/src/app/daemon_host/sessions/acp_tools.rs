@@ -69,7 +69,14 @@ use super::{
     budget::ModelSlot,
     run_services::RunServices,
 };
-use crate::{
+use rho_other_agents::{
+    acp_runtime::agent_tools::{AgentTools, McpToolNaming},
+    cli_runtime::PromptKind,
+    permission::PermissionMode,
+    run_artifacts::AttachmentEvent,
+};
+use rho_pull_requests::PullRequestInbox;
+use rho_sessions::{
     added_dirs::AddedDirs,
     agent::{
         antigravity_reach, claude_reach, served_within, AgentCapabilities, ClaudeNames, Reach,
@@ -84,10 +91,10 @@ use crate::{
         session_assembly::{ApprovalInputs, SessionApproval},
         session_events::{runtime_model, LinkSources},
         session_runtime::{ApprovalPolicy, ModeMove, QuestionSupport, SameMode, SessionPermission},
+        session_workflows::tool_service::workflow_tool_service,
         starter_report::StarterReport,
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_pool::SubagentPool,
-        workflow_cli::workflow_tool_service,
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
@@ -104,13 +111,6 @@ use crate::{
         workflow_tracker::WorkflowRunTracker,
     },
 };
-use rho_other_agents::{
-    acp_runtime::agent_tools::{AgentTools, McpToolNaming},
-    cli_runtime::PromptKind,
-    permission::PermissionMode,
-    run_artifacts::AttachmentEvent,
-};
-use rho_pull_requests::PullRequestInbox;
 
 mod calls;
 mod cards;
@@ -228,7 +228,7 @@ impl ToolsSetup<'_> {
             );
         }
         // What the `rho` tool reports the session running on.
-        let diagnostics = RuntimeDiagnostics::new(&config);
+        let diagnostics = RuntimeDiagnostics::new(&config, crate::usage::ledger());
         diagnostics.update_identity(
             &identity.provider,
             runtime_model(identity.model.as_deref()),
@@ -236,7 +236,7 @@ impl ToolsSetup<'_> {
         );
         diagnostics.update_agent(&identity.agent_id, &identity.agent_fingerprint);
         // The session's hooks gate and hear the calls, as a Rho session's.
-        let hooks = crate::hooks::start_for_cwd(&cwd, environment.clone())?;
+        let hooks = rho_sessions::hooks::start_for_cwd(&cwd, environment.clone())?;
         if let Some(hooks) = &hooks {
             diagnostics.attach_hooks(hooks);
         }
@@ -253,7 +253,10 @@ impl ToolsSetup<'_> {
                 // Nothing would start a turn for a trigger's run.
                 IdleDelivery::NextPrompt => None,
             })
-            .browser(crate::browser::Browsers::session(services.browsers, id))
+            .browser(rho_sessions::browser::Browsers::session(
+                services.browsers,
+                id,
+            ))
             .workflow_tracker(tracker.clone())
             .delegation(DelegationConfig::new(
                 cwd.clone(),
@@ -262,13 +265,19 @@ impl ToolsSetup<'_> {
                 subagent_pool.clone(),
             ))
             .workflow(workflow_tool_service(
+                crate::tools::sessions::host(),
                 cwd.clone(),
                 Some(config_path),
                 tracker,
                 subagent_pool,
                 environment.clone(),
             ));
-        let mut set = AppToolSet::new(&config, diagnostics, options);
+        let mut set = AppToolSet::new(
+            crate::tools::sessions::host(),
+            &config,
+            diagnostics,
+            options,
+        );
         if let Some(report) = &report {
             set.add_bundle(report_to_starter_bundle(report.clone()));
             // It asks without waiting: nothing below the top of a tree
@@ -550,11 +559,11 @@ impl ServedTools {
     }
 
     /// The skills rho finds for the session.
-    async fn skills(&self) -> Vec<crate::skills::Skill> {
+    async fn skills(&self) -> Vec<rho_sessions::skills::Skill> {
         let cwd = self.cwd.clone();
         let trust = self.environment.project_trust();
         tokio::task::spawn_blocking(move || {
-            crate::skills::discover_with_home(
+            rho_sessions::skills::discover_with_home(
                 &cwd,
                 rho_other_agents::paths::home_dir().as_deref(),
                 trust,
@@ -802,7 +811,7 @@ impl ServedTools {
         let Self { set, hooks, .. } = self;
         set.shutdown().await;
         if let Some(hooks) = hooks {
-            hooks.shutdown(crate::hooks::DRAIN_GRACE).await;
+            hooks.shutdown(rho_sessions::hooks::DRAIN_GRACE).await;
         }
     }
 }

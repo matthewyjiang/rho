@@ -28,7 +28,8 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::{ReasoningLevel, SessionId};
 
 use super::{LoadedSession, Sessions};
-use crate::{
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_sessions::{
     agent::{
         on_runtime, AgentCatalog, AgentDefinition, SessionAge, SessionModel, StarterHears,
         DEFAULT_AGENT_ID,
@@ -36,7 +37,6 @@ use crate::{
     config::{AuthOrigin, Config, InternalAgentModelConfig},
     workspace::ProjectTrusts,
 };
-use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// A `new` of a session another session starts, as
 /// [`Sessions::started_agent`] reads it.
@@ -238,7 +238,7 @@ impl StartersModel {
                 model: options.model.current,
                 auth: options.model.auth,
                 reasoning: options.reasoning.and_then(|reasoning| {
-                    crate::app::session_options::reasoning_from_wire(reasoning.current)
+                    rho_sessions::app::session_options::reasoning_from_wire(reasoning.current)
                 }),
             })),
             AgentRuntime::ClaudeCli => starter.claude_model().map(Self::ClaudeCode),

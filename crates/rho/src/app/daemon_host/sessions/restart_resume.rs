@@ -59,8 +59,8 @@ use super::{
     start::{Entered, StartedTurn},
     DaemonTurn, LoadedSession, OpenWith, Sessions, TurnSlot, TurnTask,
 };
-use crate::app::{
-    daemon_host::jobs::{JobId, RestartWork},
+use crate::app::daemon_host::jobs::{JobId, RestartWork};
+use rho_sessions::app::{
     session_events::{RESUME_NOTE, RESUME_NOTICE},
     session_runtime::{Turn, TurnStart},
 };

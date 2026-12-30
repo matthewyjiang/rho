@@ -18,7 +18,7 @@ fn resolve(
     daemon: Option<&str>,
 ) -> Result<DaemonPaths, DaemonPathError> {
     DaemonPaths::resolve(rho_home, |name| match name {
-        DaemonPaths::RUNTIME_ENV => daemon.map(OsString::from),
+        rho_host_process::child_env::DAEMON_RUNTIME_ENV => daemon.map(OsString::from),
         "XDG_RUNTIME_DIR" => xdg_runtime_dir.map(OsString::from),
         other => panic!("unexpected env lookup {other}"),
     })

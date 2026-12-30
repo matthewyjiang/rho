@@ -20,7 +20,7 @@ use super::{
     Action, AnswerParams, Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams,
     ReadParams, SessionControl, SteerParams, WaitParams,
 };
-use crate::session::command::parse_arguments;
+use rho_sessions::session::command::parse_arguments;
 
 /// A call that passed [`SessionControl::check`].
 pub(crate) struct Checked {
@@ -193,7 +193,7 @@ impl SessionControl {
                     // caller reaches there, which it is held to here first.
                     (Asked::Named(workspace), Target::Peer(_)) => {
                         let workspace = elsewhere(workspace)?;
-                        caller.on(&target).grant.reach(workspace)?;
+                        target.caller(caller).grant.reach(workspace)?;
                         NewWorkspace::Named(workspace.to_path_buf())
                     }
                 };

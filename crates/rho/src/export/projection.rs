@@ -8,7 +8,7 @@ use rho_sdk::model::{ContentBlock, ImageContent, SemanticMessage, ToolCall, Tool
 use serde::Serialize;
 
 use super::{SessionExport, TranscriptOptions};
-use crate::display_transcript::{DisplayRow, DisplayTranscript};
+use rho_sessions::display_transcript::{DisplayRow, DisplayTranscript};
 
 #[derive(Serialize)]
 pub(super) struct Transcript<'a> {

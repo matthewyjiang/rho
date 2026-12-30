@@ -39,7 +39,7 @@ async fn beside(now: &View) -> (Client, Arc<Mutex<Vec<String>>>) {
                     "daemon": {"version": "3.34.0", "pid": 1, "build": "test"},
                 })),
                 SHARED_GET => Ok(setup.clone()),
-                CONFIG_SCHEMA => Ok(json!(crate::config::agent_schema())),
+                CONFIG_SCHEMA => Ok(json!(rho_sessions::config::agent_schema())),
                 MESH_LIST => Ok(mesh.clone()),
                 other => {
                     seen.lock().unwrap().push(other.to_owned());

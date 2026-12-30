@@ -113,7 +113,7 @@ fn credential_store_choice_selects_only_available_backends() {
     use CredentialStoreBackend::{File, Os};
 
     use super::{credential_store_inline_choice, selected_credential_store_backend};
-    use crate::credential_store::StoreChoiceRequest;
+    use rho_sessions::credential_store::StoreChoiceRequest;
 
     let cases = [
         (

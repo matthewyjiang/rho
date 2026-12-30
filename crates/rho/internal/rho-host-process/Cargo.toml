@@ -11,6 +11,7 @@ test-support = []
 
 [dependencies]
 anyhow = "1"
+fs2 = "0.4.3"
 rho-atomic-file = { path = "../rho-atomic-file" }
 rho-other-agents = { path = "../rho-other-agents" }
 rho-protocol = { path = "../../../rho-protocol" }
@@ -26,3 +27,4 @@ windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
 
 [dev-dependencies]
 pretty_assertions = "1"
+tempfile = "3"

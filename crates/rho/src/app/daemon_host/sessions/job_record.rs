@@ -1,12 +1,10 @@
 //! How a session's turns are recorded in the job registry once it is added.
 
 use super::{stopping, unattended::SavedOpening, writing};
-use crate::app::{
-    daemon_host::jobs::{JobAgent, JobRecord, JobRegistry, RegisterError, SessionJob},
-    mesh::addressed::Addressed,
-};
+use crate::app::daemon_host::jobs::{JobAgent, JobRecord, JobRegistry, RegisterError, SessionJob};
 use rho_protocol::{ErrorCode, RpcError};
 use rho_sdk::SessionId;
+use rho_sessions::app::session_address::Addressed;
 
 /// What a session's job records of it as the session opens.
 pub(super) struct JobOpening {

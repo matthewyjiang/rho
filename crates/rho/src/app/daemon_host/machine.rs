@@ -41,10 +41,11 @@ use super::{
     runtime_logins, runtime_sign_in,
     sessions::{session_environment, Asker, GuestInstalls},
 };
-use crate::app::{mesh::identity::ThisMachine, triggers::By};
+use crate::app::mesh::identity::ThisMachine;
 use rho_host_process::user_login::{Login, Origin, UserLogin};
 use rho_other_agents::claude_runtime::install::has_npm;
 use rho_pull_requests::ForgeRegistry;
+use rho_sessions::app::triggers::By;
 
 /// The daemon's machine.
 pub(super) struct Machine {
@@ -192,7 +193,10 @@ impl Machine {
     fn with_login(rho_home: &Path, login: Option<Login>, daemon: Daemon) -> Self {
         Self::with(
             rho_home,
-            std::sync::Arc::new(UserLogin::new(login, crate::caller_context::SESSION_NAMES)),
+            std::sync::Arc::new(UserLogin::new(
+                login,
+                rho_sessions::caller_context::SESSION_NAMES,
+            )),
             daemon,
         )
     }

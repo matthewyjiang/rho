@@ -4,12 +4,10 @@ use super::{
     argument_choices, argument_under_cursor, McpArgumentCompletions, McpCompletionKey,
     McpCompletionStep, PendingCompletion,
 };
-use crate::{
-    tools::mcp::{
-        catalog::{McpPrompt, McpPromptArgument},
-        McpCompletionSupport,
-    },
-    tui::{tests::test_app, CommandChoice, CommandChoiceKind},
+use crate::tui::{tests::test_app, CommandChoice, CommandChoiceKind};
+use rho_sessions::tools::mcp::{
+    catalog::{McpPrompt, McpPromptArgument},
+    McpCompletionSupport,
 };
 
 fn prompt(name: &str, arguments: &[&str]) -> McpPrompt {

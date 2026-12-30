@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use rho_protocol::{HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse, RpcError};
 
 use super::hooks_store::{HooksStore, Replacement};
-use crate::hooks::EditedHooks;
+use rho_sessions::hooks::EditedHooks;
 
 /// Answers `rho/hooks/file/get`.
 pub(super) fn get(store: &HooksStore) -> Result<HooksFileGetResponse, RpcError> {

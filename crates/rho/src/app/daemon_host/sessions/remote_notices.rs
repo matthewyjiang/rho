@@ -36,16 +36,17 @@ use super::{
     super::jobs::{Delivered, JobId, JobRegistry, StoppedWord, UntoldEnd, UntoldReport, Word},
     LoadedSession, Sessions,
 };
-use crate::app::{
-    mesh::{
-        addressed::Addressed,
-        children::{ChildStarter, Heard},
-        outbox::{Outbox, Owed},
-        reach::MeshReach,
-        received::{Kept, Told},
-        store::Unlinker,
+use crate::app::mesh::{
+    children::{ChildStarter, Heard},
+    outbox::{Outbox, Owed},
+    reach::MeshReach,
+    received::{Kept, Told},
+};
+use rho_sessions::app::session_address::Addressed;
+use rho_sessions::app::{
+    peer_sessions::{
+        FromMachine, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd, Receipt, Stop, Unlinker,
     },
-    peer_sessions::{FromMachine, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd, Receipt, Stop},
     starter_report::ReportKind,
 };
 

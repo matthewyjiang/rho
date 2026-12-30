@@ -18,14 +18,12 @@ use super::{
     record::{self, RecordedTransport, ServerRecord},
     uses::{self, TokenUses},
 };
-use crate::{
-    app::mcp_server::{
-        tokens::TokenSet,
-        watch::{DeliveryRecord, DeliveryResult, WatchStore},
-        webhooks::WebhookSet,
-    },
-    caller_context::Access,
+use crate::app::mcp_server::{
+    tokens::TokenSet,
+    watch::{DeliveryRecord, DeliveryResult, WatchStore},
+    webhooks::WebhookSet,
 };
+use rho_sessions::caller_context::Access;
 
 /// What `dir`, `<rho home>/mcp-serve`, and `store` say about the MCP
 /// server. Only a store or a records directory that cannot be read fails

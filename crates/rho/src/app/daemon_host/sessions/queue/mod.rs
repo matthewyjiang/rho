@@ -30,14 +30,9 @@ use rho_sdk::SessionId;
 use tokio::sync::Notify;
 
 use super::{prompt_keys::KeyDigest, Sessions};
-use crate::{
-    app::{
-        daemon_host::jobs::{JobRegistry, SessionJob},
-        peer_sessions::Expectation,
-    },
-    session::SessionPersistence,
-};
+use crate::app::daemon_host::jobs::{JobRegistry, SessionJob};
 use rho_daemon_records::RecordWriter;
+use rho_sessions::{app::peer_sessions::Expectation, session::SessionPersistence};
 
 mod admission;
 mod aside;

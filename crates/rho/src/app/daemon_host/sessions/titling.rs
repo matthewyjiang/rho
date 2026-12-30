@@ -9,7 +9,7 @@ use super::{
     super::jobs::{JobId, JobRegistry},
     LoadedSession,
 };
-use crate::app::session_runtime::TitleJob;
+use rho_sessions::app::session_runtime::TitleJob;
 
 /// Runs `title`, the job naming `session`, beside its turn (see
 /// [`report`]), until the daemon starts `stopping`: the session's

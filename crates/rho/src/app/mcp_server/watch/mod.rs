@@ -57,7 +57,7 @@ use super::{
     Asker, Terms,
 };
 use crate::app::session_control::{ControlError, OutsideCaller};
-use crate::session::command::{parse_arguments, Action};
+use rho_sessions::session::command::{parse_arguments, Action};
 
 mod book;
 mod delivery;

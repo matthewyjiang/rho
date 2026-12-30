@@ -11,10 +11,10 @@ use rho_browser::install::{Platform, Progress, VERSION};
 use rho_browser::manager::{Executable, Manager, ManagerError};
 use rho_browser::Sandbox;
 
-use super::config_repository::ConfigRepository;
-use crate::browser::start;
 use crate::cli::{BrowserCommand, Cli};
 use crate::daemon::DaemonPaths;
+use rho_sessions::app::config_repository::ConfigRepository;
+use rho_sessions::browser::start;
 
 pub(super) async fn run(command: &BrowserCommand, cli: &Cli) -> anyhow::Result<()> {
     match command {

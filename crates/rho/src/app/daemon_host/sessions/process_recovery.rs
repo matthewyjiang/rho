@@ -5,7 +5,7 @@ use rho_protocol::RpcError;
 use rho_sdk::SessionId;
 
 use super::{open_failed, unattended::OpenedFor, OpenedSession, Sessions};
-use crate::{session::SessionPersistence, tools::process::helper};
+use rho_sessions::{session::SessionPersistence, tools::process::helper};
 
 impl Sessions {
     pub(in crate::app::daemon_host) async fn scan_processes(&self) {

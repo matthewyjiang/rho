@@ -1,4 +1,4 @@
-use crate::keybindings::{EditingMode, Keybindings};
+use rho_sessions::keybindings::{EditingMode, Keybindings};
 
 use super::{
     picker::OverlayChrome, App, ComposerMode, PickerBadge, PickerBadgeTone, PickerItem,

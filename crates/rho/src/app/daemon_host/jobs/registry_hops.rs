@@ -10,10 +10,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{persist, starter_job, JobRegistry};
-use crate::app::{
-    daemon_host::jobs::{JobId, JobRecord},
-    mesh::addressed::Addressed,
-};
+use crate::app::daemon_host::jobs::{JobId, JobRecord};
+use rho_sessions::app::session_address::Addressed;
 
 /// The hops a session sent one peer, as its job keeps them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

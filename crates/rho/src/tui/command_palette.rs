@@ -7,7 +7,7 @@ use super::{
     palette::{ActivePalette, DiscoveryCache, PALETTE_CACHE_TTL},
     App, CommandChoice, CommandChoiceKind,
 };
-use crate::commands;
+use rho_sessions::commands;
 
 /// What a command-palette key did, so the idle and running composers share
 /// one handler and keep only their own submit path.
@@ -162,11 +162,11 @@ impl App {
     ///
     /// Get-or-discover: whichever path asks first — a keystroke or a render
     /// frame — walks skill directories once and shares the result.
-    pub(super) fn discovered_skills(&mut self) -> Arc<Vec<crate::skills::Skill>> {
+    pub(super) fn discovered_skills(&mut self) -> Arc<Vec<rho_sessions::skills::Skill>> {
         DiscoveryCache::get_or_refresh(&mut self.palette_caches.skills, PALETTE_CACHE_TTL, || {
-            crate::skills::discover(
+            rho_sessions::skills::discover(
                 &self.info.runtime.cwd,
-                crate::workspace::ProjectTrusts::of_this_process(),
+                rho_sessions::workspace::ProjectTrusts::of_this_process(),
             )
         })
     }
@@ -174,14 +174,14 @@ impl App {
     /// The prompt template behind a `prompt:<name>` command, read from disk
     /// now and expanded with `trailing`.
     pub(super) fn resolve_prompt_template(&self, name: &str, trailing: &str) -> Option<String> {
-        let template_name = crate::prompt_templates::command_template_name(name)?;
-        let templates = crate::prompt_templates::load(
+        let template_name = rho_sessions::prompt_templates::command_template_name(name)?;
+        let templates = rho_sessions::prompt_templates::load(
             &self.info.runtime.cwd,
             self.info.runtime.prompt_template_home.as_deref(),
             self.info.runtime.config_prompt_templates.clone(),
         );
-        crate::prompt_templates::find(&templates, template_name)
-            .map(|template| crate::prompt_templates::expand(template, trailing))
+        rho_sessions::prompt_templates::find(&templates, template_name)
+            .map(|template| rho_sessions::prompt_templates::expand(template, trailing))
     }
 
     #[cfg(test)]
@@ -290,9 +290,9 @@ impl App {
             // the typed name could itself be a mention or a row was picked.
             CommandChoiceKind::SkillMention { .. } => {
                 self.input_ui.command_selection_explicit()
-                    || self
-                        .skill_mention_cursor()
-                        .is_some_and(|cursor| crate::skills::mention::mentionable(&cursor.typed))
+                    || self.skill_mention_cursor().is_some_and(|cursor| {
+                        rho_sessions::skills::mention::mentionable(&cursor.typed)
+                    })
             }
         }
     }

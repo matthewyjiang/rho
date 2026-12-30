@@ -163,8 +163,8 @@ fn ranked_matches_are_capped_for_weak_queries() {
 // Owner: pure unit (`@` palette ranking).
 #[test]
 fn palette_mixes_server_resources_ahead_of_workspace_files() {
-    fn resource(uri: &str) -> crate::tools::mcp::McpResource {
-        crate::tools::mcp::McpResource {
+    fn resource(uri: &str) -> rho_sessions::tools::mcp::McpResource {
+        rho_sessions::tools::mcp::McpResource {
             server: "docs".into(),
             uri: uri.into(),
             name: uri.into(),

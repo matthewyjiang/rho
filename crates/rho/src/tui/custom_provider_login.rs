@@ -16,7 +16,7 @@ use super::{
     App, ComposerMode, Entry, InlineChoice, InlineChoiceModal, InlineChoiceOption,
     InlineChoicePending, PickerItem,
 };
-use crate::{
+use rho_sessions::{
     app::endpoint_login::{HostLogin, ProxyLogin},
     config::ProxySetup,
 };

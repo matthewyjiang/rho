@@ -31,7 +31,7 @@ struct Picked {
 
 pub(super) async fn run(asked: &[String], yes: bool) -> anyhow::Result<()> {
     // What goes is said on stdout: nobody is asked who can't read it.
-    let can_ask = crate::stdio::stdin_is_terminal() && std::io::stdout().is_terminal();
+    let can_ask = rho_sessions::stdio::stdin_is_terminal() && std::io::stdout().is_terminal();
     if !yes && !can_ask {
         anyhow::bail!(
             "deleting worktrees loses uncommitted work; pass --yes to delete them without a question"
@@ -122,7 +122,7 @@ async fn delete(
             eprintln!("could not delete {}: {why}", shown(&folder.name));
             round.kept += 1;
         } else if let WorktreeDeletion::Allowed { loss, seen } = folder.deletion.clone() {
-            sizes.push(crate::worktree::size(&folder.path).await);
+            sizes.push(rho_sessions::worktree::size(&folder.path).await);
             picked.push(Picked { folder, loss, seen });
         }
     }

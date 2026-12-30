@@ -4,7 +4,7 @@
 
 use rho_providers::provider;
 
-use crate::config::{AuthOrigin, Config, ConversationModel};
+use rho_sessions::config::{AuthOrigin, Config, ConversationModel};
 
 /// A provider the CLI flags named, on the auth they settled on, when they
 /// named no model it has and none is set up: `rho doctor` still reports on

@@ -2,12 +2,12 @@
 
 use rho_protocol::{ErrorCode, RpcError};
 
-use crate::{
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::permission::PermissionMode;
+use rho_sessions::{
     agent::{CannotRun, CannotRunOn},
     app::{agent_binding::ExternalAgent, session_runtime::CredentialFailure},
 };
-use rho_other_agents::agent_runtime::AgentRuntime;
-use rho_other_agents::permission::PermissionMode;
 
 /// The error for a session the daemon could not open: `ModelRequired` when
 /// it needed the conversation model and nobody has chosen one,
@@ -26,13 +26,14 @@ pub(super) fn open_failed(error: anyhow::Error) -> RpcError {
             format!("could not open session: {refused}"),
         );
     }
-    if let Some(required) = error.downcast_ref::<crate::config::ModelRequired>() {
+    if let Some(required) = error.downcast_ref::<rho_sessions::config::ModelRequired>() {
         return RpcError::new(
             ErrorCode::ModelRequired,
             format!("could not open session: {required}"),
         );
     }
-    if let Some(refused) = error.downcast_ref::<crate::app::session_options::ModelRefused>() {
+    if let Some(refused) = error.downcast_ref::<rho_sessions::app::session_options::ModelRefused>()
+    {
         return RpcError::new(
             ErrorCode::InvalidParams,
             format!("could not open session: {refused}"),

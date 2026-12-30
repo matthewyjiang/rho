@@ -1,6 +1,6 @@
 //! Keeps a session's provider prompt cache warm while its model idles on a
 //! `process start` that asked for `keep_warm`. The policy is
-//! [`crate::cache_warm`]'s; this is the daemon's host of it.
+//! [`rho_sessions::cache_warm`]'s; this is the daemon's host of it.
 //!
 //! A session whose host warms it has one watcher, started as the session is
 //! added. It steps the session's [`CacheWarmer`], sends the pings, and tells
@@ -27,7 +27,7 @@ use tokio::sync::Notify;
 
 use super::engine::Engine;
 use super::{cost, LoadedSession, Sessions};
-use crate::{
+use rho_sessions::{
     app::session_runtime::SessionRuntime,
     cache_warm::{
         halt_notice, ping_budget, CacheWarmOutcome, CacheWarmPing, CacheWarmer, PingResult,

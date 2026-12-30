@@ -98,7 +98,8 @@ async fn undoing_a_change_keeps_an_edit_saved_since() {
         .unwrap()
         .apply(|doc| {
             doc.set_value("behavior.permission_mode", "plan".into());
-            crate::config::resolve_document(doc).map_err(crate::config::ChangeError::FileInvalid)
+            rho_sessions::config::resolve_document(doc)
+                .map_err(rho_sessions::config::ChangeError::FileInvalid)
         })
         .unwrap();
     applied.save().unwrap();

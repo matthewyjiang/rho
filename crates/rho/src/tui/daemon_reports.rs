@@ -16,7 +16,7 @@
 use rho_protocol::SessionReport;
 
 use super::{App, ComposerMode, Entry, PanelOverlay};
-use crate::hooks::HookReport;
+use rho_sessions::hooks::HookReport;
 
 /// Why the daemon did not answer a report.
 #[derive(Clone, Debug, PartialEq, Eq)]

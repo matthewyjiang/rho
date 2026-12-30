@@ -10,7 +10,7 @@
 use rho_protocol::{SessionEvent as WireEvent, TokenUsage};
 use rho_sdk::{model::ModelUsage, RunEvent};
 
-use crate::{
+use rho_sessions::{
     app::{
         session_events::FeedEvent,
         session_runtime::{CurrentModel, SessionEvent},

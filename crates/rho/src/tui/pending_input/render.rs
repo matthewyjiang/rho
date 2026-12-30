@@ -5,13 +5,13 @@ use ratatui::{
 use rho_protocol::{QueuedMessage, SessionQueue};
 
 use super::*;
-use crate::presentation::label::plural;
 use crate::tui::{
     idle_input::HeldOrigin,
     render::{display_width, truncate_one_line},
     sent_message::sender_name,
     theme::Theme,
 };
+use rho_sessions::presentation::label::plural;
 
 /// How many rows each of the held turns, the steers and the queue shows.
 const MAX_VISIBLE_ITEMS: usize = 3;

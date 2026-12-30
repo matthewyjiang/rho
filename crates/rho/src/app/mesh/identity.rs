@@ -14,7 +14,7 @@ use anyhow::Context;
 use rho_protocol::{DaemonId, DaemonIdentity, SessionAddress};
 use serde::{Deserialize, Serialize};
 
-use super::addressed::Addressed;
+use rho_sessions::app::session_address::Addressed;
 
 /// The file's name in the daemon's state directory.
 const FILE: &str = "identity.json";

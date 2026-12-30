@@ -172,7 +172,10 @@ fn pasted_agents_create_request_strips_create_token() {
     let expanded = app.expanded_input().trim().to_string();
     let invocation = app.parse_input_command().unwrap().unwrap();
     assert_eq!(
-        crate::commands::create_agent_request(&invocation.name, slash_command_args(&expanded)),
+        rho_sessions::commands::create_agent_request(
+            &invocation.name,
+            slash_command_args(&expanded)
+        ),
         pasted
     );
 }

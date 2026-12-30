@@ -8,11 +8,11 @@ use rho_protocol::{
 };
 
 use super::super::text_file;
-use crate::prompt::agents_md::lock_instructions;
+use rho_sessions::prompt::agents_md::lock_instructions;
 
 /// Answers `rho/instructions/file/get`.
 pub(super) fn get(home: &Path) -> Result<InstructionsFileGetResponse, RpcError> {
-    let path = crate::paths::user_agents_md(home);
+    let path = rho_sessions::paths::user_agents_md(home);
     let bytes = text_file::read(&path)?;
     let text = bytes
         .as_deref()
@@ -33,7 +33,7 @@ pub(super) fn set(
     lock_dir: &Path,
     params: InstructionsFileSetParams,
 ) -> Result<InstructionsFileSetResponse, RpcError> {
-    let path = crate::paths::user_agents_md(home);
+    let path = rho_sessions::paths::user_agents_md(home);
     let _locks =
         lock_instructions(&path, lock_dir).map_err(|error| text_file::not_locked(&path, &error))?;
     let current = text_file::read(&path)?;

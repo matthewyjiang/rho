@@ -45,8 +45,8 @@ use super::{
     absolute, failed, gh_command, log_call, spawn_stream, supervised_output, var, Machine, Origin,
     FORGE_DEADLINE,
 };
-use crate::error_causes::with_causes;
 use rho_pull_requests::{gh_failure, GH_TOKEN_DEADLINE};
+use rho_sessions::error_causes::with_causes;
 
 /// Where GitHub serves an image uploaded to it from, besides the forge's
 /// own host: `user-images`, `private-user-images`, `camo`, `raw` and
@@ -332,7 +332,7 @@ async fn ask(
 /// ([`follow`] checks each) and goes through the proxy the login's
 /// environment names ([`proxy`]).
 fn client(environment: &ClientEnvironment, web: &Web) -> Result<reqwest::Client, RpcError> {
-    let mut builder = crate::web_client::no_redirect_builder()
+    let mut builder = rho_sessions::web_client::no_redirect_builder()
         .no_proxy()
         .user_agent(concat!("rho/", env!("CARGO_PKG_VERSION")));
     if let Some(proxy) = proxy(environment)? {

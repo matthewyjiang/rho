@@ -6,7 +6,7 @@
 //! [`SessionControl`] serves eight actions ([`Action`]): `list`, `read`,
 //! `new`, `prompt`, `steer`, `cancel`, `wait`, and `answer`. Each call
 //! carries its [`Caller`]: the transport's [`Grant`], narrowed by the scope of the
-//! session that calls, and that session's depth (`crate::caller_context`).
+//! session that calls, and that session's depth (`rho_sessions::caller_context`).
 //! The core enforces it: the access the action needs, the workspaces the
 //! grant reaches, the nesting depth a start reaches ([`Limits::max_depth`]),
 //! and how many sessions each holder may have running
@@ -96,15 +96,15 @@ use super::{
     daemon_client::{Daemon, DaemonError},
 };
 use crate::{
-    app::{
-        mesh::{
-            addressed::Addressed,
-            reach::{HopCount, MeshReach},
-            supervisor::LinkUnavailable,
-        },
-        peer_sessions::Registration,
+    app::mesh::{
+        reach::{HopCount, MeshReach},
+        supervisor::LinkUnavailable,
     },
     daemon::ConnectAs,
+};
+use rho_sessions::app::session_address::Addressed;
+use rho_sessions::{
+    app::peer_sessions::Registration,
     session::command::{
         params::{
             self, AnswerParams, AnswerResult, CancelParams, CancelResult, ListParams, NewParams,
@@ -126,7 +126,6 @@ mod follow;
 mod lead_folder;
 mod list;
 mod new;
-mod policy;
 mod prompt;
 mod read;
 mod router;
@@ -141,9 +140,7 @@ pub(crate) use evidence::{Covered, HistoryOn};
 use follow::Via;
 pub(crate) use follow::{look, Connect, Follow, FollowEnd, Followed, Look, NewsKey};
 pub(crate) use lead_folder::{serve_lead_folders, LeadFolders};
-pub(crate) use policy::{
-    Caller, Grant, Holder, Limits, MachineReach, Refusal, DAEMON_MAX_SESSIONS, DEFAULT_MAX_SESSIONS,
-};
+use rho_sessions::app::session_policy::{Caller, Grant, Holder, Limits, MachineReach, Refusal};
 pub(crate) use router::MachineError;
 use router::{Reached, Routed, Sender, Target};
 
@@ -294,12 +291,10 @@ fn json(result: impl Serialize) -> Result<Value, ControlError> {
         .map_err(|error| ControlError::Invalid(format!("could not encode the result: {error}")))
 }
 
-impl Caller {
-    fn started_news(&self) -> News {
-        match &self.told {
-            Some(_) => News::Started,
-            None => News::None,
-        }
+fn started_news(caller: &Caller) -> News {
+    match &caller.told {
+        Some(_) => News::Started,
+        None => News::None,
     }
 }
 
@@ -355,7 +350,7 @@ impl SessionControl {
                 target,
                 workspace,
             } => {
-                news = caller.started_news();
+                news = started_news(caller);
                 json(self.new_session(caller, params, target, workspace).await?)
             }
             CheckedCall::Prompt { params, at } => {
@@ -733,7 +728,7 @@ impl SessionControl {
     /// worktree is in them when its project is.
     async fn reach_session(&self, caller: &Caller, at: &Routed) -> Result<PathBuf, ControlError> {
         let reached = self.reached(&at.target)?;
-        reach_session_on(&reached, &caller.on(&at.target), &at.session).await
+        reach_session_on(&reached, &at.target.caller(caller), &at.session).await
     }
 
     /// The environment a session `caller` starts or prompts runs with: the
@@ -747,7 +742,7 @@ impl SessionControl {
         caller
             .environment
             .iter()
-            .filter(|(name, _)| !crate::caller_context::ENV_NAMES.contains(name))
+            .filter(|(name, _)| !rho_sessions::caller_context::ENV_NAMES.contains(name))
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .chain(
                 caller

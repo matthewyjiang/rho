@@ -112,14 +112,14 @@ pub(super) struct InlineChoiceModal {
 
 #[derive(Debug)]
 pub(super) enum InlineChoicePending {
-    ProxyApi(Box<crate::config::ProxySetup>),
+    ProxyApi(Box<rho_sessions::config::ProxySetup>),
     CredentialStore {
         next: super::login::StoreChoiceNext,
     },
     ClaudeCodeLogin,
     ClaudeCodeRelogin,
     ClaudeCodeLogout,
-    DeleteAgent(crate::agent::UserAgentFile),
+    DeleteAgent(rho_sessions::agent::UserAgentFile),
     DeleteWorkflowPlan {
         plan_id: String,
     },

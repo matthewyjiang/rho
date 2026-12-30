@@ -20,10 +20,6 @@ use serde::Serialize;
 use serde_json::Value;
 
 use self::format::{Findings, Format};
-use super::{
-    read_config_file,
-    shutdown_signal::{ShutdownSignals, TerminalClosed},
-};
 use crate::cli::ForgeCommand;
 use rho_host_process::user_login::UserLogin;
 use rho_other_agents::control_chars::{escape_controls, LineBreaks};
@@ -36,6 +32,8 @@ use rho_pull_requests::{
     url_on_adapter, PrId, GITHUB,
 };
 use rho_pull_requests::{AdapterConfig, ForgeConfig, ForgeHost, ForgesConfig};
+use rho_sessions::app::read_config_file;
+use rho_sessions::app::shutdown_signal::{ShutdownSignals, TerminalClosed};
 
 /// A branch no repository has, whose lookup must answer `null`.
 const NO_BRANCH: &str = "rho-forge-check/no-such-branch";
@@ -76,7 +74,7 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
     entry.may_serve(&entry_host).map_err(anyhow::Error::msg)?;
 
     let login = Arc::new(UserLogin::of_this_account(
-        crate::caller_context::SESSION_NAMES,
+        rho_sessions::caller_context::SESSION_NAMES,
     ));
     let adapter = Adapter::new(host, config, login);
     // The adapter has a session of its own, which none of these reach:

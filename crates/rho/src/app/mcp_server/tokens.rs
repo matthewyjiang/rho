@@ -17,14 +17,12 @@ use rho_providers::credentials::CredentialStore;
 use serde::{Deserialize, Serialize};
 
 use super::token_store::{self, StoredSet};
-use crate::{
-    app::{
-        http_guard::{find_by_secret, new_secret, sha256_hex, validate_name},
-        session_control::OutsideGrant,
-    },
-    caller_context::{Access, Scope},
+use crate::app::{
+    http_guard::{find_by_secret, new_secret, sha256_hex, validate_name},
+    session_control::OutsideGrant,
 };
 use rho_other_agents::grant_limits::Workspaces;
+use rho_sessions::caller_context::{Access, Scope};
 
 /// The credential-store account that holds the token set.
 pub(crate) const ACCOUNT: &str = "mcp-serve-tokens";

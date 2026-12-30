@@ -1,5 +1,5 @@
 use super::{PickerItem, UiPicker};
-use crate::skills::Skill;
+use rho_sessions::skills::Skill;
 
 pub(super) fn skill_picker(skills: Vec<Skill>) -> UiPicker {
     let items = skills

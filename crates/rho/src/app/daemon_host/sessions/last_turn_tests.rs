@@ -3,10 +3,8 @@ use rho_protocol::{TurnError, TurnErrorKind, TurnOutcome};
 use rho_sdk::SessionId;
 
 use super::of_job;
-use crate::{
-    app::daemon_host::jobs::{JobId, JobRecord, JobState, TurnEnd, TurnRecord},
-    session::settled_turn::{SettledTurn, TurnEnd as SavedEnd},
-};
+use crate::app::daemon_host::jobs::{JobId, JobRecord, JobState, TurnEnd, TurnRecord};
+use rho_sessions::session::settled_turn::{SettledTurn, TurnEnd as SavedEnd};
 
 // Covers: a turn that failed before the agent's journal had anything of it
 // does not close the turn before it with its reason.

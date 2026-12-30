@@ -40,7 +40,7 @@ use super::{
     store::store_blocking,
     ConfigStore, Sessions,
 };
-use crate::{app::daemon_host::machine_git::FolderRepos, session::Session as StoredSession};
+use crate::app::daemon_host::machine_git::FolderRepos;
 use rho_pull_requests::{
     ForgesConfig,
     {
@@ -49,6 +49,7 @@ use rho_pull_requests::{
         ShowTarget,
     },
 };
+use rho_sessions::session::Session as StoredSession;
 
 /// The most sessions one `list` names.
 //

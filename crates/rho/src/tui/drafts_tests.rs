@@ -1,10 +1,8 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::{
-    drafts::{DraftStore, Fingerprint},
-    tui::composer_buffer::ComposerEditKey,
-};
+use crate::tui::composer_buffer::ComposerEditKey;
+use rho_sessions::drafts::{DraftStore, Fingerprint};
 
 fn paste(start: usize, content: &str) -> DraftPaste {
     DraftPaste {

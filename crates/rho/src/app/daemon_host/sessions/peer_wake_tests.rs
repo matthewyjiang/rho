@@ -26,24 +26,24 @@ use super::super::{
     },
     LoadedSession, SavedOpening, SessionLimit, Sessions,
 };
-use crate::{
+use crate::app::daemon_host::{
+    jobs::{
+        JobId, JobRecord, JobRegistry, JobStore, OwedWord, StarterNotice, TurnEnd, TurnRecord,
+        Word, WordChange, WorkLeft,
+    },
+    wire::session_to_wire,
+};
+use rho_other_agents::grant_limits::Workspaces;
+use rho_pull_requests::ScriptedForge;
+use rho_sessions::{
     app::{
-        daemon_host::{
-            jobs::{
-                JobId, JobRecord, JobRegistry, JobStore, OwedWord, StarterNotice, TurnEnd,
-                TurnRecord, Word, WordChange, WorkLeft,
-            },
-            wire::session_to_wire,
-        },
-        mesh::addressed::Addressed,
         peer_sessions::{PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd},
+        session_address::Addressed,
         session_runtime::{HangUntilCancel, SessionEvent, TurnControl},
         starter_report::{ReportKind, StarterReport},
     },
     caller_context::CallerContext,
 };
-use rho_other_agents::grant_limits::Workspaces;
-use rho_pull_requests::ScriptedForge;
 
 /// What every prompt of these tests asks.
 const PROMPT: &str = "hello";

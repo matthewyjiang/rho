@@ -16,7 +16,7 @@ use super::{
     PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
 };
 
-use crate::login_prompt_print::browser_note;
+use rho_sessions::login_prompt_print::browser_note;
 
 /// Key hint for a pending login; only user-confirmed logins take Enter.
 pub(super) fn login_key_hint(finish: &PendingLoginFinish) -> &'static str {

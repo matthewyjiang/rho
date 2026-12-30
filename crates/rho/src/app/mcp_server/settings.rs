@@ -7,10 +7,10 @@ use std::path::PathBuf;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::watch;
-use crate::{
+use rho_sessions::{
     app::{
         config_repository::ConfigRepository,
-        session_control::{Limits, DEFAULT_MAX_SESSIONS},
+        session_policy::{Limits, DEFAULT_MAX_SESSIONS},
     },
     config::DEFAULT_MAX_SESSION_DEPTH,
 };

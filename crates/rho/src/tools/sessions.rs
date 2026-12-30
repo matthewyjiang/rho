@@ -4,10 +4,7 @@
 //! Host session history is outside the workspace. Authorize its read explicitly;
 //! only the derived SQLite cache is written, never a source session or its state.
 
-use std::{
-    num::NonZeroUsize,
-    sync::{Arc, OnceLock, RwLock},
-};
+use std::{num::NonZeroUsize, sync::Arc};
 
 use rho_sdk::{
     tool::{
@@ -18,115 +15,25 @@ use rho_sdk::{
     CapabilityKind, CapabilityRequest, CapabilitySource, PathScope,
 };
 
-use crate::{
-    app::peer_sessions::PeerInbox,
+use rho_bot::ChannelSession;
+use rho_sessions::{
     session::{
         recall::{self, RecallRequest, RecallStore},
         search::{Caller, Request, Scope},
     },
     session_environment::SessionEnvironment,
 };
-use rho_bot::ChannelSession;
 
-mod answer;
 mod control;
 mod linked;
 mod reply;
 
 use control::OpenWork;
+use rho_sessions::tools::sdk_registry::{LiveTool, SessionBinding, StaticToolBundle};
 
-pub(crate) use answer::listed;
 pub(crate) use control::queue_in_agent_budget;
 pub(super) use control::{ended_trigger_target, trigger_target};
-
-/// What a `sessions` call does, by its arguments: reads saved history, or
-/// calls the session-control core. Every reader of a call routes it here,
-/// so the tool, its cards, and its session links agree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Route {
-    History(HistoryAction),
-    Control(crate::session::command::Action),
-    /// The built-in lead replies to what a bot sent it from a channel.
-    Reply,
-}
-
-/// A call that reads saved history.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HistoryAction {
-    /// Searches the index of saved sessions.
-    Search,
-    /// Reads a passage a search found: a `read` with an `anchor`.
-    Read,
-    /// Reads back a tool result compaction elided from this session.
-    Recall,
-}
-
-impl Route {
-    /// The route of a call with `arguments`: its `action`, and for a
-    /// `read`, whether it names an `anchor`. A `null` anchor counts as
-    /// absent, as every `null` argument does (see [`Action::parse`]).
-    pub(crate) fn of(arguments: &serde_json::Value) -> Option<Self> {
-        use crate::session::command::Action as Control;
-        let name = arguments.get("action")?.as_str()?;
-        let anchored = arguments
-            .get("anchor")
-            .is_some_and(|anchor| !anchor.is_null());
-        Some(match name {
-            "quiet_handoff" => Self::Control(Control::Prompt),
-            reply::ACTION => Self::Reply,
-            "search" => Self::History(HistoryAction::Search),
-            "recall" => Self::History(HistoryAction::Recall),
-            "read" if anchored => Self::History(HistoryAction::Read),
-            name => Self::Control(Control::from_name(name)?),
-        })
-    }
-
-    /// What the call does to the one session the daemon has that its
-    /// result names as `session`: a `new` starts it, and every other
-    /// control action but `list` acts on or follows one there before it.
-    /// `None` for a call that names no one session: a `list`, and history,
-    /// whose `read` names a search handle as `session`.
-    pub(crate) fn session_call(self) -> Option<rho_protocol::SessionCall> {
-        use crate::session::command::Action as Control;
-        match self {
-            Self::Control(Control::New) => Some(rho_protocol::SessionCall::Started),
-            Self::Control(
-                Control::Read
-                | Control::Prompt
-                | Control::Steer
-                | Control::Cancel
-                | Control::Wait
-                | Control::Answer,
-            ) => Some(rho_protocol::SessionCall::Named),
-            Self::Control(Control::List) | Self::History(_) | Self::Reply => None,
-        }
-    }
-}
-
-/// What a call with `arguments` does to the one session it names, if it
-/// names one (see [`Route::session_call`]).
-pub(crate) fn session_call(arguments: &serde_json::Value) -> Option<rho_protocol::SessionCall> {
-    Route::of(arguments)?.session_call()
-}
-
-/// A call's result `content` read as `T`: its JSON, which a control
-/// result follows with a line saying rho will tell the caller when the
-/// session's turn ends.
-pub(crate) fn result<T: serde::de::DeserializeOwned>(content: &str) -> Option<T> {
-    serde_json::Deserializer::from_str(content)
-        .into_iter()
-        .next()?
-        .ok()
-}
-
-/// The session a control call's result `content` names.
-pub(crate) fn result_session(content: &str) -> Option<String> {
-    #[derive(serde::Deserialize)]
-    struct Named {
-        session: String,
-    }
-    result::<Named>(content).map(|named| named.session)
-}
+use rho_sessions::tools::session_call::{answer, schema, Route};
 
 /// Tool arguments: index-backed prior-session actions, current-session
 /// recall, which never touches the search index, or a call of the
@@ -166,69 +73,65 @@ impl Action {
     }
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct SessionBinding {
-    id: Arc<RwLock<Option<String>>>,
-    /// Where the daemon tells the session of the turns its `new` and
-    /// `prompt` start, when it is told (see `app::peer_sessions`).
-    peers: Arc<OnceLock<PeerInbox>>,
-}
-
-impl SessionBinding {
-    pub(crate) fn bind(&self, id: &str) {
-        *self.id.write().expect("session search binding poisoned") = Some(id.to_owned());
-    }
-
-    pub(crate) fn bind_peers(&self, inbox: PeerInbox) {
-        // A session's tools are bound to one inbox, once.
-        let _ = self.peers.set(inbox);
+pub(crate) fn host() -> rho_sessions::tools::sdk_registry::SessionHost {
+    rho_sessions::tools::sdk_registry::SessionHost {
+        tools: bundle,
+        ledger: crate::usage::ledger(),
     }
 }
 
-/// The tool for a session that may read only its own conversation and its bot's
-/// Rho chat, and see and stop the work it had started for `channel`.
-pub(super) fn own_bundle(
-    channel: ChannelSession,
-    binding: SessionBinding,
-    recall: RecallStore,
-    max_output_bytes: usize,
-) -> super::sdk_registry::StaticToolBundle {
-    super::sdk_registry::StaticToolBundle::new(vec![Arc::new(Sessions {
-        reach: Reach::Own(channel),
-        binding,
-        recall: Some(recall),
-        max_output_bytes,
-        environment: SessionEnvironment::default(),
-        agent_concurrency: None,
-        max_session_depth: 0,
-        root: root(),
-    })])
+fn bundle(tool: LiveTool<'_>) -> StaticToolBundle {
+    let sessions = match tool {
+        LiveTool::ChannelReads {
+            channel,
+            max_output_bytes,
+            seen_files,
+        } => return super::channel_reads::bundle(channel, max_output_bytes, seen_files),
+        LiveTool::ChannelMessages(channel) => return super::channel_messages::bundle(channel),
+        LiveTool::Sessions {
+            binding,
+            recall,
+            environment,
+            config,
+        } => Sessions {
+            reach: Reach::All,
+            binding,
+            recall,
+            environment: environment.clone(),
+            max_output_bytes: config.max_output_bytes,
+            agent_concurrency: config.agent_concurrency,
+            max_session_depth: config.max_session_depth,
+            root: root(),
+        },
+        LiveTool::Channel {
+            binding,
+            channel,
+            recall,
+            max_output_bytes,
+        } => Sessions {
+            reach: Reach::Own(channel.clone()),
+            binding,
+            recall: Some(recall),
+            max_output_bytes,
+            environment: SessionEnvironment::default(),
+            agent_concurrency: None,
+            max_session_depth: 0,
+            root: root(),
+        },
+        LiveTool::Trigger {
+            inbox,
+            capabilities,
+            environment,
+            config,
+        } => return super::trigger::bundle(inbox, capabilities, environment, config),
+    };
+    StaticToolBundle::new(vec![Arc::new(sessions)])
 }
 
 fn root() -> Result<std::path::PathBuf, String> {
     rho_other_agents::paths::rho_dir()
         .map(|path| path.join("sessions"))
         .map_err(|error| error.to_string())
-}
-
-pub(super) fn sdk_bundle(
-    binding: SessionBinding,
-    recall: Option<RecallStore>,
-    max_output_bytes: usize,
-    environment: SessionEnvironment,
-    agent_concurrency: Option<NonZeroUsize>,
-    max_session_depth: u32,
-) -> super::sdk_registry::StaticToolBundle {
-    super::sdk_registry::StaticToolBundle::new(vec![Arc::new(Sessions {
-        reach: Reach::All,
-        binding,
-        recall,
-        max_output_bytes,
-        environment,
-        agent_concurrency,
-        max_session_depth,
-        root: root(),
-    })])
 }
 
 /// Which sessions the tool reaches.
@@ -267,13 +170,13 @@ impl Tool for Sessions {
             return own_spec(self.recall.as_ref());
         }
         rho_sdk::model::ToolSpec {
-            name: crate::session::search::TOOL_NAME.into(),
+            name: rho_sessions::session::search::TOOL_NAME.into(),
             description: {
                 let recall = match self.recall {
                     Some(_) => RECALL,
                     None => "",
                 };
-                let told = match self.binding.peers.get() {
+                let told = match self.binding.peers() {
                     Some(_) => TOLD,
                     None => "",
                 };
@@ -281,12 +184,7 @@ impl Tool for Sessions {
             },
             input_schema: {
                 let mut schema = input_schema(self.recall.as_ref());
-                if self
-                    .binding
-                    .peers
-                    .get()
-                    .is_some_and(|inbox| inbox.builtin_lead)
-                {
+                if self.binding.peers().is_some_and(|inbox| inbox.builtin_lead) {
                     let action = &mut schema["properties"]["action"];
                     action["enum"]
                         .as_array_mut()
@@ -365,7 +263,7 @@ impl Tool for Sessions {
                         return Ok(prepare_open_work(channel, wanted, call.start_metadata()));
                     }
                     call.handoff = handoff;
-                    let peers = self.binding.peers.get().cloned();
+                    let peers = self.binding.peers().cloned();
                     return control::prepare(
                         call,
                         &self.current()?,
@@ -399,7 +297,7 @@ impl Tool for Sessions {
                 control::caller(
                     rho_protocol::SessionId::new(current.as_str()),
                     &self.environment,
-                    crate::app::session_control::Limits::NONE,
+                    rho_sessions::app::session_policy::Limits::NONE,
                 )
             })?;
             let capabilities = [CapabilityRequest::read_path(
@@ -426,7 +324,7 @@ impl Tool for Sessions {
                         let here = async move |request, budget| {
                             tokio::task::spawn_blocking(move || {
                                 let bot_chat = channel.and_then(|channel| channel.rho_chat());
-                                crate::session::search::execute(
+                                rho_sessions::session::search::execute(
                                     &root,
                                     Caller {
                                         id: &current,
@@ -436,7 +334,7 @@ impl Tool for Sessions {
                                     },
                                     request,
                                     budget,
-                                    crate::app::row_locations,
+                                    rho_sessions::app::row_locations,
                                     &token,
                                 )
                                 .map_err(execution_error)
@@ -476,23 +374,18 @@ fn prepare_open_work(
 
 impl Sessions {
     fn lead_replies(&self) -> Option<&rho_bot::BotRegistry> {
-        let inbox = self.binding.peers.get()?;
+        let inbox = self.binding.peers()?;
         inbox.bots.as_ref().filter(|_| inbox.builtin_lead)
     }
 
     /// The id of the session the tool serves.
     fn current(&self) -> Result<String, ToolError> {
-        self.binding
-            .id
-            .read()
-            .expect("session search binding poisoned")
-            .clone()
-            .ok_or_else(|| {
-                ToolError::new(
-                    ToolErrorKind::InvalidArguments,
-                    "sessions requires a bound current session",
-                )
-            })
+        self.binding.current().ok_or_else(|| {
+            ToolError::new(
+                ToolErrorKind::InvalidArguments,
+                "sessions requires a bound current session",
+            )
+        })
     }
 
     /// Recall reads only this session's recall directory, not the archive.
@@ -564,7 +457,7 @@ fn own_spec(recall: Option<&RecallStore>) -> rho_sdk::model::ToolSpec {
         }
     }
     rho_sdk::model::ToolSpec {
-        name: crate::session::search::TOOL_NAME.into(),
+        name: rho_sessions::session::search::TOOL_NAME.into(),
         description: format!("Read back this conversation, also what a summary replaced, and your Rho chat with your owner, with the tool calls and output there. `search` finds literal terms (all must match, stemmed, not regex) in both; a match with a `session` of its own is from the Rho chat. `read` expands a result's `anchor`, with its `session`; page with `next_start` or `next_anchor`.{RECALL}{HISTORY_READ} `list` says how the work you had started goes, until you are told how it ended; `cancel` stops one, only when whoever @ed you now asks for that."),
         input_schema: schema,
     }
@@ -581,7 +474,7 @@ const TOLD: &str = "\nrho tells you in a [session notification] when a turn you 
 fn input_schema(recall: Option<&RecallStore>) -> serde_json::Value {
     let mut schema = history_schema(recall);
     schema["properties"]["anchor"]["description"] = "For read of history: an anchor from search or read; without one, read pages a daemon session's transcript".into();
-    control::extend_schema(&mut schema);
+    schema::extend_schema(&mut schema);
     schema
 }
 

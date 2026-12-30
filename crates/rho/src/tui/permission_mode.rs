@@ -1,6 +1,6 @@
 use super::{agent_picker::InternalAgentModelPickerOrigin, App, ComposerMode, Entry};
-use crate::config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID;
 use rho_other_agents::permission::PermissionMode;
+use rho_sessions::config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID;
 
 const SELECT_CLASSIFIER_MODEL_STARTUP_STATUS: &str =
     "select a permission classifier model for Auto mode";
@@ -45,11 +45,11 @@ impl App {
     /// does not load. Waits out a save under way.
     pub(super) fn load_permission_classifier_models(&mut self) -> anyhow::Result<()> {
         let path = self.info.services.config_repository.configured_path()?;
-        let (saved, warnings) = crate::config::Config::load_with_warnings(&path)?;
+        let (saved, warnings) = rho_sessions::config::Config::load_with_warnings(&path)?;
         for warning in warnings {
             tracing::warn!(path = %path.display(), "{}", warning.message());
         }
-        crate::config::take_permission_classifier_models(
+        rho_sessions::config::take_permission_classifier_models(
             &mut self.info.runtime.internal_agents,
             &saved,
         );

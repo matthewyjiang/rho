@@ -25,7 +25,7 @@ use crate::app::{
     mcp_server::webhooks::WebhookTarget,
     session_control::{FollowEnd, Followed, NewsKey},
 };
-use crate::session::command::params::WaitResult;
+use rho_sessions::session::command::params::WaitResult;
 
 /// How many follows in a row the daemon may drop (`lagged` or
 /// `not_loaded`) before they read an event past their replay, before the

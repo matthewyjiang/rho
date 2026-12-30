@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
 use super::{app_state::InputUi, App, ComposerMode, PanelOverlay};
-use crate::keybindings::ReservedComposerKey;
+use rho_sessions::keybindings::ReservedComposerKey;
 
 /// How long a drawn request ignores the keyboard, and how long a pause ends
 /// the typing it interrupted. The mean gap between two keystrokes is 239 ms,

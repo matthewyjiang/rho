@@ -3,12 +3,12 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::{restore, write};
-use crate::{
+use rho_other_agents::permission::PermissionMode;
+use rho_sessions::{
     agent::{AgentCapabilities, AgentCatalog},
     app::agent_binding::{AgentBinder, AgentInvocation, AgentRole, ExternalAgent},
     session_environment::SessionEnvironment,
 };
-use rho_other_agents::permission::PermissionMode;
 
 /// Claude Code's session agent, bound as a daemon session's root is.
 pub(in crate::app::daemon_host::sessions) fn claude_code(cwd: &std::path::Path) -> ExternalAgent {
@@ -21,7 +21,7 @@ pub(in crate::app::daemon_host::sessions) fn claude_code(cwd: &std::path::Path) 
             role: AgentRole::DaemonRoot,
             available_tools: AgentCapabilities::new(Default::default()),
         },
-        &crate::config::Config::default(),
+        &rho_sessions::config::Config::default(),
         /*model_override*/ None,
         environment.credentials().as_ref(),
     )

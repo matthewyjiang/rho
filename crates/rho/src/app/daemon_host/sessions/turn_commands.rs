@@ -5,14 +5,14 @@ use rho_protocol as wire;
 use rho_sdk::UserInput;
 
 use super::{super::cost, client_error, DaemonView, Ran};
-use crate::{
+use rho_sessions::{
     app::{
         session_events::CompactionEnd,
         session_runtime::{
             CommandRejected, InsertedMessage, PromptScope, SavedCompaction, SessionRuntime,
             StartedBy, WorkflowStart,
         },
-        workflow_cli::discover::WorkflowLaunch,
+        session_workflows::WorkflowLaunch,
     },
     config::Config,
 };
@@ -49,7 +49,7 @@ pub(super) async fn compact(
     if compacted.as_ref().is_ok_and(|saved| {
         saved
             .as_ref()
-            .is_some_and(|saved| crate::compaction::outcome_reduced_context(&saved.outcome))
+            .is_some_and(|saved| rho_sessions::compaction::outcome_reduced_context(&saved.outcome))
     }) {
         let mut turn = view.session.turn();
         turn.compacted_prompt = Some(turn.prompts);
@@ -60,7 +60,7 @@ pub(super) async fn compact(
         Err(error) => CompactionEnd::Failed(client_error(&view.session, runtime, error).message),
     };
     let saved = compacted.as_ref().ok().and_then(Option::as_ref);
-    let summary = saved.map(|saved| crate::compaction::outcome_summary(&saved.outcome));
+    let summary = saved.map(|saved| rho_sessions::compaction::outcome_summary(&saved.outcome));
     let ended = {
         let mut live = view.session.live();
         let mut ended = live.compaction_ended(end);

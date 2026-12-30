@@ -4,13 +4,8 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    app::{
-        daemon_host::jobs::{JobRecord, JobStore, StarterNotice, WordChange},
-        mesh::addressed::Addressed,
-    },
-    caller_context::CallerContext,
-};
+use crate::app::daemon_host::jobs::{JobRecord, JobStore, StarterNotice, WordChange};
+use rho_sessions::{app::session_address::Addressed, caller_context::CallerContext};
 
 /// What the session's job says as the daemon fails to open the session.
 #[derive(Clone, Copy, Debug)]

@@ -12,7 +12,6 @@ mod memory;
 mod open_files;
 mod process;
 mod service;
-pub(crate) mod uploads;
 mod user_scope;
 
 pub(crate) use account::{account_lock_path, lock_account_file};
@@ -21,8 +20,7 @@ pub(in crate::daemon) use endpoint::{
 };
 pub(crate) use endpoint::{Accepted, Stream};
 pub(crate) use files::{
-    create_private_file, prepare_private_dir, DaemonPathError, FileIdentity,
-    REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
+    create_private_file, DaemonPathError, REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
 };
 pub(in crate::daemon) use files::{open_lock_file, open_log_file, running_identity};
 pub(crate) use gui_login::{login_session, session_of_new_daemon};
@@ -35,8 +33,6 @@ pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, M
 pub(crate) use process::{stderr_is_journal_stream, StopRequests};
 pub(crate) use service::{current_user_sid, keep_user_services_running};
 pub(in crate::daemon) use service::{reload_services, start_service, stop_service};
-#[cfg(target_os = "linux")]
-pub(crate) use user_scope::isolate_process_helper;
 
 #[cfg(test)]
 pub(crate) mod test_support;

@@ -26,7 +26,7 @@ fn agents_group_by_source_with_editable_first() {
     // A cwd outside home, so `~/.agents/agents` is not also a project dir.
     let cwd = tempfile::tempdir().expect("cwd");
     let catalog = AgentCatalog::discover_with_home(cwd.path(), Some(home.path())).expect("catalog");
-    let config = crate::config::Config::default();
+    let config = rho_sessions::config::Config::default();
 
     let picker = agent_picker(catalog, AgentModelView::from(&config));
 

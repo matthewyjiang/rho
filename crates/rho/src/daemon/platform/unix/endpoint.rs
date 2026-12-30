@@ -10,8 +10,9 @@ use std::{
 use rho_local_ipc::{current_uid, peer_is_owner};
 use tokio::net::{UnixListener, UnixStream};
 
-use super::files::{verify_private_dir, DaemonPathError};
+use super::files::DaemonPathError;
 use crate::daemon::paths::{DaemonPaths, SocketFound};
+use rho_atomic_file::verify_private_dir;
 
 /// A connection between the daemon and one client.
 pub(crate) type Stream = UnixStream;

@@ -27,8 +27,8 @@ use super::{
     worktree_folder::kept_by_changes,
     Sessions,
 };
-use crate::{
-    app::daemon_host::jobs::{unix_now, JobRecord, JobSubject, Presence, Removed},
+use crate::app::daemon_host::jobs::{unix_now, JobRecord, JobSubject, Presence, Removed};
+use rho_sessions::{
     session::Session as StoredSession,
     worktree::{
         git_dir_of, identify, is_opening_in, on_no_branch, survey, Allowed, Folder, Head, Made,

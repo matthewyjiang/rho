@@ -1,12 +1,12 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::agent::{
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
+use rho_other_agents::prompt_policy::PromptPolicy;
+use rho_sessions::agent::{
     AgentId, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy,
     ToolCapability,
 };
-use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
-use rho_other_agents::prompt_policy::PromptPolicy;
 
 fn draft(runtime: AgentRuntimeSpec) -> AgentDefinition {
     AgentDefinition {
@@ -14,8 +14,8 @@ fn draft(runtime: AgentRuntimeSpec) -> AgentDefinition {
         description: "draft".into(),
         prompt: PromptPolicy::Extend("body".into()),
         runtime,
-        starter_hears: crate::agent::StarterHears::TurnEnds,
-        session_model: crate::agent::SessionModel::StartedSessions,
+        starter_hears: rho_sessions::agent::StarterHears::TurnEnds,
+        session_model: rho_sessions::agent::SessionModel::StartedSessions,
         compact_when_quiet: false,
     }
 }

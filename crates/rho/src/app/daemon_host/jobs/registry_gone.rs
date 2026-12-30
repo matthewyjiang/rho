@@ -10,10 +10,8 @@ use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 
 use super::{persist, retention, JobRegistry, WaitingOnSurfaces};
-use crate::{
-    app::daemon_host::jobs::{JobId, JobRecord, JobState, JobSubject, TurnEnd},
-    worktree::{present, Aside},
-};
+use crate::app::daemon_host::jobs::{JobId, JobRecord, JobState, JobSubject, TurnEnd};
+use rho_sessions::worktree::{present, Aside};
 
 /// Whether the session of a session job is there ([`JobRecord::presence`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

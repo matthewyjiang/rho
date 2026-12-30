@@ -3,7 +3,7 @@ use rho_protocol::{ErrorCode, RpcError};
 use rho_providers::model::ModelError;
 
 use super::open_failed;
-use crate::config::ModelRequired;
+use rho_sessions::config::ModelRequired;
 
 // Covers: a session that cannot open for want of credentials must answer
 // SignInRequired in Rho's words, never with the provider's response body,

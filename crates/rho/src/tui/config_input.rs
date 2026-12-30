@@ -1,7 +1,8 @@
 //! Login, secret, line-editor, and reasoning-cycle key handlers for the interactive TUI.
 
-use crate::{keybindings::ReservedComposerKey, tui::DefaultTerminal};
+use crate::tui::DefaultTerminal;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use rho_sessions::keybindings::ReservedComposerKey;
 
 use super::{
     masked_input::{apply_masked_key, MaskedKey},

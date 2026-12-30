@@ -67,8 +67,8 @@ use super::{
     worktree_used::{in_the_way, quiet_since, used_at},
     Sessions,
 };
-use crate::{
-    app::daemon_host::jobs::{unix_now, JobId, JobRecord, JobSubject, Removed},
+use crate::app::daemon_host::jobs::{unix_now, JobId, JobRecord, JobSubject, Removed};
+use rho_sessions::{
     workspace::ProjectTrust,
     worktree::{Allowed, Checkout, Folder, Head, Merge, Survey, Unowned, WorktreeError},
 };
@@ -154,9 +154,9 @@ pub(super) struct Folders {
 impl Folders {
     pub(super) fn new(rho_home: &Path) -> Self {
         Self {
-            root: crate::worktree::root(rho_home),
-            checks: tokio::sync::Semaphore::new(crate::worktree::checks_at_once()),
-            sizes: tokio::sync::Semaphore::new(crate::worktree::checks_at_once()),
+            root: rho_sessions::worktree::root(rho_home),
+            checks: tokio::sync::Semaphore::new(rho_sessions::worktree::checks_at_once()),
+            sizes: tokio::sync::Semaphore::new(rho_sessions::worktree::checks_at_once()),
             unowned: KeyedLocks::default(),
             left_over: Default::default(),
             #[cfg(test)]
@@ -283,7 +283,7 @@ impl Sessions {
             // Bypass lets no other machine start a repository's programs.
             Some(opening) if !record.is_from_another_machine() => opening.allowed(trust),
             Some(_) | None => {
-                crate::permission_policy::worktree_programs(trust, /*mode*/ None)
+                rho_sessions::permission_policy::worktree_programs(trust, /*mode*/ None)
             }
         };
         let removed = match removed {
@@ -301,7 +301,7 @@ impl Sessions {
             ..own.clone()
         };
         let commit = removed.commit.as_str();
-        let failed = |error: crate::worktree::WorktreeError| {
+        let failed = |error: rho_sessions::worktree::WorktreeError| {
             RpcError::new(
                 ErrorCode::SessionOpenFailed,
                 format!(
@@ -311,7 +311,7 @@ impl Sessions {
                 ),
             )
         };
-        let resolved = crate::worktree::for_restore(&worktree, removed.git_dir.as_deref())
+        let resolved = rho_sessions::worktree::for_restore(&worktree, removed.git_dir.as_deref())
             .await
             .map_err(failed)?;
         let worktree = &resolved;
@@ -327,17 +327,17 @@ impl Sessions {
         if let (Err(error), Restore::Turns) = (half.await, purpose) {
             return Err(failed(error));
         }
-        crate::worktree::forget_unstarted(worktree)
+        rho_sessions::worktree::forget_unstarted(worktree)
             .await
             .map_err(failed)?;
-        let by_hand = crate::worktree::added_by_hand(worktree).await;
+        let by_hand = rho_sessions::worktree::added_by_hand(worktree).await;
         if by_hand.map_err(failed)? {
             make_workspace()?;
             record.set_removed_worktree(None);
             self.record_removed(&record.id, None);
             return Ok(Restored::OnBranch);
         }
-        if crate::worktree::present(&worktree.path).map_err(failed)? {
+        if rho_sessions::worktree::present(&worktree.path).map_err(failed)? {
             let removed = self.remove_checkout(record, worktree).await;
             match (removed, purpose) {
                 (Ok(()), _) => {}
@@ -347,7 +347,7 @@ impl Sessions {
         }
         let workspace = &record.workspace;
         let restore = |checkout, allowed| {
-            crate::worktree::restore(worktree, commit, workspace, checkout, allowed)
+            rho_sessions::worktree::restore(worktree, commit, workspace, checkout, allowed)
         };
         let restored = match (restore(Checkout::Branch, allowed).await, purpose) {
             (Ok(_), _) => Ok(Checkout::Branch),
@@ -516,7 +516,7 @@ impl Sessions {
 
     /// Every worktree a pass checks: the sessions', in the order of their
     /// jobs, then those in the worktree directory no session owns (see
-    /// [`crate::worktree::unowned`]).
+    /// [`rho_sessions::worktree::unowned`]).
     async fn worktree_targets(&self) -> Vec<Target> {
         let records = self.jobs.list();
         let owned: Vec<&Path> = records
@@ -524,7 +524,8 @@ impl Sessions {
             .filter_map(|record| Some(record.worktree.as_ref()?.path.as_path()))
             .collect();
         let unowned =
-            crate::worktree::unowned(&self.worktrees.root, &owned, &self.worktrees.checks).await;
+            rho_sessions::worktree::unowned(&self.worktrees.root, &owned, &self.worktrees.checks)
+                .await;
         // Only a new session's job gets a worktree, and a reopen reuses
         // that job, so one record holds each.
         records
@@ -585,7 +586,7 @@ impl Sessions {
     ) -> Option<WorktreeReport> {
         let worktree = record.worktree.as_ref()?;
         // Read under the lock: an earlier pass may have removed it.
-        let present = crate::worktree::present(&worktree.path);
+        let present = rho_sessions::worktree::present(&worktree.path);
         if matches!(present, Ok(false)) {
             return None;
         }
@@ -628,7 +629,7 @@ impl Sessions {
     ) -> Option<WorktreeReport> {
         let worktree = &unowned.worktree;
         // Gone since the pass listed it.
-        if matches!(crate::worktree::present(&worktree.path), Ok(false)) {
+        if matches!(rho_sessions::worktree::present(&worktree.path), Ok(false)) {
             return None;
         }
         let verdict = self.prune_folder(worktree, /*job*/ None, prune, act).await;
@@ -732,10 +733,10 @@ impl Sessions {
                 }
                 merge_verdict(async {
                     let origin = match job {
-                        Some(_) => crate::worktree::merge_origin(worktree, linked).await?,
+                        Some(_) => rho_sessions::worktree::merge_origin(worktree, linked).await?,
                         None => worktree.origin.clone(),
                     };
-                    crate::worktree::merge_of(&origin, head.commit()).await
+                    rho_sessions::worktree::merge_of(&origin, head.commit()).await
                 })
                 .await
                 .into()
@@ -942,7 +943,7 @@ impl Pass {
     /// on disk.
     async fn measure(self, worktree: &SessionWorktree) -> Option<u64> {
         match self.measure && worktree.path.exists() {
-            true => Some(crate::worktree::size(&worktree.path).await),
+            true => Some(rho_sessions::worktree::size(&worktree.path).await),
             false => None,
         }
     }

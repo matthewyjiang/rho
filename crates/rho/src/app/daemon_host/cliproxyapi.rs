@@ -21,7 +21,7 @@ use super::{
     auth::{self, off_workers, repository},
     sessions::Sessions,
 };
-use crate::{
+use rho_sessions::{
     app::{credential_writes::ApiKeyAuth, endpoint_login::ProxyLogin, model_refresh},
     config::{Config, ProxySetup},
     credential_store::{self, AppCredentialStore, StoreSelection, ENV_BACKEND},
@@ -198,7 +198,7 @@ pub(super) async fn set(
 fn commit(
     params: CliProxyApiSetParams,
     daemon: Option<CredentialStoreBackend>,
-    replacement: Option<(ApiKeyAuth, crate::app::credential_writes::KeyCheck)>,
+    replacement: Option<(ApiKeyAuth, rho_sessions::app::credential_writes::KeyCheck)>,
 ) -> Result<Option<rho_protocol::UncheckedKey>, RpcError> {
     let (providers, store) = repository()
         .update(|config| {
@@ -247,7 +247,7 @@ fn config_error(error: anyhow::Error) -> RpcError {
     if let Some(save) = error.downcast_ref() {
         return RpcError::new(super::settings::save_error_code(save), format!("{error:#}"));
     }
-    if crate::settled_file::is_still_saving(&error) {
+    if rho_sessions::settled_file::is_still_saving(&error) {
         return RpcError::new(ErrorCode::ConfigConflict, format!("{error:#}"));
     }
     RpcError::new(

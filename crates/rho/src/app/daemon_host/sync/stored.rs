@@ -16,11 +16,9 @@ use rho_providers::credentials::CredentialStore;
 use zeroize::Zeroizing;
 
 use super::{journal::StoredSecret, SecretSync};
-use crate::{
-    app::{
-        credential_writes::redacted,
-        daemon_host::{mcp_secrets::store_error, settings::AppliedMcpEdit},
-    },
+use crate::app::daemon_host::{mcp_secrets::store_error, settings::AppliedMcpEdit};
+use rho_sessions::{
+    app::credential_writes::redacted,
     tools::mcp::{secrets, McpSightings},
 };
 

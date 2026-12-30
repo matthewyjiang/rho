@@ -41,16 +41,16 @@ use rho_sdk::{
 };
 use tokio::sync::mpsc;
 
-use crate::tools::{
+use rho_other_agents::permission::PermissionMode;
+use rho_other_agents::question_id::QuestionId;
+use rho_sessions::tools::{
     plan_exit::PlanExitDecision,
     request_secret::{SecretOutcome, SecretTarget},
 };
-use crate::{
+use rho_sessions::{
     app::session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     permission_policy::{Away, DENIED_BY_USER},
 };
-use rho_other_agents::permission::PermissionMode;
-use rho_other_agents::question_id::QuestionId;
 
 use super::{
     super::jobs::{HeldBy, JobEvent, PersonWaits},

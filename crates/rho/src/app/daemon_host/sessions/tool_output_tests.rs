@@ -5,7 +5,7 @@ use rho_protocol::{
 };
 
 use super::*;
-use crate::app::session_events::item_ref;
+use rho_sessions::app::session_events::item_ref;
 
 fn ref_of(item: &ToolContent) -> ToolOutputRef {
     item_ref(item).unwrap()

@@ -18,10 +18,7 @@ use super::{
     Attachment, DaemonSession, LOST,
 };
 use crate::{
-    app::{
-        daemon_client::{Daemon, Link, SettingsChange, StreamPosition},
-        SettingOrigins,
-    },
+    app::daemon_client::{Daemon, Link, SettingsChange, StreamPosition},
     tui::{
         daemon_events::{DaemonEvents, DaemonView},
         daemon_launch::{DaemonLaunch, InitialSettings},
@@ -30,6 +27,7 @@ use crate::{
         model_switch::{LaunchSwitch, SwitchRequest},
     },
 };
+use rho_sessions::app::SettingOrigins;
 
 /// A daemon connection a session is followed on, with its settings
 /// changes routed, so a settings read on it

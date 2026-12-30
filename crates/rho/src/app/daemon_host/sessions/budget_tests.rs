@@ -16,11 +16,9 @@ use super::{
     test_support::{answer, Turn},
     Lending, ModelSlot,
 };
-use crate::{
-    app::daemon_host::jobs::{JobEvent, JobId, JobRecord, TurnRecord},
-    caller_context::CallerContext,
-};
+use crate::app::daemon_host::jobs::{JobEvent, JobId, JobRecord, TurnRecord};
 use rho_other_agents::acp_runtime::agent_tools::{AgentRequest, Readied};
+use rho_sessions::caller_context::CallerContext;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Runtime {

@@ -1,8 +1,8 @@
 use pretty_assertions::assert_eq;
 
 use super::{TuiSettings, TUI_SETTINGS};
-use crate::config::{default_fits_kind, upgrade_2x, IconMode, StreamingMode};
-use crate::keybindings::{EditingMode, Keybindings};
+use rho_sessions::config::{default_fits_kind, upgrade_2x, IconMode, StreamingMode};
+use rho_sessions::keybindings::{EditingMode, Keybindings};
 
 fn write(dir: &std::path::Path, relative: &str, text: &str) {
     let path = dir.join(relative);
@@ -52,7 +52,7 @@ fn an_upgraded_2x_home_keeps_its_client_settings() {
     write(
         dir.path(),
         "config.toml",
-        include_str!("../fixtures/config-saved-by-2x.toml"),
+        include_str!("../../internal/rho-sessions/src/fixtures/config-saved-by-2x.toml"),
     );
     upgrade_2x(&dir.path().join("config.toml"), dir.path(), |_, _| {
         panic!("this home holds no plaintext key")

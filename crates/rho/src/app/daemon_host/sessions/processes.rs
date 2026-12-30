@@ -8,7 +8,7 @@ use rho_protocol::{
 };
 
 use super::Sessions;
-use crate::tools::process::{HostProcessView, LiveProcessSummary, State, Stream};
+use rho_sessions::tools::process::{HostProcessView, LiveProcessSummary, State, Stream};
 
 impl Sessions {
     pub(in crate::app::daemon_host) async fn processes(

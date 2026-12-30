@@ -18,9 +18,12 @@ use std::{
 use rho_protocol::{TurnError, TurnOutcome as WireOutcome};
 use rho_sdk::UserInput;
 
-use super::{
+use crate::{
+    cli::{Command, OutputFormat},
+    herdr::{HerdrReporter, HerdrState},
+};
+use rho_sessions::app::{
     agent_binding::BoundAgent,
-    automation_protocol::{JsonlStream, RunEnd, TerminalReason},
     headless_host::{self, HeadlessView, PromptEnd, RunReporter, StopCause, Stops},
     session_commands::{self, BuiltInCommand, CommandScope, CommandSet, Hosting, PromptCommand},
     session_events::outcome,
@@ -28,15 +31,14 @@ use super::{
         CommandRejected, HostCapabilities, PromptScope, RunShape, SessionBuild, SessionLaunch,
         SessionOpening, SessionRole, SessionRuntime, Turn, TurnOutcome, UnattendedApprovals,
     },
-    shutdown_signal::{ShutdownSignal, ShutdownSignals},
     tools_prompt::ModelSettles,
 };
-use crate::{
-    cli::{Command, OutputFormat},
-    config::Config,
-    diagnostics::RuntimeDiagnostics,
-    herdr::{HerdrReporter, HerdrState},
-    session::SessionPersistence,
+use rho_sessions::app::{
+    automation_protocol::{JsonlStream, RunEnd, TerminalReason},
+    shutdown_signal::{ShutdownSignal, ShutdownSignals},
+};
+use rho_sessions::{
+    config::Config, diagnostics::RuntimeDiagnostics, session::SessionPersistence,
     session_environment::SessionEnvironment,
 };
 
@@ -122,7 +124,7 @@ pub(super) struct Startup<'a> {
     pub config_path: PathBuf,
     pub cwd: PathBuf,
     /// What `--no-*` flags leave out of the run's session.
-    pub left_out: super::session_runtime::LeftOut,
+    pub left_out: rho_sessions::app::session_runtime::LeftOut,
     pub agent: BoundAgent,
     pub output_file: Option<PathBuf>,
     pub output: OutputFormat,
@@ -133,7 +135,7 @@ pub(super) struct Startup<'a> {
     pub diagnostics: RuntimeDiagnostics,
     pub herdr: HerdrReporter,
     /// Directories added to the workspace scope beyond `cwd`.
-    pub added_dirs: crate::added_dirs::AddedDirs,
+    pub added_dirs: rho_sessions::added_dirs::AddedDirs,
 }
 
 /// The commands `rho run` runs. `/compact` is not among them: a run's
@@ -310,7 +312,10 @@ async fn run_session(
         },
         host: HostCapabilities {
             environment,
-            ..HostCapabilities::unattended(UnattendedApprovals::Alone)
+            ..HostCapabilities::unattended(
+                crate::tools::sessions::host(),
+                UnattendedApprovals::Alone,
+            )
         },
         run: RunShape {
             role: SessionRole::Run,
@@ -343,7 +348,10 @@ async fn run_session(
             ModelSettles::AtOpen,
         )
         .await?;
-        said.store(crate::hooks::warn_on_stderr(&watch, 0), Ordering::Relaxed);
+        said.store(
+            rho_sessions::hooks::warn_on_stderr(&watch, 0),
+            Ordering::Relaxed,
+        );
         let _ = herdr.report_state(HerdrState::Working, None, None).await;
         anyhow::Ok(runtime)
     };
@@ -358,7 +366,7 @@ async fn run_session(
     )
     .await;
     // What its subagents missed since.
-    crate::hooks::warn_on_stderr(&watch, said.load(Ordering::Relaxed));
+    rho_sessions::hooks::warn_on_stderr(&watch, said.load(Ordering::Relaxed));
     let _ = herdr.report_state(HerdrState::Idle, None, None).await;
     let _ = herdr.release().await;
     // A JSONL write that failed already failed the turn; the stream is gone.
@@ -581,7 +589,7 @@ fn print_provider_diagnostic(error: &anyhow::Error) {
 }
 
 pub(super) fn prompt_from_stdin(parts: Vec<String>, read_stdin: bool) -> anyhow::Result<String> {
-    if !read_stdin && crate::stdio::stdin_is_redirected() {
+    if !read_stdin && rho_sessions::stdio::stdin_is_redirected() {
         anyhow::bail!(
             "stdin is redirected but --stdin was not set; pass --stdin to include piped input"
         );

@@ -10,11 +10,9 @@ use super::super::{
     test_sessions::{isolated_delete_home, load_browsing},
     Sessions,
 };
-use crate::{
-    app::daemon_host::jobs::{JobRegistry, JobStore},
-    browser::Browsers,
-};
+use crate::app::daemon_host::jobs::{JobRegistry, JobStore};
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::browser::Browsers;
 
 // Covers: what a watch the daemon cannot start answers, as the protocol
 // documents: a frame size with no room or a tab the session does not have

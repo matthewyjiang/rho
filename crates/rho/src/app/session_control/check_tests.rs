@@ -132,7 +132,7 @@ fn a_callers_folder_on_the_network_is_refused() {
         tool_workspace: Some(workspace.clone()),
         ..Caller::session(
             SessionId::new("s"),
-            &crate::caller_context::CallerContext::ROOT,
+            &rho_sessions::caller_context::CallerContext::ROOT,
             Default::default(),
             super::super::Limits::NONE,
         )

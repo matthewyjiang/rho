@@ -1,5 +1,5 @@
 //! `rho/skills/*`: the skills a session would find, as discovery finds them
-//! ([`crate::skills::Found`]), and the user's own added, edited and deleted
+//! ([`rho_sessions::skills::Found`]), and the user's own added, edited and deleted
 //! (`store.rs`).
 //!
 //! The user's are found through the home, not `RHO_HOME`, as a session finds
@@ -25,13 +25,13 @@ use super::{
     configured::{self, Place},
     text_file::{fitting, invalid, shown, unreadable},
 };
-use crate::blocking::host_work as blocking;
-use crate::{
+use rho_atomic_file::link_destination;
+use rho_other_agents::paths::without_verbatim_prefix;
+use rho_sessions::blocking::host_work as blocking;
+use rho_sessions::{
     plugins::PluginScope,
     skills::{Candidate, Found, Origin, Standing, Unusable, UserFolder, SKILL_FILE},
 };
-use rho_atomic_file::link_destination;
-use rho_other_agents::paths::without_verbatim_prefix;
 
 mod folder;
 mod store;

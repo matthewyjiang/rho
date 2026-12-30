@@ -13,7 +13,9 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::app::{mesh::addressed::Addressed, peer_sessions::Stop, starter_report::ReportId};
+use rho_sessions::app::{
+    peer_sessions::Stop, session_address::Addressed, starter_report::ReportId,
+};
 
 use super::{persist, reports, starter_job, JobRegistry};
 use crate::app::daemon_host::jobs::{
@@ -676,7 +678,7 @@ pub(in crate::app::daemon_host) struct UntoldEnd {
     pub(in crate::app::daemon_host) outcome: Option<rho_protocol::TurnOutcome>,
     /// What the turn's answer reported, in a record a rho before 3.32 wrote
     /// (see [`TurnRecord::report`]).
-    pub(in crate::app::daemon_host) report: Option<crate::app::starter_report::ReportKind>,
+    pub(in crate::app::daemon_host) report: Option<rho_sessions::app::starter_report::ReportKind>,
     /// What the open question its session asked without waiting asks, if
     /// one still waits, for a starter, which holds it. A turn a daemon's end
     /// interrupted tells this question's stop rather than its end (see

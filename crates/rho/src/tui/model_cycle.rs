@@ -89,7 +89,7 @@ impl App {
             }
             ComposerMode::Picker(picker) if picker.is_internal_agent_model() => {
                 let target = self.internal_agent_model_target.clone()?;
-                if target.id == crate::config::agent_keys::DECISION_SCREEN_ID {
+                if target.id == rho_sessions::config::agent_keys::DECISION_SCREEN_ID {
                     self.screen_model_picker(target.origin)
                 } else {
                     self.internal_agent_model_picker(target)

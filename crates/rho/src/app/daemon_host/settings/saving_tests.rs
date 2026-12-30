@@ -5,11 +5,11 @@ use std::{cell::Cell, fs, num::NonZeroUsize, path::PathBuf, rc::Rc};
 use pretty_assertions::assert_eq;
 
 use super::{ConfigStore, WireError};
-use crate::{
+use rho_other_agents::permission::PermissionMode;
+use rho_sessions::{
     app::agent_concurrency::{AgentConcurrency, ConcurrencyLimits},
     settled_file::clock,
 };
-use rho_other_agents::permission::PermissionMode;
 
 const SUPERVISED: &str = "[web_search]\nmode = \"off\"\n\n[behavior]\npermission_mode = \"supervised\"\ncredential_store = \"file\"\n";
 /// [`SUPERVISED`] with its end not yet written: it loads, in Bypass.

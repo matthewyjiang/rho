@@ -458,7 +458,7 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
         command: WorktreesCommand,
     },
     /// Internal supervised workflow planner worker. Not a public command.
-    #[command(name = "__workflow_planner_worker", hide = true)]
+    #[command(name = rho_sessions::workflow_planner::WORKFLOW_PLANNER_WORKER_COMMAND, hide = true)]
     WorkflowPlannerWorker,
     /// Internal relay between an agent's MCP client and the tools a daemon
     /// session serves it for one turn. Not a public command.
@@ -505,9 +505,6 @@ pub struct AcpFixtureAgentArgs {
     #[arg(long, value_name = "PATH")]
     pub journal: PathBuf,
 }
-
-/// Argv entry for the internal supervised planner worker process.
-pub const WORKFLOW_PLANNER_WORKER_COMMAND: &str = "__workflow_planner_worker";
 
 #[derive(Subcommand, Clone, Debug)]
 pub enum WorkflowCommand {

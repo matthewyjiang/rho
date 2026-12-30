@@ -8,9 +8,9 @@ use rho_protocol::{
     ContextHandoff, PermissionModeChange,
 };
 
-use crate::display_transcript::side_label;
-use crate::presentation::compaction::{completed_facts, CompactionDisplayFacts};
 use rho_other_agents::{agent_runtime, permission::PermissionMode};
+use rho_sessions::display_transcript::side_label;
+use rho_sessions::presentation::compaction::{completed_facts, CompactionDisplayFacts};
 
 /// A handoff that ended, with what it moved between.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -14,7 +14,9 @@ use rho_sdk::{
 };
 use serde_json::Value;
 
-use crate::{app::session_runtime::PlanApprovalRequest, tools::request_secret::SecretRequest};
+use rho_sessions::{
+    app::session_runtime::PlanApprovalRequest, tools::request_secret::SecretRequest,
+};
 
 /// The wire ask for a secret for the session's commands.
 pub(super) fn secret(request: &SecretRequest) -> Ask {
@@ -135,7 +137,7 @@ pub(super) fn timeout(
     let fallback = request.timeout_fallback()?;
     let assumption = request.timeout_reason().map(str::to_owned);
     let reason = assumption.clone().unwrap_or_else(|| {
-        crate::questionnaire::fallback_summary(request.questions(), fallback.answers())
+        rho_sessions::questionnaire::fallback_summary(request.questions(), fallback.answers())
     });
     Some(wire::InputTimeout {
         deadline_ms,

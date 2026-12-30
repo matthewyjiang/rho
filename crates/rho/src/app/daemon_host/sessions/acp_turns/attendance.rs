@@ -1,8 +1,8 @@
 //! Whether a person attends a session an agent runs, from who opens it and
 //! what started it.
 
-use crate::agent::StarterHears;
 use rho_other_agents::acp_runtime::person::Attendance;
+use rho_sessions::agent::StarterHears;
 
 /// Who opens a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,7 +16,7 @@ pub(in crate::app::daemon_host::sessions) enum Opener {
 impl Opener {
     /// Who opens a session under `grant`.
     pub(in crate::app::daemon_host::sessions) fn of(
-        grant: &crate::caller_context::CallerContext,
+        grant: &rho_sessions::caller_context::CallerContext,
     ) -> Self {
         match grant.is_root() {
             true => Self::Person,

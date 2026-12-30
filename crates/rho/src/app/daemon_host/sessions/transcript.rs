@@ -11,10 +11,8 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, Semaphore};
 
 use super::{reopen::parse_session, SessionJob, Sessions};
-use crate::{
-    export::{render_transcript, ExportFormat, TranscriptOptions},
-    session::{Session, SessionPersistence},
-};
+use crate::export::{render_transcript, ExportFormat, TranscriptOptions};
+use rho_sessions::session::{Session, SessionPersistence};
 
 // Two readers fit the snapshot memory budget (session::transcript). A
 // client that stalls on a full channel must not tie up the only reader.
@@ -96,8 +94,8 @@ impl Sessions {
         .await
         .map_err(|_| TranscriptFailure::Unavailable)?;
         let (snapshot, send) = snapshot.map_err(|error| match error {
-            crate::session::SnapshotError::Missing => missing(),
-            crate::session::SnapshotError::Failed(failure) => failure.into(),
+            rho_sessions::session::SnapshotError::Missing => missing(),
+            rho_sessions::session::SnapshotError::Failed(failure) => failure.into(),
         })?;
         if let Some(session) = &loaded {
             if session.turn().hold.is_some()

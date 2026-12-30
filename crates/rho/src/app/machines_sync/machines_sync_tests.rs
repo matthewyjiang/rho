@@ -107,7 +107,7 @@ pub(super) fn view(items: Vec<SharedItem>) -> View {
     );
     View::new(
         SharedSetup::new(Some(writer(HERE)), items),
-        crate::config::agent_schema(),
+        rho_sessions::config::agent_schema(),
         DaemonIdentity::new(DaemonId::new(HERE).unwrap(), "workstation"),
         Ok(vec![mac]),
     )
@@ -144,7 +144,7 @@ fn each_setting_stands_as_its_records_and_values_say() {
         shared: "9s".to_owned(),
         allows,
     };
-    let default = crate::config::agent_schema()
+    let default = rho_sessions::config::agent_schema()
         .schema
         .settings
         .into_iter()
@@ -658,10 +658,13 @@ fn a_looser_mode_for_other_machines_says_what_it_allows() {
 // Owner: the view every client shows.
 #[test]
 fn the_same_value_is_a_question_when_it_allows_something() {
-    let default = (crate::config::agent_schema().schema.settings.into_iter())
-        .find(|spec| spec.key.as_str() == TIMEOUT)
-        .and_then(|spec| spec.default)
-        .expect("the timeout has a default");
+    let default = (rho_sessions::config::agent_schema()
+        .schema
+        .settings
+        .into_iter())
+    .find(|spec| spec.key.as_str() == TIMEOUT)
+    .and_then(|spec| spec.default)
+    .expect("the timeout has a default");
     let named = vec![SettingChange::Set {
         key: SettingKey::new(TIMEOUT),
         value: default,

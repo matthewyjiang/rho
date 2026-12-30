@@ -2,11 +2,11 @@ use rho_bot::{test_support::*, *};
 
 use pretty_assertions::assert_eq;
 
-use crate::tools::{
+use rho_sdk::{HostInputResponse, ToolHost, ToolHostCall, ToolHostEvent};
+use rho_sessions::tools::{
     message_channel::{chat_bundle, TOOL_NAME},
     sdk_registry::ToolBundle,
 };
-use rho_sdk::{HostInputResponse, ToolHost, ToolHostCall, ToolHostEvent};
 use serde_json::json;
 
 async fn refused_without_asking(host: &ToolHost, proposal: ToolHostCall) {

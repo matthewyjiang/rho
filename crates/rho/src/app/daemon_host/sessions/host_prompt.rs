@@ -14,7 +14,7 @@ use std::sync::Arc;
 use rho_sdk::CancellationToken;
 
 use super::{Held, LoadedSession, Queued};
-use crate::prompt::HostPrompt;
+use rho_sessions::prompt::HostPrompt;
 
 /// Gives `session` `prompt` once it holds the runtime, behind the turn under
 /// way and the changes queued before, unless the daemon stops first, the

@@ -13,7 +13,8 @@ use rho_protocol::SessionId;
 use tokio::{sync::mpsc, task::JoinSet, time::timeout};
 
 use super::{keys::NewSession, reads::Update, App, SessionsView};
-use crate::{drafts::DraftOwner, session::Session, tui::Entry};
+use crate::tui::Entry;
+use rho_sessions::{drafts::DraftOwner, session::Session};
 
 /// How long quitting waits for what the lists asked of the daemon: far longer
 /// than a message takes, and short enough to sit through.

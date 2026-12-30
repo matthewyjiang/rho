@@ -90,7 +90,7 @@ impl App {
     /// answered.
     pub(super) fn apply_info_compaction(
         &mut self,
-        report: Result<crate::app::compaction_report::CompactionReport, String>,
+        report: Result<rho_sessions::app::compaction_report::CompactionReport, String>,
     ) {
         let ComposerMode::Panel(PanelOverlay::Info(overlay)) = self.input_ui.composer_mut() else {
             return;
@@ -103,7 +103,7 @@ impl App {
         let cwd = self.info.runtime.cwd.clone();
         self.tasks.spawn_blocking(
             TaskId::InfoTree,
-            move || crate::session::Session::tree_facts_by_id(&cwd, &session_id),
+            move || rho_sessions::session::Session::tree_facts_by_id(&cwd, &session_id),
             |result| UiOutput::InfoTree(result).into(),
         );
     }
@@ -139,7 +139,7 @@ impl App {
     pub(super) fn apply_info_tree_result(
         &mut self,
         result: Result<
-            anyhow::Result<crate::session::tree::SessionTreeFacts>,
+            anyhow::Result<rho_sessions::session::tree::SessionTreeFacts>,
             tokio::task::JoinError,
         >,
     ) -> bool {
@@ -199,7 +199,7 @@ impl App {
 
     fn apply_info_tree(
         &mut self,
-        tree: Option<crate::session::tree::SessionTreeFacts>,
+        tree: Option<rho_sessions::session::tree::SessionTreeFacts>,
         error: Option<String>,
     ) -> bool {
         let ComposerMode::Panel(PanelOverlay::Info(overlay)) = self.input_ui.composer_mut() else {

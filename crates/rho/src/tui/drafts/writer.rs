@@ -10,7 +10,7 @@ use std::{
 };
 
 use super::stacked;
-use crate::drafts::{
+use rho_sessions::drafts::{
     Draft, DraftAttachment, DraftError, DraftOwner, DraftStore, InputChanges, InputPlace,
     SurfaceInput,
 };

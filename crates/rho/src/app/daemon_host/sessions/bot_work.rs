@@ -35,22 +35,20 @@ use super::{
     worktree_repos::{needs_programs, NotOpened as NoSession, ReadOn},
     LoadedSession, Sessions,
 };
-use crate::{
-    app::{
-        daemon_host::{
-            jobs::{JobState, SessionJob, TurnEnd},
-            wire::session_to_wire,
-        },
-        daemon_http::device_pair::machine_name,
+use crate::app::{
+    daemon_host::{
+        jobs::{JobState, SessionJob, TurnEnd},
+        wire::session_to_wire,
     },
-    hooks::{discover_for_cwd, HookConfigError, Presence},
-};
-use crate::{
-    permission_policy::Away,
-    workspace::{ProjectTrust, ProjectTrusts},
+    daemon_http::device_pair::machine_name,
 };
 use rho_bot::paths::BotPlace;
 use rho_bot::{Asker, BotRegistry, Bots, Had, Modes, Refused, Told, Work, WorkStop};
+use rho_sessions::hooks::{discover_for_cwd, HookConfigError, Presence};
+use rho_sessions::{
+    permission_policy::Away,
+    workspace::{ProjectTrust, ProjectTrusts},
+};
 
 /// The wait before a session that is busy elsewhere is tried again.
 const PAUSE: Duration = Duration::from_secs(30);
