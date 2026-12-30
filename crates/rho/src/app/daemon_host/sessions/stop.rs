@@ -76,11 +76,12 @@ impl Sessions {
     }
 
     /// From `until` on, no one waits here for a flush of a job's or a pull
-    /// request record.
+    /// request record, or of a queue.
     pub(in crate::app::daemon_host) fn limit_waits(&self, until: Instant) {
         self.jobs.limit_waits(until.into_std());
         let pull_requests = self.pull_requests.service();
         pull_requests.limit_waits(until.into_std());
+        self.queues.limit_waits(until.into_std());
     }
 
     /// Waits until the disk has every job and pull request record.

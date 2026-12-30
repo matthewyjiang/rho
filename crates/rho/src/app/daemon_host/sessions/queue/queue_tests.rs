@@ -5,11 +5,15 @@ use tempfile::TempDir;
 use super::*;
 use crate::{
     app::{
-        daemon_host::jobs::JobStore,
+        daemon_host::{
+            jobs::JobStore,
+            sessions::test_sessions::{until, TEST_BUDGET},
+        },
         mesh::addressed::{here, Addressed},
-        pull_requests::unix_ms,
+        pull_requests::{unix_ms, ScriptedForge},
     },
     caller_context::CallerContext,
+    daemon::Ending,
 };
 
 /// A message of `text` that `owner` asked to keep.
@@ -364,6 +368,66 @@ async fn starts_count_while_unloaded_and_run_in_order_after_restart() {
         after.left(&next.turn);
     }
     assert!(restart().of(id, SessionPersistence::Saved).is_empty());
+}
+
+// Covers: a restart that waits without a limit for a disk that does not answer,
+// or for prompts that wait for it, and what waited lost or out of order after it
+// Owner: the daemon's queues.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_waits_for_no_disk_past_its_time() {
+    let home = TempDir::new().unwrap();
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    let ids: Vec<_> = (0..100).map(|_| SessionId::new()).collect();
+    let queues: Vec<_> = ids
+        .iter()
+        .map(|id| sessions.queues.of(id, SessionPersistence::Saved))
+        .collect();
+    for queue in &queues {
+        queue.add(&message("saved", Owner::Agent)).unwrap();
+    }
+    let (disk, answers) = std::sync::mpsc::channel::<()>();
+    let (flushes, is_flushing) = std::sync::mpsc::channel();
+    let answers = Mutex::new(answers);
+    let writer = sessions.queues.writer.as_ref().unwrap();
+    writer.on_flush(move || {
+        let _ = flushes.send(());
+        let _ = answers.lock().unwrap().recv();
+    });
+    let add = |queue: &Arc<Queue>| {
+        let queue = Arc::clone(queue);
+        std::thread::spawn(move || queue.add(&message("saving", Owner::Agent)))
+    };
+    // The first is being flushed, and the rest wait for that.
+    let mut adding = vec![add(&queues[0])];
+    is_flushing.recv().unwrap();
+    adding.extend(queues[1..].iter().map(add));
+    let rest_waits = || {
+        let mut rest = ids[1..].iter();
+        rest.all(|id| writer.is_queued(&format!("{id}.json")))
+    };
+    until(rest_waits, "the other queues are not saved").await;
+
+    let long_ago = tokio::time::Instant::now() - std::time::Duration::from_secs(60);
+    let stop = tokio::spawn({
+        let sessions = Arc::clone(&sessions);
+        async move { sessions.stop(Ending::Replace, long_ago).await }
+    });
+    let stopped = tokio::time::timeout(TEST_BUDGET, stop).await;
+    if stopped.is_err() {
+        drop(disk);
+        panic!("the restart waits for the disk");
+    }
+    for added in adding {
+        added.join().unwrap().unwrap();
+    }
+    let next = Queues::open(&home.path().join("daemon"), &sessions.jobs, Weak::new());
+    drop(disk);
+    for id in ids {
+        let queue = next.of(&id, SessionPersistence::Saved);
+        assert_eq!(texts(&queue.lock().messages), ["saved", "saving"]);
+        assert!(queue.runs_on());
+    }
 }
 
 // Covers: Stop must not put a message from an unnamed agent into a person's editor.
