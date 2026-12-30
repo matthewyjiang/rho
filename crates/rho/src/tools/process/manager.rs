@@ -565,7 +565,7 @@ impl ProcessManager {
                 Some(super::KeptProcess {
                     started: record.started,
                     role: record.role,
-                    told: record.told,
+                    told: record.told && (record.released || !record.helper),
                     helper: record.helper,
                     stop_asked: record.stop_asked,
                     summary: super::LiveProcessSummary {

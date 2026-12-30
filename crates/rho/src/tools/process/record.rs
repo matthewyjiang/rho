@@ -47,6 +47,8 @@ pub(super) struct Record {
     /// The saved conversation has the exit: a daemon that ends now owes the
     /// agent nothing of it.
     pub(super) told: bool,
+    /// Its helper has let go of the result, or is gone.
+    pub(super) released: bool,
     /// Agent stops waiting to answer with the exit, which holds it back from
     /// every other delivery.
     pub(super) exit_claims: usize,
@@ -86,6 +88,7 @@ impl Record {
             observed: false,
             got: Got::NotYet,
             told: false,
+            released: false,
             exit_claims: 0,
             read_to: 0,
             role,
