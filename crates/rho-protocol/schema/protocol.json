@@ -25733,6 +25733,13 @@
             "$ref": "#/$defs/DetailedSessionSummary"
           },
           "type": "array"
+        },
+        "top": {
+          "description": "On the first page only: of the later pages, every session a client that\nputs each under the one that started it needs to show what a person\nsees at once. Those are the main rows, unless their mark puts them\naway: leads, and those no listed session started; and the starters, at\nany depth, of this page's sessions and of those at work. Newest first;\nempty when they are more than [`SessionListParams::limit`], and from an\nearlier daemon. Each comes again on its own page, and that row wins.",
+          "items": {
+            "$ref": "#/$defs/DetailedSessionSummary"
+          },
+          "type": "array"
         }
       },
       "required": [

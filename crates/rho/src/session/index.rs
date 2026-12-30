@@ -24,7 +24,8 @@ use connection::{open_spelled, OpenIndex};
 #[path = "index_list.rs"]
 mod list;
 pub(super) use list::{
-    child_summaries, list_all_sessions, newest_rows, summaries_matching_id_prefix, workplace,
+    child_summaries, list_all_sessions, newest_rows, places, rows_of, summaries_matching_id_prefix,
+    workplace, SessionPlace,
 };
 #[path = "index_paths.rs"]
 mod paths;
