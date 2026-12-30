@@ -1,4 +1,4 @@
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use rho_bot::paths::{bot_channel, BOT};
 #[cfg(test)]
 use rho_other_agents::paths::is_within;
@@ -411,7 +411,7 @@ mod tests {
         let inside = forms.map(|form| {
             forms.map(|other| {
                 (
-                    same(Path::new(form), Path::new(other)),
+                    rho_other_agents::paths::same(Path::new(form), Path::new(other)),
                     is_within(Path::new(form), Path::new(r"C:\ws")),
                     is_within(Path::new(form), Path::new(r"\\?\C:\ws")),
                 )

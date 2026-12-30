@@ -97,7 +97,7 @@ pub struct WorkSession {
 
 impl Work {
     /// Whether its mode is one that work runs in. Whether whoever wants it may
-    /// have that one, [`Discord::limit`] says.
+    /// have that one, `Discord::limit` says.
     pub fn may_run(&self) -> bool {
         match self.mode {
             PermissionMode::Plan => false,

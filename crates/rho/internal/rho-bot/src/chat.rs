@@ -230,7 +230,7 @@ impl Bots {
 }
 
 impl ChatSession {
-    /// What a prompt of its owner is told first (see [`super::news`]).
+    /// What a prompt of its owner is told first (see `super::news`).
     pub fn news(&self) -> Vec<String> {
         self.0.bots.chat_news(&self.0.session)
     }

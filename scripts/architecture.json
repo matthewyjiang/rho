@@ -142,6 +142,21 @@
     },
     {
       "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "sequences": [["as_the_persons"]],
+      "allow": [
+        "crates/rho/internal/rho-git/src/checkout.rs",
+        "crates/rho/src/worktree.rs",
+        "crates/rho/src/worktree/adding.rs",
+        "crates/rho/src/worktree/bring_back.rs",
+        "crates/rho/src/worktree/programs.rs",
+        "crates/rho/src/worktree/settings.rs",
+        "crates/rho/src/worktree/told.rs"
+      ],
+      "production_only": true,
+      "reason": "only worktree handling and checkout discovery construct git commands with the person's programs"
+    },
+    {
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["host_command"]],
       "allow": [
         "crates/rho/internal/rho-git/src/git.rs",

@@ -66,7 +66,9 @@ async fn news_is_told_once_in_each_place_that_asked() {
     forge.set_merged("acme/shop#12");
     let ended = polled(4).await;
     let watch = next().unwrap();
-    bots.watch(CHANNEL, &watch.ask, watch.pr.clone()).unwrap();
+    session
+        .watch(&watch.ask, watch.news()[0].pr.clone())
+        .unwrap();
     bots.news_was_told(CHANNEL, &watch, /*finished*/ true);
     let place = watch.ask.thread;
     bots.tell_news(id.as_str(), &ended).unwrap();

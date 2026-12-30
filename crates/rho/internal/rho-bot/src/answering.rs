@@ -137,7 +137,7 @@ impl Bots {
     }
 
     /// What a turn in `channel` is for next: the first that came of the work
-    /// and news to tell of and the @s, as [`Self::waits_since`] counts them.
+    /// and news to tell of and the @s, as `Self::waits_since` counts them.
     pub fn next_turn(&self, channel: ChannelId) -> Result<Option<NextTurn>, Refused> {
         let over = self.next_over(channel)?;
         let over = over.map(|over| (Some(over.at_ms), NextTurn::Over(over)));

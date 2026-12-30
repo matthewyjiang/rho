@@ -65,7 +65,7 @@ pub enum NoAnswer {
     /// Its Rho doesn't have the call.
     TooOld,
     /// It refused the call, or failed, for this reason of its own. Only for
-    /// this machine's person ([`said_there`]), never for a channel.
+    /// this machine's person ([`crate::said_there`]), never for a channel.
     Refused(String),
 }
 

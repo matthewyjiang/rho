@@ -16,7 +16,7 @@ use rho_pull_requests::{News, NewsBatch, PrId};
 /// A pull request that is watched, and for whom.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Watch {
-    pub pr: PrId,
+    pr: PrId,
     /// As [`super::work::Started::ask`].
     pub ask: Ask,
     /// What is still to be told.
@@ -38,7 +38,7 @@ impl Watch {
 impl Bots {
     /// Whoever wrote `ask` is told of news of `pr`, whatever they may do by
     /// then: in each place the last who asked.
-    pub fn watch(&self, channel: ChannelId, ask: &Ask, pr: PrId) -> Result<(), Refused> {
+    pub(super) fn watch(&self, channel: ChannelId, ask: &Ask, pr: PrId) -> Result<(), Refused> {
         self.change(|record, _| {
             let added = record.discord_mut()?.channels.get_mut(&channel);
             let watches = &mut added.ok_or(Refused::NotAdded)?.watches;

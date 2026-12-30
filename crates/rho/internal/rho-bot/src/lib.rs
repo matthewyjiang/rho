@@ -4,31 +4,31 @@
 //! a level there until a turn takes it.
 //!
 //! - [`rho_gateways::discord::ids`]: Discord's ids.
-//! - [`record`]: what is kept of the bot, and what each account may do.
-//! - [`folders`]: which folders it may be let read.
-//! - [`there`]: those of them on linked machines, and [`lent`]: this
+//! - `record`: what is kept of the bot, and what each account may do.
+//! - `folders`: which folders it may be let read.
+//! - `there`: those of them on linked machines, and `lent`: this
 //!   machine's, for the bot of a linked one.
 //! - [`rho_gateways::discord`]: Discord's API and live connection.
-//! - [`service`]: the one way to all of it, for `rho/bot/*` and `rho bot`.
-//! - [`setup`]: signing in, and choosing channels and levels.
-//! - [`connection`]: keeping connected, and what the connection brings.
-//! - [`history`]: reading what no connection brought.
-//! - [`shown`]: the bot as clients see it.
-//! - [`owed`]: what turns leave in the record, and their limits.
-//! - [`answering`]: the record and Discord as the daemon's turns use them.
-//! - [`backlog`]: what a turn reads, and [`files`]: the images with it.
-//! - [`session`]: what a channel's session may do.
-//! - [`chat`]: the private chat's session.
-//! - [`memory`]: its `MEMORY.md`.
-//! - [`news`]: what each conversation is told of the bot's others.
-//! - [`removal`]: deleting it, or a part of it, with all Rho holds of it.
-//! - [`approvals`]: work that waits for the person's yes.
-//! - [`work`]: the work that was approved, and [`work_stop`]: why it ended
+//! - `service`: the one way to all of it, for `rho/bot/*` and `rho bot`.
+//! - `setup`: signing in, and choosing channels and levels.
+//! - `connection`: keeping connected, and what the connection brings.
+//! - `history`: reading what no connection brought.
+//! - `shown`: the bot as clients see it.
+//! - `owed`: what turns leave in the record, and their limits.
+//! - `answering`: the record and Discord as the daemon's turns use them.
+//! - `backlog`: what a turn reads, and `files`: the images with it.
+//! - `session`: what a channel's session may do.
+//! - `chat`: the private chat's session.
+//! - `memory`: its `MEMORY.md`.
+//! - `news`: what each conversation is told of the bot's others.
+//! - `removal`: deleting it, or a part of it, with all Rho holds of it.
+//! - `approvals`: work that waits for the person's yes.
+//! - `work`: the work that was approved, and `work_stop`: why it ended
 //!   without an answer.
-//! - [`modes`]: what mode work runs in.
-//! - [`watching`]: the pull requests watched for people there.
-//! - [`open_work`]: how it goes, and stopping it, for the channel.
-//! - [`reminder`]: a turn that owes an answer as it ends.
+//! - `modes`: what mode work runs in.
+//! - `watching`: the pull requests watched for people there.
+//! - `open_work`: how it goes, and stopping it, for the channel.
+//! - `reminder`: a turn that owes an answer as it ends.
 //! - [`rho_gateways::discord::post`]: a message to post.
 //!
 //! The turns themselves are the daemon's (`daemon_host::sessions::bot_turns`).

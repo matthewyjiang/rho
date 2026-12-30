@@ -22,7 +22,7 @@ pub fn write(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
     persist(tempfile::NamedTempFile::new_in(dir)?, path, value)
 }
 
-/// As [`write`], for a file with one writer at a time whose content a person
+/// As [`write()`], for a file with one writer at a time whose content a person
 /// can delete. It is staged under one name, so what a Rho that was killed
 /// while writing left there is gone with the next write.
 pub fn write_over_leftover(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
