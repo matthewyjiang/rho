@@ -66,10 +66,12 @@ use super::{
 use crate::{
     app::{mesh::addressed::Addressed, session_options, session_runtime::CurrentModel},
     caller_context::CallerContext,
-    grant_limits::ModeCap,
+};
+use crate::{
     workspace::{ProjectTrust, ProjectTrusts},
     worktree::Allowed,
 };
+use rho_other_agents::grant_limits::ModeCap;
 use rho_other_agents::permission::PermissionMode;
 
 /// What a session's job keeps of its last opening, to open it again with no

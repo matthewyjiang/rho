@@ -33,15 +33,13 @@ use rho_protocol::{
 use super::{
     Caller, ControlError, Daemon, DaemonError, Grant, Holder, MachineReach, SessionControl,
 };
-use crate::{
-    app::mesh::{
-        addressed::{self, Addressed},
-        children::Heard,
-        reach::MeshReach,
-        supervisor::{LinkUnavailable, PeerLink},
-    },
-    grant_limits::Workspaces,
+use crate::app::mesh::{
+    addressed::{self, Addressed},
+    children::Heard,
+    reach::MeshReach,
+    supervisor::{LinkUnavailable, PeerLink},
 };
+use rho_other_agents::grant_limits::Workspaces;
 
 /// The longest session control waits for a linked machine to answer a
 /// request, past which the machine is taken for unreachable for this call:
@@ -588,7 +586,7 @@ pub(super) fn permit_peer(
 /// `path`, a workspace on another machine, which resolves it and says
 /// whether it is one: refused here only when no system would take it.
 pub(super) fn elsewhere(path: &Path) -> Result<&Path, ControlError> {
-    if !crate::paths::may_be_plain_absolute(path) {
+    if !rho_other_agents::paths::may_be_plain_absolute(path) {
         return Err(ControlError::Invalid(format!(
             "workspace {} is not a plain absolute path; name the folder on that machine from its root, with no `..`",
             path.display()

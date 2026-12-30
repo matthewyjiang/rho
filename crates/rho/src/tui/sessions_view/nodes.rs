@@ -14,15 +14,13 @@ use rho_protocol::{
 };
 
 use super::Scope;
-use crate::{
-    app::bot::asked_by_bot,
-    tui::{
-        agent_rail::ChildTarget,
-        daemon_job::{self, child_run, waits_on, ChildAgent, Waits},
-        pull_request_set::{found_in_repos, is_open, name_in},
-        session_states::{is_child, is_listed, newest_jobs, state_of, SessionState},
-    },
+use crate::tui::{
+    agent_rail::ChildTarget,
+    daemon_job::{self, child_run, waits_on, ChildAgent, Waits},
+    pull_request_set::{found_in_repos, is_open, name_in},
+    session_states::{is_child, is_listed, newest_jobs, state_of, SessionState},
 };
+use rho_bot::asked_by_bot;
 
 /// What the daemon last said, before it is joined.
 pub(super) struct Sources<'a> {
@@ -241,7 +239,7 @@ fn node(
         .unwrap_or_default();
     let bot_chat = session
         .as_ref()
-        .is_some_and(|session| crate::app::bot::is_saved_chat(session.as_str(), &path));
+        .is_some_and(|session| rho_bot::is_saved_chat(session.as_str(), &path));
     let project = job.map_or(path.as_path(), JobSummary::project);
     let updated = saved.map_or(0, |saved| saved.summary.updated_at);
     let since = match job {
@@ -256,7 +254,7 @@ fn node(
         here,
         in_progress: job.is_some_and(|job| job.state.in_progress()),
         title: title(job, saved),
-        project: crate::paths::dir_name(project),
+        project: rho_other_agents::paths::dir_name(project),
         project_path: project.to_path_buf(),
         state,
         since,

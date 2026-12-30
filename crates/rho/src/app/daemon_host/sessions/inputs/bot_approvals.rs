@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use rho_protocol::{self as wire, InputAnswer, InputRequestId, Resolution, RpcError};
 
 use super::{invalid, not_open, resolved, Inputs};
-use crate::{app::bot::approval_ask, question_id::QuestionId};
+use rho_bot::approval_ask;
+use rho_other_agents::question_id::QuestionId;
 
 /// A question of the bot, open under a request's id.
 pub(super) struct Open {

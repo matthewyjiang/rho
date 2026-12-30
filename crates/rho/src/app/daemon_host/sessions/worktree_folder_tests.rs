@@ -87,7 +87,7 @@ impl Shop {
     /// Unused for days, with no session.
     fn unowned() -> Self {
         let home = TempDir::new().unwrap();
-        let root = crate::paths::canonicalize(home.path()).unwrap();
+        let root = rho_other_agents::paths::canonicalize(home.path()).unwrap();
         let shop = Self {
             sessions: daemon(&home),
             home,

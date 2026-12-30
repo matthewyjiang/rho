@@ -49,8 +49,8 @@ use crate::{
         session_control::{wait_arguments, Action, Caller, ControlError, WaitResult},
     },
     caller_context::{CallerContext, Scope},
-    grant_limits::Workspaces,
 };
+use rho_other_agents::grant_limits::Workspaces;
 
 mod client;
 mod store;

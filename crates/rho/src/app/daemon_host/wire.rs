@@ -169,7 +169,7 @@ pub(super) fn job_summary(
     let (agent, engine) = agent.map(|agent| (agent.id, agent.engine)).unzip();
     let bot_channel = rho_other_agents::paths::rho_dir()
         .ok()
-        .and_then(|rho_home| crate::paths::bot_channel(&workspace, &rho_home))
+        .and_then(|rho_home| rho_bot::paths::bot_channel(&workspace, &rho_home))
         .map(|channel| channel.to_string());
     // A session job's worktree is the record's; a subagent run's, its
     // subject's.

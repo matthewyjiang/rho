@@ -15,7 +15,7 @@ use super::{
     search_scope::{Places, Reader, Searched},
     search_window::window,
 };
-use crate::paths::{bot_place, BotPlace};
+use rho_bot::paths::{bot_place, BotPlace};
 
 /// Model-facing name of the tool serving this module. Search excludes that
 /// tool's own calls and results from evidence, so the name lives here.

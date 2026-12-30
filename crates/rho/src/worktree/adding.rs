@@ -8,12 +8,12 @@ use std::{
 
 use super::{
     present,
-    programs::{as_the_persons, command, off, Programs},
+    programs::{command, Programs},
     ran,
     settings::Without,
     succeeded, supervised_output, Ran, WorktreeError,
 };
-use crate::control_chars::{escape_controls, LineBreaks};
+use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 
 /// Held while a worktree is added only to read its settings, and goes again.
 /// Git fails now and then when one is added while another goes; with this it
@@ -373,3 +373,5 @@ impl ByHand {
         quoted.collect::<Vec<_>>().join(" ")
     }
 }
+
+use rho_git::checkout::{as_the_persons, off};

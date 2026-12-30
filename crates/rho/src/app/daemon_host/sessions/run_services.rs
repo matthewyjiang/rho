@@ -10,12 +10,12 @@ use super::{
 };
 use crate::{
     app::{
-        bot::BotRegistry,
         lost_work::LostInbox,
         triggers::{TriggerInbox, Triggers},
     },
     browser::Browsers,
 };
+use rho_bot::BotRegistry;
 
 #[derive(Clone, Copy)]
 pub(super) struct RunServices<'a> {

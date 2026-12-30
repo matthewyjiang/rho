@@ -22,8 +22,8 @@ use crate::{
     cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope},
     credential_store::UntrackedCredentialStore,
     daemon::Executable,
-    grant_limits::Workspaces,
 };
+use rho_other_agents::grant_limits::Workspaces;
 
 pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> {
     // Taken first, before anything this process starts could inherit it.

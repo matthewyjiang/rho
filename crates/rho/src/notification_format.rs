@@ -2,8 +2,7 @@
 
 use rho_sdk::{floor_char_boundary, TRUNCATION_MARKER};
 
-/// The most one notification's whole text may take.
-pub(crate) const MODEL_NOTIFICATION_BYTES: usize = 16 * 1024;
+use rho_other_agents::context_fence::MODEL_NOTIFICATION_BYTES;
 /// The most of one result a notification quotes.
 pub(crate) const RESULT_EXCERPT_BYTES: usize = 16 * 1024;
 

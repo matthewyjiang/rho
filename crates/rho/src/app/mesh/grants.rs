@@ -79,7 +79,7 @@ fn canonical_folder(folder: &Path) -> Result<PathBuf, String> {
             folder.display()
         ));
     }
-    let canonical = crate::paths::canonicalize(folder).map_err(|_| not_a_folder())?;
+    let canonical = rho_other_agents::paths::canonicalize(folder).map_err(|_| not_a_folder())?;
     canonical
         .is_dir()
         .then_some(canonical)

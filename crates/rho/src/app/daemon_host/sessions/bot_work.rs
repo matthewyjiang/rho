@@ -1,5 +1,5 @@
 //! The work a person approved for whoever asked the bot (see
-//! `crate::app::bot`): an ordinary session of the person's, in a new worktree,
+//! `rho_bot`): an ordinary session of the person's, in a new worktree,
 //! started by the private chat and in the mode the question named. The
 //! channel's session can see how it goes and have it stopped, but neither read
 //! it nor prompt it. What comes back is its last answer, or of what kind its
@@ -37,7 +37,6 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Asker, BotRegistry, Bots, Had, Modes, Refused, Told, Work, WorkStop},
         daemon_host::{
             jobs::{JobState, SessionJob, TurnEnd},
             wire::session_to_wire,
@@ -45,10 +44,13 @@ use crate::{
         daemon_http::device_pair::machine_name,
     },
     hooks::{discover_for_cwd, HookConfigError, Presence},
-    paths::BotPlace,
+};
+use crate::{
     permission_policy::Away,
     workspace::{ProjectTrust, ProjectTrusts},
 };
+use rho_bot::paths::BotPlace;
+use rho_bot::{Asker, BotRegistry, Bots, Had, Modes, Refused, Told, Work, WorkStop};
 
 /// The wait before a session that is busy elsewhere is tried again.
 const PAUSE: Duration = Duration::from_secs(30);
@@ -397,7 +399,10 @@ impl Sessions {
     /// Another session does the work of `session`, which was told nothing.
     pub(super) async fn open_work_again(&self, bot: &Bots, session: &str) -> Result<(), RpcError> {
         let work = bot.work_of(session)?.work;
-        if let Err(why) = bot.may_open_again(session).await {
+        if let Err(why) = bot
+            .may_open_again(session, crate::app::bot_links::linked)
+            .await
+        {
             let end = WorkEnd::no_longer(&why);
             return Ok(self.end_work(bot, session, end).await?);
         }

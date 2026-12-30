@@ -32,7 +32,6 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Asker, BotSession},
         prompt_content::{Prompt, PromptContext},
         session_commands::{
             self, BuiltInCommand, CommandScope, CommandSet, Hosting, PromptCommand,
@@ -46,6 +45,7 @@ use crate::{
     config::Config,
     session::tree::MessageKey,
 };
+use rho_bot::{Asker, BotSession};
 use wake::WakePrompt;
 
 /// How a prompt's turn began, as the request that sent the prompt, and one

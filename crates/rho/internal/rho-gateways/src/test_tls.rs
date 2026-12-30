@@ -1,4 +1,4 @@
-pub(super) fn upgrade_builder() -> reqwest::ClientBuilder {
+pub fn upgrade_builder() -> reqwest::ClientBuilder {
     // Another test may already have installed the process-wide provider.
     #[allow(deprecated, reason = "tests use the provider rho ships")]
     let _ = rustls::crypto::ring::default_provider().install_default();

@@ -46,13 +46,15 @@ use crate::{
         mesh::addressed::Addressed,
         session_runtime::kept_model,
     },
-    grant_limits::ModeCap,
+};
+use crate::{
     session::{
         InUseBy, SavedAgent, SavedRoot, Session as StoredSession, SessionEngine, SessionInUse,
         SessionOrigin,
     },
     workspace::{ProjectTrust, ProjectTrusts},
 };
+use rho_other_agents::grant_limits::ModeCap;
 
 impl Sessions {
     /// The session `id` names, loaded: one the daemon has loaded, which

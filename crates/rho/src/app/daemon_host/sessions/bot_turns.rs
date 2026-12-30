@@ -1,4 +1,4 @@
-//! The turns that answer the @s of the machine's bot (see `crate::app::bot`).
+//! The turns that answer the @s of the machine's bot (see `rho_bot`).
 //! Each channel has one lasting session, in the channel's own folder, and
 //! one turn at a time: a task for each channel where an @ waits starts them
 //! in order and stays until none does.
@@ -40,15 +40,15 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Ask, AskedTurn, Asker, Bots, NextTurn, OverWork, TurnWas},
         prompt_content::Prompt,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
         unix_ms,
     },
     config::searches_x,
     hooks::Presence,
-    paths::BotPlace,
 };
+use rho_bot::paths::BotPlace;
+use rho_bot::{Ask, AskedTurn, Asker, Bots, NextTurn, OverWork, TurnWas};
 
 /// The first wait before a channel is tried again, doubled each time.
 const MIN_PAUSE: Duration = Duration::from_secs(2);
@@ -68,17 +68,6 @@ const CHANNEL_COMMANDS: CommandSet = CommandSet {
     agents: Hosting::Refused,
     sessions_label: "sessions that answer in a Discord channel",
 };
-
-impl NextTurn {
-    /// No turn can be for it: it waits no more, and Rho says so.
-    fn give_up(&self, bot: &Bots, channel: ChannelId) {
-        match self {
-            Self::Ask(ask) => bot.cannot_answer(channel, ask),
-            Self::Over(over) => bot.cannot_tell(over),
-            Self::News(watch) => bot.news_was_told(channel, watch, /*finished*/ false),
-        }
-    }
-}
 
 impl LoadedSession {
     /// The commands the person's prompts may be.
@@ -147,12 +136,12 @@ impl Sessions {
         folder: &std::path::Path,
         opener: &Opener,
     ) -> Result<(), RpcError> {
-        let place = crate::paths::bot_address(folder, &self.rho_home);
+        let place = rho_bot::paths::bot_address(folder, &self.rho_home);
         let refused = match (place, opener) {
             (Some(place), Opener::Bot(root, talks)) if place == (*root, *talks) => return Ok(()),
             (_, Opener::Bot(..)) => "The bot's folder is a link to another.",
             // It would lose its folder with the bot.
-            (None, _) if crate::paths::is_in_bot(folder, &self.rho_home) => {
+            (None, _) if rho_bot::paths::is_in_bot(folder, &self.rho_home) => {
                 "That folder is in the bot's, which goes when the bot is deleted."
             }
             (None, _) => return Ok(()),
@@ -274,7 +263,16 @@ impl Sessions {
         let read = match &mut next {
             NextTurn::Over(over) => bot.read_over(channel, over).await.map(Some),
             NextTurn::Ask(ask) => bot.read_ask(channel, ask).await,
-            NextTurn::News(watch) => Ok(Some(watch.turn())),
+            NextTurn::News(watch) => {
+                use rho_protocol::{MessageOrigin, RhoNotice};
+                let news = crate::app::pull_request_news::updates(watch.news());
+                Ok(Some(        rho_bot::AskedTurn {
+            prompt: format!("[Rho] News of a pull request you watch for someone here. Post only if it is what they asked for: else end your turn without a post.\n\n{news}"),
+            images: Vec::new(),
+            origin: MessageOrigin::rho(RhoNotice::Notification),
+            brings: None,
+        }))
+            }
         };
         let mut asked = match read {
             Ok(Some(asked)) => asked,

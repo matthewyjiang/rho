@@ -565,7 +565,7 @@ fn agent_catalog_roots_for(
 /// The scope of `path`, which may be a canonical name or a frozen
 /// identity's, for a session in `cwd`.
 fn path_scope(cwd: &Path, path: &Path) -> PathScope {
-    if crate::paths::is_within(path, cwd) {
+    if rho_other_agents::paths::is_within(path, cwd) {
         PathScope::PrimaryWorkspace
     } else {
         PathScope::UnrestrictedFilesystem

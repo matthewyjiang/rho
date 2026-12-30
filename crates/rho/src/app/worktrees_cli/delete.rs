@@ -214,7 +214,7 @@ fn find<'a>(
         return Some(folder);
     }
     let path = path_of(asked, cwd);
-    let parent = crate::paths::canonicalize(path.parent()?).ok()?;
+    let parent = rho_other_agents::paths::canonicalize(path.parent()?).ok()?;
     let path = parent.join(path.file_name()?);
     folders.iter().find(|folder| folder.path == path)
 }

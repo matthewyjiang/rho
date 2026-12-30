@@ -1,5 +1,5 @@
 //! Deletes what was removed of the machine's bot (see
-//! `crate::app::bot::removal`): its token, its conversations, each as any
+//! `rho_bot::removal`): its token, its conversations, each as any
 //! session is deleted, and then its folder. Each step finds done what an
 //! earlier try did, so one that fails or is cut short is tried again whole.
 
@@ -9,10 +9,8 @@ use rho_protocol::{DeleteWork, ErrorCode, RpcError, SessionDeleteParams};
 use rho_sdk::SessionId;
 
 use super::{super::wire::session_to_wire, Sessions};
-use crate::{
-    app::bot::{Bots, Part, Refused, Removal},
-    session::clearing,
-};
+use crate::session::clearing;
+use rho_bot::{Bots, Part, Refused, Removal};
 
 /// The wait before what could not be deleted is tried again: it waits for a
 /// person, who closes a conversation or unlocks the credential store.

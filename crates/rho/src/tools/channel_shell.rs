@@ -18,7 +18,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use super::sdk_registry::StaticToolBundle;
-use crate::app::bot::ChannelSession;
+use rho_bot::ChannelSession;
 
 pub(crate) const TOOL_NAME: &str = if cfg!(windows) { "powershell" } else { "bash" };
 

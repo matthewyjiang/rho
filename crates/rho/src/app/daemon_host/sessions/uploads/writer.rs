@@ -134,8 +134,8 @@ impl Writer {
         let home = &sessions.rho_home;
         let owner = batch.session.upload_owner();
         let path = owner.path(home);
-        let workspace =
-            crate::paths::canonicalize(&batch.session.workspace).map_err(storage_error)?;
+        let workspace = rho_other_agents::paths::canonicalize(&batch.session.workspace)
+            .map_err(storage_error)?;
         if path.starts_with(&workspace) || workspace.starts_with(&path) {
             return Err(invalid());
         }

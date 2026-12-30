@@ -61,7 +61,7 @@ impl Daemon {
     fn workspace(&self, name: &str) -> PathBuf {
         let path = self.workspaces.path().join(name);
         std::fs::create_dir_all(&path).unwrap();
-        crate::paths::canonicalize(&path).unwrap()
+        rho_other_agents::paths::canonicalize(&path).unwrap()
     }
 
     /// A session from `origin` saved in `cwd` with `messages`.

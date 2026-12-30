@@ -9,25 +9,23 @@ use rho_protocol::{
 
 use super::*;
 use crate::{
-    app::{
-        bot::{
-            test_support::{Fake, CHANNEL, JOHN},
-            Bots,
+    app::daemon_host::{
+        jobs::{JobRegistry, JobStore},
+        sessions::{
+            feed::ResumeFrom,
+            pull_request_wake::watch_for_tests,
+            queue::{tests::message, Owner},
+            reopen::parse_session,
+            test_sessions::{isolated_delete_home, until},
         },
-        daemon_host::{
-            jobs::{JobRegistry, JobStore},
-            sessions::{
-                feed::ResumeFrom,
-                pull_request_wake::watch_for_tests,
-                queue::{tests::message, Owner},
-                reopen::parse_session,
-                test_sessions::{isolated_delete_home, until},
-            },
-            wire::session_to_wire,
-        },
+        wire::session_to_wire,
     },
     git::test_git::git,
     workspace::TRUST_PROJECT_HOOKS_ENV,
+};
+use rho_bot::{
+    test_support::{Fake, CHANNEL, JOHN},
+    Bots,
 };
 use rho_pull_requests::ScriptedForge;
 
@@ -48,7 +46,7 @@ impl Asking {
     /// `None` where this test can't run.
     async fn new() -> Option<Self> {
         let home = isolated_delete_home()?;
-        let home = crate::paths::canonicalize(&home).unwrap();
+        let home = rho_other_agents::paths::canonicalize(&home).unwrap();
         std::fs::create_dir_all(home.join("sessions")).unwrap();
         std::fs::write(
             home.join("config.toml"),
@@ -69,7 +67,7 @@ impl Asking {
         let wrong = "version = 1\n[[hook]]\nid = \"guard\"\non = \"before_tool_use\"\n";
         std::fs::write(&hooks, wrong).unwrap();
         let folder = tempfile::tempdir().unwrap();
-        let code = crate::paths::canonicalize(folder.path()).unwrap();
+        let code = rho_other_agents::paths::canonicalize(folder.path()).unwrap();
         let shop = code.join("shop");
         std::fs::create_dir_all(&shop).unwrap();
         git(&shop, &["init", "--quiet", "--initial-branch=main"]);

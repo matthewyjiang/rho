@@ -14,8 +14,7 @@ use super::{
 use crate::app::machines_cli::{
     link_state, may_here, may_there, ssh_hosts, Clock, OtherResult, Reader,
 };
-use crate::paths::shown_folder;
-use rho_other_agents::permission::PermissionMode;
+use rho_other_agents::{paths::shown_folder, permission::PermissionMode};
 
 fn row(label: impl Into<String>, row: MachineRow, verb: &'static str) -> PickerItem {
     PickerItem {

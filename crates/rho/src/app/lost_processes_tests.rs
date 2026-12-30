@@ -2,7 +2,7 @@ use chrono::Utc;
 use pretty_assertions::assert_eq;
 
 use super::{prompt_in, LostEnd, LostKind, LostProcess};
-use crate::notification_format::MODEL_NOTIFICATION_BYTES;
+use rho_other_agents::context_fence::MODEL_NOTIFICATION_BYTES;
 
 fn lost(id: &str, command: &str, end: LostEnd) -> LostProcess {
     LostProcess {

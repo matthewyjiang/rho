@@ -23,7 +23,7 @@ fn folder_of_repositories(home: &Path, folders: &[&str], empty: &[&str]) -> Path
             git(&repository, &["commit", "--quiet", "-m", "base"]);
         }
     }
-    crate::paths::canonicalize(&workspace).unwrap()
+    rho_other_agents::paths::canonicalize(&workspace).unwrap()
 }
 
 // Covers: a folder of repositories gets one folder under the root that
@@ -63,7 +63,12 @@ async fn each_repository_gets_a_worktree_at_its_place_on_one_branch() {
     assert_eq!(
         (
             branch.starts_with("rho/work-"),
-            path.parent() == Some(crate::paths::canonicalize(&root).unwrap().as_path()),
+            path.parent()
+                == Some(
+                    rho_other_agents::paths::canonicalize(&root)
+                        .unwrap()
+                        .as_path()
+                ),
             path.file_name()
                 .map(|name| name.to_string_lossy().into_owned()),
             added.worktree.origin.clone(),

@@ -22,7 +22,8 @@ use super::{
     wording::ran_at,
     Triggers,
 };
-use crate::{context_fence::fence_context, display_transcript::NotificationRow};
+use crate::display_transcript::NotificationRow;
+use rho_other_agents::context_fence::fence_context;
 
 /// One session's side of the triggers. Cheap to clone.
 #[derive(Clone)]

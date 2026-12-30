@@ -12,7 +12,7 @@ use super::scan;
 #[tokio::test]
 async fn a_running_process_is_found_in_its_working_directory() {
     let dir = TempDir::new().unwrap();
-    let dir = crate::paths::canonicalize(dir.path()).unwrap();
+    let dir = rho_other_agents::paths::canonicalize(dir.path()).unwrap();
     // Waits on its stdin, so it works there until the scan is done.
     let mut child = Command::new("cat")
         .current_dir(&dir)

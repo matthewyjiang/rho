@@ -559,7 +559,7 @@ impl Sessions {
     /// The worktree directory, canonical as the paths of the worktrees added
     /// there are; `None` before the first one is.
     fn worktree_root(&self) -> io::Result<Option<PathBuf>> {
-        match crate::paths::canonicalize(&self.worktrees.root) {
+        match rho_other_agents::paths::canonicalize(&self.worktrees.root) {
             Ok(root) => Ok(Some(root)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),

@@ -155,11 +155,10 @@ fn pending_input_renders_below_subagent_and_process_rails() {
 // Owner: interactive TUI pending-input
 #[test]
 fn private_bot_chat_lists_only_your_pending_messages_until_details_open() {
-    use crate::app::bot::SavedTalk;
     use rho_protocol::{MessageOrigin, RhoNotice};
 
     let mut app = test_app();
-    app.show_bot_talk(Some(SavedTalk::chat_with("Pip")));
+    app.show_bot_talk(Some(crate::tui::bot_talk::chat_with("Pip")));
     let mut waiting = queue(&["task finished", "keep going"]);
     waiting.messages[0].from = Some(MessageOrigin::rho(RhoNotice::Notification));
     waiting.messages = waiting

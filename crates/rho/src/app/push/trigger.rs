@@ -26,7 +26,7 @@
 
 use rho_protocol::{self as wire, InputRequestId, PushContent, SessionId};
 
-use crate::app::bot::asked_by_bot;
+use rho_bot::asked_by_bot;
 
 /// A push that is due once its grace period passes, if its spell is still
 /// under way and its request still waits on the person then.

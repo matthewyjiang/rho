@@ -48,17 +48,17 @@ use rho_protocol::{
 use tokio::sync::Notify;
 
 use self::reading::Reading;
+use crate::app::{
+    mesh::{addressed::Addressed, store::Unlinker},
+    starter_report::{Report, ReportId, ReportKind},
+};
 use crate::{
-    app::{
-        bot::BotRegistry,
-        mesh::{addressed::Addressed, store::Unlinker},
-        starter_report::{Report, ReportId, ReportKind},
-    },
-    context_fence::longest_backtick_run,
     display_transcript::NotificationRow,
     notification_format::{bounded_notification, Excerpt},
 };
+use rho_bot::BotRegistry;
 use rho_other_agents::cli_runtime::stream_format::truncate;
+use rho_other_agents::context_fence::longest_backtick_run;
 
 const NOTIFICATION_HEADER: &str =
     "[session notification]\n\nTurns you started or joined in other sessions:\n";

@@ -301,7 +301,7 @@ fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>,
 fn saved_as(root: &Path, cwd: &Path) -> Result<Option<PathBuf>, CatalogError> {
     let presence = folder_check::look_at(cwd);
     let saved_as = match presence {
-        Presence::Here => crate::paths::canonicalize(cwd).ok(),
+        Presence::Here => rho_other_agents::paths::canonicalize(cwd).ok(),
         Presence::Unknown => Some(cwd.to_path_buf()),
         Presence::Gone => None,
     };

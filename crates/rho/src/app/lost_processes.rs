@@ -11,10 +11,8 @@ use rho_protocol::display::{
 use rho_sdk::floor_char_boundary;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    display_transcript::NotificationRow,
-    notification_format::{join_budgeted_sections, MODEL_NOTIFICATION_BYTES},
-};
+use crate::{display_transcript::NotificationRow, notification_format::join_budgeted_sections};
+use rho_other_agents::context_fence::MODEL_NOTIFICATION_BYTES;
 
 /// The most of one command a notice quotes.
 //

@@ -6,10 +6,8 @@ use super::{
     super::jobs::SessionJob, engine::Engine, reopen::parse_session, unattended::OpenedFor,
     LoadedSession, Sessions,
 };
-use crate::{
-    agent::LEAD_AGENT_ID,
-    app::bot::{Asker, FirstMessage},
-};
+use crate::agent::LEAD_AGENT_ID;
+use rho_bot::{Asker, FirstMessage};
 
 fn not_lead() -> RpcError {
     RpcError::new(

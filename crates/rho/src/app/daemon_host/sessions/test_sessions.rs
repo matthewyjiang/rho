@@ -37,10 +37,12 @@ use crate::{
     },
     caller_context::{Access, CallerContext, Scope},
     config::Config,
-    grant_limits::Workspaces,
+};
+use crate::{
     session::{SessionOrigin, SessionProvenance},
     session_environment::SessionEnvironment,
 };
+use rho_other_agents::grant_limits::Workspaces;
 
 // The catalog resolves the process-wide RHO_HOME. Give each delete test its
 // own store without changing the environment of other library tests.

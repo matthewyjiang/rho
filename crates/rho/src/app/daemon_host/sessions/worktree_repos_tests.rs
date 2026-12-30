@@ -126,7 +126,7 @@ fn folder_of_repositories(home: &TempDir, folders: &[&str]) -> (PathBuf, Arc<Ses
         git(&repository, &["add", "."]);
         git(&repository, &["commit", "--quiet", "-m", "base"]);
     }
-    let workspace = crate::paths::canonicalize(&workspace).unwrap();
+    let workspace = rho_other_agents::paths::canonicalize(&workspace).unwrap();
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     (workspace, sessions)

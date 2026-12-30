@@ -5132,11 +5132,42 @@ dependencies = [
  "anyhow",
  "libc",
  "pretty_assertions",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rho-bot"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "futures-util",
+ "image",
+ "pretty_assertions",
+ "reqwest",
+ "rho-agent-tools",
+ "rho-atomic-file",
+ "rho-gateways",
+ "rho-git",
+ "rho-other-agents",
+ "rho-protocol",
+ "rho-providers",
+ "rho-pull-requests",
+ "rho-sdk",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -5208,6 +5239,7 @@ dependencies = [
  "rho-a2ui",
  "rho-agent-tools",
  "rho-atomic-file",
+ "rho-bot",
  "rho-browser",
  "rho-daemon-records",
  "rho-gateways",

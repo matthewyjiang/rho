@@ -19,6 +19,6 @@ impl App {
     pub(super) fn session_name(&self) -> String {
         self.session_title()
             .filter(|title| !title.is_empty())
-            .unwrap_or_else(|| crate::paths::dir_name(&self.info.runtime.cwd))
+            .unwrap_or_else(|| rho_other_agents::paths::dir_name(&self.info.runtime.cwd))
     }
 }

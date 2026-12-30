@@ -12,7 +12,7 @@ use rho_protocol as wire;
 use rho_sdk::CancellationToken;
 
 use super::{message_text, Feed, FeedState};
-use crate::app::bot::asked_by_bot;
+use rho_bot::asked_by_bot;
 
 /// How many of the person's messages a suggestion is asked for with, the
 /// number the instruction was tried with (#2916).

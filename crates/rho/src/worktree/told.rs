@@ -5,10 +5,7 @@ use std::{ffi::OsString, path::Path, process::Stdio};
 
 use tokio::io::AsyncWriteExt as _;
 
-use super::{
-    programs::{as_the_persons, command, off},
-    WorktreeError,
-};
+use super::{programs::command, WorktreeError};
 
 /// What `git args` prints about the folder now at `dir`, told that `git_dir`
 /// is its Git directory, with the index there or `index`, reading `input`.
@@ -84,3 +81,5 @@ pub(super) async fn git_on(
         detail: stderr,
     })
 }
+
+use rho_git::checkout::{as_the_persons, off};

@@ -468,7 +468,7 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
     // servers included, so the process moves into it. The paths the person
     // typed still resolve against the directory they typed them in.
     let (cwd, output_file, config_repository) = if worktree {
-        let workspace = crate::paths::canonicalize(&cwd)?;
+        let workspace = rho_other_agents::paths::canonicalize(&cwd)?;
         let output_file = output_file.map(|path| workspace.join(path));
         let config_repository = match &config_path {
             Some(path) if path.is_relative() => ConfigRepository::new(Some(absolute_config)),

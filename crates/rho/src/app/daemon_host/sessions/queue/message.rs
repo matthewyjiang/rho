@@ -13,7 +13,7 @@ use super::super::{
     grant::OpenWith, limit::SessionLimit, marks::Sender, prompt_keys::KeyDigest, LoadedSession,
 };
 use crate::{
-    app::{bot, daemon_host::wire::session_to_wire, mesh::addressed::Addressed},
+    app::{daemon_host::wire::session_to_wire, mesh::addressed::Addressed},
     caller_context::CallerContext,
     workspace::HooksSaid,
 };
@@ -162,15 +162,15 @@ impl Message {
         &self,
         session: &LoadedSession,
         limit: Option<&SessionLimit>,
-    ) -> bot::Asker {
+    ) -> rho_bot::Asker {
         let direct = self.answers
             && !self.has_nobody_there()
             && limit.is_none()
             && self.written_by.is_none();
         if self.prompted_by() == PromptedBy::Person && (direct || session.channel().is_some()) {
-            bot::Asker::Owner
+            rho_bot::Asker::Owner
         } else {
-            bot::Asker::Other
+            rho_bot::Asker::Other
         }
     }
 

@@ -177,7 +177,7 @@ pub(super) async fn refresh_after_sign_in(
     // The OS store's cache would still miss the credential just saved.
     AppCredentialStore::reread_external_logins();
     let store = Arc::clone(&credentials);
-    let available = crate::credential_store::read_off_workers(move || {
+    let available = rho_other_agents::read_worker::read_off_workers(move || {
         provider_auths_with_credentials(descriptor.name, store.as_ref())
     })
     .await

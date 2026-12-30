@@ -12,7 +12,7 @@ use std::{
 use rho_protocol::ClientEnvironment;
 
 use crate::caller_context::{Access, CallerContext, Scope};
-use crate::grant_limits::Workspaces;
+use rho_other_agents::grant_limits::Workspaces;
 
 /// How many sessions one holder of `rho mcp serve` may have running unless
 /// `--max-sessions` says otherwise.

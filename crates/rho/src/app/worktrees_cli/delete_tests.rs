@@ -127,7 +127,7 @@ fn a_loss_this_rho_does_not_know_keeps_the_folder() {
 #[test]
 fn an_argument_names_only_a_folder_itself() {
     let home = TempDir::new().unwrap();
-    let root = crate::paths::canonicalize(home.path()).unwrap();
+    let root = rho_other_agents::paths::canonicalize(home.path()).unwrap();
     let path = root.join("kept");
     std::fs::create_dir(&path).unwrap();
     let folders = ["another", "kept"].map(|name| {

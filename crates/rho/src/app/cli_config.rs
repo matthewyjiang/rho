@@ -624,7 +624,7 @@ pub(super) async fn settle_bound_config(
         if chosen.auth_origin == crate::config::AuthOrigin::Inferred {
             let provider = chosen.provider.clone();
             let store = Arc::clone(&credentials);
-            let auths = crate::credential_store::read_off_workers(move || {
+            let auths = rho_other_agents::read_worker::read_off_workers(move || {
                 provider_auths_with_credentials(&provider, store.as_ref())
             })
             .await?;

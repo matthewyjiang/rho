@@ -6,3 +6,5 @@ pub mod git;
 pub fn git_root(cwd: &Path) -> Option<&Path> {
     cwd.ancestors().find(|dir| dir.join(".git").exists())
 }
+
+pub mod checkout;

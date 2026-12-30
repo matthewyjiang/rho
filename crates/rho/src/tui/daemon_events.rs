@@ -100,7 +100,7 @@ pub(super) enum DaemonView {
     /// that fits its title ([`Self::on_one_line`]).
     LineCard(Box<rho_protocol::display::NotificationCard>),
     /// The session is this talk with the bot, or none.
-    BotTalk(Option<crate::app::bot::SavedTalk>),
+    BotTalk(Option<rho_bot::SavedTalk>),
     Said(Said),
     /// More of the agent's reply or reasoning. `opens` starts a new
     /// transcript row, as a new message does, instead of extending the last.
@@ -453,7 +453,7 @@ impl DaemonEvents {
     }
 
     /// The talk with the bot that the session is.
-    pub(super) fn bot(&self) -> Option<crate::app::bot::SavedTalk> {
+    pub(super) fn bot(&self) -> Option<rho_bot::SavedTalk> {
         self.talk.as_ref().map(|talk| talk.shown().clone())
     }
 

@@ -40,7 +40,7 @@ impl Sessions {
     /// another session.
     pub(super) fn keep_added_dirs(&self, dirs: &[PathBuf]) {
         for dir in dirs {
-            if let Ok(dir) = crate::paths::canonicalize(dir) {
+            if let Ok(dir) = rho_other_agents::paths::canonicalize(dir) {
                 self.made_folders.forget(&dir);
             }
         }

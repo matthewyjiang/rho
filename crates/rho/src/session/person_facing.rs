@@ -25,7 +25,7 @@ pub(super) fn keep(session_root: &Path, sessions: &mut Vec<SessionSummary>) {
         if is_pinned {
             return true;
         }
-        let Some((root, _)) = crate::paths::bot_address(&session.cwd, rho_home) else {
+        let Some((root, _)) = rho_bot::paths::bot_address(&session.cwd, rho_home) else {
             return true;
         };
         session.mark = Some(SessionMark::Done {
@@ -33,7 +33,7 @@ pub(super) fn keep(session_root: &Path, sessions: &mut Vec<SessionSummary>) {
         });
         !bots
             .entry(root)
-            .or_insert_with(|| crate::app::bot::bot_sessions(rho_home, root))
+            .or_insert_with(|| rho_bot::bot_sessions(rho_home, root))
             .contains(&session.id)
     });
 }

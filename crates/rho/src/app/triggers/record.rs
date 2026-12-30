@@ -9,8 +9,8 @@ use rho_protocol::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{app::session_control::Refusal, grant_limits::ModeCap};
-use rho_other_agents::permission::PermissionMode;
+use crate::app::session_control::Refusal;
+use rho_other_agents::{grant_limits::ModeCap, permission::PermissionMode};
 
 use super::{
     due::{Look, Schedule, Since},

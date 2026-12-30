@@ -15,7 +15,7 @@ use rho_protocol::{
 use serde::Serialize;
 
 use super::sync_text::SyncState;
-use crate::paths::shown_folder;
+use rho_other_agents::paths::shown_folder;
 
 /// What `rho machines` lists, and `--json` prints: this machine and where
 /// it listens, whether it takes vouches, the machines linked with it, its

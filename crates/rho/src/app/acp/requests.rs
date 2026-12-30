@@ -22,7 +22,7 @@ use super::{
     host_features::{Forms, HostFeatures, Turns},
     t3_prompt,
 };
-use crate::context_fence::fence_context;
+use rho_other_agents::context_fence::fence_context;
 
 /// What `rho acp`'s own flags put in every session it opens or reopens:
 /// `--agent`, `--add-dir`, the `--no-*` flags, and `--t3code`.

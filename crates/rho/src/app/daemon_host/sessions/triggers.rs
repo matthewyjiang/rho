@@ -39,12 +39,11 @@ use crate::{
         Triggers, Undelivered, CLOCK_LOOK, START_GAP,
     },
     caller_context::{CallerContext, Scope},
-    grant_limits::ModeCap,
-    hooks::run_for_held_trigger,
-    session_environment::SessionEnvironment,
 };
+use crate::{hooks::run_for_held_trigger, session_environment::SessionEnvironment};
 use rho_host_process::user_login::UserLogin;
 use rho_other_agents::ambient::Ambient;
+use rho_other_agents::grant_limits::ModeCap;
 
 /// How long a run waits before its session, which another process has open,
 /// is tried again.

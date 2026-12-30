@@ -6,21 +6,19 @@ use rho_protocol::{
 use tempfile::TempDir;
 
 use super::*;
-use crate::app::{
-    bot::{
-        test_support::{Fake, CHANNEL, JOHN},
-        Part,
+use crate::app::daemon_host::{
+    jobs::{JobRegistry, JobStore},
+    sessions::{
+        bot_work::WorkEnd,
+        feed::ResumeFrom,
+        inputs::AgentAnswerer,
+        test_sessions::{insert, opened_unsaved, until},
     },
-    daemon_host::{
-        jobs::{JobRegistry, JobStore},
-        sessions::{
-            bot_work::WorkEnd,
-            feed::ResumeFrom,
-            inputs::AgentAnswerer,
-            test_sessions::{insert, opened_unsaved, until},
-        },
-        wire::session_to_wire,
-    },
+    wire::session_to_wire,
+};
+use rho_bot::{
+    test_support::{Fake, CHANNEL, JOHN},
+    Part,
 };
 use rho_pull_requests::ScriptedForge;
 
@@ -279,7 +277,7 @@ async fn a_linked_machine_names_nothing_of_this_one() {
     // As two at once can be, which each asked before the other was saved.
     let started = elsewhere.started(under_way);
     assert!(matches!(started, Err(Refused::OtherWork)));
-    let crate::app::bot::Target::Project(work) = &elsewhere.target else {
+    let rho_bot::Target::Project(work) = &elsewhere.target else {
         unreachable!()
     };
     sessions.discard_work(work, &here).await;

@@ -18,7 +18,7 @@ use std::{
 
 use same_file::Handle;
 
-pub(super) use crate::paths::LEADS;
+pub(super) use rho_other_agents::paths::LEADS;
 /// The rho home's folders whose direct children are sessions' own.
 const SESSION_ROOTS: [&str; 2] = [LEADS, "scratch"];
 
@@ -51,7 +51,7 @@ struct Made {
 impl Made {
     /// Whether `path` still leads to this folder, through no symlink.
     fn is_at(&self, path: &Path) -> bool {
-        crate::paths::canonicalize(path).is_ok_and(|resolved| resolved == path)
+        rho_other_agents::paths::canonicalize(path).is_ok_and(|resolved| resolved == path)
             && Handle::from_path(path).is_ok_and(|now| now == self.handle)
     }
 }
@@ -86,7 +86,7 @@ impl MadeFolders {
         if !of_sessions {
             return;
         }
-        let made = crate::paths::canonicalize(folder)
+        let made = rho_other_agents::paths::canonicalize(folder)
             .and_then(|path| Handle::from_path(&path).map(|handle| (path, handle)));
         match made {
             Ok((path, handle)) => {

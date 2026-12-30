@@ -12,8 +12,7 @@ use super::{
     By, Refused, RunTurn, Triggers,
 };
 use crate::caller_context::{CallerContext, Scope};
-use crate::grant_limits::ModeCap;
-use rho_other_agents::permission::PermissionMode as Mode;
+use rho_other_agents::{grant_limits::ModeCap, permission::PermissionMode as Mode};
 
 /// A daemon whose one session works in its folder and is idle.
 struct Daemon(TempDir);
@@ -214,7 +213,7 @@ async fn an_agent_names_no_looser_mode_and_no_one_an_unknown_agent() {
         (&triggers, By::Person, Mode::Plan, Some("gone"), unknown()),
     ] {
         let target = TriggerTarget::Workspace {
-            path: crate::paths::canonicalize(daemon.0.path()).unwrap(),
+            path: rho_other_agents::paths::canonicalize(daemon.0.path()).unwrap(),
         };
         let mut trigger = Trigger::new("ci", "Look at it.", target);
         trigger.permission_mode = Some(mode.into());

@@ -16,8 +16,7 @@ use super::{
     Book, Checked, Destination, NewSession, Step, Undelivered, START_GAP,
 };
 use crate::caller_context::CallerContext;
-use crate::grant_limits::ModeCap;
-use rho_other_agents::permission::PermissionMode;
+use rho_other_agents::{grant_limits::ModeCap, permission::PermissionMode};
 
 const NOW: u64 = 1_800_000_000;
 const MAX_BYTES: usize = 1_000;

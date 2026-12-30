@@ -101,7 +101,7 @@ fn pages_take_each_machines_own_order_in_turn() {
 fn only_the_bots_chat_covers_every_machine_unasked() {
     let home = tempfile::TempDir::new().unwrap();
     let root = home.path().join("sessions");
-    let chat = home.path().join(crate::paths::BOT);
+    let chat = home.path().join(rho_bot::paths::BOT);
     let covered = |cwd: &Path, asked: Value| search(asked).machines(&root, cwd);
     for (cwd, expected) in [
         (chat.clone(), Machines::Every),

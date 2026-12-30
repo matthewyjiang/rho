@@ -24,7 +24,8 @@ impl Scope {
     pub(in crate::tui) fn folder(path: &Path) -> Self {
         Self::Folder(ScopeFolder {
             given: path.to_path_buf(),
-            resolved: crate::paths::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+            resolved: rho_other_agents::paths::canonicalize(path)
+                .unwrap_or_else(|_| path.to_path_buf()),
         })
     }
 
@@ -41,7 +42,10 @@ impl Scope {
         match self {
             Self::All => "Sessions".into(),
             Self::Folder(folder) => {
-                format!("Sessions · {}", crate::paths::dir_name(&folder.given))
+                format!(
+                    "Sessions · {}",
+                    rho_other_agents::paths::dir_name(&folder.given)
+                )
             }
         }
     }
