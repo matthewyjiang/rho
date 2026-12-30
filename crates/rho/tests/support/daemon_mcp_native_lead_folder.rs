@@ -110,7 +110,7 @@ async fn each_lead_a_lead_starts_works_in_a_folder_of_its_own() {
         // Its open fails on a model no provider has.
         start(
             "unopened",
-            json!({"model": "no-such-provider/no-such-model"})
+            json!({"prompt": "Unopened lead", "model": "no-such-provider/no-such-model"})
         ),
     ]);
     sandbox.prompt_tool_call(&client, &lead, &starts).await;
