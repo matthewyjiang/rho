@@ -17,7 +17,10 @@ use rho_sdk::{model::Message, CancellationToken, UserInput};
 use super::{prompt_gate::ActiveWork, InsertedMessage, PromptScope, SessionRuntime};
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
-    app::{session_workflows::WorkflowLaunch, workflow_cli::{self, WorkflowOps}},
+    app::{
+        session_workflows::WorkflowLaunch,
+        workflow_cli::{self, WorkflowOps},
+    },
     config::Config,
     tools::workflow_tracker::{start_context_prompts, starting_notice, BackgroundStart},
 };

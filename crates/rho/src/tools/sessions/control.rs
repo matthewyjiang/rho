@@ -234,7 +234,9 @@ pub(super) async fn prepare<'a>(
                 if let (Some(inbox), Some(call)) = (&caller.told, handoff) {
                     inbox.resumed(call);
                 }
-                Ok(crate::tools::session_call::answer::output(action, result, news))
+                Ok(crate::tools::session_call::answer::output(
+                    action, result, news,
+                ))
             })
         },
     ))

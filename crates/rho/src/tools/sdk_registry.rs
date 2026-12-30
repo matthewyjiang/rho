@@ -6,6 +6,9 @@ use std::{path::PathBuf, sync::Arc};
 mod bundle;
 #[path = "sdk_registry_caller.rs"]
 mod caller;
+#[path = "sdk_registry_session.rs"]
+mod session;
+pub(super) use session::SessionBinding;
 #[path = "sdk_registry_channel.rs"]
 mod channel;
 #[path = "sdk_registry_inventory.rs"]
@@ -266,7 +269,7 @@ pub struct AppToolSet {
     /// Where `request_secret` sends its asks, for the host to answer.
     secret_asks: super::request_secret::SecretAskChannel,
     openapi_report: super::openapi::report::OpenApiReport,
-    session_search: super::sessions::SessionBinding,
+    session_search: SessionBinding,
     /// Where `questionnaire` asks without waiting, once the host binds the
     /// session's own questions (see [`Self::bind_self_questions`]).
     self_asks: super::questionnaire_tool::SelfAsks,
@@ -319,7 +322,7 @@ impl AppToolSet {
             mcp: super::mcp::McpHost::default(),
             secret_asks: Default::default(),
             openapi_report: super::openapi::report::OpenApiReport::default(),
-            session_search: super::sessions::SessionBinding::default(),
+            session_search: SessionBinding::default(),
             self_asks: super::questionnaire_tool::SelfAsks::default(),
             recall: None,
             seen_files: rho_tools::SeenFiles::default(),

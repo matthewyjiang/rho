@@ -4,10 +4,7 @@
 //! Host session history is outside the workspace. Authorize its read explicitly;
 //! only the derived SQLite cache is written, never a source session or its state.
 
-use std::{
-    num::NonZeroUsize,
-    sync::{Arc, OnceLock, RwLock},
-};
+use std::{num::NonZeroUsize, sync::Arc};
 
 use rho_sdk::{
     tool::{
@@ -19,7 +16,6 @@ use rho_sdk::{
 };
 
 use crate::{
-    app::peer_sessions::PeerInbox,
     session::{
         recall::{self, RecallRequest, RecallStore},
         search::{Caller, Request, Scope},
@@ -32,6 +28,7 @@ mod control;
 mod linked;
 mod reply;
 
+use super::sdk_registry::SessionBinding;
 use control::OpenWork;
 
 use super::session_call::{answer, schema, Route};
@@ -73,25 +70,6 @@ impl Action {
             fields.remove("action");
         }
         serde_json::from_value(arguments).map(Self::Recall)
-    }
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct SessionBinding {
-    id: Arc<RwLock<Option<String>>>,
-    /// Where the daemon tells the session of the turns its `new` and
-    /// `prompt` start, when it is told (see `app::peer_sessions`).
-    peers: Arc<OnceLock<PeerInbox>>,
-}
-
-impl SessionBinding {
-    pub(crate) fn bind(&self, id: &str) {
-        *self.id.write().expect("session search binding poisoned") = Some(id.to_owned());
-    }
-
-    pub(crate) fn bind_peers(&self, inbox: PeerInbox) {
-        // A session's tools are bound to one inbox, once.
-        let _ = self.peers.set(inbox);
     }
 }
 
@@ -183,7 +161,7 @@ impl Tool for Sessions {
                     Some(_) => RECALL,
                     None => "",
                 };
-                let told = match self.binding.peers.get() {
+                let told = match self.binding.peers() {
                     Some(_) => TOLD,
                     None => "",
                 };
@@ -191,12 +169,7 @@ impl Tool for Sessions {
             },
             input_schema: {
                 let mut schema = input_schema(self.recall.as_ref());
-                if self
-                    .binding
-                    .peers
-                    .get()
-                    .is_some_and(|inbox| inbox.builtin_lead)
-                {
+                if self.binding.peers().is_some_and(|inbox| inbox.builtin_lead) {
                     let action = &mut schema["properties"]["action"];
                     action["enum"]
                         .as_array_mut()
@@ -275,7 +248,7 @@ impl Tool for Sessions {
                         return Ok(prepare_open_work(channel, wanted, call.start_metadata()));
                     }
                     call.handoff = handoff;
-                    let peers = self.binding.peers.get().cloned();
+                    let peers = self.binding.peers().cloned();
                     return control::prepare(
                         call,
                         &self.current()?,
@@ -386,23 +359,18 @@ fn prepare_open_work(
 
 impl Sessions {
     fn lead_replies(&self) -> Option<&rho_bot::BotRegistry> {
-        let inbox = self.binding.peers.get()?;
+        let inbox = self.binding.peers()?;
         inbox.bots.as_ref().filter(|_| inbox.builtin_lead)
     }
 
     /// The id of the session the tool serves.
     fn current(&self) -> Result<String, ToolError> {
-        self.binding
-            .id
-            .read()
-            .expect("session search binding poisoned")
-            .clone()
-            .ok_or_else(|| {
-                ToolError::new(
-                    ToolErrorKind::InvalidArguments,
-                    "sessions requires a bound current session",
-                )
-            })
+        self.binding.current().ok_or_else(|| {
+            ToolError::new(
+                ToolErrorKind::InvalidArguments,
+                "sessions requires a bound current session",
+            )
+        })
     }
 
     /// Recall reads only this session's recall directory, not the archive.
