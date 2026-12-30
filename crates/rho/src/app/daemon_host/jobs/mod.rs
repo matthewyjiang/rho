@@ -35,8 +35,8 @@ mod store;
 pub(super) use registry::PeerHops;
 pub(super) use registry::{
     AnswerRefused, Delivered, JobListing, JobRegistry, Moved, OwedAs, OwedWord, Owing, PersonWaits,
-    Presence, RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, StoppedWord,
-    TransitionError, UntoldEnd, Word, WordChange, WorkLeft,
+    Presence, RegisterError, Reporter, RestartWork, SessionJob, StartTurnError, StarterNotice,
+    StoppedWord, TransitionError, UntoldEnd, Word, WordChange, WorkLeft,
 };
 pub(super) use registry::{Grace, Pushes, WaitingOnSurfaces};
 pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
@@ -275,6 +275,10 @@ pub(super) struct JobRecord {
     /// which takes it (see [`JobRegistry::take_restart_interrupted`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) resume_after_restart: bool,
+    /// A restart interrupted a turn that won't continue. Its starter can
+    /// wake for the notice on the next daemon start only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) wake_starter_after_restart: bool,
     /// The agent the job runs as now, and what runs it: a subagent run's as
     /// it started, a session job's as its session last opened or an
     /// `/agent:` rebind moved it. `None` for a workflow's drive, and in a
@@ -766,6 +770,7 @@ impl JobRecord {
             worktree_branch: None,
             worktrees_removed: Vec::new(),
             resume_after_restart: false,
+            wake_starter_after_restart: false,
             agent: None,
             title: None,
             word: None,

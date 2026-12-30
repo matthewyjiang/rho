@@ -736,6 +736,9 @@ async fn a_prompt_from_session_control_reopens_a_session_with_the_setup_it_had()
 
         let session = sessions.loaded().get(&id).cloned().expect("it reopened");
         let ambient = session.environment.current();
+        if opened_with.child_threads == ChildThreads::Daemon {
+            assert_eq!(sessions.last_setup(&id), opened_with);
+        }
         assert_eq!(
             (
                 &session.setup,

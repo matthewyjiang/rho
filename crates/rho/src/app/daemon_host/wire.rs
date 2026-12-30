@@ -118,6 +118,7 @@ pub(super) fn job_summary(
         worktree_repos: _,
         worktrees_removed: _,
         resume_after_restart: _,
+        wake_starter_after_restart: _,
         agent,
         title,
         keeping: _,

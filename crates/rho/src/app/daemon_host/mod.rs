@@ -199,7 +199,7 @@ impl DaemonHost {
         ));
         let uploads = sessions::uploads::Service::start(&sessions);
         machine_fs::lead_folders::serve(rho_home, sessions.made_folders());
-        sessions.resume_after_restart(interrupted_by_restart);
+        sessions.recover_restart(interrupted_by_restart);
         // Before a client can attach, which continues them.
         sessions.triggers().find_cut_off();
         sessions.note_restart_notices();

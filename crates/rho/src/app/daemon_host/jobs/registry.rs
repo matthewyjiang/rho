@@ -19,7 +19,6 @@ use super::{
 use crate::{
     app::mesh::addressed::Addressed,
     caller_context::{Access, CallerContext},
-    daemon::Ending,
 };
 
 /// The daemon's jobs: the ones it runs and the records it loaded at
@@ -785,55 +784,6 @@ impl JobRegistry {
         }
     }
 
-    /// Records how the daemon's stop, about to begin, ends. Once it is a
-    /// restart in place, each session turn interrupted from then on, by the
-    /// stop or as it closes the registry, is marked for the restarted daemon
-    /// to continue (see `sessions/restart_resume.rs`) if it began and its
-    /// record says it [`TurnRecord::continues_after_restart`]; subagent and workflow
-    /// jobs are not, since the turn that started them, or the workflow's
-    /// own recovery, decides what becomes of them. A stop asked for after a
-    /// restart marks no more, and clears the marks the restart already made.
-    pub(in crate::app::daemon_host) fn stopping_for(&self, ending: Ending) {
-        let mut jobs = self.lock();
-        let restarting = match ending {
-            Ending::Stop | Ending::Replace => false,
-            Ending::Restart => true,
-        };
-        self.restarting.store(restarting, Ordering::Relaxed);
-        if !restarting && !self.take_marks(&mut jobs).is_empty() {
-            drop(jobs);
-            self.store.all_saved();
-        }
-    }
-
-    /// The sessions whose turn the last daemon's restart in place
-    /// interrupted, as their jobs' marks say. Clears every mark, on disk
-    /// too, before the caller continues any turn, so a daemon that dies
-    /// continuing them never continues them again. Call once, as the daemon
-    /// starts: every start clears the marks, a restart's or not.
-    pub(in crate::app::daemon_host) fn take_restart_interrupted(&self) -> Vec<rho_sdk::SessionId> {
-        let sessions = self.take_marks(&mut self.lock());
-        self.store.all_saved();
-        sessions
-    }
-
-    fn take_marks(&self, jobs: &mut BTreeMap<JobId, JobRecord>) -> Vec<rho_sdk::SessionId> {
-        let mut sessions = Vec::new();
-        for record in jobs.values_mut() {
-            if !record.resume_after_restart {
-                continue;
-            }
-            record.resume_after_restart = false;
-            persist(&self.store, record);
-            match &record.subject {
-                JobSubject::Session { session } => sessions.push(session.clone()),
-                // Only a session job is ever marked.
-                JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => {}
-            }
-        }
-        sessions
-    }
-
     /// Records every job in `jobs` with a turn under way as interrupted.
     fn interrupt_unfinished(&self, jobs: &mut BTreeMap<JobId, JobRecord>) {
         for record in jobs.values_mut() {
@@ -856,15 +806,21 @@ impl JobRegistry {
     /// had not begun saved nothing to continue, not even its prompt; a
     /// client whose prompt the stop refused sends it again instead.
     fn transition(&self, record: &mut JobRecord, event: JobEvent) -> Result<(), TransitionRefused> {
-        let marks = matches!(event, JobEvent::TurnEnded(TurnEnd::Interrupted))
+        let interrupted = matches!(event, JobEvent::TurnEnded(TurnEnd::Interrupted))
             && matches!(record.subject, JobSubject::Session { .. })
+            && self.restarting.load(Ordering::Relaxed);
+        apply(record, event)?;
+        record.resume_after_restart = interrupted
             && record
                 .turn
                 .as_ref()
-                .is_some_and(|turn| turn.began && turn.continues_after_restart)
-            && self.restarting.load(Ordering::Relaxed);
-        apply(record, event)?;
-        record.resume_after_restart = marks;
+                .is_some_and(|turn| turn.began && turn.continues_after_restart);
+        record.wake_starter_after_restart = interrupted
+            && !record.resume_after_restart
+            && record
+                .turn
+                .as_ref()
+                .is_some_and(|turn| turn.starter.is_some() || turn.prompter.is_some());
         Ok(())
     }
 
@@ -982,6 +938,10 @@ mod turn;
 #[path = "registry_waiting.rs"]
 mod waiting;
 pub(in crate::app::daemon_host) use waiting::{Grace, Pushes, WaitingOnSurfaces};
+
+#[path = "registry_restart.rs"]
+mod restart;
+pub(in crate::app::daemon_host) use restart::RestartWork;
 
 #[path = "registry_starter.rs"]
 mod starter;

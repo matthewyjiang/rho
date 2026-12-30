@@ -373,8 +373,10 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
             }
         }
 
-        let next_start = JobRegistry::open(store.clone()).take_restart_interrupted();
-        let start_after = JobRegistry::open(store).take_restart_interrupted();
+        let next_start = JobRegistry::open(store.clone())
+            .take_restart_interrupted()
+            .resume;
+        let start_after = JobRegistry::open(store).take_restart_interrupted().resume;
 
         taken.push((name, next_start, start_after));
         expected.push((
@@ -414,7 +416,7 @@ fn a_restart_leaves_no_interrupted_turn_unmarked() {
     registry.close();
 
     let next = JobRegistry::open(JobStore::open(home.path()).unwrap());
-    assert_eq!(next.take_restart_interrupted(), [session]);
+    assert_eq!(next.take_restart_interrupted().resume, [session]);
 }
 
 // Covers: an upgrade closes the registry only while no job is in progress,
@@ -1142,4 +1144,47 @@ fn a_deleted_sessions_kept_job_holds_no_text() {
     };
     assert_eq!(store.load().unwrap(), [expected]);
     assert!(registry.untold_ends(&starter, |_| false).is_empty());
+}
+
+// Covers: a restart owes one wake to a starter, not one per interrupted
+// child, and neither a stop nor a later restart can wake it for them.
+// Owner: daemon job recovery.
+#[test]
+fn a_restart_wakes_the_starter_once_without_continuing_its_children() {
+    use crate::daemon::Ending;
+
+    for ending in [Ending::Restart, Ending::Stop] {
+        let home = TempDir::new().unwrap();
+        let store = JobStore::open(home.path()).unwrap();
+        let jobs = JobRegistry::open(store.clone());
+        let starter = rho_sdk::SessionId::new();
+        for _ in 0..2 {
+            let mut child = JobRecord::new_session(
+                JobId::generate(),
+                PathBuf::from("/work"),
+                rho_sdk::SessionId::new(),
+            );
+            child.state = JobState::Running;
+            child.turn = Some(TurnRecord {
+                began: true,
+                starter: Some(Addressed::Here(starter.clone())),
+                ..TurnRecord::starting(/*key_digest*/ None)
+            });
+            jobs.register(child).unwrap();
+        }
+        jobs.stopping_for(ending);
+        jobs.close();
+        let next = JobRegistry::open(store.clone());
+        let work = next.take_restart_interrupted();
+        assert!(work.resume.is_empty());
+        let wakes = work.starters;
+        if matches!(ending, Ending::Restart) {
+            assert_eq!(wakes.len(), 1);
+            assert_eq!(wakes[&starter].len(), 2);
+        } else {
+            assert!(wakes.is_empty());
+        }
+        let later = JobRegistry::open(store);
+        assert!(later.take_restart_interrupted().starters.is_empty());
+    }
 }

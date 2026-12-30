@@ -1,5 +1,6 @@
 //! Waking a session for a background task an earlier daemon's end took from
-//! it (see `app::lost_work`), as the task's exit would have.
+//! it (see `app::lost_work`), or for the turns it started that a restart
+//! interrupted (see `peer_wake`).
 //!
 //! A session a client opens finds the lost task waiting as it loads, and its
 //! idle watcher starts the turn that takes it (see `idle_wake`). A session
@@ -79,7 +80,10 @@ impl Sessions {
         {
             return;
         }
+        let starters = self.restart_resumes.take_starters();
         let mut sessions = self.background_history.sessions_with_lost_tasks();
+        sessions.retain(|id| !starters.contains_key(id));
+        sessions.extend(starters.keys().cloned());
         while !sessions.is_empty() {
             let mut waiting = Vec::new();
             for id in std::mem::take(&mut sessions) {
@@ -88,6 +92,17 @@ impl Sessions {
                     .await
                 {
                     waiting.push(id);
+                    continue;
+                }
+                let owed = starters.get(&id).is_some_and(|jobs| {
+                    let starter = crate::app::mesh::addressed::Addressed::Here(id.clone());
+                    jobs.iter().any(|job| {
+                        self.jobs.untold_end(job, &starter).is_some_and(|end| {
+                            end.end == TurnEnd::Interrupted && !self.goes_on(&end.session)
+                        })
+                    })
+                });
+                if !self.background_history.lost_in_restart(&id) && (!owed || self.goes_on(&id)) {
                     continue;
                 }
                 if !self.open_for_lost_task(&id).await {
@@ -104,7 +119,7 @@ impl Sessions {
             }
             tracing::info!(
                 sessions = sessions.len(),
-                "sessions that lost a background task wait until \"Trust projects' hooks\" is set"
+                "sessions with restart notices wait until \"Trust projects' hooks\" is set"
             );
             let set = self.hooks_trust_set.notified();
             if self.unless_stopping(set).await.is_none() {
@@ -118,7 +133,6 @@ impl Sessions {
     async fn open_for_lost_task(&self, id: &SessionId) -> bool {
         // One a client opened meanwhile hears of it itself.
         if self.loaded().contains_key(id)
-            || !self.background_history.lost(id).has_waking()
             || self.takes_no_daemon_turns(id)
             || self.is_through_with(id).await
         {
@@ -126,13 +140,13 @@ impl Sessions {
         }
         match self.session_unattended(id, OpenedFor::DaemonTurn).await {
             Ok(_) => {
-                tracing::info!(session = %id, "opened a session that lost a background task with an earlier daemon");
+                tracing::info!(session = %id, "opened a session with restart notices");
             }
             Err(error) => {
                 tracing::warn!(
                     session = %id,
                     %error,
-                    "could not open a session that lost a background task; it is told with its next turn"
+                    "could not open a session with restart notices; it is told with its next turn"
                 );
             }
         }

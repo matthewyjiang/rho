@@ -327,6 +327,20 @@ impl SavedOpening {
 }
 
 impl Sessions {
+    /// A plain prompt or attach brings no setup for future turns. Keep the
+    /// previous one, but always record this opening's trust and mode.
+    pub(super) fn opening_to_save(&self, session: &LoadedSession) -> SavedOpening {
+        if session.setup == SessionSetup::default() {
+            SavedOpening::of_setup(
+                &self.last_setup(&session.id),
+                session.environment.project_trust(),
+                mode_of(&session.feed.options()),
+            )
+        } else {
+            SavedOpening::of(session)
+        }
+    }
+
     /// The mode session `id` is in, while it is loaded here.
     pub(super) fn loaded_mode(&self, id: &SessionId) -> Option<PermissionMode> {
         let session = self.loaded().get(id).cloned()?;

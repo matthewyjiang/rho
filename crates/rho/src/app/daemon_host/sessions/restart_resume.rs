@@ -47,7 +47,7 @@
 //! that starts first, such as a prompt's, takes the continuing turn's place.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -60,7 +60,7 @@ use super::{
     DaemonTurn, LoadedSession, OpenWith, Sessions, TurnSlot, TurnTask,
 };
 use crate::app::{
-    daemon_host::jobs::JobId,
+    daemon_host::jobs::{JobId, RestartWork},
     session_events::{RESUME_NOTE, RESUME_NOTICE},
     session_runtime::{Turn, TurnStart},
 };
@@ -68,9 +68,16 @@ use crate::app::{
 /// The sessions whose turn the restart that ran this daemon interrupted, and
 /// that wait for a client to attach to continue it.
 #[derive(Default)]
-pub(super) struct RestartResumes(Mutex<HashSet<SessionId>>);
+pub(super) struct RestartResumes {
+    sessions: Mutex<HashSet<SessionId>>,
+    starters: Mutex<HashMap<SessionId, Vec<JobId>>>,
+}
 
 impl RestartResumes {
+    pub(super) fn take_starters(&self) -> HashMap<SessionId, Vec<JobId>> {
+        std::mem::take(&mut *self.starters.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
     /// Whether `session`'s interrupted turn waited to continue; it waits no
     /// more.
     pub(super) fn take(&self, session: &SessionId) -> bool {
@@ -84,7 +91,7 @@ impl RestartResumes {
 
     fn lock(&self) -> MutexGuard<'_, HashSet<SessionId>> {
         // Only inserted into and removed from whole.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -93,6 +100,15 @@ impl Sessions {
     /// resumed turn or by running its queued message again.
     pub(super) fn goes_on(&self, id: &SessionId) -> bool {
         self.restart_resumes.waits(id) || self.queues.cut_off(id) == Some(CutOff::RunsOn)
+    }
+
+    pub(in crate::app::daemon_host) fn recover_restart(&self, work: RestartWork) {
+        *self
+            .restart_resumes
+            .starters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = work.starters;
+        self.resume_after_restart(work.resume);
     }
 
     /// Continues the turns of `sessions`, which the restart that ran this

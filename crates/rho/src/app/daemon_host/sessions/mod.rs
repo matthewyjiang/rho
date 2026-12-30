@@ -912,7 +912,7 @@ impl Sessions {
             title: entry.feed.title(),
             reports_to: entry.peer_wake.reports_to().cloned(),
             subagent_of: entry.owner.as_ref().and_then(Owner::subagent_of).cloned(),
-            opening: SavedOpening::of(&entry),
+            opening: self.opening_to_save(&entry),
         };
         // Ahead of `loaded`, which the job list takes.
         let job = seeded

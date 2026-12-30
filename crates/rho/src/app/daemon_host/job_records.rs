@@ -18,9 +18,7 @@ impl super::DaemonHost {
 /// a daemon that cannot keep records stops before any client reaches it.
 pub(in crate::app) struct JobRecords {
     pub(super) jobs: Arc<JobRegistry>,
-    /// The sessions whose turn the restart that ran this daemon interrupted,
-    /// which it continues.
-    pub(super) interrupted_by_restart: Vec<rho_sdk::SessionId>,
+    pub(super) interrupted_by_restart: super::jobs::RestartWork,
 }
 
 impl JobRecords {
