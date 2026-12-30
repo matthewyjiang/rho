@@ -266,77 +266,20 @@ pub(crate) struct RestoreAudit {
 }
 
 fn atomic_restore_file(path: &Path, original: &CapturedRegularFile) -> anyhow::Result<()> {
-    static NEXT_TEMP_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    use rho_atomic_file::{StagedAccess, StagedFile, WriteDurability};
 
     let parent = path
         .parent()
         .context("checkpoint restore path has no parent directory")?;
     fs::create_dir_all(parent)?;
-    let file_name = path
-        .file_name()
-        .context("checkpoint restore path has no file name")?
-        .to_string_lossy();
-    let temp_id = NEXT_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let temp = parent.join(format!(
-        ".{file_name}.rho-rewind-{}-{temp_id}",
-        std::process::id()
-    ));
-    let mut options = OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
-    }
-    let result = (|| -> anyhow::Result<()> {
-        let mut file = options.open(&temp)?;
-        file.write_all(&original.bytes)?;
-        apply_basic_metadata(&file, &original.metadata)?;
-        file.sync_all()?;
-        drop(file);
-        replace_file(&temp, path)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result
-}
-
-#[cfg(not(windows))]
-fn replace_file(source: &Path, target: &Path) -> std::io::Result<()> {
-    fs::rename(source, target)
-}
-
-#[cfg(windows)]
-fn replace_file(source: &Path, target: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt as _;
-
-    let source = source
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let target = target
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let result = unsafe {
-        windows_sys::Win32::Storage::FileSystem::MoveFileExW(
-            source.as_ptr(),
-            target.as_ptr(),
-            windows_sys::Win32::Storage::FileSystem::MOVEFILE_REPLACE_EXISTING
-                | windows_sys::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH,
-        )
-    };
-    if result == 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
+    StagedFile::beside(
+        path,
+        &original.bytes,
+        StagedAccess::Custom(&|file| apply_basic_metadata(file, &original.metadata)),
+        WriteDurability::Durable,
+    )?
+    .rename_over(path)?;
+    Ok(())
 }
 
 fn apply_basic_metadata(file: &File, metadata: &BasicFileMetadata) -> std::io::Result<()> {
