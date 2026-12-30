@@ -121,3 +121,13 @@ pub(crate) use session_options::{
     SettingOrigins,
 };
 pub(crate) use session_runtime::SettingChangeError;
+
+pub(crate) fn unix_ms() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}

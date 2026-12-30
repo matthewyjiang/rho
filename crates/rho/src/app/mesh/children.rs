@@ -35,7 +35,7 @@ mod follow;
 use crate::app::state_file;
 pub(super) use follow::follow;
 
-use crate::app::pull_requests::unix_ms;
+use crate::app::unix_ms;
 
 /// The file's name in the daemon's state directory.
 const FILE: &str = "remote-children.json";

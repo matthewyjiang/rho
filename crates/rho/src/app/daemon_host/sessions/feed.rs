@@ -64,8 +64,8 @@ use tokio::sync::Notify;
 
 use crate::{
     app::{
-        pull_requests::unix_ms,
         session_events::{defer, FeedEvent, SavedTranscript, SavedTurn},
+        unix_ms,
     },
     tools::ui::SurfaceViewer,
 };

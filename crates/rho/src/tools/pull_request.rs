@@ -142,7 +142,7 @@ impl Tool for PullRequestTool {
 
     fn call<'a>(&'a self, invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
         Box::pin(async move {
-            let now = crate::app::pull_requests::unix_ms();
+            let now = crate::app::unix_ms();
             let arguments = invocation.arguments();
             let text = match self.action {
                 Action::Watch => {

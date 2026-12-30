@@ -52,7 +52,8 @@ use super::{
 use crate::app::pull_requests::ScriptedForge;
 use crate::app::{
     daemon_host::wire::session_to_wire,
-    pull_requests::{unix_ms, ForgeRegistry, PullRequestInbox, PullRequests},
+    pull_requests::{ForgeRegistry, PullRequestInbox, PullRequests},
+    unix_ms,
 };
 
 /// The daemon's pull request service, owned by [`Sessions`], and what it
@@ -182,7 +183,9 @@ impl Sessions {
     /// `UNLOAD_IDLE_AFTER`).
     pub(in crate::app::daemon_host) async fn poll_pull_requests(&self, reconnect: Duration) {
         tokio::join!(
-            self.pull_requests.service.run(self.stopping.cancelled()),
+            self.pull_requests
+                .service
+                .run(self.stopping.cancelled(), unix_ms),
             self.wake_unloaded(reconnect),
             self.tell_finished(),
             self.report_pull_requests(unix_ms),

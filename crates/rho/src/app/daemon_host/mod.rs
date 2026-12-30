@@ -40,9 +40,8 @@ use rho_providers::credentials::CredentialStoreBackend;
 
 use crate::{
     app::{
-        daemon_listen::NetworkNow,
-        mesh::identity::ThisMachine,
-        pull_requests::{unix_ms, ForgeRegistry},
+        daemon_listen::NetworkNow, mesh::identity::ThisMachine, pull_requests::ForgeRegistry,
+        unix_ms,
     },
     daemon::{Ending, Shutdown},
 };

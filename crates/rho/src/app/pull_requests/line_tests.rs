@@ -222,7 +222,7 @@ async fn a_stop_ends_the_reads_and_lets_go_of_who_waits() {
         stop.notify_one();
         timeout(TRIPWIRE, waits).await.expect("it is let go")
     };
-    let run = fixture.service.run(stop.notified());
+    let run = fixture.service.run(stop.notified(), || TICK);
 
     let ((), answered) = tokio::join!(run, stopped);
     let later = timeout(TRIPWIRE, fixture.look_up("a")).await;

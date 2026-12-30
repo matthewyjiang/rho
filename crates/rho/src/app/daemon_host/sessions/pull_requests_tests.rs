@@ -15,7 +15,8 @@ use crate::app::{
         wire::session_to_wire,
     },
     mesh::children::RemoteChildren,
-    pull_requests::{unix_ms, LinkOrigin, ScriptedForge},
+    pull_requests::{LinkOrigin, ScriptedForge},
+    unix_ms,
 };
 
 /// When each test's requests and polls start, in unix milliseconds.
@@ -456,7 +457,7 @@ echo '{"repo":{"owner":"acme","name":"widgets"},"number":'$number',"title":"Widg
     };
     tokio::select! {
         looked = tokio::time::timeout(TRIPWIRE, look) => looked.expect("both are read again"),
-        () = service.run(std::future::pending()) => unreachable!("it runs until stopped"),
+        () = service.run(std::future::pending(), unix_ms) => unreachable!("it runs until stopped"),
     }
 
     opened[2].1.watch(&url(3), now).await.unwrap();

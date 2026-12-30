@@ -23,7 +23,7 @@ use super::{
     unloaded::Unloaded,
     ResumeFrom, Sessions,
 };
-use crate::app::pull_requests::unix_ms;
+use crate::app::unix_ms;
 
 impl Sessions {
     /// Subscribes a client to a session's events without loading it: a

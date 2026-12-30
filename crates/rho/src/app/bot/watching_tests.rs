@@ -14,7 +14,10 @@ use super::{
     *,
 };
 use crate::{
-    app::pull_requests::{unix_ms, PullRequests, ScriptedForge},
+    app::{
+        pull_requests::{PullRequests, ScriptedForge},
+        unix_ms,
+    },
     git::test_git::git,
 };
 

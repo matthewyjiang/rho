@@ -263,7 +263,7 @@ async fn a_host_that_hangs_holds_up_no_other() {
     };
     // The clock is paused, so this passes only while nothing else can run.
     tokio::select! {
-        () = fixture.service.run(future::pending()) => unreachable!("it runs until stopped"),
+        () = fixture.service.run(future::pending(), || NOW) => unreachable!("it runs until stopped"),
         read = tokio::time::timeout(Duration::from_secs(600), polled) => read.unwrap(),
     }
 }

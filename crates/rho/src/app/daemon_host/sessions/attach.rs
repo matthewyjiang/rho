@@ -16,7 +16,7 @@ use super::{
     turn::TurnTask,
     LoadedSession, ResumeFrom, Sessions,
 };
-use crate::app::pull_requests::unix_ms;
+use crate::app::unix_ms;
 
 impl Sessions {
     /// Subscribes a client to a session's events, resuming after its cursor

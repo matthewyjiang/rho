@@ -25,7 +25,6 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use futures_util::{stream::FuturesUnordered, StreamExt as _};
@@ -589,7 +588,7 @@ impl PullRequests {
     /// it, until `stopping` resolves; every read under way stops with it. A
     /// tick waits on the slowest host it reads, so the next starts without
     /// waiting for it.
-    pub(crate) async fn run(&self, stopping: impl Future<Output = ()>) {
+    pub(crate) async fn run(&self, stopping: impl Future<Output = ()>, unix_ms: fn() -> u64) {
         tokio::pin!(stopping);
         let mut ticks = FuturesUnordered::new();
         loop {
@@ -937,17 +936,4 @@ impl fmt::Debug for PullRequests {
             .debug_struct("PullRequests")
             .finish_non_exhaustive()
     }
-}
-
-/// Now, in unix milliseconds, as every PR time is kept.
-///
-/// Read only at the edges: the poll loop, the daemon's request handlers
-/// and reporter, and the agent's PR tools. Everything below them takes
-/// `now`, so tests pass their own.
-pub(crate) fn unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| {
-            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-        })
 }

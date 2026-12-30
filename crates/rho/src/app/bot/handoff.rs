@@ -7,7 +7,7 @@ use super::{
     work::shortened,
     Bots, Refused,
 };
-use crate::{app::pull_requests::unix_ms, question_id::QuestionId};
+use crate::{app::unix_ms, question_id::QuestionId};
 use rho_gateways::discord::ids::ChannelId;
 use rho_gateways::discord::{addressed::addresses, wire::Message};
 use rho_protocol::SessionId;
