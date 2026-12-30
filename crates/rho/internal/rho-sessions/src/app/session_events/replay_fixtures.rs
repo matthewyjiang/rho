@@ -139,3 +139,10 @@ pub(super) fn image() -> model::ImageContent {
         mime_type: "image/png".into(),
     }
 }
+
+impl SavedTranscript {
+    /// Every turn's events, [`Self::events_from`] the first.
+    pub fn events(&self) -> impl Iterator<Item = FeedEvent> + Send + Sync + 'static {
+        self.events_from(0)
+    }
+}

@@ -385,12 +385,6 @@ impl SavedTranscript {
     pub fn len(&self) -> usize {
         self.sent
     }
-
-    /// Every turn's events, [`Self::events_from`] the first.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn events(&self) -> impl Iterator<Item = FeedEvent> + Send + Sync + 'static {
-        self.events_from(0)
-    }
 }
 
 /// The events that replay saved `turn`, rendered as they are taken.
