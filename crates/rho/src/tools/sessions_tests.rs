@@ -85,7 +85,7 @@ async fn archive_access_is_authorized_before_search_execution() {
             }
             (false, ToolCompletion::Failure(error)) => {
                 assert_eq!(error.kind(), ToolErrorKind::PolicyDenied);
-                assert!(!root.path().join("search.sqlite3").exists());
+                assert!(!root.path().join("search-11.sqlite3").exists());
             }
             (_, other) => panic!("unexpected tool outcome: {other:?}"),
         }

@@ -128,12 +128,15 @@ impl Period {
         [since, until].map(|end| end.and_then(exact_time))
     }
 
-    /// SQL that holds for evidence `e` saved in this period. A message whose
+    /// SQL that holds for a row of a table `evidence` saved in this period. A message whose
     /// time is unknown counts, and its excerpt shows none: left out, it would
     /// read as "never said".
     pub fn sql(self) -> String {
         let Self { from, before } = self;
-        format!("(e.saved_at is null or (e.saved_at>={from} and e.saved_at<{before}))")
+        format!(
+            "(evidence.saved_at is null
+              or (evidence.saved_at>={from} and evidence.saved_at<{before}))"
+        )
     }
 }
 

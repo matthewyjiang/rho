@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     sync::{mpsc, Arc, Mutex},
     time::Duration,
 };
@@ -10,118 +10,7 @@ use rho_providers::model::Message;
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    app::row_locations,
-    session::{
-        search_dates::{Date, Period},
-        search_scope::Reader,
-        Session,
-    },
-};
-
-struct MigrationWait {
-    blocked: mpsc::Sender<()>,
-    resume: mpsc::Receiver<()>,
-}
-
-/// How long either side of the migration rendezvous waits before failing.
-const RENDEZVOUS_TRIPWIRE: Duration = Duration::from_secs(30);
-
-thread_local! {
-    static MIGRATION_WAIT: RefCell<Option<MigrationWait>> = const { RefCell::new(None) };
-}
-
-// Covers: a waiting opener must not invalidate evidence rebuilt by the first
-// migration. Owner: search index SQLite migration, with actual lock contention.
-#[test]
-fn concurrent_migration_preserves_rebuilt_cache() {
-    let root = TempDir::new().unwrap();
-    let cwd = TempDir::new().unwrap();
-    let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
-    session
-        .append_message(&Message::user_text("migrationneedle"))
-        .unwrap();
-    let cancellation = CancellationToken::new();
-    let mut first = open(root.path()).unwrap();
-    refresh(
-        &mut first,
-        root.path(),
-        /*reconcile*/ false,
-        row_locations,
-        &cancellation,
-    )
-    .unwrap();
-    first.pragma_update(None, "user_version", 1).unwrap();
-    let (blocked_tx, blocked_rx) = mpsc::channel();
-    let (resume_tx, resume_rx) = mpsc::channel();
-    std::thread::scope(|scope| {
-        let lock = first
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .unwrap();
-        let root = root.path();
-        let second = scope.spawn(move || {
-            MIGRATION_WAIT.with(|wait| {
-                *wait.borrow_mut() = Some(MigrationWait {
-                    blocked: blocked_tx,
-                    resume: resume_rx,
-                });
-            });
-            let mut connection = Connection::open(root.join("search.sqlite3")).unwrap();
-            connection
-                .busy_handler(Some(|_| {
-                    MIGRATION_WAIT.with(|wait| {
-                        let Some(wait) = wait.borrow_mut().take() else {
-                            return false;
-                        };
-                        // The tripwire is only a failure bound. Channels, not
-                        // elapsed time, order the migration.
-                        wait.blocked.send(()).is_ok()
-                            && wait.resume.recv_timeout(RENDEZVOUS_TRIPWIRE).is_ok()
-                    })
-                }))
-                .unwrap();
-            migrate(&mut connection).unwrap();
-            refresh(
-                &mut connection,
-                root,
-                /*reconcile*/ false,
-                row_locations,
-                &CancellationToken::new(),
-            )
-            .unwrap()
-        });
-        blocked_rx
-            .recv_timeout(RENDEZVOUS_TRIPWIRE)
-            .expect("the second opener never blocked on the migration lock");
-        lock.rollback().unwrap();
-        migrate(&mut first).unwrap();
-        let rebuilt = refresh(
-            &mut first,
-            root,
-            /*reconcile*/ false,
-            row_locations,
-            &cancellation,
-        )
-        .unwrap();
-        assert_eq!(rebuilt.files_updated, 1);
-        resume_tx.send(()).unwrap();
-        let warm = second.join().unwrap();
-        assert_eq!(
-            (warm.reconciled, warm.files_checked, warm.bytes_read),
-            (false, 0, 0)
-        );
-        assert_eq!(
-            first
-                .query_row(
-                    "select count(*) from evidence_fts where evidence_fts match 'migrationneedle'",
-                    [],
-                    |row| row.get::<_, usize>(0)
-                )
-                .unwrap(),
-            1
-        );
-    });
-}
+use crate::{app::row_locations, session::Session};
 
 // Covers: the cache is rewritten only when both the absolute and relative
 // free-space thresholds hold. Owner: search index vacuum policy.
@@ -155,12 +44,14 @@ fn vacuum_returns_deleted_session_pages_to_the_filesystem() {
     let root = TempDir::new().unwrap();
     let cwd = TempDir::new().unwrap();
     let cancellation = CancellationToken::new();
-    let filler = "evidence ".repeat(64 * 1024);
     let sessions: Vec<_> = (0..4)
         .map(|index| {
             let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
+            let filler: String = (0..20_000)
+                .map(|word| format!(" a{index}x{word}"))
+                .collect();
             session
-                .append_message(&Message::user_text(format!("vacuumneedle{index} {filler}")))
+                .append_message(&Message::user_text(format!("vacuumneedle{index}{filler}")))
                 .unwrap();
             session
         })
@@ -186,11 +77,12 @@ fn vacuum_returns_deleted_session_pages_to_the_filesystem() {
         &cancellation,
     )
     .unwrap();
+    merge_words(&connection, MERGE_PAGES, || Ok(())).unwrap();
     // Flush WAL frames so the file size reflects every allocated page.
     connection
         .query_row("pragma wal_checkpoint(truncate)", [], |_| Ok(()))
         .unwrap();
-    let database = root.path().join("search.sqlite3");
+    let database = database_path(root.path());
     let bloated = Pages::read(&connection).unwrap();
     assert_eq!(
         fs::metadata(&database).unwrap().len(),
@@ -216,251 +108,13 @@ fn vacuum_returns_deleted_session_pages_to_the_filesystem() {
     assert_eq!(
         connection
             .query_row(
-                "select count(*) from evidence_fts where evidence_fts match 'vacuumneedle0'",
+                "select count(*) from evidence where evidence match 'vacuumneedle0'",
                 [],
                 |row| row.get::<_, usize>(0)
             )
             .unwrap(),
         1
     );
-}
-
-// Covers: evidence an older schema indexed from a session whose header is
-// format 1-3 must not stay searchable once rho refuses to open that session,
-// even though the file's size and mtime still match the cached stamp.
-// Owner: search index SQLite migration.
-#[test]
-fn schema_upgrade_drops_evidence_from_pre_tree_sessions() {
-    let root = TempDir::new().unwrap();
-    let cwd = TempDir::new().unwrap();
-    let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
-    session
-        .append_message(&Message::user_text("pretreeneedle"))
-        .unwrap();
-    let cancellation = CancellationToken::new();
-    let matches = |connection: &Connection| {
-        connection
-            .query_row(
-                "select count(*) from evidence_fts where evidence_fts match 'pretreeneedle'",
-                [],
-                |row| row.get::<_, usize>(0),
-            )
-            .unwrap()
-    };
-    let mut connection = open(root.path()).unwrap();
-    refresh(
-        &mut connection,
-        root.path(),
-        /*reconcile*/ false,
-        row_locations,
-        &cancellation,
-    )
-    .unwrap();
-    assert_eq!(matches(&connection), 1);
-
-    // The cache an earlier rho 3 left: schema 4, with evidence from a file
-    // whose header (same size, same mtime) declares format 2.
-    let modified = fs::metadata(session.path()).unwrap().modified().unwrap();
-    let transcript = fs::read_to_string(session.path()).unwrap();
-    fs::write(
-        session.path(),
-        transcript.replacen("\"version\":5", "\"version\":2", 1),
-    )
-    .unwrap();
-    fs::File::options()
-        .write(true)
-        .open(session.path())
-        .unwrap()
-        .set_modified(modified)
-        .unwrap();
-    connection.pragma_update(None, "user_version", 4).unwrap();
-    drop(connection);
-
-    let mut connection = open(root.path()).unwrap();
-    refresh(
-        &mut connection,
-        root.path(),
-        /*reconcile*/ false,
-        row_locations,
-        &cancellation,
-    )
-    .unwrap();
-    assert_eq!(matches(&connection), 0);
-}
-
-/// The schema of version 7, as Rho 3.34.0 creates it.
-const VERSION_7: &str = "create table files (
-             key text primary key, path text not null, id text not null,
-             cwd text not null, worktree text not null, repo text not null,
-             size integer not null, stamp text not null, omitted integer not null,
-             person_facing integer not null);
-         create index files_repo on files(repo);
-         create unique index files_path on files(path);
-         create index files_worktree on files(worktree);
-         create table cursor (identity text not null, seq integer not null);
-         create table pending (path text primary key, attempts integer not null);
-         create table evidence (
-             rowid integer primary key, session text not null references files(key) on delete cascade,
-             anchor text not null, role text not null, text text not null,
-             omitted integer not null, at_kind text, at_id text, saved_at integer,
-             unique(session, anchor));
-         create index evidence_session_order on evidence(session,rowid);
-         create virtual table evidence_fts using fts5(
-             text, content='evidence', content_rowid='rowid', tokenize='porter unicode61');
-         create trigger evidence_insert after insert on evidence begin
-             insert into evidence_fts(rowid,text) values(new.rowid,new.text);
-         end;
-         create trigger evidence_delete after delete on evidence begin
-             insert into evidence_fts(evidence_fts,rowid,text) values('delete',old.rowid,old.text);
-         end;
-         pragma user_version=7;";
-
-/// Leaves `root`'s sessions indexed as Rho 3.34.0 does, which knows no bot.
-fn index_as_version_7(root: &Path) {
-    refreshed(&mut open(root).unwrap(), root, row_locations).unwrap();
-    let (index, built) = (root.join("search.sqlite3"), root.join("built.sqlite3"));
-    fs::rename(&index, &built).unwrap();
-    let connection = Connection::open(&index).unwrap();
-    connection.execute_batch(VERSION_7).unwrap();
-    connection
-        .execute("attach ?1 as built", [built.to_str().unwrap()])
-        .unwrap();
-    connection
-        .execute_batch(
-            "insert into files select key,path,id,cwd,worktree,repo,size,stamp,omitted,1
-                 from built.files;
-             insert into evidence select * from built.evidence;
-             insert into cursor select * from built.cursor;",
-        )
-        .unwrap();
-}
-
-/// Everything `connection`'s index is made of: the columns of `files`, which
-/// a table altered later spells otherwise, and the SQL of all else.
-fn schema(connection: &Connection) -> Vec<String> {
-    connection
-        .prepare(
-            "select 'files.'||name||' '||type||' '||\"notnull\"||' '||pk
-                 from pragma_table_info('files')
-             union all select * from (
-                 select sql from sqlite_schema where sql is not null and name<>'files'
-                 order by name)",
-        )
-        .unwrap()
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap()
-}
-
-// Covers: an upgrade from version 7 that reads every transcript again, or
-// leaves another index than a new one, such as without what a refresh adds.
-// Owner: search index SQLite migration.
-#[test]
-fn version_7_is_upgraded_without_reading_transcripts() {
-    let root = TempDir::new().unwrap();
-    let cwd = TempDir::new().unwrap();
-    let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
-    session.append_message(&Message::user_text("kept")).unwrap();
-    index_as_version_7(root.path());
-
-    let mut connection = open(root.path()).unwrap();
-    let before = matching(&connection, "kept");
-    let refresh = refreshed(&mut connection, root.path(), row_locations).unwrap();
-
-    assert_eq!((before, matching(&connection, "kept")), (1, 1));
-    assert_eq!((refresh.reconciled, refresh.bytes_read), (false, 0));
-    let new = TempDir::new().unwrap();
-    let mut new_index = open(new.path()).unwrap();
-    refreshed(&mut new_index, new.path(), row_locations).unwrap();
-    assert_eq!(schema(&connection), schema(&new_index));
-}
-
-// Covers: an upgrade that stops halfway leaves an index of neither version,
-// which no later open can upgrade. Owner: search index SQLite migration.
-#[test]
-fn an_upgrade_that_stops_halfway_leaves_version_7() {
-    let root = TempDir::new().unwrap();
-    let home = TempDir::new().unwrap();
-    let cwd = home.path().join(rho_bot::paths::BOT);
-    fs::create_dir(&cwd).unwrap();
-    let session = Session::create_in_root(root.path(), &cwd).unwrap();
-    session.append_message(&Message::user_text("kept")).unwrap();
-    index_as_version_7(root.path());
-    let state = |connection: &Connection| {
-        let version: u32 = connection
-            .query_row("pragma user_version", [], |row| row.get(0))
-            .unwrap();
-        (version, schema(connection), matching(connection, "kept"))
-    };
-    let mut connection = Connection::open(root.path().join("search.sqlite3")).unwrap();
-    let whole = state(&connection);
-    connection
-        .execute_batch(
-            "create temp trigger stop before insert on main.pending begin
-                 select raise(abort, 'stopped');
-             end;",
-        )
-        .unwrap();
-
-    migrate(&mut connection).unwrap_err();
-    assert_eq!(state(&connection), whole);
-    drop(connection);
-
-    let upgraded = state(&open(root.path()).unwrap());
-    assert_eq!((upgraded.0, upgraded.2), (SCHEMA_VERSION, 1));
-}
-
-// Covers: what others wrote in a bot's channel found by any session once an
-// index that held it as a person's is upgraded. Owner: search index SQLite
-// migration.
-#[test]
-fn an_upgrade_shows_a_bots_channel_to_its_chat_alone() {
-    let home = TempDir::new().unwrap();
-    let root = home.path().join("sessions");
-    let channel = home.path().join(rho_bot::paths::BOT).join("100");
-    let project = TempDir::new().unwrap();
-    fs::create_dir_all(&channel).unwrap();
-    fs::create_dir_all(&root).unwrap();
-    let [in_channel, in_project] = [channel.as_path(), project.path()].map(|cwd| {
-        let session = Session::create_in_root(&root, cwd).unwrap();
-        session
-            .append_message(&Message::user_text("botneedle"))
-            .unwrap();
-        session.id().to_owned()
-    });
-    index_as_version_7(&root);
-    let found = |connection: &Connection, reader: Reader| {
-        connection
-            .prepare(&format!(
-                "select f.id from evidence_fts join evidence e on e.rowid=evidence_fts.rowid
-                 join files f on f.key=e.session
-                 where evidence_fts match 'botneedle' and {}",
-                reader.finds()
-            ))
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<BTreeSet<String>>>()
-            .unwrap()
-    };
-    let persons = BTreeSet::from([in_project.clone()]);
-
-    let mut connection = open(&root).unwrap();
-    assert_eq!(found(&connection, Reader::Session), persons);
-    assert!(!complete(&connection).unwrap());
-    log_writes(&connection);
-    let refresh = refreshed(&mut connection, &root, row_locations).unwrap();
-
-    assert_eq!(found(&connection, Reader::Session), persons);
-    assert_eq!(
-        found(&connection, Reader::BotChat(BotRoot::Legacy)),
-        BTreeSet::from([in_channel, in_project])
-    );
-    // It alone is read again, and what it holds isn't written again.
-    assert_eq!(refresh.files_updated, 1);
-    assert_eq!(writes(&connection), strings(&[]));
-    assert!(complete(&connection).unwrap());
 }
 
 // Covers: a transcript that does not load is not indexed, and is not read
@@ -509,7 +163,7 @@ fn a_transcript_that_does_not_load_is_read_once() {
 
     let matches: usize = connection
         .query_row(
-            "select count(*) from evidence_fts where evidence_fts match 'brokenneedle'",
+            "select count(*) from evidence where evidence match 'brokenneedle'",
             [],
             |row| row.get(0),
         )
@@ -556,7 +210,7 @@ fn a_transcript_whose_read_failed_is_read_again() {
         .unwrap();
         let matches: usize = connection
             .query_row(
-                "select count(*) from evidence_fts where evidence_fts match 'retryneedle'",
+                "select count(*) from evidence where evidence match 'retryneedle'",
                 [],
                 |row| row.get(0),
             )
@@ -632,17 +286,17 @@ fn refreshed(connection: &mut Connection, root: &Path, locate: Locate) -> anyhow
     )
 }
 
-/// Logs the text of each evidence row `connection` deletes (`-`) or inserts
-/// (`+`) from now on, for [`writes`].
+/// Logs the place in its session of each message `connection` deletes (`-`)
+/// or inserts (`+`) from now on, for [`writes`].
 fn log_writes(connection: &Connection) {
     connection
         .execute_batch(
             "create temp table log (entry text);
-             create temp trigger log_insert after insert on main.evidence begin
-                 insert into log values('+' || new.text);
+             create temp trigger log_insert after insert on main.evidence_content begin
+                 insert into log values('+' || (new.id & 16777215));
              end;
-             create temp trigger log_delete after delete on main.evidence begin
-                 insert into log values('-' || old.text);
+             create temp trigger log_delete after delete on main.evidence_content begin
+                 insert into log values('-' || (old.id & 16777215));
              end;",
         )
         .unwrap();
@@ -662,7 +316,7 @@ fn writes(connection: &Connection) -> Vec<String> {
 fn matching(connection: &Connection, word: &str) -> usize {
     connection
         .query_row(
-            "select count(*) from evidence_fts where evidence_fts match ?1",
+            "select count(*) from evidence where evidence match ?1",
             [word],
             |row| row.get(0),
         )
@@ -693,7 +347,7 @@ fn an_append_writes_only_the_new_message() {
 
     assert_eq!(
         (built, appended),
-        (strings(&["+one", "+two"]), strings(&["+three"]))
+        (strings(&["+0", "+1"]), strings(&["+2"]))
     );
 }
 
@@ -701,14 +355,7 @@ fn strings(texts: &[&str]) -> Vec<String> {
     texts.iter().map(|text| (*text).to_owned()).collect()
 }
 
-type Columns = (
-    String,
-    String,
-    String,
-    usize,
-    Option<(String, String)>,
-    Option<u64>,
-);
+type Columns = (String, Option<(String, String)>, Option<u64>);
 
 fn columns(evidence: &Evidence) -> Columns {
     let at = evidence.at.as_ref().map(|at| match at {
@@ -716,32 +363,16 @@ fn columns(evidence: &Evidence) -> Columns {
         SearchLocation::ToolCall { id } => ("tool_call".to_owned(), id.to_string()),
         other => panic!("no column for {other:?}"),
     });
-    (
-        evidence.anchor.clone(),
-        evidence.role.to_owned(),
-        evidence.text.clone(),
-        evidence.omitted_blocks,
-        at,
-        evidence.saved_at,
-    )
+    (evidence.anchor.clone(), at, evidence.saved_at)
 }
 
 fn stored_rows(connection: &Connection) -> Vec<Columns> {
     connection
-        .prepare(
-            "select anchor,role,text,omitted,at_kind,at_id,saved_at from evidence order by rowid",
-        )
+        .prepare("select anchor,at_kind,at_id,saved_at from evidence order by rowid")
         .unwrap()
         .query_map([], |row| {
-            let at = row.get::<_, Option<String>>(4)?.zip(row.get(5)?);
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                at,
-                row.get(6)?,
-            ))
+            let at = row.get::<_, Option<String>>(1)?.zip(row.get(2)?);
+            Ok((row.get(0)?, at, row.get(3)?))
         })
         .unwrap()
         .collect::<rusqlite::Result<_>>()
@@ -763,42 +394,37 @@ fn an_update_keeps_the_evidence_that_stays_in_order() {
             id: MessageId::new("m"),
         }),
         saved_at: Some(1),
+        line: 0,
     };
     let before = [row("a"), row("b"), row("c")];
     let cases = [
         ("unchanged", before.to_vec(), &[][..]),
-        ("shorter", before[..2].to_vec(), &["-c"][..]),
-        ("one gone", vec![row("a"), row("c")], &["-b"][..]),
+        ("shorter", before[..2].to_vec(), &["-2"][..]),
+        ("one gone", vec![row("a"), row("c")], &["-1"][..]),
+        (
+            "one gone, one new",
+            vec![row("a"), row("c"), row("d")],
+            &["-1", "+3"][..],
+        ),
         (
             "inserted",
             vec![row("a"), row("x"), row("b"), row("c")],
-            &["-b", "-c", "+x", "+b", "+c"][..],
+            &["-1", "-2", "+1", "+2", "+3"][..],
         ),
         (
             "changed",
             vec![row("a"), row("y"), row("c")],
-            &["-b", "-c", "+y", "+c"][..],
+            &["-1", "-2", "+1", "+2"][..],
         ),
     ];
     let mut connection = open(root.path()).unwrap();
-    let plan = format!("explain query plan {}", search_evidence::STORED_SQL);
-    let step: String = connection
-        .query_row(&plan, ["key"], |row| row.get("detail"))
-        .unwrap();
-    assert!(step.contains("COVERING INDEX"), "it reads the text: {step}");
     log_writes(&connection);
     for (name, after, expected) in cases {
         let transaction = begin(&mut connection).unwrap();
-        transaction
-            .execute(
-                "insert into files values('key','','','','','',0,'',0,1,null)",
-                [],
-            )
-            .unwrap();
-        search_evidence::write(&transaction, "key", &before).unwrap();
+        search_evidence::write(&transaction, 1, &before).unwrap();
         writes(&transaction);
 
-        search_evidence::write(&transaction, "key", &after).unwrap();
+        search_evidence::write(&transaction, 1, &after).unwrap();
 
         assert_eq!(writes(&transaction), strings(expected), "{name}");
         assert_eq!(
@@ -1029,21 +655,15 @@ fn a_search_looks_sessions_up_instead_of_reading_them_all() {
     connection
         .execute_batch(
             "with recursive n(i) as (select 1 union all select i+1 from n where i<2000)
-             insert into files select i,i,i,'','','',0,'',0,1,null from n",
+             insert into files select i,i,i,i,'','','',0,'',0,1,null from n",
         )
         .unwrap();
 
-    for (sql, parameters) in [
-        (PATH_ENDS_SQL, &[][..]),
-        (OMITTED_SQL, &[]),
-        (crate::session::search::CURRENT_KEY_SQL, &["7"]),
-    ] {
+    for sql in [PATH_ENDS_SQL, OMITTED_SQL] {
         let plan: Vec<String> = connection
             .prepare(&format!("explain query plan {sql}"))
             .unwrap()
-            .query_map(rusqlite::params_from_iter(parameters), |row| {
-                row.get("detail")
-            })
+            .query_map([], |row| row.get("detail"))
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
@@ -1051,37 +671,6 @@ fn a_search_looks_sessions_up_instead_of_reading_them_all() {
         assert!(
             !reads.is_empty() && reads.iter().all(|step| step.starts_with("SEARCH")),
             "{sql}: {plan:?}"
-        );
-    }
-}
-
-// Covers: a search of the current session alone must not read a row for each
-// match in all other sessions, of which a large store has many.
-// Owner: search index SQLite schema.
-#[test]
-fn a_search_of_one_session_reads_no_others_messages() {
-    let root = TempDir::new().unwrap();
-    let connection = open(root.path()).unwrap();
-    let period = Period::new(Some(Date::Second(0)), None, &chrono::Utc).unwrap();
-
-    for period in [None, period] {
-        let matches = crate::session::search::current_matches(period);
-        let plan: Vec<String> = connection
-            .prepare(&format!(
-                "explain query plan {matches} select * from matches"
-            ))
-            .unwrap()
-            .query_map(["word", "session", "chat"], |row| row.get("detail"))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        let reads: Vec<_> = plan
-            .iter()
-            .filter(|step| step.starts_with("SEARCH e ") || step.starts_with("SCAN e "))
-            .collect();
-        assert!(
-            !reads.is_empty() && reads.iter().all(|step| step.ends_with("(session=?)")),
-            "{plan:?}"
         );
     }
 }
@@ -1341,62 +930,13 @@ fn a_refresh_keeps_its_turn_until_it_is_done() {
     assert_eq!((first.files_checked, second.files_checked), (2, 0));
 }
 
-// Covers: a session an older Rho indexed with a checklist restatement as a
-// person's message still found by it after an upgrade, or every other
-// transcript read again to get rid of it. Owner: search index SQLite migration.
-#[test]
-fn an_upgrade_forgets_checklist_restatements() {
-    let root = TempDir::new().unwrap();
-    let cwd = TempDir::new().unwrap();
-    let [holding, _other] = ["held", "other"].map(|text| {
-        let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
-        session.append_message(&Message::user_text(text)).unwrap();
-        session
-    });
-    let mut connection = open(root.path()).unwrap();
-    refreshed(&mut connection, root.path(), row_locations).unwrap();
-    let Message::User(blocks) = crate::tools::todo::restated_for_tests("noteneedle") else {
-        panic!("a restatement is a user message");
-    };
-    let text = blocks
-        .iter()
-        .filter_map(|block| match block {
-            rho_providers::model::ContentBlock::Text(text) => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    connection
-        .execute(
-            "insert into evidence(session,anchor,role,text,omitted)
-             select key,'restated','user',?1,0 from files where id=?2",
-            params![text, holding.id()],
-        )
-        .unwrap();
-    connection.pragma_update(None, "user_version", 9).unwrap();
-    drop(connection);
-
-    let mut connection = open(root.path()).unwrap();
-    assert_eq!(matching(&connection, "noteneedle"), 1);
-    let refresh = refreshed(&mut connection, root.path(), row_locations).unwrap();
-
-    assert_eq!(
-        (
-            matching(&connection, "noteneedle"),
-            matching(&connection, "held"),
-            refresh.files_updated
-        ),
-        (0, 1, 1)
-    );
-}
-
 // Covers: a log that a long refresh left large must not slow every later one.
 // Owner: search index storage
 #[test]
 fn a_large_log_is_cut_once_it_is_in_the_index() {
     let root = TempDir::new().unwrap();
     let connection = open(root.path()).unwrap();
-    let log = root.path().join("search.sqlite3-wal");
+    let log = database_path(root.path()).with_extension("sqlite3-wal");
     connection
         .execute_batch(&format!(
             "pragma wal_autocheckpoint=0;
@@ -1410,4 +950,49 @@ fn a_large_log_is_cut_once_it_is_in_the_index() {
         .execute_batch("pragma wal_checkpoint(restart); insert into filler values(1);")
         .unwrap();
     assert_eq!(fs::metadata(&log).unwrap().len(), LOG_LIMIT);
+}
+
+thread_local! {
+    static DISK: Cell<(u64, u64)> = const { Cell::new((1, 1)) };
+}
+
+pub(super) fn disk(_: &Path) -> std::io::Result<(u64, u64)> {
+    Ok(DISK.get())
+}
+
+// Covers: a first build filling the disk, or reading again what it had read
+// before it stopped; one that leaves recent sessions for last. Owner: search
+// index refresh.
+#[test]
+fn a_first_build_stops_without_room_and_goes_on_from_there() {
+    const GIB: u64 = 1 << 30;
+    for (size, least) in [(100 * GIB, 5 * GIB), (4000 * GIB, 150 * GIB)] {
+        let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        for (word, saved_at) in [("older", 1), ("newer", 2)] {
+            let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
+            session.append_message(&Message::user_text(word)).unwrap();
+            let file = File::options().append(true).open(session.path()).unwrap();
+            file.set_modified(UNIX_EPOCH + Duration::from_secs(saved_at))
+                .unwrap();
+        }
+        let mut connection = open(root.path()).unwrap();
+        let mut files = 0;
+        BEFORE_FILE.set(Some(Box::new(move || {
+            files += 1;
+            DISK.set((least + 1 - files, size));
+        })));
+        let found =
+            |connection: &Connection| ["newer", "older"].map(|word| matching(connection, word));
+
+        refreshed(&mut connection, root.path(), row_locations).unwrap_err();
+        assert_eq!(found(&connection), [1, 0]);
+        assert!(!complete(&connection).unwrap());
+
+        BEFORE_FILE.set(None);
+        DISK.set((least, size));
+        let rest = refreshed(&mut connection, root.path(), row_locations).unwrap();
+        assert_eq!((rest.files_checked, rest.files_updated), (2, 1));
+        assert_eq!(found(&connection), [1, 1]);
+        assert!(complete(&connection).unwrap());
+    }
 }

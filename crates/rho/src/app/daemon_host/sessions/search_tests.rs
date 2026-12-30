@@ -338,7 +338,7 @@ async fn malformed_searches_are_invalid_params() {
         .iter()
         .map(|(name, _)| (*name, Err(Some(ErrorCode::InvalidParams))))
         .collect();
-    let index = session_root_in(daemon.home.path()).join("search.sqlite3");
+    let index = session_root_in(daemon.home.path()).join("search-11.sqlite3");
     assert_eq!((actual, index.exists()), (expected, false));
 }
 

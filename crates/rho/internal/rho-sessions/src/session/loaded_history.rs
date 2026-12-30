@@ -7,7 +7,7 @@ use rho_providers::model::{ContentBlock, Message, ToolResult};
 use super::{
     persistence::{parse_timestamp, StoredDisplayMessage},
     settled_turn::close_turns,
-    tree::{NodeId, ProjectedMessage, RestoredNode, SessionTree},
+    tree::{DisplayRowOrigin, LoadedNode, NodeId, ProjectedMessage, RestoredNode, SessionTree},
 };
 
 /// The active leaf's model history, with placeholders for interrupted tool
@@ -45,15 +45,7 @@ pub(in crate::session) fn display_through(
             in_turn: tree
                 .node(&origin.node)
                 .is_some_and(|node| node.turn().in_turn()),
-            origin: Some(origin),
-            saved_at: parse_timestamp(&row.timestamp).map(|secs| secs.saturating_mul(1000)),
-            message: row.message,
-            key: row.key,
-            subagent: row.subagent,
-            message_origin: row.message_origin,
-            about: row.about,
-            output: row.output,
-            settled: None,
+            ..projected_row(origin, row)
         })
         .collect();
     normalize_loaded_history_by(
@@ -75,6 +67,32 @@ pub(in crate::session) fn display_through(
     );
     close_turns(&mut messages, tree, last)?;
     Ok(messages)
+}
+
+/// The rows saved in `node` alone, without what the nodes around it add.
+pub(super) fn projected(node: &LoadedNode) -> Vec<ProjectedMessage> {
+    let rows = node.display_messages.iter().cloned().enumerate();
+    rows.map(|(row, message)| {
+        let node = node.id.clone();
+        projected_row(DisplayRowOrigin { node, row }, message)
+    })
+    .collect()
+}
+
+fn projected_row(origin: DisplayRowOrigin, row: StoredDisplayMessage) -> ProjectedMessage {
+    ProjectedMessage {
+        turn_end: None,
+        in_turn: false,
+        origin: Some(origin),
+        saved_at: parse_timestamp(&row.timestamp).map(|secs| secs.saturating_mul(1000)),
+        message: row.message,
+        key: row.key,
+        subagent: row.subagent,
+        message_origin: row.message_origin,
+        about: row.about,
+        output: row.output,
+        settled: None,
+    }
 }
 
 pub(super) fn completed_tool_call_ids(message: &Message) -> impl Iterator<Item = &str> {

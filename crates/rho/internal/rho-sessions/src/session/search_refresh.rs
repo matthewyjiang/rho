@@ -12,7 +12,7 @@ use std::{
 use rho_sdk::CancellationToken;
 use rusqlite::{Connection, ErrorCode};
 
-use super::search_index::{self, Locate, Refresh};
+use super::search_index::{self, older, Locate, Refresh};
 use crate::sqlite_support::is_lock_contention;
 
 /// How long a search waits before it answers from what the index holds.
@@ -26,7 +26,7 @@ const RECONCILE_PATIENCE: Duration = Duration::from_secs(60);
 
 /// The longest the queries of one search may take together. One can read a row
 /// for each message that holds a common word, for minutes on a large index.
-const LONGEST: Duration = Duration::from_secs(10 * 60);
+pub(super) const LONGEST: Duration = Duration::from_secs(10 * 60);
 
 /// The search index of session root `root` with every change up to this call,
 /// within [`PATIENCE`], or [`RECONCILE_PATIENCE`] with `reconcile`. When it
@@ -93,6 +93,11 @@ pub fn up_to_date_within(
         ..Refresh::default()
     });
     refresh.indexing = !search_index::complete(&connection)?;
+    if !search_index::is_built(&connection)? {
+        if let Err(error) = older::attach(&connection, root) {
+            tracing::warn!(target: "rho_coding_agent::session::search_refresh", %error, "could not search the index of an older rho");
+        }
+    }
     end_queries(&mut connection, LONGEST, cancellation)?;
     Ok((connection, refresh))
 }
@@ -169,17 +174,14 @@ pub(super) fn turn_patience(
     connection: &Connection,
     reconcile: bool,
 ) -> rusqlite::Result<Duration> {
-    let is_built = "select exists(select 1 from cursor)";
-    Ok(
-        if reconcile || connection.query_row(is_built, [], |row| row.get(0))? {
-            Duration::MAX
-        } else {
-            Duration::ZERO
-        },
-    )
+    Ok(if reconcile || search_index::is_built(connection)? {
+        Duration::MAX
+    } else {
+        Duration::ZERO
+    })
 }
 
-fn end_queries(
+pub(super) fn end_queries(
     connection: &mut Connection,
     longest: Duration,
     cancellation: &CancellationToken,
