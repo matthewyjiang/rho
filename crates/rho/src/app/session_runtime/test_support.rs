@@ -20,7 +20,7 @@ use crate::{
     },
     app::{
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent},
-        mesh::addressed::Addressed,
+        session_address::Addressed,
         session_assembly::BuiltSession,
     },
     config::Config,

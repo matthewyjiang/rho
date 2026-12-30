@@ -18,9 +18,9 @@ use crate::app::{
             TurnTask,
         },
     },
-    mesh::addressed::Addressed,
     peer_sessions::{PeerTurnEnd, Receipt},
     prompt_content::Prompt,
+    session_address::Addressed,
 };
 use rho_bot::{Asker, BotSession};
 

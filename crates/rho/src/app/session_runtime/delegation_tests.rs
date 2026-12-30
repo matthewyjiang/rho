@@ -12,8 +12,8 @@ use crate::{
     app::{
         agent_executor::AgentRunHandle,
         background_delivery::BackgroundSources,
-        mesh::addressed::{here, Addressed},
         peer_sessions::{PeerInbox, PeerTurnEnd, Receipt},
+        session_address::{here, Addressed},
         starter_report::{ReportKind, StarterReport},
         subagent_manager::SubagentManager,
         triggers::{test_support::triggers_in, By, RunBatch, TriggerInbox, Triggers},

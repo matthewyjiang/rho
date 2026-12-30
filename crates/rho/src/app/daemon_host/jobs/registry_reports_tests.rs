@@ -8,7 +8,7 @@ use super::super::{Delivered, JobRegistry, StarterNotice, WordChange, WorkLeft};
 use crate::{
     app::{
         daemon_host::jobs::{JobId, JobRecord, JobStore, TurnEnd, TurnRecord},
-        mesh::addressed::Addressed,
+        session_address::Addressed,
         starter_report::{Report, ReportKind},
     },
     caller_context::CallerContext,

@@ -78,6 +78,7 @@ mod retry_wait;
 mod runtime_builder;
 mod secret_input;
 mod server_log;
+pub(crate) mod session_address;
 mod session_assembly;
 mod session_commands;
 pub(crate) mod session_workflows;

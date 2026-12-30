@@ -43,7 +43,7 @@ use crate::{
         agent_binding::{root_host_tools, AgentBinder, ExternalAgent, LaunchTools},
         daemon_host::{runtimes, wire::session_to_wire},
         daemon_http::device_pair::machine_name,
-        mesh::addressed::Addressed,
+        session_address::Addressed,
         session_runtime::StartedSessionDefaults,
     },
     display_transcript::NotificationRow,

@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use super::sessions::{KeyDigest, SavedOpening};
 use crate::{
-    app::{mesh::addressed::Addressed, subagent_pool::RunStarter},
+    app::{session_address::Addressed, subagent_pool::RunStarter},
     caller_context::CallerContext,
 };
 use rho_workflow::RunId;

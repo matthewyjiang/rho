@@ -88,8 +88,8 @@ use super::{
     LoadedSession, Sessions,
 };
 use crate::app::{
-    mesh::addressed::Addressed,
     peer_sessions::{Expectation, PeerInbox, PeerTurnEnd, Receipt, Stop},
+    session_address::Addressed,
     session_runtime::SessionRuntime,
     starter_report::{Report, ReportKind, StarterReport},
 };

@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::app::{mesh::addressed::Addressed, peer_sessions::Stop, starter_report::ReportId};
+use crate::app::{peer_sessions::Stop, session_address::Addressed, starter_report::ReportId};
 
 use super::{persist, reports, starter_job, JobRegistry};
 use crate::app::daemon_host::jobs::{

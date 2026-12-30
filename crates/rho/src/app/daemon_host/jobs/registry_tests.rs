@@ -11,7 +11,7 @@ use crate::app::daemon_host::jobs::{
     Admission, JobEvent, JobId, JobRecord, JobState, JobStore, Presence, Removed, RemovedInFolder,
     RemovedWorktree, TurnEnd, TurnRecord,
 };
-use crate::app::mesh::addressed::Addressed;
+use crate::app::session_address::Addressed;
 
 fn states(records: Vec<JobRecord>) -> Vec<(JobId, JobState)> {
     let mut states: Vec<_> = records

@@ -8,7 +8,7 @@ use rho_protocol as wire;
 use super::jobs::{JobId, JobRecord, JobState, JobSubject, Moved, TurnEnd};
 use crate::app::{
     agent_concurrency::{Budget, QueuePlace},
-    mesh::addressed::Addressed,
+    session_address::Addressed,
     subagent_pool::RunStarter,
 };
 

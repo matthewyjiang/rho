@@ -30,7 +30,7 @@ use rho_protocol::SessionSeen;
 use super::{finished::Work, persist, starter::latest_session_jobs, JobRegistry, Presence};
 use crate::app::{
     daemon_host::jobs::{unix_now_ms, JobEvent, JobId, JobRecord, JobState, JobSubject, TurnEnd},
-    mesh::addressed::Addressed,
+    session_address::Addressed,
 };
 
 /// Where the worktree was that was added for `record`'s session, if the daemon

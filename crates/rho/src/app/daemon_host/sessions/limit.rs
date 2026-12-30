@@ -13,7 +13,7 @@ use super::{
     LoadedSession, Sessions, TurnSlot,
 };
 use crate::{
-    app::mesh::addressed::Addressed,
+    app::session_address::Addressed,
     caller_context::{Access, CallerContext, Scope},
 };
 use rho_bot::Modes;

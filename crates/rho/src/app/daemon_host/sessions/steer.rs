@@ -45,9 +45,9 @@ use super::{
     steer_keys, KeyDigest, LoadedSession, SessionLimit, Sessions,
 };
 use crate::app::{
-    mesh::addressed::Addressed,
     peer_sessions::Receipt,
     prompt_content::{steer_input, Prompt},
+    session_address::Addressed,
     session_events::{steer_to_wire, user_message_id},
     session_runtime::{stamp_origin, KeptSteer, SteerError},
 };

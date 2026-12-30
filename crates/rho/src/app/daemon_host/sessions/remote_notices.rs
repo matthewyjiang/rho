@@ -36,9 +36,9 @@ use super::{
     super::jobs::{Delivered, JobId, JobRegistry, StoppedWord, UntoldEnd, UntoldReport, Word},
     LoadedSession, Sessions,
 };
+use crate::app::session_address::Addressed;
 use crate::app::{
     mesh::{
-        addressed::Addressed,
         children::{ChildStarter, Heard},
         outbox::{Outbox, Owed},
         reach::MeshReach,

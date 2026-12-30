@@ -16,7 +16,7 @@ use crate::{
             JobRegistry, JobStore, QuestionState, SavedQuestion, StarterNotice, TurnEnd,
             TurnRecord, Word, WordChange, WorkLeft,
         },
-        mesh::addressed::Addressed,
+        session_address::Addressed,
         session_runtime::HangUntilCancel,
     },
     caller_context::CallerContext,

@@ -34,11 +34,11 @@ use super::{
     Caller, ControlError, Daemon, DaemonError, Grant, Holder, MachineReach, SessionControl,
 };
 use crate::app::mesh::{
-    addressed::Addressed,
     children::Heard,
     reach::MeshReach,
     supervisor::{LinkUnavailable, PeerLink},
 };
+use crate::app::session_address::Addressed;
 use crate::session::handles;
 use rho_other_agents::grant_limits::Workspaces;
 

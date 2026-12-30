@@ -9,7 +9,7 @@ use crate::{
             jobs::JobStore,
             sessions::test_sessions::{until, TEST_BUDGET},
         },
-        mesh::addressed::{here, Addressed},
+        session_address::{here, Addressed},
         unix_ms,
     },
     caller_context::CallerContext,

@@ -95,7 +95,7 @@ impl Sessions {
                     continue;
                 }
                 let owed = starters.get(&id).is_some_and(|jobs| {
-                    let starter = crate::app::mesh::addressed::Addressed::Here(id.clone());
+                    let starter = crate::app::session_address::Addressed::Here(id.clone());
                     jobs.iter().any(|job| {
                         self.jobs.untold_end(job, &starter).is_some_and(|end| {
                             end.end == TurnEnd::Interrupted && !self.goes_on(&end.session)

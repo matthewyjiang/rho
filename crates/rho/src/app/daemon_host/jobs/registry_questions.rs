@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{persist, JobRecord, JobRegistry};
-use crate::app::{daemon_host::jobs::JobId, mesh::addressed::Addressed};
+use crate::app::{daemon_host::jobs::JobId, session_address::Addressed};
 use rho_other_agents::question_id::QuestionId;
 
 /// One question as the job keeps it ([`JobRecord::questions`]).

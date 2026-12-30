@@ -14,8 +14,8 @@ use crate::{
             JobId, JobRecord, JobRegistry, JobStore, StarterNotice, TurnEnd, TurnRecord,
             WordChange, WorkLeft,
         },
-        mesh::addressed::Addressed,
         peer_sessions::{PeerEvent, PeerNotice},
+        session_address::Addressed,
     },
     caller_context::CallerContext,
 };

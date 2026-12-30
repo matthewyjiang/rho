@@ -7,7 +7,7 @@ use super::*;
 use crate::{
     app::{
         daemon_host::jobs::{JobRecord, JobStore, StarterNotice, WordChange},
-        mesh::addressed::Addressed,
+        session_address::Addressed,
     },
     caller_context::CallerContext,
 };

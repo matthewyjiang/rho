@@ -95,10 +95,10 @@ use super::{
     daemon_cli::Unreachable,
     daemon_client::{Daemon, DaemonError},
 };
+use crate::app::session_address::Addressed;
 use crate::{
     app::{
         mesh::{
-            addressed::Addressed,
             reach::{HopCount, MeshReach},
             supervisor::LinkUnavailable,
         },

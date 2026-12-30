@@ -51,7 +51,7 @@ use super::{
     wire::state_event,
 };
 use crate::app::{
-    mesh::addressed::Addressed, session_events::LiveEvents, session_runtime::SessionHandle,
+    session_address::Addressed, session_events::LiveEvents, session_runtime::SessionHandle,
     triggers::Triggers,
 };
 use crate::keyed_locks::{self, KeyedLocks};

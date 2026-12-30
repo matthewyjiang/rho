@@ -43,7 +43,7 @@ use crate::{
             jobs::{JobId, JobRecord, Keeping, SessionJob},
             wire::session_from_wire,
         },
-        mesh::addressed::Addressed,
+        session_address::Addressed,
         session_runtime::kept_model,
     },
 };

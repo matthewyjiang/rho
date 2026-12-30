@@ -32,8 +32,8 @@ use rho_sdk::SessionId;
 
 use super::{super::jobs::Reporter, Sessions};
 use crate::app::{
-    mesh::addressed::Addressed,
     peer_sessions::{PeerInbox, Receipt},
+    session_address::Addressed,
 };
 
 /// The sessions noted as the daemon started, by the session they report to,

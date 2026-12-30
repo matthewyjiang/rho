@@ -49,7 +49,7 @@ use tokio::sync::Notify;
 
 use self::reading::Reading;
 use crate::app::{
-    mesh::addressed::Addressed,
+    session_address::Addressed,
     starter_report::{Report, ReportId, ReportKind},
 };
 use crate::{
@@ -436,7 +436,7 @@ impl PeerInbox {
     /// no turn, of this daemon's session `session`.
     #[cfg(test)]
     pub(crate) fn expect_for_tests(&self, session: &str) -> Expectation {
-        let session = crate::app::mesh::addressed::here(session);
+        let session = crate::app::session_address::here(session);
         let registration = self.register(session.clone());
         self.claim(&session, &registration.key())
             .expect("a registered prompt is claimed")

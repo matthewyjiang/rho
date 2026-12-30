@@ -22,7 +22,7 @@ use crate::{
             },
             wire::session_to_wire,
         },
-        mesh::addressed::Addressed,
+        session_address::Addressed,
         triggers::By,
     },
     caller_context::CallerContext,

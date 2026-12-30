@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use rho_protocol::{DaemonId, SessionAddress, SessionId};
 
 use crate::app::{
-    mesh::addressed::Addressed,
     peer_sessions::{Expectation, PeerInbox},
+    session_address::Addressed,
 };
 
 /// The turns on linked machines that still owe this machine's sessions a

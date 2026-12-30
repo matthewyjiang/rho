@@ -12,7 +12,7 @@ use crate::{
     app::{
         boundary_results::BoundaryResults,
         boundary_sources::Reserved,
-        mesh::addressed::here,
+        session_address::here,
         starter_report::{Report, ReportKind},
     },
     display_transcript::{DisplayRow, DisplayTranscript},

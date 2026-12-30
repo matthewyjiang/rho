@@ -59,9 +59,9 @@ use crate::{
     app::{
         agent_binding::settlement::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
         agent_binding::{root_host_tools, LaunchTools},
-        mesh::addressed::Addressed,
         peer_sessions::PeerInbox,
         prompt_content::PromptContext,
+        session_address::Addressed,
         session_assembly::SignIn,
         session_runtime::{
             ApprovalPolicy, BackgroundWait, CacheWarming, ChildAgents, HostCapabilities, IdleTurns,

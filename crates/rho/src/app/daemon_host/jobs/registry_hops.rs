@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::{persist, starter_job, JobRegistry};
 use crate::app::{
     daemon_host::jobs::{JobId, JobRecord},
-    mesh::addressed::Addressed,
+    session_address::Addressed,
 };
 
 /// The hops a session sent one peer, as its job keeps them.

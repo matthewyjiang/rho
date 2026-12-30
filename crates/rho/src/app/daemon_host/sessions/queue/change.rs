@@ -14,7 +14,7 @@ use crate::app::{
         jobs::{JobRecord, JobRegistry, TurnEnd},
         sessions::{LoadedSession, TurnKind, TurnSlot},
     },
-    mesh::addressed::Addressed,
+    session_address::Addressed,
 };
 
 impl super::Sessions {

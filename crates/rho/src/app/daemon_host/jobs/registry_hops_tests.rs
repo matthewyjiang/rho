@@ -5,7 +5,7 @@ use tempfile::TempDir;
 
 use crate::app::{
     daemon_host::jobs::{JobId, JobRecord, JobRegistry, JobStore},
-    mesh::addressed::Addressed,
+    session_address::Addressed,
 };
 
 /// One of the sessions a case's steps name: `Lead` started A and C, and

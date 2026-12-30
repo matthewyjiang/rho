@@ -3,7 +3,7 @@
 use super::{stopping, unattended::SavedOpening, writing};
 use crate::app::{
     daemon_host::jobs::{JobAgent, JobRecord, JobRegistry, RegisterError, SessionJob},
-    mesh::addressed::Addressed,
+    session_address::Addressed,
 };
 use rho_protocol::{ErrorCode, RpcError};
 use rho_sdk::SessionId;

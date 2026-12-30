@@ -14,7 +14,7 @@ use crate::app::{
         HeldBy, JobEvent, JobId, JobRecord, JobRegistry, JobState, OwedWord, QuestionState,
         RegisterError, SavedQuestion, SentSteer, TurnEnd, TurnRecord, Word,
     },
-    mesh::addressed::{here, Addressed},
+    session_address::{here, Addressed},
 };
 use crate::caller_context::CallerContext;
 

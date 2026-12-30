@@ -64,7 +64,7 @@ use super::{
     writing, LoadedSession, SessionLimit, Sessions,
 };
 use crate::{
-    app::{mesh::addressed::Addressed, session_options, session_runtime::CurrentModel},
+    app::{session_address::Addressed, session_options, session_runtime::CurrentModel},
     caller_context::CallerContext,
 };
 use crate::{

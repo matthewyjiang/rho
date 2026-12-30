@@ -17,7 +17,7 @@ use crate::{
     app::{
         agent_concurrency::RuntimePermits,
         background_delivery::{BackgroundDelivery, BackgroundSources},
-        mesh::addressed::here,
+        session_address::here,
         session_runtime::{BackgroundWait, ChildAgents, IdleTurns},
         starter_report::{ReportKind, StarterReport},
         subagent_manager::SubagentManager,

@@ -6,7 +6,8 @@ use rho_protocol::{ControlFailureKind, DaemonId, DaemonIdentity, SessionAddress,
 use super::{MachineError, Routed, Target, PEER_TIMEOUT};
 use crate::{
     app::{
-        mesh::{addressed::Addressed, supervisor::LinkUnavailable},
+        mesh::supervisor::LinkUnavailable,
+        session_address::Addressed,
         session_control::{ControlError, Grant, Holder, MachineReach},
     },
     caller_context::{Access, Scope},

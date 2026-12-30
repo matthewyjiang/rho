@@ -42,7 +42,7 @@ use super::{
 };
 use crate::{
     app::{
-        mesh::addressed::Addressed, peer_sessions::PeerInbox, prompt_content::Prompt,
+        peer_sessions::PeerInbox, prompt_content::Prompt, session_address::Addressed,
         session_runtime::CancelCause, unix_ms,
     },
     caller_context::SESSION_ID_ENV,

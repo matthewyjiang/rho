@@ -17,7 +17,7 @@ use super::{
     Removed, TurnEnd, TurnRecord,
 };
 use crate::{
-    app::mesh::addressed::Addressed,
+    app::session_address::Addressed,
     caller_context::{Access, CallerContext},
 };
 

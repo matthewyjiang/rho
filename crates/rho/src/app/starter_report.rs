@@ -25,7 +25,7 @@ use rho_protocol::AnswerStop;
 use rho_sdk::model::{ContentBlock, Message};
 use serde::{Deserialize, Serialize};
 
-use super::{mesh::addressed::Addressed, self_questions::SelfQuestions};
+use super::{self_questions::SelfQuestions, session_address::Addressed};
 
 /// What a report says of the reporting session's work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

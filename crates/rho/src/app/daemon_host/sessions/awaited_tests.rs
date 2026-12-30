@@ -180,7 +180,7 @@ async fn started_waiting(wait: BackgroundWait, work: Work, root: &Path) -> Start
 
 /// The turn of a session this one started ends.
 fn peer_ended(peers: &PeerInbox) {
-    let child = crate::app::mesh::addressed::here("child");
+    let child = crate::app::session_address::here("child");
     peers.tell_ended(child, None, PeerTurnEnd::Interrupted, Receipt::new(|| {}));
 }
 

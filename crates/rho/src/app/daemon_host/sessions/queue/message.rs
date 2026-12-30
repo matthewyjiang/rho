@@ -13,7 +13,7 @@ use super::super::{
     grant::OpenWith, limit::SessionLimit, marks::Sender, prompt_keys::KeyDigest, LoadedSession,
 };
 use crate::{
-    app::{daemon_host::wire::session_to_wire, mesh::addressed::Addressed},
+    app::{daemon_host::wire::session_to_wire, session_address::Addressed},
     caller_context::CallerContext,
     workspace::HooksSaid,
 };

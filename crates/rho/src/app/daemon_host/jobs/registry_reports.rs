@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::{persist, JobRegistry};
 use crate::app::{
     daemon_host::jobs::{JobId, JobRecord, JobSubject},
-    mesh::addressed::Addressed,
+    session_address::Addressed,
     starter_report::{Report, ReportId},
 };
 
