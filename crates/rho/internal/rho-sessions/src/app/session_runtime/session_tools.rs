@@ -26,6 +26,12 @@ pub struct SessionTools<'a>(&'a AppToolSet);
 /// another runtime, which brings its own.
 pub struct NoTools(AppToolSet);
 
+impl Default for NoTools {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl NoTools {
     pub fn new() -> Self {
         Self(AppToolSet::disabled())

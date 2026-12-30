@@ -50,12 +50,12 @@ pub async fn finish() -> Result<(), tokio::time::error::Elapsed> {
 }
 
 #[cfg(windows)]
-pub(crate) async fn finish_under_watchdog() {
+pub async fn finish_under_watchdog() {
     STOPPING.send_replace(true);
     tokio::join!(rho_providers::auth::finish_renewals(), STOPPING.closed());
 }
 
-pub(crate) fn pending() -> bool {
+pub fn pending() -> bool {
     STOPPING.receiver_count() != 0
         || rho_providers::auth::finish_renewals()
             .now_or_never()

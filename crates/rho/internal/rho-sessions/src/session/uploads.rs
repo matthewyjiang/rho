@@ -21,7 +21,7 @@ mod windows;
 #[cfg(unix)]
 pub use unix::Dir;
 #[cfg(windows)]
-pub(crate) use windows::Dir;
+pub use windows::Dir;
 
 /// The Windows component rules apply to suggested names on every machine.
 pub fn validate_component(name: &str) -> std::io::Result<()> {

@@ -28,7 +28,7 @@ pub mod view;
 mod watch;
 
 #[cfg(not(feature = "browser"))]
-pub(crate) use absent::{Browsers, SessionBrowser};
+pub use absent::{Browsers, SessionBrowser};
 
 /// Reads `[browser]` as the daemon's config is now.
 pub(crate) type ReadConfig =

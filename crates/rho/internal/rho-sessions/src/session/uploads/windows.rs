@@ -42,7 +42,7 @@ use super::security::verify_upload;
 
 /// Keep ancestors open without delete sharing for as long as a descendant
 /// directory is in use. A directory's enumeration cursor belongs to its handle.
-pub(crate) struct Dir {
+pub struct Dir {
     file: Arc<File>,
     ancestors: Vec<Arc<File>>,
     scan: Mutex<()>,
@@ -64,7 +64,7 @@ enum Action {
 }
 
 impl Dir {
-    pub(crate) fn home(path: &Path) -> io::Result<Self> {
+    pub fn home(path: &Path) -> io::Result<Self> {
         // Path::components would silently normalize embedded dots and separators.
         let path = rho_other_agents::paths::without_verbatim_prefix(path.to_owned());
         let path = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
@@ -95,11 +95,11 @@ impl Dir {
         Ok(self)
     }
 
-    pub(crate) fn open(&self, name: &str) -> io::Result<Self> {
+    pub fn open(&self, name: &str) -> io::Result<Self> {
         self.directory(name, Action::Open)
     }
 
-    pub(crate) fn create(&self, name: &str) -> io::Result<Self> {
+    pub fn create(&self, name: &str) -> io::Result<Self> {
         self.directory(name, Action::Create)
     }
 
@@ -119,7 +119,7 @@ impl Dir {
         acquire(Some(&self.file), name, kind, action)
     }
 
-    pub(crate) fn file(&self, name: &str) -> io::Result<File> {
+    pub fn file(&self, name: &str) -> io::Result<File> {
         self.child(name, Kind::File, Action::Create)
             .map(|(file, _)| file)
     }
@@ -136,7 +136,7 @@ impl Dir {
             .map(|(file, _)| file)
     }
 
-    pub(crate) fn file_size(&self, name: &str) -> io::Result<u64> {
+    pub fn file_size(&self, name: &str) -> io::Result<u64> {
         self.child(name, Kind::File, Action::Open)
             .map(|(_, size)| size)
     }
@@ -193,7 +193,7 @@ impl Dir {
         self.remove(name, Kind::File)
     }
 
-    pub(crate) fn rmdir(&self, name: &str) -> io::Result<()> {
+    pub fn rmdir(&self, name: &str) -> io::Result<()> {
         self.remove(name, Kind::Directory)
     }
 
@@ -215,7 +215,7 @@ impl Dir {
         Ok(())
     }
 
-    pub(crate) fn names(&self) -> io::Result<Vec<String>> {
+    pub fn names(&self) -> io::Result<Vec<String>> {
         self.names_up_to(usize::MAX)
     }
 

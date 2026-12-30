@@ -96,8 +96,8 @@ fn a_grant_reaches_the_machines_its_reach_names() {
         .map(|grant| {
             [&mac, &lab].map(|peer| {
                 (
-                    super::names(&grant, peer),
-                    super::folders_on(&grant, peer).map_err(|error| error.to_string()),
+                    super::names(grant, peer),
+                    super::folders_on(grant, peer).map_err(|error| error.to_string()),
                 )
             })
         })

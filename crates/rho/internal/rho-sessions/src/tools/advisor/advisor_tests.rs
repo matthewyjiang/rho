@@ -216,11 +216,15 @@ async fn streams_progress_before_completion_with_plain_final_output() {
     let consult = consult_advisor_with_provider(
         crate::usage::Ledger::Disabled,
         &provider,
-        &session_id,
-        std::path::Path::new("/test/workspace"),
-        "transcript".into(),
-        ReasoningLevel::Medium,
-        CancellationToken::new(),
+        super::OneShotAgentRequest {
+            definition: super::internal_definition(super::ADVISOR_AGENT_ID),
+            usage_purpose: super::USAGE_PURPOSE,
+            reasoning: Some(ReasoningLevel::Medium),
+            input: vec![rho_sdk::model::ContentBlock::Text("transcript".into())],
+            cancellation: CancellationToken::new(),
+            session_id: &session_id,
+            workspace_path: std::path::Path::new("/test/workspace"),
+        },
         progress_tx,
     );
     tokio::pin!(consult);

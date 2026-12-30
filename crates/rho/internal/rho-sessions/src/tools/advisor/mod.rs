@@ -358,11 +358,15 @@ async fn consult_advisor(
             consult_advisor_with_provider(
                 ledger,
                 provider.as_ref(),
-                &session_id,
-                &workspace_path,
-                transcript,
-                reasoning,
-                cancellation,
+                OneShotAgentRequest {
+                    definition: internal_definition(ADVISOR_AGENT_ID),
+                    usage_purpose: USAGE_PURPOSE,
+                    reasoning: Some(reasoning),
+                    input: vec![rho_sdk::model::ContentBlock::Text(transcript)],
+                    cancellation,
+                    session_id: &session_id,
+                    workspace_path: &workspace_path,
+                },
                 progress,
             )
             .await
@@ -426,30 +430,13 @@ async fn consult_advisor_with_claude_cli(
 async fn consult_advisor_with_provider(
     ledger: crate::usage::Ledger,
     provider: &dyn rho_sdk::provider::ModelProvider,
-    session_id: &SessionId,
-    workspace_path: &Path,
-    transcript: String,
-    reasoning: rho_providers::reasoning::ReasoningLevel,
-    cancellation: CancellationToken,
+    request: OneShotAgentRequest<'_>,
     progress: ToolProgressSender,
 ) -> Result<(String, ModelUsage), ToolError> {
     let usage_recording = ledger.recording().await;
     let (updates_tx, updates_rx) =
         watch::channel(OneShotUpdate::new(OneShotPhase::WaitingForProvider, ""));
-    let started = run_one_shot_with_provider(
-        provider,
-        OneShotAgentRequest {
-            definition: internal_definition(ADVISOR_AGENT_ID),
-            usage_purpose: USAGE_PURPOSE,
-            reasoning: Some(reasoning),
-            input: vec![rho_sdk::model::ContentBlock::Text(transcript)],
-            cancellation,
-            session_id,
-            workspace_path,
-        },
-        usage_recording,
-        Some(updates_tx),
-    );
+    let started = run_one_shot_with_provider(provider, request, usage_recording, Some(updates_tx));
     let forward_progress = forward_advisor_progress(updates_rx, progress);
     let (result, ()) = tokio::join!(started, forward_progress);
     let result =

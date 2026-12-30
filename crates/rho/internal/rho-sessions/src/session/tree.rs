@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    fmt, fs,
+    fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     sync::Arc,
@@ -8,8 +8,7 @@ use std::{
 
 use rho_protocol::MessageOrigin;
 use rho_sdk::{CompactionState, Revision, SessionSnapshot};
-use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
-use uuid::Uuid;
+use serde::{Deserialize, Serialize};
 
 #[path = "tree_items.rs"]
 mod items;
@@ -78,47 +77,9 @@ pub struct ProjectedMessage {
     pub settled: Option<SettledTurn>,
 }
 
-/// Stable identity for one durable state in a session tree.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
-#[serde(transparent)]
-pub struct NodeId(String);
-
-impl NodeId {
-    pub fn new() -> Self {
-        Self(Uuid::new_v4().to_string())
-    }
-
-    pub fn from_string(id: impl Into<String>) -> anyhow::Result<Self> {
-        let id = id.into();
-        if id.is_empty() || id.trim() != id {
-            anyhow::bail!("session node id cannot be empty or contain outer whitespace");
-        }
-        if id.len() > 128 {
-            anyhow::bail!("session node id cannot exceed 128 bytes");
-        }
-        Ok(Self(id))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl<'de> Deserialize<'de> for NodeId {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let id = String::deserialize(deserializer)?;
-        Self::from_string(id).map_err(D::Error::custom)
-    }
-}
-
-impl fmt::Display for NodeId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
-    }
-}
+#[path = "tree_id.rs"]
+mod id;
+pub use id::NodeId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

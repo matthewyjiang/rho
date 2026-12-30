@@ -64,19 +64,19 @@ impl ShutdownSignals {
 }
 
 #[cfg(windows)]
-pub(super) struct ShutdownSignals {
+pub struct ShutdownSignals {
     ctrl_c: tokio::signal::windows::CtrlC,
 }
 
 #[cfg(windows)]
 impl ShutdownSignals {
-    pub(super) fn install() -> io::Result<Self> {
+    pub fn install() -> io::Result<Self> {
         Ok(Self {
             ctrl_c: tokio::signal::windows::ctrl_c()?,
         })
     }
 
-    pub(super) async fn recv(&mut self) -> io::Result<ShutdownSignal> {
+    pub async fn recv(&mut self) -> io::Result<ShutdownSignal> {
         self.ctrl_c.recv().await;
         Ok(ShutdownSignal::Interrupt)
     }
@@ -102,15 +102,15 @@ impl TerminalClosed {
 }
 
 #[cfg(windows)]
-pub(super) struct TerminalClosed(tokio::signal::windows::CtrlClose);
+pub struct TerminalClosed(tokio::signal::windows::CtrlClose);
 
 #[cfg(windows)]
 impl TerminalClosed {
-    pub(super) fn install() -> io::Result<Self> {
+    pub fn install() -> io::Result<Self> {
         Ok(Self(tokio::signal::windows::ctrl_close()?))
     }
 
-    pub(super) async fn recv(&mut self) {
+    pub async fn recv(&mut self) {
         self.0.recv().await;
     }
 }

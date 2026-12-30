@@ -377,6 +377,10 @@ impl SavedTranscript {
         self.turns.last().cloned().into_iter().flat_map(turn_events)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.sent == 0
+    }
+
     /// How many events the transcript's replay sends.
     pub fn len(&self) -> usize {
         self.sent

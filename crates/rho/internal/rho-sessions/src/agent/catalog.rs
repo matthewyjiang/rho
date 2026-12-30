@@ -585,7 +585,7 @@ fn markdown_paths(root: &Path) -> Result<Vec<PathBuf>, AgentCatalogError> {
 /// Directory that holds agents shipped with one workflow entry file.
 ///
 /// Layout: `<parent-of-entry>/agents/*.md`.
-pub fn workflow_local_agents_root(workflow_entry: &Path) -> PathBuf {
+pub(crate) fn workflow_local_agents_root(workflow_entry: &Path) -> PathBuf {
     match workflow_entry.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join("agents"),
         _ => PathBuf::from("agents"),

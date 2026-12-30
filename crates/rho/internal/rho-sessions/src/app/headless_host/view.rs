@@ -63,6 +63,12 @@ pub struct HeadlessView<'a> {
     parent: Option<ParentQuestions>,
 }
 
+impl Default for HeadlessView<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<'a> HeadlessView<'a> {
     /// A view that shows nothing until told where to.
     pub fn new() -> Self {
