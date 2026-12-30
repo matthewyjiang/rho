@@ -10,6 +10,7 @@ use std::{
 
 use rho_protocol::{SessionWorkspaceDigest, TranscriptBudget, TranscriptFailure};
 
+use super::uploads::Dir as UploadDir;
 use super::{
     display_rows::StoredDisplayRow,
     index,
@@ -18,7 +19,6 @@ use super::{
     tree::SessionTree,
     Session, SessionExport,
 };
-use super::uploads::Dir as UploadDir;
 
 #[path = "transcript_preflight.rs"]
 mod preflight;

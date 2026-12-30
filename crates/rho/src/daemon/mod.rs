@@ -72,8 +72,8 @@ pub(crate) use platform::process_image;
 pub(crate) use platform::DaemonPathError;
 pub(crate) use platform::{
     account_lock_path, create_private_file, limit_memory_arenas, lock_account_file,
-    prepare_private_dir, raise_open_file_limit, release_freed_memory, stderr_is_journal_stream,
-    StopRequests, REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
+    raise_open_file_limit, release_freed_memory, stderr_is_journal_stream, StopRequests,
+    REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
 };
 #[cfg(unix)]
 pub(crate) use platform::{adopt, reap_exited_children, set_close_on_exec};

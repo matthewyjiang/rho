@@ -56,8 +56,8 @@ impl SessionTempDir {
     /// Makes the directory again if a temp cleaner removed it, and checks
     /// that it and its parent are still this user's alone.
     pub(crate) fn ensure(&self) -> anyhow::Result<()> {
-        crate::daemon::prepare_private_dir(&self.parent)?;
-        crate::daemon::prepare_private_dir(Path::new(&*self.dir))?;
+        rho_atomic_file::prepare_private_dir(&self.parent)?;
+        rho_atomic_file::prepare_private_dir(Path::new(&*self.dir))?;
         Ok(())
     }
 
@@ -65,7 +65,7 @@ impl SessionTempDir {
     /// private to this user, with the session's own, as they are needed.
     pub(crate) fn downloads(root: &Path, session: &SessionId) -> anyhow::Result<PathBuf> {
         let downloads = Path::new(&*Self::prepare(root, session)?.dir).join(DOWNLOADS);
-        crate::daemon::prepare_private_dir(&downloads)?;
+        rho_atomic_file::prepare_private_dir(&downloads)?;
         Ok(downloads)
     }
 
@@ -88,12 +88,12 @@ impl SessionTempDir {
     #[cfg(feature = "browser")]
     pub(crate) fn unfinished_downloads(root: &Path, rho_home: &Path) -> anyhow::Result<PathBuf> {
         let parent = root.join(parent_name());
-        crate::daemon::prepare_private_dir(&parent)?;
+        rho_atomic_file::prepare_private_dir(&parent)?;
         let dir = parent.join(format!(
             "browser-{}",
             key(rho_home.as_os_str().as_encoded_bytes())
         ));
-        crate::daemon::prepare_private_dir(&dir)?;
+        rho_atomic_file::prepare_private_dir(&dir)?;
         Ok(dir)
     }
 

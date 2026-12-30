@@ -42,27 +42,6 @@ impl DaemonPathError {
     }
 }
 
-/// Creates `path`, or verifies an existing one is a real directory.
-pub(crate) fn prepare_private_dir(path: &Path) -> Result<(), DaemonPathError> {
-    let io_error = |error: io::Error| DaemonPathError::Io {
-        path: path.to_path_buf(),
-        message: error.to_string(),
-    };
-    match rho_atomic_file::create_private_dir(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(io_error(error)),
-    }
-    // Not following links: a symlink or a junction could point anywhere.
-    let metadata = std::fs::symlink_metadata(path).map_err(io_error)?;
-    if !metadata.is_dir() || metadata.is_symlink() {
-        return Err(DaemonPathError::NotADirectory {
-            path: path.to_path_buf(),
-        });
-    }
-    Ok(())
-}
-
 /// Opens the lock file `path` for reading and writing, creating it if it
 /// is missing.
 pub(in crate::daemon) fn open_lock_file(path: &Path) -> io::Result<File> {

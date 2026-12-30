@@ -11,10 +11,26 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rho_atomic_file::PrivateDirError;
 use rho_host_process::child_env::real_home;
 use rho_protocol::DaemonEndpoint;
 
 use super::platform::{self, DaemonPathError};
+
+impl From<PrivateDirError> for DaemonPathError {
+    fn from(error: PrivateDirError) -> Self {
+        match error {
+            PrivateDirError::NotADirectory { path } => Self::NotADirectory { path },
+            #[cfg(unix)]
+            PrivateDirError::WrongOwner { path, owner, uid } => {
+                Self::WrongOwner { path, owner, uid }
+            }
+            #[cfg(unix)]
+            PrivateDirError::InsecureMode { path, mode } => Self::InsecureMode { path, mode },
+            PrivateDirError::Io { path, message } => Self::Io { path, message },
+        }
+    }
+}
 
 /// Every file the daemon and its clients use.
 ///
@@ -114,13 +130,13 @@ impl DaemonPaths {
     /// private to this user. Clients and the daemon both call this before
     /// touching the socket.
     pub(crate) fn prepare_runtime_dir(&self) -> Result<(), DaemonPathError> {
-        platform::prepare_private_dir(&self.runtime_dir)
+        rho_atomic_file::prepare_private_dir(&self.runtime_dir).map_err(Into::into)
     }
 
     /// Creates the state directory, or verifies that an existing one is
     /// private to this user. Taking the daemon lock calls this first.
     pub(crate) fn prepare_state_dir(&self) -> Result<(), DaemonPathError> {
-        platform::prepare_private_dir(&self.state_dir)
+        rho_atomic_file::prepare_private_dir(&self.state_dir).map_err(Into::into)
     }
 
     /// Verifies, creating and changing nothing, that the endpoint and the

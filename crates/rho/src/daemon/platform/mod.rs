@@ -8,7 +8,7 @@
 //! | Concern | Items |
 //! |---|---|
 //! | Endpoint | [`Listener`], [`Stream`], [`connect`], [`connect_restarting`], [`remove_endpoint`], [`inspect_endpoint`] |
-//! | Private files | [`DaemonPathError`], [`prepare_private_dir`], [`create_private_file`], [`open_lock_file`], [`open_log_file`], [`running_identity`], [`account_lock_path`], [`lock_account_file`] |
+//! | Private files | [`DaemonPathError`], [`rho_atomic_file::prepare_private_dir`], [`create_private_file`], [`open_lock_file`], [`open_log_file`], [`running_identity`], [`account_lock_path`], [`lock_account_file`] |
 //! | Process | [`spawn_detached`], [`MACHINE_VARIABLES`], [`is_variable`], [`request_stop`], [`StopRequests`], [`stderr_is_journal_stream`] |
 //! | Login session | [`login_session`], [`session_of_new_daemon`] |
 //! | Memory | [`limit_memory_arenas`], [`release_freed_memory`] |
@@ -21,7 +21,7 @@
 //! - **Endpoint.** Only the user who runs the daemon can connect to what
 //!   [`Listener::bind`] listens on, and [`connect`] only ever reaches a
 //!   daemon of that user. `Ok(None)` from [`connect`] means nothing listens.
-//! - **Private files.** A directory [`prepare_private_dir`] accepted and a
+//! - **Private files.** A directory [`rho_atomic_file::prepare_private_dir`] accepted and a
 //!   file the `open_*` functions created are closed to other users.
 //! - **Process.** A daemon started through [`spawn_detached`] outlives the
 //!   client that started it and its terminal and, where the platform can
@@ -79,9 +79,9 @@ use windows as imp;
 
 pub(crate) use imp::{
     account_lock_path, create_private_file, limit_memory_arenas, lock_account_file, login_session,
-    prepare_private_dir, raise_open_file_limit, release_freed_memory, session_of_new_daemon,
-    stderr_is_journal_stream, Accepted, DaemonPathError, StopRequests, Stream,
-    REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
+    raise_open_file_limit, release_freed_memory, session_of_new_daemon, stderr_is_journal_stream,
+    Accepted, DaemonPathError, StopRequests, Stream, REPLACEABLE_WHILE_RUNNING,
+    STARTS_BESIDE_A_STOPPED_ONE,
 };
 pub(super) use imp::{
     connect, connect_restarting, inspect_endpoint, is_variable, open_lock_file, open_log_file,
