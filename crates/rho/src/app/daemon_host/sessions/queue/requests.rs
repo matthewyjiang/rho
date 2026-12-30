@@ -264,7 +264,7 @@ impl Sessions {
     }
 
     /// Changes session `id`'s `queue`, telling its clients when it is
-    /// loaded. No turn starts meanwhile.
+    /// loaded, and no turn starts meanwhile.
     pub(super) fn change_queue_of<T>(
         &self,
         id: &SessionId,
@@ -272,12 +272,19 @@ impl Sessions {
         change: impl FnOnce(&Queue) -> T,
     ) -> T {
         loop {
-            let loaded = self.loaded();
-            let Some(session) = loaded.get(id).cloned() else {
-                // With `loaded` held, so nothing adds the session.
-                return change(queue);
+            let loaded = self.loaded().get(id).cloned();
+            let Some(session) = loaded else {
+                // It may wait for the disk, so no other session waits for it.
+                let changed = change(queue);
+                // Added meanwhile, it may have looked before the change.
+                if let Some(session) = self.loaded().get(id).cloned() {
+                    session.show_queue();
+                    if let Some(wake) = &session.idle_wake {
+                        wake.look_again();
+                    }
+                }
+                return changed;
             };
-            drop(loaded);
             // `None` once an unload took it: it is not loaded any more.
             let turn = session.enter();
             if turn.is_some() {

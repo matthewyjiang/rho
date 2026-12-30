@@ -20,7 +20,7 @@ use std::{
     future::Future,
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
 use rho_protocol::{
@@ -90,6 +90,7 @@ impl Queues {
                     saving: Mutex::default(),
                     moved: Notify::new(),
                     joining: tokio::sync::Mutex::default(),
+                    admitting: AtomicBool::default(),
                 };
                 // Clears the mark to run on before anything runs.
                 if let Err(error) = queue.save(&queue.lock(), /*run_on*/ false) {
@@ -121,9 +122,15 @@ impl Queues {
                 saving: Mutex::default(),
                 moved: Notify::new(),
                 joining: tokio::sync::Mutex::default(),
+                admitting: AtomicBool::default(),
             })
         });
         Arc::clone(queue)
+    }
+
+    /// Whether `queue` is still session `id`'s: not once it was deleted.
+    fn has(&self, id: &SessionId, queue: &Arc<Queue>) -> bool {
+        self.existing(id).is_some_and(|it| Arc::ptr_eq(&it, queue))
     }
 
     /// Session `id`'s queue, if it had one.
@@ -213,8 +220,12 @@ pub(super) struct Queue {
     /// Told as it changes, and whenever its next message may start.
     moved: Notify,
     /// Held while messages join the turn under way, and while one is taken
-    /// back from it, across what the run answers.
-    joining: tokio::sync::Mutex<()>,
+    /// back from it, across what the run answers. Before the session is
+    /// loaded, held to add it or to save a prompt to it.
+    pub(super) joining: tokio::sync::Mutex<()>,
+    /// A prompt is being saved, which counts as one that waits: set under
+    /// the lock of the loaded sessions.
+    admitting: AtomicBool,
 }
 
 #[derive(Clone, Default)]
@@ -341,6 +352,7 @@ impl Queue {
             saving: Mutex::default(),
             moved: Notify::new(),
             joining: tokio::sync::Mutex::default(),
+            admitting: AtomicBool::default(),
         })
     }
 

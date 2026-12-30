@@ -603,7 +603,11 @@ async fn merged_with_a_task(then: Then, done: bool) {
         async move { sessions.tell_finished().await }
     });
     // As the session is added.
-    fixture.sessions.watch_background(&fixture.session);
+    let history = fixture
+        .sessions
+        .background_history
+        .load(&fixture.session.id);
+    fixture.sessions.watch_background(&fixture.session, history);
     let task = fixture.starts(TASK).await;
     match then {
         Then::HostWakes | Then::NeverWoken => fixture.merge().await,
