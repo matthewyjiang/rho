@@ -175,8 +175,9 @@ impl App {
         }
         // What the person tells the bot stays in its own session.
         let to_bot = || {
-            rho_other_agents::paths::rho_dir()
-                .is_ok_and(|home| crate::paths::bot_place(&self.info.runtime.cwd, &home).is_some())
+            rho_other_agents::paths::rho_dir().is_ok_and(|home| {
+                rho_bot::paths::bot_place(&self.info.runtime.cwd, &home).is_some()
+            })
         };
         let kept = !self.info.session.no_save && !to_bot();
         if self.input_ui.push_history_if_new(prompt) && kept {

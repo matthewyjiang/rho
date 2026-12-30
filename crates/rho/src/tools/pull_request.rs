@@ -18,7 +18,7 @@ use rho_sdk::{
 use serde_json::{json, Value};
 
 use super::sdk_registry::{StaticToolBundle, ToolCaller};
-use crate::app::bot::ChannelSession;
+use rho_bot::ChannelSession;
 use rho_pull_requests::{
     CheckCounts, Gate, LastRead, LinkOrigin, Linked, ListedPullRequest, Mergeable, PrState,
     PullRequestError, PullRequestInbox, Rollup, Unlinked, Unwatched, Watched,

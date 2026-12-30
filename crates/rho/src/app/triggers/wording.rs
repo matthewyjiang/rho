@@ -10,8 +10,10 @@ use rho_protocol::{
 };
 
 use super::limits::{runs_a_day, LimitReached, RUNS_A_DAY};
-use crate::control_chars::{escape_controls, LineBreaks};
-use rho_other_agents::permission::PermissionMode;
+use rho_other_agents::{
+    control_chars::{escape_controls, LineBreaks},
+    permission::PermissionMode,
+};
 
 /// The time `every` or `at` names: `30m` or `1 day`, or `09:00`. Neither is
 /// a trigger that runs only by hand.

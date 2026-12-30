@@ -4,16 +4,14 @@ use ratatui::{style::Style, text::Line};
 use rho_sdk::CapabilityKind;
 
 use super::{seen::Page, ApprovalChoice, ApprovalComposer, Offer};
-use crate::{
-    control_chars::{escape_controls, LineBreaks},
-    tui::{
-        composer_pointer::ComposerHit,
-        render::{push_wrapped_text, truncate_one_line, LineFill},
-        request_band::REQUEST_FRAME_ROWS,
-        request_focus::RequestKeys,
-        theme::Theme,
-    },
+use crate::tui::{
+    composer_pointer::ComposerHit,
+    render::{push_wrapped_text, truncate_one_line, LineFill},
+    request_band::REQUEST_FRAME_ROWS,
+    request_focus::RequestKeys,
+    theme::Theme,
 };
+use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 
 /// Fixed composer rows outside the detail window: title, choices, status, footer.
 const APPROVAL_FIXED_COMPOSER_ROWS: usize = 1 + ApprovalChoice::ALL.len() + 2;

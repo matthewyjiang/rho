@@ -6,13 +6,11 @@ use rho_protocol::JobSummary;
 use tokio::sync::{mpsc, watch};
 
 use super::Target;
-use crate::{
-    app::bot::is_saved_chat,
-    tui::{
-        daemon_events::DaemonView,
-        session_states::{calling, Calling},
-    },
+use crate::tui::{
+    daemon_events::DaemonView,
+    session_states::{calling, Calling},
 };
+use rho_bot::is_saved_chat;
 
 /// Says which sessions of a followed list call.
 pub(super) struct CallingSessions {

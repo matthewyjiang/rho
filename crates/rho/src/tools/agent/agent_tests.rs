@@ -7,8 +7,8 @@ use rho_sdk::{
 };
 
 use super::*;
-use crate::{config::Config, notification_format::MODEL_NOTIFICATION_BYTES};
-use rho_other_agents::subagent::RunState;
+use crate::config::Config;
+use rho_other_agents::{context_fence::MODEL_NOTIFICATION_BYTES, subagent::RunState};
 
 /// Isolates delegated-run storage and agent discovery from the developer's own
 /// home, so these tests see the same catalog everywhere they run.

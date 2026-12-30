@@ -7,11 +7,9 @@ use std::{
     path::Path,
 };
 
-use super::{programs::as_the_persons, WorktreeError, REMOTE};
-use crate::{
-    control_chars::{escape_controls, LineBreaks},
-    git::{entries, named, os_string, Whose},
-};
+use super::{WorktreeError, REMOTE};
+use crate::git::{entries, named, os_string, Whose};
+use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 
 /// The settings that name a program one of these commands may start, or say
 /// that one runs. Those for editors, pagers and signatures are not among
@@ -611,3 +609,5 @@ impl Without {
 #[cfg(test)]
 #[path = "settings_tests.rs"]
 mod tests;
+
+use rho_git::checkout::as_the_persons;

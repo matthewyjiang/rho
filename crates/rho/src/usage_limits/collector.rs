@@ -101,7 +101,7 @@ impl Limits {
         // A passive read is one view: don't combine a file-store row and an
         // OS-store row if the default changes during the credential sweep.
         let resolve = credentials.resolve.clone();
-        let selected = credential_store::read_off_workers(move || resolve())
+        let selected = rho_other_agents::read_worker::read_off_workers(move || resolve())
             .await
             .ok()
             .flatten();
@@ -114,7 +114,7 @@ impl Limits {
         };
         let result = self.collect(None, &snapshot, profiles).await?;
         if backend.is_some() && !credentials.pinned {
-            let current = credential_store::read_off_workers(move || {
+            let current = rho_other_agents::read_worker::read_off_workers(move || {
                 (credentials.resolve)()?.environment_variable(credential_store::ENV_BACKEND)
             })
             .await
@@ -248,7 +248,7 @@ async fn configured<P: UsageProvider>(
     credentials: Credentials,
 ) -> Result<Option<(Arc<dyn CredentialStore>, P::Tokens, TokenAuthSource)>, super::UsageLimitsError>
 {
-    credential_store::read_off_workers(move || {
+    rho_other_agents::read_worker::read_off_workers(move || {
         let store = (credentials.resolve)().ok_or(super::UsageLimitsError::StoreUnavailable)?;
         AppCredentialStore::reread_external_logins();
         Ok(P::configured_tokens(store.as_ref())?.map(|(tokens, source)| (store, tokens, source)))

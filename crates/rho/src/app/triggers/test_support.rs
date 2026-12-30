@@ -10,8 +10,7 @@ use rho_sdk::ProcessEnvironment;
 
 use super::{Rights, TriggerHost, Triggers};
 use crate::caller_context::CallerContext;
-use crate::grant_limits::ModeCap;
-use rho_other_agents::permission::PermissionMode;
+use rho_other_agents::{grant_limits::ModeCap, permission::PermissionMode};
 
 /// The one session no host here knows.
 pub(crate) const UNKNOWN: &str = "unknown";

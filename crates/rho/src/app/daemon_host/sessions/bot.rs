@@ -1,4 +1,4 @@
-//! The machine's bot as its sessions see it (see `crate::app::bot`).
+//! The machine's bot as its sessions see it (see `rho_bot`).
 
 use std::{
     future::Future,
@@ -22,22 +22,22 @@ use super::{
     reopen::{parse_session, saved_workspace, FirstTurn},
     ForgeRegistry, LoadedSession, Sessions,
 };
+use crate::agent::{BOT_AGENT_ID, LEAD_AGENT_ID};
 use crate::{
-    agent::{BOT_AGENT_ID, LEAD_AGENT_ID},
-    app::{
-        bot::{Asker, BotRegistry, BotSession, Bots, ChannelSession, Refused},
-        session_runtime::SessionRuntime,
-    },
+    app::session_runtime::SessionRuntime,
     caller_context::CallerContext,
     credential_store::UntrackedCredentialStore,
     hooks::{Presence, Watch},
-    paths::{bot_address, bot_place, BotPlace, BotRoot},
+};
+use crate::{
     prompt::{HostPrompt, HostPromptMode},
     quiet_compaction::AGENT_LIFETIME,
     session::SessionOrigin,
     tools::channel_shell,
     workspace::{HooksSaid, ProjectTrust},
 };
+use rho_bot::paths::{bot_address, bot_place, BotPlace, BotRoot};
+use rho_bot::{Asker, BotRegistry, BotSession, Bots, ChannelSession, Refused};
 
 /// The bot's folders are no projects: its sessions trust no hooks there.
 pub(super) const NO_HOOKS: HooksSaid = HooksSaid::Trust(ProjectTrust::Untrusted);
@@ -50,15 +50,22 @@ fn open(rho_home: &Path, jobs: &Arc<JobRegistry>) -> Bots {
             job.agent
                 .as_ref()
                 .is_some_and(|agent| agent.id == LEAD_AGENT_ID)
-                && crate::paths::same(&job.workspace, folder)
+                && rho_other_agents::paths::same(&job.workspace, folder)
         });
         of_folder.filter_map(|job| job.title).next_back()
     };
     Bots::open(
-        &crate::paths::daemon_state_dir(rho_home),
+        &rho_other_agents::paths::daemon_state_dir(rho_home),
         rho_home,
         Arc::new(UntrackedCredentialStore),
         Box::new(lead_name),
+        rho_bot::DiscordApi {
+            hosts: rho_gateways::discord::Hosts::discord(),
+            upgrade: crate::web_client::upgrade_builder,
+            version: env!("CARGO_PKG_VERSION"),
+        },
+        crate::app::bot_links::identity,
+        crate::app::unix_ms,
     )
 }
 

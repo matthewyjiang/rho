@@ -37,7 +37,7 @@ pub(super) async fn opens_in_auto(
 ) -> Result<bool, RpcError> {
     let credentials = crate::credential_store::credentials(&session_environment(environment)?);
     let config = config.clone();
-    crate::credential_store::read_off_workers(move || {
+    rho_other_agents::read_worker::read_off_workers(move || {
         config_in_mode(&config, PermissionMode::Auto, credentials.as_ref()).is_ok()
     })
     .await

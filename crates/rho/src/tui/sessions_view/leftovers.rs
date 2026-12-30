@@ -269,7 +269,8 @@ impl App {
             Recipient::Session(session) => DraftOwner::session(session.as_str()),
             // A folder that is not there gets no session.
             Recipient::NewIn(folder) => {
-                let folder = crate::paths::canonicalize(Path::new(folder.trim())).ok()?;
+                let folder =
+                    rho_other_agents::paths::canonicalize(Path::new(folder.trim())).ok()?;
                 if !folder.is_dir() {
                     return None;
                 }

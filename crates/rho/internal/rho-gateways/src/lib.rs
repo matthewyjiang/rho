@@ -1,4 +1,4 @@
 pub mod discord;
 
-#[cfg(test)]
-mod test_tls;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_tls;

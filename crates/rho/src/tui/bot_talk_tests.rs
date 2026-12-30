@@ -65,7 +65,7 @@ fn unsent(talk: &mut BotTalk, event: &SessionEvent) -> Option<DaemonView> {
 // Owner: tui bot talk
 #[test]
 fn a_message_shows_once_it_is_sent() {
-    let mut talk = BotTalk::with(SavedTalk::chat_with("Pip"));
+    let mut talk = BotTalk::with(crate::tui::bot_talk::chat_with("Pip"));
     let mut calls = |id, text, status| talk.call(&call(id, text, status));
 
     assert_eq!(calls("1", Some("hi"), ToolStatus::Pending), Some(vec![]));
@@ -105,7 +105,7 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
             stop: AnswerStop::Command,
         },
     };
-    let mut talk = BotTalk::with(SavedTalk::chat_with("Pip"));
+    let mut talk = BotTalk::with(crate::tui::bot_talk::chat_with("Pip"));
     for event in [wrote("a", "first"), wrote("b", "se"), wrote("b", "cond")] {
         assert_eq!(unsent(&mut talk, &event), None);
     }
@@ -171,7 +171,7 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
     // In a channel, whoever began the turn.
     let mut talk = BotTalk::with(SavedTalk {
         channel: Some("agents".into()),
-        ..SavedTalk::chat_with("Pip")
+        ..crate::tui::bot_talk::chat_with("Pip")
     });
     talk.unsent(&wrote("a", "for the owner"));
     assert_eq!(
@@ -202,7 +202,7 @@ fn only_a_turn_the_person_had_a_part_in_says_that_it_sent_nothing() {
     let reminder = (card(), None, Some(NotificationSubject::Reminder));
     let from_session = (prompt(), Some(session), None);
     let from_person = (prompt(), None, None);
-    let mut talk = BotTalk::with(SavedTalk::chat_with("Pip"));
+    let mut talk = BotTalk::with(crate::tui::bot_talk::chat_with("Pip"));
     for (heard, joined) in [
         (vec![news.clone()], false),
         (vec![from_person.clone()], true),
@@ -256,7 +256,7 @@ fn a_reaction_stands_under_the_message_that_asked() {
 #[test]
 fn only_the_details_show_the_work() {
     let mut app = test_app();
-    app.show_bot_talk(Some(SavedTalk::chat_with("Pip")));
+    app.show_bot_talk(Some(crate::tui::bot_talk::chat_with("Pip")));
     let entries = [
         Entry::User("what's left?".into()),
         Entry::Reasoning(ReasoningEntry::new("hmm")),

@@ -44,17 +44,15 @@ use super::{
     sent_by::speaker,
     steer_keys, KeyDigest, LoadedSession, SessionLimit, Sessions,
 };
-use crate::{
-    app::{
-        bot::BotSession,
-        mesh::addressed::Addressed,
-        peer_sessions::Receipt,
-        prompt_content::{steer_input, Prompt},
-        session_events::{steer_to_wire, user_message_id},
-        session_runtime::{stamp_origin, KeptSteer, SteerError},
-    },
-    grant_limits::ModeCap,
+use crate::app::{
+    mesh::addressed::Addressed,
+    peer_sessions::Receipt,
+    prompt_content::{steer_input, Prompt},
+    session_events::{steer_to_wire, user_message_id},
+    session_runtime::{stamp_origin, KeptSteer, SteerError},
 };
+use rho_bot::BotSession;
+use rho_other_agents::grant_limits::ModeCap;
 use rho_other_agents::{agent_runtime::AgentRuntime, cli_runtime::CliPrompt};
 
 impl Sessions {

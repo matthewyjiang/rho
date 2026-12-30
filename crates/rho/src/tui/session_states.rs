@@ -180,7 +180,7 @@ pub(super) fn calling(
             Some(Calling {
                 session: session.clone(),
                 name: daemon_job::titled(job)
-                    .unwrap_or_else(|| crate::paths::dir_name(job.project())),
+                    .unwrap_or_else(|| rho_other_agents::paths::dir_name(job.project())),
                 counted: is_listed(is_bots, state),
                 call,
                 newest_at_ms: job.waiting.map(|waiting| waiting.newest_at_ms),

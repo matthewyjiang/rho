@@ -30,11 +30,13 @@ use crate::{
         session_runtime::HangUntilCancel,
     },
     caller_context::{Access, Scope},
-    grant_limits::Workspaces,
+};
+use crate::{
     session::{SavedAgent, Session, SessionOrigin, SessionProvenance},
     workspace::{HooksSaid, ProjectTrust},
 };
 use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::grant_limits::Workspaces;
 use rho_pull_requests::ScriptedForge;
 
 fn environment(variables: &[(&str, &str)]) -> ClientEnvironment {

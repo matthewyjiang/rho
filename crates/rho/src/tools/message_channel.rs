@@ -11,7 +11,7 @@ use rho_sdk::tool::{
 use serde::{de::DeserializeOwned, Deserialize};
 
 use super::{code_mode::ContextExposure, sdk_registry::ToolBundle};
-use crate::app::bot::{ChannelSession, ChatSession, WorkTarget, LONGEST_TASK, POSTS};
+use rho_bot::{ChannelSession, ChatSession, WorkTarget, LONGEST_TASK, POSTS};
 
 pub(crate) const TOOL_NAME: &str = "message_channel";
 pub(crate) const REACT: &str = "react";
@@ -188,7 +188,16 @@ impl Tool for StartWork {
                     task,
                 } => (WorkTarget::Lead, task),
             };
-            output(START_WORK, self.channel.start_work(target, &task).await)
+            output(
+                START_WORK,
+                self.channel
+                    .start_work(
+                        target,
+                        &task,
+                        crate::app::bot_links::ask::<rho_protocol::methods::BotLinkedFolderAsked>,
+                    )
+                    .await,
+            )
         })
     }
 }

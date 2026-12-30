@@ -41,7 +41,7 @@ use super::{
     App, ComposerMode, DefaultTerminal, Entry, QuestionAnswerRequest, QuestionnaireCancelReason,
     QuestionnaireReply, QuestionnaireResponseChannel,
 };
-use crate::app::bot::asked_by_bot;
+use rho_bot::asked_by_bot;
 use rho_other_agents::permission::PermissionMode;
 
 /// The daemon input request the TUI shows, and those waiting behind it.

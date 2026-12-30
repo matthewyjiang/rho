@@ -8,8 +8,6 @@ use ratatui::{
     Frame,
 };
 
-use crate::app::bot::SavedTalk;
-
 use super::live_history::{LiveCard, LiveHistory};
 use super::tool_card_hover::ToolCardTarget;
 use super::tool_output_ui::{card_has_output, tool_output_toggleable};
@@ -664,7 +662,7 @@ impl App {
                     header_hints,
                     theme_generation,
                     lines: session_header_lines(
-                        self.info.runtime.bot.as_ref().map(SavedTalk::title),
+                        self.info.runtime.bot.as_ref().map(super::bot_talk::title),
                         self.info.services.update_notice.as_deref(),
                         setup,
                         header_hints,

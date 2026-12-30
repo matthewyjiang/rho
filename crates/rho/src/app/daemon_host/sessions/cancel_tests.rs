@@ -24,13 +24,13 @@ use super::{
 };
 use crate::{
     app::{
-        bot::Asker,
         daemon_host::wire::session_to_wire,
         prompt_content::{Prompt, PromptContext},
     },
     caller_context::CallerContext,
     daemon::Ending,
 };
+use rho_bot::Asker;
 use rho_pull_requests::ScriptedForge;
 
 /// Bounds each wait on the daemon's own tasks; never the way a test syncs.

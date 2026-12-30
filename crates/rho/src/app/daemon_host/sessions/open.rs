@@ -75,13 +75,15 @@ use crate::{
     browser::SessionBrowser,
     config::Config,
     hooks::Presence,
-    paths::{BotPlace, BotRoot},
+};
+use crate::{
     session::Session as StoredSession,
     session_environment::SessionEnvironment,
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
     workspace::ProjectTrust,
 };
+use rho_bot::paths::{BotPlace, BotRoot};
 use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_other_agents::{ambient::Ambient, permission::PermissionMode};
 
@@ -104,7 +106,8 @@ impl Workspace {
         if !cwd.is_absolute() {
             return Err(invalid("not an absolute path".to_owned()));
         }
-        let path = crate::paths::canonicalize(cwd).map_err(|error| invalid(error.to_string()))?;
+        let path = rho_other_agents::paths::canonicalize(cwd)
+            .map_err(|error| invalid(error.to_string()))?;
         if !path.is_dir() {
             return Err(invalid("not a directory".to_owned()));
         }
@@ -553,7 +556,7 @@ async fn open_runtime(
     let (opening, agent, starter) = {
         let (config, available_tools, environment) =
             (config.clone(), available_tools.clone(), environment.clone());
-        crate::credential_store::read_off_workers(move || -> anyhow::Result<_> {
+        rho_other_agents::read_worker::read_off_workers(move || -> anyhow::Result<_> {
             let starter = opening.starter()?;
             let cwd = opening.cwd();
             let agent = match &opening {

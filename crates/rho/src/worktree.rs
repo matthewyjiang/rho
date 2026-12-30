@@ -58,7 +58,7 @@ mod told;
 mod unowned;
 
 use adding::{Adding, ByHand, Target};
-use programs::{as_the_persons, command, Programs};
+use programs::{command, Programs};
 use settings::Without;
 
 pub(crate) use adding::{Hook, NeedsPrograms};
@@ -72,8 +72,8 @@ pub(crate) use opening::{is_opening_in, opening, Opening};
 pub(crate) use programs::Allowed;
 pub(crate) use repos::add_repos;
 pub(crate) use repository::{
-    for_restore, git_dir_of, holds_repositories, in_repository, is_whole_project, lists,
-    merge_origin, place_in_repository, present, tip_of,
+    for_restore, git_dir_of, holds_repositories, in_repository, lists, merge_origin,
+    place_in_repository, present, tip_of,
 };
 pub(crate) use restore::{added_by_hand, forget_unstarted, restore, Checkout};
 pub(crate) use size::size;
@@ -886,7 +886,7 @@ fn ran(output: &std::process::Output) -> Ran {
 }
 
 fn canonical(path: &Path) -> Result<PathBuf, WorktreeError> {
-    crate::paths::canonicalize(path).map_err(|error| WorktreeError::Io {
+    rho_other_agents::paths::canonicalize(path).map_err(|error| WorktreeError::Io {
         path: path.to_path_buf(),
         error,
     })
@@ -912,3 +912,5 @@ fn branch_safe(name: &str) -> String {
 #[cfg(test)]
 #[path = "worktree_tests.rs"]
 mod tests;
+
+use rho_git::checkout::as_the_persons;

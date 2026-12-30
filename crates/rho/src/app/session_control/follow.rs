@@ -36,7 +36,6 @@ use super::{
 };
 use crate::{
     app::{
-        bot::asked_by_bot,
         daemon_cli::{self, Reach},
         mesh::{
             routes::{Busy, Route},
@@ -46,6 +45,7 @@ use crate::{
     },
     daemon::{ConnectAs, Connection},
 };
+use rho_bot::asked_by_bot;
 
 /// Which daemon a follow connects to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

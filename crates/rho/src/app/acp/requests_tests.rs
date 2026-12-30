@@ -14,7 +14,7 @@ use serde_json::json;
 
 use super::{prompt_content, root_session_list, session_list, Launch, LaunchHost};
 use crate::app::acp::host_features::{FormDialect, Forms, HostFeatures};
-use crate::context_fence::fence_context;
+use rho_other_agents::context_fence::fence_context;
 
 // Covers: each ACP prompt block reaches the daemon as the wire block of its
 // kind, and blocks the wire has no kind for as fenced text the model still

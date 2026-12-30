@@ -423,9 +423,9 @@ impl SessionRuntime {
 
     /// Has its turns run as `bot`'s, as those of a session opened there do,
     /// and gives it surfaces.
-    pub(in crate::app) async fn answer_as_for_tests(&mut self, bot: crate::app::bot::BotSession) {
+    pub(in crate::app) async fn answer_as_for_tests(&mut self, bot: rho_bot::BotSession) {
         use crate::tools::{message_channel::chat_bundle, sdk_registry::ToolBundle};
-        if let crate::app::bot::BotSession::Chat(chat) = &bot {
+        if let rho_bot::BotSession::Chat(chat) = &bot {
             let id = self.built.session.id().clone();
             self.built.runtime = rho_sdk::Rho::builder()
                 .provider_shared(self.built.provider.clone())

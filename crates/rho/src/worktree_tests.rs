@@ -4,8 +4,7 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::{
-    add, is_whole_project, merge_of, restore, Added, Allowed, Checkout, Merge, Start, Started,
-    WorktreeError,
+    add, merge_of, restore, Added, Allowed, Checkout, Merge, Start, Started, WorktreeError,
 };
 use crate::git::test_git::git;
 
@@ -15,7 +14,7 @@ use crate::git::test_git::git;
 #[tokio::test]
 async fn only_a_checkout_that_needs_nothing_outside_is_a_whole_project() {
     let home = TempDir::new().unwrap();
-    let home = crate::paths::canonicalize(home.path()).unwrap();
+    let home = rho_other_agents::paths::canonicalize(home.path()).unwrap();
     let top = home.join("top");
     for folder in ["top/docs/.git", "top/notes", "top/file", "real"] {
         std::fs::create_dir_all(home.join(folder)).unwrap();
@@ -31,7 +30,12 @@ async fn only_a_checkout_that_needs_nothing_outside_is_a_whole_project() {
 
     let mut whole = Vec::new();
     for folder in ["top", "real", "top/docs", "top/notes", "top/file", "linked"] {
-        if is_whole_project(&home.join(folder)).await {
+        if rho_git::checkout::is_whole_project(
+            &home.join(folder),
+            rho_other_agents::paths::canonicalize,
+        )
+        .await
+        {
             whole.push(folder);
         }
     }
@@ -52,7 +56,7 @@ async fn a_worktree_branches_from_head_and_keeps_the_workspace_place() {
     std::fs::write(repository.join("src/lib.txt"), "base").unwrap();
     git(&repository, &["add", "."]);
     git(&repository, &["commit", "--quiet", "-m", "base"]);
-    let workspace = crate::paths::canonicalize(&repository.join("src")).unwrap();
+    let workspace = rho_other_agents::paths::canonicalize(&repository.join("src")).unwrap();
     let root = home.path().join("rho-home/worktrees");
 
     let added = add(&root, &workspace, Start::Head, Allowed::Nothing)
@@ -63,7 +67,12 @@ async fn a_worktree_branches_from_head_and_keeps_the_workspace_place() {
     assert_eq!(
         (
             added.worktree.branch.starts_with("rho/my-repo-"),
-            path.parent() == Some(crate::paths::canonicalize(&root).unwrap().as_path()),
+            path.parent()
+                == Some(
+                    rho_other_agents::paths::canonicalize(&root)
+                        .unwrap()
+                        .as_path()
+                ),
             path.file_name()
                 .map(|name| name.to_string_lossy().into_owned()),
             added.cwd.clone(),
@@ -97,7 +106,7 @@ async fn a_worktree_branches_from_head_and_keeps_the_workspace_place() {
 #[tokio::test]
 async fn a_workspace_outside_git_is_refused() {
     let home = TempDir::new().unwrap();
-    let workspace = crate::paths::canonicalize(home.path()).unwrap();
+    let workspace = rho_other_agents::paths::canonicalize(home.path()).unwrap();
 
     let refused = add(
         &home.path().join("worktrees"),
@@ -121,7 +130,7 @@ async fn a_workspace_outside_git_is_refused() {
 #[tokio::test]
 async fn a_worktree_that_could_not_be_added_is_not_left() {
     let home = TempDir::new().unwrap();
-    let origin = crate::paths::canonicalize(&repository(home.path())).unwrap();
+    let origin = rho_other_agents::paths::canonicalize(&repository(home.path())).unwrap();
     let root = home.path().join("worktrees");
     let hook = origin.join(".git/hooks/post-checkout");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
@@ -153,7 +162,7 @@ fn repository(home: &Path) -> std::path::PathBuf {
     std::fs::write(repository.join("shared.txt"), "base").unwrap();
     git(&repository, &["add", "."]);
     git(&repository, &["commit", "--quiet", "-m", "base"]);
-    crate::paths::canonicalize(&repository).unwrap()
+    rho_other_agents::paths::canonicalize(&repository).unwrap()
 }
 
 /// Whether what `added` has checked out is merged.
@@ -599,7 +608,7 @@ fn behind_its_remote(home: &Path) -> (std::path::PathBuf, String) {
     git(&seed, &["commit", "--quiet", "-am", "newer"]);
     git(&seed, &["push", "--quiet", path(&remote), "main"]);
     let newer = git(&seed, &["rev-parse", "HEAD"]);
-    (crate::paths::canonicalize(&repo).unwrap(), newer)
+    (rho_other_agents::paths::canonicalize(&repo).unwrap(), newer)
 }
 
 fn path(path: &Path) -> &str {
@@ -641,7 +650,7 @@ async fn a_worktree_from_the_remote_starts_at_its_default_branch() {
                 git(&repo, &["init", "--quiet", "--initial-branch=main"]);
                 git(&repo, &["commit", "--quiet", "--allow-empty", "-m", "own"]);
                 git(&repo, &["remote", "add", "origin", path(&remote)]);
-                repo = crate::paths::canonicalize(&repo).unwrap();
+                repo = rho_other_agents::paths::canonicalize(&repo).unwrap();
             }
             "gone" => {
                 let head = "refs/remotes/origin/HEAD";

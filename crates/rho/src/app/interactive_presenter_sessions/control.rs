@@ -19,11 +19,12 @@ use crate::app::session_control::{
     Action, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, PromptedTurn,
     ReadResult, SteerResult, Titled, WaitResult,
 };
-use crate::paths::dir_name;
-use crate::presentation::label::plural;
-use crate::presentation::tool_output::strip_escapes;
-use crate::tools::sessions::listed;
+use crate::{
+    presentation::{label::plural, tool_output::strip_escapes},
+    tools::sessions::listed,
+};
 use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::paths::dir_name;
 
 fn verb(action: Action) -> Verb {
     match action {

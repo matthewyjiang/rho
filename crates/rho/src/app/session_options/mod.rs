@@ -141,7 +141,7 @@ pub(crate) fn permission_modes(
 pub(crate) async fn available_auths(
     credentials: std::sync::Arc<dyn rho_providers::credentials::CredentialStore>,
 ) -> Vec<String> {
-    crate::credential_store::read_off_workers(move || {
+    rho_other_agents::read_worker::read_off_workers(move || {
         rho_providers::credentials::available_auth_modes(credentials.as_ref())
     })
     .await

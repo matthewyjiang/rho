@@ -3,7 +3,7 @@
 use rho_protocol::{ErrorCode, RpcError, SessionSurfaceActionParams, SessionSurfaceActionResponse};
 
 use super::{super::jobs::PersonWaits, Sessions};
-use crate::app::bot::BotSession;
+use rho_bot::BotSession;
 
 impl Sessions {
     /// Hands a session what the user did on an A2UI surface its `ui` tool

@@ -1,4 +1,5 @@
-use crate::notification_format::{join_budgeted_sections, MODEL_NOTIFICATION_BYTES};
+use crate::notification_format::join_budgeted_sections;
+use rho_other_agents::context_fence::MODEL_NOTIFICATION_BYTES;
 use rho_pull_requests::{section, News, NEWS_PER_SESSION};
 
 /// What a wake ends with while any watch it tells of is still on. Short,

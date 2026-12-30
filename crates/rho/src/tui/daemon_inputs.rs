@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use rho_protocol::{Ask, InputRequest, InputRequestId, Resolution, SessionId};
 
 use super::daemon_events::DaemonView;
-use crate::app::bot::asked_by_bot;
+use rho_bot::asked_by_bot;
 
 /// Why the daemon took no answer the TUI sent.
 #[derive(Clone, Debug, PartialEq, Eq)]

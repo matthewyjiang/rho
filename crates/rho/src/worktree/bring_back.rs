@@ -24,7 +24,7 @@ use super::{
     aside::{is_folder, remove_empty_folders},
     folder::{admin_named_by, in_git_dir, lacks_only, Linked},
     present,
-    programs::{as_the_persons, Allowed},
+    programs::Allowed,
     ran,
     restore::{add_back, AddBack},
     succeeded,
@@ -514,3 +514,5 @@ fn may_be(linked: &Linked, at: &Path) -> bool {
         Err(Unfit::HoldsRepository(_) | Unfit::Unreadable(_) | Unfit::InWorktree(..)) => false,
     }
 }
+
+use rho_git::checkout::as_the_persons;

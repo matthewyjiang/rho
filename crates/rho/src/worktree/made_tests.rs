@@ -14,7 +14,7 @@ use crate::workspace::project_ancestor_dirs;
 #[test]
 fn a_folder_of_worktrees_stands_for_the_folder_it_was_asked_for() {
     let home = TempDir::new().unwrap();
-    let home = crate::paths::canonicalize(home.path()).unwrap();
+    let home = rho_other_agents::paths::canonicalize(home.path()).unwrap();
     let at = |place: &str| home.join(place);
     for repository in ["made/api", "made/new", "planted"] {
         std::fs::create_dir_all(at(repository).join(".git")).unwrap();

@@ -1,9 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_sdk::TRUNCATION_MARKER;
 
-use super::notification_format::{
-    bounded_notification, join_budgeted_sections, Excerpt, MODEL_NOTIFICATION_BYTES,
-};
+use super::notification_format::{bounded_notification, join_budgeted_sections, Excerpt};
 
 // Covers: a truncated notification body must still tell the model sections were omitted
 // Owner: notification format
@@ -97,3 +95,5 @@ fn long_excerpts_share_the_notification_budget() {
         );
     }
 }
+
+use rho_other_agents::context_fence::MODEL_NOTIFICATION_BYTES;

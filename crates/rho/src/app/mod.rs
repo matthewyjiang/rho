@@ -12,8 +12,8 @@ mod automation;
 mod automation_protocol;
 pub(crate) mod background_delivery;
 mod bootstrap;
-pub(crate) mod bot;
 mod bot_cli;
+pub(crate) mod bot_links;
 pub(crate) mod boundary_results;
 pub(crate) mod boundary_sources;
 mod cli_config;
@@ -94,7 +94,7 @@ mod session_runtime;
 mod sessions_cli;
 mod shutdown_signal;
 pub(crate) mod starter_report;
-mod state_file;
+
 pub(crate) mod streamed_reply;
 pub(crate) mod subagent_host_input;
 pub(crate) mod subagent_manager;
@@ -130,3 +130,6 @@ pub(crate) fn unix_ms() -> u64 {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
         })
 }
+
+#[cfg(test)]
+mod bot_tests;

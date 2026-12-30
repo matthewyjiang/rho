@@ -32,9 +32,9 @@ use tokio::sync::{mpsc, Notify};
 
 use super::peer_sessions::Receipt;
 use crate::display_transcript::NotificationRow;
-use crate::question_id::QuestionId;
 use crate::questionnaire::{answer_text, QuestionnaireResponse};
 use crate::tools::ui::escaped;
+use rho_other_agents::question_id::QuestionId;
 
 /// A form a session asks: the `questionnaire` call's arguments, which open
 /// it again after a restart, the request they make, and what it asks in a

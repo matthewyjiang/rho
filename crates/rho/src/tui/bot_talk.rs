@@ -20,10 +20,10 @@ use super::{
     daemon_events::DaemonView, sent_message::OLDER_LEFT_OUT, App, Entry, RuntimeModelView,
 };
 use crate::{
-    app::bot::{saved_talk, SavedTalk},
     session::discord_writer,
     tools::message_channel::{REACT, TOOL_NAME},
 };
+use rho_bot::{saved_talk, SavedTalk};
 
 /// Something said in a talk by another than the person here.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,36 +56,34 @@ impl Said {
 }
 
 /// What the screen says of a talk around its messages.
-impl SavedTalk {
-    #[cfg(test)]
-    pub(super) fn chat_with(bot: &str) -> Self {
-        Self {
-            bot: bot.to_owned(),
-            channel: None,
-        }
-    }
 
-    /// What stands above the talk: the bot, and the channel it is in.
-    pub(super) fn title(&self) -> String {
-        match &self.channel {
-            Some(channel) => format!("{} / #{channel}", self.bot),
-            None => self.bot.clone(),
-        }
-    }
-
-    /// What the empty input line says. Only the bot reads what is typed
-    /// there, also in a channel's talk.
-    fn input_hint(&self) -> String {
-        format!("Message {}", self.bot)
-    }
-
-    /// Where the others read what the bot answers, in a channel's talk.
-    fn answers_in(&self) -> Option<String> {
-        let channel = self.channel.as_ref()?;
-        Some(format!("Answers in #{channel}"))
+#[cfg(test)]
+pub(super) fn chat_with(bot: &str) -> SavedTalk {
+    SavedTalk {
+        bot: bot.to_owned(),
+        channel: None,
     }
 }
 
+/// What stands above the talk: the bot, and the channel it is in.
+pub(super) fn title(talk: &SavedTalk) -> String {
+    match &talk.channel {
+        Some(channel) => format!("{} / #{channel}", talk.bot),
+        None => talk.bot.clone(),
+    }
+}
+
+/// What the empty input line says. Only the bot reads what is typed
+/// there, also in a channel's talk.
+fn input_hint(talk: &SavedTalk) -> String {
+    format!("Message {}", talk.bot)
+}
+
+/// Where the others read what the bot answers, in a channel's talk.
+fn answers_in(talk: &SavedTalk) -> Option<String> {
+    let channel = talk.channel.as_ref()?;
+    Some(format!("Answers in #{channel}"))
+}
 struct Pending {
     said: Said,
     linked: bool,
@@ -331,7 +329,7 @@ impl RuntimeModelView {
     /// What the empty input line says.
     pub(super) fn input_hint(&self) -> String {
         let talk = self.bot.as_ref();
-        talk.map_or_else(|| "Type a message".to_owned(), SavedTalk::input_hint)
+        talk.map_or_else(|| "Type a message".to_owned(), input_hint)
     }
 
     /// What stands below the input line of a bot's talk: where its answers
@@ -341,7 +339,7 @@ impl RuntimeModelView {
         let does = if self.bot_details { "hide" } else { "show" };
         let key = self.keybindings.toggle_tool_output.hint();
         let details = format!("{key} {does} details");
-        Some(match talk.answers_in() {
+        Some(match answers_in(talk) {
             Some(place) => format!("{place} · {details}"),
             None => details,
         })

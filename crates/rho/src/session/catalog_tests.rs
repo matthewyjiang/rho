@@ -163,7 +163,7 @@ fn following_cursors_lists_each_resumable_session_once() {
 fn a_list_reads_only_the_index_once_it_was_filled() {
     let root = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let cwd = crate::paths::canonicalize(folder.path()).unwrap();
+    let cwd = rho_other_agents::paths::canonicalize(folder.path()).unwrap();
     let ids = || {
         let page = list(root.path(), None).unwrap();
         let mut ids: Vec<_> = page.sessions.into_iter().map(|row| row.id).collect();
@@ -205,7 +205,7 @@ fn a_list_reads_only_the_index_once_it_was_filled() {
 fn a_home_that_moved_away_and_back_lists_its_sessions() {
     let base = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let cwd = crate::paths::canonicalize(folder.path()).unwrap();
+    let cwd = rho_other_agents::paths::canonicalize(folder.path()).unwrap();
     let [home, away] = ["home", "away"].map(|name| base.path().join(name));
     let saved = saved_session(&home, &cwd);
     let ids = |root: &Path| -> Vec<_> {
@@ -232,7 +232,7 @@ fn a_home_that_moved_away_and_back_lists_its_sessions() {
 fn a_page_is_filled_past_a_deleted_file_and_without_an_index() {
     let root = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let cwd = crate::paths::canonicalize(folder.path()).unwrap();
+    let cwd = rho_other_agents::paths::canonicalize(folder.path()).unwrap();
     for id in ["deleted", "kept"] {
         saved(root.path(), &cwd, id, SessionOrigin::Daemon.into());
     }
@@ -269,8 +269,8 @@ fn a_page_is_filled_past_a_deleted_file_and_without_an_index() {
 fn a_lookup_by_id_finds_what_the_list_shows_or_lacks() {
     let root = tempfile::tempdir().unwrap();
     let (here, gone) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let cwd = crate::paths::canonicalize(here.path()).unwrap();
-    let gone_dir = crate::paths::canonicalize(gone.path()).unwrap();
+    let cwd = rho_other_agents::paths::canonicalize(here.path()).unwrap();
+    let gone_dir = rho_other_agents::paths::canonicalize(gone.path()).unwrap();
     for id in ["twin", "unwritten", "behind"] {
         saved(root.path(), &cwd, id, SessionOrigin::Daemon.into());
     }
@@ -307,7 +307,7 @@ fn a_lookup_by_id_finds_what_the_list_shows_or_lacks() {
 fn a_look_behind_a_list_runs_when_it_is_due() {
     let root = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let cwd = crate::paths::canonicalize(folder.path()).unwrap();
+    let cwd = rho_other_agents::paths::canonicalize(folder.path()).unwrap();
     let (due, row_missed, start) = (Mutex::new(None), AtomicBool::new(false), Instant::now());
     let at = |seconds| start + Duration::from_secs(seconds);
     let look = |seconds| reconcile_when_due(root.path(), &due, &row_missed, at(seconds));
@@ -375,7 +375,7 @@ fn listed_store_sessions_open_by_their_listed_id() {
     let root = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     // As a session names its workspace, which is how the catalog looks it up.
-    let cwd = crate::paths::canonicalize(workspace.path()).unwrap();
+    let cwd = rho_other_agents::paths::canonicalize(workspace.path()).unwrap();
     let saved_id = saved_session(root.path(), &cwd);
     drop(StoredSession::create_in_root(root.path(), &cwd).unwrap());
 
@@ -498,9 +498,9 @@ fn an_owner_lists_the_sessions_it_owns_and_no_others() {
         tempfile::tempdir().unwrap(),
         tempfile::tempdir().unwrap(),
     );
-    let here = crate::paths::canonicalize(here.path()).unwrap();
-    let there = crate::paths::canonicalize(there.path()).unwrap();
-    let gone_dir = crate::paths::canonicalize(gone.path()).unwrap();
+    let here = rho_other_agents::paths::canonicalize(here.path()).unwrap();
+    let there = rho_other_agents::paths::canonicalize(there.path()).unwrap();
+    let gone_dir = rho_other_agents::paths::canonicalize(gone.path()).unwrap();
     let owner = SessionTarget::new("owner", &here);
     let subagent = SessionTarget::new("subagent", &here);
     let owned_by = |origin, parent: &SessionTarget| SessionProvenance {

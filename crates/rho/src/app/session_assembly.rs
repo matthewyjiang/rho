@@ -89,7 +89,7 @@ pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
     /// them at once.
     pub model_requests: Option<Arc<dyn rho_sdk::ModelRequestGate>>,
     /// The bot channel the session answers in, which decides what it may do.
-    pub channel: Option<crate::app::bot::ChannelSession>,
+    pub channel: Option<rho_bot::ChannelSession>,
     /// Adds caller-owned tools after shared assembly.
     pub extend_tools: ExtendTools,
     /// Host instructions retained across model-specific behavioral replacement.
@@ -296,7 +296,7 @@ where
             // one need not be in the process-wide set.
             let providers = login_config.providers.clone();
             let options = sdk_options.provider;
-            crate::credential_store::read_off_workers(move || {
+            rho_other_agents::read_worker::read_off_workers(move || {
                 let _scope = providers
                     .thread_scope()
                     .map_err(|error| ModelError::InvalidResponse(error.to_string()))?;

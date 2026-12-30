@@ -980,7 +980,7 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
 // Owner: session storage/search integration.
 #[test]
 fn private_chat_only_reads_its_own_copy_of_a_shared_channel() {
-    use crate::paths::BotRoot;
+    use rho_bot::paths::BotRoot;
 
     let home = TempDir::new().unwrap();
     let root = home.path().join("sessions");
@@ -1061,7 +1061,7 @@ fn private_chat_only_reads_its_own_copy_of_a_shared_channel() {
 fn only_the_bots_chat_finds_its_channels() {
     let home = TempDir::new().unwrap();
     let root = home.path().join("sessions");
-    let chat = home.path().join(crate::paths::BOT);
+    let chat = home.path().join(rho_bot::paths::BOT);
     let channel = chat.join("100");
     let project = TempDir::new().unwrap();
     fs::create_dir_all(&channel).unwrap();

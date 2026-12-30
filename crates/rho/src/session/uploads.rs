@@ -131,7 +131,7 @@ pub(super) fn prepare_delete(
         return Ok(None);
     };
     let prepare = || -> io::Result<_> {
-        let home = crate::paths::canonicalize(home)?;
+        let home = rho_other_agents::paths::canonicalize(home)?;
         match std::fs::symlink_metadata(home.join(ROOT)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Ok(_) => (),

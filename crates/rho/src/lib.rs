@@ -19,8 +19,7 @@ mod commit_queue;
 mod compaction;
 mod compaction_metrics;
 mod config;
-mod context_fence;
-mod control_chars;
+
 mod credential_command;
 mod credential_store;
 mod daemon;
@@ -35,7 +34,7 @@ mod error_causes;
 mod export;
 mod external_editor;
 mod frontmatter;
-mod grant_limits;
+
 mod herdr;
 mod history_message;
 mod hooks;
@@ -46,7 +45,7 @@ mod logging;
 mod login_prompt_print;
 mod model_aliases;
 mod model_identity;
-mod notification_format;
+
 #[cfg(test)]
 mod notification_format_tests;
 mod notification_info;
@@ -63,7 +62,7 @@ mod prompt_history;
 mod prompt_templates;
 #[doc(hidden)]
 pub mod pty;
-mod question_id;
+
 mod questionnaire;
 mod quiet_compaction;
 mod sdk_config;
@@ -106,3 +105,5 @@ pub(crate) use tls::reqwest_client_builder;
 #[cfg(unix)]
 #[doc(hidden)]
 pub use tools::process::helper::process_helper;
+
+mod notification_format;

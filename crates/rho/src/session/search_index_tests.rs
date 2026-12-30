@@ -382,7 +382,7 @@ fn version_7_is_upgraded_without_reading_transcripts() {
 fn an_upgrade_that_stops_halfway_leaves_version_7() {
     let root = TempDir::new().unwrap();
     let home = TempDir::new().unwrap();
-    let cwd = home.path().join(crate::paths::BOT);
+    let cwd = home.path().join(rho_bot::paths::BOT);
     fs::create_dir(&cwd).unwrap();
     let session = Session::create_in_root(root.path(), &cwd).unwrap();
     session.append_message(&Message::user_text("kept")).unwrap();
@@ -418,7 +418,7 @@ fn an_upgrade_that_stops_halfway_leaves_version_7() {
 fn an_upgrade_shows_a_bots_channel_to_its_chat_alone() {
     let home = TempDir::new().unwrap();
     let root = home.path().join("sessions");
-    let channel = home.path().join(crate::paths::BOT).join("100");
+    let channel = home.path().join(rho_bot::paths::BOT).join("100");
     let project = TempDir::new().unwrap();
     fs::create_dir_all(&channel).unwrap();
     fs::create_dir_all(&root).unwrap();

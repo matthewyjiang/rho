@@ -18,8 +18,8 @@ use crate::{
         peer_sessions::Stop,
     },
     caller_context::CallerContext,
-    question_id::QuestionId,
 };
+use rho_other_agents::question_id::QuestionId;
 
 fn question_id(name: &str) -> QuestionId {
     serde_json::from_value(json!(name)).unwrap()

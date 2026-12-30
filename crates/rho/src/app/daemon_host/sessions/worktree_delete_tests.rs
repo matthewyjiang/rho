@@ -36,7 +36,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let home = TempDir::new().unwrap();
-        let repository = crate::paths::canonicalize(home.path())
+        let repository = rho_other_agents::paths::canonicalize(home.path())
             .unwrap()
             .join("repo");
         std::fs::create_dir(&repository).unwrap();

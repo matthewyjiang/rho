@@ -7,18 +7,13 @@ use rho_sdk::{
 };
 
 use super::{BackgroundWait, Delegation};
-use crate::{
-    app::{
-        background_delivery::BackgroundSources,
-        bot::{
-            test_support::{Fake, CHANNEL, JOHN},
-            Asker, BotSession,
-        },
-    },
-    git::test_git::git,
-    paths::BotPlace,
-    session::SessionPersistence,
-    tools::workflow_tracker::WorkflowRunTracker,
+use crate::app::background_delivery::BackgroundSources;
+use crate::git::test_git::git;
+use crate::{session::SessionPersistence, tools::workflow_tracker::WorkflowRunTracker};
+use rho_bot::paths::BotPlace;
+use rho_bot::{
+    test_support::{Fake, CHANNEL, JOHN},
+    Asker, BotSession,
 };
 
 /// What a turn of the bot did before its model had no more to say.
@@ -75,7 +70,7 @@ async fn an_empty_answer_ends_a_turn_of_the_bot_that_did_something() {
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
         let code = tempfile::tempdir().unwrap();
-        let project = crate::paths::canonicalize(code.path()).unwrap();
+        let project = rho_other_agents::paths::canonicalize(code.path()).unwrap();
         git(&project, &["init", "--quiet"]);
         bots.set_can_read(CHANNEL, &project, /*allowed*/ true)
             .unwrap();
@@ -114,7 +109,11 @@ async fn an_empty_answer_ends_a_turn_of_the_bot_that_did_something() {
             (BotSession::Channel(channel), Did::AskedForWork) => {
                 let folder = project.to_str().unwrap();
                 channel
-                    .start_work(crate::app::bot::WorkTarget::Project(folder.to_owned()), "x")
+                    .start_work(
+                        rho_bot::WorkTarget::Project(folder.to_owned()),
+                        "x",
+                        crate::app::bot_links::ask::<rho_protocol::methods::BotLinkedFolderAsked>,
+                    )
                     .await
                     .map(drop)
                     .unwrap();

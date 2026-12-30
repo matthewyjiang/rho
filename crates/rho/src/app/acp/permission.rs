@@ -11,11 +11,9 @@ use agent_client_protocol::v1::schema::{
 };
 use rho_protocol::{self as wire, ApprovalAsk, InputAnswer, Operation, PlanApprovalAsk};
 
-use crate::{
-    app::asked_act::asked_act,
-    control_chars::{escape_controls, LineBreaks},
-    tools::plan_exit,
-};
+use crate::app::asked_act::asked_act;
+use crate::tools::plan_exit;
+use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 use rho_other_agents::permission::PermissionMode;
 
 const OPTION_ALLOW_ONCE: &str = "allow_once";

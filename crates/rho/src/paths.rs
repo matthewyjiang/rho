@@ -1,51 +1,23 @@
+#[cfg(test)]
+use rho_bot::paths::{bot_channel, BOT};
+#[cfg(test)]
+use rho_other_agents::paths::may_be_plain_absolute;
 use rho_other_agents::paths::{
-    claude_adapter_dir, display, home_dir, is_plain_windows_name, rho_dir, without_verbatim_prefix,
-    MAX_PLAIN_PATH,
+    claude_adapter_dir, display, home_dir, is_plain_windows_name, rho_dir, MAX_PLAIN_PATH,
 };
+#[cfg(test)]
+use rho_other_agents::paths::{is_within, without_verbatim_prefix};
 use std::{
     ffi::{OsStr, OsString},
-    fs, io,
-    path::{Component, Path, PathBuf, Prefix},
+    fs,
+    path::{Component, Path, PathBuf},
 };
-
-/// `path` resolved to the one name of its file, in the form people and other
-/// programs write a path.
-///
-/// On Windows [`fs::canonicalize`] answers with a verbatim path,
-/// `\\?\C:\dir`, which `cmd.exe` refuses as a working directory and
-/// which is not the name [`std::env::current_dir`] gives the same directory.
-/// This gives `C:\dir` wherever that names the same file.
-pub(crate) fn canonicalize(path: &Path) -> io::Result<PathBuf> {
-    fs::canonicalize(path).map(without_verbatim_prefix)
-}
-
-/// The daemon's state directory under `rho_home`.
-pub(crate) fn daemon_state_dir(rho_home: &Path) -> PathBuf {
-    rho_home.join("daemon")
-}
-
-/// The last component of `path`, which names a workspace well enough.
-pub(crate) fn dir_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
-}
-
-/// `folder`, from `~` when it is under `home`.
-pub(crate) fn shown_folder(folder: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|home| folder.strip_prefix(home).ok()) {
-        Some(under) if under.as_os_str().is_empty() => "~".to_owned(),
-        Some(under) => format!("~/{}", under.display()),
-        None => folder.display().to_string(),
-    }
-}
 
 /// `path` as a plain share path, `\\server\share\dir`, when it is the
 /// verbatim one, `\\?\UNC\server\share\dir`, and means the same without the
-/// prefix, by the rules of [`without_verbatim_prefix`]; else `path`.
+/// prefix, by the rules of [`rho_other_agents::paths::without_verbatim_prefix`]; else `path`.
 ///
-/// [`canonicalize`] keeps a share's path verbatim, as the sessions rho saved
+/// [`rho_other_agents::paths::canonicalize`] keeps a share's path verbatim, as the sessions rho saved
 /// under it are named, so this is only for paths that travel to a client
 /// that compares them with its own canonical paths, which have no prefix.
 pub(crate) fn without_verbatim_unc(path: PathBuf) -> PathBuf {
@@ -94,93 +66,6 @@ pub(crate) fn names_another_computer(path: &Path) -> bool {
         path.as_os_str().as_encoded_bytes(),
         [b'/' | b'\\', b'/' | b'\\', ..] | [b'/' | b'\\', b'?', b'?', b'/' | b'\\', ..]
     )
-}
-
-/// Whether `path`, one of this machine's, is absolute and names no `..`: one
-/// stepping up would read as under a folder it leaves. (A `.` is no step:
-/// [`Path::components`] drops it, or keeps it as [`Component::CurDir`]
-/// after a Windows verbatim `\\?\` prefix, under which `/` separates
-/// nothing either.) For another machine's, see [`may_be_plain_absolute`].
-pub(crate) fn is_plain_absolute(path: &Path) -> bool {
-    path.is_absolute()
-        && !path
-            .components()
-            .any(|component| matches!(component, Component::ParentDir))
-}
-
-/// Whether `path` can be absolute with no `..` on another machine, whose
-/// system this one need not share: it starts at `/`, at a Windows drive's
-/// root, or as a Windows share does. It goes by how `path` is written, the
-/// same on every platform; only that machine can say whether it is a folder
-/// there.
-pub(crate) fn may_be_plain_absolute(path: &Path) -> bool {
-    let bytes = path.as_os_str().as_encoded_bytes();
-    (matches!(bytes, [b'/', ..] | [b'\\', b'\\', ..]) || starts_at_a_drive(path))
-        && bytes
-            .split(|byte| matches!(byte, b'/' | b'\\'))
-            .all(|name| name != b"..")
-}
-
-/// Whether `path` is written from a Windows drive's root, as `C:\dir` is.
-fn starts_at_a_drive(path: &Path) -> bool {
-    matches!(
-        path.as_os_str().as_encoded_bytes(),
-        [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic()
-    )
-}
-
-/// Whether `path` is `root` or a path beneath it, whichever way each is
-/// written. See [`same`].
-pub(crate) fn is_within(path: &Path, root: &Path) -> bool {
-    comparable(path).starts_with(comparable(root))
-}
-
-/// Whether `left` and `right` are one path written two ways.
-///
-/// Windows writes `C:\dir` three ways in this crate: as a person does,
-/// `\\?\C:\dir` as [`fs::canonicalize`] answers, and `//?/C:/dir`, that
-/// answer through [`display`]. [`Path`] compares the three as different
-/// drives. Other platforms write a path one way, and compare a linked
-/// Windows machine's `C:\dir` as `C:/dir`.
-pub(crate) fn same(left: &Path, right: &Path) -> bool {
-    comparable(left) == comparable(right)
-}
-
-/// `path` on the plain drive its verbatim prefix names, for comparing and
-/// not for opening: unlike [`without_verbatim_prefix`] this drops the prefix
-/// from a path only the prefix makes valid. Where paths have no drives, a
-/// linked Windows machine's is written with `/`, its drive in upper case.
-fn comparable(path: &Path) -> PathBuf {
-    let mut components = path.components();
-    let Some(Component::Prefix(prefix)) = components.next() else {
-        // Only Windows reads a prefix: elsewhere this is a linked machine's
-        // path, which would read as one name.
-        let written = path.to_string_lossy();
-        let plain = written.strip_prefix(r"\\?\").unwrap_or(&written);
-        if starts_at_a_drive(Path::new(plain)) {
-            let mut slashed = plain.replace('\\', "/");
-            slashed[..1].make_ascii_uppercase();
-            return PathBuf::from(slashed);
-        }
-        return path.to_path_buf();
-    };
-    let drive = match prefix.kind() {
-        Prefix::VerbatimDisk(drive) => drive,
-        // `//?/C:`: a slash does not spell the verbatim prefix, so this
-        // parses as the share `C:` of a server `?`, which names no server.
-        Prefix::UNC(server, share) if server == "?" => match share.as_encoded_bytes() {
-            [drive, b':'] => *drive,
-            _ => return path.to_path_buf(),
-        },
-        Prefix::Verbatim(_)
-        | Prefix::VerbatimUNC(..)
-        | Prefix::DeviceNS(_)
-        | Prefix::UNC(..)
-        | Prefix::Disk(_) => return path.to_path_buf(),
-    };
-    let mut plain = OsString::from(format!("{}:", char::from(drive)));
-    plain.push(components.as_path());
-    PathBuf::from(plain)
 }
 
 /// Encodes a path for injection into prompt assembly as path data.
@@ -241,87 +126,6 @@ pub(crate) fn user_agent_dirs(home: &Path) -> [PathBuf; 2] {
         home.join(".agents").join("agents"),
         home.join(".rho").join("agents"),
     ]
-}
-
-/// The rho home's folder that holds a folder for each lead.
-pub(crate) const LEADS: &str = "leads";
-
-/// The rho home's folder where the machine's bot works in its private chat.
-/// It holds one for each of its channels, named by the channel's id.
-pub(crate) const BOT: &str = "bot";
-
-/// Where a session of the machine's bot talks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BotPlace {
-    /// Its private chat with the machine's person.
-    Chat,
-    /// The Discord channel of this id.
-    Channel(u64),
-}
-
-/// The original bot stays in place. A new bot's workspace is named by
-/// its permanent id, never by a display name or Discord account.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum BotRoot {
-    Legacy,
-    Named(uuid::Uuid),
-}
-
-impl BotRoot {
-    pub(crate) fn folder(self, home: &Path) -> PathBuf {
-        match self {
-            Self::Legacy => home.join(BOT),
-            Self::Named(id) => home.join("bots").join(id.to_string()),
-        }
-    }
-}
-
-/// `cwd` is resolved. Only the home may have moved and left a link.
-pub(crate) fn bot_address(cwd: &Path, rho_home: &Path) -> Option<(BotRoot, BotPlace)> {
-    let (folder, place) = match cwd.file_name()?.to_str()?.parse::<u64>() {
-        Ok(channel) if cwd.file_name()? == channel.to_string().as_str() => {
-            (cwd.parent()?, BotPlace::Channel(channel))
-        }
-        _ => (cwd, BotPlace::Chat),
-    };
-    let parent = folder.parent()?;
-    let (home, root) = if folder.file_name()? == BOT {
-        (parent, BotRoot::Legacy)
-    } else {
-        if parent.file_name()? != "bots" {
-            return None;
-        }
-        let name = folder.file_name()?.to_str()?;
-        let id = uuid::Uuid::parse_str(name).ok()?;
-        if name != id.to_string() {
-            return None;
-        }
-        (parent.parent()?, BotRoot::Named(id))
-    };
-    same(&home_as_it_leads(home), &home_as_it_leads(rho_home)).then_some((root, place))
-}
-
-pub(crate) fn bot_place(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
-    bot_address(cwd, rho_home).map(|(_, place)| place)
-}
-
-fn home_as_it_leads(home: &Path) -> PathBuf {
-    canonicalize(home).unwrap_or_else(|_| home.to_path_buf())
-}
-
-/// Whether `cwd` is below the bot's folder in `rho_home`. `cwd` is resolved.
-pub(crate) fn is_in_bot(cwd: &Path, rho_home: &Path) -> bool {
-    let home = home_as_it_leads(rho_home);
-    let bot = home.join(BOT);
-    (is_within(cwd, &bot) && !same(cwd, &bot)) || is_within(cwd, &home.join("bots"))
-}
-
-/// The channel whose folder in `rho_home` `cwd` is (see [`bot_place`]).
-pub(crate) fn bot_channel(cwd: &Path, rho_home: &Path) -> Option<u64> {
-    match bot_place(cwd, rho_home)? {
-        BotPlace::Channel(channel) => Some(channel),
-        BotPlace::Chat => None,
-    }
 }
 
 /// Host config the workflow tool reads: `$RHO_HOME/config.toml` or `~/.rho/config.toml`.

@@ -12,7 +12,7 @@ use rho_protocol::{
 };
 
 use crate::app::automation::CUT_OFF;
-use crate::control_chars::{escape_controls, LineBreaks};
+use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 
 /// Writes one session's events for a person reading a terminal.
 pub(in crate::app) struct TextView<O = io::Stdout, E = io::Stderr> {

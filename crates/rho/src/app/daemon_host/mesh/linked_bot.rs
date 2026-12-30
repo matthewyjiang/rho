@@ -9,14 +9,9 @@ use rho_protocol::{
 };
 
 use super::{linked::Allowed, Mesh};
-use crate::{
-    app::{
-        bot::{Lent, NotLent},
-        daemon_host::auth::off_workers,
-    },
-    grant_limits::Workspaces,
-    worktree::is_whole_project,
-};
+use crate::app::daemon_host::auth::off_workers;
+use rho_bot::{Lent, NotLent};
+use rho_other_agents::grant_limits::Workspaces;
 
 impl Mesh {
     pub(super) async fn folder_for_bot(
@@ -38,7 +33,9 @@ impl Mesh {
         };
         let work = if matches!(limit.workspaces, Workspaces::Only(_)) {
             BotLinkedWork::NoWorktrees
-        } else if !is_whole_project(&path).await {
+        } else if !rho_git::checkout::is_whole_project(&path, rho_other_agents::paths::canonicalize)
+            .await
+        {
             BotLinkedWork::NoRepository
         } else {
             let mode = sessions.mode_of_linked_work(&limit).await?.into();

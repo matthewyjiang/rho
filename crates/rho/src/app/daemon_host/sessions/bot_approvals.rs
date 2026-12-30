@@ -15,15 +15,12 @@ use rho_protocol::{
 
 use super::{bot_work::NotOpened, engine::Engine, inputs::Answered, LoadedSession, Sessions};
 use crate::{
-    app::{
-        bot::{self, BotSession, Bots, Ended, Refused, WorkSession},
-        daemon_http::device_pair::machine_name,
-        session_events::card,
-    },
+    app::{daemon_http::device_pair::machine_name, session_events::card},
     display_transcript::{DisplayRow, NotificationRow},
     hooks::Presence,
-    paths::BotPlace,
 };
+use rho_bot::paths::BotPlace;
+use rho_bot::{BotSession, Bots, Ended, Refused, WorkSession};
 
 /// The wait before the next look while something is open: the chat may not
 /// have opened, or a delete that failed took it out of the daemon.
@@ -107,7 +104,10 @@ impl Sessions {
                 }
                 for approval in gone {
                     let why = Ended::Closed(bot.why_withdrawn(&approval));
-                    session.leave_line(bot::ended_line(&approval, &why, &here), /*work*/ None);
+                    session.leave_line(
+                        rho_bot::ended_line(&approval, &why, &here),
+                        /*work*/ None,
+                    );
                 }
             }
         }
@@ -137,7 +137,7 @@ impl Sessions {
     async fn dispatch_request(
         &self,
         session: &Arc<LoadedSession>,
-        question: &crate::question_id::QuestionId,
+        question: &rho_other_agents::question_id::QuestionId,
         approval: &rho_protocol::BotApproval,
         decision: Decision,
     ) -> Result<Option<Arc<LoadedSession>>, RpcError> {
@@ -158,7 +158,7 @@ impl Sessions {
         let mut opened = None;
         let ended = match &deciding.target {
             _ if denied => Ended::Refused,
-            bot::Target::Lead { lead, .. } => {
+            rho_bot::Target::Lead { lead, .. } => {
                 let result = match self.lead_recipient(lead).await {
                     Ok(recipient) => self.deliver_to_lead(&recipient, |has_reply| {
                         session.change_inputs(|inputs| {
@@ -188,7 +188,10 @@ impl Sessions {
                     }
                 }
             }
-            bot::Target::Project(work) => match bot.may_start(deciding.channel, work).await {
+            rho_bot::Target::Project(work) => match bot
+                .may_start(deciding.channel, work, crate::app::bot_links::linked)
+                .await
+            {
                 Err(why @ Refused::FolderAway(_)) if id.is_some() => return Err(not_counted(why)),
                 Err(why) => Ended::Closed(why.to_string()),
                 Ok(()) => match self.open_work(session, work).await {
@@ -196,7 +199,7 @@ impl Sessions {
                         opened = Some((work, worker));
                         Ended::Allowed
                     }
-                    Err(NotOpened::FolderElse) => Ended::Closed(bot::FOLDER_ELSE.to_owned()),
+                    Err(NotOpened::FolderElse) => Ended::Closed(rho_bot::FOLDER_ELSE.to_owned()),
                     Err(NotOpened::Later(error) | NotOpened::Failed(error)) if id.is_some() => {
                         return Err(error)
                     }
@@ -230,7 +233,7 @@ impl Sessions {
         }
         if matches!(decision, Decision::Owner { .. }) {
             let work = opened.map(|(work, worker)| work.done_in(worker.as_str()));
-            session.leave_line(bot::ended_line(approval, &ended, &machine_name()), work);
+            session.leave_line(rho_bot::ended_line(approval, &ended, &machine_name()), work);
             if waiting.is_some() {
                 // A refresh racing the answer could see Ready before it could claim it.
                 drop(deciding);

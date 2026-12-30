@@ -47,14 +47,15 @@ use crate::{
         session_runtime::StartedSessionDefaults,
     },
     display_transcript::NotificationRow,
-    paths::BotPlace,
+};
+use crate::{
     session::{Session as StoredSession, SessionTarget},
     session_environment::SessionEnvironment,
     workspace::{HooksSaid, ProjectTrust},
     worktree::Allowed,
 };
-use rho_other_agents::agent_runtime::AgentRuntime;
-use rho_other_agents::permission::PermissionMode;
+use rho_bot::paths::BotPlace;
+use rho_other_agents::{agent_runtime::AgentRuntime, permission::PermissionMode};
 
 /// The agent a new session runs as and what runs it, given the `runtime`
 /// and `agent` its client named. On rho's loop the agent may not be another
@@ -102,7 +103,7 @@ async fn worktree_external(
     };
     let (workspace, config) = (workspace.to_path_buf(), global.clone());
     let environment = SessionEnvironment::new(with.environment.clone());
-    crate::credential_store::read_off_workers(move || {
+    rho_other_agents::read_worker::read_off_workers(move || {
         bind_external(&workspace, &config, &id, runtime, &environment)
     })
     .await?
@@ -195,7 +196,7 @@ pub(in crate::app::daemon_host) enum Opener {
     /// private chat the work is started from, which trusts no project.
     ApprovedWork,
     /// The machine's bot, for the session that talks in this place.
-    Bot(crate::paths::BotRoot, BotPlace),
+    Bot(rho_bot::paths::BotRoot, BotPlace),
 }
 
 impl Opener {

@@ -66,49 +66,15 @@ pub(crate) async fn place_in_repository(path: &Path) -> Result<PathBuf, Worktree
         .map_err(|_| invalid(path, "git gives a checkout that does not hold it"))
 }
 
-/// Whether `folder`, canonical, is all of one repository's main checkout, which
-/// needs nothing outside it: a worktree of it has what is in `folder` and no
-/// more. Git says so, as a `.git` there can be no repository, or lead to
-/// another one. A submodule and a linked worktree are none.
-pub(crate) async fn is_whole_project(folder: &Path) -> bool {
-    let Ok(found) = checkout(folder).await else {
-        return false;
-    };
-    found.root == folder
-        && [&found.admin, &found.common]
-            .into_iter()
-            .all(|git_dir| git_dir.starts_with(folder))
-}
-
-pub(super) struct Repository {
-    pub(super) root: PathBuf,
-    pub(super) admin: PathBuf,
-    pub(super) common: PathBuf,
-}
-
-pub(super) async fn checkout(path: &Path) -> Result<Repository, WorktreeError> {
-    let args = [
-        "rev-parse",
-        "--path-format=absolute",
-        "--show-toplevel",
-        "--absolute-git-dir",
-        "--git-common-dir",
-    ];
-    let paths = succeeded(path, "rev-parse", args).await?;
-    let mut lines = paths.lines();
-    let (Some(root), Some(admin), Some(common), None) =
-        (lines.next(), lines.next(), lines.next(), lines.next())
-    else {
-        return Err(invalid(
-            path,
-            "git did not identify the checkout and repository",
-        ));
-    };
-    Ok(Repository {
-        root: canonical(Path::new(root))?,
-        admin: canonical(Path::new(admin))?,
-        common: canonical(Path::new(common))?,
-    })
+pub(super) async fn checkout(path: &Path) -> Result<rho_git::checkout::Repository, WorktreeError> {
+    use rho_git::checkout::Error;
+    rho_git::checkout::checkout(path, rho_other_agents::paths::canonicalize)
+        .await
+        .map_err(|error| match error {
+            Error::NoGit(e) => WorktreeError::NoGit(e),
+            Error::Git(detail) => invalid(path, &detail),
+            Error::Io { path, error } => WorktreeError::Io { path, error },
+        })
 }
 
 /// The checkout whose `HEAD` says whether a session's `worktree`, which git

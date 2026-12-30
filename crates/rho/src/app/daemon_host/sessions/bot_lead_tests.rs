@@ -12,18 +12,16 @@ use rho_sdk::{
 };
 
 use super::{parse_session, Sessions, LEAD_AGENT_ID};
-use crate::app::{
-    bot::test_support::{Fake, CHANNEL, JOHN},
-    daemon_host::{
-        jobs::{JobRegistry, JobStore},
-        sessions::{
-            feed::ResumeFrom,
-            handoff_test_support::run_on,
-            test_sessions::{isolated_delete_home, load, prompt_from, prompts_shown, until, Load},
-        },
-        wire::session_to_wire,
+use crate::app::daemon_host::{
+    jobs::{JobRegistry, JobStore},
+    sessions::{
+        feed::ResumeFrom,
+        handoff_test_support::run_on,
+        test_sessions::{isolated_delete_home, load, prompt_from, prompts_shown, until, Load},
     },
+    wire::session_to_wire,
 };
+use rho_bot::test_support::{Fake, CHANNEL, JOHN};
 use rho_pull_requests::ScriptedForge;
 
 // Covers: a handoff to a non-Git lead lost after private approval, delivered
@@ -103,7 +101,7 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
         (203, InputAnswer::AllowOnce),
         (204, InputAnswer::AllowOnce),
     ] {
-        Box::pin(fake.propose(&bots, id, request)).await;
+        Box::pin(crate::app::bot_tests::propose(&fake, &bots, id, request)).await;
         sessions.show_bot_approvals_now(&bots).await;
         sessions.show_bot_approvals_now(&other).await;
         let chat = sessions
@@ -182,7 +180,13 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     recipient.cancel_turn();
     assert!(recipient.feed.until_settled().await);
     fake.require_work_approval(&bots, /*required*/ false);
-    Box::pin(fake.propose(&bots, 210, "Check another shipment")).await;
+    Box::pin(crate::app::bot_tests::propose(
+        &fake,
+        &bots,
+        210,
+        "Check another shipment",
+    ))
+    .await;
     assert!(bots.open_approvals().is_empty());
     bots.set_lead(CHANNEL, /*lead*/ None).unwrap();
     sessions.show_bot_approvals_now(&bots).await;
@@ -193,7 +197,13 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     set(first.clone(), session_to_wire(other_id.clone()))
         .await
         .unwrap();
-    Box::pin(fake.propose(&bots, 211, "Please check the replacement shipment")).await;
+    Box::pin(crate::app::bot_tests::propose(
+        &fake,
+        &bots,
+        211,
+        "Please check the replacement shipment",
+    ))
+    .await;
     assert!(bots.open_approvals().is_empty());
     sessions.show_bot_approvals_now(&bots).await;
     until(|| prompts_shown(&other_lead) == 1, "no direct delivery").await;
@@ -201,7 +211,7 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     other_lead.cancel_turn();
 }
 
-async fn fixture() -> Option<(Arc<Sessions>, crate::app::bot::Bots, Fake)> {
+async fn fixture() -> Option<(Arc<Sessions>, rho_bot::Bots, Fake)> {
     let home = isolated_delete_home()?;
     std::fs::create_dir_all(home.join("sessions")).unwrap();
     std::fs::write(
@@ -255,7 +265,7 @@ async fn overlap(cancelling: bool) {
     }
     assert_eq!(recipient.turn().cancel.is_cancelled(), cancelling);
     let task = "Send the lead the updated shipping address";
-    Box::pin(fake.propose(&bots, 201, task)).await;
+    Box::pin(crate::app::bot_tests::propose(&fake, &bots, 201, task)).await;
     Box::pin(sessions.show_bot_approvals_now(&bots)).await;
     if required {
         let owner = sessions
@@ -302,7 +312,7 @@ async fn overlap(cancelling: bool) {
 fn start_task(sessions: &Sessions, lead: &Arc<super::LoadedSession>) {
     sessions
         .start_bot_turn(lead, super::Asker::Other, /*key*/ None, || {
-            Ok(Some(crate::app::bot::AskedTurn {
+            Ok(Some(rho_bot::AskedTurn {
                 prompt: "earlier task".to_owned(),
                 images: Vec::new(),
                 brings: None,
@@ -321,7 +331,7 @@ fn start_task(sessions: &Sessions, lead: &Arc<super::LoadedSession>) {
 
 async fn designate(
     sessions: &Arc<Sessions>,
-    bots: &crate::app::bot::Bots,
+    bots: &rho_bot::Bots,
     notes: &std::path::Path,
 ) -> Arc<super::LoadedSession> {
     let lead = Box::pin(sessions.open_new(SessionNewQuery::from(SessionNewParams {
@@ -362,7 +372,7 @@ async fn a_settled_lead_waits_for_its_engine_and_a_closed_one_never_dispatches()
     let lead = designate(&sessions, &bots, notes.path()).await;
     fake.require_work_approval(&bots, /*required*/ false);
     sessions.open_bot_chat(&bots).await.unwrap();
-    Box::pin(fake.propose(&bots, 201, "check")).await;
+    Box::pin(crate::app::bot_tests::propose(&fake, &bots, 201, "check")).await;
     let lock = lead.engine.lock().await;
     assert_eq!(lead.feed.until_settled().now_or_never(), Some(true));
     let waiting = Box::pin(sessions.show_bot_approvals_now(&bots)).await;
@@ -414,7 +424,7 @@ async fn a_ready_request_survives_chat_open_failure() {
     let notes = tempfile::tempdir().unwrap();
     let lead = designate(&sessions, &bots, notes.path()).await;
     fake.require_work_approval(&bots, /*required*/ false);
-    Box::pin(fake.propose(&bots, 201, "check")).await;
+    Box::pin(crate::app::bot_tests::propose(&fake, &bots, 201, "check")).await;
     let folder = bots.chat_folder();
     let aside = folder.with_extension("aside");
     std::fs::rename(&folder, &aside).unwrap();
@@ -449,7 +459,13 @@ async fn only_the_reply_a_lead_sends_reaches_the_channel_and_only_once() {
     let lead = designate(&sessions, &bots, notes.path()).await;
     fake.require_work_approval(&bots, /*required*/ false);
     sessions.open_bot_chat(&bots).await.unwrap();
-    Box::pin(fake.propose(&bots, 201, "check the shipment")).await;
+    Box::pin(crate::app::bot_tests::propose(
+        &fake,
+        &bots,
+        201,
+        "check the shipment",
+    ))
+    .await;
     let request = bots.requests(/*waiting*/ false).remove(0).0;
     let says = |text: &str| vec![Block::Text(text.to_owned())];
     let replies = |call: &str, text: &str| {

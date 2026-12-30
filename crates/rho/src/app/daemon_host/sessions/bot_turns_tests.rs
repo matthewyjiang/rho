@@ -12,22 +12,24 @@ use super::{
     super::{engine::Engine, queue::tests::message, reopen::FirstTurn},
     *,
 };
-use crate::app::{
-    bot::{
-        test_support::{Fake, CHANNEL, JOHN, OWNER},
-        WorkStop,
-    },
-    daemon_host::{
-        jobs::{JobRegistry, JobState, JobStore},
-        sessions::test_sessions::{
-            insert, isolated_delete_home, load_on, opened, prompts_shown, shown, until, Load,
-            TEST_BUDGET,
-        },
-    },
-    session_runtime::HangUntilCancel,
-};
-use crate::session::Session as StoredSession;
 use crate::{agent::BOT_AGENT_ID, caller_context::CallerContext};
+use crate::{
+    app::{
+        daemon_host::{
+            jobs::{JobRegistry, JobState, JobStore},
+            sessions::test_sessions::{
+                insert, isolated_delete_home, load_on, opened, prompts_shown, shown, until, Load,
+                TEST_BUDGET,
+            },
+        },
+        session_runtime::HangUntilCancel,
+    },
+    session::Session as StoredSession,
+};
+use rho_bot::{
+    test_support::{Fake, CHANNEL, JOHN, OWNER},
+    WorkStop,
+};
 use rho_pull_requests::ScriptedForge;
 
 /// A daemon whose bot is in the fake's channel, where a session on
@@ -35,7 +37,7 @@ use rho_pull_requests::ScriptedForge;
 struct Answers {
     sessions: Arc<Sessions>,
     session: Arc<LoadedSession>,
-    bots: crate::app::bot::Bots,
+    bots: rho_bot::Bots,
     fake: Fake,
     _folder: TempDir,
 }
@@ -96,7 +98,7 @@ impl Answers {
 /// Has `sessions` answer the channels of `bots` until `done`.
 async fn answering(
     sessions: &Arc<Sessions>,
-    bots: &crate::app::bot::Bots,
+    bots: &rho_bot::Bots,
     done: impl std::future::Future<Output = ()>,
 ) {
     tokio::select! {
@@ -318,7 +320,7 @@ async fn a_channel_hears_how_its_work_ended_and_no_more() {
         };
         sessions.configure(supervised).await.unwrap();
         let code = TempDir::new().unwrap();
-        let shop = crate::paths::canonicalize(code.path()).unwrap();
+        let shop = rho_other_agents::paths::canonicalize(code.path()).unwrap();
         crate::git::test_git::git(&shop, &["init", "--quiet"]);
         bots.set_can_read(CHANNEL, &shop, /*allowed*/ true).unwrap();
         bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
@@ -373,7 +375,7 @@ async fn news_of_a_pull_request_has_a_turn_that_may_post_nothing() {
     let Answers { sessions, bots, .. } = &answers;
     let id = &answers.session.id;
     let folder = TempDir::new().unwrap();
-    let project = crate::paths::canonicalize(folder.path()).unwrap();
+    let project = rho_other_agents::paths::canonicalize(folder.path()).unwrap();
     let origin = "https://github.com/acme/shop";
     for args in [
         &["init", "--quiet"][..],
@@ -746,20 +748,20 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
     assert!(
         may(
             &folder,
-            Opener::Bot(crate::paths::BotRoot::Legacy, CHANNEL.into())
+            Opener::Bot(rho_bot::paths::BotRoot::Legacy, CHANNEL.into())
         ) && may(other.path(), Opener::Client)
     );
     assert!(
         may(
             &chat,
-            Opener::Bot(crate::paths::BotRoot::Legacy, BotPlace::Chat)
+            Opener::Bot(rho_bot::paths::BotRoot::Legacy, BotPlace::Chat)
         ) && !may(&chat, Opener::Client)
     );
     assert!(
         !may(&folder, Opener::Client)
             && !may(
                 other.path(),
-                Opener::Bot(crate::paths::BotRoot::Legacy, CHANNEL.into())
+                Opener::Bot(rho_bot::paths::BotRoot::Legacy, CHANNEL.into())
             )
     );
     let second = answers
@@ -776,9 +778,9 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
     assert!(!may(&second.chat_folder(), Opener::Client));
     assert!(!may(&second.chat_folder().join("0100"), Opener::Client));
     // One in it goes with the bot, and its session would stay.
-    let home = crate::paths::canonicalize(answers.fake.home()).unwrap();
+    let home = rho_other_agents::paths::canonicalize(answers.fake.home()).unwrap();
     assert!(!may(
-        &home.join(crate::paths::BOT).join("project"),
+        &home.join(rho_bot::paths::BOT).join("project"),
         Opener::Client
     ));
 }

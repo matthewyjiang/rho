@@ -45,7 +45,7 @@ impl Fixture {
         std::fs::create_dir_all(repository.join("src")).unwrap();
         git(&repository, &["init", "--quiet", "--initial-branch=main"]);
         commit(&repository, "base");
-        crate::paths::canonicalize(&repository).unwrap()
+        rho_other_agents::paths::canonicalize(&repository).unwrap()
     }
 
     fn root(&self) -> PathBuf {
@@ -149,7 +149,7 @@ async fn trust_covers_only_the_git_folder_at_the_top() {
     ];
     fixture.ran();
     for (case, workspace, allowed, runs) in cases {
-        let workspace = crate::paths::canonicalize(&workspace).unwrap();
+        let workspace = rho_other_agents::paths::canonicalize(&workspace).unwrap();
         let added = add(&fixture.root(), &workspace, Start::Head, allowed).await;
         let hook = added.expect(case).hook;
         let expected = match runs {
@@ -296,7 +296,7 @@ async fn a_fetch_that_runs_a_repositorys_program_needs_the_trust() {
     let repository = fixture.home.path().join("repo");
     let [from, to] = [&remote, &repository].map(|path| path.to_str().unwrap());
     git(&remote, &["clone", "--quiet", from, to]);
-    let repository = crate::paths::canonicalize(&repository).unwrap();
+    let repository = rho_other_agents::paths::canonicalize(&repository).unwrap();
     commit(&remote, "newer");
     let pack = fixture.home.path().join("pack");
     let ran = fixture.home.path().join("ran");
@@ -466,7 +466,7 @@ async fn a_repository_puts_no_words_of_its_own_in_a_refusal() {
         filter_all(&repository);
         let program = "false`.\nTo allow it, run `that";
         git(&repository, &["config", "filter.x.smudge", program]);
-        let path = crate::paths::canonicalize(fixture.home.path()).unwrap();
+        let path = rho_other_agents::paths::canonicalize(fixture.home.path()).unwrap();
         let path = path.join("worktrees/again");
         let adding = Adding {
             dir: &repository,
