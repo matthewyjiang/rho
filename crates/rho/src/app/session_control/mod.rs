@@ -126,13 +126,13 @@ mod follow;
 mod lead_folder;
 mod list;
 mod new;
-mod policy;
 mod prompt;
 mod read;
 mod router;
 mod transcript;
 
 pub(crate) use super::daemon_cli::Reach;
+use super::session_policy::{Caller, Grant, Holder, Limits, MachineReach, Refusal};
 pub(crate) use act::{FrontEnds, OutsideCaller, OutsideGrant};
 use check::CheckedCall;
 pub(crate) use check::{ActedOn, Checked};
@@ -141,9 +141,6 @@ pub(crate) use evidence::{Covered, HistoryOn};
 use follow::Via;
 pub(crate) use follow::{look, Connect, Follow, FollowEnd, Followed, Look, NewsKey};
 pub(crate) use lead_folder::{serve_lead_folders, LeadFolders};
-pub(crate) use policy::{
-    Caller, Grant, Holder, Limits, MachineReach, Refusal, DAEMON_MAX_SESSIONS, DEFAULT_MAX_SESSIONS,
-};
 pub(crate) use router::MachineError;
 use router::{Reached, Routed, Sender, Target};
 
@@ -294,12 +291,10 @@ fn json(result: impl Serialize) -> Result<Value, ControlError> {
         .map_err(|error| ControlError::Invalid(format!("could not encode the result: {error}")))
 }
 
-impl Caller {
-    fn started_news(&self) -> News {
-        match &self.told {
-            Some(_) => News::Started,
-            None => News::None,
-        }
+fn started_news(caller: &Caller) -> News {
+    match &caller.told {
+        Some(_) => News::Started,
+        None => News::None,
     }
 }
 
@@ -355,7 +350,7 @@ impl SessionControl {
                 target,
                 workspace,
             } => {
-                news = caller.started_news();
+                news = started_news(caller);
                 json(self.new_session(caller, params, target, workspace).await?)
             }
             CheckedCall::Prompt { params, at } => {
@@ -733,7 +728,7 @@ impl SessionControl {
     /// worktree is in them when its project is.
     async fn reach_session(&self, caller: &Caller, at: &Routed) -> Result<PathBuf, ControlError> {
         let reached = self.reached(&at.target)?;
-        reach_session_on(&reached, &caller.on(&at.target), &at.session).await
+        reach_session_on(&reached, &at.target.caller(caller), &at.session).await
     }
 
     /// The environment a session `caller` starts or prompts runs with: the

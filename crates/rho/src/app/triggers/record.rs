@@ -9,7 +9,7 @@ use rho_protocol::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::app::session_control::Refusal;
+use crate::app::session_policy::Refusal;
 use rho_other_agents::{grant_limits::ModeCap, permission::PermissionMode};
 
 use super::{

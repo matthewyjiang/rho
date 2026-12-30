@@ -78,7 +78,7 @@ impl SessionControl {
                     }
                     _ => None,
                 };
-                let caller = caller.on(&at.target);
+                let caller = at.target.caller(caller);
                 self.send_prompt(
                     &caller,
                     at,
@@ -92,7 +92,7 @@ impl SessionControl {
             };
             let refused = match started.await {
                 Ok(true) => return Ok((PromptedTurn::Queued, News::None)),
-                Ok(false) => return Ok((PromptedTurn::Started, caller.started_news())),
+                Ok(false) => return Ok((PromptedTurn::Started, super::started_news(caller))),
                 Err(error) if own => return Err(error),
                 Err(error) => error,
             };

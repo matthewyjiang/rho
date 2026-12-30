@@ -54,7 +54,8 @@ use rmcp::{
 
 use rho_protocol::ClientEnvironment;
 
-use super::session_control::{Limits, OutsideCaller, OutsideGrant};
+use super::session_control::{OutsideCaller, OutsideGrant};
+use crate::app::session_policy::Limits;
 use crate::caller_context::{Access, CallerContext};
 use crate::session::command::Action;
 

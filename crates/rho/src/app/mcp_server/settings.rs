@@ -10,7 +10,7 @@ use super::watch;
 use crate::{
     app::{
         config_repository::ConfigRepository,
-        session_control::{Limits, DEFAULT_MAX_SESSIONS},
+        session_policy::{Limits, DEFAULT_MAX_SESSIONS},
     },
     config::DEFAULT_MAX_SESSION_DEPTH,
 };

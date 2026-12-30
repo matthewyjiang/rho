@@ -193,7 +193,7 @@ impl SessionControl {
                     // caller reaches there, which it is held to here first.
                     (Asked::Named(workspace), Target::Peer(_)) => {
                         let workspace = elsewhere(workspace)?;
-                        caller.on(&target).grant.reach(workspace)?;
+                        target.caller(caller).grant.reach(workspace)?;
                         NewWorkspace::Named(workspace.to_path_buf())
                     }
                 };

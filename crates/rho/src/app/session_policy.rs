@@ -322,5 +322,5 @@ fn list_paths(paths: &[PathBuf]) -> String {
 }
 
 #[cfg(test)]
-#[path = "policy_tests.rs"]
+#[path = "session_policy_tests.rs"]
 mod tests;

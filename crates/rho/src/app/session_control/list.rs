@@ -59,7 +59,7 @@ impl SessionControl {
         };
         let listed = join_all(targets.iter().map(|target| async {
             let named = target.machine_name().unwrap_or("this machine").to_owned();
-            self.list_on(&caller.on(target), target, &params, limit)
+            self.list_on(&target.caller(caller), target, &params, limit)
                 .await
                 .map_err(|error| (named, error))
         }))
@@ -105,7 +105,7 @@ impl SessionControl {
         };
         // A caller learns no name of a machine its grant does not reach.
         for machine in reach.links.machines() {
-            if !caller.grant.names(&machine) {
+            if !super::router::names(&caller.grant, &machine) {
                 continue;
             }
             let name = machine.name.clone();

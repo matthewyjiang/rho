@@ -31,6 +31,7 @@ use std::{future::Future, time::Duration};
 use rho_protocol::{ClientEnvironment, ControlFailureKind, SessionId};
 
 use super::{book::Key, delivery::RetrySchedule, lock, watcher::Denied, Watches};
+use crate::app::session_policy::Limits;
 use crate::session::command::{
     params::{wait_arguments, WaitResult, MAX_WAIT_SECS},
     Action,
@@ -44,7 +45,7 @@ use crate::{
             token_store::Accounts,
             tokens::TokenSet,
         },
-        session_control::{Limits, NewsKey, OutsideCaller},
+        session_control::{NewsKey, OutsideCaller},
     },
     caller_context::CallerContext,
 };

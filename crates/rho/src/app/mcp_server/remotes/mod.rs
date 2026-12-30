@@ -43,12 +43,13 @@ use super::{
     tool::ServedTool,
     Asker,
 };
+use crate::app::session_policy::Caller;
 use crate::session::command::{
     params::{wait_arguments, WaitResult},
     Action,
 };
 use crate::{
-    app::session_control::{Caller, ControlError},
+    app::session_control::ControlError,
     caller_context::{CallerContext, Scope},
     session::handles,
 };

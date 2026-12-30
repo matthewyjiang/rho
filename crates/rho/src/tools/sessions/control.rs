@@ -33,12 +33,13 @@ use rho_sdk::{
 };
 use serde_json::{json, Map, Value};
 
+use crate::app::session_policy::{Caller, Limits, DAEMON_MAX_SESSIONS};
 use crate::session::command::{Action, Ran};
 use crate::{
     app::{
         agent_concurrency::AgentConcurrency,
         peer_sessions::PeerInbox,
-        session_control::{self, ActedOn, Caller, ControlError, Limits, DAEMON_MAX_SESSIONS},
+        session_control::{self, ActedOn, ControlError},
     },
     caller_context::{Access, CallerContext},
     session_environment::SessionEnvironment,

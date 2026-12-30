@@ -8,7 +8,7 @@ use rho_protocol::{ClientEnvironment, SessionId, Trigger, TriggerTarget};
 use super::record::{By, Refused};
 use crate::session::command::Action;
 use crate::{
-    app::session_control::{Caller, Limits},
+    app::session_policy::{Caller, Limits},
     caller_context::{CallerContext, Scope},
 };
 use rho_other_agents::{grant_limits::ModeCap, permission::PermissionMode};

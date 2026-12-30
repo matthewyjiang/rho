@@ -65,7 +65,7 @@ impl SessionControl {
         workspace: NewWorkspace,
     ) -> Result<NewResult, ControlError> {
         // What it may do there: its folders on that machine, there.
-        let caller = &*caller.on(&target);
+        let caller = &*target.caller(caller);
         let content = prompt_content(&params.prompt)?;
         // Refused before anything opens: such a session runs the agent's
         // own model.

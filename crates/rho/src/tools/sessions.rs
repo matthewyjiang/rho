@@ -282,7 +282,7 @@ impl Tool for Sessions {
                 control::caller(
                     rho_protocol::SessionId::new(current.as_str()),
                     &self.environment,
-                    crate::app::session_control::Limits::NONE,
+                    crate::app::session_policy::Limits::NONE,
                 )
             })?;
             let capabilities = [CapabilityRequest::read_path(

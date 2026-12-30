@@ -91,6 +91,7 @@ pub(crate) mod session_control;
 mod session_events;
 pub(crate) mod session_mcp;
 mod session_options;
+pub(crate) mod session_policy;
 mod session_runtime;
 mod sessions_cli;
 mod shutdown_signal;

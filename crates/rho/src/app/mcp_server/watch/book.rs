@@ -14,7 +14,7 @@ use super::{
     store::{DeliveryRecord, DeliveryResult, Snapshot, WatchFile, WatchRecord},
     watcher::{End, News, Record, Watching},
 };
-use crate::app::session_control::Holder;
+use crate::app::session_policy::Holder;
 use crate::session::command::params::WaitResult;
 
 /// A watch's key: one per token and session.

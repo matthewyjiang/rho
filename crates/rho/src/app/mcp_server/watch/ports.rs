@@ -16,6 +16,7 @@ use super::{
     watcher::{Denied, End, FollowPort, Ports, Reconnect, Record, Unfollowed},
     Watches,
 };
+use crate::app::session_policy::Limits;
 use crate::session::command::{params::wait_arguments, Action};
 use crate::{
     app::{
@@ -24,7 +25,7 @@ use crate::{
             tokens::TokenSet,
             webhooks::{WebhookSet, WebhookTarget},
         },
-        session_control::{Connect, Follow, Followed, Limits, OutsideCaller, Reach},
+        session_control::{Connect, Follow, Followed, OutsideCaller, Reach},
     },
     caller_context::CallerContext,
     session::handles,
