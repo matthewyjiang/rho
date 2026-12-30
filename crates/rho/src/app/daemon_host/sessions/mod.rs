@@ -155,7 +155,7 @@ mod peer_hops;
 mod peer_wake;
 #[cfg(test)]
 mod persistent_tests;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod process_recovery;
 mod processes;
 mod prompt_keys;
@@ -319,7 +319,7 @@ pub(super) struct Sessions {
     /// The messages that wait in each session (see [`queue`]).
     queues: queue::Queues,
     bots: crate::app::bot::BotRegistry,
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(super) stop_helpers: AtomicBool,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
@@ -807,7 +807,7 @@ impl Sessions {
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forges),
             deleted_elsewhere: tokio::sync::Notify::new(),
             to_clear: tokio::sync::Notify::new(),
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             stop_helpers: AtomicBool::new(false),
             background_history: background_history::BackgroundHistory::open(rho_home),
             hooks_trust_set: tokio::sync::Notify::new(),
@@ -875,7 +875,7 @@ impl Sessions {
             None => (Vec::new(), None, Default::default()),
         };
         // Before the lock every opening takes, and the first turn.
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         self.bind_processes(&opened).await?;
         self.read_lost_runs(&session).await;
         // Read here, as the disk may keep it waiting.

@@ -312,7 +312,7 @@ impl Session {
 
     /// Intersect with outstanding receipts on reopen. Even a receipt whose
     /// cleanup failed long ago counts, including on a branch since left.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(crate) fn consumed_processes(
         &self,
         pending: impl Fn(&str) -> bool,

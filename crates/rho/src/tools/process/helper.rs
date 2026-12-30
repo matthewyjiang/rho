@@ -35,17 +35,12 @@ const STOP: u8 = 1;
 const ACK: u8 = 2;
 const STOP_NOW: u8 = 3;
 
-#[cfg(target_os = "linux")]
 #[path = "helper_client.rs"]
 mod client;
-#[cfg(target_os = "linux")]
 pub(crate) use client::stop_unbound;
-#[cfg(target_os = "linux")]
 #[path = "helper_receipts.rs"]
 mod receipts;
-#[cfg(target_os = "linux")]
 pub(super) use client::Binding;
-#[cfg(target_os = "linux")]
 pub(crate) use receipts::Inventory;
 
 /// Only sent once, on an inherited socket. The helper runs in the Rho home.

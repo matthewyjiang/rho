@@ -10,7 +10,7 @@ done. Use this for long-running servers, watchers, and other work that should
 outlive a single foreground `bash` or `powershell` call.
 
 The [daemon](/daemon) owns these processes, so they run on after you quit the
-terminal UI. `rho daemon stop` stops them. On Linux, tasks and services started
+terminal UI. `rho daemon stop` stops them. On Linux and macOS, tasks and services started
 with `process` in a saved session running Rho’s own agent survive a daemon
 restart, update or crash. They keep the same id and output cursor. Without a
 [daemon](/daemon) for 30 minutes, the helper stops the command. A shorter

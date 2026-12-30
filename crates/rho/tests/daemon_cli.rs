@@ -247,7 +247,11 @@ mod child_delivery;
 #[path = "support/daemon_ended_background.rs"]
 mod ended_background;
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+#[path = "support/daemon_process_launchd.rs"]
+mod process_launchd;
+
+#[cfg(unix)]
 #[path = "support/daemon_process_recovery.rs"]
 mod process_recovery;
 

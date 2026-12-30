@@ -1,4 +1,4 @@
-//! Linux daemon process ownership across restart, crash and deliberate stop.
+//! Unix daemon process ownership across restart, crash and deliberate stop.
 
 use std::fs;
 
@@ -12,7 +12,7 @@ use super::{
     tools::{running, Sleepers},
 };
 
-async fn start(
+pub(super) async fn start(
     sandbox: &Sandbox,
     client: &Client,
     kind: &str,
@@ -209,7 +209,11 @@ async fn serve_before_reopening_processes_and_stop_during_grace() {
 
     let dir = sandbox.isolated.rho_home().join("process-v1");
     let silent = uuid::Uuid::new_v4();
-    let socket = dir.join(silent.simple().to_string());
+    // macOS test homes can exceed sockaddr_un even before the UUID.
+    let short = tempfile::tempdir_in("/tmp").unwrap();
+    let alias = short.path().join("d");
+    std::os::unix::fs::symlink(&dir, &alias).unwrap();
+    let socket = alias.join(silent.simple().to_string());
     let owner = UnixListener::bind(&socket).unwrap();
     owner.set_nonblocking(true).unwrap();
     let file = fs::OpenOptions::new()

@@ -18,23 +18,23 @@ use std::{
 use tokio::sync::{mpsc, Notify};
 use uuid::Uuid;
 
-#[cfg(target_os = "linux")]
-#[path = "manager_linux.rs"]
-mod linux;
 #[cfg(test)]
 #[path = "manager_tests.rs"]
 mod tests;
+#[cfg(unix)]
+#[path = "manager_unix.rs"]
+mod unix;
 struct Inner {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     helpers: Option<super::helper::Binding>,
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     detached: bool,
     records: HashMap<String, SharedRecord>,
     limits: ProcessLimits,
 }
 #[derive(Clone)]
 pub struct ProcessManager {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     binding: Arc<tokio::sync::Mutex<()>>,
     inner: Arc<Mutex<Inner>>,
     environment: rho_tools::SharedProcessEnvironment,
@@ -79,12 +79,12 @@ impl ProcessManager {
     ) -> Self {
         let exited = Arc::new(Notify::new());
         Self {
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             binding: Arc::default(),
             inner: Arc::new(Mutex::new(Inner {
-                #[cfg(target_os = "linux")]
+                #[cfg(unix)]
                 helpers: None,
-                #[cfg(target_os = "linux")]
+                #[cfg(unix)]
                 detached: false,
                 records: HashMap::new(),
                 limits,
@@ -196,9 +196,9 @@ impl ProcessManager {
 
         let id = Uuid::new_v4().to_string();
         let rec = Arc::new(Mutex::new(Record::new(id.clone(), command, role)));
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let client;
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let binding = self.binding.lock().await;
         {
             let mut inner = self.inner.lock().unwrap();
@@ -210,12 +210,12 @@ impl ProcessManager {
             if live >= inner.limits.max_live {
                 return Err("live process limit reached".into());
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             if inner.detached {
                 return Err("process manager detached".into());
             }
             inner.prune_for_start()?;
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             {
                 client = inner
                     .helpers
@@ -225,7 +225,7 @@ impl ProcessManager {
             inner.records.insert(id.clone(), rec.clone());
         }
         self.started.notify_waiters();
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         {
             drop(binding);
             if let Some(client) = client {
@@ -318,7 +318,7 @@ impl ProcessManager {
 
     /// Only the helper claims included in the successful append, never
     /// another answer or notice that arrived while the save was in flight.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(crate) fn helper_results_saved(&self, ids: &[String]) {
         if !ids.is_empty() {
             self.settle(|record| record.helper && ids.contains(&record.id));
@@ -488,7 +488,7 @@ impl ProcessManager {
         let records = {
             let inner = self.inner.lock().unwrap();
             let records = inner.records.values();
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             let records = records.filter(|r| !inner.detached || !r.lock().unwrap().helper);
             records.cloned().collect::<Vec<_>>()
         };
@@ -675,7 +675,7 @@ impl ProcessManager {
 impl Inner {
     fn prune_for_start(&mut self) -> Result<(), String> {
         self.prune();
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         if self.helpers.is_some() && self.records.len() >= self.limits.max_records {
             return Err(format!(
                 "process record limit is {}; starting another needs {}. Wait for running processes to finish and their results to be saved",
@@ -688,7 +688,7 @@ impl Inner {
 
     fn prune(&mut self) {
         let limit = self.limits.max_records;
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let limit = limit.saturating_sub(usize::from(self.helpers.is_some()));
         let retention = self.limits.retention;
         self.records.retain(|_, record| {

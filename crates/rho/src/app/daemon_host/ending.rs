@@ -58,7 +58,7 @@ impl DaemonHost {
     /// Returns whether all of it finished in time: a turn stuck past the
     /// budget still holds processes only exiting ends.
     pub(in crate::app) async fn stop_sessions(&self, stop_requested: Instant) -> bool {
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let unbound = if self
             .sessions
             .stop_helpers
@@ -76,7 +76,7 @@ impl DaemonHost {
             self.logins.agents_stopped(),
             self.machine.shells().kept.stop(),
             async {
-                #[cfg(target_os = "linux")]
+                #[cfg(unix)]
                 if !unbound.is_empty() {
                     let (_, limit) = drain_timeout(Ending::Stop);
                     let stop = self.sessions.stop_unbound_processes(unbound);

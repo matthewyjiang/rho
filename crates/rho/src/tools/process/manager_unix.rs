@@ -19,6 +19,7 @@ impl ProcessManager {
                 Err("process manager already bound to another session".into())
             };
         }
+        #[cfg(target_os = "linux")]
         if receipts.is_empty() && !Path::new("/proc/self/exe").exists() {
             tracing::warn!("no /proc/self/exe; background commands in this session cannot survive a daemon restart");
             return Ok(());

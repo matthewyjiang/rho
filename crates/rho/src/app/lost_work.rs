@@ -214,7 +214,7 @@ impl ReadEnds {
         turn: TurnMark,
         save: impl FnOnce(TurnMark) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         if let Some(processes) = &self.processes {
             let mut turn = turn;
             let ids = processes.pending_helper_results(turn.interrupted());

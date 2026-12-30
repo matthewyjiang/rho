@@ -5,12 +5,12 @@
 use std::time::Duration;
 
 impl super::DaemonHost {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(in crate::app) async fn scan_processes(&self) {
         self.sessions.scan_processes().await;
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(in crate::app) async fn recover_processes(&self, reconnect: Duration) {
         self.sessions.recover_processes(reconnect).await;
     }

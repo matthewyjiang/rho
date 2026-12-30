@@ -316,7 +316,7 @@ impl SessionBackground {
             .unwrap_or_else(PoisonError::into_inner);
         let sources = self.sources();
         let session = self.session_id.as_str();
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let mut receipts = Vec::new();
         let processes = sources
             .processes
@@ -324,7 +324,7 @@ impl SessionBackground {
             .flat_map(ProcessManager::kept_summaries)
             .filter(|kept| {
                 if kept.helper && !kept.told {
-                    #[cfg(target_os = "linux")]
+                    #[cfg(unix)]
                     history.track_process(&kept.summary.process_id);
                     return false;
                 }
@@ -332,7 +332,7 @@ impl SessionBackground {
             })
             .map(|mut kept| {
                 if kept.helper {
-                    #[cfg(target_os = "linux")]
+                    #[cfg(unix)]
                     receipts.push(kept.summary.process_id.clone());
                     kept.summary.command = "background process".into();
                 }
@@ -363,7 +363,7 @@ impl SessionBackground {
             .chain(subagents)
             .collect::<Vec<_>>();
         if history.observe(&sightings) {
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             history.retire_processes(&receipts);
         }
     }
