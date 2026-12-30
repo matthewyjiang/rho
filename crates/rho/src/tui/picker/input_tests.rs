@@ -11,8 +11,8 @@ use super::{
 };
 use crate::tui::{tests::test_app, ComposerMode};
 
-fn keys() -> crate::keybindings::Keybindings {
-    crate::keybindings::Keybindings::default()
+fn keys() -> rho_sessions::keybindings::Keybindings {
+    rho_sessions::keybindings::Keybindings::default()
 }
 
 fn key(code: KeyCode) -> KeyEvent {

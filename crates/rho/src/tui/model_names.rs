@@ -13,7 +13,7 @@ use rho_providers::{
 };
 
 use super::App;
-use crate::config::{InternalAgentModelConfig, InternalAgentTarget};
+use rho_sessions::config::{InternalAgentModelConfig, InternalAgentTarget};
 
 /// Names models for status, divider, and notice text.
 ///

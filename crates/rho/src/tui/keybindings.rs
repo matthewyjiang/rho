@@ -25,7 +25,7 @@ pub(super) enum RunningKey {
 /// Use only as the final configurable-chord fallback, so new undo defaults
 /// never shadow an existing binding. Undo wins when both chords match.
 pub(super) fn undo_direction(
-    keybindings: &crate::keybindings::Keybindings,
+    keybindings: &rho_sessions::keybindings::Keybindings,
     key: KeyEvent,
 ) -> Option<UndoDirection> {
     if keybindings.undo.matches(key) {

@@ -8,15 +8,15 @@ use super::{
     catalog::{runtime_label, Catalog, Chosen},
     Edit, Field,
 };
-use crate::{
-    app::{reasoning_from_wire, reasoning_to_wire},
-    config::Choice,
-    tui::{
-        config_row::ConfigRow, daemon_settings::SettingsNamespace, picker::OverlayChrome, App,
-        PickerBadge, PickerBadgePlacement, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
-    },
+use crate::tui::{
+    config_row::ConfigRow, daemon_settings::SettingsNamespace, picker::OverlayChrome, App,
+    PickerBadge, PickerBadgePlacement, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
 };
 use rho_other_agents::permission::PermissionMode as Mode;
+use rho_sessions::{
+    app::{reasoning_from_wire, reasoning_to_wire},
+    config::Choice,
+};
 
 impl Field {
     fn label(self) -> &'static str {

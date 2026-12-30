@@ -45,7 +45,8 @@ use super::{
     },
     sessions::{ChildFeeds, ChildStream},
 };
-use crate::{
+use rho_other_agents::subagent::{RunFailure, RunState, RunStatus};
+use rho_sessions::{
     app::{
         agent_binding::CapacityClass,
         agent_concurrency::{AgentConcurrency, QueuePlace, QueueWatch, QueuedRun},
@@ -56,7 +57,6 @@ use crate::{
     },
     config::DEFAULT_AGENT_CONCURRENCY,
 };
-use rho_other_agents::subagent::{RunFailure, RunState, RunStatus};
 
 /// The daemon-wide budget and the jobs of the runs it admits.
 pub(super) struct Subagents {

@@ -9,13 +9,11 @@ use rho_protocol::TurnId;
 use rho_sdk::SessionId;
 
 use super::{Message, Owner, Queue, ReadUpTo};
-use crate::app::{
-    daemon_host::{
-        jobs::{JobRecord, JobRegistry, TurnEnd},
-        sessions::{LoadedSession, TurnKind, TurnSlot},
-    },
-    session_address::Addressed,
+use crate::app::daemon_host::{
+    jobs::{JobRecord, JobRegistry, TurnEnd},
+    sessions::{LoadedSession, TurnKind, TurnSlot},
 };
+use rho_sessions::app::session_address::Addressed;
 
 impl super::Sessions {
     /// Keep the sender waiting from admission until a turn takes over or

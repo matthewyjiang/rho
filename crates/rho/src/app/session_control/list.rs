@@ -17,8 +17,9 @@ use super::{
     router::{elsewhere, permit_peer, qualified, MachineError, Reached, Target},
     workspaces_of, Caller, ControlError, SessionControl,
 };
-use crate::{app::mesh::reach::MeshReach, session::handles::EVERY_MACHINE};
+use crate::app::mesh::reach::MeshReach;
 use rho_bot::is_saved_chat;
+use rho_sessions::session::handles::EVERY_MACHINE;
 
 /// The linked machines a caller asks when it asks every one.
 pub(super) struct LinkedMachines {

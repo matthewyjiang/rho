@@ -23,7 +23,7 @@ use rho_protocol::{
 };
 
 use super::configured::Place;
-use crate::plugins::{
+use rho_sessions::plugins::{
     discover_with_trust,
     git_source::{GitPrompts, GitSource},
     manage::{

@@ -21,7 +21,7 @@
 use rho_protocol::{self as wire, Cursor, EntryId, Replay, Seq, StreamEvent};
 
 use super::{subscribers::within_message, FeedState, ResumeFrom, TURN_START_EVICTED};
-use crate::app::session_events::{Boundary, FeedEvent, OwedSurfaces, SavedTranscript};
+use rho_sessions::app::session_events::{Boundary, FeedEvent, OwedSurfaces, SavedTranscript};
 
 /// The events an attach replays, oldest first, and how many there are. A
 /// transcript renders as its client takes it.

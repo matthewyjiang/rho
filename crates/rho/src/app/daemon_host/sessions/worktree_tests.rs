@@ -14,9 +14,9 @@ use crate::{
         sessions::{test_sessions::files, worktree_delete::Step},
     },
     git::test_git::{git, hide_edit_git_records_as_none},
-    worktree::Aside,
 };
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::worktree::Aside;
 
 // Covers: a kept worktree turns stale once its session's job has not
 // changed for 14 days, and never while a job uses it or once it is gone
@@ -144,11 +144,11 @@ fn repository_and_sessions(home: &TempDir) -> (PathBuf, Arc<Sessions>) {
 /// loaded, whose job was created, and last changed, at `created_at`, which
 /// orders the reports.
 async fn session_worktree(sessions: &Sessions, workspace: &Path, created_at: u64) -> PathBuf {
-    let added = crate::worktree::add(
+    let added = rho_sessions::worktree::add(
         &sessions.worktrees.root,
         workspace,
-        crate::worktree::Start::Head,
-        crate::worktree::Allowed::Nothing,
+        rho_sessions::worktree::Start::Head,
+        rho_sessions::worktree::Allowed::Nothing,
     )
     .await
     .unwrap();

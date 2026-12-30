@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::sessions::{KeyDigest, SavedOpening};
-use crate::{
+use rho_sessions::{
     app::{session_address::Addressed, subagent_pool::RunStarter},
     caller_context::CallerContext,
 };
@@ -242,7 +242,7 @@ pub(super) struct JobRecord {
     pub(super) worktree: Option<rho_protocol::SessionWorktree>,
     /// The repositories `worktree` was made of, by their place in it, for a
     /// folder of worktrees; empty for a single worktree. It tells the two
-    /// apart, whose project files apply ([`crate::worktree::Made`]). What
+    /// apart, whose project files apply ([`rho_sessions::worktree::Made`]). What
     /// the folder holds now is only ever read from disk.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) worktree_repos: Vec<PathBuf>,
@@ -468,7 +468,7 @@ pub(super) struct TurnRecord {
     /// are kept apart from the turns that made them
     /// ([`JobRecord::reports`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) report: Option<crate::app::starter_report::ReportKind>,
+    pub(super) report: Option<rho_sessions::app::starter_report::ReportKind>,
     /// Another session, whose message joined the turn, or whose `sessions`
     /// call started it when its session reports to another one, `starter`
     /// above, while the turn owes it the notice of its end, as `starter` is
@@ -605,7 +605,7 @@ impl JobRecord {
 
     /// The worktree rho made for its session or run, as it made it, if it can
     /// be told.
-    pub(super) fn made_worktree(&self) -> Option<crate::worktree::Made> {
+    pub(super) fn made_worktree(&self) -> Option<rho_sessions::worktree::Made> {
         let run = match &self.subject {
             JobSubject::Subagent { worktree, .. } => worktree.as_ref(),
             JobSubject::Session { .. } | JobSubject::Workflow { .. } => None,
@@ -620,7 +620,7 @@ impl JobRecord {
                 held.map(|one| one.place.clone()).collect()
             }
         };
-        crate::worktree::Made::recorded(worktree, repos)
+        rho_sessions::worktree::Made::recorded(worktree, repos)
     }
 
     /// Records that the daemon removed its worktree, or, with `None`, that

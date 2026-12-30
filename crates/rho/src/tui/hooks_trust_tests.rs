@@ -4,14 +4,12 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{ConfigRevision, SettingEntry, ValueSource};
 
 use super::*;
-use crate::{
-    tui::daemon_settings::{ListedModels, NamespaceValues},
-    workspace::ProjectTrust,
-};
+use crate::tui::daemon_settings::{ListedModels, NamespaceValues};
+use rho_sessions::workspace::ProjectTrust;
 
 /// The daemon's own schema, with the setting at `value`.
 fn settings(knows_it: bool, value: Option<bool>) -> DaemonSettings {
-    let mut schema = crate::config::agent_schema();
+    let mut schema = rho_sessions::config::agent_schema();
     if !knows_it {
         schema
             .schema

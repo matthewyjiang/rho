@@ -11,14 +11,11 @@
 use std::{sync::Arc, time::Duration};
 
 use super::{push::grace_period, store::store_blocking, LoadedSession, Sessions};
-use crate::{
-    app::{
-        daemon_host::jobs::{Grace, JobId, Pushes},
-        push::{Notification, PushContext},
-    },
-    session::Session as StoredSession,
-    tools::ui::Found,
+use crate::app::{
+    daemon_host::jobs::{Grace, JobId, Pushes},
+    push::{Notification, PushContext},
 };
+use rho_sessions::{session::Session as StoredSession, tools::ui::Found};
 
 impl Sessions {
     /// Has `session`'s job hear what waits on its surfaces, from now until

@@ -16,9 +16,8 @@ use super::{
     Caller, ControlError, News, PromptParams, PromptedTurn, Refusal, SessionControl, SteerParams,
     SteerResult,
 };
-use crate::app::{
-    daemon_client::Link, peer_sessions::Registration, session_commands::may_be_command,
-};
+use crate::app::daemon_client::Link;
+use rho_sessions::app::{peer_sessions::Registration, session_commands::may_be_command};
 
 /// The connection checked for this steer. A local daemon can reconnect
 /// and a peer link can be replaced, so never look either up again to send.

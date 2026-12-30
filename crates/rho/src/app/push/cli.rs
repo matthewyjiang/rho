@@ -18,9 +18,9 @@ use super::{
 };
 use crate::{
     cli::DaemonPushCommand,
-    credential_store::DaemonCredentialStore,
     daemon::{ConnectAs, ConnectError, DaemonPaths},
 };
+use rho_sessions::credential_store::DaemonCredentialStore;
 
 /// `rho daemon push`.
 pub(crate) async fn push(command: &DaemonPushCommand) -> anyhow::Result<()> {

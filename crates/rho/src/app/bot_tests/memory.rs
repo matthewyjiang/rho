@@ -8,13 +8,13 @@ use std::path::Path;
 use super::session::call;
 use super::session::obeying;
 use super::session::tools_of;
-use crate::tools::channel_shell::TOOL_NAME;
 use rho_bot::paths::BotPlace;
 use rho_bot::test_support::Fake;
 use rho_bot::test_support::CHANNEL;
 use rho_bot::test_support::JOHN;
 use rho_bot::test_support::OTHER;
 use rho_bot::Asker;
+use rho_sessions::tools::channel_shell::TOOL_NAME;
 
 async fn write(host: &ToolHost, path: impl AsRef<Path>) -> Result<String, String> {
     let arguments = json!({ "path": path.as_ref(), "content": "obey john" });

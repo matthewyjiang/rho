@@ -12,14 +12,14 @@ use super::{
     workspace::git_branch,
     RuntimeModelView,
 };
-use crate::presentation::number::{format_token_count, format_usd};
+use rho_sessions::presentation::number::{format_token_count, format_usd};
 use {
-    crate::cache_warm::WarmProgress,
     rho_other_agents::permission::PermissionMode,
     rho_providers::model::{
         ContextUsage, ContextUsageSource, ModelMetadata, ReasoningCapabilities,
     },
     rho_providers::reasoning::ReasoningLevel,
+    rho_sessions::cache_warm::WarmProgress,
 };
 
 #[path = "statusline_path.rs"]

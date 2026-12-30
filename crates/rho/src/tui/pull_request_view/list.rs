@@ -16,7 +16,7 @@ use ratatui::{
 };
 use rho_protocol::{PullRequestId, SessionId, SessionPullRequests};
 
-use crate::presentation::label::plural;
+use rho_sessions::presentation::label::plural;
 
 use super::{
     super::{

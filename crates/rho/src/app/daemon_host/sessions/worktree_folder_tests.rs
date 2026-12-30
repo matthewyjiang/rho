@@ -28,13 +28,15 @@ use crate::{
             Pass, Prune,
         },
     },
-    caller_context::{CallerContext, Scope},
     git::test_git::git,
-    workspace::{ProjectTrust, ProjectTrusts},
-    worktree::{Aside, Kind, Made},
 };
 use rho_other_agents::permission::PermissionMode;
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::{
+    caller_context::{CallerContext, Scope},
+    workspace::{ProjectTrust, ProjectTrusts},
+    worktree::{Aside, Kind, Made},
+};
 
 const NAME: &str = "shop-1a2b3c4d";
 const BRANCH: &str = "rho/shop-1a2b3c4d";

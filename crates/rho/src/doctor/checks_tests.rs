@@ -6,13 +6,6 @@ use rho_providers::{
 };
 
 use super::*;
-use crate::{
-    plugins::{PluginOrigin, PluginReportEntry, PluginScope, PluginStatus},
-    tools::mcp::{
-        report::{ConnectedServerReport, McpLiveServerState},
-        McpServerReport, McpSessionReport, McpTransportSummary,
-    },
-};
 use rho_other_agents::{
     ambient::PathOwner,
     antigravity_runtime::{
@@ -20,6 +13,13 @@ use rho_other_agents::{
         executable::AntigravityExecutableError,
     },
     claude_runtime::auth::ClaudeProbeSnapshot,
+};
+use rho_sessions::{
+    plugins::{PluginOrigin, PluginReportEntry, PluginScope, PluginStatus},
+    tools::mcp::{
+        report::{ConnectedServerReport, McpLiveServerState},
+        McpServerReport, McpSessionReport, McpTransportSummary,
+    },
 };
 
 fn auth_check<'a>(checks: &'a [DoctorCheck], auth_mode: &str) -> Option<&'a DoctorCheck> {
@@ -517,7 +517,7 @@ fn permission_screen_row_reports_the_allow_threshold() {
 #[test]
 fn a_classifier_row_follows_its_credentials() {
     let _lock = provider::custom_provider_registry_test_lock();
-    let config = crate::config::Config::parse_settings(
+    let config = rho_sessions::config::Config::parse_settings(
         "[providers.custom.doctor-judge]\nbase_url = \"http://127.0.0.1:1/v1\"\n",
     )
     .unwrap();
@@ -557,7 +557,7 @@ fn model_prompt_problems_fail_only_for_the_selected_model() {
     ];
     for (files, model, status) in cases {
         let home = tempfile::tempdir().unwrap();
-        let folder = crate::prompt::model_prompts::directory(home.path());
+        let folder = rho_sessions::prompt::model_prompts::directory(home.path());
         std::fs::create_dir_all(&folder).unwrap();
         for (name, text) in &files {
             std::fs::write(folder.join(name), text).unwrap();

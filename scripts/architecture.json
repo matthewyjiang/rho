@@ -26,6 +26,11 @@
   ],
   "forbidden_package_dependencies": [
     {
+      "manifest": "crates/rho/internal/rho-sessions/Cargo.toml",
+      "packages": ["rho-coding-agent"],
+      "reason": "the session engine accepts live tools from its host without depending on the application"
+    },
+    {
       "manifest": "crates/rho/internal/rho-workflow/Cargo.toml",
       "packages": ["rho-coding-agent", "rho-git", "rho-host-process", "rho-providers", "rho-browser", "rho-a2ui"],
       "reason": "workflow planning and execution consume resolved data and host executors"
@@ -73,13 +78,13 @@
   ],
   "forbidden_source_patterns": [
     {
-      "roots": ["crates/rho/src/config*", "crates/rho/internal/rho-pull-requests/src/forges*", "crates/rho/src/provider_config*", "crates/rho/src/credential_*", "crates/rho/src/toml_text*"],
+      "roots": ["crates/rho/internal/rho-sessions/src/config*", "crates/rho/internal/rho-pull-requests/src/forges*", "crates/rho/internal/rho-sessions/src/provider_config*", "crates/rho/internal/rho-sessions/src/credential_*", "crates/rho/internal/rho-sessions/src/toml_text*"],
       "sequences": [["tools", "::"], ["::", "tools"], ["tools", "as"]],
       "reason": "tools consume settings; decoding and validating settings must not depend on tool implementations"
     },
-    { "roots": ["crates/rho/src/config*", "crates/rho/internal/rho-pull-requests/src/forges*", "crates/rho/src/credential_*", "crates/rho/src/provider_config*", "crates/rho/src/sdk_config*"], "sequences": [["session_environment"]], "reason": "settings and credentials exist before any session; read the variables they are given" },
+    { "roots": ["crates/rho/internal/rho-sessions/src/config*", "crates/rho/internal/rho-pull-requests/src/forges*", "crates/rho/internal/rho-sessions/src/credential_*", "crates/rho/internal/rho-sessions/src/provider_config*", "crates/rho/internal/rho-sessions/src/sdk_config*"], "sequences": [["session_environment"]], "reason": "settings and credentials exist before any session; read the variables they are given" },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src", "crates/rho-providers/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src", "crates/rho-providers/src"],
       "sequences": [
         ["reqwest", "::", "Client", "::", "new"],
         ["reqwest", "::", "Client", "::", "builder"],
@@ -88,7 +93,7 @@
         ["reqwest", "::", "get"]
       ],
       "allow": [
-        "crates/rho/src/tls.rs",
+        "crates/rho/internal/rho-sessions/src/tls.rs",
         "crates/rho/internal/rho-gateways/src/test_tls.rs",
         "crates/rho-providers/src/tls.rs"
       ],
@@ -105,7 +110,7 @@
       "reason": "the daemon is generic transport; reaching the crate root through super would bypass the forbidden-module rule above"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [
         ["ratatui", "::", "init"],
         ["ratatui", "::", "try_init"],
@@ -127,13 +132,13 @@
       "reason": "a daemon client's error names the protocol method and error code; ask with Link::ask, Daemon::ask, Daemon::reach and Daemon::reach_running, whose DaemonFailure a person can read"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["Command", "::", "new", "\"git\""]],
       "allow": [
         "crates/rho/internal/rho-git/src/git/reading.rs",
         "crates/rho/internal/rho-git/src/git/test_git.rs",
         "crates/rho/internal/rho-git/src/checkout.rs",
-        "crates/rho/src/plugins/git_source.rs",
+        "crates/rho/internal/rho-sessions/src/plugins/git_source.rs",
         "crates/rho/src/app/daemon_host/machine_test_support.rs",
         "crates/rho/src/app/daemon_host/sessions/test_sessions.rs"
       ],
@@ -141,22 +146,22 @@
       "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["as_the_persons"]],
       "allow": [
         "crates/rho/internal/rho-git/src/checkout.rs",
-        "crates/rho/src/worktree.rs",
-        "crates/rho/src/worktree/adding.rs",
-        "crates/rho/src/worktree/bring_back.rs",
-        "crates/rho/src/worktree/programs.rs",
-        "crates/rho/src/worktree/settings.rs",
-        "crates/rho/src/worktree/told.rs"
+        "crates/rho/internal/rho-sessions/src/worktree.rs",
+        "crates/rho/internal/rho-sessions/src/worktree/adding.rs",
+        "crates/rho/internal/rho-sessions/src/worktree/bring_back.rs",
+        "crates/rho/internal/rho-sessions/src/worktree/programs.rs",
+        "crates/rho/internal/rho-sessions/src/worktree/settings.rs",
+        "crates/rho/internal/rho-sessions/src/worktree/told.rs"
       ],
       "production_only": true,
       "reason": "only worktree handling and checkout discovery construct git commands with the person's programs"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["host_command"]],
       "allow": [
         "crates/rho/internal/rho-git/src/git.rs",
@@ -167,9 +172,9 @@
       "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["stdin", "is_terminal"]],
-      "allow": ["crates/rho/src/stdio.rs"],
+      "allow": ["crates/rho/internal/rho-sessions/src/stdio.rs"],
       "reason": "on Windows a stdin probe waits behind the ACP transport's pending stdin read and hangs session startup; use crate::stdio::stdin_is_terminal"
     },
     {
@@ -184,37 +189,37 @@
       "reason": "the daemon client is shared by every frontend; ACP and rho attach build on it, never the reverse"
     },
     {
-      "roots": ["crates/rho/src/config*.rs"],
+      "roots": ["crates/rho/internal/rho-sessions/src/config*.rs"],
       "sequences": [["agent", "::"], ["permission_classifier", "::"]],
       "reason": "settings own agent keys without loading runtime definitions or classifier policy"
     },
     {
-      "roots": ["crates/rho/src/app/headless_host/child.rs", "crates/rho/src/app/session_options", "crates/rho/src/app/agent_binding*.rs"],
+      "roots": ["crates/rho/internal/rho-sessions/src/app/headless_host/child.rs", "crates/rho/internal/rho-sessions/src/app/session_options", "crates/rho/internal/rho-sessions/src/app/agent_binding*.rs"],
       "sequences": [["cli_config"]],
       "reason": "child agents and session options settle models independently of CLI configuration"
     },
     {
-      "roots": ["crates/rho/src/app/session_policy.rs", "crates/rho/src/app/triggers", "crates/rho/src/tools/sdk_registry_session.rs", "crates/rho/src/app/session_workflows.rs", "crates/rho/src/app/session_workflows", "crates/rho/src/app/session_runtime/workflow.rs", "crates/rho/src/app/tools_prompt.rs"],
+      "roots": ["crates/rho/internal/rho-sessions/src/app/session_policy.rs", "crates/rho/internal/rho-sessions/src/app/triggers", "crates/rho/internal/rho-sessions/src/tools/sdk_registry_session.rs", "crates/rho/internal/rho-sessions/src/app/session_workflows.rs", "crates/rho/internal/rho-sessions/src/app/session_workflows", "crates/rho/internal/rho-sessions/src/app/session_runtime/workflow.rs", "crates/rho/internal/rho-sessions/src/app/tools_prompt.rs"],
       "sequences": [["session_control"], ["workflow_cli"], ["daemon_host"], ["mesh"]],
       "reason": "session grants, triggers, tool binding and workflow launches do not need live host routing or CLI dispatch"
     },
     {
-      "roots": ["crates/rho/src/session/command", "crates/rho/src/session/handles.rs"],
+      "roots": ["crates/rho/internal/rho-sessions/src/session/command", "crates/rho/internal/rho-sessions/src/session/handles.rs"],
       "sequences": [["app"], ["daemon"], ["tui"], ["tools"]],
       "reason": "session commands and handle syntax describe calls without host execution or presentation"
     },
     {
-      "roots": ["crates/rho/src/session/search_machines.rs", "crates/rho/src/app/session_runtime/origin_stamp.rs", "crates/rho/src/app/interactive_presenter_sessions.rs", "crates/rho/src/app/interactive_presenter_sessions", "crates/rho/src/tools/session_call.rs", "crates/rho/src/tools/session_call", "crates/rho/src/app/session_events/tools.rs"],
+      "roots": ["crates/rho/internal/rho-sessions/src/session/search_machines.rs", "crates/rho/internal/rho-sessions/src/app/session_runtime/origin_stamp.rs", "crates/rho/internal/rho-sessions/src/app/interactive_presenter_sessions.rs", "crates/rho/internal/rho-sessions/src/app/interactive_presenter_sessions", "crates/rho/internal/rho-sessions/src/tools/session_call.rs", "crates/rho/internal/rho-sessions/src/tools/session_call", "crates/rho/internal/rho-sessions/src/app/session_events/tools.rs"],
       "sequences": [["session_control"], ["mesh"], ["tools", "::", "sessions"]],
       "reason": "history, stamps, cards and tool results use session names and command data without live routing"
     },
     {
-      "roots": ["crates/rho/src/app/session_runtime"],
+      "roots": ["crates/rho/internal/rho-sessions/src/app/session_runtime"],
       "sequences": [["agent_client_protocol"], ["app", "::", "acp"]],
       "reason": "the session runtime is UI- and protocol-free; ACP adapts it from app::acp, never the reverse"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [
         ["toml", "::", "from_str"],
         ["toml", "::", "de"],
@@ -226,8 +231,8 @@
         ["parse", "::", "toml"]
       ],
       "allow": [
-        "crates/rho/src/toml_text.rs",
-        "crates/rho/src/config_upgrade_2x.rs"
+        "crates/rho/internal/rho-sessions/src/toml_text.rs",
+        "crates/rho/internal/rho-sessions/src/config_upgrade_2x.rs"
       ],
       "production_only": true,
       "reason": "a TOML error quotes the file, which may hold a secret, and ends up in logs and transcripts; use crate::toml_text"
@@ -236,12 +241,12 @@
       "roots": [
         "crates/rho/src/cli.rs",
         "crates/rho/src/cli_*",
-        "crates/rho/src/config*",
+        "crates/rho/internal/rho-sessions/src/config*",
         "crates/rho/internal/rho-pull-requests/src/forges*",
-        "crates/rho/src/credential_*",
+        "crates/rho/internal/rho-sessions/src/credential_*",
         "crates/rho/src/daemon_install.rs",
-        "crates/rho/src/provider_config*",
-        "crates/rho/src/sdk_config*",
+        "crates/rho/internal/rho-sessions/src/provider_config*",
+        "crates/rho/internal/rho-sessions/src/sdk_config*",
         "crates/rho/src/update*"
       ],
       "sequences": [
@@ -252,7 +257,7 @@
       "reason": "settings, credentials, the CLI and updating are what the application is built on; move what they need down to them, never reach up into app"
     },
     {
-      "roots": ["crates/rho/src/config*", "crates/rho/internal/rho-pull-requests/src/forges*", "crates/rho/src/provider_config*"],
+      "roots": ["crates/rho/internal/rho-sessions/src/config*", "crates/rho/internal/rho-pull-requests/src/forges*", "crates/rho/internal/rho-sessions/src/provider_config*"],
       "sequences": [
         ["compaction", "::"],
         ["tui", "::"]
@@ -260,7 +265,7 @@
       "reason": "the engine and the TUI read the settings, never the reverse; move what the settings need down to them"
     },
     {
-      "roots": ["crates/rho/src/app"],
+      "roots": ["crates/rho/src/app", "crates/rho/internal/rho-sessions/src/app"],
       "sequences": [["tui", "::"], ["::", "tui"], ["tui", "as"]],
       "allow": [
         "crates/rho/src/app/bootstrap.rs",
@@ -272,7 +277,7 @@
       "reason": "application code also runs without a terminal; only the files that open the TUI may name it"
     },
     {
-      "roots": ["crates/rho/src/app"],
+      "roots": ["crates/rho/src/app", "crates/rho/internal/rho-sessions/src/app"],
       "sequences": [["mesh", "::", "state_file"], ["mesh", "::", "{", "state_file"]],
       "production_only": true,
       "reason": "the bot, mesh and shared setup use rho_atomic_file::state_file directly"
@@ -316,12 +321,12 @@
       "reason": "the session host supplies tool names, appends bot turn text, turns chat news into prompt context and builds reminder transcript rows"
     },
     {
-      "roots": ["crates/rho/internal/rho-pull-requests/src", "crates/rho/src/app/pull_request_news*"],
+      "roots": ["crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-sessions/src/app/pull_request_news*"],
       "sequences": [["bot", "::"], ["::", "bot"], ["bot", "as"], ["ChannelSession"], ["rho_bot"]],
       "reason": "the pull request tools supply the projects shared for each call; the inbox does not know the bot"
     },
     {
-      "roots": ["crates/rho/internal/rho-pull-requests/src", "crates/rho/src/app/pull_request_news*"],
+      "roots": ["crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-sessions/src/app/pull_request_news*"],
       "sequences": [
         ["daemon", "::"], ["::", "daemon"], ["daemon", "as"],
         ["daemon_host"]
@@ -329,7 +334,7 @@
       "reason": "forge providers take login facts from callers; keep machine and RPC handling outside pull requests"
     },
     {
-      "roots": ["crates/rho/internal/rho-pull-requests/src", "crates/rho/src/app/pull_request_news*"],
+      "roots": ["crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-sessions/src/app/pull_request_news*"],
       "sequences": [
         ["tools", "::"], ["::", "tools"], ["tools", "as"],
         ["display_transcript"], ["NotificationRow"], ["notification_info"], ["NotificationUrgency"]
@@ -348,6 +353,6 @@
       ],
       "reason": "reading the terminal is shared by the TUI and by prompts printed outside it; both build on it, never the reverse"
     },
-    { "roots": ["crates/rho/internal/rho-git/src", "crates/rho/src/workspace*", "crates/rho/src/worktree*"], "sequences": [["config", "::"], ["::", "config"], ["config", "as"]], "reason": "git, workspaces and worktrees take the settings they need as values from their callers, never the settings themselves" }
+    { "roots": ["crates/rho/internal/rho-git/src", "crates/rho/internal/rho-sessions/src/workspace*", "crates/rho/internal/rho-sessions/src/worktree*"], "sequences": [["config", "::"], ["::", "config"], ["config", "as"]], "reason": "git, workspaces and worktrees take the settings they need as values from their callers, never the settings themselves" }
   ]
 }

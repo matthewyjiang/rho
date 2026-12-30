@@ -3,10 +3,8 @@ use std::path::PathBuf;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-use crate::app::{
-    daemon_host::jobs::{JobId, JobRecord, JobRegistry, JobStore},
-    session_address::Addressed,
-};
+use crate::app::daemon_host::jobs::{JobId, JobRecord, JobRegistry, JobStore};
+use rho_sessions::app::session_address::Addressed;
 
 /// One of the sessions a case's steps name: `Lead` started A and C, and
 /// `Top` started `Lead`; nobody here started B.

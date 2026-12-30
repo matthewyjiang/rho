@@ -7,7 +7,7 @@
 //! variables allowed here, which say where its files are, how it reaches the
 //! network, and how the daemon itself is set up. Everything a session needs
 //! from a client arrives with that client's requests instead (see
-//! [`crate::session_environment`]): its API keys, its choice of credential
+//! [`rho_sessions::session_environment`]): its API keys, its choice of credential
 //! store, and where it keeps its Ollama device key among them, so none is
 //! listed here.
 //!

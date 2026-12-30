@@ -19,7 +19,7 @@ use rho_bot::test_support::channel_session_with_chat;
 async fn archive_access_is_authorized_before_search_execution() {
     let root = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
-    let prior = crate::session::Session::create_in_root(root.path(), cwd.path()).unwrap();
+    let prior = rho_sessions::session::Session::create_in_root(root.path(), cwd.path()).unwrap();
     prior
         .append_message(&Message::user_text("permissionneedle"))
         .unwrap();
@@ -32,8 +32,8 @@ async fn archive_access_is_authorized_before_search_execution() {
             recall: Default::default(),
             max_output_bytes: rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
             environment: Default::default(),
-            agent_concurrency: Some(crate::config::DEFAULT_AGENT_CONCURRENCY),
-            max_session_depth: crate::config::DEFAULT_MAX_SESSION_DEPTH,
+            agent_concurrency: Some(rho_sessions::config::DEFAULT_AGENT_CONCURRENCY),
+            max_session_depth: rho_sessions::config::DEFAULT_MAX_SESSION_DEPTH,
             root: Ok(root.path().to_path_buf()),
         };
         let provider = ScriptedProvider::new(
@@ -199,7 +199,8 @@ async fn call(host: &ToolHost, arguments: Value) -> Result<String, String> {
 async fn an_own_reach_gives_nothing_of_another_session() {
     let (root, cwd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let saved = |text: &str| {
-        let session = crate::session::Session::create_in_root(root.path(), cwd.path()).unwrap();
+        let session =
+            rho_sessions::session::Session::create_in_root(root.path(), cwd.path()).unwrap();
         session.append_message(&Message::user_text(text)).unwrap();
         session.id().to_owned()
     };
@@ -275,7 +276,8 @@ async fn an_own_reach_gives_nothing_of_another_session() {
 async fn a_channel_reads_the_rho_chat_of_its_own_bot_alone() {
     let (root, cwd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let saved = |text: &str| {
-        let session = crate::session::Session::create_in_root(root.path(), cwd.path()).unwrap();
+        let session =
+            rho_sessions::session::Session::create_in_root(root.path(), cwd.path()).unwrap();
         session.append_message(&Message::user_text(text)).unwrap();
         SessionId::from_string(session.id()).unwrap()
     };
@@ -332,4 +334,64 @@ async fn a_channel_reads_the_rho_chat_of_its_own_bot_alone() {
     assert_eq!(reads(&of_pip).await, monday);
     pip.forget_session(&SessionId::from_string("channel").unwrap());
     assert_eq!(reads(&of_pip).await, [""; 0]);
+}
+
+// Covers: what rho's tools tell a model, their schemas, the agents they
+// offer and the errors that list runtimes included, leaves out Kiro while it
+// is a preview, so no agent starts it unasked; yet `kiro` is accepted, by
+// the schema too, from one told to use it.
+// Owner: application tool registry (the text for models).
+#[test]
+fn text_for_models_leaves_out_kiro_which_still_works() {
+    use rho_sessions::session::command::Action;
+    use rho_sessions::tools::sdk_registry::inventory_fixture::every_tool;
+
+    let root = tempfile::tempdir().unwrap();
+    let (_, tools) = every_tool(
+        super::host(),
+        root.path(),
+        rho_sessions::config::EditTool::default(),
+    );
+    let mut told: Vec<String> = tools
+        .tools()
+        .iter()
+        .map(|tool| {
+            let spec = tool.spec();
+            format!("{}: {} {}", spec.name, spec.description, spec.input_schema)
+        })
+        .collect();
+    // What `rho mcp serve` tells other agents.
+    told.extend(Action::ALL.into_iter().map(|action| {
+        let schema = serde_json::Value::Object(action.input_schema());
+        format!("{}: {} {schema}", action.name(), action.description())
+    }));
+    let new = |runtime: &str| {
+        let call = json!({"workspace": "/w", "prompt": "go", "runtime": runtime});
+        Action::New.check_arguments(call.as_object().unwrap())
+    };
+    told.push(new("nonsense").unwrap_err().to_string());
+    told.push(
+        "nonsense"
+            .parse::<rho_other_agents::agent_runtime::AgentRuntime>()
+            .unwrap_err()
+            .to_string(),
+    );
+    let on_rho = rho_other_agents::runtime_options::RuntimeOptionError::OnRho {
+        options: "platform".into(),
+    };
+    told.push(on_rho.to_string());
+
+    let names = |runtime: &str| -> Vec<&String> {
+        let names = told.iter();
+        names
+            .filter(|text| text.to_lowercase().contains(runtime))
+            .collect()
+    };
+    assert_eq!(names("kiro"), Vec::<&String>::new());
+    // The texts that name runtimes are among those read: the `sessions`
+    // tool, the server's `new`, and the three errors.
+    assert_eq!(names("antigravity").len(), 5);
+    let runtime = &Action::New.input_schema()["properties"]["runtime"];
+    assert!(!runtime.to_string().contains("enum"), "{runtime}");
+    assert!(new("kiro").is_ok());
 }

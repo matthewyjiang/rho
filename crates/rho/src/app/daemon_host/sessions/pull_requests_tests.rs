@@ -15,10 +15,10 @@ use crate::app::{
         wire::session_to_wire,
     },
     mesh::children::RemoteChildren,
-    unix_ms,
 };
 use rho_host_process::user_login::UserLogin;
 use rho_pull_requests::{ForgeRegistry, LinkOrigin, ScriptedForge};
+use rho_sessions::app::unix_ms;
 
 /// When each test's requests and polls start, in unix milliseconds.
 const NOW: u64 = 1_700_000_000_000;
@@ -26,7 +26,10 @@ const NOW: u64 = 1_700_000_000_000;
 fn scripted(forge: Arc<ScriptedForge>) -> ForgeRegistry {
     ForgeRegistry::scripted(
         forge,
-        UserLogin::new(/*login*/ None, crate::caller_context::SESSION_NAMES),
+        UserLogin::new(
+            /*login*/ None,
+            rho_sessions::caller_context::SESSION_NAMES,
+        ),
     )
 }
 

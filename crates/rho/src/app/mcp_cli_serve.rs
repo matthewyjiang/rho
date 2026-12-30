@@ -10,7 +10,6 @@ use rho_protocol::ClientEnvironment;
 use super::remote;
 use crate::{
     app::{
-        config_repository::ConfigRepository,
         http_upgrade::{take_over, Upgrade},
         mcp_server::{
             self, token_store,
@@ -18,12 +17,15 @@ use crate::{
             watch, DaemonControl, HttpOptions, Settings,
         },
     },
-    caller_context::{Access, CallerContext},
     cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope},
-    credential_store::UntrackedCredentialStore,
     daemon::Executable,
 };
 use rho_other_agents::grant_limits::Workspaces;
+use rho_sessions::{
+    app::config_repository::ConfigRepository,
+    caller_context::{Access, CallerContext},
+    credential_store::UntrackedCredentialStore,
+};
 
 pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> {
     // Taken first, before anything this process starts could inherit it.

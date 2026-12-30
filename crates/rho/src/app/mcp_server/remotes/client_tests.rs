@@ -6,8 +6,8 @@ use tokio::{
 };
 
 use super::{call, Asked, Remote, RemoteError};
-use crate::caller_context::CallerContext;
-use crate::session::command::Action;
+use rho_sessions::caller_context::CallerContext;
+use rho_sessions::session::command::Action;
 
 /// The JSON-RPC request `stream` carries; `None` for a request without one.
 async fn asked(stream: &mut TcpStream) -> Option<Value> {

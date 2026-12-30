@@ -373,7 +373,7 @@ impl Monitor {
 }
 
 fn management_client() -> Result<reqwest::Client, Problem> {
-    crate::web_client::no_redirect_builder()
+    rho_sessions::web_client::no_redirect_builder()
         .no_proxy()
         .build()
         .map_err(|_| Problem::Unavailable)

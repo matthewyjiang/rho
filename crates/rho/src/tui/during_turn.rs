@@ -158,8 +158,8 @@ impl App {
         // Same order as the idle composer: pin cycle wins when a user binds
         // `cycle_pinned_model` onto a key that `handle_configurable_*` also
         // owns (for example Ctrl-P rebound to `toggle_tool_output`).
-        if crate::keybindings::ReservedComposerKey::from_key(key)
-            == Some(crate::keybindings::ReservedComposerKey::ReasoningCycle)
+        if rho_sessions::keybindings::ReservedComposerKey::from_key(key)
+            == Some(rho_sessions::keybindings::ReservedComposerKey::ReasoningCycle)
         {
             self.cycle_daemon_reasoning()?;
             return Ok(());

@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{BotAsker, BotChannelName, DiscordMessage, MessageOrigin, RhoNotice, SessionId};
 
 use super::{user_view, DaemonView};
-use crate::app::RESUME_NOTICE;
+use rho_sessions::app::RESUME_NOTICE;
 
 /// What a view shows: the person's row, a notice, or a card's title, the
 /// subtitle it shows expanded, and its whole text.

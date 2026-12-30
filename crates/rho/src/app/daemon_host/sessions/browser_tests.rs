@@ -9,14 +9,12 @@ use super::super::{
     LoadedSession, Sessions,
 };
 use super::watch_browser;
-use crate::{
-    app::daemon_host::jobs::{JobRegistry, JobStore},
-    browser::{
-        view::{BrowserState, ViewTab},
-        Browsers,
-    },
-};
+use crate::app::daemon_host::jobs::{JobRegistry, JobStore};
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::browser::{
+    view::{BrowserState, ViewTab},
+    Browsers,
+};
 
 /// The browsers the session's clients were told of, in order.
 fn told(session: &LoadedSession) -> Vec<wire::SessionBrowser> {

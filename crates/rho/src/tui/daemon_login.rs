@@ -53,7 +53,7 @@ use super::{
     App, ComposerMode, DaemonSession, DefaultTerminal, Entry, PendingLoginComposer,
     PendingLoginFinish, PendingLoginStage,
 };
-use crate::{
+use rho_sessions::{
     app::endpoint_login::{HostLogin, SavedHost},
     credential_store::AppCredentialStore,
 };

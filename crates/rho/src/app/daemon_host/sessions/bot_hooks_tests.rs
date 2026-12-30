@@ -21,13 +21,13 @@ use crate::{
         wire::session_to_wire,
     },
     git::test_git::git,
-    workspace::TRUST_PROJECT_HOOKS_ENV,
 };
 use rho_bot::{
     test_support::{Fake, CHANNEL, JOHN},
     Bots,
 };
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::workspace::TRUST_PROJECT_HOOKS_ENV;
 
 /// A daemon whose bot asks its person for work in the Git project `shop`,
 /// while the user's hooks file has a wrong blocking hook.

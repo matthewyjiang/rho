@@ -1,7 +1,7 @@
 //! The worktree a session opens in: one of the repository its workspace is
 //! in, or, for a workspace in none, a folder with one of each of those it
 //! holds that its client names, or of the one it holds when none is named (see
-//! `crate::worktree::add_repos`). A workspace that holds several needs them
+//! `rho_sessions::worktree::add_repos`). A workspace that holds several needs them
 //! named, since a worktree of each of 30 repositories is gigabytes and rarely
 //! what was meant.
 //!
@@ -20,13 +20,15 @@ use crate::app::daemon_host::{
     jobs::JobId,
     machine_git::{Found, SEARCH_LIMIT},
 };
-use crate::worktree::{Allowed, Kind, Made, NeedsPrograms, Opening, Start, Started, WorktreeError};
 use rho_other_agents::paths::home_dir;
 use rho_other_agents::{
     control_chars::{escape_controls, LineBreaks},
     paths::shown_folder,
 };
 use rho_pull_requests::checkout::CutShort;
+use rho_sessions::worktree::{
+    Allowed, Kind, Made, NeedsPrograms, Opening, Start, Started, WorktreeError,
+};
 
 /// A worktree added for a session, and the workspace in it the session
 /// opens in.
@@ -109,7 +111,7 @@ pub(super) fn needs_programs(needs: &NeedsPrograms, read_on: &ReadOn) -> String 
 /// `workspace`, from where `start` says: of the repository `workspace` is
 /// in, or, for a workspace in none, as `found` found it, of the one
 /// repository it holds or of those `named` names (see
-/// [`crate::worktree::add_repos`]), unless the daemon is `stopping`.
+/// [`rho_sessions::worktree::add_repos`]), unless the daemon is `stopping`.
 pub(super) async fn add_for_session(
     root: &Path,
     workspace: &Workspace,
@@ -141,14 +143,15 @@ pub(super) async fn add_for_session(
         }
     };
     let (worktree, kind, cwd, started, opening) = if repos.is_empty() {
-        let added = match crate::worktree::add_unless(root, asked, start, allowed, stopping).await {
-            // A search cut short that found none can't say whether the
-            // folder is in a repository or holds some. Git said it is in none.
-            Err(WorktreeError::NotARepository(_)) if matches!(held, Some((_, true))) => {
-                return Err(cut_short_unnamed(asked).into());
-            }
-            added => added.map_err(not_added)?,
-        };
+        let added =
+            match rho_sessions::worktree::add_unless(root, asked, start, allowed, stopping).await {
+                // A search cut short that found none can't say whether the
+                // folder is in a repository or holds some. Git said it is in none.
+                Err(WorktreeError::NotARepository(_)) if matches!(held, Some((_, true))) => {
+                    return Err(cut_short_unnamed(asked).into());
+                }
+                added => added.map_err(not_added)?,
+            };
         let started = vec![(added.worktree.path.clone(), added.started)];
         (
             added.worktree,
@@ -158,7 +161,8 @@ pub(super) async fn add_for_session(
             added.opening,
         )
     } else {
-        let added = crate::worktree::add_repos(root, asked, &repos, start, allowed, stopping);
+        let added =
+            rho_sessions::worktree::add_repos(root, asked, &repos, start, allowed, stopping);
         let added = added.await.map_err(not_added)?;
         let folder = added.worktree.path.clone();
         let started = added.repos.into_iter();

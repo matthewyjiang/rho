@@ -5,11 +5,11 @@ use rho_protocol::{
 };
 
 use super::DaemonCompactions;
-use crate::presentation::compaction::{CompactionDisplayFacts, CompactionUiOutcome};
 use crate::tui::{
     daemon_events::DaemonView,
     handoff_display::{HandoffUiEnd, HandoffUiOutcome},
 };
+use rho_sessions::presentation::compaction::{CompactionDisplayFacts, CompactionUiOutcome};
 
 /// What a session sends the mapper: a compaction's status, `replayed` or
 /// live, a `handoff` event, the turn's prompt, or the turn's end.

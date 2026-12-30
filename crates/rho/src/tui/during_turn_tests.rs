@@ -189,7 +189,8 @@ async fn running_escape_action_picks_one_owner() {
             name: "vim insert mode intercepts before shells",
             setup: |app| {
                 app.begin_provider_turn_ui();
-                app.info.runtime.keybindings.editing_mode = crate::keybindings::EditingMode::Vim;
+                app.info.runtime.keybindings.editing_mode =
+                    rho_sessions::keybindings::EditingMode::Vim;
                 app.pending_inline_shells
                     .push(PendingShellTask::test_task("hello"));
             },
@@ -199,7 +200,8 @@ async fn running_escape_action_picks_one_owner() {
             name: "vim normal mode aborts",
             setup: |app| {
                 app.begin_provider_turn_ui();
-                app.info.runtime.keybindings.editing_mode = crate::keybindings::EditingMode::Vim;
+                app.info.runtime.keybindings.editing_mode =
+                    rho_sessions::keybindings::EditingMode::Vim;
                 assert!(app.handle_vim_key(KeyEvent::from(KeyCode::Esc)));
             },
             expected: Some(RunningEscapeAction::AbortTurn),

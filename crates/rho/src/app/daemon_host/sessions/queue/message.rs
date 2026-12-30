@@ -12,12 +12,11 @@ use serde::{Deserialize, Serialize};
 use super::super::{
     grant::OpenWith, limit::SessionLimit, marks::Sender, prompt_keys::KeyDigest, LoadedSession,
 };
-use crate::{
-    app::{daemon_host::wire::session_to_wire, session_address::Addressed},
-    caller_context::CallerContext,
-    workspace::HooksSaid,
-};
+use crate::app::daemon_host::wire::session_to_wire;
 use rho_other_agents::ambient::Ambient;
+use rho_sessions::{
+    app::session_address::Addressed, caller_context::CallerContext, workspace::HooksSaid,
+};
 
 /// How much of a message's text a list of the queue shows. A tripwire, not
 /// measured: a list shows one line, and every client gets the whole list on
@@ -65,7 +64,7 @@ pub(in crate::app::daemon_host) struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::app::daemon_host::sessions) shell_of: Option<rho_protocol::SessionId>,
     /// Whether it goes back to a trigger's run, as it was sent
-    /// ([`crate::app::triggers::Triggers::is_triggered`]).
+    /// ([`rho_sessions::app::triggers::Triggers::is_triggered`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::app::daemon_host::sessions) triggered: bool,
     /// Who wrote it, when the person did not.

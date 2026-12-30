@@ -1,10 +1,10 @@
 //! `rho/config/table/*`: the structured tables of `config.toml` a client
 //! copies between daemons row by row, such as provider profiles, read and
-//! written entry by entry (`crate::config::read_table`).
+//! written entry by entry (`rho_sessions::config::read_table`).
 //!
 //! A table write never moves the agent namespace's revision, which hashes
 //! only the keys settings read as the file holds them
-//! (`crate::config::agent_revision`), so it never makes a pending
+//! (`rho_sessions::config::agent_revision`), so it never makes a pending
 //! `rho/config/set` stale. A write that moves a setting's resolved value,
 //! such as the alias an `@alias` model names, still publishes the agent
 //! namespace's new values, under the same revision, and the config reaches
@@ -16,7 +16,7 @@ use rho_protocol::{
 };
 
 use super::{change_error, file, ConfigStore};
-use crate::config::{apply_table_changes, read_table, table_revision, EditableTable};
+use rho_sessions::config::{apply_table_changes, read_table, table_revision, EditableTable};
 
 impl ConfigStore {
     /// Answers `rho/config/table/get`: the table as `config.toml` holds it,

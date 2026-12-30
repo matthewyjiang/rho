@@ -4,8 +4,9 @@
 
 use serde::Serialize;
 
-use crate::{
-    cli::{Cli, McpCommand},
+use crate::cli::{Cli, McpCommand};
+use rho_other_agents::ambient::Ambient;
+use rho_sessions::{
     session_environment::SessionEnvironment,
     tools::mcp::{
         McpAuthorizationMode, McpCatalog, McpConnectOutcome, McpLoadMode, McpRoots,
@@ -13,9 +14,8 @@ use crate::{
         McpTransportSummary,
     },
 };
-use rho_other_agents::ambient::Ambient;
 
-use super::{config_repository::ConfigRepository, configured_mcp::ConfiguredMcp};
+use rho_sessions::app::{config_repository::ConfigRepository, configured_mcp::ConfiguredMcp};
 
 #[path = "mcp_cli_remote.rs"]
 mod remote;
@@ -62,7 +62,7 @@ async fn inventory(view: Inventory<'_>, connect: bool, cli: &Cli) -> anyhow::Res
     let mcp_config = ConfiguredMcp::discover(
         &config.mcp,
         Some(&cwd),
-        crate::workspace::ProjectTrusts::of_this_process(),
+        rho_sessions::workspace::ProjectTrusts::of_this_process(),
     )
     .merged();
     let plan = if connect {
@@ -83,7 +83,7 @@ async fn inventory(view: Inventory<'_>, connect: bool, cli: &Cli) -> anyhow::Res
     // Secrets are stored through the daemon, so the probe reads its store,
     // whatever this shell's `RHO_CREDENTIAL_STORE` says.
     .with_secret_store(std::sync::Arc::new(
-        crate::credential_store::DaemonCredentialStore,
+        rho_sessions::credential_store::DaemonCredentialStore,
     ));
     let outcome = McpConnectOutcome::run(plan, &mcp_config, options).await;
     let result = match view {

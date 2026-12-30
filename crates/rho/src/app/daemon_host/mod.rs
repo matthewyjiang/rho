@@ -39,11 +39,12 @@ use rho_protocol::{
 use rho_providers::credentials::CredentialStoreBackend;
 
 use crate::{
-    app::{daemon_listen::NetworkNow, mesh::identity::ThisMachine, unix_ms},
+    app::{daemon_listen::NetworkNow, mesh::identity::ThisMachine},
     daemon::{Ending, Shutdown},
 };
 use rho_host_process::user_login::UserLogin;
 use rho_pull_requests::ForgeRegistry;
+use rho_sessions::app::unix_ms;
 
 mod agents;
 mod agents_file;
@@ -188,7 +189,7 @@ impl DaemonHost {
         this_machine: ThisMachine,
     ) -> Self {
         let login = Arc::new(UserLogin::of_this_account(
-            crate::caller_context::SESSION_NAMES,
+            rho_sessions::caller_context::SESSION_NAMES,
         ));
         let forges = ForgeRegistry::for_daemon(Arc::clone(&login));
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forges);
@@ -341,10 +342,10 @@ impl DaemonHost {
 /// runtime. Reads the files, so not for a runtime thread.
 pub(crate) fn new_session_commands(
     cwd: &Path,
-    capabilities: Option<&crate::agent::AgentCapabilities>,
-    config: &crate::config::Config,
+    capabilities: Option<&rho_sessions::agent::AgentCapabilities>,
+    config: &rho_sessions::config::Config,
 ) -> Vec<rho_protocol::SessionCommand> {
-    crate::app::session_options::CommandMenu::new_session(cwd, capabilities, DAEMON_COMMANDS)
+    rho_sessions::app::session_options::CommandMenu::new_session(cwd, capabilities, DAEMON_COMMANDS)
         .list(config)
 }
 

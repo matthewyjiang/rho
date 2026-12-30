@@ -24,11 +24,11 @@ use super::{
     chat_media::ChatTextDocument, idle_input::HeldTurn, inline_shell::InlineShellMode, App,
     ChatMedia, ComposerAttachment, Entry, InputDraft, InputSubmissionMode, PasteSegment,
 };
-use crate::drafts::{
+use rho_sessions::drafts::{
     DaemonCopies, Draft, DraftAttachment, DraftMessage, DraftOwner, DraftPaste, DraftShell,
     InputChanges, InputPlace, SurfaceInput,
 };
-use crate::presentation::label::plural;
+use rho_sessions::presentation::label::plural;
 
 mod writer;
 
@@ -117,7 +117,7 @@ fn with_unsent<'a>(
                 && unsent
                     .iter()
                     .zip(&media)
-                    .all(|(known, media)| known.is(media))
+                    .all(|(known, media)| matches_media(known, media))
         })
     {
         Arc::clone(&known.attachments)
@@ -242,7 +242,7 @@ impl App {
             // One still loads, as one a restored draft brought back: the last
             // list stands, with what became ready since.
             let mut new = ready()
-                .filter(|media| !saved.iter().any(|saved| saved.is(media)))
+                .filter(|media| !saved.iter().any(|saved| matches_media(saved, media)))
                 .peekable();
             if new.peek().is_none() {
                 Arc::clone(saved)
@@ -253,7 +253,7 @@ impl App {
         } else if ready().count() == saved.len()
             && ready()
                 .zip(saved.iter())
-                .all(|(media, saved)| saved.is(media))
+                .all(|(media, saved)| matches_media(saved, media))
         {
             // The same images as last time, whose copy is the costly part.
             Arc::clone(saved)
@@ -478,17 +478,15 @@ impl App {
     }
 }
 
-impl DraftAttachment {
-    /// Whether this is `media`, saved.
-    fn is(&self, media: &ChatMedia) -> bool {
-        match (self, media) {
-            (Self::Image(saved), ChatMedia::Image(image)) => saved == image,
-            (Self::Document { name, body, .. }, ChatMedia::TextDocument(document)) => {
-                *name == document.name && *body == document.body
-            }
-            (Self::Image(_), ChatMedia::TextDocument(_))
-            | (Self::Document { .. }, ChatMedia::Image(_)) => false,
+/// Whether this is `media`, saved.
+fn matches_media(saved: &DraftAttachment, media: &ChatMedia) -> bool {
+    match (saved, media) {
+        (DraftAttachment::Image(saved), ChatMedia::Image(image)) => saved == image,
+        (DraftAttachment::Document { name, body, .. }, ChatMedia::TextDocument(document)) => {
+            *name == document.name && *body == document.body
         }
+        (DraftAttachment::Image(_), ChatMedia::TextDocument(_))
+        | (DraftAttachment::Document { .. }, ChatMedia::Image(_)) => false,
     }
 }
 

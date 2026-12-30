@@ -19,9 +19,10 @@ use super::super::{
     test_sessions::{load_browsing, until},
     LoadedSession, Sessions,
 };
-use crate::{
+use crate::app::daemon_host::jobs::{JobRegistry, JobStore};
+use rho_pull_requests::ScriptedForge;
+use rho_sessions::{
     agent::{AgentCapabilities, ToolCapability},
-    app::daemon_host::jobs::{JobRegistry, JobStore},
     browser::{
         config::BrowserConfig,
         drive::{PersonTabs, Refused},
@@ -32,7 +33,6 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     tools::sdk_registry::{AppToolSet, ToolSetOptions},
 };
-use rho_pull_requests::ScriptedForge;
 
 /// A tool set's tabs that hold none, for a session whose person's
 /// actions the tests never carry out. They count the times they were
@@ -229,9 +229,9 @@ async fn a_person_takes_over_whatever_tools_the_agent_has() {
         let config = Config::with_test_model();
         let with = |capabilities: &[ToolCapability]| {
             AppToolSet::new(
-                crate::tools::sessions::bundle,
+                crate::tools::sessions::host(),
                 &config,
-                RuntimeDiagnostics::new(&config),
+                RuntimeDiagnostics::new(&config, crate::usage::ledger()),
                 ToolSetOptions::new(AgentCapabilities::new(
                     capabilities.iter().cloned().collect(),
                 ))

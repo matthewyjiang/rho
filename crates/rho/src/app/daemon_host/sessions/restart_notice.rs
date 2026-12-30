@@ -31,7 +31,7 @@ use std::{
 use rho_sdk::SessionId;
 
 use super::{super::jobs::Reporter, Sessions};
-use crate::app::{
+use rho_sessions::app::{
     peer_sessions::{PeerInbox, Receipt},
     session_address::Addressed,
 };

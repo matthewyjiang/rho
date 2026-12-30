@@ -17,13 +17,13 @@ use super::{
     checks,
     report::{DoctorCheck, DoctorCheckId, DoctorStatus},
 };
-use crate::config::Config;
 use rho_other_agents::{
     antigravity_runtime::auth::{AntigravityProbeError, AntigravityStatus},
     claude_runtime::auth::ClaudeProbeSnapshot,
     devin_runtime::auth::{DevinProbeError, DevinStatus},
     kiro_runtime::{auth::KiroStatus, executable::KiroExecutableError},
 };
+use rho_sessions::config::Config;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DoctorProbeId {

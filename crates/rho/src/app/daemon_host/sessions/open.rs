@@ -54,7 +54,10 @@ use super::{
     setup::{for_chat, Base, Setup},
     Owner,
 };
-use crate::{
+use rho_bot::paths::{BotPlace, BotRoot};
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::{ambient::Ambient, permission::PermissionMode};
+use rho_sessions::{
     agent::DEFAULT_AGENT_ID,
     app::{
         agent_binding::settlement::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
@@ -76,16 +79,13 @@ use crate::{
     config::Config,
     hooks::Presence,
 };
-use crate::{
+use rho_sessions::{
     session::Session as StoredSession,
     session_environment::SessionEnvironment,
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
     workspace::ProjectTrust,
 };
-use rho_bot::paths::{BotPlace, BotRoot};
-use rho_other_agents::agent_runtime::AgentRuntime;
-use rho_other_agents::{ambient::Ambient, permission::PermissionMode};
 
 /// The directory a session works in: an existing directory, canonicalized
 /// to the form its commands take as a working directory and other `rho`
@@ -206,7 +206,7 @@ async fn open_on_own_model(
     config: &mut Config,
     environment: &SessionEnvironment,
 ) -> anyhow::Result<()> {
-    use crate::{
+    use rho_sessions::{
         app::session_options::{available_auths, resolve_model, AuthPick},
         config::AuthOrigin,
     };
@@ -214,7 +214,7 @@ async fn open_on_own_model(
     let current = config
         .conversation_model
         .as_ref()
-        .map(crate::app::session_runtime::CurrentModel::from);
+        .map(rho_sessions::app::session_runtime::CurrentModel::from);
     let (model, auth, refusable) = match opening {
         Opening::New { model: None, .. } => return Ok(()),
         Opening::New {
@@ -236,7 +236,7 @@ async fn open_on_own_model(
             if config.conversation_model.is_some() {
                 return Ok(());
             }
-            if let Some(saved) = crate::app::session_runtime::saved_model(stored) {
+            if let Some(saved) = rho_sessions::app::session_runtime::saved_model(stored) {
                 config.set_conversation_model(
                     saved.provider,
                     saved.model,
@@ -544,7 +544,8 @@ async fn open_runtime(
     // `config.toml` choose one from outside the daemon, as the way out of
     // an OS store it cannot reach. A store that cannot be opened fails the
     // credential reads below with the same error.
-    if let Err(error) = crate::credential_store::activate_from_config(&global, &config_path) {
+    if let Err(error) = rho_sessions::credential_store::activate_from_config(&global, &config_path)
+    {
         tracing::warn!(error = %format!("{error:#}"), "could not open the credential store");
     }
     let mut config = (*global).clone();
@@ -690,6 +691,7 @@ async fn open_runtime(
         mut config,
         diagnostics,
     } = settle_bound_config(
+        crate::usage::ledger(),
         config,
         &agent,
         environment.credentials(),
@@ -749,8 +751,10 @@ async fn open_runtime(
     // Every session the daemon runs may browse, whoever starts its turns:
     // the browser needs nothing to wake it.
     let browsers = services.filter(|_| !is_channel);
-    let browser =
-        crate::browser::Browsers::session(browsers.and_then(|services| services.browsers), &id);
+    let browser = rho_sessions::browser::Browsers::session(
+        browsers.and_then(|services| services.browsers),
+        &id,
+    );
     let model_slot = Arc::new(ModelSlot::default());
     let build = SessionBuild {
         launch: SessionLaunch {
@@ -762,7 +766,7 @@ async fn open_runtime(
             host_prompt,
         },
         host: HostCapabilities {
-            live_tools: crate::tools::sessions::bundle,
+            session_host: crate::tools::sessions::host(),
             session_secret_asks,
             questions,
             surfaces,

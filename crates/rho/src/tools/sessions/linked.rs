@@ -10,9 +10,9 @@ use rho_sdk::{
 };
 
 use super::{control, execution_error};
-use crate::app::session_policy::Caller;
-use crate::{
-    app::session_control::{self, Covered, HistoryOn},
+use crate::app::session_control::{self, Covered, HistoryOn};
+use rho_sessions::app::session_policy::Caller;
+use rho_sessions::{
     session::handles::split_qualified,
     session::search::{for_each_machine, merge, Answer, Machines, Request, LINKED_BUDGET},
 };

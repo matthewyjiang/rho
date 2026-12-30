@@ -25,7 +25,7 @@ use rho_protocol::{
 };
 
 use super::{error_code, router::Routed, AnswerResult, Caller, ControlError, SessionControl};
-use crate::app::question_choices::choice_value;
+use rho_sessions::app::question_choices::choice_value;
 
 /// Who answers a question through the core.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,7 +48,7 @@ impl Answerer {
     /// one a person opened, declares nothing, so it answers as an outside
     /// agent, as it prompts and steers through `rho mcp serve` with its
     /// own grant. The depth is the caller's word, not a sandbox
-    /// (`crate::caller_context`).
+    /// (`rho_sessions::caller_context`).
     pub(super) fn of(caller: &Caller) -> Result<Self, ControlError> {
         match (&caller.session, caller.depth) {
             (Some(session), _) => Ok(Self::Session(session.clone())),
@@ -62,7 +62,7 @@ impl Answerer {
 
 /// `answer` with each answer that names a choice of `question` by its
 /// label, rather than its value, naming its value, which is what the daemon
-/// matches (`crate::app::question_choices`). Answers to a question the ask
+/// matches (`rho_sessions::app::question_choices`). Answers to a question the ask
 /// lacks, and text that names no choice, go as they are, for the daemon to
 /// check against the questions.
 pub(super) fn by_choice_values(answer: QuestionAnswer, question: &QuestionAsk) -> QuestionAnswer {

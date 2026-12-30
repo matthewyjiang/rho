@@ -20,7 +20,7 @@ use super::{
     Action, AnswerParams, Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams,
     ReadParams, SessionControl, SteerParams, WaitParams,
 };
-use crate::session::command::parse_arguments;
+use rho_sessions::session::command::parse_arguments;
 
 /// A call that passed [`SessionControl::check`].
 pub(crate) struct Checked {

@@ -4,7 +4,7 @@ use std::path::Path;
 
 pub(super) fn resolve_shell(configured: &str) -> String {
     if configured.trim().is_empty() {
-        crate::config::default_inline_shell()
+        rho_sessions::config::default_inline_shell()
     } else {
         configured.to_string()
     }

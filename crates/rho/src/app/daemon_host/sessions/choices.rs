@@ -17,13 +17,13 @@ use super::{
     acp_turns::started, engine::Engine, mode_cap, open::Opening, options, store::store_blocking,
     LoadedSession, Sessions,
 };
-use crate::app::{
-    daemon_host::wire::session_to_wire,
-    session_runtime::{ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedSessions},
-};
-use crate::session::{child_choice::SavedChoice, Session as StoredSession};
+use crate::app::daemon_host::wire::session_to_wire;
 use rho_other_agents::grant_limits::ModeCap;
 use rho_other_agents::permission::PermissionMode;
+use rho_sessions::app::session_runtime::{
+    ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedSessions,
+};
+use rho_sessions::session::{child_choice::SavedChoice, Session as StoredSession};
 
 #[path = "choices_edit.rs"]
 mod edit;
@@ -174,7 +174,9 @@ impl Resolved {
         Ok(())
     }
 
-    fn readable(&self) -> anyhow::Result<&crate::app::session_runtime::StartedSessionDefaults> {
+    fn readable(
+        &self,
+    ) -> anyhow::Result<&rho_sessions::app::session_runtime::StartedSessionDefaults> {
         match &self.value {
             StartedSessions::Chosen(value) => {
                 if let Some(StartedMode::Unknown(name)) = &value.permission_mode {

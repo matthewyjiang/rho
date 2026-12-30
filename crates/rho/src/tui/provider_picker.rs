@@ -1,10 +1,10 @@
 use super::login_target::LoginPlacement;
 use super::{sort_items_by_ascii_label, PickerItem, UiPicker};
-use crate::config::ProviderConfigs;
 use rho_providers::{
     auth::login_dispatch::ProviderAuthentication, credentials::CredentialStore, model::catalog,
     provider,
 };
+use rho_sessions::config::ProviderConfigs;
 
 /// Next step after choosing a top-level `/login` provider group.
 pub(super) enum LoginGroupNext {

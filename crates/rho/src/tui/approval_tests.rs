@@ -456,7 +456,7 @@ async fn work_starts_only_once_its_task_was_shown_to_the_end() {
 async fn jumps_leave_the_approval_and_its_own_keys_alone() {
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let mut jump_with = |binding: &str, is_during_turn: bool| {
-        let binding: crate::keybindings::KeyBinding = binding.parse().unwrap();
+        let binding: rho_sessions::keybindings::KeyBinding = binding.parse().unwrap();
         let mut app = crate::tui::tests::test_app();
         app.info.runtime.keybindings.jump_to_bottom = binding.clone();
         let (reply, mut decision) = tokio::sync::oneshot::channel();

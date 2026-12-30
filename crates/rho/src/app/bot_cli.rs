@@ -18,20 +18,21 @@ use rho_protocol::{
 };
 use rho_providers::auth::browser::{self, BrowserAvailability};
 
-use super::{automation::AutomationExit, automation_protocol::TerminalReason};
+use super::automation::AutomationExit;
 use super::{
     daemon_cli::{self, Reach},
     inline_rows::{choose, Turn},
     secret_input,
 };
 use crate::{
-    caller_context::SESSION_ID_ENV,
     cli::{BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName},
     daemon::{ConnectAs, Connection},
 };
-use crate::{presentation::label::plural, stdio::stdin_is_terminal};
 use rho_bot::Refused;
 use rho_other_agents::paths::shown_folder;
+use rho_sessions::app::automation_protocol::TerminalReason;
+use rho_sessions::caller_context::SESSION_ID_ENV;
+use rho_sessions::{presentation::label::plural, stdio::stdin_is_terminal};
 
 mod approval;
 mod mode;

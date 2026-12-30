@@ -1,8 +1,8 @@
 //! Standalone Markdown and the existing CLI/TUI JSON contract.
 
 use super::projection::{Attachment, Block, Role, Transcript};
-use crate::session::SessionExport;
 use rho_providers::model::Message;
+use rho_sessions::session::SessionExport;
 use serde::Serialize;
 use std::io::Write;
 

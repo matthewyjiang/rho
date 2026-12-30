@@ -30,10 +30,8 @@ use super::{
     values::{mcp_item, mcp_slot, stored_secret},
     SecretSync,
 };
-use crate::{
-    app::daemon_host::settings::{AppliedMcpEdit, ConfigStore},
-    config::{apply_mcp_changes, mcp_server, mcp_server_from_json, SealedValues},
-};
+use crate::app::daemon_host::settings::{AppliedMcpEdit, ConfigStore};
+use rho_sessions::config::{apply_mcp_changes, mcp_server, mcp_server_from_json, SealedValues};
 
 /// Each server a set changes, by identity, with its entry from before as
 /// [`mcp_server`] gives it.

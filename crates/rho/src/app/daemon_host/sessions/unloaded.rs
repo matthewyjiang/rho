@@ -20,8 +20,8 @@ use super::{
     worktree::{Restore, Restored},
     writing, Feed, Sessions,
 };
-use crate::{
-    app::daemon_host::jobs::{JobId, JobRecord, SessionJob},
+use crate::app::daemon_host::jobs::{JobId, JobRecord, SessionJob};
+use rho_sessions::{
     session::{HandedOff, SessionEngine, TurnEngine},
     workspace::ProjectTrust,
 };

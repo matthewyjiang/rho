@@ -20,7 +20,7 @@ use super::{
     sessions::Sessions,
     text_file,
 };
-use crate::agent::{
+use rho_sessions::agent::{
     builtin_source, AgentFileError, AgentOrigin, SaveDefinitionError, UserAgentFile,
 };
 

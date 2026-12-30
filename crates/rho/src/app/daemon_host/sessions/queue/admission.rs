@@ -14,17 +14,12 @@ use super::{
     Message, Owner, Queue,
 };
 use crate::app::daemon_host::jobs::{JobId, JobRecord, Keeping, SessionJob};
-use crate::{
-    app::{
-        daemon_host::sessions::{
-            reopen::{not_found, parse_session, saved_workspace},
-            start::queued,
-            Entered, FirstTurn, Hold, OpenWith, Sessions, TurnKind,
-        },
-        session_commands::may_be_command,
-    },
-    session::SessionPersistence,
+use crate::app::daemon_host::sessions::{
+    reopen::{not_found, parse_session, saved_workspace},
+    start::queued,
+    Entered, FirstTurn, Hold, OpenWith, Sessions, TurnKind,
 };
+use rho_sessions::{app::session_commands::may_be_command, session::SessionPersistence};
 
 impl Sessions {
     pub(in crate::app::daemon_host::sessions) async fn save_prompt(

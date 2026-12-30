@@ -5,7 +5,7 @@ use rho_protocol::{ConfigRevision, ErrorCode, SkillAccess, SkillFolder, SkillSou
 use tempfile::TempDir;
 
 use super::*;
-use crate::workspace::{ProjectTrust, ProjectTrusts};
+use rho_sessions::workspace::{ProjectTrust, ProjectTrusts};
 
 const AGENTS: SkillFolder = SkillFolder::Agents;
 

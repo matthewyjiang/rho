@@ -1,5 +1,5 @@
 //! Watches of a fake browser's tabs
-//! ([`fake_browser`](crate::browser::fake_browser)), over a protocol
+//! ([`fake_browser`](rho_sessions::browser::fake_browser)), over a protocol
 //! connection.
 
 use std::{sync::Arc, time::Duration};
@@ -17,16 +17,14 @@ use tempfile::TempDir;
 
 use super::super::{test_sessions::load_browsing, LoadedSession, Sessions};
 use super::test_client::{connect, next, open_tab, Pointing, BUDGET};
-use crate::{
-    app::daemon_host::jobs::{JobRegistry, JobStore},
-    browser::{
-        drive::PersonTabs,
-        fake_browser::{install, OnClose},
-        view::BrowserState,
-        Browsers, SessionBrowser,
-    },
-};
+use crate::app::daemon_host::jobs::{JobRegistry, JobStore};
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::browser::{
+    drive::PersonTabs,
+    fake_browser::{install, OnClose},
+    view::BrowserState,
+    Browsers, SessionBrowser,
+};
 
 /// Far longer than any test runs in real time, so the browser unloads only
 /// once a test moves tokio's clock past it.

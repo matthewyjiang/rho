@@ -3,19 +3,14 @@ use rho_protocol::{ChildThreads, Trigger, TriggerHold, TriggerRunAnswer, Trigger
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    app::{
-        daemon_host::{
-            jobs::JobStore,
-            sessions::test_sessions::{load, Load},
-            wire::session_to_wire,
-        },
-        triggers::By,
-    },
-    workspace::ProjectTrusts,
+use crate::app::daemon_host::{
+    jobs::JobStore,
+    sessions::test_sessions::{load, Load},
+    wire::session_to_wire,
 };
 use rho_other_agents::permission::PermissionMode;
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::{app::triggers::By, workspace::ProjectTrusts};
 
 // Covers: a run opening its closed session before the clients are back, which
 // takes the session from the one that had it; one never opened after that; and

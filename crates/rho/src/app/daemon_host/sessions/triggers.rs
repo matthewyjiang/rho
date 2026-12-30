@@ -1,5 +1,5 @@
 //! The machine's triggers as its sessions see them: the clock that runs
-//! them, and the session each run goes to (see `crate::app::triggers`).
+//! them, and the session each run goes to (see `rho_sessions::app::triggers`).
 //!
 //! A loaded session's idle watcher hears a run arrive, as it does pull
 //! request news (see `idle_wake`), and a turn under way takes it at its next
@@ -32,7 +32,10 @@ use super::{
     unattended::{cannot_open, NotUnattended, OpenedFor, SavedOpening},
     ConfigStore, Sessions,
 };
-use crate::{
+use rho_host_process::user_login::UserLogin;
+use rho_other_agents::ambient::Ambient;
+use rho_other_agents::grant_limits::ModeCap;
+use rho_sessions::{
     agent::AgentCatalog,
     app::triggers::{
         Destination, HeldTrigger, NewSession, Opened, Opening, Refused, Rights, TriggerHost,
@@ -40,10 +43,7 @@ use crate::{
     },
     caller_context::{CallerContext, Scope},
 };
-use crate::{hooks::run_for_held_trigger, session_environment::SessionEnvironment};
-use rho_host_process::user_login::UserLogin;
-use rho_other_agents::ambient::Ambient;
-use rho_other_agents::grant_limits::ModeCap;
+use rho_sessions::{hooks::run_for_held_trigger, session_environment::SessionEnvironment};
 
 /// How long a run waits before its session, which another process has open,
 /// is tried again.
@@ -169,7 +169,7 @@ impl TriggerHost for Host {
             let ambient = session_environment(&login).map_err(|error| error.message)?;
             let (cwd, trust) = (
                 folder.to_path_buf(),
-                crate::workspace::ProjectTrusts::from_ambient(&ambient),
+                rho_sessions::workspace::ProjectTrusts::from_ambient(&ambient),
             );
             let catalog =
                 tokio::task::spawn_blocking(move || AgentCatalog::discover(&cwd, trust)).await;
@@ -523,16 +523,6 @@ impl Sessions {
                 }
             }
         }
-    }
-}
-
-impl From<Refused> for RpcError {
-    fn from(refused: Refused) -> Self {
-        let code = match refused {
-            Refused::NotSaved(_) | Refused::Unreadable(_) => ErrorCode::InternalError,
-            _ => ErrorCode::InvalidParams,
-        };
-        Self::new(code, refused.to_string())
     }
 }
 

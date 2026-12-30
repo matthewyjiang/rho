@@ -6,7 +6,8 @@ use rho_providers::{
     provider::OPENROUTER_OAUTH_KEY_ACCOUNT,
 };
 
-use crate::{cli::Cli, config::Config};
+use crate::cli::Cli;
+use rho_sessions::config::Config;
 
 use super::refresh_model_cache;
 

@@ -13,26 +13,23 @@ use rho_protocol::{
 use tempfile::TempDir;
 
 use crate::{
-    app::{
-        daemon_host::{
-            jobs::{JobId, JobRecord, JobRegistry, JobStore},
-            machine::Machine,
-            machine_test_support::{caller, host},
-            sessions::{
-                engine::Engine,
-                feed::ResumeFrom,
-                pull_request_wake::watch_for_tests,
-                test_sessions::{load, load_in, Load},
-                LoadedSession, Sessions,
-            },
-            wire::session_to_wire,
+    app::daemon_host::{
+        jobs::{JobId, JobRecord, JobRegistry, JobStore},
+        machine::Machine,
+        machine_test_support::{caller, host},
+        sessions::{
+            engine::Engine,
+            feed::ResumeFrom,
+            pull_request_wake::watch_for_tests,
+            test_sessions::{load, load_in, Load},
+            LoadedSession, Sessions,
         },
-        triggers::By,
+        wire::session_to_wire,
     },
     daemon::Ending,
-    tools::workflow_tracker::WorkflowFinishedSnapshot,
 };
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::{app::triggers::By, tools::workflow_tracker::WorkflowFinishedSnapshot};
 
 const GRACE: Duration = Duration::from_secs(60);
 
@@ -427,8 +424,8 @@ async fn a_session_dropped_unsaved_takes_only_the_empty_folder_made_for_it() {
         let other = JobRecord::new_session(JobId::generate(), shared, rho_sdk::SessionId::new());
         sessions.jobs.register(other).unwrap();
         // As a rho outside the daemon saves one, which no job names.
-        let saved_in = crate::session::session_root_in(&home)
-            .join(crate::session::workspace_key(&saved_outside));
+        let saved_in = rho_sessions::session::session_root_in(&home)
+            .join(rho_sessions::session::workspace_key(&saved_outside));
         std::fs::create_dir_all(&saved_in).unwrap();
         std::fs::write(saved_in.join("session.jsonl"), "").unwrap();
         let (_, _opening) = sessions.workspace_to_open(&opening).unwrap();

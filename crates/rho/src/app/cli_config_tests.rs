@@ -3,7 +3,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use {
     crate::cli::{Cli, Command, TriggersCommand},
-    crate::config::{AuthOrigin, Config},
     rho_providers::credentials::{
         save_github_copilot_tokens, GitHubCopilotTokens, MemoryCredentialStore,
     },
@@ -14,10 +13,11 @@ use {
         },
         ReasoningCapabilities, ReasoningLevelSet,
     },
+    rho_sessions::config::{AuthOrigin, Config},
 };
 
 use super::{apply_overrides, refresh_model_cache, validate};
-use crate::app::agent_binding::settlement::normalize_reasoning;
+use rho_sessions::app::agent_binding::settlement::normalize_reasoning;
 
 /// Normalizes `config`'s persisted or default reasoning, as a launch
 /// without `--reasoning` does.
@@ -61,8 +61,8 @@ fn with_cached_provider_models<T>(provider: &str, models: Vec<&str>, f: impl FnO
     result
 }
 
-fn aliases(pairs: &[(&str, &str)]) -> crate::model_aliases::ModelAliases {
-    crate::model_aliases::ModelAliases::from_entries(
+fn aliases(pairs: &[(&str, &str)]) -> rho_sessions::model_aliases::ModelAliases {
+    rho_sessions::model_aliases::ModelAliases::from_entries(
         pairs
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))

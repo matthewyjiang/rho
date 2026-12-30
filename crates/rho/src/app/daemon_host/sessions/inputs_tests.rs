@@ -12,19 +12,19 @@ use rho_sdk::{ApprovalDecision, HostInputRefusal, HostInputResponse, HostInputSo
 use tokio::sync::mpsc;
 
 use super::{AgentAnswerer, Asker, Inputs};
-use crate::{
-    app::{
-        daemon_host::jobs::PersonWaits,
-        daemon_host::sessions::test_events::{
-            approval, approval_withdrawn, elicitation, plan, question, question_id,
-            question_with_fallback, question_withdrawn, secret, secret_target,
-        },
-        session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
+use crate::app::{
+    daemon_host::jobs::PersonWaits,
+    daemon_host::sessions::test_events::{
+        approval, approval_withdrawn, elicitation, plan, question, question_id,
+        question_with_fallback, question_withdrawn, secret, secret_target,
     },
+};
+use rho_other_agents::permission::PermissionMode;
+use rho_sessions::{
+    app::session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     permission_policy::Away,
     tools::{plan_exit::PlanExitDecision, request_secret::SecretOutcome},
 };
-use rho_other_agents::permission::PermissionMode;
 
 /// The id a new session's first request gets.
 const FIRST: InputRequestId = InputRequestId(0);
@@ -1032,7 +1032,7 @@ async fn a_change_that_closes_the_front_starts_the_queued_clock() {
         })
         .unwrap();
     let started = queued(&session);
-    let timeout = crate::config::QuestionnaireConfig::default()
+    let timeout = rho_sessions::config::QuestionnaireConfig::default()
         .expiry
         .duration()
         .expect("questions expire by default");

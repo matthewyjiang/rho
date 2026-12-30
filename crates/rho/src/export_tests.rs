@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::session::ExportedMessage;
 use rho_providers::model::{ContentBlock, Message};
 use rho_sdk::model::{ToolCall, ToolResult};
+use rho_sessions::session::ExportedMessage;
 
 fn rendered(export: &SessionExport, options: TranscriptOptions) -> String {
     let mut bytes = Vec::new();

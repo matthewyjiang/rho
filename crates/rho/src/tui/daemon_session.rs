@@ -63,13 +63,12 @@ use super::{
     notification_card_render::fits_its_title,
 };
 use crate::{
-    app::{
-        available_auths,
-        daemon_client::{Daemon, Link, LoginEvent, Part, Routed, SettingsChange, StreamPosition},
-        DraftOptions, SettingOrigins,
-    },
-    credential_store::AppCredentialStore,
+    app::daemon_client::{Daemon, Link, LoginEvent, Part, Routed, SettingsChange, StreamPosition},
     daemon::DAEMON_RESTART_TIMEOUT,
+};
+use rho_sessions::{
+    app::{available_auths, DraftOptions, SettingOrigins},
+    credential_store::AppCredentialStore,
 };
 
 mod attach;
@@ -299,10 +298,10 @@ impl DaemonSession {
                 config_file: Arc::default(),
                 capabilities: None,
                 definition: Arc::new(
-                    crate::agent::AgentCatalog::discover_with_home(&cwd, /*home*/ None)
+                    rho_sessions::agent::AgentCatalog::discover_with_home(&cwd, /*home*/ None)
                         .and_then(|catalog| {
                             Ok(catalog
-                                .find(crate::agent::DEFAULT_AGENT_ID)?
+                                .find(rho_sessions::agent::DEFAULT_AGENT_ID)?
                                 .definition
                                 .clone())
                         })

@@ -10,7 +10,8 @@ use rho_sdk::SessionId;
 use tempfile::TempDir;
 
 use super::{BackgroundHistory, Sighting};
-use crate::app::{daemon_host::sessions::test_sessions::TEST_BUDGET, lost_processes::LostKind};
+use crate::app::daemon_host::sessions::test_sessions::TEST_BUDGET;
+use rho_sessions::app::lost_processes::LostKind;
 
 // Covers: work a crash took wakes nobody, in the first daemon after it or a
 // later one, and goes with the turn that newer work a clean restart took

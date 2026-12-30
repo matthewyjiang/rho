@@ -20,10 +20,10 @@ use super::{
     overlay_scroll_targets, picker_overlay_frame, PickerKeyEffect, PickerMouseEvent, UiPicker,
 };
 use crate::{
-    keybindings::Keybindings,
     terminal_input::terminal_events::TerminalEvents,
     tui::{click_sequence::ClickSequence, Theme},
 };
+use rho_sessions::keybindings::Keybindings;
 
 /// Runs the picker until a row is submitted or it is cancelled. Paste goes to
 /// the filter; submitting with no selected row keeps the picker open.

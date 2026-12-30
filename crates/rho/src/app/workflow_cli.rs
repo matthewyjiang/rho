@@ -1,9 +1,9 @@
-use super::session_workflows::{
+use rho_sessions::app::session_workflows::{
     cancel::{request_cancellation, CancellationState},
     diagnostics::diagnostic_for_error,
     ops::WorkflowOps,
 };
-use crate::workflow_planner::{valid_planner_token, PLANNER_WORKER_ENV};
+use rho_sessions::workflow_planner::{valid_planner_token, PLANNER_WORKER_ENV};
 use rho_workflow::RunLifecycle;
 use std::{
     collections::BTreeMap,
@@ -12,11 +12,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::presentation::label::short_id;
-use crate::{
-    cli::{Cli, WorkflowCommand, WorkflowDocumentFormat, WorkflowRunFormat},
-    session_environment::SessionEnvironment,
-};
+use crate::cli::{Cli, WorkflowCommand, WorkflowDocumentFormat, WorkflowRunFormat};
+use rho_sessions::presentation::label::short_id;
+use rho_sessions::session_environment::SessionEnvironment;
 use rho_workflow::{
     planning_limits, Diagnostic, InputName, PlanInventory, PlanInventoryItem, PreparedPlan,
     RunInventory, RunInventoryItem, SourceManifest, WorkflowError, WorkflowService, WorkflowStore,
@@ -24,9 +22,9 @@ use rho_workflow::{
 };
 use serde::Serialize;
 
-use super::{
+use super::{automation, cli_config};
+use rho_sessions::app::{
     agent_binding::{root_host_tools, settlement, LaunchTools},
-    automation, cli_config,
     config_repository::ConfigRepository,
 };
 
@@ -317,11 +315,11 @@ async fn prepare_plan(file: &Path, inputs: &[String], cli: &Cli) -> anyhow::Resu
     // `apply_overrides` picks the auth the plan freezes.
     config.providers.activate()?;
     let config_path = config_repository.absolute_path()?;
-    crate::credential_store::initialize_from_config(&mut config, &config_path)?;
+    rho_sessions::credential_store::initialize_from_config(&mut config, &config_path)?;
     cli_config::apply_overrides(
         &mut config,
         cli,
-        &crate::credential_store::AppCredentialStore,
+        &rho_sessions::credential_store::AppCredentialStore,
     )?;
     settlement::normalize_reasoning(
         &mut config,
@@ -399,7 +397,7 @@ async fn run_frozen_plan(
 }
 
 fn confirm_exact_plan(yes: bool, action: &str) -> anyhow::Result<()> {
-    let terminal = crate::stdio::stdin_is_terminal() && io::stderr().is_terminal();
+    let terminal = rho_sessions::stdio::stdin_is_terminal() && io::stderr().is_terminal();
     match confirmation_requirement(yes, terminal) {
         ConfirmationRequirement::Confirmed => Ok(()),
         ConfirmationRequirement::FlagRequired => {

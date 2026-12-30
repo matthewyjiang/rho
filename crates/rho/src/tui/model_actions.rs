@@ -1,7 +1,7 @@
 use rho_providers::credentials::available_auth_modes;
 
-use crate::config::agent_keys::ADVISOR_AGENT_ID;
-use crate::{
+use rho_sessions::config::agent_keys::ADVISOR_AGENT_ID;
+use rho_sessions::{
     agent::carry_internal_agent_reasoning,
     config::{AuthSource, InternalAgentModelConfig},
 };
@@ -165,7 +165,7 @@ impl App {
         id: &str,
         config: Option<InternalAgentModelConfig>,
     ) -> anyhow::Result<()> {
-        let (subject, fallback) = if crate::config::agent_keys::is_internal_agent_id(id) {
+        let (subject, fallback) = if rho_sessions::config::agent_keys::is_internal_agent_id(id) {
             (format!("internal agent {id}"), "conversation model")
         } else {
             (format!("agent {id}"), "its default model")
@@ -270,7 +270,7 @@ impl App {
     pub(super) fn internal_agent_rho_model_or_conversation(
         &self,
         id: &str,
-    ) -> crate::config::RhoInternalAgentModel {
+    ) -> rho_sessions::config::RhoInternalAgentModel {
         self.info
             .runtime
             .internal_agents

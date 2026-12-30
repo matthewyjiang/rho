@@ -3,7 +3,7 @@
 //! A whitespace-delimited token that starts with `$` asks the command palette
 //! for skills. Picking one rewrites only that token, so the rest of the prompt
 //! stays as typed. Submitting loads every mentioned skill; see
-//! [`crate::skills::mention`].
+//! [`rho_sessions::skills::mention`].
 
 use std::ops::Range;
 
@@ -74,7 +74,7 @@ impl App {
             .iter()
             .filter(|skill| {
                 skill.name.starts_with(&cursor.typed)
-                    && crate::skills::mention::mentionable(&skill.name)
+                    && rho_sessions::skills::mention::mentionable(&skill.name)
             })
             .map(|skill| CommandChoice {
                 name: skill.name.clone(),

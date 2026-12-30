@@ -9,7 +9,7 @@
 //! daemon is asked again: once the session is attached again, or before the
 //! text is sent.
 //!
-//! [`DaemonCopies::taken`]: crate::drafts::DaemonCopies::taken
+//! [`DaemonCopies::taken`]: rho_sessions::drafts::DaemonCopies::taken
 
 use rho_protocol::{ContentBlock, QueueRemoval, QueuedMessage, TurnId};
 use rho_providers::model::ImageContent;
@@ -18,7 +18,7 @@ use super::{
     chat_media::ChatTextDocument, daemon_failure::DaemonFailure, drafts, App, ChatMedia,
     ComposerMode, DefaultTerminal,
 };
-use crate::drafts::Draft;
+use rho_sessions::drafts::Draft;
 
 /// The answer to it never came, and its turn had begun by then.
 const ALREADY_SENT: &str = "that message was already sent; send it again to repeat it";

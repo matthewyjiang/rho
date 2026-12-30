@@ -2,7 +2,7 @@
 //! another runtime, each turn: its session definition's text, how to write
 //! for rho's clients, how to use the tools of rho's the turn serves it, and
 //! the AGENTS.md files and skills it does not find itself
-//! ([`crate::prompt::agent_session`]).
+//! ([`rho_sessions::prompt::agent_session`]).
 //!
 //! A runtime that takes a resumed session's system prompt anew (agy) gets
 //! them as each run's system prompt. One that keeps the system prompt the
@@ -25,11 +25,11 @@
 
 use std::path::Path;
 
-use crate::{
+use rho_other_agents::cli_runtime::{after_compaction::AfterCompaction, PromptKind};
+use rho_sessions::{
     app::agent_binding::{ExternalLaunch, ResumedInstructions, SessionInstructions},
     prompt::{agent_session::ServedToolGuide, UnreadInstructions},
 };
-use rho_other_agents::cli_runtime::{after_compaction::AfterCompaction, PromptKind};
 
 /// The instructions the agent's session last got, kept in the session's
 /// folder for a runtime that keeps the first ones.
@@ -147,6 +147,6 @@ fn after_compaction(again: Option<String>, rereads: bool) -> Option<String> {
 fn updated(instructions: &str) -> String {
     format!(
         "rho updated your instructions for this session. They replace the ones it started with:\n\n{}",
-        crate::prompt::agent_session::in_prompt(instructions)
+        rho_sessions::prompt::agent_session::in_prompt(instructions)
     )
 }

@@ -36,13 +36,14 @@ use super::{
     LOST,
 };
 use crate::{
-    app::{daemon_client::Link, SettingOrigins},
+    app::daemon_client::Link,
     tui::{
         daemon_events::{DaemonView, PreviewAsked},
         daemon_failure::DaemonFailure,
         during_turn::Delivery,
     },
 };
+use rho_sessions::app::SettingOrigins;
 
 pub(super) enum Request {
     InLine(InLine),

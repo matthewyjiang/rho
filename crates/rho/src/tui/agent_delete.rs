@@ -7,7 +7,7 @@
 use super::{
     App, ComposerMode, Entry, InlineChoice, InlineChoiceOption, InlineChoicePending, UiPicker,
 };
-use crate::agent::UserAgentFile;
+use rho_sessions::agent::UserAgentFile;
 
 impl App {
     /// Handles Delete in the `/agents` picker.

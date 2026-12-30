@@ -38,9 +38,9 @@ use crate::app::mesh::{
     reach::MeshReach,
     supervisor::{LinkUnavailable, PeerLink},
 };
-use crate::app::session_address::Addressed;
-use crate::session::handles;
 use rho_other_agents::grant_limits::Workspaces;
+use rho_sessions::app::session_address::Addressed;
+use rho_sessions::session::handles;
 
 /// The longest session control waits for a linked machine to answer a
 /// request, past which the machine is taken for unreachable for this call:

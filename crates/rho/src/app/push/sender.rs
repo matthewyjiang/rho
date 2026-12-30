@@ -17,7 +17,7 @@ use rho_protocol::PushEnvironment;
 use serde::Deserialize;
 
 use super::jwt::TokenCache;
-use crate::error_causes::with_causes;
+use rho_sessions::error_causes::with_causes;
 
 /// One notification for one device, ready to send: its push token and
 /// environment, the APNs body, and what goes in the headers.

@@ -24,8 +24,8 @@ use std::{
 use rho_protocol::{ConfigRevision, ErrorCode, RpcError};
 
 use super::text_file;
-use crate::hooks::{EditedHooks, HookConfigError, HooksSave};
 use rho_atomic_file::{replace_if_unchanged, replace_regular_if_unchanged, ReplacedAccess};
+use rho_sessions::hooks::{EditedHooks, HookConfigError, HooksSave};
 
 /// The hooks files the daemon writes: the user's, and any project's a
 /// client names.
@@ -67,7 +67,7 @@ pub(super) struct Snapshot {
 impl HooksStore {
     pub(super) fn new(rho_home: &Path) -> Self {
         Self {
-            user: crate::hooks::user_hooks_path(rho_home),
+            user: rho_sessions::hooks::user_hooks_path(rho_home),
             edits: tokio::sync::Mutex::new(()),
         }
     }
@@ -83,7 +83,7 @@ impl HooksStore {
     /// project's `.rho` links to the Rho home: edited as a project's, the
     /// user's file would be held to the project rules.
     pub(super) fn project(&self, workspace: &Path) -> Result<HooksTarget, RpcError> {
-        let root = crate::workspace::known_project_root(workspace).ok_or_else(|| {
+        let root = rho_sessions::workspace::known_project_root(workspace).ok_or_else(|| {
             RpcError::new(
                 ErrorCode::InvalidParams,
                 format!(
@@ -92,10 +92,10 @@ impl HooksStore {
                 ),
             )
         })?;
-        let path = crate::hooks::project_hooks_path(&root);
+        let path = rho_sessions::hooks::project_hooks_path(&root);
         let shared = matches!(
             (path.parent(), self.user.parent()),
-            (Some(project), Some(user)) if crate::plugins::state::same_location(project, user)
+            (Some(project), Some(user)) if rho_sessions::plugins::state::same_location(project, user)
         );
         if shared {
             return Err(RpcError::new(
@@ -127,7 +127,7 @@ impl HooksStore {
     ) -> Result<ConfigRevision, RpcError> {
         let path = target.path();
         let _editing = self.edits.lock().await;
-        let _locked = crate::edit_lock::acquire_edit_lock(path)
+        let _locked = rho_sessions::edit_lock::acquire_edit_lock(path)
             .map_err(|error| text_file::not_locked(path, &error))?;
         let current = Snapshot::read(path)?;
         if current.revision != *expected {

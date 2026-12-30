@@ -3,10 +3,8 @@
 
 use rho_protocol::{AnswerStop, TurnOutcome};
 
-use crate::{
-    app::daemon_host::jobs::{JobRecord, TurnEnd},
-    session::settled_turn::{SettledTurn, TurnEnd as SavedEnd},
-};
+use crate::app::daemon_host::jobs::{JobRecord, TurnEnd};
+use rho_sessions::session::settled_turn::{SettledTurn, TurnEnd as SavedEnd};
 
 /// Whether the last turn of `job` is the last in the agent's journal: one
 /// cancelled or refused before it began left nothing there.

@@ -8,11 +8,11 @@ use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::presentation::label::short_id;
-use crate::subagent_storage::{self, RunningRun};
-use crate::title::activity_label;
 use rho_other_agents::presentation::format_updated_ago;
 use rho_other_agents::subagent::{self, RunState, RunStatus};
+use rho_sessions::presentation::label::short_id;
+use rho_sessions::subagent_storage::{self, RunningRun};
+use rho_sessions::title::activity_label;
 
 use super::{
     agent_rail::{ChildTarget, RailState, StartedSession, SubagentAttachTarget},
@@ -21,7 +21,7 @@ use super::{
     App, ComposerMode, DefaultTerminal, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout,
     UiPicker,
 };
-use crate::presentation::number::format_token_count;
+use rho_sessions::presentation::number::format_token_count;
 
 const RUNNING_ONLY_KEYS_HINT: &str = "↑↓ agents · Ctrl-R show finished";
 const ALL_RUNS_KEYS_HINT: &str = "↑↓ agents · Ctrl-R running only";

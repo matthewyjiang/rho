@@ -19,24 +19,21 @@ use super::{
     },
     *,
 };
-use crate::app::{
-    daemon_host::{
-        jobs::{
-            JobId, JobRecord, JobRegistry, JobStore, StarterNotice, TurnEnd, TurnRecord,
-            WordChange, WorkLeft,
-        },
-        sessions::{
-            start::StartedTurn,
-            test_sessions::{load, load_on, prompts_shown, shown, until, Load},
-            turn::{DaemonView, PromptStart},
-        },
-        wire::session_to_wire,
+use crate::app::daemon_host::{
+    jobs::{
+        JobId, JobRecord, JobRegistry, JobStore, StarterNotice, TurnEnd, TurnRecord, WordChange,
+        WorkLeft,
     },
-    peer_sessions::PeerEvent,
-    triggers::By,
+    sessions::{
+        start::StartedTurn,
+        test_sessions::{load, load_on, prompts_shown, shown, until, Load},
+        turn::{DaemonView, PromptStart},
+    },
+    wire::session_to_wire,
 };
-use crate::{caller_context::CallerContext, session::SessionPersistence};
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::app::{peer_sessions::PeerEvent, triggers::By};
+use rho_sessions::{caller_context::CallerContext, session::SessionPersistence};
 
 /// A session loaded in its own daemon, whose turns are answered.
 pub(in super::super) async fn answered(

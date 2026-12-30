@@ -7,7 +7,7 @@
 //! They are added back one after another, and the job keeps saying that they
 //! are removed until the last is there. When one can't be, those before it
 //! stay, and the next try goes on from there (see
-//! [`crate::worktree::ToBringBack`]). Until then nothing forks the session,
+//! [`rho_sessions::worktree::ToBringBack`]). Until then nothing forks the session,
 //! reopens a fork of it, or opens a new session there
 //! ([`Sessions::refuse_half_back`]).
 //!
@@ -26,10 +26,8 @@ use super::{
     worktree_delete::Step,
     Sessions,
 };
-use crate::{
-    app::daemon_host::jobs::{JobRecord, Removed, RemovedInFolder},
-    worktree::{Allowed, Folder, InFolder, ToBringBack},
-};
+use crate::app::daemon_host::jobs::{JobRecord, Removed, RemovedInFolder};
+use rho_sessions::worktree::{Allowed, Folder, InFolder, ToBringBack};
 
 /// What cleanup finds the folder of `worktrees` to be, which loses `loss`,
 /// and each of them on its own.
@@ -48,7 +46,7 @@ pub(super) async fn verdicts(
         verdicts.push(match kept_within(&lost.loss) {
             Some(kept) => kept,
             None => {
-                merge_verdict(crate::worktree::merge_of(
+                merge_verdict(rho_sessions::worktree::merge_of(
                     &worktree.origin,
                     worktree.head.commit(),
                 ))

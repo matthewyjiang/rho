@@ -3,15 +3,15 @@ use std::collections::BTreeMap;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::agent::{
+use crate::tui::text_input::{AgentField, TextInput};
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
+use rho_other_agents::prompt_policy::PromptPolicy;
+use rho_sessions::agent::{
     AgentDefinition, AgentId, AgentOrigin, AgentRuntimeSpec, AntigravityAgentConfig,
     ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ModelSelection, ToolCapability,
     ToolCapabilitySet, ToolPolicy,
 };
-use crate::model_aliases::ModelAliases;
-use crate::tui::text_input::{AgentField, TextInput};
-use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
-use rho_other_agents::prompt_policy::PromptPolicy;
+use rho_sessions::model_aliases::ModelAliases;
 
 fn rho_draft() -> AgentDefinition {
     AgentDefinition {
@@ -23,8 +23,8 @@ fn rho_draft() -> AgentDefinition {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
-        starter_hears: crate::agent::StarterHears::TurnEnds,
-        session_model: crate::agent::SessionModel::StartedSessions,
+        starter_hears: rho_sessions::agent::StarterHears::TurnEnds,
+        session_model: rho_sessions::agent::SessionModel::StartedSessions,
         compact_when_quiet: false,
     }
 }
@@ -41,8 +41,8 @@ fn claude_draft() -> AgentDefinition {
             model: None,
             reasoning: None,
         }),
-        starter_hears: crate::agent::StarterHears::TurnEnds,
-        session_model: crate::agent::SessionModel::StartedSessions,
+        starter_hears: rho_sessions::agent::StarterHears::TurnEnds,
+        session_model: rho_sessions::agent::SessionModel::StartedSessions,
         compact_when_quiet: false,
     }
 }
@@ -57,8 +57,8 @@ fn antigravity_draft() -> AgentDefinition {
             tools: vec![AntigravityTool::ReadFile],
             model: None,
         }),
-        starter_hears: crate::agent::StarterHears::TurnEnds,
-        session_model: crate::agent::SessionModel::StartedSessions,
+        starter_hears: rho_sessions::agent::StarterHears::TurnEnds,
+        session_model: rho_sessions::agent::SessionModel::StartedSessions,
         compact_when_quiet: false,
     }
 }

@@ -10,7 +10,7 @@
 //! grant (`tokens.rs`). The daemon's core enforces both, with the server's
 //! limits.
 //!
-//! Each call's caller context (`crate::caller_context`) is the one a rho
+//! Each call's caller context (`rho_sessions::caller_context`) is the one a rho
 //! session's MCP client sends in the request's `_meta`, which the server
 //! declares it reads. Without one, a stdio call is from the context the
 //! process started in, and an HTTP call from an outside agent's: depth 0,
@@ -55,9 +55,9 @@ use rmcp::{
 use rho_protocol::ClientEnvironment;
 
 use super::session_control::{OutsideCaller, OutsideGrant};
-use crate::app::session_policy::Limits;
-use crate::caller_context::{Access, CallerContext};
-use crate::session::command::Action;
+use rho_sessions::app::session_policy::Limits;
+use rho_sessions::caller_context::{Access, CallerContext};
+use rho_sessions::session::command::Action;
 
 mod control;
 mod http_server;

@@ -87,17 +87,17 @@ fn a_saved_session_reopens_as_the_agent_its_latest_handoff_moved_it_to() {
         ),
     ];
 
-    let mut config = crate::config::Config::default();
+    let mut config = rho_sessions::config::Config::default();
     config.set_conversation_model(
         "openai".into(),
         "gpt-5.5".into(),
         "openai-api-key".into(),
-        crate::config::AuthOrigin::Inferred,
+        rho_sessions::config::AuthOrigin::Inferred,
     );
 
     for (name, handoffs, expected) in cases {
         let (root, cwd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let stored = crate::session::Session::create_in_root_with_agent(
+        let stored = rho_sessions::session::Session::create_in_root_with_agent(
             root.path(),
             cwd.path(),
             "default",
@@ -129,8 +129,8 @@ fn a_saved_session_reopens_as_the_agent_its_latest_handoff_moved_it_to() {
             cwd.path(),
             &config,
             &stored,
-            crate::agent::AgentCapabilities::new(Default::default()),
-            &crate::session_environment::SessionEnvironment::default(),
+            rho_sessions::agent::AgentCapabilities::new(Default::default()),
+            &rho_sessions::session_environment::SessionEnvironment::default(),
         )
         .unwrap();
         assert_eq!(bound.definition().id.as_str(), expected, "{name}");
@@ -144,20 +144,20 @@ fn a_saved_session_reopens_as_the_agent_its_latest_handoff_moved_it_to() {
 // Owner: daemon session open (agent binding).
 #[test]
 fn a_saved_lead_is_the_built_in_one_by_its_agents_origin() {
-    use crate::{
+    use rho_other_agents::prompt_policy::PromptPolicy;
+    use rho_sessions::{
         agent::AgentCapabilities,
         session::{SavedAgent, Session, SessionOrigin},
         session_environment::SessionEnvironment,
         workspace::{ProjectTrust, ProjectTrusts},
     };
-    use rho_other_agents::prompt_policy::PromptPolicy;
 
-    let mut config = crate::config::Config::default();
+    let mut config = rho_sessions::config::Config::default();
     config.set_conversation_model(
         "openai".into(),
         "gpt-5.5".into(),
         "openai-api-key".into(),
-        crate::config::AuthOrigin::Inferred,
+        rho_sessions::config::AuthOrigin::Inferred,
     );
     let environment = SessionEnvironment::for_reading(ProjectTrusts {
         agents: ProjectTrust::Trusted,

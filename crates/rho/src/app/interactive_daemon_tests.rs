@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::auth_flags_named;
-use crate::config::{AuthOrigin, Config};
+use rho_sessions::config::{AuthOrigin, Config};
 
 // Covers: `--auth` and a retired provider name count as naming the auth,
 // which `/new` then keeps; an auth only config names, or none, does not.

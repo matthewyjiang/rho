@@ -2,7 +2,7 @@
 //! profiles a client can sign in to, and the daemon writing the credential
 //! store its sessions read (#1662). Interactive logins are `logins.rs`'s.
 //!
-//! [`crate::app::credential_writes`] does the work, checking and saving
+//! [`rho_sessions::app::credential_writes`] does the work, checking and saving
 //! keys and signing out against the store the daemon's config selects
 //! when the request runs. Every write
 //! moves the process's credential generation, so each running session uses
@@ -13,7 +13,7 @@
 //!
 //! A key reaches the daemon only over its private socket. Nothing here logs
 //! a request's params, and errors that could quote a key have it removed
-//! before they leave [`crate::app::credential_writes`].
+//! before they leave [`rho_sessions::app::credential_writes`].
 
 use std::sync::Arc;
 
@@ -29,7 +29,7 @@ use rho_providers::{
 };
 
 use super::sessions::{session_environment, Sessions};
-use crate::{
+use rho_sessions::{
     app::{
         config_repository::ConfigRepository,
         credential_writes::{self, ApiKeyAuth, CredentialWriteError, KeyCheck},
@@ -40,14 +40,14 @@ use crate::{
 
 /// The credentials of the client that sent `environment` with a sign-in
 /// request: the ones its sessions read (see
-/// [`crate::credential_store::ClientCredentialStore`]), so what it saves or
+/// [`rho_sessions::credential_store::ClientCredentialStore`]), so what it saves or
 /// deletes is what they then find.
 pub(super) fn client_credentials(
     environment: &ClientEnvironment,
 ) -> Result<Arc<dyn CredentialStore>, RpcError> {
-    Ok(crate::credential_store::credentials(&session_environment(
-        environment,
-    )?))
+    Ok(rho_sessions::credential_store::credentials(
+        &session_environment(environment)?,
+    ))
 }
 
 /// The config the daemon reads, found as a session open finds it.
@@ -218,40 +218,4 @@ pub(super) async fn off_workers<T: Send + 'static>(
                 format!("the blocking task did not finish: {error}"),
             )
         })
-}
-
-impl From<CredentialWriteError> for RpcError {
-    fn from(error: CredentialWriteError) -> Self {
-        let code = match &error {
-            CredentialWriteError::UnknownAuth { .. }
-            | CredentialWriteError::NotAnApiKey { .. }
-            | CredentialWriteError::NoCredentials { .. }
-            | CredentialWriteError::NoRegion
-            | CredentialWriteError::BlankKey => ErrorCode::InvalidParams,
-            // A credential in the asking client's environment wins over a
-            // saved one in that client's sessions, so the message says where
-            // to unset it.
-            CredentialWriteError::EnvironmentOverride {
-                auth,
-                variable,
-                write,
-            } => {
-                let data = serde_json::to_value(rho_protocol::EnvironmentOverride {
-                    variable: (*variable).to_owned(),
-                })
-                .expect("an environment override serializes");
-                return RpcError::new(
-                    ErrorCode::EnvironmentOverride,
-                    format!(
-                        "'{auth}' reads its credential from {variable} in this client's environment, which wins over a saved one; unset it there to {write}"
-                    ),
-                )
-                .with_data(data);
-            }
-            CredentialWriteError::KeyRefused { .. } => ErrorCode::KeyRefused,
-            CredentialWriteError::Config(_) => ErrorCode::InternalError,
-            CredentialWriteError::Store(_) => ErrorCode::CredentialStoreUnavailable,
-        };
-        RpcError::new(code, error.to_string())
-    }
 }

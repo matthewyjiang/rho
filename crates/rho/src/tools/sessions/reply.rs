@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use rho_bot::BotRegistry;
 
-use crate::tools::session_call::REPLY;
+use rho_sessions::tools::session_call::REPLY;
 
 pub(super) fn metadata() -> ToolMetadata {
     ToolMetadata::new().operation(OperationKind::Other("channel reply".into()))

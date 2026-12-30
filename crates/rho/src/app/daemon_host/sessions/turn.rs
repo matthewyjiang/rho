@@ -30,7 +30,8 @@ use super::{
     suggestion::PersonTurn,
     LoadedSession,
 };
-use crate::{
+use rho_bot::{Asker, BotSession};
+use rho_sessions::{
     app::{
         prompt_content::{Prompt, PromptContext},
         session_commands::{
@@ -45,7 +46,6 @@ use crate::{
     config::Config,
     session::tree::MessageKey,
 };
-use rho_bot::{Asker, BotSession};
 use wake::WakePrompt;
 
 /// How a prompt's turn began, as the request that sent the prompt, and one
@@ -522,7 +522,7 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
         }
         let saved = saved_replay(&mut live, runtime, &session.job);
         if let Some(surfaces) = runtime.tools().surfaces() {
-            surfaces.tell_waiting(crate::tools::ui::Found::Again);
+            surfaces.tell_waiting(rho_sessions::tools::ui::Found::Again);
         }
         (
             saved,

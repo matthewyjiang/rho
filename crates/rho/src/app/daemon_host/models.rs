@@ -1,6 +1,6 @@
 //! `rho/model/list` and `rho/model/refresh`: the models a client may pick
 //! for a model setting outside a session, and fetching the provider model
-//! lists they come from ([`crate::app::model_refresh`]).
+//! lists they come from ([`rho_sessions::app::model_refresh`]).
 //!
 //! The daemon owns those lists, so every client reads the same ones: it
 //! fetches them on `rho/model/refresh`, and a provider's once a credential
@@ -22,13 +22,13 @@ use super::{
     auth::{client_credentials, config_and_auths},
     sessions::{session_environment, Sessions},
 };
-use crate::{
+use rho_other_agents::claude_runtime::models::{
+    offered_models, CLAUDE_CODE_SOURCE_LABEL, CLAUDE_DEFAULT_MODEL_BADGE,
+};
+use rho_sessions::{
     app::{model_refresh, session_options::model_choices},
     config::{provider_auths_with_credentials, Config},
     credential_store::AppCredentialStore,
-};
-use rho_other_agents::claude_runtime::models::{
-    offered_models, CLAUDE_CODE_SOURCE_LABEL, CLAUDE_DEFAULT_MODEL_BADGE,
 };
 
 /// Answers `rho/model/list` with the models `params`' client may pick now,

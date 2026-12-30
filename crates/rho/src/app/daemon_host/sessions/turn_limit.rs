@@ -6,7 +6,7 @@ use rho_sdk::CancellationToken;
 use tokio::time::Instant;
 
 use super::super::LoadedSession;
-use crate::app::session_runtime::CancelCause;
+use rho_sessions::app::session_runtime::CancelCause;
 
 /// A turn's time limit (#1669), counted from when the daemon took its
 /// prompt, waiting for the session included: the limit is the caller's

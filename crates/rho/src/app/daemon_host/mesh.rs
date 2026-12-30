@@ -86,12 +86,11 @@ use crate::{
             supervisor::{Gone, Links, LoadLinks, Loaded},
             vouch as vouch_setting,
         },
-        peer_sessions::Unlinker,
     },
-    credential_store::UntrackedCredentialStore,
     daemon::DaemonPaths,
 };
 use rho_other_agents::permission::PermissionMode;
+use rho_sessions::{app::peer_sessions::Unlinker, credential_store::UntrackedCredentialStore};
 
 /// The daemon's answers to `rho/mesh/*`, and to a linked machine's
 /// session calls, which the machine hands out.

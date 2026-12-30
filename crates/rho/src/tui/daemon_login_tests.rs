@@ -2,8 +2,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol::LoginId;
 
 use super::{DaemonLogin, LoginSubject, PromptSource};
-use crate::app::endpoint_login::{HostLogin, SavedHost};
 use crate::tui::{tests::test_app, ComposerMode, PendingLoginComposer, PendingLoginStage};
+use rho_sessions::app::endpoint_login::{HostLogin, SavedHost};
 
 // Covers: Esc on a sign-in still preparing its prompt cancels it, and a
 // prompt the daemon sent before that cancel landed must not take the

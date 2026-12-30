@@ -2,10 +2,9 @@ use pretty_assertions::assert_eq;
 use rho_protocol as wire;
 
 use super::super::tests::{idle_feed, notice, saved, shown};
-use crate::app::{
-    daemon_host::sessions::feed::Feed, session_events::FeedEvent, session_runtime::IMPLEMENT_PLAN,
-};
+use crate::app::daemon_host::sessions::feed::Feed;
 use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_sessions::app::{session_events::FeedEvent, session_runtime::IMPLEMENT_PLAN};
 
 fn turn(id: &str) -> wire::TurnId {
     wire::TurnId::new(id)

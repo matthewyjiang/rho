@@ -65,7 +65,7 @@ fn probe_terminal_impl() -> std::io::Result<TerminalProbe> {
     write_probe_queries(&mut stdout)?;
 
     let stdin = std::io::stdin();
-    let _nonblocking = crate::stdio::NonblockingStdin::acquire()?;
+    let _nonblocking = rho_sessions::stdio::NonblockingStdin::acquire()?;
 
     let mut bytes = Vec::new();
     let mut probe = TerminalProbe::UNANSWERED;

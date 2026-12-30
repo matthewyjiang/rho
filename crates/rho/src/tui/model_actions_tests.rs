@@ -8,12 +8,10 @@ use rho_providers::model::provider_models::with_provider_models_cache_dir_for_te
 use rho_providers::reasoning::ReasoningLevel;
 
 use super::super::InteractiveModelSelection;
-use crate::{
-    config::agent_keys::ADVISOR_AGENT_ID,
-    config::agent_keys::DECISION_SCREEN_ID,
-    config::InternalAgentModelConfig,
-    model_aliases::ModelAliases,
-    tui::{tests::test_app, ComposerMode, Entry, StreamKind},
+use crate::tui::{tests::test_app, ComposerMode, Entry, StreamKind};
+use rho_sessions::{
+    config::agent_keys::ADVISOR_AGENT_ID, config::agent_keys::DECISION_SCREEN_ID,
+    config::InternalAgentModelConfig, model_aliases::ModelAliases,
 };
 
 fn aliases(entries: &[(&str, &str)]) -> ModelAliases {

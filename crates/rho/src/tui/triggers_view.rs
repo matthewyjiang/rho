@@ -29,11 +29,9 @@ use super::{
     render::truncate_one_line,
     App, ComposerMode, DefaultTerminal, PanelOverlay, Theme,
 };
-use crate::app::{
-    daemon_client::Daemon,
-    triggers::{facts, when, Standing},
-};
+use crate::app::daemon_client::Daemon;
 use rho_other_agents::subagent::unix_now_secs;
+use rho_sessions::app::triggers::{facts, when, Standing};
 
 /// An answer to a request of the view's.
 enum Answer {

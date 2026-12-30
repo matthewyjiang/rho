@@ -9,10 +9,8 @@ use super::{
     stored::{self, Journaled, NotSaved},
     SecretSync,
 };
-use crate::{
-    app::daemon_host::settings::ConfigStore,
-    config::{mcp_server, restore_mcp_servers, ConfigDocument},
-};
+use crate::app::daemon_host::settings::ConfigStore;
+use rho_sessions::config::{mcp_server, restore_mcp_servers, ConfigDocument};
 
 /// A server a revert may restore, with its stored secrets.
 struct Restoring {

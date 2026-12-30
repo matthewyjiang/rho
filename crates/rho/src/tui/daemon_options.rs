@@ -13,8 +13,8 @@ use super::{
     settings_screen::ConfigPage,
     App, CommandInvocation, ComposerMode, Entry, UiPicker,
 };
-use crate::app::{reasoning_from_wire, OfferedModels};
 use rho_other_agents::permission::PermissionMode;
+use rho_sessions::app::{reasoning_from_wire, OfferedModels};
 
 /// Resolve only advertised identities (or their unique labels). Local aliases,
 /// credentials and catalog capabilities are not the daemon's choices; a
@@ -294,7 +294,7 @@ impl App {
             .filter(|fast| fast.enabled)
             .map(|_| rho_sdk::model::ServiceTier::Priority);
         self.info.runtime.added_dirs =
-            crate::added_dirs::AddedDirs::reported(options.added_dirs.clone());
+            rho_sessions::added_dirs::AddedDirs::reported(options.added_dirs.clone());
         // Metadata is display-only; the daemon's options are never normalized
         // here.
         self.model_metadata = super::reasoning_metadata::cached_metadata(
@@ -640,7 +640,7 @@ impl App {
     fn next_permission_mode(&mut self) -> anyhow::Result<Option<PermissionMode>> {
         if self.auto_needs_a_classifier() {
             let path = self.info.services.config_repository.configured_path()?;
-            if crate::settled_file::is_being_saved(&path) {
+            if rho_sessions::settled_file::is_being_saved(&path) {
                 anyhow::bail!("{} is still being saved; try again", path.display());
             }
         }

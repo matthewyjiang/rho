@@ -12,8 +12,8 @@ use rho_protocol::{
 };
 
 use super::Sessions;
-use crate::config::mcp::McpConfig;
-use crate::{
+use rho_sessions::config::mcp::McpConfig;
+use rho_sessions::{
     app::session_mcp::SessionMcp,
     tools::mcp::{McpCatalogError, McpResourceContent},
 };

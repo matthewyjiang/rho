@@ -10,16 +10,14 @@ use rho_protocol::{
 use rho_sdk::SessionId;
 
 use super::{Asker, Brought, CutOff, Message, Queue};
-use crate::app::{
-    daemon_host::{
-        jobs::SessionJob,
-        sessions::{
-            errors::being_deleted, mode_cap, reopen::parse_session, start::trust_mismatch, Entered,
-            Hold, LoadedSession, SessionLimit, Sessions, TurnSlot,
-        },
+use crate::app::daemon_host::{
+    jobs::SessionJob,
+    sessions::{
+        errors::being_deleted, mode_cap, reopen::parse_session, start::trust_mismatch, Entered,
+        Hold, LoadedSession, SessionLimit, Sessions, TurnSlot,
     },
-    peer_sessions::PeerTurnEnd,
 };
+use rho_sessions::app::peer_sessions::PeerTurnEnd;
 
 /// The error a prompt answers in a session with a turn under way, or whose
 /// queue is about to start one.
@@ -296,7 +294,7 @@ impl Sessions {
 
 impl LoadedSession {
     /// Whether `message` starts with a `/command` the session lists now, as
-    /// [`session_commands::resolve`](crate::app::session_commands::resolve)
+    /// [`session_commands::resolve`](rho_sessions::app::session_commands::resolve)
     /// finds it: after any context, and in either case. A `$skill` it
     /// mentions is part of a message like any other.
     fn lists_command(&self, message: &Message) -> bool {

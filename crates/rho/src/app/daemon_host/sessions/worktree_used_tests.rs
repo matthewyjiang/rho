@@ -18,11 +18,13 @@ use crate::{
         },
     },
     git::test_git::git,
-    workspace::{ProjectTrust, ProjectTrusts},
-    worktree::Start,
 };
 use rho_other_agents::permission::PermissionMode;
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::{
+    workspace::{ProjectTrust, ProjectTrusts},
+    worktree::Start,
+};
 
 const HOUR: u64 = 60 * 60;
 
@@ -51,11 +53,11 @@ impl Fixture {
         git(&repository, &["commit", "--quiet", "-m", "base"]);
         let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
         let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
-        let added = crate::worktree::add(
+        let added = rho_sessions::worktree::add(
             &sessions.worktrees.root,
             &repository,
             Start::Head,
-            crate::worktree::Allowed::Nothing,
+            rho_sessions::worktree::Allowed::Nothing,
         )
         .await
         .unwrap();
@@ -265,7 +267,7 @@ async fn a_checkout_for_a_read_stays_with_another_session_in_it() {
         let (path, opening) = (fixture.path.clone(), std::sync::Mutex::new(None));
         *fixture.sessions.worktrees.at_delete_step.lock().unwrap() = Some(Box::new(move |step| {
             if step == Step::Checked {
-                *opening.lock().unwrap() = Some(crate::worktree::opening(&path));
+                *opening.lock().unwrap() = Some(rho_sessions::worktree::opening(&path));
             }
         }));
     };
@@ -367,7 +369,7 @@ async fn a_half_added_worktree_with_a_session_open_in_it_is_left_alone() {
         .unwrap()
         .modified()
         .unwrap();
-    let opening = crate::worktree::opening(&fixture.path);
+    let opening = rho_sessions::worktree::opening(&fixture.path);
 
     let sessions = &fixture.sessions;
     let opened = sessions

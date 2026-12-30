@@ -15,7 +15,7 @@ use rho_protocol::{
 };
 
 use super::{catalog::summary_to_wire, Sessions};
-use crate::{
+use rho_sessions::{
     app::row_locations,
     session::{
         catalog,
@@ -47,7 +47,7 @@ impl Sessions {
             limit,
         })
         .map_err(refused)?;
-        let root = crate::session::session_root_in(&self.rho_home);
+        let root = rho_sessions::session::session_root_in(&self.rho_home);
         let stopping = self.stopping.clone();
         let jobs = self.jobs.clone();
         let searched = tokio::task::spawn_blocking(move || {

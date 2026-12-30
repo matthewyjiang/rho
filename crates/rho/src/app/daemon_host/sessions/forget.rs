@@ -13,14 +13,12 @@ use std::collections::{HashMap, HashSet};
 use rho_sdk::SessionId;
 
 use super::{store::store_blocking, t3_wake::WakeSignal, Sessions};
-use crate::{
-    app::daemon_host::{
-        jobs::{JobSubject, Presence},
-        wire::session_to_wire,
-    },
-    session::Session as StoredSession,
+use crate::app::daemon_host::{
+    jobs::{JobSubject, Presence},
+    wire::session_to_wire,
 };
 use rho_pull_requests::WATCH_POLL;
+use rho_sessions::session::Session as StoredSession;
 
 impl Sessions {
     /// Drops everything the daemon keeps of session `id`, which is gone:

@@ -5,7 +5,7 @@
 //! [`SpendCache`] keeps the last reports for the session, so reopening paints
 //! them at once while a fresh read runs, and only the first open shows a
 //! spinner. `c` copies the visible report as plain text. Aggregation lives in
-//! `crate::usage::report`; line layout lives in `spend_view`.
+//! `rho_sessions::usage::report`; line layout lives in `spend_view`.
 
 use std::{borrow::Cow, sync::Arc, time::Instant};
 
@@ -21,7 +21,9 @@ use super::{
     theme::Theme,
     App, ComposerMode, PanelOverlay,
 };
-use crate::usage::report::{catalog_route_pricing, load_spend_reports, SpendRange, SpendReports};
+use rho_sessions::usage::report::{
+    catalog_route_pricing, load_spend_reports, SpendRange, SpendReports,
+};
 
 const TITLE: &str = "Spend";
 const FOOTER: &str = "Tab range  c copy  Enter/Esc close";
@@ -177,7 +179,7 @@ impl PanelBody for SpendOverlay {
 
 /// Read the default ledger and build every range. Runs on a blocking thread.
 fn read_default_ledger() -> LoadResult {
-    let path = crate::paths::usage_database_path().map_err(|error| error.to_string())?;
+    let path = rho_sessions::paths::usage_database_path().map_err(|error| error.to_string())?;
     let now = chrono::Local::now().naive_local();
     load_spend_reports(&path, &chrono::Local, now, catalog_route_pricing)
         .map(Arc::new)

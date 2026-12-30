@@ -35,7 +35,7 @@ impl CredentialStore for NoEnvironment {
 /// Applies `cli`'s overrides to `config` as `rho doctor` does, on an empty
 /// model cache and credential store of the test's own, never the machine's.
 fn apply_on_an_empty_machine(
-    config: &mut crate::config::Config,
+    config: &mut rho_sessions::config::Config,
     cli: &Cli,
 ) -> anyhow::Result<Option<crate::app::cli_config::ProviderWithoutModel>> {
     let cache = tempfile::tempdir().unwrap();
@@ -127,7 +127,7 @@ async fn collect_probes_times_out_slow_tasks() {
 // Owner: CLI (pure selection)
 #[test]
 fn provider_override_with_empty_cache_still_selects_the_host() {
-    let mut config = crate::config::Config::default();
+    let mut config = rho_sessions::config::Config::default();
     let cli = Cli::try_parse_from(["rho", "--provider", "ollama", "doctor"]).unwrap();
     let named = apply_on_an_empty_machine(&mut config, &cli).unwrap();
     assert_eq!(
@@ -146,7 +146,7 @@ fn provider_override_with_empty_cache_still_selects_the_host() {
 // Owner: CLI (pure selection)
 #[test]
 fn unknown_provider_override_still_errors() {
-    let mut config = crate::config::Config::default();
+    let mut config = rho_sessions::config::Config::default();
     let cli = Cli::try_parse_from(["rho", "--provider", "not-a-real-host", "doctor"]).unwrap();
     let err = apply_on_an_empty_machine(&mut config, &cli).unwrap_err();
     assert!(
@@ -155,8 +155,8 @@ fn unknown_provider_override_still_errors() {
     );
 }
 
-fn model_aliases(pairs: &[(&str, &str)]) -> crate::model_aliases::ModelAliases {
-    crate::model_aliases::ModelAliases::from_entries(
+fn model_aliases(pairs: &[(&str, &str)]) -> rho_sessions::model_aliases::ModelAliases {
+    rho_sessions::model_aliases::ModelAliases::from_entries(
         pairs
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))
@@ -190,9 +190,9 @@ fn doctor_overrides_reject_errors_that_run_rejects() {
             "@other",
         ),
     ] {
-        let mut config = crate::config::Config {
+        let mut config = rho_sessions::config::Config {
             model_aliases: model_aliases(aliases),
-            ..crate::config::Config::default()
+            ..rho_sessions::config::Config::default()
         };
         let cli = Cli::try_parse_from(args).unwrap();
         assert!(

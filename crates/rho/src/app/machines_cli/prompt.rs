@@ -6,7 +6,7 @@ use std::{
     io::{self, IsTerminal as _, Write as _},
 };
 
-use crate::app::shutdown_signal::ShutdownSignals;
+use rho_sessions::app::shutdown_signal::ShutdownSignals;
 
 /// The person left: Ctrl+C, or no more input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -40,7 +40,7 @@ pub(super) struct Person {
 impl Person {
     /// Whether there is a terminal to ask at.
     pub(super) fn can_answer() -> bool {
-        crate::stdio::stdin_is_terminal() && io::stdout().is_terminal()
+        rho_sessions::stdio::stdin_is_terminal() && io::stdout().is_terminal()
     }
 
     /// From here on, leaving ends the process only once the caller lets it.

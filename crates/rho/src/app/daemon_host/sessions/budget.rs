@@ -92,8 +92,8 @@ use super::{
     turn::{DaemonView, NotAccepted},
     LoadedSession,
 };
-use crate::app::agent_concurrency::{Budget, RuntimePermits};
 use rho_other_agents::acp_runtime::agent_tools::AgentRequest;
+use rho_sessions::app::agent_concurrency::{Budget, RuntimePermits};
 
 /// What a turn runs with in the budget.
 pub(super) enum Slot {

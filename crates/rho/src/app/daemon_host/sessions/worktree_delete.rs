@@ -55,15 +55,13 @@ use super::{
     worktree_used::used_at,
     Sessions,
 };
-use crate::{
-    app::daemon_host::{
-        jobs::{unix_now, JobRecord, JobSubject, Removed, RemovedWorktree},
-        wire::session_to_wire,
-    },
-    worktree::{
-        forget_all, identify, is_held_open, left_of, remove_tree, survey, Aside, Folder, Head,
-        NotForgotten, Survey, Unfit, Unowned, WorktreeError,
-    },
+use crate::app::daemon_host::{
+    jobs::{unix_now, JobRecord, JobSubject, Removed, RemovedWorktree},
+    wire::session_to_wire,
+};
+use rho_sessions::worktree::{
+    forget_all, identify, is_held_open, left_of, remove_tree, survey, Aside, Folder, Head,
+    NotForgotten, Survey, Unfit, Unowned, WorktreeError,
 };
 
 /// A folder nothing else checks, deletes or opens a session of its own in
@@ -204,7 +202,7 @@ impl Sessions {
                     // takes long.
                     drop(checking);
                     let _measuring = self.worktrees.sizes.acquire().await;
-                    folder.bytes = Some(crate::worktree::size(&path).await);
+                    folder.bytes = Some(rho_sessions::worktree::size(&path).await);
                 }
                 Some(folder)
             }
@@ -476,7 +474,7 @@ impl Sessions {
         // What an older daemon left of a single worktree once git forgot it,
         // which it didn't mark: worktrees still in there are none of the
         // session's, and must not be recorded in place of its own.
-        let linked = crate::worktree::present(&deleted.join(".git"));
+        let linked = rho_sessions::worktree::present(&deleted.join(".git"));
         let linked = linked.map_err(|error| error.to_string())?;
         if matches!(recorded, Some(Removed::Worktree(_))) && !linked {
             self.sweep_later(deleted.to_owned());
@@ -636,7 +634,7 @@ impl Sessions {
         self.reached(Step::Identified);
         let mut unowned = None;
         if let (Folder::Worktree(..), None) = (&found, job) {
-            unowned = match crate::worktree::read(path.to_owned()).await {
+            unowned = match rho_sessions::worktree::read(path.to_owned()).await {
                 Ok(read) => Some(read),
                 Err(error) => return unknown(refusal(error.into())),
             };
@@ -694,12 +692,12 @@ impl Sessions {
             cwds.iter()
                 .any(|cwd| cwd.starts_with(path) || cwd.starts_with(at))
         };
-        match cwds.get_or_init(crate::process_cwds::scan).await {
+        match cwds.get_or_init(rho_sessions::process_cwds::scan).await {
             Some(cwds) => {
                 // A shared look may have met the git of this very check, which
                 // is done by now.
                 if works_here(cwds)
-                    && crate::process_cwds::scan()
+                    && rho_sessions::process_cwds::scan()
                         .await
                         .is_none_or(|cwds| works_here(&cwds))
                 {
@@ -894,12 +892,12 @@ async fn no_longer_registered(path: &Path, job: &JobRecord) -> Result<(), Worktr
     // It was a folder of worktrees, of repositories below its origin: git
     // keeps none at the folder itself.
     let was_folder = matches!(job.removed_worktree(), Some(Removed::Folder(_)))
-        || !crate::worktree::in_repository(origin).await
-            && crate::worktree::holds_repositories(origin);
+        || !rho_sessions::worktree::in_repository(origin).await
+            && rho_sessions::worktree::holds_repositories(origin);
     if was_folder {
         return Ok(());
     }
-    let error = match crate::worktree::lists(origin, path).await {
+    let error = match rho_sessions::worktree::lists(origin, path).await {
         Ok(false) => return Ok(()),
         Ok(true) => format!(
             "its `.git` file is lost, but git still keeps the worktree; run `git worktree repair` in {}",
@@ -939,12 +937,13 @@ async fn removed_as(found: &Folder, job: &JobRecord) -> Option<Removed> {
             let found = async {
                 // Else it was a folder of worktrees, whose branches aren't
                 // known any more: one of them alone would be another folder.
-                let place = crate::worktree::place_in_repository(&worktree.origin).await?;
+                let place = rho_sessions::worktree::place_in_repository(&worktree.origin).await?;
                 if worktree.path.join(place) != job.workspace {
                     return Ok(None);
                 }
-                let tip = crate::worktree::tip_of(&worktree.origin, &worktree.branch).await?;
-                let git_dir = crate::worktree::git_dir_of(&worktree.origin).await?;
+                let tip =
+                    rho_sessions::worktree::tip_of(&worktree.origin, &worktree.branch).await?;
+                let git_dir = rho_sessions::worktree::git_dir_of(&worktree.origin).await?;
                 Ok::<_, WorktreeError>(tip.map(|commit| (commit, git_dir)))
             };
             match found.await {

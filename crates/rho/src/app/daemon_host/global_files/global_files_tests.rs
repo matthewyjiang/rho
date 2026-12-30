@@ -9,11 +9,11 @@ use rho_protocol::{
 use tempfile::TempDir;
 
 use super::{super::text_file::revision, *};
-use crate::{
+use rho_atomic_file::meanwhile::before_next;
+use rho_sessions::{
     prompt::agents_md::{append_instruction, lock_instructions},
     prompt_templates::{self, PromptTemplates},
 };
-use rho_atomic_file::meanwhile::before_next;
 
 /// A temporary home, never the process's own.
 struct Home {
@@ -215,7 +215,7 @@ fn a_template_file_cannot_name_anything_outside_the_folder() {
 #[test]
 fn a_write_conflicts_with_another_rho_holding_the_lock() {
     let home = Home::with(&[("a.md", "old")]);
-    let path = crate::paths::user_agents_md(home.path());
+    let path = rho_sessions::paths::user_agents_md(home.path());
     fs::write(&path, "old").unwrap();
 
     let held = lock_instructions(&path, &home.locks()).unwrap();
@@ -256,7 +256,7 @@ fn a_write_conflicts_with_another_rho_holding_the_lock() {
         drop(held);
     }
 
-    let held = crate::edit_lock::acquire_edit_lock(&home.folder).unwrap();
+    let held = rho_sessions::edit_lock::acquire_edit_lock(&home.folder).unwrap();
     assert_eq!(
         home.edit("a.md", "a", "new"),
         Err(ErrorCode::ConfigConflict)
@@ -327,7 +327,7 @@ fn links_are_written_through_and_deleted_alone() {
     .unwrap();
     assert_eq!(home.files(), owned(&[("added.md", "added")]));
 
-    let instructions = crate::paths::user_agents_md(home.path());
+    let instructions = rho_sessions::paths::user_agents_md(home.path());
     let target = home.path().join("AGENTS.md");
     symlink(&target, &instructions).unwrap();
     assert_eq!(home.set_instructions(None, Some("created")), Ok(()));
@@ -374,7 +374,7 @@ fn files_keep_their_mode_and_read_only_ones_their_text() {
     assert_eq!(
         (
             mode(&home.folder.join("added.md")),
-            mode(&crate::paths::user_agents_md(home.path())),
+            mode(&rho_sessions::paths::user_agents_md(home.path())),
             mode(&home.folder.join("moved.md")),
         ),
         (mode(&reference), mode(&reference), 0o664)
@@ -532,7 +532,7 @@ fn the_list_shows_what_a_session_in_the_workspace_uses() {
 fn an_edit_saved_meanwhile_is_a_conflict_and_stays() {
     for text in [Some("new"), None] {
         let home = Home::with(&[]);
-        let path = crate::paths::user_agents_md(home.path());
+        let path = rho_sessions::paths::user_agents_md(home.path());
         fs::write(&path, "old").unwrap();
         let theirs = path.clone();
         before_next(move || fs::write(theirs, "theirs").unwrap());

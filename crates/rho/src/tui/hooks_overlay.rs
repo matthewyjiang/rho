@@ -25,7 +25,7 @@ use super::{
     theme::Theme,
     App, ComposerMode, PanelOverlay,
 };
-use crate::hooks::{
+use rho_sessions::hooks::{
     HookActivityView, HookContractView, HookListedStatus, HookReport, InvalidHooksFileView,
 };
 

@@ -83,8 +83,10 @@ fn token_reads_bypass_cached_hits_and_misses_through_the_application_wrapper() {
         };
         cached.save(&store.cached).unwrap();
         current.save(&store.current).unwrap();
-        let store =
-            crate::credential_store::notifying_store(Arc::new(store), CredentialStoreBackend::Os);
+        let store = rho_sessions::credential_store::notifying_store(
+            Arc::new(store),
+            CredentialStoreBackend::Os,
+        );
         (
             case,
             TokenSet::load(store.as_ref())

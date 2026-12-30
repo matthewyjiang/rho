@@ -34,14 +34,14 @@ use super::{
     },
     prompt_of, AcpTurns, PromptSave, TurnPrompt, UnsentPrompt,
 };
-use crate::app::{
-    prompt_content::PromptContext,
-    session_runtime::{Turn, TurnStart},
-};
 use rho_other_agents::{
     ambient::Ambient,
     cli_runtime::{CliPrompt, PromptKind},
     run_artifacts::PromptRecord,
+};
+use rho_sessions::app::{
+    prompt_content::PromptContext,
+    session_runtime::{Turn, TurnStart},
 };
 
 /// What the agent reads after the results a delivery turn's prompt carries:

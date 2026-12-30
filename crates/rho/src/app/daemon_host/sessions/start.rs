@@ -40,7 +40,7 @@ use super::{
     stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, SessionLimit,
     Sessions, TurnKind, TurnLimit, TurnSlot, TurnTask,
 };
-use crate::{
+use rho_sessions::{
     app::{
         peer_sessions::PeerInbox, prompt_content::Prompt, session_address::Addressed,
         session_runtime::CancelCause, unix_ms,

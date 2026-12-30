@@ -2,7 +2,7 @@
 //! session-control core's actions, and over HTTP the webhook watch tools.
 //! Routing (`remotes/`) and the watches (`watch/`) both decide by it.
 
-use crate::session::command::Action;
+use rho_sessions::session::command::Action;
 
 const WATCH: &str = "watch";
 const UNWATCH: &str = "unwatch";

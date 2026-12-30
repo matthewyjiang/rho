@@ -18,11 +18,11 @@ use super::{
     turn_end::TurnEnd,
     App, CardFold, DefaultTerminal, Entry, HerdrState, StatusSource, StreamKind, ToolEntry,
 };
-use crate::presentation::{
+use rho_protocol::display::Presentation;
+use rho_sessions::presentation::{
     compaction::compaction_call_id,
     view_model_event::{compact_finished_event, compact_started_event, ViewModelEvent},
 };
-use rho_protocol::display::Presentation;
 
 /// A turn of the followed daemon session that a `/compact` or `/handoff`
 /// prompt started: the turn is the compaction, and shows as one.

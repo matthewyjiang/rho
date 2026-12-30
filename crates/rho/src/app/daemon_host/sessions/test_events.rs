@@ -5,13 +5,13 @@ use rho_sdk::{
     HostInputRequest, HostInputResponse, HostQuestion, PathScope, SelectionMode, ToolCallId,
 };
 
-use crate::{
+use rho_other_agents::permission::PermissionMode;
+use rho_sessions::{
     app::session_runtime::{
         ApprovalId, PlanApprovalId, PlanApprovalRequest, SecretAskId, SessionEvent,
     },
     tools::request_secret::{SecretRequest, SecretTarget},
 };
-use rho_other_agents::permission::PermissionMode;
 
 pub(super) fn approval(n: u64) -> SessionEvent {
     SessionEvent::ApprovalRequested {
@@ -53,8 +53,8 @@ pub(super) fn plan_withdrawn(n: u64) -> SessionEvent {
 /// The session's target for the secret `TOKEN`, as the first turn asks.
 pub(super) fn secret_target() -> SecretTarget {
     SecretTarget {
-        name: crate::session_secrets::EnvName::parse("TOKEN").unwrap(),
-        turn: crate::session_environment::SecretsView::default().turn(),
+        name: rho_sessions::session_secrets::EnvName::parse("TOKEN").unwrap(),
+        turn: rho_sessions::session_environment::SecretsView::default().turn(),
     }
 }
 

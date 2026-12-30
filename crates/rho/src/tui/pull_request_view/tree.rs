@@ -11,7 +11,7 @@ use std::{
 use rho_protocol::{JobId, JobKind, JobSummary, SessionId};
 
 use super::super::{daemon_job, session_states::newest_jobs};
-use crate::agent::LEAD_AGENT_ID;
+use rho_sessions::agent::LEAD_AGENT_ID;
 
 /// A session whose pull requests the list has.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -34,7 +34,7 @@ use rho_sdk::{
 use tokio::task::JoinHandle;
 
 use super::awaited::AwaitedWork;
-use crate::{
+use rho_sessions::{
     app::session_runtime::{BackgroundWait, CommandRejected, SessionRuntime, SessionTools},
     tools::agent::HostContract,
 };

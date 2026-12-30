@@ -36,25 +36,22 @@ use super::{
     worktree::{Restore, Restored},
     writing, LoadedSession, SessionJobRecord, Sessions, TurnSlot,
 };
-use crate::{
-    agent::AgentCatalog,
-    app::{
-        daemon_host::{
-            jobs::{JobId, JobRecord, Keeping, SessionJob},
-            wire::session_from_wire,
-        },
-        session_address::Addressed,
-        session_runtime::kept_model,
-    },
+use crate::app::daemon_host::{
+    jobs::{JobId, JobRecord, Keeping, SessionJob},
+    wire::session_from_wire,
 };
-use crate::{
+use rho_other_agents::grant_limits::ModeCap;
+use rho_sessions::{
+    agent::AgentCatalog,
+    app::{session_address::Addressed, session_runtime::kept_model},
+};
+use rho_sessions::{
     session::{
         InUseBy, SavedAgent, SavedRoot, Session as StoredSession, SessionEngine, SessionInUse,
         SessionOrigin,
     },
     workspace::{ProjectTrust, ProjectTrusts},
 };
-use rho_other_agents::grant_limits::ModeCap;
 
 impl Sessions {
     /// The session `id` names, loaded: one the daemon has loaded, which
@@ -166,7 +163,7 @@ impl Sessions {
         let stored = saved_session(id, SavedFor::Turns).await?;
         self.refuse_half_back(stored.cwd())?;
         // Until it is loaded: its folder may be another session's worktree.
-        let _opening = crate::worktree::opening(stored.cwd());
+        let _opening = rho_sessions::worktree::opening(stored.cwd());
         drop(another);
         let (record, recorded): (_, fn(JobRecord) -> SessionJobRecord) = match last {
             Some(record) => (record, SessionJobRecord::Reuse),

@@ -9,7 +9,7 @@
 //! once the session's tool sources loaded, if the first ran before they had.
 
 use super::{daemon_session::DaemonMcp, file_picker::PathTokenSource, App, ComposerMode};
-use crate::{
+use rho_sessions::{
     commands,
     tools::mcp::{catalog::McpPrompt, prompt_command, McpCompletionSupport, McpResource},
 };

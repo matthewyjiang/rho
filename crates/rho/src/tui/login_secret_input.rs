@@ -1,8 +1,8 @@
 //! Secret API-key collection for interactive provider login.
 
 use super::custom_provider_login::ProxySignIn;
-use crate::app::endpoint_login::HostLogin;
 use rho_providers::{model::catalog::LoginTarget, provider::AuthMode};
+use rho_sessions::app::endpoint_login::HostLogin;
 
 use super::{
     composer_chrome,

@@ -6,7 +6,7 @@
 //! [`SessionControl`] serves eight actions ([`Action`]): `list`, `read`,
 //! `new`, `prompt`, `steer`, `cancel`, `wait`, and `answer`. Each call
 //! carries its [`Caller`]: the transport's [`Grant`], narrowed by the scope of the
-//! session that calls, and that session's depth (`crate::caller_context`).
+//! session that calls, and that session's depth (`rho_sessions::caller_context`).
 //! The core enforces it: the access the action needs, the workspaces the
 //! grant reaches, the nesting depth a start reaches ([`Limits::max_depth`]),
 //! and how many sessions each holder may have running
@@ -95,16 +95,16 @@ use super::{
     daemon_cli::Unreachable,
     daemon_client::{Daemon, DaemonError},
 };
-use crate::app::session_address::Addressed;
 use crate::{
-    app::{
-        mesh::{
-            reach::{HopCount, MeshReach},
-            supervisor::LinkUnavailable,
-        },
-        peer_sessions::Registration,
+    app::mesh::{
+        reach::{HopCount, MeshReach},
+        supervisor::LinkUnavailable,
     },
     daemon::ConnectAs,
+};
+use rho_sessions::app::session_address::Addressed;
+use rho_sessions::{
+    app::peer_sessions::Registration,
     session::command::{
         params::{
             self, AnswerParams, AnswerResult, CancelParams, CancelResult, ListParams, NewParams,
@@ -132,7 +132,6 @@ mod router;
 mod transcript;
 
 pub(crate) use super::daemon_cli::Reach;
-use super::session_policy::{Caller, Grant, Holder, Limits, MachineReach, Refusal};
 pub(crate) use act::{FrontEnds, OutsideCaller, OutsideGrant};
 use check::CheckedCall;
 pub(crate) use check::{ActedOn, Checked};
@@ -141,6 +140,7 @@ pub(crate) use evidence::{Covered, HistoryOn};
 use follow::Via;
 pub(crate) use follow::{look, Connect, Follow, FollowEnd, Followed, Look, NewsKey};
 pub(crate) use lead_folder::{serve_lead_folders, LeadFolders};
+use rho_sessions::app::session_policy::{Caller, Grant, Holder, Limits, MachineReach, Refusal};
 pub(crate) use router::MachineError;
 use router::{Reached, Routed, Sender, Target};
 
@@ -742,7 +742,7 @@ impl SessionControl {
         caller
             .environment
             .iter()
-            .filter(|(name, _)| !crate::caller_context::ENV_NAMES.contains(name))
+            .filter(|(name, _)| !rho_sessions::caller_context::ENV_NAMES.contains(name))
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .chain(
                 caller

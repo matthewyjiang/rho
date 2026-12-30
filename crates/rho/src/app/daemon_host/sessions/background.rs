@@ -26,7 +26,9 @@ use super::{
     background_history::{LoadHistory, Sighting},
     LoadedSession, Sessions,
 };
-use crate::{
+use rho_other_agents::subagent::RunState;
+use rho_pull_requests::PullRequestInbox;
+use rho_sessions::{
     app::{
         lost_processes::LostKind,
         lost_work::LostInbox,
@@ -42,8 +44,6 @@ use crate::{
         workflow_tracker::{WorkflowRailSummary, WorkflowRunTracker},
     },
 };
-use rho_other_agents::subagent::RunState;
-use rho_pull_requests::PullRequestInbox;
 use rho_workflow::{RunLifecycle, WorkflowOutcome};
 
 /// A loaded session's background work, read without its runtime's lock.
@@ -445,7 +445,7 @@ impl SessionBackground {
                 let run_id = run.parse().map_err(|error| format!("{error}"))?;
                 let rho_home =
                     rho_other_agents::paths::rho_dir().map_err(|error| format!("{error:#}"))?;
-                crate::app::session_workflows::cancel::request_cancellation(
+                rho_sessions::app::session_workflows::cancel::request_cancellation(
                     &rho_home,
                     run_id,
                     row.lifecycle,

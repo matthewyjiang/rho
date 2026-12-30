@@ -14,18 +14,18 @@ pub(crate) struct DaemonLaunch {
     pub(crate) setup: rho_protocol::SessionSetup,
     /// The launch's settled config, which the session it starts in shows
     /// its options from until its first prompt opens it in the daemon.
-    pub(crate) config: std::sync::Arc<crate::config::Config>,
+    pub(crate) config: std::sync::Arc<rho_sessions::config::Config>,
     /// The agent the launch bound, whose model policy a session `/new`
     /// opens takes over `config.toml` as it is then.
-    pub(crate) definition: std::sync::Arc<crate::agent::AgentDefinition>,
+    pub(crate) definition: std::sync::Arc<rho_sessions::agent::AgentDefinition>,
     /// The settings the launch's flags chose, whose values `config` holds:
     /// every new session takes them over `config.toml`.
-    pub(crate) flags: crate::app::SettingOrigins,
-    /// `config.toml` as the launch read it ([`crate::app::read_config_file`]).
-    pub(crate) config_file: std::sync::Arc<crate::config::Config>,
+    pub(crate) flags: rho_sessions::app::SettingOrigins,
+    /// `config.toml` as the launch read it ([`rho_sessions::app::read_config_file`]).
+    pub(crate) config_file: std::sync::Arc<rho_sessions::config::Config>,
     /// The tools the launch bound its agent to, which decide the commands a
     /// new session lists; `None` for an agent on another runtime.
-    pub(crate) capabilities: Option<std::sync::Arc<crate::agent::AgentCapabilities>>,
+    pub(crate) capabilities: Option<std::sync::Arc<rho_sessions::agent::AgentCapabilities>>,
 }
 
 impl DaemonLaunch {
@@ -53,9 +53,12 @@ impl DaemonLaunch {
     /// says why with its first prompt.
     pub(crate) fn config_now(
         &self,
-    ) -> Option<(crate::config::Config, std::sync::Arc<crate::config::Config>)> {
-        let read = crate::app::read_config_file().and_then(|file| {
-            let settled = crate::app::config_for_new_session(&file, &self.definition)?;
+    ) -> Option<(
+        rho_sessions::config::Config,
+        std::sync::Arc<rho_sessions::config::Config>,
+    )> {
+        let read = rho_sessions::app::read_config_file().and_then(|file| {
+            let settled = rho_sessions::app::config_for_new_session(&file, &self.definition)?;
             Ok((settled, std::sync::Arc::new(file)))
         });
         read.inspect_err(|error| {
@@ -73,9 +76,9 @@ impl DaemonLaunch {
     pub(crate) fn made_on(
         &self,
         change: &rho_protocol::SessionChange,
-    ) -> Option<std::sync::Arc<crate::config::Config>> {
-        crate::app::SettingOrigins::moves_a_setting(change).then(|| {
-            crate::app::read_config_file()
+    ) -> Option<std::sync::Arc<rho_sessions::config::Config>> {
+        rho_sessions::app::SettingOrigins::moves_a_setting(change).then(|| {
+            rho_sessions::app::read_config_file()
                 .map(std::sync::Arc::new)
                 .unwrap_or_else(|_| std::sync::Arc::clone(&self.config_file))
         })

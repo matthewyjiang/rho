@@ -8,31 +8,29 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::{
-    cli::{Cli, PluginsCommand, PluginsScope},
-    plugins::{
-        discover_with_trust,
-        git_source::{short_commit, GitPrompts, InstallSource},
-        manage::{self, InstallMode, NamedPlugin, UpdateOutcome, UpdateReport, UpdateSelection},
-        PluginLoadReport, PluginScope, PluginStatus, TRUST_PROJECT_PLUGINS_ENV,
-    },
+use crate::cli::{Cli, PluginsCommand, PluginsScope};
+use rho_sessions::plugins::{
+    discover_with_trust,
+    git_source::{short_commit, GitPrompts, InstallSource},
+    manage::{self, InstallMode, NamedPlugin, UpdateOutcome, UpdateReport, UpdateSelection},
+    PluginLoadReport, PluginScope, PluginStatus, TRUST_PROJECT_PLUGINS_ENV,
 };
 
 pub(super) fn run(command: &PluginsCommand, _cli: &Cli) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
     let home = rho_other_agents::paths::home_dir();
     let rho_home = rho_other_agents::paths::rho_dir().ok();
-    let trust = crate::workspace::ProjectTrusts::of_this_process().plugins;
+    let trust = rho_sessions::workspace::ProjectTrusts::of_this_process().plugins;
 
     match command {
         PluginsCommand::List { json } => {
             let discovery = discover_with_trust(&cwd, home.as_deref(), rho_home.as_deref(), trust);
-            crate::plugins::log(&discovery.report);
+            rho_sessions::plugins::log(&discovery.report);
             print_list(&discovery.report, *json)
         }
         PluginsCommand::Inspect { name, json } => {
             let discovery = discover_with_trust(&cwd, home.as_deref(), rho_home.as_deref(), trust);
-            crate::plugins::log(&discovery.report);
+            rho_sessions::plugins::log(&discovery.report);
             print_inspect(&discovery.report, name, *json)
         }
         PluginsCommand::Install {
@@ -239,7 +237,7 @@ fn require_home(home: Option<&Path>) -> anyhow::Result<&Path> {
 
 fn confirm_remove(name: &str) -> anyhow::Result<bool> {
     use std::io::{self, IsTerminal, Write};
-    if !crate::stdio::stdin_is_terminal() || !io::stdout().is_terminal() {
+    if !rho_sessions::stdio::stdin_is_terminal() || !io::stdout().is_terminal() {
         anyhow::bail!(
             "refusing to remove `{name}` without --yes when not running in an interactive terminal"
         );
@@ -254,12 +252,12 @@ fn confirm_remove(name: &str) -> anyhow::Result<bool> {
 
 #[derive(Serialize)]
 struct PluginsListDocument<'a> {
-    plugins: &'a [crate::plugins::PluginReportEntry],
+    plugins: &'a [rho_sessions::plugins::PluginReportEntry],
 }
 
 #[derive(Serialize)]
 struct PluginInspectDocument<'a> {
-    plugin: &'a crate::plugins::PluginReportEntry,
+    plugin: &'a rho_sessions::plugins::PluginReportEntry,
 }
 
 fn print_list(report: &PluginLoadReport, json: bool) -> anyhow::Result<()> {
@@ -349,7 +347,7 @@ fn print_inspect(report: &PluginLoadReport, name: &str, json: bool) -> anyhow::R
     println!("location: {}", plugin.root);
     println!(
         "supported_components: {}",
-        crate::plugins::SUPPORTED_COMPONENTS
+        rho_sessions::plugins::SUPPORTED_COMPONENTS
     );
     println!("skills ({}):", plugin.skill_count);
     if plugin.skill_names.is_empty() {
@@ -387,7 +385,7 @@ fn print_inspect(report: &PluginLoadReport, name: &str, json: bool) -> anyhow::R
 fn inspect_entry<'a>(
     report: &'a PluginLoadReport,
     name: &str,
-) -> anyhow::Result<&'a crate::plugins::PluginReportEntry> {
+) -> anyhow::Result<&'a rho_sessions::plugins::PluginReportEntry> {
     if let Some(plugin) = report.inspect(name) {
         return Ok(plugin);
     }

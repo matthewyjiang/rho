@@ -4,7 +4,7 @@ use rho_protocol::SessionChange;
 
 use crate::tui::DefaultTerminal;
 
-use crate::session::tree::{NodeId, SessionTreeItem, SessionTreeItemContent};
+use rho_sessions::session::tree::{NodeId, SessionTreeItem, SessionTreeItemContent};
 
 use super::{
     picker::OverlayChrome, App, ComposerMode, PickerBadge, PickerBadgeTone, PickerItem,
@@ -123,8 +123,8 @@ impl App {
             self.set_status("no active session tree; send a message first");
             return Ok(());
         };
-        let items =
-            crate::session::Session::tree_by_id(&self.info.runtime.cwd, &id)?.turn_items()?;
+        let items = rho_sessions::session::Session::tree_by_id(&self.info.runtime.cwd, &id)?
+            .turn_items()?;
         if items.is_empty() {
             self.set_status("this session tree has no turns");
             return Ok(());

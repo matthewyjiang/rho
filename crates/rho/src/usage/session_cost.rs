@@ -7,7 +7,7 @@
 
 use std::sync::LazyLock;
 
-use super::report::{catalog_route_pricing, SessionSpends, SessionUsage};
+use rho_sessions::usage::report::{catalog_route_pricing, SessionSpends, SessionUsage};
 
 static SPENDS: LazyLock<SessionSpends> = LazyLock::new(SessionSpends::default);
 
@@ -20,7 +20,7 @@ pub(crate) async fn session_usage(session_id: &rho_sdk::SessionId) -> SessionUsa
     if cfg!(test) {
         return SessionUsage::default();
     }
-    let Ok(path) = crate::paths::usage_database_path() else {
+    let Ok(path) = rho_sessions::paths::usage_database_path() else {
         return SessionUsage::default();
     };
     let session_id = session_id.to_string();

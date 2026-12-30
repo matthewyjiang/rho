@@ -26,8 +26,8 @@ pub(crate) use report::{
 
 use rho_protocol::SessionMcpInventoryAnswer;
 
-use crate::{
-    clipboard::ClipboardDoctorReport,
+use crate::clipboard::ClipboardDoctorReport;
+use rho_sessions::{
     config::{InternalAgentModelConfig, RhoInternalAgentModel},
     plugins::PluginLoadReport,
     prompt::model_prompts::{ModelPromptCatalog, NamedModel},
@@ -90,7 +90,7 @@ pub(crate) struct DoctorInputs<'a> {
 }
 
 pub(crate) fn build_report(inputs: DoctorInputs<'_>) -> DoctorReport {
-    let providers = crate::config::Config::load(Some(inputs.config_path.to_path_buf()))
+    let providers = rho_sessions::config::Config::load(Some(inputs.config_path.to_path_buf()))
         .map(|config| config.providers)
         .unwrap_or_default();
     let mut rows = checks::authentication_checks(

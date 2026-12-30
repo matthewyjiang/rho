@@ -27,7 +27,7 @@ use super::{
     refused, wire_errors,
     writer_run::WriterRun,
 };
-use crate::config::{client_specs_problem, spec_values, write_changes, ConfigDocument};
+use rho_sessions::config::{client_specs_problem, spec_values, write_changes, ConfigDocument};
 
 /// Every registered client's namespace.
 pub(super) struct Clients {

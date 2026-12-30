@@ -309,10 +309,10 @@ fn failed_reclaim_after_release_claims_again() {
 // Owner: resume command policy (agent baseline)
 #[test]
 fn agent_bound_model_is_not_drift() {
-    use crate::agent::{
+    use rho_other_agents::prompt_policy::PromptPolicy;
+    use rho_sessions::agent::{
         AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, ModelSelection, ToolPolicy,
     };
-    use rho_other_agents::prompt_policy::PromptPolicy;
 
     let definition = AgentDefinition {
         id: AgentId::new("local").unwrap(),
@@ -328,16 +328,21 @@ fn agent_bound_model_is_not_drift() {
             }),
             reasoning: Some(ReasoningLevel::Low),
         },
-        starter_hears: crate::agent::StarterHears::TurnEnds,
-        session_model: crate::agent::SessionModel::StartedSessions,
+        starter_hears: rho_sessions::agent::StarterHears::TurnEnds,
+        session_model: rho_sessions::agent::SessionModel::StartedSessions,
         compact_when_quiet: false,
     };
-    let host = crate::config::Config {
+    let host = rho_sessions::config::Config {
         reasoning: ReasoningLevel::High,
         permission_mode: PermissionMode::Plan,
-        ..crate::config::Config::with_model("anthropic", "claude-opus-4-8", "anthropic-api-key")
+        ..rho_sessions::config::Config::with_model(
+            "anthropic",
+            "claude-opus-4-8",
+            "anthropic-api-key",
+        )
     };
-    let baseline = ResumeSelection::from_config(&crate::app::relaunch_config(&definition, &host));
+    let baseline =
+        ResumeSelection::from_config(&rho_sessions::app::relaunch_config(&definition, &host));
     let live = selection(
         ("openai", "gpt-5.5-mini", "api-key"),
         ReasoningLevel::Low,

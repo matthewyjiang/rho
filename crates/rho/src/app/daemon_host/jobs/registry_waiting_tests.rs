@@ -4,10 +4,10 @@ use tempfile::TempDir;
 use rho_protocol::PromptedBy;
 
 use super::*;
-use crate::{
-    app::daemon_host::jobs::{JobStore, StarterNotice, TurnEnd, TurnRecord, WordChange, WorkLeft},
-    caller_context::CallerContext,
+use crate::app::daemon_host::jobs::{
+    JobStore, StarterNotice, TurnEnd, TurnRecord, WordChange, WorkLeft,
 };
+use rho_sessions::caller_context::CallerContext;
 
 const NOW: u64 = 1_000_000;
 

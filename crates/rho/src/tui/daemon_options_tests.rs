@@ -574,7 +574,7 @@ fn cycling_the_mode_never_skips_auto_for_a_config_not_read() {
     ] {
         let (mut app, path) = app_in(current);
         std::fs::write(&path, "[behav").unwrap();
-        crate::settled_file::clock::set_now(
+        rho_sessions::settled_file::clock::set_now(
             std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
         );
         assert_eq!(
@@ -602,7 +602,7 @@ fn cycling_the_mode_never_skips_auto_for_a_config_not_read() {
 // Owner: tui daemon session options
 #[test]
 fn pressing_for_the_next_mode_during_a_save_moves_none() {
-    use crate::settled_file::clock;
+    use rho_sessions::settled_file::clock;
     const SAVED: &str = "[internal_agents.permission-classifier]\nprovider = \"xai\"\nmodel = \"judge\"\nauth = \"xai-oauth\"\n";
     let (mut app, path) = app_in(rho_protocol::PermissionMode::AllowEdits);
     std::fs::write(&path, "").unwrap();

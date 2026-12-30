@@ -48,7 +48,10 @@ use rho_sdk::SessionId;
 
 pub(crate) use self::record::Sighting;
 use self::record::{DaemonPhase, InFlight, LoadId, Record};
-use crate::{
+use rho_atomic_file::{write_bytes_atomically_with_durability, WriteDurability};
+use rho_daemon_records::SessionFiles;
+use rho_other_agents::subagent;
+use rho_sessions::{
     app::{
         lost_subagents::{LostSubagent, SavedRun},
         lost_work::LostInbox,
@@ -56,9 +59,6 @@ use crate::{
     session::Session as StoredSession,
     subagent_storage,
 };
-use rho_atomic_file::{write_bytes_atomically_with_durability, WriteDurability};
-use rho_daemon_records::SessionFiles;
-use rho_other_agents::subagent;
 
 /// The format of a record file. A change to [`Record`]'s shape that an
 /// older rho would misread bumps it.
@@ -71,7 +71,7 @@ pub(super) struct BackgroundHistory(Arc<Shared>);
 
 struct Shared {
     #[cfg(unix)]
-    processes: std::sync::OnceLock<crate::tools::process::helper::Inventory>,
+    processes: std::sync::OnceLock<rho_sessions::tools::process::helper::Inventory>,
     /// Where subagents' runs are kept.
     rho_home: PathBuf,
     /// `None` when the directory could not be made: records then live only
@@ -141,7 +141,7 @@ impl BackgroundHistory {
     #[cfg(unix)]
     pub(super) fn processes(
         &self,
-    ) -> &std::sync::OnceLock<crate::tools::process::helper::Inventory> {
+    ) -> &std::sync::OnceLock<rho_sessions::tools::process::helper::Inventory> {
         &self.0.processes
     }
 

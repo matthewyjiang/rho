@@ -16,11 +16,11 @@ use ratatui::{
 use rho_protocol::display::ToolCard;
 use rho_sdk::model::ContextUsage;
 
-use crate::presentation::checklist::{plan_card, EXTERNAL_PLAN_KEY};
 use rho_other_agents::{
     run_artifacts::{AttachmentEvent, AttachmentReader},
     subagent::{self, RunStatus},
 };
+use rho_sessions::presentation::checklist::{plan_card, EXTERNAL_PLAN_KEY};
 
 use super::super::{
     live_started_at,
@@ -140,7 +140,7 @@ pub(crate) struct AttachmentApp {
     generation_rate: GenerationRate,
     provider_attempt: ProviderAttempt,
     status: Option<RunStatus>,
-    reasoning: Option<crate::agent::ReasoningLevel>,
+    reasoning: Option<rho_sessions::agent::ReasoningLevel>,
     /// Last whole-second live elapsed painted into the header (running runs only).
     last_drawn_elapsed_secs: Option<u64>,
     scroll: HistoryScrollChrome,
@@ -626,7 +626,7 @@ impl AttachmentApp {
         let activity = status
             .and_then(|status| status.last_activity.as_deref())
             .map_or("waiting for activity", |activity| {
-                crate::title::activity_label(Some(activity))
+                rho_sessions::title::activity_label(Some(activity))
             });
         let identity = identity_line(
             status,

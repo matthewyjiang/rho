@@ -121,7 +121,7 @@ pub(in crate::tui) fn apply_picker_key(
     key: KeyEvent,
     targets: Option<OverlayScrollTargets>,
     space_confirms: bool,
-    keybindings: &crate::keybindings::Keybindings,
+    keybindings: &rho_sessions::keybindings::Keybindings,
 ) -> PickerKeyEffect {
     // Model-list keys reuse the composer bindings so a rebind moves both, and
     // are checked before the tuple match so a rebind onto a plain character

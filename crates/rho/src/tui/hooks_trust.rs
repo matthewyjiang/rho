@@ -16,7 +16,7 @@ use super::{
     inline_choice::{InlineChoiceModal, InlineChoiceOption},
     App, ComposerMode, InlineChoice, InlineChoicePending, PanelOverlay, PickerItem, UiPicker,
 };
-use crate::{hooks::TRUST_PROJECT_HOOKS_ENV, workspace::HooksSaid};
+use rho_sessions::{hooks::TRUST_PROJECT_HOOKS_ENV, workspace::HooksSaid};
 
 /// The setting, which `rho/config/set` refuses to change.
 pub(super) const KEY: &str = "behavior.trust_project_hooks";

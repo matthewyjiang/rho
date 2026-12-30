@@ -3,7 +3,7 @@
 
 use rho_protocol::{ErrorCode, RpcError};
 
-use crate::session::{RunNotFinished, SavedInManyWorkspaces, SessionInUse, TitleRejected};
+use rho_sessions::session::{RunNotFinished, SavedInManyWorkspaces, SessionInUse, TitleRejected};
 
 /// Runs session-store work `work`, which reads SQLite and walks session
 /// directories, off the async runtime; its failure as [`store_failed`]

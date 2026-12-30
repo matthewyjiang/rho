@@ -39,9 +39,9 @@ async fn only_live_work_mentions_can_propose_a_designated_lead_task() {
     begin(203, ROBOT);
     assert!(propose().await.is_err());
     begin(204, JOHN);
-    let mut tools = crate::tools::sdk_registry::AppToolSet::disabled();
+    let mut tools = rho_sessions::tools::sdk_registry::AppToolSet::disabled();
     tools.add_channel_tools(
-        crate::tools::sessions::bundle,
+        crate::tools::sessions::host(),
         &session,
         /*pull_requests*/ None,
         &Default::default(),

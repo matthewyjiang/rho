@@ -5,9 +5,9 @@ use rho_protocol::AnswerStop;
 use tempfile::TempDir;
 
 use super::super::{Delivered, JobRegistry, StarterNotice, WordChange, WorkLeft};
-use crate::{
+use crate::app::daemon_host::jobs::{JobId, JobRecord, JobStore, TurnEnd, TurnRecord};
+use rho_sessions::{
     app::{
-        daemon_host::jobs::{JobId, JobRecord, JobStore, TurnEnd, TurnRecord},
         session_address::Addressed,
         starter_report::{Report, ReportKind},
     },

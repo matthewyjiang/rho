@@ -17,14 +17,12 @@ use super::{
     KimiUsage, OpenCodeGoUsage, ProviderUsageLimits, TokenAuthSource, TokenUsageSource,
     UsageFailure, UsageProvider, UsageProviderKind, XaiUsage,
 };
-use crate::{
-    credential_store::{self, AppCredentialStore},
-    usage_limits_cache::{Binding, Slot},
-};
+use crate::usage_limits_cache::{Binding, Slot};
 use rho_other_agents::claude_runtime::{
     rate_limit::{self, RateLimitState},
     window_kind::WindowKind,
 };
+use rho_sessions::credential_store::{self, AppCredentialStore};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Profiles {
@@ -193,7 +191,7 @@ impl Limits {
             // Same per-request bound as Rho's other fixed-host web reads
             // (tools/web/util.rs), including token exchanges and retries.
             let Ok(client) = self.client.get_or_init(|| {
-                crate::web_client::no_redirect_builder()
+                rho_sessions::web_client::no_redirect_builder()
                     .timeout(Duration::from_secs(30))
                     .build()
             }) else {

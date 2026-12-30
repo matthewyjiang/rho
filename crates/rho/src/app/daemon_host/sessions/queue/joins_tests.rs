@@ -6,18 +6,16 @@ use super::{
     super::{next::tests::answered, tests::message, Asker, Message, Owner},
     *,
 };
-use crate::app::{
-    daemon_host::{
-        jobs::TurnEnd,
-        sessions::{
-            test_sessions::{insert, load, opened, Load, TEST_BUDGET},
-            Entered, Sessions,
-        },
-        wire::session_to_wire,
+use crate::app::daemon_host::{
+    jobs::TurnEnd,
+    sessions::{
+        test_sessions::{insert, load, opened, Load, TEST_BUDGET},
+        Entered, Sessions,
     },
-    session_runtime::HangUntilCancel,
+    wire::session_to_wire,
 };
 use rho_other_agents::cli_runtime::parent_messages::message_channel;
+use rho_sessions::app::session_runtime::HangUntilCancel;
 
 /// Puts a message for the turn under way in `session`'s queue, offered to it
 /// and not taken yet.
@@ -193,7 +191,7 @@ async fn a_turn_tells_the_first_two_senders_it_read() {
         let waits = Arc::new(Message {
             steers: true,
             owed: true,
-            grant: crate::caller_context::CallerContext::ROOT.child(),
+            grant: rho_sessions::caller_context::CallerContext::ROOT.child(),
             ..(*message("join", Owner::Session(sender.address()))).clone()
         });
         target.queue.add(&waits).unwrap();

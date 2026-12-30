@@ -39,13 +39,15 @@ use super::{
     host_features::{HostFeatures, Turns},
     AcpClientPort, Adapter,
 };
-use crate::{
+use crate::app::{
+    daemon_client::{Daemon, LoginEvent},
+    login::{self, drive, relay_wire},
+};
+use rho_sessions::{
     agent::{AgentCatalog, DEFAULT_AGENT_ID},
     app::{
         agent_binding::{root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools},
         config_repository::ConfigRepository,
-        daemon_client::{Daemon, LoginEvent},
-        login::{self, drive, relay_wire},
     },
     config::provider_auths_with_credentials,
     credential_store::AppCredentialStore,
@@ -92,7 +94,7 @@ fn session_auth(agent: Option<&str>) -> anyhow::Result<String> {
     config.providers.activate()?;
     let catalog = AgentCatalog::discover(
         &std::env::current_dir()?,
-        crate::workspace::ProjectTrusts::of_this_process(),
+        rho_sessions::workspace::ProjectTrusts::of_this_process(),
     )?;
     let definition = Arc::new(
         catalog

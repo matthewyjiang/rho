@@ -1,6 +1,6 @@
 use super::inline_shell_config::{resolve_shell, ShellArgv};
-use crate::presentation::tool_output::{stream_lines, strip_escapes};
 use rho_host_process::supervised_command::{ProcessTree, SupervisedTree};
+use rho_sessions::presentation::tool_output::{stream_lines, strip_escapes};
 
 use std::{path::Path, process::Stdio};
 
@@ -81,7 +81,7 @@ impl PendingShellTask {
         let (_tx, rx) = mpsc::unbounded_channel();
         Self {
             mode: InlineShellMode::IncludeInContext,
-            max_output_bytes: crate::config::DEFAULT_MAX_OUTPUT_BYTES,
+            max_output_bytes: rho_sessions::config::DEFAULT_MAX_OUTPUT_BYTES,
             shell: "sh".into(),
             command: "printf hello".into(),
             stdout: stdout.into(),
@@ -159,7 +159,7 @@ pub(super) async fn execute(
         command,
         cwd,
         None,
-        crate::config::DEFAULT_MAX_OUTPUT_BYTES,
+        rho_sessions::config::DEFAULT_MAX_OUTPUT_BYTES,
     )
     .await
 }

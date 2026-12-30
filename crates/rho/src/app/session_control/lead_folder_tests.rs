@@ -3,11 +3,9 @@ use rho_protocol::{DaemonId, DaemonIdentity};
 use serde_json::{json, Value};
 
 use super::*;
-use crate::{
-    app::session_control::{Grant, Holder, Limits, MachineReach},
-    caller_context::{Access, CallerContext, Scope},
-};
+use crate::app::session_control::{Grant, Holder, Limits, MachineReach};
 use rho_other_agents::grant_limits::Workspaces;
+use rho_sessions::caller_context::{Access, CallerContext, Scope};
 
 // Covers: a started lead's folder is named by the rule rho-ui names the
 // leads a person opens by.

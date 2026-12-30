@@ -136,8 +136,8 @@ impl SettingsService for DaemonHost {
             })?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            crate::usage::report::load_usage_history(
-                &crate::paths::usage_database_path()?,
+            rho_sessions::usage::report::load_usage_history(
+                &rho_sessions::paths::usage_database_path()?,
                 params.period,
                 chrono::Utc::now().timestamp_millis(),
             )

@@ -37,11 +37,9 @@ use super::{
     store::{store_blocking, store_failed},
     writing, Held, Hold, LoadedSession, Owner, Sessions,
 };
-use crate::{
-    app::{
-        background_delivery::CountedWork, daemon_host::jobs::SessionJob,
-        mesh::children::RemoteChildren, session_runtime::CancelCause,
-    },
+use crate::app::{daemon_host::jobs::SessionJob, mesh::children::RemoteChildren};
+use rho_sessions::{
+    app::{background_delivery::CountedWork, session_runtime::CancelCause},
     session::{
         catalog::{self, CatalogError},
         DeleteOptions, ExactDelete, NoSessionFound, Session as StoredSession, SessionMark,
@@ -528,7 +526,7 @@ impl Sessions {
         &self,
         target: &SessionId,
         mut taken: Vec<HeldToDelete>,
-        staged: Vec<crate::session::uploads::Retirement>,
+        staged: Vec<rho_sessions::session::uploads::Retirement>,
         unless_attached: bool,
     ) -> Result<Vec<Arc<LoadedSession>>, RpcError> {
         {
@@ -757,8 +755,12 @@ pub(super) fn summary_to_wire(
         added_dirs,
         title,
         // As plain text: an untitled session is labelled with its first.
-        first_user_message: first_user_message.as_deref().and_then(crate::title::label),
-        last_user_message: last_user_message.as_deref().and_then(crate::title::label),
+        first_user_message: first_user_message
+            .as_deref()
+            .and_then(rho_sessions::title::label),
+        last_user_message: last_user_message
+            .as_deref()
+            .and_then(rho_sessions::title::label),
         updated_at,
     };
     // `parent` on the wire, as `rho/session/new` names the session that
@@ -805,7 +807,7 @@ impl LoadedSession {
     }
 
     /// Has the session's job show as `prompt`'s placeholder
-    /// ([`crate::title::placeholder`]) from the moment it queues, when it
+    /// ([`rho_sessions::title::placeholder`]) from the moment it queues, when it
     /// is the session's first, until a title replaces it, as a subagent
     /// run's job shows as its task; for good if none ever does. A session
     /// with a title or a message names itself already; one with neither

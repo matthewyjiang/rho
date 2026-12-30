@@ -7,7 +7,8 @@ use rho_protocol::{
 
 use crate::tui::{daemon_requests::REWIND_FAILED, DefaultTerminal};
 
-use crate::{
+use rho_other_agents::subagent::unix_now_secs;
+use rho_sessions::{
     commands::CommandInvocation,
     presentation::label::plural,
     session::{
@@ -15,7 +16,6 @@ use crate::{
         workspace_checkpoint::{WorkspaceCheckpointStore, WorkspaceCheckpointSummary},
     },
 };
-use rho_other_agents::subagent::unix_now_secs;
 
 use super::{
     daemon_events::{Moved, PreviewAsked},
@@ -137,7 +137,7 @@ impl App {
     /// nothing or keeps no checkpoints.
     fn checkpoint_store(&self) -> anyhow::Result<Option<WorkspaceCheckpointStore>> {
         match self.current_session_id() {
-            Some(id) => crate::session::Session::workspace_checkpoint_store_by_id(
+            Some(id) => rho_sessions::session::Session::workspace_checkpoint_store_by_id(
                 &self.info.runtime.cwd,
                 &id,
             ),
@@ -154,7 +154,7 @@ impl App {
         let (Some(id), Some(store)) = (self.current_session_id(), self.checkpoint_store()?) else {
             return Ok(Vec::new());
         };
-        let tree = crate::session::Session::tree_by_id(&self.info.runtime.cwd, &id)?;
+        let tree = rho_sessions::session::Session::tree_by_id(&self.info.runtime.cwd, &id)?;
         let path = tree.active_path_ids()?;
         Ok(store
             .list()?
@@ -177,7 +177,7 @@ impl App {
     fn turn_prompt(&self, checkpoint: &TreeNodeId) -> Option<String> {
         let id = self.current_session_id()?;
         let node = NodeId::from_string(checkpoint.as_str()).ok()?;
-        crate::session::Session::tree_by_id(&self.info.runtime.cwd, &id)
+        rho_sessions::session::Session::tree_by_id(&self.info.runtime.cwd, &id)
             .ok()?
             .turn_prompt(&node)
     }

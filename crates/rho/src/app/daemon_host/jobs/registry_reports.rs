@@ -10,8 +10,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{persist, JobRegistry};
-use crate::app::{
-    daemon_host::jobs::{JobId, JobRecord, JobSubject},
+use crate::app::daemon_host::jobs::{JobId, JobRecord, JobSubject};
+use rho_sessions::app::{
     session_address::Addressed,
     starter_report::{Report, ReportId},
 };

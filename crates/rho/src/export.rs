@@ -11,7 +11,7 @@ use std::{
 
 use clap::ValueEnum;
 
-use crate::session::{Session, SessionExport};
+use rho_sessions::session::{Session, SessionExport};
 
 mod html;
 mod projection;
@@ -230,7 +230,7 @@ fn default_export_dir() -> anyhow::Result<PathBuf> {
 }
 
 fn default_file_name(export: &SessionExport, format: ExportFormat) -> String {
-    let short_id = crate::presentation::label::short_id(&export.id);
+    let short_id = rho_sessions::presentation::label::short_id(&export.id);
     let stamp = format_file_stamp(export.updated_at);
     let slug = export
         .title

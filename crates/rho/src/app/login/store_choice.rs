@@ -80,7 +80,7 @@ pub(in crate::app) fn ask(
     offers: &StoreOffers,
     unattended: &str,
 ) -> anyhow::Result<CredentialStoreBackend> {
-    if !crate::stdio::stdin_is_terminal() || !io::stderr().is_terminal() {
+    if !rho_sessions::stdio::stdin_is_terminal() || !io::stderr().is_terminal() {
         anyhow::bail!("{unattended}");
     }
     let default = offers.require_default()?;

@@ -22,11 +22,9 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    app::daemon_host::sync::{journal::JOURNAL_ACCOUNT, seal_values, test_stores, SUITE},
-    edit_lock::acquire_edit_lock,
-};
+use crate::app::daemon_host::sync::{journal::JOURNAL_ACCOUNT, seal_values, test_stores, SUITE};
 use rho_atomic_file::meanwhile::strand_next;
+use rho_sessions::edit_lock::acquire_edit_lock;
 
 const TOKEN: &str = "mcp-secret:docs:Token";
 const OLD_URL: &str = "https://old.example/mcp";

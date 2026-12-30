@@ -17,7 +17,7 @@ use super::{
     sessions::{session_environment, Workspace},
     settings::ConfigStore,
 };
-use crate::{
+use rho_sessions::{
     app::configured_mcp::ConfiguredMcp,
     tools::mcp::McpSightings,
     workspace::{HooksSaid, ProjectTrust, ProjectTrusts},
@@ -59,10 +59,9 @@ pub(super) async fn hooks(
             ProjectTrust::of_hooks_setting(config.trust_project_hooks)
         });
     trust.hooks = HooksSaid::of(&params.environment).decide(setting);
-    Ok(HooksListResponse::new(crate::hooks::configured_for_cwd(
-        workspace.as_deref(),
-        trust,
-    )))
+    Ok(HooksListResponse::new(
+        rho_sessions::hooks::configured_for_cwd(workspace.as_deref(), trust),
+    ))
 }
 
 /// Where a `rho/plugins/*` or `rho/agents/*` request acts: the directory a
@@ -123,6 +122,6 @@ pub(super) fn parse(
     let ambient = session_environment(environment)?;
     Ok((
         workspace,
-        crate::workspace::ProjectTrusts::from_ambient(&ambient),
+        rho_sessions::workspace::ProjectTrusts::from_ambient(&ambient),
     ))
 }

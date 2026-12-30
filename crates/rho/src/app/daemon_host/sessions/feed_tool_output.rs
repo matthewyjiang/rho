@@ -6,7 +6,7 @@
 //! transcript, which the lock is not held for.
 
 use super::Feed;
-use crate::app::session_events::{Deferrables, NewestTurns, Wanted};
+use rho_sessions::app::session_events::{Deferrables, NewestTurns, Wanted};
 
 impl Feed {
     /// Takes the wanted items the buffered events carry, and the

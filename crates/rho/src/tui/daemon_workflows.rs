@@ -18,7 +18,7 @@ use super::{
     turn_prompt::TurnPrompt,
     App, DefaultTerminal, Entry,
 };
-use crate::{
+use rho_sessions::{
     app::{
         session_workflows::ops::WorkflowOps,
         session_workflows::{discover_workflow_sources, DiscoveredWorkflow},

@@ -18,8 +18,8 @@ use super::console::{Action, Console, Refusal, Typed};
 use crate::{
     app::automation::{self, AutomationExit},
     cli::AttachInput,
-    stdio,
 };
+use rho_sessions::stdio;
 
 /// Whether the lines typed on stdin are read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

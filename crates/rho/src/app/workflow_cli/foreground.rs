@@ -4,13 +4,13 @@ use super::{
     runtime_present::{drive_with_stream, ForegroundEnd, RuntimePresentation},
     runtime_tui::RunnerTuiAdapter,
 };
-use crate::{
+use crate::cli::WorkflowRunFormat;
+use rho_sessions::{
     app::{
         config_repository::ConfigRepository,
         session_workflows::runtime::{run_end, WorkflowApprovalMode, WorkflowRuntime},
         subagent_pool::{SubagentPool, WorkflowEnd},
     },
-    cli::WorkflowRunFormat,
     session_environment::SessionEnvironment,
 };
 use rho_workflow::{driver::RecoveryDecision, StoredRun};
@@ -27,7 +27,7 @@ pub(crate) async fn execute_run(
     output: Option<WorkflowRunFormat>,
     config_path: Option<std::path::PathBuf>,
 ) -> anyhow::Result<()> {
-    let interactive_input = crate::stdio::stdin_is_terminal();
+    let interactive_input = rho_sessions::stdio::stdin_is_terminal();
     let interactive_terminal = interactive_input && io::stdout().is_terminal();
     let interactive_display = io::stderr().is_terminal();
     let presentation = match output {
@@ -44,7 +44,7 @@ pub(crate) async fn execute_run(
     // this process's environment (#1659).
     let environment = SessionEnvironment::of_terminal(&config);
     let runtime = WorkflowRuntime::build(
-        crate::tools::sessions::bundle,
+        crate::tools::sessions::host(),
         &run,
         &std::env::current_dir()?,
         config_path,
@@ -53,7 +53,7 @@ pub(crate) async fn execute_run(
         environment.clone(),
     )?;
     let watch = environment.watch().clone();
-    let said = crate::hooks::warn_on_stderr(&watch, 0);
+    let said = rho_sessions::hooks::warn_on_stderr(&watch, 0);
     let custom_providers = runtime.custom_providers.clone();
     rho_providers::provider::scope_custom_openai_compatible_providers(
         custom_providers,
@@ -80,7 +80,7 @@ pub(crate) async fn execute_run(
             drop(runner);
             runtime.shutdown().await;
             // What its agents missed since.
-            crate::hooks::warn_on_stderr(&watch, said);
+            rho_sessions::hooks::warn_on_stderr(&watch, said);
             let run_id = run.manifest.run_id;
             match execution? {
                 ForegroundEnd::Interrupted => anyhow::bail!(

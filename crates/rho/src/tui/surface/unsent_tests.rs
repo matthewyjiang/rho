@@ -10,7 +10,7 @@ use super::super::{
     tree::{Button, Control, MAX_NODES},
     unsent::TooLarge,
 };
-use crate::drafts::{InputPlace, SurfaceInput};
+use rho_sessions::drafts::{InputPlace, SurfaceInput};
 
 /// A session's `ui` calls on one surface, and what is saved of its input.
 #[derive(Default)]
@@ -39,7 +39,7 @@ impl Session {
             Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()]).unwrap();
         let mut messages = express.compile(code, "s").unwrap();
         if !self.calls.is_empty() && messages[0].get("createSurface").is_some() {
-            messages.insert(0, crate::tools::ui::deletion("s"));
+            messages.insert(0, rho_sessions::tools::ui::deletion("s"));
         }
         self.calls.push(messages);
     }

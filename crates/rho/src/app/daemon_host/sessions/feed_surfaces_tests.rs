@@ -10,7 +10,7 @@ use super::{
     super::{tests::idle_feed, Feed, ResumeFrom},
     OwedSurfaces,
 };
-use crate::{
+use rho_sessions::{
     agent::{AgentCapabilities, ToolCapability},
     app::{
         session_events::{defer, LiveEvents, SavedTurn},
@@ -71,9 +71,9 @@ impl Branch {
         let host = SurfaceHost::default();
         let config = Config::default();
         let tool_set = AppToolSet::new(
-            crate::tools::sessions::bundle,
+            crate::tools::sessions::host(),
             &config,
-            RuntimeDiagnostics::new(&config),
+            RuntimeDiagnostics::new(&config, crate::usage::ledger()),
             ToolSetOptions::new(AgentCapabilities::new([ToolCapability::Ui].into()))
                 .surfaces(Some(host.clone())),
         );

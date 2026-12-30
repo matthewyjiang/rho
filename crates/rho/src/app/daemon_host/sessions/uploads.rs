@@ -14,7 +14,7 @@ use rho_sdk::{CancellationToken, SessionId};
 use uuid::Uuid;
 
 use super::{reopen::parse_session, LoadedSession, Sessions};
-use crate::session::{
+use rho_sessions::session::{
     uploads::{Owner, Retirement},
     SessionPersistence,
 };
@@ -97,7 +97,7 @@ fn check(name: UploadBudget, asked: u64, limit_value: u64) -> Result<(), RpcErro
 
 impl Service {
     pub(in crate::app::daemon_host) fn start(sessions: &Arc<Sessions>) -> Self {
-        if let Err(error) = crate::session::uploads::reconcile(&sessions.rho_home) {
+        if let Err(error) = rho_sessions::session::uploads::reconcile(&sessions.rho_home) {
             tracing::warn!(kind = ?error.kind(), "uploads disabled: could not reconcile staging");
             return Self::default();
         }

@@ -2,10 +2,8 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    app::daemon_host::jobs::{JobEvent, JobState, JobStore, TurnRecord},
-    caller_context::CallerContext,
-};
+use crate::app::daemon_host::jobs::{JobEvent, JobState, JobStore, TurnRecord};
+use rho_sessions::caller_context::CallerContext;
 
 // Covers: when a session's work was over, from the facts kept: its linked
 // pull requests merged and nothing it started runs, or it reported so with

@@ -25,22 +25,20 @@ use super::{
     reopen::unknown_engine,
     store::{store_blocking, store_failed},
 };
-use crate::{
-    app::{
-        daemon_host::{
-            jobs::{JobRecord, JobState, TurnEnd},
-            subagents::{outcome, run_end},
-        },
-        session_events::{external_options, past_turn_end, ExternalEvents},
-    },
-    session::{
-        settled_turn::SettledTurn, tree::ProjectedMessage, HandedOff, Session as StoredSession,
-        SessionEngine, TurnEngine,
-    },
+use crate::app::daemon_host::{
+    jobs::{JobRecord, JobState, TurnEnd},
+    subagents::{outcome, run_end},
 };
 use rho_other_agents::{
     run_artifacts::{AttachmentEvent, AttachmentReader},
     subagent::{self, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
+};
+use rho_sessions::{
+    app::session_events::{external_options, past_turn_end, ExternalEvents},
+    session::{
+        settled_turn::SettledTurn, tree::ProjectedMessage, HandedOff, Session as StoredSession,
+        SessionEngine, TurnEngine,
+    },
 };
 
 /// What runs the turns of session `id`, saved in `workspace`, and how a
@@ -202,10 +200,10 @@ impl SessionFolder {
             added_dirs: StoredSession::session_metadata_by_id(
                 cwd,
                 id.as_str(),
-                crate::added_dirs::METADATA_KEY,
+                rho_sessions::added_dirs::METADATA_KEY,
             )
             .map(|encoded| {
-                let mut dirs = crate::added_dirs::saved_dirs(encoded.as_deref());
+                let mut dirs = rho_sessions::added_dirs::saved_dirs(encoded.as_deref());
                 dirs.retain(|dir| dir.is_dir());
                 dirs
             })

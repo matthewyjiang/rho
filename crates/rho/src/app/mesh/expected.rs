@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rho_protocol::{DaemonId, SessionAddress, SessionId};
 
-use crate::app::{
+use rho_sessions::app::{
     peer_sessions::{Expectation, PeerInbox},
     session_address::Addressed,
 };

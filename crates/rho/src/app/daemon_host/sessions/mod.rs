@@ -50,17 +50,17 @@ use super::{
     subagents::Subagents,
     wire::state_event,
 };
-use crate::app::{
-    session_address::Addressed, session_events::LiveEvents, session_runtime::SessionHandle,
-    triggers::Triggers,
-};
-use crate::keyed_locks::{self, KeyedLocks};
 use engine::Engine;
 use errors::{being_deleted, ended_early, stopping, writing};
 use opening::EngineParts;
 use owner::Owner;
 use rho_daemon_records::in_place;
 use rho_pull_requests::ForgeRegistry;
+use rho_sessions::app::{
+    session_address::Addressed, session_events::LiveEvents, session_runtime::SessionHandle,
+    triggers::Triggers,
+};
+use rho_sessions::keyed_locks::{self, KeyedLocks};
 
 /// How many bytes the list a one-message answer carries may take: a
 /// message less what wraps the list, the JSON-RPC envelope and id, a
@@ -332,7 +332,7 @@ pub(super) struct Sessions {
     to_clear: tokio::sync::Notify,
     /// The browser the daemon's sessions share; `None` in a build without
     /// it.
-    browsers: Option<Arc<crate::browser::Browsers>>,
+    browsers: Option<Arc<rho_sessions::browser::Browsers>>,
     /// Push notifications, which the sessions' waiting spells schedule;
     /// off until push is set up.
     push: Arc<crate::app::push::Push>,
@@ -365,7 +365,7 @@ struct LoadedSession {
     /// What runs the session, which never changes while it is loaded: read
     /// without the engine's lock, which a turn holds.
     runtime: rho_other_agents::agent_runtime::AgentRuntime,
-    persistence: crate::session::SessionPersistence,
+    persistence: rho_sessions::session::SessionPersistence,
     /// Where a steer reaches the running turn of an agent of another
     /// runtime.
     acp_steers: acp_steer::AcpSteers,
@@ -379,7 +379,7 @@ struct LoadedSession {
     settings: Arc<ConfigStore>,
     /// The environment the session's children see, which each prompt
     /// replaces with its client's (#1659).
-    environment: crate::session_environment::SessionEnvironment,
+    environment: rho_sessions::session_environment::SessionEnvironment,
     /// The directory the session works in.
     workspace: PathBuf,
     /// The setup it opened with, kept to reopen it (see [`unattended`]).
@@ -398,12 +398,12 @@ struct LoadedSession {
     feed: Feed,
     /// The session's way to the daemon's browser, when the daemon has one,
     /// whose changes [`browser`] reports to the feed.
-    browser: Option<crate::browser::SessionBrowser>,
+    browser: Option<rho_sessions::browser::SessionBrowser>,
     /// The agent budget's say over its turns' model requests (see
     /// `budget.rs`).
     model_slot: Arc<budget::ModelSlot>,
     /// Shared inventory handles; reads never wait for the active turn.
-    mcp: Mutex<crate::app::session_mcp::SessionMcp>,
+    mcp: Mutex<rho_sessions::app::session_mcp::SessionMcp>,
     /// What the command menu is listed again from without the runtime,
     /// and which listing the feed shows (see [`commands_refresh`]); `None`
     /// for an agent of another runtime, which lists its own. Locked while a
@@ -467,7 +467,7 @@ struct LoadedSession {
     /// [`cache_warm`]).
     cache_warm: Option<KeepWarm>,
     /// Prompt context no model turn has sent yet (see [`held_context`]).
-    held_context: Mutex<crate::app::prompt_content::PromptContext>,
+    held_context: Mutex<rho_sessions::app::prompt_content::PromptContext>,
     /// The notices of the turns this session starts in other sessions, and
     /// what its turn under way owes the session that started it (see
     /// [`peer_wake`]).

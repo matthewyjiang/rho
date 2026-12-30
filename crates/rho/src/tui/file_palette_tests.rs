@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use tempfile::tempdir;
 
-use crate::tools::mcp::McpResource;
+use rho_sessions::tools::mcp::McpResource;
 
 use super::{
     super::{tests::test_app, ComposerAttachment, PendingAttachmentSource},

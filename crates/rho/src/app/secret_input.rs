@@ -28,7 +28,7 @@ pub(super) async fn read_for(label: &str, action: &str) -> anyhow::Result<String
 
 /// Reads `label` hidden from the terminal after `prompt`. May be empty.
 pub(super) async fn read_prompted(label: &str, prompt: &str) -> anyhow::Result<String> {
-    if !crate::stdio::stdin_is_terminal() || !io::stderr().is_terminal() {
+    if !rho_sessions::stdio::stdin_is_terminal() || !io::stderr().is_terminal() {
         anyhow::bail!("entering {label} requires an interactive terminal");
     }
     let secret = read_hidden(label, prompt).await;
@@ -41,7 +41,7 @@ pub(super) async fn read_prompted(label: &str, prompt: &str) -> anyhow::Result<S
 /// one, all of standard input with surrounding whitespace removed, for a
 /// script that pipes the value in.
 pub(super) async fn read_or_stdin(label: &str) -> anyhow::Result<String> {
-    if crate::stdio::stdin_is_terminal() {
+    if rho_sessions::stdio::stdin_is_terminal() {
         return read(label).await;
     }
     let text = tokio::task::spawn_blocking(|| {

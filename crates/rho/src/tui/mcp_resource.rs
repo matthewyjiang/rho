@@ -11,7 +11,7 @@
 
 use rho_providers::model::ImageContent;
 
-use crate::tools::mcp::{McpResource, McpResourceContent};
+use rho_sessions::tools::mcp::{McpResource, McpResourceContent};
 
 use super::{
     daemon_session::DaemonMcp,
@@ -172,7 +172,7 @@ fn resource_body_text(content: &McpResourceContent) -> String {
         McpResourceContent::Text { text, .. } => text.clone(),
         McpResourceContent::Blob {
             mime_type, blob, ..
-        } => crate::tools::mcp::result::binary_descriptor(
+        } => rho_sessions::tools::mcp::result::binary_descriptor(
             "resource",
             mime_type.as_deref().unwrap_or(DEFAULT_BLOB_MIME),
             decoded_size(blob),

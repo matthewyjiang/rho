@@ -36,7 +36,7 @@ pub(super) enum StoreChoiceNext {
 }
 
 fn credential_store_inline_choice(
-    request: crate::credential_store::StoreChoiceRequest,
+    request: rho_sessions::credential_store::StoreChoiceRequest,
 ) -> anyhow::Result<InlineChoice> {
     use rho_providers::credentials::CredentialStoreBackend;
 
@@ -137,7 +137,7 @@ impl App {
         invocation: CommandInvocation,
     ) -> anyhow::Result<()> {
         // The daemon wrote the store since this process last read it.
-        crate::credential_store::AppCredentialStore::reread_external_logins();
+        rho_sessions::credential_store::AppCredentialStore::reread_external_logins();
         if invocation.args.is_empty() {
             let claude_signed_in = Self::claude_signed_in().await;
             let Some(config) = self.config_or_error() else {
@@ -213,7 +213,7 @@ impl App {
             self.set_status("login failed");
             return true;
         };
-        let Some(request) = crate::credential_store::choice_request(&config) else {
+        let Some(request) = rho_sessions::credential_store::choice_request(&config) else {
             return false;
         };
         match credential_store_inline_choice(request) {
@@ -237,7 +237,7 @@ impl App {
 
     /// The saved config, for a command that acts on it, or `None` once the
     /// transcript says why there is none, as while it is being saved.
-    pub(super) fn config_or_error(&mut self) -> Option<crate::config::Config> {
+    pub(super) fn config_or_error(&mut self) -> Option<rho_sessions::config::Config> {
         match self.info.services.config_repository.load() {
             Ok(config) => Some(config),
             Err(error) => {
@@ -263,7 +263,7 @@ impl App {
                 return Ok(());
             }
         };
-        match crate::credential_store::set_backend(backend, config_path) {
+        match rho_sessions::credential_store::set_backend(backend, config_path) {
             Ok(path) => {
                 self.insert_entry(&Entry::Notice(format!(
                     "credential store set to {} in {}",

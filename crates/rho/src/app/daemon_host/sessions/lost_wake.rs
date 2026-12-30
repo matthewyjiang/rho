@@ -30,11 +30,9 @@ use rho_sdk::SessionId;
 use super::{
     super::jobs::SessionJob, store::store_blocking, unattended::OpenedFor, LoadedSession, Sessions,
 };
-use crate::{
-    app::{
-        daemon_host::jobs::{JobState, TurnEnd},
-        triggers::START_GAP,
-    },
+use crate::app::daemon_host::jobs::{JobState, TurnEnd};
+use rho_sessions::{
+    app::triggers::START_GAP,
     session::{Session as StoredSession, SessionMark},
 };
 
@@ -95,7 +93,7 @@ impl Sessions {
                     continue;
                 }
                 let owed = starters.get(&id).is_some_and(|jobs| {
-                    let starter = crate::app::session_address::Addressed::Here(id.clone());
+                    let starter = rho_sessions::app::session_address::Addressed::Here(id.clone());
                     jobs.iter().any(|job| {
                         self.jobs.untold_end(job, &starter).is_some_and(|end| {
                             end.end == TurnEnd::Interrupted && !self.goes_on(&end.session)

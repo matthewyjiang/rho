@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::keybindings::{EditingMode, ReservedComposerKey};
+use rho_sessions::keybindings::{EditingMode, ReservedComposerKey};
 
 use super::{
     commands,

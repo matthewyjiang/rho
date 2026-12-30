@@ -9,7 +9,7 @@
 //! keeps when the daemon reopens it; `cli_config::validate` refuses the
 //! flags that would change the config, before anything here runs. With
 //! `--worktree`, the daemon opens it in a git worktree it adds for it
-//! (`crate::worktree`).
+//! (`rho_sessions::worktree`).
 
 use std::{collections::BTreeSet, path::PathBuf, time::Duration};
 
@@ -97,7 +97,7 @@ fn session_new(
     let cwd = std::env::current_dir().map_err(|error| {
         AutomationExit::other(format!("could not read the current directory: {error}"))
     })?;
-    let added = crate::added_dirs::launch_added_dirs(passed.add_dirs, &cwd)
+    let added = rho_sessions::added_dirs::launch_added_dirs(passed.add_dirs, &cwd)
         .map_err(|error| AutomationExit::configuration(format!("{error:#}")))?;
     let worktree = matches!(cli.command, Some(Command::Run { worktree: true, .. }));
     Ok(SessionNewParams {
@@ -197,7 +197,7 @@ async fn start(
                 _ => AutomationExit::other(message),
             }
         })?;
-    crate::worktree::require(worktree, opened.worktree.as_ref())
+    rho_sessions::worktree::require(worktree, opened.worktree.as_ref())
         .map_err(|error| AutomationExit::configuration(error.to_string()))?;
     let session = opened.session;
     let prompted = client
@@ -217,7 +217,7 @@ async fn start(
         let _ = writeln!(
             io::stderr(),
             "rho: {}",
-            crate::worktree::hint(worktree, crate::worktree::Removal::Daemon)
+            rho_sessions::worktree::hint(worktree, rho_sessions::worktree::Removal::Daemon)
         );
     }
     prompted.map_err(|error| {

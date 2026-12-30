@@ -275,7 +275,7 @@ fn workflow_commands_reject_wrong_output_modes() {
 fn parses_hidden_workflow_planner_worker_command() {
     let cli = Cli::try_parse_from([
         "rho",
-        crate::workflow_planner::WORKFLOW_PLANNER_WORKER_COMMAND,
+        rho_sessions::workflow_planner::WORKFLOW_PLANNER_WORKER_COMMAND,
     ])
     .unwrap();
     assert!(matches!(cli.command, Some(Command::WorkflowPlannerWorker)));

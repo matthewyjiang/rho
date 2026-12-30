@@ -15,8 +15,8 @@ use super::{
     render::display_width,
     theme::Theme,
 };
-use crate::presentation::number::{format_token_count as count, grouped};
-use crate::usage::report::{
+use rho_sessions::presentation::number::{format_token_count as count, grouped};
+use rho_sessions::usage::report::{
     SpendGroup, SpendRange, SpendReport, SpendTotals, Timeline, TimelineUnit, Valuation,
 };
 

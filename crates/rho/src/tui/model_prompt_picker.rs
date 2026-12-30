@@ -7,7 +7,7 @@ use rho_providers::{
 };
 
 use super::{picker::standalone, PickerItem, PickerKeyHints, PickerLayout, UiPicker};
-use crate::config::Config;
+use rho_sessions::config::Config;
 
 pub(crate) async fn select(
     config: &Config,

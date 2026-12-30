@@ -14,7 +14,7 @@ use rho_protocol::{
 };
 
 use super::super::Sessions;
-use crate::browser::{
+use rho_sessions::browser::{
     drive::{PersonTabs, Refused},
     view::ViewTab,
     SessionBrowser,

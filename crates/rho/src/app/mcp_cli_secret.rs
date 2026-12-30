@@ -11,8 +11,8 @@ use rho_protocol::{
 use crate::{
     app::{daemon_cli, secret_input},
     cli::McpSecretCommand,
-    config::mcp::validate::{validate_identity, validate_secret_name},
 };
+use rho_sessions::config::mcp::validate::{validate_identity, validate_secret_name};
 
 pub(in crate::app) async fn secret(command: &McpSecretCommand) -> anyhow::Result<()> {
     match command {

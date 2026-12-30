@@ -384,7 +384,7 @@ fn a_file_cannot_name_anything_outside_the_folder() {
 // Owner: model prompt catalog locking.
 #[test]
 fn a_write_and_the_editor_exclude_each_other() {
-    use crate::prompt::model_prompt_edit::ModelPromptEdit;
+    use rho_sessions::prompt::model_prompt_edit::ModelPromptEdit;
 
     let home = Home::with(&[("a.md", "---\nprovider: p\nmodel: m\n---\nold")]);
     let held = lock_catalog(&home.folder).unwrap();

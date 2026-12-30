@@ -8,7 +8,7 @@ use rho_sdk::model::{self, Message, ToolResult};
 use serde_json::json;
 
 use super::super::{tests::idle_feed, ReplayedFrom, ResumeFrom};
-use crate::{
+use rho_sessions::{
     app::{
         session_events::{
             encoded_len, item_ref, FeedEvent, LiveEvents, NewestTurns, SavedTurn, Wanted,

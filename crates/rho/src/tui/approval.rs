@@ -71,7 +71,7 @@ impl ApprovalChoice {
             Self::AllowOnce => ApprovalDecision::AllowOnce,
             Self::AllowForSession => ApprovalDecision::AllowForSession,
             Self::Deny => ApprovalDecision::Deny {
-                reason: crate::permission_policy::DENIED_BY_USER.into(),
+                reason: rho_sessions::permission_policy::DENIED_BY_USER.into(),
             },
         }
     }

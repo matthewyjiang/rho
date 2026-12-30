@@ -6,10 +6,8 @@ use std::collections::{HashMap, HashSet};
 use rho_protocol as wire;
 
 use super::jobs::{JobId, JobRecord, JobState, JobSubject, Moved, TurnEnd};
-use crate::app::{
-    agent_concurrency::{Budget, QueuePlace},
-    session_address::Addressed,
-    subagent_pool::RunStarter,
+use rho_sessions::app::{
+    agent_concurrency::QueuePlace, session_address::Addressed, subagent_pool::RunStarter,
 };
 
 /// A session id as the wire sends it.
@@ -23,13 +21,6 @@ pub(super) fn session_from_wire(
     id: &wire::SessionId,
 ) -> Result<rho_sdk::SessionId, rho_sdk::InvalidId> {
     rho_sdk::SessionId::from_string(id.as_str())
-}
-
-/// A model chosen for the sessions a session starts, as its file keeps it.
-impl From<wire::ModelRef> for crate::app::session_runtime::StartedModel {
-    fn from(wire::ModelRef { provider, model }: wire::ModelRef) -> Self {
-        Self { provider, model }
-    }
 }
 
 impl From<&JobId> for wire::JobId {
@@ -329,34 +320,6 @@ fn child_role(subject: &JobSubject, parent: ParentJob) -> Option<wire::ChildRole
             },
             ParentJob::Forgotten | ParentJob::Agent | ParentJob::Subagents,
         ) => Some(wire::ChildRole::Delegated),
-    }
-}
-
-impl From<Budget> for wire::Budget {
-    fn from(budget: Budget) -> Self {
-        match budget {
-            Budget::AgentConcurrency => Self::AgentConcurrency,
-            Budget::ClaudeAgentConcurrency => Self::ClaudeAgentConcurrency,
-        }
-    }
-}
-
-impl From<QueuePlace> for wire::QueuePlace {
-    fn from(place: QueuePlace) -> Self {
-        let QueuePlace {
-            budget,
-            limit,
-            position,
-        } = place;
-        // Both are bounded far below `u32::MAX`: the limit by
-        // `MAX_AGENT_CONCURRENCY`, the position by the runs one daemon
-        // spawns.
-        let count = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
-        Self {
-            budget: budget.into(),
-            limit: count(limit),
-            position: count(position),
-        }
     }
 }
 

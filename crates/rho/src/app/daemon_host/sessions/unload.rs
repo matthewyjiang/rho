@@ -46,9 +46,8 @@ use super::{
     worktree::{Act, Prune},
     LoadedSession, Sessions, TurnSlot,
 };
-use crate::app::{
-    background_delivery::CountedWork, daemon_host::jobs::SessionJob, peer_sessions::PeerInbox,
-};
+use crate::app::daemon_host::jobs::SessionJob;
+use rho_sessions::app::{background_delivery::CountedWork, peer_sessions::PeerInbox};
 
 /// How long a session sits idle before the daemon unloads or discards it,
 /// unless `rho daemon run --unload-idle-after` says otherwise.

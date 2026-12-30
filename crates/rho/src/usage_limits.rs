@@ -11,7 +11,7 @@ use std::{future::Future, marker::PhantomData, pin::Pin, sync::Arc, time::System
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::credential_store::renewals::usage_renewal;
+use rho_sessions::credential_store::renewals::usage_renewal;
 
 use {
     rho_providers::auth::{
@@ -338,11 +338,12 @@ impl<P: UsageProvider> TokenUsageSource<P> {
                 // the executor, including Codex's internal persistence.
                 let client = self.endpoint.client().clone();
                 let previous = tokens.clone();
-                let rotated = crate::credential_store::renewals::run_blocking(move || async move {
-                    P::refresh(&client, store.as_ref(), &previous, source).await
-                })
-                .await
-                .ok_or(UsageLimitsError::InvalidReport)??;
+                let rotated =
+                    rho_sessions::credential_store::renewals::run_blocking(move || async move {
+                        P::refresh(&client, store.as_ref(), &previous, source).await
+                    })
+                    .await
+                    .ok_or(UsageLimitsError::InvalidReport)??;
                 let Some(refreshed) = rotated else {
                     return Ok(None);
                 };

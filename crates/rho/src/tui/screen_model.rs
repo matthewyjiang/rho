@@ -19,7 +19,7 @@ use super::{
     model_picker::{self, InternalAgentModelRow, ScreenPickerInputs, ScreenSelection},
     App, ComposerMode, Entry, ModelSelection, RuntimeModelView, UiPicker,
 };
-use crate::{
+use rho_sessions::{
     config::agent_keys::DECISION_SCREEN_ID,
     config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID,
     config::{InternalAgentModelConfig, ModelKind},
@@ -157,7 +157,7 @@ impl App {
     fn screen_auth(&self, provider: &str) -> String {
         provider::provider_descriptor(provider)
             .map(|descriptor| {
-                crate::config::provider_auth_with_credentials(
+                rho_sessions::config::provider_auth_with_credentials(
                     descriptor,
                     Some(&self.info.runtime.auth),
                     &self.available_auths,
@@ -172,7 +172,7 @@ impl App {
         // it carries over to the new one.
         let kept = screen_entry(&self.info.runtime.internal_agents)
             .and_then(|screen| screen.allow_threshold_percent);
-        if let Some(crate::config::InternalAgentTarget::Rho(rho)) =
+        if let Some(rho_sessions::config::InternalAgentTarget::Rho(rho)) =
             selection.as_mut().map(|selection| &mut selection.target)
         {
             rho.allow_threshold_percent = kept;
@@ -214,7 +214,7 @@ impl App {
 }
 
 fn set_kind(selection: &mut InternalAgentModelConfig, kind: ModelKind) {
-    if let crate::config::InternalAgentTarget::Rho(rho) = &mut selection.target {
+    if let rho_sessions::config::InternalAgentTarget::Rho(rho) = &mut selection.target {
         rho.kind = Some(kind);
     }
 }
@@ -222,7 +222,7 @@ fn set_kind(selection: &mut InternalAgentModelConfig, kind: ModelKind) {
 /// The screen entry in `agents`, when it names a model on Rho's providers.
 fn screen_entry(
     agents: &BTreeMap<String, InternalAgentModelConfig>,
-) -> Option<&crate::config::RhoInternalAgentModel> {
+) -> Option<&rho_sessions::config::RhoInternalAgentModel> {
     agents.get(DECISION_SCREEN_ID)?.rho()
 }
 

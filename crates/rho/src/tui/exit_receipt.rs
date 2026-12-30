@@ -4,8 +4,8 @@ use crossterm::style::Stylize;
 use rho_protocol::TokenUsage;
 
 use super::{usage_cost::session_total_cost_usd_micros, App};
-use crate::presentation::label::short_id;
-use crate::presentation::number::{format_token_count, format_usd};
+use rho_sessions::presentation::label::short_id;
+use rho_sessions::presentation::number::{format_token_count, format_usd};
 
 /// Facts printed to stdout after the interactive TUI restores the terminal.
 #[derive(Clone, Debug, PartialEq)]

@@ -13,9 +13,9 @@ impl App {
                     .collect(),
             )
         } else {
-            skill_picker::skill_picker(crate::skills::discover(
+            skill_picker::skill_picker(rho_sessions::skills::discover(
                 &self.info.runtime.cwd,
-                crate::workspace::ProjectTrusts::of_this_process(),
+                rho_sessions::workspace::ProjectTrusts::of_this_process(),
             ))
         };
         if picker.items.is_empty() {

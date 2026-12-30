@@ -7,7 +7,6 @@ use pretty_assertions::assert_eq;
 
 use {
     crate::cli::Cli,
-    crate::config::Config,
     rho_providers::credentials::MemoryCredentialStore,
     rho_providers::model::{
         provider_models::{
@@ -16,6 +15,7 @@ use {
         },
         ReasoningCapabilities,
     },
+    rho_sessions::config::Config,
 };
 
 use super::{

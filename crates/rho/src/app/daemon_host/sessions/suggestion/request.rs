@@ -6,7 +6,7 @@ use rho_sdk::model::{
     ContentBlock, Message,
 };
 
-use crate::agent::PROMPT_SUGGESTION_PROMPT;
+use rho_sessions::agent::PROMPT_SUGGESTION_PROMPT;
 
 /// The most a request may hold, instruction included, by Rho's own
 /// estimate. A suggestion costs at most this much input, however long the

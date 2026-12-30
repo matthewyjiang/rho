@@ -179,7 +179,7 @@ pub(super) struct UsageUi {
     pub(in crate::tui) extra: ExtraCosts,
     /// The keep-warm counter the followed daemon session's host last
     /// reported: `None` while it warms nothing.
-    pub(in crate::tui) daemon_cache_warm: Option<crate::cache_warm::WarmProgress>,
+    pub(in crate::tui) daemon_cache_warm: Option<rho_sessions::cache_warm::WarmProgress>,
     /// The followed daemon session's whole spend as its host last reported
     /// it, pings included: `None` before any report, `Some(None)` while
     /// nothing had a price. The main cost is this less `extra.cache_warm`.

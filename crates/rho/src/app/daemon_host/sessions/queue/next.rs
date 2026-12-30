@@ -9,20 +9,19 @@ use rho_protocol::{methods::SESSION_PROMPT, ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
 use super::{Message, Owner};
-use crate::app::{
-    daemon_host::{
-        jobs::{Delivered, SessionJob},
-        mesh::limit_now,
-        sessions::{
-            peer_wake::receipt_on, Entered, LoadedSession, SessionLimit, Sessions, TurnSlot,
-            TurnTask,
-        },
+use crate::app::daemon_host::{
+    jobs::{Delivered, SessionJob},
+    mesh::limit_now,
+    sessions::{
+        peer_wake::receipt_on, Entered, LoadedSession, SessionLimit, Sessions, TurnSlot, TurnTask,
     },
+};
+use rho_bot::{Asker, BotSession};
+use rho_sessions::app::{
     peer_sessions::{PeerTurnEnd, Receipt},
     prompt_content::Prompt,
     session_address::Addressed,
 };
-use rho_bot::{Asker, BotSession};
 
 /// What came of trying to start the next message.
 enum Tried {

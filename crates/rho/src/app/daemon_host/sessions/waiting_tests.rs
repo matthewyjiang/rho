@@ -3,20 +3,18 @@ use std::{sync::Arc, time::Duration};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-use crate::{
-    app::{
-        daemon_host::{
-            jobs::{Grace, JobId, JobRecord, JobRegistry, JobStore, Pushes},
-            sessions::{
-                test_push::{recording, OneDevice},
-                Sessions,
-            },
+use crate::app::{
+    daemon_host::{
+        jobs::{Grace, JobId, JobRecord, JobRegistry, JobStore, Pushes},
+        sessions::{
+            test_push::{recording, OneDevice},
+            Sessions,
         },
-        push::Sent,
     },
-    tools::ui::{Found, WaitingItem, WaitingItemId},
+    push::Sent,
 };
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::tools::ui::{Found, WaitingItem, WaitingItemId};
 
 /// The category of a push's `body`, and what the device opens in it.
 fn open(body: &str) -> (String, rho_protocol::SurfacePushContent) {

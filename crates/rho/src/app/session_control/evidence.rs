@@ -15,9 +15,9 @@ use super::{
     router::{MachineError, Reached, Target},
     Action, Caller, ControlError, DaemonError, SessionControl,
 };
-use crate::{
-    app::mesh::reach::MeshReach,
-    session::search::{for_each_machine, qualify_read, Answer, Gaps, Machines, Request},
+use crate::app::mesh::reach::MeshReach;
+use rho_sessions::session::search::{
+    for_each_machine, qualify_read, Answer, Gaps, Machines, Request,
 };
 
 /// One linked machine whose history a call reads.

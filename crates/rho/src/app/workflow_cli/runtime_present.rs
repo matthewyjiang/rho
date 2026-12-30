@@ -37,7 +37,7 @@ pub(super) async fn drive_with_stream(
         run.manifest.run_id,
     ));
     // Before driving, so no workflow output precedes the handlers.
-    let mut shutdown = crate::app::shutdown_signal::ShutdownSignals::install()?;
+    let mut shutdown = rho_sessions::app::shutdown_signal::ShutdownSignals::install()?;
     let end = {
         let drive = runner.drive(run.manifest.run_id, recovery, Some(event_tx));
         tokio::pin!(drive);

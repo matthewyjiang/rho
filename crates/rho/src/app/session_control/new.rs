@@ -30,19 +30,16 @@ use super::{
     router::{MachineError, Reached, Routed, Sender, Target},
     Caller, ControlError, DaemonError, SessionControl,
 };
-use crate::agent::session_agent_runtime;
-use crate::app::{
-    mesh::{
-        children::{ChildStarter, RemoteChild},
-        reach::MeshReach,
-    },
-    session_options::OfferedModels,
-    unix_ms,
+use crate::app::mesh::{
+    children::{ChildStarter, RemoteChild},
+    reach::MeshReach,
 };
-use crate::caller_context::Scope;
 use rho_other_agents::{
     agent_runtime::AgentRuntime, grant_limits::ModeCap, permission::PermissionMode,
 };
+use rho_sessions::agent::session_agent_runtime;
+use rho_sessions::app::{session_options::OfferedModels, unix_ms};
+use rho_sessions::caller_context::Scope;
 
 /// What a session started on another machine names as its starter there.
 enum PeerStarter {
@@ -203,7 +200,7 @@ impl SessionControl {
         };
         // Before the first turn, so nothing runs in a checkout the caller
         // asked to keep out of.
-        crate::worktree::require(params.worktree.wanted(), opened.worktree.as_ref())
+        rho_sessions::worktree::require(params.worktree.wanted(), opened.worktree.as_ref())
             .map_err(|error| ControlError::Invalid(error.to_string()))?;
         if let Some(wanted) = switch_to {
             let model = choose_model(&OfferedModels::new(&opened.options.model), wanted)?;

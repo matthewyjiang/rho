@@ -8,7 +8,7 @@ use super::{
     tests::{call, edit, get, held, restarted, sharing, store, timeout, writer, TIMEOUT},
     *,
 };
-use crate::settled_file::clock;
+use rho_sessions::settled_file::clock;
 
 const PREFIX: &str = "[web_search]\nmode = 'off'\n";
 const OUTPUT: &str = "output.max_output_bytes";
@@ -205,7 +205,7 @@ pub(in crate::app::daemon_host) fn replace(
             error: std::io::Error::other("could not put it back"),
         });
     }
-    crate::settled_file::replace(path, read, text)
+    rho_sessions::settled_file::replace(path, read, text)
 }
 
 #[tokio::test]

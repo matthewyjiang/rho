@@ -12,9 +12,9 @@ use rho_protocol::{
 };
 
 use super::{sessions::session_environment, settings::ConfigStore};
-use crate::config::mcp::validate::validate_identity;
-use crate::config::mcp::{McpConfig, McpServerConfig, McpTransport};
-use crate::{
+use rho_sessions::config::mcp::validate::validate_identity;
+use rho_sessions::config::mcp::{McpConfig, McpServerConfig, McpTransport};
+use rho_sessions::{
     session_environment::SessionEnvironment,
     tools::mcp::{
         McpAuthorizationMode, McpProbeSecrets, McpProbeStoredSecrets, McpProbeTokens, McpRoots,
@@ -55,7 +55,7 @@ pub(super) async fn probe(
         McpAuthorizationMode::NonInteractive,
         environment,
     );
-    Ok(crate::tools::mcp::probe(&identity, &server, options, secrets).await)
+    Ok(rho_sessions::tools::mcp::probe(&identity, &server, options, secrets).await)
 }
 
 /// Server `identity` of `config`, which must hold it and load it.
@@ -86,7 +86,7 @@ fn draft_server(
     draft: McpProbeDraft,
     config: &McpConfig,
 ) -> Result<(String, McpServerConfig, McpProbeSecrets), RpcError> {
-    let mut server = crate::config::mcp_server_from_json(&draft.value)
+    let mut server = rho_sessions::config::mcp_server_from_json(&draft.value)
         .map_err(|error| invalid_params(format!("the draft server is invalid: {error}")))?;
     let names = server.transport.secret_names();
     let mut unsaved = BTreeMap::new();

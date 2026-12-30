@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{Choice, Question, Selection};
 
 use super::*;
-use crate::caller_context::{Access, CallerContext, Scope};
+use rho_sessions::caller_context::{Access, CallerContext, Scope};
 
 // Covers: an answer may name a choice by its label, in any case, as well as
 // by its value, and is sent by value, as the daemon matches choices, so a
@@ -101,8 +101,8 @@ fn who_answers_follows_the_calling_session() {
                 &context,
                 Default::default(),
                 super::super::Limits {
-                    max_sessions: Some(crate::app::session_policy::DEFAULT_MAX_SESSIONS),
-                    max_depth: crate::config::DEFAULT_MAX_SESSION_DEPTH,
+                    max_sessions: Some(rho_sessions::app::session_policy::DEFAULT_MAX_SESSIONS),
+                    max_depth: rho_sessions::config::DEFAULT_MAX_SESSION_DEPTH,
                 },
             )
         }

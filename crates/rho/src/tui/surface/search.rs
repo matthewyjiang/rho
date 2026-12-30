@@ -18,10 +18,8 @@ use super::{
     store::SurfaceStore,
     tree::{Align, Builder, Control, Node, Properties, SurfaceTree, Target, MAX_NODES},
 };
-use crate::{
-    tools::ui::{surface_children, Components},
-    tui::line_editor::LineEditor,
-};
+use crate::tui::line_editor::LineEditor;
+use rho_sessions::tools::ui::{surface_children, Components};
 
 /// A list with this many rows gets a search. With one line per row, a title
 /// and a frame, it no longer fits on a terminal of 24 lines and still fits

@@ -12,8 +12,10 @@ use super::{
     running_calls::RunningCalls,
     theme::Theme,
 };
-use crate::presentation::{compaction::compaction_call_id, view_model_event::ViewModelEvent};
-use crate::title::{THINKING, WRITING};
+use rho_sessions::presentation::{
+    compaction::compaction_call_id, view_model_event::ViewModelEvent,
+};
+use rho_sessions::title::{THINKING, WRITING};
 
 /// Rows occupied by the spinner/jump activity rail.
 pub(super) const ACTIVITY_RAIL_ROWS: usize = 1;

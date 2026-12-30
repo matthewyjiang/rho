@@ -63,11 +63,9 @@ use super::{
     mcp_marks::McpMark,
     missing_hooks::MissingHooksOf,
 };
-use crate::app::{
-    daemon_client::{Daemon, Link},
-    SettingOrigins,
-};
-use crate::config::Config;
+use crate::app::daemon_client::{Daemon, Link};
+use rho_sessions::app::SettingOrigins;
+use rho_sessions::config::Config;
 pub(super) use settle::{Settle, SyncChange};
 
 mod calling_sessions;

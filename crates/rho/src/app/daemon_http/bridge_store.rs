@@ -42,7 +42,8 @@ use rho_providers::credentials::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{credential_store::under_way, update::process_runs};
+use crate::update::process_runs;
+use rho_sessions::credential_store::under_way;
 
 /// The record's file in the daemon's state directory
 /// ([`crate::daemon::DaemonPaths::state_dir`]).
@@ -383,7 +384,7 @@ impl CredentialStore for OpenedOnUse {
     fn renewal_gate(
         &self,
         account: &str,
-    ) -> CredentialResult<crate::credential_store::RenewalGate> {
+    ) -> CredentialResult<rho_sessions::credential_store::RenewalGate> {
         self.store()?.renewal_gate(account)
     }
 

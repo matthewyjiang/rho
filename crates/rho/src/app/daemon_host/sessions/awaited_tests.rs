@@ -7,7 +7,9 @@ use super::{
     super::pull_request_wake::{watch_for_tests, PullRequestWake},
     *,
 };
-use crate::{
+use rho_other_agents::subagent::{RunState, RunStatus};
+use rho_pull_requests::ScriptedForge;
+use rho_sessions::{
     app::{
         agent_executor::AgentRunHandle,
         peer_sessions::{PeerTurnEnd, Receipt},
@@ -15,8 +17,6 @@ use crate::{
     },
     tools::process::{KeepWarm, ProcessLimits, ProcessRole},
 };
-use rho_other_agents::subagent::{RunState, RunStatus};
-use rho_pull_requests::ScriptedForge;
 
 /// A command that outlives every wait here, in the shell of either platform.
 const LONG_RUNNING_COMMAND: &str = "sleep 300";
@@ -90,8 +90,8 @@ struct Started {
 async fn started_waiting(wait: BackgroundWait, work: Work, root: &Path) -> Started {
     let processes = ProcessManager::new(ProcessLimits::default());
     let subagents = SubagentManager::new(
-        crate::tools::sessions::bundle,
-        crate::config::Config::default(),
+        crate::tools::sessions::host(),
+        rho_sessions::config::Config::default(),
         root.join("config.toml"),
         root.to_path_buf(),
         SubagentPool::Own,
@@ -181,7 +181,7 @@ async fn started_waiting(wait: BackgroundWait, work: Work, root: &Path) -> Start
 
 /// The turn of a session this one started ends.
 fn peer_ended(peers: &PeerInbox) {
-    let child = crate::app::session_address::here("child");
+    let child = rho_sessions::app::session_address::here("child");
     peers.tell_ended(child, None, PeerTurnEnd::Interrupted, Receipt::new(|| {}));
 }
 

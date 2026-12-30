@@ -12,7 +12,7 @@ use std::path::Path;
 use rho_protocol::ContextHandoff;
 
 use super::Feed;
-use crate::{
+use rho_sessions::{
     app::{session_events::LiveEvents, session_runtime::NoTools},
     session::tree::ProjectedMessage,
 };

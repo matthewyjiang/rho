@@ -6,9 +6,9 @@
 use rho_protocol::{self as wire, RpcError};
 
 use super::{super::wire::session_to_wire, Sessions};
-use crate::hooks::Presence;
 use rho_bot::paths::BotPlace;
 use rho_bot::Bots;
+use rho_sessions::hooks::Presence;
 
 impl Sessions {
     /// The session of the bot's private chat, loaded: the one it has, or a

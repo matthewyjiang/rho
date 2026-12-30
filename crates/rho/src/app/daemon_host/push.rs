@@ -24,7 +24,7 @@ impl super::DaemonHost {
 /// on `rho/device/push/reload`. Blocks on the store.
 pub(super) fn reload_push(push: &crate::app::push::Push) -> anyhow::Result<bool> {
     push.reload(
-        &crate::credential_store::UntrackedCredentialStore,
+        &rho_sessions::credential_store::UntrackedCredentialStore,
         crate::app::push::sender::Endpoints::apple(),
     )
 }

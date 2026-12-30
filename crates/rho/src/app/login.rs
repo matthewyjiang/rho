@@ -17,9 +17,9 @@ use rho_providers::{
     provider::{provider_descriptor, resolve_auth_mode, ProviderAuthKind},
 };
 
-use crate::{
+use crate::cli::Command;
+use rho_sessions::{
     app::config_repository::ConfigRepository,
-    cli::Command,
     config::{Config, ProxySetup},
 };
 

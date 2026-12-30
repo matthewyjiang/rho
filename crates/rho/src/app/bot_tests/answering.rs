@@ -1,7 +1,7 @@
-use crate::session::{Session, SessionMark, SessionSummary};
 use pretty_assertions::assert_eq;
 use rho_bot::{test_support::*, *};
 use rho_sdk::model::Message;
+use rho_sessions::session::{Session, SessionMark, SessionSummary};
 // Covers: what people wrote kept where no one finds it to delete, in a
 // session whose place another took, or whose channel, bot or record is gone;
 // the one that answers listed among a person's own

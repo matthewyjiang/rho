@@ -1,5 +1,5 @@
 use super::*;
-use crate::tools::mcp::report::{ConnectedServerReport, McpLiveServerState, McpToolReport};
+use rho_sessions::tools::mcp::report::{ConnectedServerReport, McpLiveServerState, McpToolReport};
 
 // Covers: show must fail closed when the identity is missing.
 // Owner: pure unit

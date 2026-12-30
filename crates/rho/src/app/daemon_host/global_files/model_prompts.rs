@@ -15,7 +15,8 @@ use rho_protocol::{
 use serde::Deserialize;
 
 use super::super::text_file::{self, invalid, shown};
-use crate::{
+use rho_atomic_file::link_destination;
+use rho_sessions::{
     edit_lock::EditFileLock,
     frontmatter,
     prompt::{
@@ -26,7 +27,6 @@ use crate::{
         },
     },
 };
-use rho_atomic_file::link_destination;
 
 /// Answers `rho/model_prompts/list`.
 pub(super) fn list(home: &Path) -> Result<ModelPromptsListResponse, RpcError> {

@@ -22,9 +22,9 @@ use super::{
     t3_wake::{T3Wake, WakeDir},
     JobId, JobRecord,
 };
-use crate::{
+use crate::app::daemon_host::wire::state_event;
+use rho_sessions::{
     app::{
-        daemon_host::wire::state_event,
         session_commands::CommandScope,
         session_events::{LiveEvents, SavedTurn},
         session_mcp::SessionMcp,

@@ -1,6 +1,6 @@
 //! Presentation tests for `rho plugins list` and `inspect`.
 
-use crate::plugins::{
+use rho_sessions::plugins::{
     PluginLoadReport, PluginOrigin, PluginReportEntry, PluginScope, PluginStatus,
 };
 

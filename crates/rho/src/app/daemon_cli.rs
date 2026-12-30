@@ -8,18 +8,15 @@
 //! daemon. `restart` re-executes the running daemon in place (#1713), as a
 //! replaced executable does once the daemon is idle.
 
-use crate::cli::{Cli, Command, DaemonCommand};
-
 use {
     super::{
-        config_repository::ConfigRepository,
         daemon_host::{DaemonHost, JobRecords, UNLOAD_IDLE_AFTER},
         daemon_http,
         daemon_listen::Follower,
         daemon_spawner::CheckedSpawner,
         daemon_start_report::StartReport,
     },
-    crate::credential_store::under_way,
+    crate::cli::{Cli, Command, DaemonCommand},
     crate::daemon::{
         self, AfterStop, ConnectAs, DaemonPaths, Ending, Executable, Handed, Served, Shutdown,
         StopRequests, DAEMON_RESTART_TIMEOUT,
@@ -30,6 +27,9 @@ use {
         methods, AwayReason, ClientError, DaemonStatus, DaemonStatusAnswer, JobListParams,
         JobSummary, PendingUpgrade, RestartParams, StatusParams, VersionMismatch,
     },
+    rho_sessions::app::config_repository::ConfigRepository,
+    rho_sessions::credential_store::{self, under_way},
+    rho_sessions::workspace::ProjectTrusts,
     std::{ffi::OsString, path::PathBuf, sync::Arc, time::Duration},
 };
 
@@ -342,14 +342,12 @@ async fn run_foreground(
     // Every rho process refuses a store it does not know rather than pick
     // one, so the daemon does before serving anyone. An auto-spawned
     // daemon's stderr goes nowhere, so the log says why it stopped.
-    let store_environment = crate::credential_store::environment_backend()
+    let store_environment = credential_store::environment_backend()
         .context("RHO_CREDENTIAL_STORE in the daemon's environment")
         .inspect_err(|error| tracing::error!(error = %format!("{error:#}"), "not starting"))?;
     // Before #1779 these set every session's trust; a unit that still
     // carries them would otherwise lose it without a word.
-    if crate::workspace::ProjectTrusts::of_this_process()
-        != crate::workspace::ProjectTrusts::UNTRUSTED
-    {
+    if ProjectTrusts::of_this_process() != ProjectTrusts::UNTRUSTED {
         tracing::warn!(
             "RHO_TRUST_PROJECT_* in the daemon's environment grants nothing: each session takes the project trust of the client that opens it"
         );
@@ -450,7 +448,7 @@ async fn run_foreground(
         async move { host.load_push().await }
     });
     // For what a killed process or a lost write left out of the session index.
-    crate::session::catalog::reconcile_behind();
+    rho_sessions::session::catalog::reconcile_behind();
     let unloads = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.unload_idle_sessions(unload_idle_after).await })
@@ -529,7 +527,7 @@ async fn run_foreground(
         move || host.begin_stop()
     });
     let (pipes, pipe_listener) = daemon::pipes();
-    let own_store = move || crate::credential_store::current_selection(store_environment).backend;
+    let own_store = move || credential_store::current_selection(store_environment).backend;
     let listening = network.listen(
         handed_network,
         paths.clone(),
@@ -618,7 +616,7 @@ async fn run_foreground(
     // Keep the lock until the rotated sign-in is saved: the next daemon, also
     // the one a restart re-executes as, would else read the spent one.
     #[cfg(not(windows))]
-    if crate::credential_store::renewals::finish().await.is_err() {
+    if credential_store::renewals::finish().await.is_err() {
         tracing::warn!(limit = ?rho_providers::auth::RENEWAL_TIMEOUT, "sign-in renewal did not finish before exit; you may need to sign in again");
     }
     // An abort doesn't interrupt a save already under way. Wait for it while
@@ -633,7 +631,7 @@ async fn run_foreground(
     host.save_records();
     let ended = match (served, shutdown.ending(), executable) {
         (Served::Restarting(restarting), Ending::Restart, Some(executable)) if drained => {
-            crate::program_run::stop_all().await;
+            rho_sessions::program_run::stop_all().await;
             // What changed meanwhile: the re-executed daemon reads it.
             host.save_records();
             let args = |handoff| rerun_args(unload_idle_after, handoff);
@@ -647,7 +645,7 @@ async fn run_foreground(
     };
     exit_past_unfinished_work(paths, i32::from(ended.is_err()));
     #[cfg(windows)]
-    crate::credential_store::renewals::finish_under_watchdog().await;
+    credential_store::renewals::finish_under_watchdog().await;
     ended
 }
 
@@ -657,7 +655,7 @@ async fn run_foreground(
 // Tripwire: ending the runtime drops every task at once and then waits for
 // its blocking threads, which finish in milliseconds unless one hangs, as on
 // a slow disk or a keychain that asks the user.
-const UNFINISHED_WORK_GRACE: Duration = crate::credential_store::renewals::EXIT_GRACE;
+const UNFINISHED_WORK_GRACE: Duration = credential_store::renewals::EXIT_GRACE;
 
 /// Exits with `code` [`UNFINISHED_WORK_GRACE`] from now, unless the process
 /// ended by then, and says in the log what it gave up. Whoever watches this
@@ -679,7 +677,7 @@ fn exit_past_unfinished_work(paths: &DaemonPaths, code: i32) {
         // only seconds later.
         std::thread::sleep(UNFINISHED_WORK_GRACE);
         #[cfg(windows)]
-        if crate::credential_store::renewals::pending() {
+        if credential_store::renewals::pending() {
             tracing::warn!(limit = ?UNFINISHED_WORK_GRACE, "sign-in renewal did not finish before exit; you may need to sign in again");
             std::process::exit(code);
         }
@@ -826,7 +824,7 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
         }
     };
     let network = crate::app::daemon_listen::status_text::rows(answer.network.as_ref());
-    let (store, chosen) = crate::credential_store::wire::words(credential_store);
+    let (store, chosen) = credential_store::wire::words(credential_store);
     let reach = match &credential_store.unreachable {
         None => String::new(),
         Some(reason) => format!("\n  unreachable  {reason}"),

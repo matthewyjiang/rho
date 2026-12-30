@@ -9,11 +9,9 @@ use rho_protocol::{
 use rho_providers::credentials::{CredentialStore, CredentialStoreBackend};
 
 use super::auth::client_credentials;
-use crate::{
-    credential_store::{self, ENV_BACKEND},
-    usage_limits::Limits,
-};
+use crate::usage_limits::Limits;
 use rho_other_agents::client_variables::find;
+use rho_sessions::credential_store::{self, ENV_BACKEND};
 
 // Private projection markers, not client environment names or values.
 const NO_CLAUDE: &str = "rho.limits.no-claude";

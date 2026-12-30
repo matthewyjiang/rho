@@ -17,7 +17,7 @@ use super::{
     store_error,
     values::api_key_auth,
 };
-use crate::app::credential_writes::{self, CredentialWriteError};
+use rho_sessions::app::credential_writes::{self, CredentialWriteError};
 
 /// The daemon's credential store, twice: `keys` for the API keys, whose
 /// writes rebuild the sessions' providers, and `untracked` for the journal

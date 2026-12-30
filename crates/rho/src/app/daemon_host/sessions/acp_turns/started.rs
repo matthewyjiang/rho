@@ -1,7 +1,7 @@
 //! External runtimes keep the child choice in their session folder. A
 //! handoff can leave a copy in the original snapshot until the first edit.
 
-use crate::app::session_runtime::{ChildChoice, StartedSessionDefaults, StartedSessions};
+use rho_sessions::app::session_runtime::{ChildChoice, StartedSessionDefaults, StartedSessions};
 use std::path::Path;
 
 impl super::AcpTurns {

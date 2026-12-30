@@ -3,9 +3,9 @@ use std::sync::LazyLock;
 
 use super::*;
 
-fn default_keybindings() -> &'static crate::keybindings::Keybindings {
-    static KEYS: LazyLock<crate::keybindings::Keybindings> =
-        LazyLock::new(crate::keybindings::Keybindings::default);
+fn default_keybindings() -> &'static rho_sessions::keybindings::Keybindings {
+    static KEYS: LazyLock<rho_sessions::keybindings::Keybindings> =
+        LazyLock::new(rho_sessions::keybindings::Keybindings::default);
     &KEYS
 }
 

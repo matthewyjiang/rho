@@ -19,11 +19,11 @@ use serde_json::Value;
 use super::{
     daemon_events::DaemonView, sent_message::OLDER_LEFT_OUT, App, Entry, RuntimeModelView,
 };
-use crate::{
+use rho_bot::{saved_talk, SavedTalk};
+use rho_sessions::{
     session::discord_writer,
     tools::message_channel::{REACT, TOOL_NAME},
 };
-use rho_bot::{saved_talk, SavedTalk};
 
 /// Something said in a talk by another than the person here.
 #[derive(Clone, Debug, PartialEq, Eq)]

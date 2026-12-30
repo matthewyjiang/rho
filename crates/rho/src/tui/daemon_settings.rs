@@ -300,7 +300,7 @@ impl DaemonSettings {
                 })
             })
             .collect();
-        crate::config::unset_value(key, &set)
+        rho_sessions::config::unset_value(key, &set)
     }
 
     /// The value `key` has now; `None` for an unset optional setting.
@@ -565,7 +565,7 @@ impl DaemonSettings {
 
     /// `value` as a row's badge says it.
     pub(super) fn display_value(&self, spec: &SettingSpec, value: Option<&SettingValue>) -> String {
-        crate::config::setting_value_text(spec, value, &self.automatic, self.models())
+        rho_sessions::config::setting_value_text(spec, value, &self.automatic, self.models())
     }
 }
 

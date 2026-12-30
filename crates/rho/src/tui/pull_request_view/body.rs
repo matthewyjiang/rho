@@ -11,7 +11,7 @@ use rho_protocol::{
     PullRequestState, PullRequestSummary, PullRequestThreadState, PullRequestVerdict,
 };
 
-use crate::presentation::label::plural;
+use rho_sessions::presentation::label::plural;
 
 use super::{
     super::{

@@ -15,25 +15,25 @@ use rho_sdk::{
     CapabilityKind, CapabilityRequest, CapabilitySource, PathScope,
 };
 
-use crate::{
+use rho_bot::ChannelSession;
+use rho_sessions::{
     session::{
         recall::{self, RecallRequest, RecallStore},
         search::{Caller, Request, Scope},
     },
     session_environment::SessionEnvironment,
 };
-use rho_bot::ChannelSession;
 
 mod control;
 mod linked;
 mod reply;
 
-use super::sdk_registry::{LiveTool, SessionBinding, StaticToolBundle};
 use control::OpenWork;
+use rho_sessions::tools::sdk_registry::{LiveTool, SessionBinding, StaticToolBundle};
 
-use super::session_call::{answer, schema, Route};
 pub(crate) use control::queue_in_agent_budget;
 pub(super) use control::{ended_trigger_target, trigger_target};
+use rho_sessions::tools::session_call::{answer, schema, Route};
 
 /// Tool arguments: index-backed prior-session actions, current-session
 /// recall, which never touches the search index, or a call of the
@@ -73,8 +73,21 @@ impl Action {
     }
 }
 
-pub(crate) fn bundle(tool: LiveTool<'_>) -> StaticToolBundle {
+pub(crate) fn host() -> rho_sessions::tools::sdk_registry::SessionHost {
+    rho_sessions::tools::sdk_registry::SessionHost {
+        tools: bundle,
+        ledger: crate::usage::ledger(),
+    }
+}
+
+fn bundle(tool: LiveTool<'_>) -> StaticToolBundle {
     let sessions = match tool {
+        LiveTool::ChannelReads {
+            channel,
+            max_output_bytes,
+            seen_files,
+        } => return super::channel_reads::bundle(channel, max_output_bytes, seen_files),
+        LiveTool::ChannelMessages(channel) => return super::channel_messages::bundle(channel),
         LiveTool::Sessions {
             binding,
             recall,
@@ -157,7 +170,7 @@ impl Tool for Sessions {
             return own_spec(self.recall.as_ref());
         }
         rho_sdk::model::ToolSpec {
-            name: crate::session::search::TOOL_NAME.into(),
+            name: rho_sessions::session::search::TOOL_NAME.into(),
             description: {
                 let recall = match self.recall {
                     Some(_) => RECALL,
@@ -284,7 +297,7 @@ impl Tool for Sessions {
                 control::caller(
                     rho_protocol::SessionId::new(current.as_str()),
                     &self.environment,
-                    crate::app::session_policy::Limits::NONE,
+                    rho_sessions::app::session_policy::Limits::NONE,
                 )
             })?;
             let capabilities = [CapabilityRequest::read_path(
@@ -311,7 +324,7 @@ impl Tool for Sessions {
                         let here = async move |request, budget| {
                             tokio::task::spawn_blocking(move || {
                                 let bot_chat = channel.and_then(|channel| channel.rho_chat());
-                                crate::session::search::execute(
+                                rho_sessions::session::search::execute(
                                     &root,
                                     Caller {
                                         id: &current,
@@ -321,7 +334,7 @@ impl Tool for Sessions {
                                     },
                                     request,
                                     budget,
-                                    crate::app::row_locations,
+                                    rho_sessions::app::row_locations,
                                     &token,
                                 )
                                 .map_err(execution_error)
@@ -444,7 +457,7 @@ fn own_spec(recall: Option<&RecallStore>) -> rho_sdk::model::ToolSpec {
         }
     }
     rho_sdk::model::ToolSpec {
-        name: crate::session::search::TOOL_NAME.into(),
+        name: rho_sessions::session::search::TOOL_NAME.into(),
         description: format!("Read back this conversation, also what a summary replaced, and your Rho chat with your owner, with the tool calls and output there. `search` finds literal terms (all must match, stemmed, not regex) in both; a match with a `session` of its own is from the Rho chat. `read` expands a result's `anchor`, with its `session`; page with `next_start` or `next_anchor`.{RECALL}{HISTORY_READ} `list` says how the work you had started goes, until you are told how it ended; `cancel` stops one, only when whoever @ed you now asks for that."),
         input_schema: schema,
     }

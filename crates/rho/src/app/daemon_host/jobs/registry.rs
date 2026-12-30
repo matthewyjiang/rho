@@ -16,7 +16,7 @@ use super::{
     unix_now, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject, Keeping,
     Removed, TurnEnd, TurnRecord,
 };
-use crate::{
+use rho_sessions::{
     app::session_address::Addressed,
     caller_context::{Access, CallerContext},
 };

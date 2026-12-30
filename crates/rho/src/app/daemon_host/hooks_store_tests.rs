@@ -67,7 +67,7 @@ async fn only_the_users_hooks_are_written_through_a_link() {
     assert!(store.user.is_symlink());
     assert_eq!(fs::read_to_string(&kept).unwrap(), "version = 1 # mine\n");
 
-    let path = crate::hooks::project_hooks_path(project.path());
+    let path = rho_sessions::hooks::project_hooks_path(project.path());
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&kept, &path).unwrap();
     let target = HooksTarget::Project {
@@ -95,8 +95,8 @@ async fn only_the_users_hooks_are_written_through_a_link() {
 #[cfg(windows)]
 #[test]
 fn hooks_are_there_while_their_file_is_saved() {
-    use crate::{hooks::HookCatalog, workspace::ProjectTrust};
     use rho_atomic_file::{replace_if_unchanged, ReplacedAccess, Replacement};
+    use rho_sessions::{hooks::HookCatalog, workspace::ProjectTrust};
     use std::process::Command;
 
     let home = tempfile::tempdir().unwrap();

@@ -24,7 +24,7 @@ use rho_protocol::{
 };
 
 use super::host_features::FormDialect;
-use crate::app::question_choices::{choice_value, find_choice};
+use rho_sessions::app::question_choices::{choice_value, find_choice};
 
 /// Suffix of the free-text property beside a choice question that also
 /// accepts its own answer, on hosts that draw the standard schema.

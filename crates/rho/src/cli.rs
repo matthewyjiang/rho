@@ -458,7 +458,7 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
         command: WorktreesCommand,
     },
     /// Internal supervised workflow planner worker. Not a public command.
-    #[command(name = crate::workflow_planner::WORKFLOW_PLANNER_WORKER_COMMAND, hide = true)]
+    #[command(name = rho_sessions::workflow_planner::WORKFLOW_PLANNER_WORKER_COMMAND, hide = true)]
     WorkflowPlannerWorker,
     /// Internal relay between an agent's MCP client and the tools a daemon
     /// session serves it for one turn. Not a public command.

@@ -10,7 +10,7 @@ use rho_providers::{
 };
 
 use super::*;
-use crate::config::ConfigDocument;
+use rho_sessions::config::ConfigDocument;
 
 fn api_key(auth: &str) -> SecretItem {
     SecretItem::api_key(auth)

@@ -10,7 +10,7 @@
 //! environment its trust; the daemon user's home stands in for an absent
 //! workspace.
 
-use crate::config::agent_keys::{
+use rho_sessions::config::agent_keys::{
     internal_agent_accepts_claude_runtime, internal_agent_requires_model,
 };
 use std::{
@@ -26,7 +26,8 @@ use rho_protocol::{
 };
 
 use super::{configured::Place, settings::ConfigStore};
-use crate::{
+use rho_other_agents::prompt_policy::PromptPolicy;
+use rho_sessions::{
     agent::{
         configured_model::{self, OverrideChange, OverrideRefusal, OverrideState},
         session_runtimes, AgentAccess, AgentCatalog, AgentCatalogEntry, AgentOrigin,
@@ -36,7 +37,6 @@ use crate::{
     config::Config,
     workspace::ProjectTrust,
 };
-use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// Answers `rho/agents/list`.
 pub(super) async fn list(
@@ -107,7 +107,7 @@ pub(super) async fn set_model(
     let id = params.id.as_str();
     let config = settings
         .edit_agent(|config| {
-            crate::config::set_internal_agent_override(
+            rho_sessions::config::set_internal_agent_override(
                 config,
                 id,
                 params.model.as_ref(),
@@ -149,7 +149,7 @@ pub(super) fn place(
 pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, RpcError> + Send + 'static,
 ) -> Result<T, RpcError> {
-    crate::blocking::host_work(work).await?
+    rho_sessions::blocking::host_work(work).await?
 }
 
 /// What an agent request finds where it acts.
@@ -157,7 +157,8 @@ impl Place {
     /// The agents a session here loads, as [`AgentCatalog::discover`] finds
     /// them, with the plugin that ships each plugin agent's file.
     pub(super) fn agents(&self) -> Result<Found, RpcError> {
-        let plugins = crate::plugins::agent_tiers(&self.cwd, self.home.as_deref(), self.trusts);
+        let plugins =
+            rho_sessions::plugins::agent_tiers(&self.cwd, self.home.as_deref(), self.trusts);
         let shipped_by = plugins
             .user
             .iter()
@@ -218,7 +219,7 @@ impl Found {
         };
         let model_override = configured.and_then(|configured| {
             Some(AgentModelOverride::new(
-                crate::config::internal_agent_selection(config, id)?,
+                rho_sessions::config::internal_agent_selection(config, id)?,
                 configured.reasoning.map(reasoning_to_wire),
                 problem,
             ))

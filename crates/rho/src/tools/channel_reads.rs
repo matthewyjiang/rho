@@ -16,8 +16,8 @@ use rho_sdk::{
 use rho_tools::{coding_tool, CodingToolKind, CodingToolOptions, EditFormat, SeenFiles};
 use serde_json::Value;
 
-use super::sdk_registry::StaticToolBundle;
 use rho_bot::ChannelSession;
+use rho_sessions::tools::sdk_registry::StaticToolBundle;
 
 pub(super) fn bundle(
     channel: &ChannelSession,

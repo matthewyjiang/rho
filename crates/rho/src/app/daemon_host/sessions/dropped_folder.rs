@@ -54,7 +54,7 @@ impl Sessions {
         let work = tokio::task::spawn_blocking(move || {
             // Read once, and only if a folder gets that far: it lists every
             // process.
-            let cwds = LazyCell::new(crate::process_cwds::scan_blocking);
+            let cwds = LazyCell::new(rho_sessions::process_cwds::scan_blocking);
             for folder in &folders {
                 let in_use = || {
                     jobs.list().iter().any(|job| job.workspace == *folder)

@@ -155,3 +155,21 @@ fn a_restart_shows_tool_calls_again() {
         "• Read docs/index.md\npartial\n• Read docs/index.md\n"
     );
 }
+
+/// What `rho attach` prints of `events`.
+fn attach_text(events: &[SessionEvent]) -> String {
+    let mut out = Vec::new();
+    let mut view = TextView::new(&mut out, std::io::sink());
+    for event in events {
+        view.show(event).unwrap();
+    }
+    drop(view);
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn finished_calls_print_as_their_opens_and_results_did() {
+    for (messages, _, sent, held) in rho_sessions::app::session_events::finished_calls() {
+        assert_eq!(attach_text(&held), attach_text(&sent), "{messages:?}");
+    }
+}

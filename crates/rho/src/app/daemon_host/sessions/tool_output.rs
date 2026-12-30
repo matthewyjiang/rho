@@ -17,7 +17,7 @@ use rho_protocol::{
 };
 
 use super::{locate::Located, reopen::parse_session, unloaded::Unloaded, Sessions, ANSWER_LIMIT};
-use crate::app::session_events::{encoded_len, NewestTurns, Wanted};
+use rho_sessions::app::session_events::{encoded_len, NewestTurns, Wanted};
 
 impl Sessions {
     /// The items `params.items` names, as the events that deferred them

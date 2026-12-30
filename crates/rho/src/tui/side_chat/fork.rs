@@ -35,9 +35,9 @@ use tokio::sync::mpsc;
 
 use crate::{
     app::daemon_client::{Daemon, Part, Routed, StreamPosition},
-    hooks::MissingHookView,
     tui::approval::ApprovalPrompt,
 };
+use rho_sessions::hooks::MissingHookView;
 
 /// Why the aside denies an approval, which the model hears and the overlay
 /// shows.

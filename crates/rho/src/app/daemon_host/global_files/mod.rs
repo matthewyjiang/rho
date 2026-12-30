@@ -30,7 +30,7 @@ use rho_protocol::{
 };
 
 use super::{agents, configured, sessions::Workspace, settings::ConfigStore, text_file::fitting};
-use crate::blocking::host_work as blocking;
+use rho_sessions::blocking::host_work as blocking;
 
 mod instructions;
 mod model_prompts;

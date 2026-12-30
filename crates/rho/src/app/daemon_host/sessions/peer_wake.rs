@@ -87,7 +87,7 @@ use super::{
     queue::CutOff,
     LoadedSession, Sessions,
 };
-use crate::app::{
+use rho_sessions::app::{
     peer_sessions::{Expectation, PeerInbox, PeerTurnEnd, Receipt, Stop},
     session_address::Addressed,
     session_runtime::SessionRuntime,

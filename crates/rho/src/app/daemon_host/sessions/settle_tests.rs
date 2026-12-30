@@ -12,10 +12,12 @@ use super::super::{
     test_sessions::{load, load_waiting_on, seen, until, Load, Seen, TEST_BUDGET},
     Entered, LoadedSession, OpenWith, Sessions,
 };
-use crate::{
+use crate::app::daemon_host::jobs::{JobRegistry, JobStore, TurnEnd};
+use rho_other_agents::subagent::{RunState, RunStatus};
+use rho_pull_requests::ScriptedForge;
+use rho_sessions::{
     app::{
         agent_executor::AgentRunHandle,
-        daemon_host::jobs::{JobRegistry, JobStore, TurnEnd},
         lost_processes::{LostEnd, LostKind, LostProcess},
         lost_work::{LostInbox, LostWork},
         session_runtime::BackgroundWait,
@@ -27,8 +29,6 @@ use crate::{
         workflow_tracker::WorkflowRunTracker,
     },
 };
-use rho_other_agents::subagent::{RunState, RunStatus};
-use rho_pull_requests::ScriptedForge;
 
 /// A command that outlives every wait here, in the shell of either platform.
 const LONG_RUNNING_COMMAND: &str = "sleep 300";
@@ -115,8 +115,8 @@ impl Fixture {
         );
         let processes = ProcessManager::new(ProcessLimits::default());
         let subagents = SubagentManager::new(
-            crate::tools::sessions::bundle,
-            crate::config::Config::default(),
+            crate::tools::sessions::host(),
+            rho_sessions::config::Config::default(),
             home.path().join("config.toml"),
             home.path().to_path_buf(),
             SubagentPool::Own,

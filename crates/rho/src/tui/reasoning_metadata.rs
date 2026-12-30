@@ -21,4 +21,4 @@ pub(super) fn cached_metadata(provider: &str, model: &str) -> Option<(ModelMetad
     Some((metadata, is_current))
 }
 
-pub(super) use crate::app::conversation_switch::resolve_model_switch_reasoning;
+pub(super) use rho_sessions::app::conversation_switch::resolve_model_switch_reasoning;

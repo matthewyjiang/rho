@@ -15,7 +15,7 @@ use super::{
     },
     DaemonView, Ran,
 };
-use crate::app::{
+use rho_sessions::app::{
     session_commands::leading_text,
     session_runtime::{CommandRejected, InsertedMessage, PromptScope, SessionRuntime},
 };

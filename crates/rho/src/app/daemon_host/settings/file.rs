@@ -11,7 +11,7 @@ use std::{
 use rho_protocol::{ConfigRevision, ErrorCode, RpcError, SettingEntry, SettingKey};
 use sha2::{Digest, Sha256};
 
-use crate::{
+use rho_sessions::{
     config::{ConfigDocument, SaveError, SavedChange},
     edit_lock::{acquire_edit_lock, EditFileLock},
     toml_text::TomlProblem,
@@ -33,24 +33,24 @@ pub(super) enum Contents {
 
 impl Contents {
     /// What the file at `path` holds, once no save of it is under way
-    /// ([`crate::settled_file`]).
+    /// ([`rho_sessions::settled_file`]).
     pub(super) fn read(path: &Path) -> Self {
-        Self::settled(crate::settled_file::read(path))
+        Self::settled(rho_sessions::settled_file::read(path))
     }
 
     /// [`Self::read`], of a client's settings rather than `config.toml`.
     pub(super) fn read_client(path: &Path) -> Self {
-        Self::settled(crate::settled_file::read_client(path))
+        Self::settled(rho_sessions::settled_file::read_client(path))
     }
 
     /// [`Self::read`], if the file is as rho last read it; never waits.
     pub(super) fn read_unchanged(path: &Path) -> Option<Self> {
-        crate::settled_file::read_unchanged(path).map(Self::settled)
+        rho_sessions::settled_file::read_unchanged(path).map(Self::settled)
     }
 
     /// [`Self::read`], waiting out a save without blocking the thread.
     pub(super) async fn read_async(path: &Path) -> Self {
-        Self::settled(crate::settled_file::read_async(path).await)
+        Self::settled(rho_sessions::settled_file::read_async(path).await)
     }
 
     fn settled(text: io::Result<Option<String>>) -> Self {

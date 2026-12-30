@@ -62,7 +62,10 @@ impl QuestionnaireComposer {
         self.request.timeout_fallback().map_or_else(
             || "the agent's answers".to_owned(),
             |fallback| {
-                crate::questionnaire::fallback_summary(self.request.questions(), fallback.answers())
+                rho_sessions::questionnaire::fallback_summary(
+                    self.request.questions(),
+                    fallback.answers(),
+                )
             },
         )
     }

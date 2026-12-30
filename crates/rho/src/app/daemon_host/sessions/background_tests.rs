@@ -8,16 +8,15 @@ use tempfile::TempDir;
 use tokio::sync::watch;
 
 use super::SessionBackground;
-use crate::{
+use crate::app::daemon_host::sessions::background_history::BackgroundHistory;
+use rho_other_agents::subagent::{RunState, RunStatus};
+use rho_sessions::{
     app::{
-        agent_executor::AgentRunHandle,
-        daemon_host::sessions::background_history::BackgroundHistory,
-        session_runtime::BackgroundWait, subagent_manager::SubagentManager,
-        subagent_pool::SubagentPool,
+        agent_executor::AgentRunHandle, session_runtime::BackgroundWait,
+        subagent_manager::SubagentManager, subagent_pool::SubagentPool,
     },
     tools::process::{ProcessLimits, ProcessManager, State},
 };
-use rho_other_agents::subagent::{RunState, RunStatus};
 
 /// Bounds each poll's wait for the process to exit; never the way the test
 /// syncs, as the poll returns once it exits.
@@ -89,8 +88,8 @@ async fn a_subagent_nobody_stopped_is_recorded_lost() {
     let home = TempDir::new().unwrap();
     let session = SessionId::new();
     let subagents = SubagentManager::new(
-        crate::tools::sessions::bundle,
-        crate::config::Config::default(),
+        crate::tools::sessions::host(),
+        rho_sessions::config::Config::default(),
         home.path().join("config.toml"),
         home.path().to_path_buf(),
         SubagentPool::Own,
@@ -148,19 +147,17 @@ mod slow_disk {
     use tempfile::TempDir;
     use tokio::{task::spawn_blocking, time::timeout};
 
-    use crate::app::{
-        daemon_host::{
-            jobs::{JobRegistry, JobStore},
-            sessions::{
-                job_record::SessionJobRecord,
-                reopen::FirstTurn,
-                test_sessions::{opened_unadded, Load, TEST_BUDGET},
-                Sessions,
-            },
+    use crate::app::daemon_host::{
+        jobs::{JobRegistry, JobStore},
+        sessions::{
+            job_record::SessionJobRecord,
+            reopen::FirstTurn,
+            test_sessions::{opened_unadded, Load, TEST_BUDGET},
+            Sessions,
         },
-        session_runtime::HangUntilCancel,
     };
     use rho_pull_requests::ScriptedForge;
+    use rho_sessions::app::session_runtime::HangUntilCancel;
 
     // Covers: a session opening while the disk does not give its record of
     // background work, which holds up every request

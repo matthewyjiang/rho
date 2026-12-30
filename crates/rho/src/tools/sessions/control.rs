@@ -9,7 +9,7 @@
 //! any session.
 //!
 //! The caller is this session's agent: its own holder, at the depth and
-//! within the scope its environment carries (`crate::caller_context`), and
+//! within the scope its environment carries (`rho_sessions::caller_context`), and
 //! a session it starts records this one as its parent. The core checks a
 //! call before anyone is asked to approve it; acting calls then ask for the
 //! session-control capability naming the action, the session, its workspace,
@@ -33,14 +33,11 @@ use rho_sdk::{
 };
 use serde_json::{json, Map, Value};
 
-use crate::app::session_policy::{Caller, Limits, DAEMON_MAX_SESSIONS};
-use crate::session::command::{Action, Ran};
-use crate::{
-    app::{
-        agent_concurrency::AgentConcurrency,
-        peer_sessions::PeerInbox,
-        session_control::{self, ActedOn, ControlError},
-    },
+use crate::app::session_control::{self, ActedOn, ControlError};
+use rho_sessions::app::session_policy::{Caller, Limits, DAEMON_MAX_SESSIONS};
+use rho_sessions::session::command::{Action, Ran};
+use rho_sessions::{
+    app::{agent_concurrency::AgentConcurrency, peer_sessions::PeerInbox},
     caller_context::{Access, CallerContext},
     session_environment::SessionEnvironment,
 };
@@ -235,7 +232,7 @@ pub(super) async fn prepare<'a>(
                 if let (Some(inbox), Some(call)) = (&caller.told, handoff) {
                     inbox.resumed(call);
                 }
-                Ok(crate::tools::session_call::answer::output(
+                Ok(rho_sessions::tools::session_call::answer::output(
                     action, result, news,
                 ))
             })
@@ -320,7 +317,7 @@ pub(in crate::tools) async fn ended_trigger_target(
 
 /// The tool as an approval names it.
 fn source() -> CapabilitySource {
-    CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME)
+    CapabilitySource::built_in_tool(rho_sessions::session::search::TOOL_NAME)
 }
 
 /// What a person who allows a call on `acted_on` allows, for this call or, as

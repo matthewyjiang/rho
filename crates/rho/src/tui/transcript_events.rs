@@ -11,7 +11,8 @@ use std::time::Instant;
 
 use ratatui::{backend::Backend, Terminal};
 
-use crate::{presentation::view_model_event::ViewModelEvent, tui::DefaultTerminal};
+use crate::tui::DefaultTerminal;
+use rho_sessions::presentation::view_model_event::ViewModelEvent;
 
 use super::{
     activity::{ActivityPhase, ProviderRetryHint},

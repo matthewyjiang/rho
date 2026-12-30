@@ -22,22 +22,22 @@ use super::{
     reopen::{parse_session, saved_workspace, FirstTurn},
     ForgeRegistry, LoadedSession, Sessions,
 };
-use crate::agent::{BOT_AGENT_ID, LEAD_AGENT_ID};
-use crate::{
+use rho_bot::paths::{bot_address, bot_place, BotPlace, BotRoot};
+use rho_bot::{Asker, BotRegistry, BotSession, Bots, ChannelSession, Refused};
+use rho_sessions::agent::{BOT_AGENT_ID, LEAD_AGENT_ID};
+use rho_sessions::{
     app::session_runtime::SessionRuntime,
     caller_context::CallerContext,
     credential_store::UntrackedCredentialStore,
     hooks::{Presence, Watch},
 };
-use crate::{
+use rho_sessions::{
     prompt::{HostPrompt, HostPromptMode},
     quiet_compaction::AGENT_LIFETIME,
     session::SessionOrigin,
     tools::channel_shell,
     workspace::{HooksSaid, ProjectTrust},
 };
-use rho_bot::paths::{bot_address, bot_place, BotPlace, BotRoot};
-use rho_bot::{Asker, BotRegistry, BotSession, Bots, ChannelSession, Refused};
 
 /// The bot's folders are no projects: its sessions trust no hooks there.
 pub(super) const NO_HOOKS: HooksSaid = HooksSaid::Trust(ProjectTrust::Untrusted);
@@ -61,11 +61,11 @@ fn open(rho_home: &Path, jobs: &Arc<JobRegistry>) -> Bots {
         Box::new(lead_name),
         rho_bot::DiscordApi {
             hosts: rho_gateways::discord::Hosts::discord(),
-            upgrade: crate::web_client::upgrade_builder,
+            upgrade: rho_sessions::web_client::upgrade_builder,
             version: env!("CARGO_PKG_VERSION"),
         },
         crate::app::bot_links::identity,
-        crate::app::unix_ms,
+        rho_sessions::app::unix_ms,
     )
 }
 

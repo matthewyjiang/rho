@@ -1,10 +1,8 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::{
-    commands::parse_command,
-    tui::daemon_gate::{command_route, CommandRoute},
-};
+use crate::tui::daemon_gate::{command_route, CommandRoute};
+use rho_sessions::commands::parse_command;
 
 // Covers: every argument the palette offers for a setting command is one the
 // command takes, and one it does not offer is refused, so the two lists

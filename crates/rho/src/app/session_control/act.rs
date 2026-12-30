@@ -17,9 +17,9 @@ use rho_protocol::{
 use serde_json::{Map, Value};
 
 use super::{shared, Action, Caller, ControlError, Grant, Holder, Limits, MachineReach};
-use crate::caller_context::{Access, CallerContext, Scope};
-use crate::workspace::{HooksSaid, ProjectTrust, TRUST_PROJECT_HOOKS_ENV};
 use rho_other_agents::grant_limits::Workspaces;
+use rho_sessions::caller_context::{Access, CallerContext, Scope};
+use rho_sessions::workspace::{HooksSaid, ProjectTrust, TRUST_PROJECT_HOOKS_ENV};
 
 /// What answers `rho/session_control/act` in the daemon.
 pub(crate) struct FrontEnds;

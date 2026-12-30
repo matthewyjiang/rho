@@ -3,20 +3,16 @@ use std::sync::mpsc;
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    app::daemon_host::{
-        job_feed,
-        jobs::{JobRegistry, JobStore},
-        sessions::{
-            queue::tests::{message, texts},
-            test_sessions::{
-                isolated_delete_home, load, sessions_folder, until, Load, TEST_BUDGET,
-            },
-        },
+use crate::app::daemon_host::{
+    job_feed,
+    jobs::{JobRegistry, JobStore},
+    sessions::{
+        queue::tests::{message, texts},
+        test_sessions::{isolated_delete_home, load, sessions_folder, until, Load, TEST_BUDGET},
     },
-    caller_context::CallerContext,
 };
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::caller_context::CallerContext;
 
 /// A saved session that is not loaded, and what a prompt opens it with. A
 /// person's message is held in its queue, so a prompt only waits there.

@@ -4,18 +4,16 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, SessionInspectParams, SessionReport, SessionReportParams};
 use tempfile::TempDir;
 
-use crate::app::{
-    context_report::ContextReport,
-    daemon_host::{
-        jobs::{JobRegistry, JobStore},
-        sessions::{
-            test_sessions::{load, Load},
-            LoadedSession, Sessions,
-        },
-        wire::session_to_wire,
+use crate::app::daemon_host::{
+    jobs::{JobRegistry, JobStore},
+    sessions::{
+        test_sessions::{load, Load},
+        LoadedSession, Sessions,
     },
+    wire::session_to_wire,
 };
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::app::context_report::ContextReport;
 
 // Covers: a client reads what fills a loaded session's context window,
 // typed (`rho/session/report`) and as the report the TUI's overlay shows

@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::caller_context::{Access, Scope};
-use crate::hooks::{Presence, Watch};
 use rho_other_agents::grant_limits::Workspaces;
+use rho_sessions::caller_context::{Access, Scope};
+use rho_sessions::hooks::{Presence, Watch};
 
 fn grant(depth: u32, access: Access, roots: Option<&[&str]>) -> CallerContext {
     CallerContext {

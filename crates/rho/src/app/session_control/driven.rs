@@ -17,7 +17,7 @@ use std::{
 };
 
 use super::Holder;
-use crate::app::session_address::Addressed;
+use rho_sessions::app::session_address::Addressed;
 
 /// Every holder's driven sessions.
 #[derive(Debug, Default)]

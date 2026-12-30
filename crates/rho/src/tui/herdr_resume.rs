@@ -23,7 +23,7 @@ pub struct ResumeLaunchOptions {
     pub agent: Option<String>,
     /// The bound agent's definition. Its model policy is part of what a plain
     /// relaunch selects, so it is not drift.
-    pub definition: Option<std::sync::Arc<crate::agent::AgentDefinition>>,
+    pub definition: Option<std::sync::Arc<rho_sessions::agent::AgentDefinition>>,
     pub no_system_prompt: bool,
     pub no_tools: bool,
     pub no_subagents: bool,
@@ -53,9 +53,9 @@ impl ResumeSelection {
 
     /// The TUI's runtime names a model with empty strings while none is set
     /// up, so this does too, to compare alike.
-    fn from_config(config: &crate::config::Config) -> Self {
+    fn from_config(config: &rho_sessions::config::Config) -> Self {
         let chosen = config.conversation_model.as_ref();
-        let named = |field: fn(&crate::config::ConversationModel) -> &String| {
+        let named = |field: fn(&rho_sessions::config::ConversationModel) -> &String| {
             chosen.map(field).cloned().unwrap_or_default()
         };
         Self {
@@ -232,7 +232,7 @@ impl App {
             .ok()
             .map(|config| {
                 let config = match &launch.definition {
-                    Some(definition) => crate::app::relaunch_config(definition, &config),
+                    Some(definition) => rho_sessions::app::relaunch_config(definition, &config),
                     None => config,
                 };
                 ResumeSelection::from_config(&config)

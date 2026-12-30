@@ -91,7 +91,7 @@ fn a_demote_that_cannot_be_saved_keeps_the_terminal_open() {
         .unwrap();
     std::fs::write(&path, "").unwrap();
     let mut lines = 0;
-    crate::settled_file::clock::on_pause(move |_| {
+    rho_sessions::settled_file::clock::on_pause(move |_| {
         lines += 1;
         std::fs::write(&path, format!("# {lines}\n")).unwrap();
     });

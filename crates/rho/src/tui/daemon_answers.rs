@@ -532,6 +532,6 @@ pub(super) fn is_questions(card: &Presentation) -> bool {
         Presentation::Card(ToolCard {
             header: ToolHeader::Call { verb, .. },
             ..
-        }) if verb == crate::questionnaire::TOOL_NAME
+        }) if verb == rho_sessions::questionnaire::TOOL_NAME
     )
 }

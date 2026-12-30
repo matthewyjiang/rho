@@ -2,7 +2,7 @@
 
 use super::App;
 
-pub(super) use crate::config::StreamingMode;
+pub(super) use rho_sessions::config::StreamingMode;
 
 impl App {
     pub(super) fn cycle_streaming_mode(&mut self) {

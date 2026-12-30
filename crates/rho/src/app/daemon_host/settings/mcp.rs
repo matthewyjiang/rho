@@ -1,7 +1,7 @@
 //! `rho/mcp/config/*`'s side of the settings store: `[mcp.servers]` read
 //! without its secret values, and a locked edit of it that the sync module
 //! drives, so it can journal what a write replaces between checking the
-//! revision and saving (`crate::config::apply_mcp_changes`).
+//! revision and saving (`rho_sessions::config::apply_mcp_changes`).
 //!
 //! The revision is keyed with a secret this daemon process draws once, so
 //! it tells a client nothing about the secret values it covers; a restart
@@ -13,7 +13,7 @@ use rho_protocol::{ConfigRevision, ErrorCode, McpConfigGetResponse, RpcError};
 use tokio::sync::MutexGuard;
 
 use super::{change_error, file, AgentFile, ConfigStore};
-use crate::config::{mcp_server_entries, mcp_servers_revision, ChangeError, ConfigDocument};
+use rho_sessions::config::{mcp_server_entries, mcp_servers_revision, ChangeError, ConfigDocument};
 
 impl ConfigStore {
     /// `config.toml` as it is now, whether or not it loads.

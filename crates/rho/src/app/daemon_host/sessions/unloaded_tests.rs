@@ -13,17 +13,17 @@ use super::{
     },
     Unloaded,
 };
-use crate::{
-    agent::DEFAULT_AGENT_ID,
-    app::daemon_host::{
-        jobs::{JobRegistry, JobStore},
-        wire::session_to_wire,
-    },
-    session::{PromptRow, SavedAgent, Session, SessionOrigin, SessionProvenance},
+use crate::app::daemon_host::{
+    jobs::{JobRegistry, JobStore},
+    wire::session_to_wire,
 };
 use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_other_agents::subagent::{write_status, RunStatus, RESULT_FILE_NAME};
 use rho_pull_requests::ScriptedForge;
+use rho_sessions::{
+    agent::DEFAULT_AGENT_ID,
+    session::{PromptRow, SavedAgent, Session, SessionOrigin, SessionProvenance},
+};
 
 fn sessions_in(home: &Path) -> Arc<Sessions> {
     let config = "[model]\nprovider = \"openai\"\nmodel = \"gpt-5\"\nauth = \"api-key\"\n";

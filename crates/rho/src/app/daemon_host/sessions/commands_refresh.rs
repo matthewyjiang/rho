@@ -11,7 +11,7 @@ use rho_protocol::{
 };
 
 use super::{inspect, Sessions};
-use crate::app::session_options::CommandMenu;
+use rho_sessions::app::session_options::CommandMenu;
 
 /// What a session of Rho's loop lists its command menu from, and which
 /// listing its feed shows: each listing that reaches the feed bumps

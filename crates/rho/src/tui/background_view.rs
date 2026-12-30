@@ -26,8 +26,8 @@ use super::{
     render::truncate_one_line,
     App, ComposerMode, DefaultTerminal, PanelOverlay, Theme,
 };
-use crate::keybindings::KeyBinding;
 use rho_other_agents::subagent::format_elapsed_secs;
+use rho_sessions::keybindings::KeyBinding;
 
 /// What the last key asked of the app, which the view cannot do itself.
 #[derive(Debug)]

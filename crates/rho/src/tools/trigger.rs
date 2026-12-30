@@ -24,8 +24,9 @@ use rho_sdk::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{sdk_registry::StaticToolBundle, sessions};
-use crate::{
+use super::sessions;
+use rho_sessions::tools::sdk_registry::StaticToolBundle;
+use rho_sessions::{
     agent::{AgentCapabilities, ToolCapability},
     app::triggers::{
         added, added_line, as_trigger, in_full, ran, time_of, when, Act, By, Refused, Saved,
@@ -36,20 +37,6 @@ use crate::{
 };
 
 const NAME: &str = "trigger";
-
-// Its words are what a model searches the tools for; `search_tests.rs` holds
-// them to it.
-pub(super) const DESCRIPTION: &str = "\
-Run a prompt in this session on a schedule, such as every hour or every day at 09:00, or when \
-something happens, such as when CI fails: a recurring task, cron job, timer, reminder or poll, \
-or a watch that polls anything a command can check.
-
-`add` creates or replaces the trigger `name`, `run` runs it now, `pause`, `resume`, `remove`, \
-and `list` shows them all.
-
-With a `check`, only lines it did not print before are sent, with the prompt, and nothing when \
-there are none. So have it print one line for each thing worth waking for, with an id in it, and \
-exit 0. Repeating checks count setup output as seen. With `once`, the first result wins.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -386,7 +373,7 @@ impl TriggerTool {
 fn session_request(to: SessionControlTarget) -> CapabilityRequest {
     CapabilityRequest::session_control(to, CapabilitySource::built_in_tool(NAME))
         .with_legacy_hook_source(CapabilitySource::built_in_tool(
-            crate::session::search::TOOL_NAME,
+            rho_sessions::session::search::TOOL_NAME,
         ))
 }
 
@@ -408,7 +395,7 @@ impl Tool for TriggerTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: NAME.into(),
-            description: DESCRIPTION.into(),
+            description: rho_sessions::app::triggers::DESCRIPTION.into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {

@@ -197,7 +197,7 @@ impl App {
             McpCommand::Reload => self.reload_mcp_servers(),
             McpCommand::Login(server) => return self.start_mcp_login(server, terminal).await,
             McpCommand::Usage => {
-                self.set_status(format!("usage: {}", crate::commands::MCP_USAGE));
+                self.set_status(format!("usage: {}", rho_sessions::commands::MCP_USAGE));
             }
         }
         Ok(())

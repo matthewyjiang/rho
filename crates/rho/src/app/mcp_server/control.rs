@@ -22,7 +22,6 @@ use rho_protocol::{
 use serde_json::{Map, Value};
 
 use super::lasts::{denies, lasts_of, Lasts};
-use crate::session::command::Action;
 use crate::{
     app::{
         daemon_client::{Daemon, DaemonError},
@@ -30,6 +29,7 @@ use crate::{
     },
     daemon::ConnectAs,
 };
+use rho_sessions::session::command::Action;
 
 /// The daemon's session control, as one call reaches it.
 #[derive(Clone)]

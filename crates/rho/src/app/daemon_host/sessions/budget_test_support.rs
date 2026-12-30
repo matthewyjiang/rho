@@ -14,18 +14,15 @@ use rho_sdk::CancellationToken;
 use tempfile::TempDir;
 
 use super::{run_on_slot, Budgeted, Lending, ModelSlot};
-use crate::{
-    app::{
-        agent_binding::CapacityClass,
-        agent_concurrency::RuntimePermits,
-        daemon_host::{
-            jobs::{JobId, JobRecord, JobRegistry, JobStore, TurnRecord},
-            subagents::{Subagents, TurnBudget},
-        },
-    },
-    caller_context::CallerContext,
+use crate::app::daemon_host::{
+    jobs::{JobId, JobRecord, JobRegistry, JobStore, TurnRecord},
+    subagents::{Subagents, TurnBudget},
 };
 use rho_other_agents::acp_runtime::agent_tools::{AgentRequest, Readied};
+use rho_sessions::{
+    app::{agent_binding::CapacityClass, agent_concurrency::RuntimePermits},
+    caller_context::CallerContext,
+};
 
 /// A started session's turn, its job running, on the only slot of a
 /// one-slot budget.

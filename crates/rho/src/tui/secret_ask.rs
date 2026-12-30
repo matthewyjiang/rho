@@ -116,7 +116,10 @@ impl SecretAskComposer {
                 SecretKey::Kept
             }
             MaskedKey::Submit => {
-                match typed_reply(&self.editor.value, crate::session_secrets::MIN_SECRET_CHARS) {
+                match typed_reply(
+                    &self.editor.value,
+                    rho_sessions::session_secrets::MIN_SECRET_CHARS,
+                ) {
                     Ok(reply) => SecretKey::Reply(reply),
                     Err(refusal) => {
                         self.refused = Some(refusal);

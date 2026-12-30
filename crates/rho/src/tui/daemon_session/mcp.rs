@@ -11,12 +11,10 @@ use rho_protocol::{
 use tokio::sync::watch;
 
 use super::{DaemonSession, Target, LOST};
-use crate::{
-    tools::mcp::{
-        catalog::{McpPrompt, McpPromptArgument},
-        McpCompletionSupport, McpResource, McpResourceContent,
-    },
-    tui::{daemon_requests::on_attachment, mcp_source::McpOffers},
+use crate::tui::{daemon_requests::on_attachment, mcp_source::McpOffers};
+use rho_sessions::tools::mcp::{
+    catalog::{McpPrompt, McpPromptArgument},
+    McpCompletionSupport, McpResource, McpResourceContent,
 };
 
 /// Reads from the session's MCP servers, for work that outlives a borrow

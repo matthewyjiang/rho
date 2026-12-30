@@ -3,9 +3,9 @@ use pretty_assertions::assert_eq;
 use rho_other_agents::permission::PermissionMode;
 
 use super::{save, ChildChoice};
-use crate::app::session_runtime::{StartedMode, StartedSessionDefaults, StartedSessions};
-use crate::session::child_choice::SavedChoice;
 use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_sessions::app::session_runtime::{StartedMode, StartedSessionDefaults, StartedSessions};
+use rho_sessions::session::child_choice::SavedChoice;
 
 /// What a session folder holds before it is read.
 #[derive(Debug)]

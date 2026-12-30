@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Instant};
 
 use rho_providers::credentials::CredentialStore;
 
-use crate::credential_store::AppCredentialStore;
+use rho_sessions::credential_store::AppCredentialStore;
 
 use super::{
     agent_rail::AgentRail,
@@ -53,7 +53,7 @@ impl App {
             (!info.session.no_save)
                 .then(rho_other_agents::paths::rho_dir)
                 .and_then(Result::ok)
-                .map(|rho_dir| crate::paths::drafts_database_path(&rho_dir)),
+                .map(|rho_dir| rho_sessions::paths::drafts_database_path(&rho_dir)),
         );
         let notifier = super::notifications::TerminalNotifier::new(
             super::notifications::NotificationChannel::detect(|key| std::env::var(key).ok()),

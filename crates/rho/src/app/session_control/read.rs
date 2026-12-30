@@ -36,7 +36,7 @@ impl SessionControl {
             .iter()
             .any(|job| job.session.as_ref() == Some(&at.session) && job.bot_channel.is_some());
         Ok(ReadResult {
-            note: is_channels.then(|| crate::session::search::CHANNEL_NOTE.to_owned()),
+            note: is_channels.then(|| rho_sessions::session::search::CHANNEL_NOTE.to_owned()),
             ..ReadResult::window(at.shown(), &transcript.text(), window)
         })
     }

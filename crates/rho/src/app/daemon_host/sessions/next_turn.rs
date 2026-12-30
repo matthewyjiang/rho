@@ -11,12 +11,12 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{acp_turns::AcpTurns, LoadedSession};
-use crate::{
+use rho_other_agents::permission::PermissionMode;
+use rho_sessions::{
     app::session_runtime::{SessionRuntime, SettingChangeError},
     config::Config,
     tools::advisor::{advisor_available, advisor_model},
 };
-use rho_other_agents::permission::PermissionMode;
 
 /// What a loaded session's turns read.
 pub(super) struct SessionConfig {

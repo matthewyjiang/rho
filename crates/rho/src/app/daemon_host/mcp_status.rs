@@ -15,13 +15,11 @@ use super::{
     auth::off_workers,
     mcp_secrets::{open_store, store_error},
 };
-use crate::{
-    app::{
-        daemon_listen::NetworkNow,
-        mcp_server::{read_status, watch},
-    },
-    credential_store::UntrackedCredentialStore,
+use crate::app::{
+    daemon_listen::NetworkNow,
+    mcp_server::{read_status, watch},
 };
+use rho_sessions::credential_store::UntrackedCredentialStore;
 
 /// What answers `rho/mcp/get` in the daemon.
 #[derive(Default)]

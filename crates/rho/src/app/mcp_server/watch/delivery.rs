@@ -14,7 +14,8 @@ use std::{fmt, time::Duration};
 
 use serde_json::Value;
 
-use crate::{app::mcp_server::webhooks::WebhookTarget, error_causes::with_causes};
+use crate::app::mcp_server::webhooks::WebhookTarget;
+use rho_sessions::error_causes::with_causes;
 
 /// How long one POST may take, connecting included.
 //

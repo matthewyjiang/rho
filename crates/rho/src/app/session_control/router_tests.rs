@@ -4,15 +4,15 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{ControlFailureKind, DaemonId, DaemonIdentity, SessionAddress, SessionId};
 
 use super::{MachineError, Routed, Target, PEER_TIMEOUT};
-use crate::{
-    app::{
-        mesh::supervisor::LinkUnavailable,
-        session_address::Addressed,
-        session_control::{ControlError, Grant, Holder, MachineReach},
-    },
-    caller_context::{Access, Scope},
+use crate::app::{
+    mesh::supervisor::LinkUnavailable,
+    session_control::{ControlError, Grant, Holder, MachineReach},
 };
 use rho_other_agents::grant_limits::Workspaces;
+use rho_sessions::{
+    app::session_address::Addressed,
+    caller_context::{Access, Scope},
+};
 
 // Covers: a session of another machine is shown qualified by that machine's
 // name and counted by its address, and one of this machine bare and by id.

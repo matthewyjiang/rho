@@ -11,7 +11,7 @@ use crate::app::daemon_host::jobs::{
     Admission, JobEvent, JobId, JobRecord, JobState, JobStore, Presence, Removed, RemovedInFolder,
     RemovedWorktree, TurnEnd, TurnRecord,
 };
-use crate::app::session_address::Addressed;
+use rho_sessions::app::session_address::Addressed;
 
 fn states(records: Vec<JobRecord>) -> Vec<(JobId, JobState)> {
     let mut states: Vec<_> = records
@@ -135,7 +135,7 @@ fn a_turn_starts_only_when_none_is_in_progress() {
             .start_turn(
                 job,
                 TurnRecord::starting(/*key*/ None),
-                crate::caller_context::CallerContext::ROOT,
+                rho_sessions::caller_context::CallerContext::ROOT,
             )
             .map(|(moved, _)| moved.state)
     };
@@ -441,7 +441,7 @@ fn an_upgrade_closes_the_registry_only_while_idle() {
         .start_turn(
             &id,
             TurnRecord::starting(/*key*/ None),
-            crate::caller_context::CallerContext::ROOT,
+            rho_sessions::caller_context::CallerContext::ROOT,
         )
         .unwrap();
     let while_running = registry.idle();
@@ -456,7 +456,7 @@ fn an_upgrade_closes_the_registry_only_while_idle() {
         .start_turn(
             &id,
             TurnRecord::starting(/*key*/ None),
-            crate::caller_context::CallerContext::ROOT,
+            rho_sessions::caller_context::CallerContext::ROOT,
         )
         .map(|(moved, _)| moved.state);
 
@@ -603,8 +603,8 @@ fn pruned_worktrees_are_those_a_reopen_adds_back() {
 // Owner: daemon job registry, session grants.
 #[test]
 fn a_turns_grant_is_kept_on_its_jobs_record_across_daemons() {
-    use crate::caller_context::{Access, CallerContext, Scope};
     use rho_other_agents::grant_limits::Workspaces;
+    use rho_sessions::caller_context::{Access, CallerContext, Scope};
     let home = TempDir::new().unwrap();
     let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let job = JobRecord::new_session(
@@ -676,8 +676,8 @@ fn a_sessions_next_input_id_is_kept_on_its_jobs_record_across_daemons() {
 // Owner: daemon job registry, session grants.
 #[test]
 fn a_jobs_grant_never_exceeds_its_limit() {
-    use crate::caller_context::{Access, CallerContext, Scope};
     use rho_other_agents::grant_limits::Workspaces;
+    use rho_sessions::caller_context::{Access, CallerContext, Scope};
     let only = |root: &str| Workspaces::Only(vec![PathBuf::from(root)]);
     let limit = CallerContext {
         depth: 2,
@@ -769,8 +769,8 @@ fn a_jobs_grant_never_exceeds_its_limit() {
 // Owner: daemon job registry, session grants and starters.
 #[test]
 fn a_run_runs_under_the_session_whose_turn_runs_it() {
-    use crate::caller_context::{Access, CallerContext, Scope};
     use rho_other_agents::grant_limits::Workspaces;
+    use rho_sessions::caller_context::{Access, CallerContext, Scope};
     let home = TempDir::new().unwrap();
     let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let limited = CallerContext {
@@ -855,8 +855,8 @@ fn a_run_runs_under_the_session_whose_turn_runs_it() {
 #[test]
 fn only_the_starting_session_may_answer_with_write_access() {
     use super::AnswerRefused::{NoGrant, NotStarter, ReadOnly};
-    use crate::caller_context::{Access, CallerContext, Scope};
     use rho_other_agents::grant_limits::Workspaces;
+    use rho_sessions::caller_context::{Access, CallerContext, Scope};
     let home = TempDir::new().unwrap();
     let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let grant = |access| CallerContext {
@@ -1118,7 +1118,7 @@ fn a_deleted_sessions_kept_job_holds_no_text() {
             branch: "rho/worker".into(),
             origin: PathBuf::from("/work"),
         }),
-        grant_limit: Some(crate::caller_context::CallerContext::ROOT),
+        grant_limit: Some(rho_sessions::caller_context::CallerContext::ROOT),
         ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id.clone())
     };
     let starter = Addressed::Here(rho_sdk::SessionId::new());
