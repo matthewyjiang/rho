@@ -524,7 +524,7 @@ async fn run_foreground(
     });
     // A test sandbox's daemon stops with the test, however the test ended.
     #[cfg(debug_assertions)]
-    daemon::test_owner::stop_when_gone({
+    rho_host_process::test_owner::stop_when_gone({
         let host = Arc::clone(&host);
         move || host.begin_stop()
     });

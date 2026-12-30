@@ -272,7 +272,7 @@ impl Owner {
         );
         // The sandbox can disappear with no daemon left to stop its helpers.
         #[cfg(debug_assertions)]
-        crate::daemon::test_owner::stop_when_gone({
+        rho_host_process::test_owner::stop_when_gone({
             let record = record.clone();
             move || {
                 stop(&record, Duration::ZERO);

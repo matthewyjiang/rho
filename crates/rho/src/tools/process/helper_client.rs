@@ -495,8 +495,8 @@ pub(super) fn helper_command(program: &Path, home: &Path) -> std::process::Comma
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     #[cfg(debug_assertions)]
-    if let Some(lock) = std::env::var_os(crate::daemon::test_owner::VARIABLE) {
-        cmd.env(crate::daemon::test_owner::VARIABLE, lock);
+    if let Some(lock) = std::env::var_os(rho_host_process::test_owner::VARIABLE) {
+        cmd.env(rho_host_process::test_owner::VARIABLE, lock);
     }
     cmd
 }

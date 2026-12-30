@@ -38,8 +38,6 @@ mod shutdown;
 mod spawn;
 mod spawn_env;
 mod stop;
-#[cfg(debug_assertions)]
-pub(crate) mod test_owner;
 #[cfg(test)]
 pub(crate) mod test_support;
 

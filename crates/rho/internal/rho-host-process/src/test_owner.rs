@@ -16,14 +16,14 @@ use tokio::sync::oneshot;
 
 /// The lock file the sandbox's test holds exclusively while it runs. Set
 /// by `rho-tui-pty`'s `IsolatedHome`, which cannot name this constant.
-pub(crate) const VARIABLE: &str = "RHO_TEST_OWNER_LOCK";
+pub const VARIABLE: &str = "RHO_TEST_OWNER_LOCK";
 
 /// Calls `stop` on the runtime once the test named in [`VARIABLE`] is gone;
 /// does nothing when this daemon has no owning test.
 ///
 /// A lock file that cannot be opened or locked is gone with its sandbox,
 /// and so is the test that made it: a sandbox daemon errs on stopping.
-pub(crate) fn stop_when_gone(stop: impl FnOnce() + Send + 'static) {
+pub fn stop_when_gone(stop: impl FnOnce() + Send + 'static) {
     let Some(lock) = std::env::var_os(VARIABLE) else {
         return;
     };
@@ -37,7 +37,7 @@ pub(crate) fn stop_when_gone(stop: impl FnOnce() + Send + 'static) {
             let _ = gone.send(File::open(&lock).and_then(|file| wait_for_shared_lock(&file)));
         });
     if let Err(error) = watching {
-        tracing::warn!(%error, "could not watch for the end of the test that owns this daemon");
+        tracing::warn!(target: "rho_coding_agent::daemon::test_owner", %error, "could not watch for the end of the test that owns this daemon");
         return;
     }
     tokio::spawn(async move {
@@ -46,9 +46,9 @@ pub(crate) fn stop_when_gone(stop: impl FnOnce() + Send + 'static) {
             return;
         };
         if let Err(error) = released {
-            tracing::debug!(%error, "could not wait on the owning test's lock");
+            tracing::debug!(target: "rho_coding_agent::daemon::test_owner", %error, "could not wait on the owning test's lock");
         }
-        tracing::info!("the test that owns this daemon's home ended; shutting down");
+        tracing::info!(target: "rho_coding_agent::daemon::test_owner", "the test that owns this daemon's home ended; shutting down");
         stop();
     });
 }
