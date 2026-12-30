@@ -386,6 +386,37 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
     assert_eq!(taken, expected);
 }
 
+// Covers: a restart gives up on a disk that takes no write before it marked
+// the turns it interrupted, so none of them goes on after it.
+// Owner: daemon job registry stop and startup.
+#[test]
+fn a_restart_leaves_no_interrupted_turn_unmarked() {
+    let home = TempDir::new().unwrap();
+    let store = JobStore::open(home.path()).unwrap();
+    let registry = JobRegistry::open(store.clone());
+    let session = rho_sdk::SessionId::new();
+    let turn = TurnRecord {
+        began: true,
+        continues_after_restart: true,
+        ..TurnRecord::starting(/*key*/ None)
+    };
+    let job = JobRecord {
+        state: JobState::Running,
+        turn: Some(turn),
+        ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), session.clone())
+    };
+    registry.register(job).unwrap();
+    store.all_saved();
+    registry.stopping_for(crate::daemon::Ending::Restart);
+    store.writer.take_no_write();
+    store.limit_waits(std::time::Instant::now());
+
+    registry.close();
+
+    let next = JobRegistry::open(JobStore::open(home.path()).unwrap());
+    assert_eq!(next.take_restart_interrupted(), [session]);
+}
+
 // Covers: an upgrade closes the registry only while no job is in progress,
 // and not after a turn that ran since it found the daemon idle, which may
 // have left work its other checks missed; once closed, no turn starts, so a

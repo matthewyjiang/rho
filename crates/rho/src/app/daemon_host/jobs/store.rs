@@ -124,6 +124,11 @@ impl JobStore {
         self.writer.all_saved();
     }
 
+    /// See [`RecordWriter::all_placed`].
+    pub(super) fn all_placed(&self) {
+        self.writer.all_placed();
+    }
+
     /// See [`RecordWriter::limit_waits`].
     pub(in crate::app::daemon_host) fn limit_waits(&self, until: Instant) {
         self.writer.limit_waits(until);

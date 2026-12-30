@@ -777,7 +777,12 @@ impl JobRegistry {
         self.closed.store(true, Ordering::Relaxed);
         self.interrupt_unfinished(&mut jobs);
         drop(jobs);
-        self.store.all_saved();
+        if self.restarting.load(Ordering::Relaxed) {
+            // Without its mark no interrupted turn goes on.
+            self.store.all_placed();
+        } else {
+            self.store.all_saved();
+        }
     }
 
     /// Records how the daemon's stop, about to begin, ends. Once it is a

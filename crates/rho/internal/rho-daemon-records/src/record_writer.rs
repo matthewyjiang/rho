@@ -54,6 +54,9 @@ struct Disk {
     placing: Mutex<()>,
     #[cfg(feature = "test-support")]
     flushing: Mutex<Option<OnFlush>>,
+    /// Whether the disk takes no write, and told once it does again.
+    #[cfg(feature = "test-support")]
+    stuck: (Mutex<bool>, Condvar),
 }
 
 /// Makes what a file is to hold, on the thread that writes: from a copy, so
@@ -141,10 +144,26 @@ impl RecordWriter {
         });
     }
 
+    /// As [`Self::all_saved`], for what the next daemon can't do without: with
+    /// a disk that takes no write at all, this waits until it does, also past
+    /// the stop's limit.
+    pub fn all_placed(&self) {
+        let busy = |queue: &Queue| !queue.waiting.is_empty() || !queue.writing.is_empty();
+        in_place(|| {
+            let hangs = busy(&self.disk.settled(busy));
+            if hangs {
+                #[cfg(feature = "test-support")]
+                self.disk.set_stuck(false);
+                self.disk.put_unflushed();
+            }
+        });
+    }
+
     /// From `until` on, no wait here waits for a flush: what is not on the disk
     /// by then is put in place without one. The next daemon finds it there, and
     /// only a machine that goes down right after loses it. If the disk takes no
-    /// write at all, waits end after a short grace period. A limit that already ran
+    /// write at all, waits end after a short grace period, except for
+    /// [`Self::all_placed`]. A limit that already ran
     /// out stays, so the rest of the stop doesn't wait for that disk again.
     pub fn limit_waits(&self, until: Instant) {
         let mut queue = self.disk.queue();
@@ -164,6 +183,13 @@ impl RecordWriter {
     #[cfg(feature = "test-support")]
     pub fn on_flush(&self, flushing: impl Fn() + Send + Sync + 'static) {
         *self.disk.flushing.lock().unwrap() = Some(Arc::new(flushing));
+    }
+
+    /// From now on the disk takes no write, flushed or not, until
+    /// [`Self::all_placed`] waits for it past the point where others give up.
+    #[cfg(feature = "test-support")]
+    pub fn take_no_write(&self) {
+        self.disk.set_stuck(true);
     }
 
     /// From now on nothing is written until [`Self::write_queued`], as with a
@@ -208,7 +234,15 @@ impl Disk {
             placing: Mutex::default(),
             #[cfg(feature = "test-support")]
             flushing: Mutex::default(),
+            #[cfg(feature = "test-support")]
+            stuck: Default::default(),
         }
+    }
+
+    #[cfg(feature = "test-support")]
+    fn set_stuck(&self, stuck: bool) {
+        *self.stuck.0.lock().unwrap() = stuck;
+        self.stuck.1.notify_all();
     }
 
     fn placing(&self) -> MutexGuard<'_, ()> {
@@ -401,6 +435,12 @@ impl Disk {
         let Some(contents) = contents else {
             return Ok(None);
         };
+        #[cfg(feature = "test-support")]
+        drop(
+            self.stuck
+                .1
+                .wait_while(self.stuck.0.lock().unwrap(), |stuck| *stuck),
+        );
         #[cfg(feature = "test-support")]
         if let WriteDurability::Durable = durability {
             let flushing = self.flushing.lock().unwrap().clone();
