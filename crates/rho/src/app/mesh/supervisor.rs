@@ -91,11 +91,11 @@ use super::{
     outbox::Outbox,
     received::Received,
     routes::SessionRoutes,
-    store::{DialToken, LinkSet, Unlinker},
+    store::{DialToken, LinkSet},
     vouch,
 };
 use crate::{
-    app::{daemon_http::host_environment, unix_ms},
+    app::{daemon_http::host_environment, peer_sessions::Unlinker, unix_ms},
     daemon::reverse::ReverseStream,
 };
 

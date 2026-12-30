@@ -49,7 +49,7 @@ use tokio::sync::Notify;
 
 use self::reading::Reading;
 use crate::app::{
-    mesh::{addressed::Addressed, store::Unlinker},
+    mesh::addressed::Addressed,
     starter_report::{Report, ReportId, ReportKind},
 };
 use crate::{
@@ -144,6 +144,16 @@ pub(crate) struct PassedUp {
     /// That session's last answer, if its turn answered: what it makes of
     /// the question.
     pub(crate) note: Option<String>,
+}
+
+/// Which side unlinked two machines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Unlinker {
+    /// This machine unlinked the other.
+    ThisMachine,
+    /// The other machine unlinked this one.
+    Peer,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

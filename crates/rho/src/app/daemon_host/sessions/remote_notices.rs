@@ -43,9 +43,10 @@ use crate::app::{
         outbox::{Outbox, Owed},
         reach::MeshReach,
         received::{Kept, Told},
-        store::Unlinker,
     },
-    peer_sessions::{FromMachine, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd, Receipt, Stop},
+    peer_sessions::{
+        FromMachine, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd, Receipt, Stop, Unlinker,
+    },
     starter_report::ReportKind,
 };
 

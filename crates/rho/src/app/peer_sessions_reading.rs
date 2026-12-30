@@ -8,7 +8,7 @@ use rho_protocol::{
 
 use super::{detail_line, shown, PeerEvent, PeerNotice, PeerTurnEnd};
 use crate::{
-    app::{mesh::store::Unlinker, starter_report::ReportKind},
+    app::{peer_sessions::Unlinker, starter_report::ReportKind},
     usage::CONTENT_FILTERED,
 };
 use rho_other_agents::subagent::format_elapsed_secs;
