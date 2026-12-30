@@ -40,7 +40,12 @@ fn past(end: PastEnd) -> SessionEvent {
 
 fn said(name: &str, text: &str, by: Speaker) -> Said {
     let (name, text) = (name.into(), text.into());
-    Said { name, text, by }
+    Said {
+        name,
+        text,
+        by,
+        post: None,
+    }
 }
 
 fn message(text: &str, by: Speaker) -> DaemonView {
@@ -57,7 +62,12 @@ fn prompt() -> SessionEvent {
 
 /// What `event` says of a turn the person wrote in.
 fn unsent(talk: &mut BotTalk, event: &SessionEvent) -> Option<DaemonView> {
-    talk.heard(&prompt(), /*origin*/ None, /*about*/ None);
+    talk.heard(
+        &prompt(),
+        /*origin*/ None,
+        /*about*/ None,
+        /*prompt*/ None,
+    );
     talk.unsent(event)
 }
 
@@ -69,7 +79,9 @@ fn a_message_shows_once_it_is_sent() {
     let mut calls = |id, text, status| talk.call(&call(id, text, status));
 
     assert_eq!(calls("1", Some("hi"), ToolStatus::Pending), Some(vec![]));
-    let shown = Some(vec![message("hi", Speaker::Bot)]);
+    let mut sent = said("Pip", "hi", Speaker::Bot);
+    sent.post = Some(Box::new(Post::new(ToolCallId::new("1"))));
+    let shown = Some(vec![DaemonView::Said(sent)]);
     assert_eq!(calls("1", None, ToolStatus::Completed), shown);
     assert_eq!(calls("2", Some("no"), ToolStatus::Pending), Some(vec![]));
     assert_eq!(calls("2", None, ToolStatus::Failed), None);
@@ -215,7 +227,7 @@ fn only_a_turn_the_person_had_a_part_in_says_that_it_sent_nothing() {
         (vec![news, answer], true),
     ] {
         for (event, origin, about) in &heard {
-            talk.heard(event, origin.as_ref(), about.as_ref());
+            talk.heard(event, origin.as_ref(), about.as_ref(), /*prompt*/ None);
         }
         talk.unsent(&wrote("a", "Nothing new."));
         let shown = joined.then(|| message("Nothing new.", Speaker::Unsent));
@@ -223,31 +235,152 @@ fn only_a_turn_the_person_had_a_part_in_says_that_it_sent_nothing() {
     }
 }
 
-// Covers: a reaction under the bot's own message, what the person wrote to it
-// since, or an older @
+// Covers: a private reaction exposing a model note, or a reply hiding an unsent answer.
+// Owner: tui bot talk
+#[test]
+fn only_written_messages_need_an_answer() {
+    use rho_protocol::{AboutAuthor, PromptAbout, SearchLocation};
+    let post = SearchLocation::ToolCall {
+        id: ToolCallId::new("1"),
+    };
+    let reaction = PromptAbout::reaction(post.clone(), "Ready?", "👍");
+    let removed = PromptAbout::reaction_removed(post.clone(), "Ready?", "👍");
+    let reply = PromptAbout::reply(post, AboutAuthor::Bot, "Ready?");
+    let mut talk = BotTalk::with(chat_with("Pip"));
+    for (prompts, owed) in [
+        (vec![&reaction], false),
+        (vec![&removed], false),
+        (vec![&reply], true),
+        (vec![&reply, &reaction], true),
+    ] {
+        for about in prompts {
+            talk.heard(
+                &prompt(),
+                /*origin*/ None,
+                /*about*/ None,
+                Some(about),
+            );
+        }
+        talk.unsent(&wrote("a", "Not sent."));
+        let shown = owed.then(|| message("Not sent.", Speaker::Unsent));
+        assert_eq!(talk.unsent(&past(PastEnd::Answered)), shown);
+    }
+}
+
+fn lines(app: &App, entries: &[Entry]) -> Vec<String> {
+    let settings = app.info.runtime.history_render_settings(40, 0);
+    let (mut cache, mut lines) = (HistoryLineCache::default(), Vec::new());
+    let all = HistoryLineSlice {
+        start: 0,
+        count: 100,
+    };
+    cache.extend_visible_lines(entries, settings, all, &mut lines, &|_, _| Vec::new());
+    let text = |line: ratatui::text::Line<'_>| line.to_string().trim_end().to_owned();
+    lines.into_iter().map(text).collect::<Vec<_>>()
+}
+
+// Covers: reacting to an earlier message instead of a follow-up, or to the bot itself.
 // Owner: tui bot talk
 #[test]
 fn a_reaction_stands_under_the_message_that_asked() {
-    let row = |name, text, by| Entry::Said(said(name, text, by));
-    let mut rows = vec![
-        row("john", "@Pip is it done?", Speaker::Other),
-        row("Pip", "Yes.", Speaker::Bot),
-        row("john", "@Pip thanks", Speaker::Other),
-        row("Pip", "You're welcome.", Speaker::Bot),
-        Entry::User("and the docs?".into()),
-    ];
     let mut app = test_app();
-    app.history.set_entries(rows.clone());
-
+    app.show_bot_talk(Some(SavedTalk {
+        bot: "Pip".into(),
+        channel: Some("docs".into()),
+    }));
+    app.history.set_entries(vec![
+        Entry::Said(said("john", "@Pip thanks", Speaker::Other)),
+        Entry::User("and the docs?".into()),
+        Entry::Said(said("Pip", "All done.", Speaker::Bot)),
+    ]);
     app.insert_reaction(said("Pip", "👍", Speaker::Reaction));
+    assert_eq!(
+        lines(&app, app.history.entries()),
+        [
+            " john",
+            "   @Pip thanks",
+            "",
+            "   👍 Pip",
+            "",
+            " and the docs?",
+            "",
+            " Pip",
+            "   All done.",
+            ""
+        ]
+    );
+}
 
-    rows.insert(3, row("Pip", "👍", Speaker::Reaction));
-    let shown = |rows: &[Entry]| {
-        rows.iter()
-            .map(|row| format!("{row:?}"))
-            .collect::<Vec<_>>()
+// Covers: duplicate marks, a quote wrapping into the reply and losing a reaction to an unloaded post.
+// Owner: tui bot talk
+#[test]
+fn marks_stay_with_the_post_and_quotes_with_the_reply() {
+    use rho_protocol::{AboutAuthor, PromptAbout, SearchLocation};
+    let mut app = test_app();
+    app.show_bot_talk(Some(chat_with("Pip")));
+    let mut talk = BotTalk::with(chat_with("Pip"));
+    let sent = talk
+        .call(&call("1", Some("Ready?"), ToolStatus::Completed))
+        .unwrap();
+    let [DaemonView::Said(post)] = sent.as_slice() else {
+        panic!("missing post")
     };
-    assert_eq!(shown(app.history.entries()), shown(&rows));
+    app.insert_entry(&Entry::Said(post.clone()));
+    let post = SearchLocation::ToolCall {
+        id: ToolCallId::new("1"),
+    };
+    for emoji in ["👍", "🎉"] {
+        app.show_about(
+            format!("{emoji} to \"Ready?\""),
+            PromptAbout::reaction(post.clone(), "Ready?", emoji),
+        );
+    }
+    app.show_about(
+        "Go ahead.".into(),
+        PromptAbout::reply(post.clone(), AboutAuthor::Bot, "Ready?\nAll set."),
+    );
+    assert_eq!(
+        lines(&app, app.history.entries()),
+        [
+            " Pip",
+            "   Ready?",
+            "   You 🎉",
+            "",
+            " │ Ready? All set.",
+            " Go ahead.",
+            ""
+        ]
+    );
+    app.show_about(
+        "Took back 🎉".into(),
+        PromptAbout::reaction_removed(post, "Ready?", "🎉"),
+    );
+    app.show_about(
+        "👍 to an earlier message".into(),
+        PromptAbout::reaction(
+            SearchLocation::ToolCall {
+                id: ToolCallId::new("0"),
+            },
+            "Earlier",
+            "👍",
+        ),
+    );
+    app.insert_reaction(said("Pip", "👌", Speaker::Reaction));
+    assert_eq!(
+        lines(&app, app.history.entries()),
+        [
+            " Pip",
+            "   Ready?",
+            "",
+            " │ Ready? All set.",
+            " Go ahead.",
+            "",
+            "   👌 Pip",
+            "",
+            " 👍 to an earlier message",
+            ""
+        ]
+    );
 }
 
 // Covers: the bot's work shown among its messages, an error hidden with it,
@@ -267,18 +400,7 @@ fn only_the_details_show_the_work() {
         Entry::Said(said("Pip", "The docs again", Speaker::Unsent)),
         Entry::Error("no network".into()),
     ];
-    let lines = |app: &App| {
-        let settings = app.info.runtime.history_render_settings(40, 0);
-        let (mut cache, mut lines) = (HistoryLineCache::default(), Vec::new());
-        let all = HistoryLineSlice {
-            start: 0,
-            count: 100,
-        };
-        cache.extend_visible_lines(&entries, settings, all, &mut lines, &|_, _| Vec::new());
-        let text = |line: ratatui::text::Line<'_>| line.to_string().trim_end().to_owned();
-        lines.into_iter().map(text).collect::<Vec<_>>()
-    };
-
+    let lines = |app: &App| lines(app, &entries);
     let messages = lines(&app);
     assert_eq!(
         messages,

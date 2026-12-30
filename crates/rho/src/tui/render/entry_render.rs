@@ -164,7 +164,9 @@ pub(in crate::tui) fn render_entry_with_options(
             .into_iter()
             .map(|line| pad_line_with_gutter(line, gutter)),
     );
-    if trailing_blank.is_included() {
+    if trailing_blank.is_included()
+        && !matches!(entry, Entry::Said(said) if said.by == crate::tui::bot_talk::Speaker::Quote)
+    {
         padded.push(styled_blank_line(width, spacer_style));
     }
     RenderedEntry {

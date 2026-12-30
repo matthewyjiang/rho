@@ -23,13 +23,22 @@ const REMOVE_HINT: &str = "  ↑↓ select · Backspace remove · Esc close";
 
 impl App {
     pub(in crate::tui) fn pending_input_height(&self) -> usize {
-        // Under a header each.
-        let section = |count: usize| match count {
-            0 => 0,
-            count => 1 + count.min(MAX_VISIBLE_ITEMS),
+        let selected = self.pending.input_panel().selected;
+        let section = |start, count| {
+            if count == 0 {
+                return 0;
+            }
+            let rows = visible(selected.saturating_sub(start), count);
+            let quotes = self
+                .pending_rows()
+                .skip(start + rows.start)
+                .take(rows.len())
+                .filter(|message| quote(message).is_some())
+                .count();
+            1 + rows.len() + quotes
         };
         let steers = self.pending_steers();
-        let listed = section(steers) + section(self.pending_rows().count() - steers);
+        let listed = section(0, steers) + section(steers, self.pending_rows().count() - steers);
         let hint = usize::from(listed > 0 && self.pending.input_panel().focused);
         self.held_turns.len().min(MAX_VISIBLE_ITEMS) + listed + hint
     }
@@ -64,6 +73,9 @@ impl App {
             ));
             let rows = visible(selected, steers);
             for (index, message) in rows.clone().zip(self.pending_rows().skip(rows.start)) {
+                lines.extend(
+                    quote(message).map(|text| crate::tui::message_render::quote_line(text, width)),
+                );
                 lines.push(self.steer_line(width, message, index == selected));
             }
         }
@@ -79,6 +91,9 @@ impl App {
                 .clone()
                 .zip(self.pending_rows().skip(steers + rows.start))
             {
+                lines.extend(
+                    quote(message).map(|text| crate::tui::message_render::quote_line(text, width)),
+                );
                 lines.push(message_line(
                     width,
                     index + 1,
@@ -135,6 +150,11 @@ impl App {
             selected,
         )
     }
+}
+
+fn quote(message: &QueuedMessage) -> Option<&str> {
+    let about = message.about.as_deref()?;
+    matches!(about.act, rho_protocol::AboutAct::Reply).then_some(&about.text)
 }
 
 /// `message` as a steer's row says it.

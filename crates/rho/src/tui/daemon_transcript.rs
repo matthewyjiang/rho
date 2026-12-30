@@ -55,11 +55,15 @@ impl App {
                     self.finish_streams();
                     self.insert_entry(&Entry::User(text));
                 }
+                DaemonView::About(text, about) => self.show_about(text, *about),
                 DaemonView::BotTalk(talk) => self.show_bot_talk(talk),
                 DaemonView::Said(said) if said.by == Speaker::Reaction => {
                     self.insert_reaction(said);
                 }
-                DaemonView::Said(said) => {
+                DaemonView::Said(mut said) => {
+                    if let Some(post) = &mut said.post {
+                        post.queued(self.pending.queue());
+                    }
                     self.finish_streams();
                     self.insert_entry(&Entry::Said(said));
                 }

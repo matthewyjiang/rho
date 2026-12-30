@@ -31,6 +31,7 @@ pub(super) struct Said {
     pub(super) name: String,
     pub(super) text: String,
     pub(super) by: Speaker,
+    pub(super) post: Option<Box<Post>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +44,7 @@ pub(super) enum Speaker {
     Reaction,
     /// Someone on Discord, whose text is shown as it is.
     Other,
+    Quote,
 }
 
 impl Said {
@@ -143,9 +145,12 @@ impl BotTalk {
         event: &SessionEvent,
         origin: Option<&MessageOrigin>,
         about: Option<&NotificationSubject>,
+        prompt: Option<&rho_protocol::PromptAbout>,
     ) {
         match (event, about) {
-            (SessionEvent::UserMessage { .. }, _) => self.joined |= from_person(origin),
+            (SessionEvent::UserMessage { .. }, _) => {
+                self.joined |= from_person(origin) && !prompt.is_some_and(about::is_reaction);
+            }
             (SessionEvent::Card { .. }, Some(NotificationSubject::Answer)) => self.joined = true,
             (SessionEvent::Card { .. }, Some(NotificationSubject::Reminder)) => self.joined = false,
             _ => {}
@@ -199,6 +204,9 @@ impl BotTalk {
                         _ => String::new(),
                     };
                     said.text = format!("Posted to Discord{to}\n{}", said.text);
+                }
+                if said.by == Speaker::Bot && !linked && self.shown.channel.is_none() {
+                    said.post = Some(Box::new(Post::new(update.id.clone())));
                 }
                 self.posted |= linked;
                 self.sent |= !linked;
@@ -254,7 +262,12 @@ impl BotTalk {
 
     fn said(&self, text: String, by: Speaker) -> Said {
         let name = self.shown.bot.clone();
-        Said { name, text, by }
+        Said {
+            name,
+            text,
+            by,
+            post: None,
+        }
     }
 }
 
@@ -274,6 +287,7 @@ pub(super) fn from_discord(origin: Option<&MessageOrigin>) -> Option<Vec<DaemonV
             name: discord_writer(message),
             text: message.text.clone(),
             by: Speaker::Other,
+            post: None,
         })
     });
     Some(left_out.into_iter().chain(said).collect())
@@ -353,15 +367,22 @@ impl App {
         }
     }
 
-    /// Shows a reaction below the message that @ed the bot: the last one from
-    /// Discord, as only such a message starts a turn that can react.
+    /// The last message a person wrote, not necessarily the one that began the turn.
     pub(super) fn insert_reaction(&mut self, said: Said) {
         self.finish_streams();
         let entries = self.history.entries();
         let len = entries.len();
-        let asked = entries
-            .iter()
-            .rposition(|entry| matches!(entry, Entry::Said(said) if said.by == Speaker::Other));
+        let channel = self
+            .info
+            .runtime
+            .bot
+            .as_ref()
+            .is_some_and(|talk| talk.channel.is_some());
+        let asked = entries.iter().rposition(|entry| match entry {
+            Entry::User(_) => !channel,
+            Entry::Said(said) => channel && said.by == Speaker::Other,
+            _ => false,
+        });
         let at = asked.map_or(len, |index| index + 1);
         self.row_inserted(at);
         self.history.change_entries(|entries| {
@@ -388,6 +409,9 @@ impl App {
         true
     }
 }
+
+mod about;
+pub(super) use about::{relate, Post};
 
 #[cfg(test)]
 #[path = "bot_talk_tests.rs"]

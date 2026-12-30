@@ -37,6 +37,12 @@ impl App {
             .messages
             .iter()
             .filter(move |message| !only_mine || sent(message))
+            .filter(|message| {
+                !message
+                    .about
+                    .as_deref()
+                    .is_some_and(|about| self.history.shows_mark(about))
+            })
     }
 
     fn pending_steers(&self) -> usize {

@@ -95,6 +95,7 @@ pub(super) enum DaemonView {
     InputsReset,
     /// A user message the person wrote, as the transcript shows it.
     User(String),
+    About(String, Box<rho_protocol::PromptAbout>),
     /// A card that shows as its title until opened: a user message another
     /// session sent or rho wrote ([`super::sent_message`]), or a card
     /// that fits its title ([`Self::on_one_line`]).

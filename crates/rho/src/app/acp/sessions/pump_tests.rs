@@ -329,6 +329,7 @@ impl Pump {
             event,
             after_entry: None,
             origin: None,
+            about: None,
             notification: None,
         });
     }
@@ -812,6 +813,7 @@ async fn a_session_is_seen_once_the_host_hears_a_turn_end() {
         event: ended("t1", answered("a")),
         after_entry: None,
         origin: None,
+        about: None,
         notification: None,
     };
     for (name, turns, prompted, last, seen) in [

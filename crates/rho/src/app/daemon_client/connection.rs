@@ -56,6 +56,7 @@ pub(crate) enum Routed {
         event: SessionEvent,
         after_entry: Option<EntryId>,
         origin: Option<Box<MessageOrigin>>,
+        about: Option<Box<rho_protocol::PromptAbout>>,
         /// A notification card's typed side.
         notification: Option<Box<NotificationInfo>>,
     },
@@ -434,6 +435,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
                 event: params.event,
                 after_entry: None,
                 origin: None,
+                about: None,
                 notification: None,
             },
         ),
@@ -444,6 +446,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
                 event: envelope.params.event,
                 after_entry: envelope.after_entry,
                 origin: envelope.origin.map(Box::new),
+                about: envelope.about,
                 notification: envelope.notification,
             },
         ),

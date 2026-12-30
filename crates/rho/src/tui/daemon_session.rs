@@ -550,6 +550,7 @@ impl DaemonSession {
                     seq,
                     event,
                     origin,
+                    about: prompt_about,
                     notification,
                     ..
                 }) => {
@@ -571,11 +572,14 @@ impl DaemonSession {
                     let about = notification.as_ref().map(|info| &info.subject);
                     // Before `map`, which reads it when the turn ends.
                     if let Some(talk) = &mut attachment.events.talk {
-                        talk.heard(&event, origin.as_deref(), about);
+                        talk.heard(&event, origin.as_deref(), about, prompt_about.as_deref());
                     }
                     let mut mapped = attachment.events.map(event, origin.map(|origin| *origin));
                     if attachment.events.talk.is_some() {
                         count_as_work(&mut mapped, about);
+                        if let Some(subject) = prompt_about {
+                            super::bot_talk::relate(&mut mapped, subject);
+                        }
                     }
                     views.extend(match notification.as_deref() {
                         Some(info) if info.subject == NotificationSubject::ProjectHooks => {

@@ -34,10 +34,19 @@ pub(super) fn render_assistant_content_linked(
     }
 }
 
+pub(super) fn quote_line(text: &str, width: usize) -> Line<'static> {
+    Line::styled(truncate_one_line(&format!("│ {text}"), width), Theme::dim())
+}
+
 /// The name of who said it over what they said, two columns in. A reaction is
 /// one line, the emoji before the name.
 pub(super) fn render_said(
-    Said { name, text, by }: &Said,
+    Said {
+        name,
+        text,
+        by,
+        post,
+    }: &Said,
     width: usize,
     linker: &mut PathLinker<'_>,
 ) -> RenderedEntry {
@@ -48,6 +57,12 @@ pub(super) fn render_said(
         ..RenderedEntry::default()
     };
     let mut rendered = match by {
+        Speaker::Quote => {
+            return RenderedEntry {
+                lines: vec![quote_line(text, padded_content_width(width))],
+                ..RenderedEntry::default()
+            }
+        }
         Speaker::Other => plain(text, Style::default()),
         Speaker::Reaction => {
             let emoji = truncate_one_line(text, inner);
@@ -70,9 +85,15 @@ pub(super) fn render_said(
     for line in &mut rendered.lines {
         line.spans.insert(0, Span::raw(INDENT));
     }
+    if let Some(emoji) = post.as_ref().and_then(|post| post.emoji()) {
+        let mark = truncate_one_line(&format!("You {emoji}"), inner);
+        rendered
+            .lines
+            .push(Line::styled(format!("{INDENT}{mark}"), Theme::dim()));
+    }
     let name = truncate_one_line(name, padded_content_width(width));
     let style = match by {
-        Speaker::Other => Style::default().add_modifier(Modifier::BOLD),
+        Speaker::Quote | Speaker::Other => Style::default().add_modifier(Modifier::BOLD),
         Speaker::Bot | Speaker::Unsent | Speaker::Reaction => Theme::brand(),
     };
     let name = Line::from(Span::styled(name, style));
