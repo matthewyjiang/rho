@@ -269,3 +269,45 @@ async fn removed_or_replaced_daemon_starts_commands_directly() {
     assert!(daemon.wait().unwrap().success());
     assert!(!running(service.0[0]) && !running(task.0[0]));
 }
+
+// Covers: a background command's helper keeps what the daemon had open, such
+// as a pipe whose reader then never sees its end, or stays in its session.
+// Owner: process helper start.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_helper_leaves_the_daemons_files_and_session() {
+    use std::{
+        io::{pipe, Read},
+        os::{
+            fd::{AsRawFd, OwnedFd},
+            unix::{net::UnixStream, process::CommandExt},
+        },
+        process::Command,
+    };
+    let (mut reader, writer) = pipe().unwrap();
+    let (daemon, helper) = UnixStream::pair().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rho"));
+    command.arg0("rho-process-v1").stdin(OwnedFd::from(helper));
+    let inherited = writer.as_raw_fd();
+    // SAFETY: fcntl is async-signal-safe. Only here, so no other test's child
+    // inherits the pipe.
+    unsafe {
+        command.pre_exec(move || match libc::fcntl(inherited, libc::F_SETFD, 0) {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
+    let mut child = command.spawn().unwrap();
+    drop((command, writer));
+
+    // Ends once the helper closed its end. It then waits for its command.
+    reader.read_to_end(&mut Vec::new()).unwrap();
+
+    let pid = i32::try_from(child.id()).unwrap();
+    // SAFETY: getsid takes no pointer.
+    let session = unsafe { libc::getsid(pid) };
+    let runs = child.try_wait().unwrap().is_none();
+    drop(daemon);
+    child.wait().unwrap();
+    assert_eq!((runs, session), (true, pid));
+}

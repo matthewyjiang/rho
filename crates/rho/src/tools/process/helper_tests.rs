@@ -72,6 +72,31 @@ async fn next(daemon: &mut UnixStream) -> Snapshot {
     serde_json::from_slice(&bytes).unwrap()
 }
 
+thread_local! {
+    static FORKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+extern "C" fn count_fork() {
+    FORKS.with(|forks| forks.set(forks.get() + 1));
+}
+
+// Covers: each background command forks the daemon, whose threads stand still
+// while its page tables are copied.
+// Owner: process helper start.
+#[test]
+fn a_helper_starts_without_a_fork() {
+    // SAFETY: the handler only counts, on the thread that forks.
+    let counts = unsafe { libc::pthread_atfork(Some(count_fork), None, None) };
+    assert_eq!(counts, 0);
+    let home = tempfile::tempdir().unwrap();
+    // This program is the test runner, which finds no test of that name.
+    let started = client::helper_command(&std::env::current_exe().unwrap(), home.path())
+        .args(["--exact", "none"])
+        .stdin(Stdio::null())
+        .status();
+    assert_eq!((started.unwrap().success(), FORKS.get()), (true, 0));
+}
+
 #[tokio::test]
 async fn a_peer_with_the_wrong_uid_is_rejected_before_the_handshake() {
     let home = tempfile::tempdir_in("/tmp").unwrap();

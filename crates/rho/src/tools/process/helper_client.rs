@@ -209,43 +209,8 @@ impl Client {
         let bytes = serde_json::to_vec(&start)?;
         let len = u32::try_from(bytes.len()).map_err(io::Error::other)?;
         let (mut stream, child) = UnixStream::pair()?;
-        let mut cmd = Command::new(image.path());
-        cmd.current_dir(&self.home)
-            .env_clear()
-            .stdin(OwnedFd::from(child.into_std()?))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(debug_assertions)]
-        if let Some(lock) = std::env::var_os(crate::daemon::test_owner::VARIABLE) {
-            cmd.env(crate::daemon::test_owner::VARIABLE, lock);
-        }
-        cmd.as_std_mut().arg0("rho-process-v1");
-        rho_tools::process_session::start_in_own_session(cmd.as_std_mut());
-        #[cfg(target_os = "linux")]
-        // SAFETY: only an async-signal-safe syscall after fork. Keep the exec-error
-        // pipe open through exec, but don't leak unrelated fds into the helper.
-        unsafe {
-            cmd.pre_exec(|| {
-                if libc::syscall(
-                    libc::SYS_close_range,
-                    3u32,
-                    u32::MAX,
-                    libc::CLOSE_RANGE_CLOEXEC,
-                ) < 0
-                {
-                    // Rust opens its own descriptors close-on-exec. Keep that
-                    // baseline on pre-5.11 kernels and older seccomp filters.
-                    let error = io::Error::last_os_error();
-                    if !matches!(
-                        error.raw_os_error(),
-                        Some(libc::ENOSYS | libc::EINVAL | libc::EPERM)
-                    ) {
-                        return Err(error);
-                    }
-                }
-                Ok(())
-            });
-        }
+        let mut cmd = Command::from(helper_command(&image.path(), &self.home));
+        cmd.stdin(OwnedFd::from(child.into_std()?));
         let mut child = cmd.spawn()?;
         drop(cmd);
         #[cfg(target_os = "linux")]
@@ -502,6 +467,24 @@ impl Client {
         view.terminal_detail = Some(detail);
         self.apply(view);
     }
+}
+
+/// Starts `program`, a copy of this one, as [`super::process_helper`] in the
+/// Rho home. Give it no `pre_exec` hook: std then forks, which stops the threads
+/// of a large daemon until its page tables are copied. The helper does such
+/// work itself.
+pub(super) fn helper_command(program: &Path, home: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    cmd.arg0("rho-process-v1")
+        .current_dir(home)
+        .env_clear()
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(debug_assertions)]
+    if let Some(lock) = std::env::var_os(crate::daemon::test_owner::VARIABLE) {
+        cmd.env(crate::daemon::test_owner::VARIABLE, lock);
+    }
+    cmd
 }
 
 async fn frame(read: &mut (impl AsyncRead + Unpin), id: &str) -> io::Result<Snapshot> {
