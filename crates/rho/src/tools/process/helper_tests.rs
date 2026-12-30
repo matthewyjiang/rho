@@ -280,3 +280,40 @@ async fn a_failed_receipt_write_keeps_the_exit_until_storage_recovers() {
     .await
     .unwrap();
 }
+
+// Covers: a daemon that ends after it read a command's result, but before the
+// conversation was saved with it, takes the output with it.
+// Owner: process helper client.
+#[tokio::test]
+async fn a_result_stays_with_the_helper_until_the_conversation_has_it() {
+    use super::super::ProcessManager;
+    timeout(Duration::from_secs(10), async {
+        let (run, daemon) = Run::start("printf output; exit 37", ProcessLimits::default(), None);
+        drop(daemon);
+        let session = rho_sdk::SessionId::from_string("session").unwrap();
+        let read = async || {
+            let manager = ProcessManager::new(ProcessLimits::default());
+            let receipts = Inventory::scan(run.home.path()).unwrap();
+            let receipts = receipts.read(run.home.path(), &session).unwrap();
+            manager
+                .bind_helpers(run.home.path(), &session, receipts, &[])
+                .await
+                .unwrap();
+            super::super::manager::ended(&manager.get(&run.id).unwrap()).await;
+            let result = manager.poll(&run.id, None, Duration::ZERO).await.unwrap();
+            let output: String = result.chunks.into_iter().map(|chunk| chunk.text).collect();
+            (manager, (output, result.exit_code))
+        };
+
+        let (unsaved, first) = read().await;
+        unsaved.detach_helpers();
+        let (saved, second) = read().await;
+        let whole = ("output".to_owned(), Some(37));
+        assert_eq!((first, second), (whole.clone(), whole));
+
+        saved.helper_results_saved(std::slice::from_ref(&run.id));
+        run.helper.await.unwrap().unwrap();
+    })
+    .await
+    .unwrap();
+}
