@@ -1,5 +1,6 @@
 //! Private directories and files, and which file a path names.
 
+use rho_atomic_file::FileIdentity;
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -135,28 +136,6 @@ pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
         .truncate(true)
         .mode(0o600)
         .open(path)
-}
-
-/// Which file a path names: equal identities are the same file, unchanged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FileIdentity {
-    device: u64,
-    inode: u64,
-    size: u64,
-    modified_secs: i64,
-    modified_nanos: i64,
-}
-
-impl FileIdentity {
-    pub(crate) fn of(metadata: &fs::Metadata) -> Self {
-        Self {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            size: metadata.size(),
-            modified_secs: metadata.mtime(),
-            modified_nanos: metadata.mtime_nsec(),
-        }
-    }
 }
 
 /// Whether an installer can put a new executable at the daemon's path while

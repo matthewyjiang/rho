@@ -3,10 +3,10 @@
 //! They sit in the rho home, which is private by the access control list of
 //! the user's profile, as the credentials and sessions beside them are.
 
+use rho_atomic_file::FileIdentity;
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io,
-    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -54,7 +54,7 @@ pub(crate) fn prepare_private_dir(path: &Path) -> Result<(), DaemonPathError> {
         Err(error) => return Err(io_error(error)),
     }
     // Not following links: a symlink or a junction could point anywhere.
-    let metadata = fs::symlink_metadata(path).map_err(io_error)?;
+    let metadata = std::fs::symlink_metadata(path).map_err(io_error)?;
     if !metadata.is_dir() || metadata.is_symlink() {
         return Err(DaemonPathError::NotADirectory {
             path: path.to_path_buf(),
@@ -86,28 +86,6 @@ pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
         .create(true)
         .truncate(true)
         .open(path)
-}
-
-/// Which file a path names: equal identities are the same file, unchanged.
-/// An installer replaces a running binary by renaming it away and writing a
-/// new file. Its write time tells it apart: NTFS name tunneling gives a file
-/// that takes a name within seconds of the old one leaving it the old one's
-/// creation time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FileIdentity {
-    created: u64,
-    modified: u64,
-    size: u64,
-}
-
-impl FileIdentity {
-    pub(crate) fn of(metadata: &fs::Metadata) -> Self {
-        Self {
-            created: metadata.creation_time(),
-            modified: metadata.last_write_time(),
-            size: metadata.file_size(),
-        }
-    }
 }
 
 /// Whether an installer can put a new executable at the daemon's path while

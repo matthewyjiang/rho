@@ -19,7 +19,8 @@ use std::{
     time::Duration,
 };
 
-use super::platform::{self, FileIdentity};
+use super::platform;
+use rho_atomic_file::FileIdentity;
 
 /// How long a replacement may take to print its version.
 //

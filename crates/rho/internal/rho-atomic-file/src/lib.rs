@@ -5,8 +5,10 @@ use std::{
 };
 
 mod access;
+mod identity;
 mod replace;
 
+pub use identity::FileIdentity;
 #[cfg(feature = "test-support")]
 pub use replace::meanwhile;
 pub use replace::{

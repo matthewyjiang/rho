@@ -23,7 +23,7 @@ pub(crate) fn pin() -> io::Result<Image> {
 }
 
 #[cfg(not(target_os = "linux"))]
-use crate::daemon::FileIdentity;
+use rho_atomic_file::FileIdentity;
 
 #[cfg(not(target_os = "linux"))]
 static IMAGE: std::sync::OnceLock<(PathBuf, FileIdentity)> = std::sync::OnceLock::new();
