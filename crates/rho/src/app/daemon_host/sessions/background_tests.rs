@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{BackgroundItem, BackgroundStatus};
@@ -8,8 +8,16 @@ use tempfile::TempDir;
 use tokio::sync::watch;
 
 use super::SessionBackground;
-use crate::app::daemon_host::sessions::background_history::BackgroundHistory;
+use crate::app::daemon_host::{
+    jobs::{JobRegistry, JobStore},
+    sessions::{
+        background_history::{tests::hang_save, BackgroundHistory},
+        test_sessions::{load, Load, TEST_BUDGET},
+        Sessions,
+    },
+};
 use rho_other_agents::subagent::{RunState, RunStatus};
+use rho_pull_requests::ScriptedForge;
 use rho_sessions::{
     app::{
         agent_executor::AgentRunHandle, session_runtime::BackgroundWait,
@@ -209,4 +217,28 @@ mod slow_disk {
             .unwrap();
         adding.await.unwrap().unwrap();
     }
+}
+
+// Covers: a session's background record that waits for a disk that hangs
+// holds the worker that every other session's turns run on.
+// Owner: daemon background watcher.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_record_that_hangs_holds_up_no_other_session() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    let session = load(&sessions, &root, Load::Saved).await;
+    let history = sessions.background_history.load(&session.id);
+    let (release, save) = hang_save(&sessions.background_history, &session.id);
+
+    // The one worker takes them in this order.
+    sessions.watch_background(&session, history);
+    let (went_on, other) = std::sync::mpsc::channel();
+    tokio::spawn(async move { went_on.send(()) });
+    // Not a wait of the runtime: its timers stop with its worker.
+    let other = other.recv_timeout(TEST_BUDGET);
+    drop(release);
+    save.join().unwrap();
+
+    other.expect("another session goes on");
 }

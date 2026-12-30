@@ -38,6 +38,7 @@ use rho_sessions::{
         subagent_manager::{BackgroundChild, SubagentManager},
         triggers::{RunTurn, TriggerInbox},
     },
+    blocking::DiskCalls,
     tools::{
         process::{LiveProcessSummary, ProcessManager, ProcessRole, State, STOP_GRACE},
         ui::SurfaceHost,
@@ -585,6 +586,7 @@ impl Sessions {
 /// records what started and ended, until the session is gone.
 /// Holds the session weakly, so it never keeps one loaded.
 async fn watch(session: Weak<LoadedSession>) {
+    static RECORDS: DiskCalls = DiskCalls::few_at_once();
     loop {
         // Subscribed before the report, so a change in between still wakes
         // the next look.
@@ -594,7 +596,8 @@ async fn watch(session: Weak<LoadedSession>) {
             };
             let changes = session.background.changes();
             session.report_background();
-            session.background.record();
+            let recorded = Arc::clone(&session);
+            let _ = RECORDS.run(move || recorded.background.record()).await;
             session.report_activity();
             session.jobs.work_moved(&session.job);
             changes

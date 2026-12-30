@@ -19,8 +19,22 @@ pub(super) struct Directory {
     _pin: File,
 }
 
+/// Runs before the directory in this home is opened.
+#[cfg(test)]
+pub(super) static ON_OPEN: Mutex<Option<(PathBuf, OnOpen)>> = Mutex::new(None);
+
+#[cfg(test)]
+type OnOpen = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 impl Directory {
     pub(super) fn open(home: &Path) -> io::Result<Self> {
+        #[cfg(test)]
+        {
+            let hook = ON_OPEN.lock().unwrap().clone();
+            if let Some((_, hook)) = hook.filter(|(hooked, _)| hooked == home) {
+                hook();
+            }
+        }
         let path = home.join("process-v1");
         let file = File::options()
             .read(true)
