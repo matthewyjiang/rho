@@ -75,6 +75,9 @@ struct Shared {
     /// `None` when the directory could not be made: records then live only
     /// as long as their session is loaded.
     files: Option<SessionFiles>,
+    /// Serialize file access before a session has a shared record, without
+    /// holding the registry that restart needs to find the other sessions.
+    unloaded: Mutex<()>,
     /// The record the live loads of each session share (see the module
     /// docs).
     loads: Mutex<HashMap<SessionId, Weak<SessionHistory>>>,
@@ -147,6 +150,7 @@ impl BackgroundHistory {
         Self(Arc::new(Shared {
             rho_home: rho_home.to_path_buf(),
             files,
+            unloaded: Mutex::default(),
             loads: Mutex::default(),
             lost: Mutex::default(),
             handoff: claim_handoff(rho_home).unwrap_or_else(|error| {
@@ -163,34 +167,47 @@ impl BackgroundHistory {
         self.0.ending.store(true, Ordering::Relaxed);
     }
 
-    pub(super) fn hand_off(&self) {
+    pub(super) async fn hand_off(&self) {
+        // Leave half the stop's handoff budget for the atomic write, even if
+        // several sessions have saves that never finish.
+        let deadline = tokio::time::Instant::now() + super::stop::LAST_WRITES_TIMEOUT / 2;
         let mut handoff = Handoff::new();
-        for (id, load) in self.0.loads().iter() {
-            if let Some(load) = load.upgrade() {
-                // Held by a write that hangs: the others' work goes on.
-                let work = match load.state.try_lock() {
-                    Ok(state) => state.record.handoff(),
-                    Err(TryLockError::Poisoned(state)) => state.into_inner().record.handoff(),
-                    Err(TryLockError::WouldBlock) => {
-                        tracing::warn!(session = %id, "a write hangs; the session's background work will wait for its next turn after restart");
-                        continue;
-                    }
+        let mut pending: Vec<_> = self.0.loads().values().filter_map(Weak::upgrade).collect();
+        loop {
+            pending.retain(|load| {
+                let state = match load.state.try_lock() {
+                    Ok(state) => state,
+                    Err(TryLockError::Poisoned(state)) => state.into_inner(),
+                    Err(TryLockError::WouldBlock) => return true,
                 };
+                let work = state.record.handoff();
                 if !work.is_empty() {
-                    handoff.insert(id.clone(), work);
+                    handoff.insert(load.session.clone(), work);
                 }
+                false
+            });
+            if pending.is_empty() || tokio::time::Instant::now() >= deadline {
+                break;
             }
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        for load in pending {
+            tracing::warn!(session = %load.session, "still saving at restart; background work will wait for the next turn");
         }
         if handoff.is_empty() {
             return;
         }
         let path = self.0.rho_home.join(HANDOFF);
+        let _ = tokio::task::spawn_blocking(move || Self::write_handoff(&path, handoff)).await;
+    }
+
+    fn write_handoff(path: &Path, handoff: Handoff) {
         let saved = serde_json::to_vec(&handoff)
             .map_err(io::Error::from)
             .and_then(|bytes| {
                 // No surer than the records it names, and the stop is short of time.
                 let durability = WriteDurability::Replaceable;
-                write_bytes_atomically_with_durability(&path, &bytes, durability)
+                write_bytes_atomically_with_durability(path, &bytes, durability)
             });
         if let Err(error) = saved {
             tracing::warn!(%error, "background work will wait for the next turn after restart");
@@ -228,11 +245,13 @@ impl BackgroundHistory {
     /// A new load's hold on `session`'s record: the one another live load
     /// shares, or the one in its file.
     pub(super) fn load(&self, session: &SessionId) -> LoadHistory {
+        let _unloaded = self.0.unloaded();
         let mut loads = self.0.loads();
         loads.retain(|_, history| history.strong_count() > 0);
         let history = match loads.get(session).and_then(Weak::upgrade) {
             Some(history) => history,
             None => {
+                drop(loads);
                 let (record, lost) = self.0.read(session).reopened();
                 let state = State {
                     record,
@@ -247,7 +266,9 @@ impl BackgroundHistory {
                     next_load: AtomicU64::new(0),
                     ending: Arc::clone(&self.0.ending),
                 });
-                loads.insert(session.clone(), Arc::downgrade(&history));
+                self.0
+                    .loads()
+                    .insert(session.clone(), Arc::downgrade(&history));
                 history
             }
         };
@@ -271,12 +292,9 @@ impl BackgroundHistory {
     /// Forgets deleted `session`'s record, and deletes its file.
     pub(super) fn forget(&self, session: &SessionId) {
         self.0.lost().remove(session);
-        if let Some(history) = self
-            .0
-            .loads()
-            .remove(session)
-            .and_then(|load| load.upgrade())
-        {
+        let _unloaded = self.0.unloaded();
+        let removed = self.0.loads().remove(session);
+        if let Some(history) = removed.and_then(|load| load.upgrade()) {
             history.state().files = None;
         }
         let Some(files) = &self.0.files else {
@@ -361,9 +379,10 @@ impl Shared {
         durability: WriteDurability,
         change: impl FnOnce(&mut Record) -> bool,
     ) -> io::Result<()> {
-        // Held to the end, so no load reads the file meanwhile.
-        let loads = self.loads();
-        if let Some(history) = loads.get(session).and_then(Weak::upgrade) {
+        let unloaded = self.unloaded();
+        let loaded = self.loads().get(session).and_then(Weak::upgrade);
+        if let Some(history) = loaded {
+            drop(unloaded);
             let mut state = history.state();
             return match change(&mut state.record) {
                 true => state.write(session, durability),
@@ -388,6 +407,10 @@ impl Shared {
             .as_ref()
             .and_then(|files| files.load(session))
             .unwrap_or_default()
+    }
+
+    fn unloaded(&self) -> MutexGuard<'_, ()> {
+        self.unloaded.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn loads(&self) -> MutexGuard<'_, HashMap<SessionId, Weak<SessionHistory>>> {

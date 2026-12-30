@@ -38,7 +38,7 @@ const RESTART_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 //
 // Tripwire for a disk that hangs: these writes wait for no flush. Twice this
 // and `DRAIN_TIMEOUT` stay under `DAEMON_STOP_TIMEOUT`.
-const LAST_WRITES_TIMEOUT: Duration = Duration::from_millis(400);
+pub(super) const LAST_WRITES_TIMEOUT: Duration = Duration::from_millis(400);
 
 /// How long a stop as `ending` waits, with the name of that limit.
 pub(in crate::app::daemon_host) fn drain_timeout(ending: Ending) -> (&'static str, Duration) {
@@ -173,10 +173,15 @@ impl Sessions {
         }
         // On disk before the sessions cut off drop, which can take longer
         // than whoever waits for this process gives it.
-        if matches!(ending, Ending::Restart | Ending::Replace) {
-            let history = self.background_history.clone();
-            let handed_off = tokio::task::spawn_blocking(move || history.hand_off());
-            let _ = tokio::time::timeout(LAST_WRITES_TIMEOUT, handed_off).await;
+        if matches!(ending, Ending::Restart | Ending::Replace)
+            && tokio::time::timeout(LAST_WRITES_TIMEOUT, self.background_history.hand_off())
+                .await
+                .is_err()
+        {
+            tracing::warn!(
+                ?LAST_WRITES_TIMEOUT,
+                "restart handoff did not finish in time"
+            );
         }
         drop(tearing_down);
         let (retired, dropped): (Vec<_>, Vec<_>) =

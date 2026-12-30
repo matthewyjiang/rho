@@ -783,7 +783,7 @@ async fn a_session_not_loaded_that_turns_done_or_active_has_the_list_read_again(
 #[tokio::test]
 async fn a_command_a_restart_took_keeps_the_session_active() {
     let home = TempDir::new().unwrap();
-    let id = session_with_lost_task(home.path());
+    let id = session_with_lost_task(home.path()).await;
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     let job = JobRecord::new_session(JobId::generate(), "/work".into(), id.clone());
