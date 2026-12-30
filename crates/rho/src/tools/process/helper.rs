@@ -314,6 +314,12 @@ impl Owner {
                     if finished.is_some() {
                         return Ok(());
                     }
+                    // It may never open the session, and is there all the same.
+                    let home = self.path.ancestors().nth(2);
+                    if home.is_some_and(crate::daemon::runs_for) {
+                        offline = Some(Instant::now() + retention);
+                        continue;
+                    }
                     expired = true;
                     offline = None;
                     stop(&record, Duration::ZERO);

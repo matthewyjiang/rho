@@ -49,6 +49,8 @@ pub(crate) use client::{
 };
 pub(crate) use executable::{probe_version, Executable, ProbeError};
 pub(crate) use executable_copy::stage as stage_executable_copy;
+#[cfg(unix)]
+pub(crate) use lock::runs_for;
 pub(crate) use lock::{
     acquire as acquire_lock, holder as lock_holder, successor_runs, terminate_recorded_daemon,
     wait_until_released, DaemonLock, LockHolder,

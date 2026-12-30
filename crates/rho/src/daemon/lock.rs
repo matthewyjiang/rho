@@ -251,6 +251,24 @@ pub(crate) fn read_record(paths: &DaemonPaths) -> Option<DaemonRecord> {
     serde_json::from_slice(&contents).ok()
 }
 
+/// Whether a daemon no older than this rho runs for `home`: one that knows
+/// what this rho leaves to a daemon.
+#[cfg(unix)]
+pub(crate) fn runs_for(home: &Path) -> bool {
+    let Some(paths) = rho_host_process::child_env::real_home(home)
+        .ok()
+        // Only the socket depends on the root, and under a short one its path
+        // always fits.
+        .and_then(|home| DaemonPaths::resolve(&home, |_| Some("/tmp".into())).ok())
+    else {
+        return false;
+    };
+    let current = |record: DaemonRecord| {
+        !crate::update::version_is_newer(env!("CARGO_PKG_VERSION"), &record.version)
+    };
+    is_held(&paths).unwrap_or(false) && read_record(&paths).is_some_and(current)
+}
+
 /// Whether another daemon runs, for one that stopped and removed its own
 /// record. It reads the record alone, which a daemon writes before it
 /// answers anyone: a probe of the lock could make a daemon that starts just
