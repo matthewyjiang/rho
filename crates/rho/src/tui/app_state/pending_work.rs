@@ -22,21 +22,6 @@ impl PendingWorkUi {
         self.queue.messages.is_empty()
     }
 
-    /// How many the panel lists.
-    pub(in crate::tui) fn len(&self) -> usize {
-        self.queue.messages.len()
-    }
-
-    /// How many of them, the first ones, were sent for the turn under way to
-    /// read. A held one waits for the person, as the others do.
-    pub(in crate::tui) fn steers(&self) -> usize {
-        if self.queue.held {
-            return 0;
-        }
-        let messages = self.queue.messages.iter();
-        messages.take_while(|message| message.steer).count()
-    }
-
     pub(in crate::tui) fn queue(&self) -> &SessionQueue {
         &self.queue
     }

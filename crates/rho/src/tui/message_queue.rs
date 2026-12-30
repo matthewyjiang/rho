@@ -57,20 +57,9 @@ impl App {
     }
 
     /// Whether the session's agent reads messages mid-turn.
-    fn takes_steers(&self) -> bool {
+    pub(super) fn takes_steers(&self) -> bool {
         let steer = SessionCapability::Steer;
         self.session_engine.unavailable(steer).is_none()
-    }
-
-    /// How many messages of the queue, the first ones, the turn under way is
-    /// to read. An agent that can't leaves them for after it, whoever sent
-    /// them.
-    pub(super) fn steers(&self) -> usize {
-        if self.takes_steers() {
-            self.pending.steers()
-        } else {
-            0
-        }
     }
 
     /// Sends `prompt`, which leaves the message box, for the queue; it goes

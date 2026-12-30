@@ -45,7 +45,7 @@ fn a_read_steer_leaves_a_later_message_selected() {
         *steer = steer.clone().steering();
     }
     app.show_queue(waiting);
-    assert_eq!(app.steers(), 2);
+    assert_eq!(app.pending_steers(), 2);
     app.pending.input_panel_mut().focused = true;
     app.pending.input_panel_mut().selected = 3;
 
@@ -149,4 +149,48 @@ fn pending_input_renders_below_subagent_and_process_rails() {
          {pending_row}:\n{}",
         rendered.join("\n")
     );
+}
+
+// Covers: a hidden sender taking a row or the action meant for your message.
+// Owner: interactive TUI pending-input
+#[test]
+fn private_bot_chat_lists_only_your_pending_messages_until_details_open() {
+    use crate::app::bot::SavedTalk;
+    use rho_protocol::{MessageOrigin, RhoNotice};
+
+    let mut app = test_app();
+    app.show_bot_talk(Some(SavedTalk::chat_with("Pip")));
+    let mut waiting = queue(&["task finished", "keep going"]);
+    waiting.messages[0].from = Some(MessageOrigin::rho(RhoNotice::Notification));
+    waiting.messages = waiting
+        .messages
+        .into_iter()
+        .map(QueuedMessage::steering)
+        .collect();
+    app.show_queue(waiting);
+
+    let frame = |app: &mut App| {
+        app.active_lines_at_for_height(80, 24, Instant::now())
+            .iter()
+            .map(line_text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let plain = frame(&mut app);
+    assert!(!plain.contains("task finished"));
+    assert!(plain.contains("1 steer") && plain.contains("keep going"));
+    app.handle_pending_input_key(key(KeyCode::Char('q'), KeyModifiers::ALT));
+    app.toggle_bot_details();
+    let details = frame(&mut app);
+    assert!(details.contains("2 steers") && details.contains("task finished"));
+    assert!(details
+        .lines()
+        .any(|line| line.starts_with('▸') && line.contains("keep going")));
+    app.toggle_bot_details();
+    app.handle_pending_input_key(key(KeyCode::Home, KeyModifiers::NONE));
+    app.handle_pending_input_key(key(KeyCode::Backspace, KeyModifiers::NONE));
+    assert!(matches!(
+        app.pending.input_action(),
+        Some(PendingInputAction::Remove(turn)) if *turn == TurnId::new("keep going")
+    ));
 }

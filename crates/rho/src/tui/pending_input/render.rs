@@ -28,18 +28,20 @@ impl App {
             0 => 0,
             count => 1 + count.min(MAX_VISIBLE_ITEMS),
         };
-        let listed = section(self.steers()) + section(self.pending.len() - self.steers());
+        let steers = self.pending_steers();
+        let listed = section(steers) + section(self.pending_rows().count() - steers);
         let hint = usize::from(listed > 0 && self.pending.input_panel().focused);
         self.held_turns.len().min(MAX_VISIBLE_ITEMS) + listed + hint
     }
 
     pub(in crate::tui) fn pending_input_lines(&mut self, width: usize) -> Vec<Line<'static>> {
         let mut lines = self.held_input_lines(width);
-        if self.pending.is_empty() {
+        let count = self.pending_rows().count();
+        if count == 0 {
             self.pending.input_panel_mut().focused = false;
             return lines;
         }
-        self.clamp_pending_input_selection(self.pending.len());
+        self.clamp_pending_input_selection(count);
         let PendingInputPanel { focused, selected } = *self.pending.input_panel();
         let keybindings = &self.info.runtime.keybindings;
         // On the first header; with the keys, the panel's own go below.
@@ -51,7 +53,7 @@ impl App {
             let edit = keybindings.edit_pending_input.chrome_label();
             format!("{edit} edit · {manage} manage")
         });
-        let steers = self.steers();
+        let steers = self.pending_steers();
         if steers > 0 {
             let header = format!("  pending input · {}", plural(steers, "steer"));
             lines.push(header_line(
@@ -60,22 +62,27 @@ impl App {
                 Theme::text_strong(),
                 hint.take(),
             ));
-            for index in visible(selected, steers) {
-                lines.push(self.steer_line(width, index, index == selected));
+            let rows = visible(selected, steers);
+            for (index, message) in rows.clone().zip(self.pending_rows().skip(rows.start)) {
+                lines.push(self.steer_line(width, message, index == selected));
             }
         }
         let queue = self.pending.queue();
-        let after = &queue.messages[steers..];
-        if !after.is_empty() {
-            let (header, style) = queue_header(queue, after.len());
+        let after = count - steers;
+        if after > 0 {
+            let (header, style) = queue_header(queue, after);
             lines.push(header_line(width, &header, style, hint.take()));
             // A steer is selected otherwise, and the first goes next.
             let selected = selected.checked_sub(steers);
-            for index in visible(selected.unwrap_or(0), after.len()) {
+            let rows = visible(selected.unwrap_or(0), after);
+            for (index, message) in rows
+                .clone()
+                .zip(self.pending_rows().skip(steers + rows.start))
+            {
                 lines.push(message_line(
                     width,
                     index + 1,
-                    &after[index],
+                    message,
                     selected == Some(index),
                 ));
             }
@@ -112,9 +119,7 @@ impl App {
             .collect()
     }
 
-    /// Message `index` of the queue, which the turn under way is to read.
-    fn steer_line(&self, width: usize, index: usize, selected: bool) -> Line<'static> {
-        let message = &self.pending.queue().messages[index];
+    fn steer_line(&self, width: usize, message: &QueuedMessage, selected: bool) -> Line<'static> {
         let context = if self.pending.is_delivered(message) {
             "delivered"
         } else {

@@ -5,7 +5,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rho_protocol::{QueuedMessage, TurnId};
 
-use super::{App, ComposerMode};
+use super::{bot_talk::from_person, App, ComposerMode};
 
 #[derive(Debug, Default)]
 pub(super) struct PendingInputPanel {
@@ -19,7 +19,35 @@ pub(super) enum PendingInputAction {
     Remove(TurnId),
 }
 
+fn sent(message: &QueuedMessage) -> bool {
+    from_person(message.from.as_ref())
+}
+
 impl App {
+    /// Panel indices count only the messages shown, never hidden work.
+    fn pending_rows(&self) -> impl Iterator<Item = &QueuedMessage> {
+        let runtime = &self.info.runtime;
+        let only_mine = runtime.shows_only_messages()
+            && runtime
+                .bot
+                .as_ref()
+                .is_some_and(|talk| talk.channel.is_none());
+        self.pending
+            .queue()
+            .messages
+            .iter()
+            .filter(move |message| !only_mine || sent(message))
+    }
+
+    fn pending_steers(&self) -> usize {
+        if self.pending.queue().held || !self.takes_steers() {
+            return 0;
+        }
+        self.pending_rows()
+            .take_while(|message| message.steer)
+            .count()
+    }
+
     pub(super) fn pending_input_focused(&self) -> bool {
         self.pending.input_panel().focused
     }
@@ -36,7 +64,7 @@ impl App {
             .manage_pending_input
             .matches(key)
         {
-            if self.pending.is_empty() {
+            if self.pending_rows().next().is_none() {
                 self.notify_status("no pending input");
             } else {
                 self.pending.input_panel_mut().focused = !self.pending.input_panel().focused;
@@ -75,7 +103,7 @@ impl App {
             return true;
         }
 
-        let count = self.pending.len();
+        let count = self.pending_rows().count();
         match (key.modifiers, key.code) {
             (_, KeyCode::Esc) => {
                 self.pending.input_panel_mut().focused = false;
@@ -120,21 +148,22 @@ impl App {
     /// order, else the last for the turn under way, else the last. With none
     /// of theirs, the last that waits, which can only be removed.
     pub(super) fn select_pending_recall_target(&mut self) {
-        let steers = self.steers();
-        let queue = self.pending.queue();
-        let sent = |message: &QueuedMessage| message.from.is_none();
-        let own = if queue.held {
-            queue.messages.iter().position(sent)
+        let target = if self.pending.queue().held {
+            self.pending_rows().position(sent)
         } else {
-            let last = queue.messages[..steers].iter().rposition(sent);
-            last.or_else(|| queue.messages.iter().rposition(sent))
+            let steers = self.pending_steers();
+            // Among equal keys max_by_key takes the last.
+            self.pending_rows()
+                .enumerate()
+                .filter_map(|(index, message)| sent(message).then_some(index))
+                .max_by_key(|index| *index < steers)
         };
-        let target = own.unwrap_or(queue.messages.len().saturating_sub(1));
+        let target = target.unwrap_or_else(|| self.pending_rows().count().saturating_sub(1));
         self.pending.input_panel_mut().selected = target;
     }
 
     pub(super) fn pending_input_changed(&mut self) {
-        let count = self.pending.len();
+        let count = self.pending_rows().count();
         self.clamp_pending_input_selection(count);
         if count == 0 {
             self.pending.input_panel_mut().focused = false;
@@ -143,8 +172,9 @@ impl App {
 
     /// What the panel has selected, to select it again once its rows changed.
     pub(super) fn pending_selection(&self) -> Option<TurnId> {
-        let messages = &self.pending.queue().messages;
-        let selected = messages.get(self.pending.input_panel().selected)?;
+        let selected = self
+            .pending_rows()
+            .nth(self.pending.input_panel().selected)?;
         Some(selected.turn.clone())
     }
 
@@ -155,8 +185,9 @@ impl App {
             self.select_pending_recall_target();
             return;
         }
-        let mut messages = self.pending.queue().messages.iter();
-        let selected = messages.position(|message| Some(&message.turn) == selection.as_ref());
+        let selected = self
+            .pending_rows()
+            .position(|message| Some(&message.turn) == selection.as_ref());
         if let Some(selected) = selected {
             self.pending.input_panel_mut().selected = selected;
         }
@@ -192,9 +223,8 @@ impl App {
 
     /// Whether the person did not send the message the panel has selected.
     fn selects_anothers(&self) -> bool {
-        let messages = &self.pending.queue().messages;
-        let selected = messages.get(self.pending.input_panel().selected);
-        selected.is_some_and(|message| message.from.is_some())
+        let selected = self.pending_rows().nth(self.pending.input_panel().selected);
+        selected.is_some_and(|message| !sent(message))
     }
 
     fn discard_selected_pending_input(&mut self) {

@@ -91,6 +91,10 @@ struct Pending {
     linked: bool,
 }
 
+pub(super) fn from_person(origin: Option<&MessageOrigin>) -> bool {
+    origin.is_none()
+}
+
 /// Reads a talk's events for what its person sees of them.
 pub(super) struct BotTalk {
     shown: SavedTalk,
@@ -145,7 +149,7 @@ impl BotTalk {
         about: Option<&NotificationSubject>,
     ) {
         match (event, about) {
-            (SessionEvent::UserMessage { .. }, _) => self.joined |= origin.is_none(),
+            (SessionEvent::UserMessage { .. }, _) => self.joined |= from_person(origin),
             (SessionEvent::Card { .. }, Some(NotificationSubject::Answer)) => self.joined = true,
             (SessionEvent::Card { .. }, Some(NotificationSubject::Reminder)) => self.joined = false,
             _ => {}
@@ -375,11 +379,16 @@ impl App {
     /// Turns the details of a bot's talk on or off. `false` in any other
     /// session.
     pub(super) fn toggle_bot_details(&mut self) -> bool {
-        let runtime = &mut self.info.runtime;
-        if runtime.bot.is_none() {
+        let Some(talk) = &self.info.runtime.bot else {
             return false;
+        };
+        let private = talk.channel.is_none();
+        let selected = self.pending_selection();
+        self.info.runtime.bot_details = !self.info.runtime.bot_details;
+        if private {
+            self.restore_pending_selection(selected);
+            self.pending_input_changed();
         }
-        runtime.bot_details = !runtime.bot_details;
         true
     }
 }
