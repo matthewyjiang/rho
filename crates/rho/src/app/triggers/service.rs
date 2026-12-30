@@ -231,26 +231,31 @@ impl Triggers {
         });
     }
 
-    /// Makes a change someone asked for: it holds only once it is saved.
-    fn change<T>(
-        &self,
-        change: impl FnOnce(&mut Book) -> Result<T, Refused>,
-    ) -> Result<T, Refused> {
+    /// Makes a change someone asked for: it holds only once it is saved. Runs
+    /// `change` again on what [`Self::record`] changed during the save.
+    fn change<T>(&self, change: impl Fn(&mut Book) -> Result<T, Refused>) -> Result<T, Refused> {
         self.readable()?;
-        let saving = in_place(|| self.saving());
-        let mut book = self.book();
-        let mut changed = book.clone();
-        let answer = change(&mut changed)?;
-        if changed == *book {
-            return Ok(answer);
-        }
-        self.save_file(&changed)
-            .map_err(|error| Refused::NotSaved(error.to_string()))?;
-        *book = changed;
-        drop(book);
-        drop(saving);
-        self.tell_changed();
-        Ok(answer)
+        in_place(|| -> Result<T, Refused> {
+            let _saving = self.saving();
+            let mut before = self.book().clone();
+            loop {
+                let mut changed = before.clone();
+                let answer = change(&mut changed)?;
+                if changed == before {
+                    return Ok(answer);
+                }
+                self.save_file(&changed)
+                    .map_err(|error| Refused::NotSaved(error.to_string()))?;
+                let mut book = self.book();
+                if *book == before {
+                    *book = changed;
+                    drop(book);
+                    self.tell_changed();
+                    return Ok(answer);
+                }
+                before = book.clone();
+            }
+        })
     }
 
     /// Makes a change that happened: it holds though it can't be saved.
@@ -311,7 +316,10 @@ impl Triggers {
         } else {
             printed
         };
-        self.change(|book| book.save(trigger, folder, adder, printed.as_deref(), unix_now_secs()))?;
+        self.change(|book| {
+            let (trigger, folder) = (trigger.clone(), folder.clone());
+            book.save(trigger, folder, adder, printed.as_deref(), unix_now_secs())
+        })?;
         Ok(printed)
     }
 
@@ -512,7 +520,7 @@ impl Triggers {
         &self,
         name: &str,
         target: &TriggerTarget,
-        start: impl FnOnce(&mut Book, usize, u64) -> Result<Step, Refused>,
+        start: impl Fn(&mut Book, usize, u64) -> Result<Step, Refused>,
     ) -> Result<TriggerRunAnswer, Refused> {
         let started = unix_now_secs();
         let max_bytes = self.0.host.max_output_bytes();
@@ -673,7 +681,8 @@ impl Triggers {
         self.record(|book| book.retry(name, opening));
     }
 
-    /// The runs that wait for `session`, for its turn to read.
+    /// The runs that wait for `session`, for its turn to read. Waits for the
+    /// disk: call without the delivery lock.
     pub(super) fn take(&self, session: &SessionId) -> Vec<Run> {
         // Asked at each step of each turn.
         if !self.book().waits_for(session) {
@@ -839,7 +848,9 @@ impl Triggers {
     /// Holds the next write of the state file until the sender is dropped.
     /// The receiver hears that it began.
     #[cfg(test)]
-    fn hold_next_save(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    pub(crate) fn hold_next_save(
+        &self,
+    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
         let (began, begins) = std::sync::mpsc::channel();
         let (release, held) = std::sync::mpsc::channel();
         *self.0.held_save.lock().unwrap() = Some((began, held));

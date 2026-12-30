@@ -21,6 +21,7 @@ use crate::{
         session_runtime::{BackgroundWait, ChildAgents, IdleTurns},
         starter_report::{ReportKind, StarterReport},
         subagent_manager::SubagentManager,
+        triggers::RunBatch,
     },
     tools::workflow_tracker::{WorkflowFinishedSnapshot, WorkflowRunTracker},
 };
@@ -127,7 +128,7 @@ async fn a_turn_commits_only_the_results_its_run_delivered() {
             BackgroundDelivery::bind(SESSION_ID.to_owned(), sources(&manager, &workflows), held);
         let left = {
             let lock = crate::app::notification_delivery::lock();
-            next.collect(&lock)
+            next.collect(RunBatch::default(), &lock)
         };
         seen.push((carried, left.has_results()));
     }
@@ -349,7 +350,7 @@ async fn a_turn_that_marked_a_report_is_sent_no_result() {
         let left = {
             let mut next = next;
             let lock = crate::app::notification_delivery::lock();
-            next.collect(&lock).has_results()
+            next.collect(RunBatch::default(), &lock).has_results()
         };
         seen.push((marks, next_turn, left));
     }

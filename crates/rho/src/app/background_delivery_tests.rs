@@ -6,6 +6,7 @@ use crate::{
         agent_executor::AgentRunHandle,
         subagent_manager::SubagentManager,
         subagent_messaging::{NoticeDelivery, SubagentNotice},
+        triggers::RunBatch,
     },
     tools::{
         process::{ProcessLimits, ProcessManager},
@@ -67,7 +68,7 @@ fn look(delivery: &mut BackgroundDelivery, first: &SubagentNotice) -> (bool, boo
 /// What `delivery` collects now, under the delivery lock.
 fn collect(delivery: &mut BackgroundDelivery) -> Batch {
     let lock = crate::app::notification_delivery::lock();
-    delivery.collect(&lock)
+    delivery.collect(RunBatch::default(), &lock)
 }
 
 // Covers: a delivery committed with its notices kept takes its results but

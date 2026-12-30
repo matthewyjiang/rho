@@ -407,8 +407,9 @@ impl TurnDelivery {
     /// The results due at `moment`, reserved and rendered as the message
     /// that delivers them; `None`, reserving nothing, when none are.
     fn due(&mut self, moment: Moment) -> Option<(ParentMessage, InFlight)> {
+        let runs = self.delivery.take_runs();
         let lock = notification_delivery::lock();
-        let batch = self.delivery.collect(&lock);
+        let batch = self.delivery.collect(runs, &lock);
         let due = batch.has_results()
             || match moment {
                 Moment::TurnStart => self.delivery.has_notices(),

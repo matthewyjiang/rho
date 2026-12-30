@@ -72,7 +72,8 @@ impl TriggerInbox {
         self.triggers.arrived(self.session.clone())
     }
 
-    /// Takes the runs that wait, for a turn to read.
+    /// Takes the runs that wait, for a turn to read. Waits for the disk: call
+    /// without the delivery lock.
     pub(crate) fn take(&self) -> RunBatch {
         RunBatch(self.triggers.take(&self.session))
     }

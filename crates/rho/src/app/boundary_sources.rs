@@ -81,8 +81,9 @@ impl BoundarySource {
     }
 
     /// Takes every result the source holds for a boundary to offer. Call
-    /// under the delivery lock (`notification_delivery::lock`).
-    pub(crate) fn reserve(&self) -> Reserved {
+    /// under the delivery lock (`notification_delivery::lock`), which nothing
+    /// may wait for the disk with: `runs` are the triggers', taken before.
+    pub(crate) fn reserve(&self, runs: &mut RunBatch) -> Reserved {
         match self {
             Self::Subagents { manager, session } => {
                 Reserved::Subagents(manager.clone(), manager.take_notifications(session))
@@ -98,7 +99,7 @@ impl BoundarySource {
                 Reserved::Surfaces(surfaces.clone(), surfaces.take_actions())
             }
             Self::PullRequests(inbox) => Reserved::PullRequests(inbox.clone(), inbox.take_news()),
-            Self::Triggers(inbox) => Reserved::Triggers(inbox.clone(), inbox.take()),
+            Self::Triggers(inbox) => Reserved::Triggers(inbox.clone(), std::mem::take(runs)),
             Self::Peers(inbox) => Reserved::Peers(inbox.clone(), inbox.take()),
             Self::Answers(inbox) => Reserved::Answers(inbox.clone(), inbox.take()),
         }

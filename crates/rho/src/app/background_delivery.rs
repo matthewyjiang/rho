@@ -16,13 +16,13 @@ use crate::{
         boundary_results::BoundaryResults,
         boundary_sources::{any_arrived, Arrival, BoundarySource, Reserved},
         lost_work::{LostInbox, ReadEnds},
-        notification_delivery::DeliveryLock,
+        notification_delivery::{self, DeliveryLock},
         peer_sessions::PeerInbox,
         pull_requests::PullRequestInbox,
         self_questions::AnswerInbox,
         subagent_manager::SubagentManager,
         subagent_messaging::{NoticePermits, SubagentNotice},
-        triggers::TriggerInbox,
+        triggers::{RunBatch, TriggerInbox},
     },
     display_transcript::DisplayTranscript,
     tools::{
@@ -359,9 +359,26 @@ impl BackgroundDelivery {
         }
     }
 
+    /// Takes the triggers' runs for [`Self::collect`]. Waits for the disk, so
+    /// call it before the delivery lock, which every session needs.
+    pub(crate) fn take_runs(&self) -> RunBatch {
+        let triggers = self.read_ends.triggers.as_ref();
+        triggers.map(TriggerInbox::take).unwrap_or_default()
+    }
+
+    /// Whether a source has a result. Takes no run, which would be saved.
+    pub(crate) fn has_results(&mut self) -> bool {
+        let triggers = self.read_ends.triggers.as_ref();
+        triggers.is_some_and(TriggerInbox::has_runs)
+            || self
+                .collect(RunBatch::default(), &notification_delivery::lock())
+                .has_results()
+    }
+
     /// Drains the children's notices, then reserves finished work from every
-    /// source, under the delivery lock `_delivery` holds.
-    pub(crate) fn collect(&mut self, _delivery: &DeliveryLock) -> Batch {
+    /// source, under the delivery lock `_delivery` holds, with the `runs` of
+    /// [`Self::take_runs`].
+    pub(crate) fn collect(&mut self, mut runs: RunBatch, _delivery: &DeliveryLock) -> Batch {
         if let Some(subagents) = &mut self.subagents {
             while let Ok(notice) = subagents.notices.try_recv() {
                 subagents.pending.push(notice);
@@ -376,7 +393,8 @@ impl BackgroundDelivery {
                 }
             });
         }
-        Batch(self.sources.iter().map(BoundarySource::reserve).collect())
+        let sources = self.sources.iter();
+        Batch(sources.map(|source| source.reserve(&mut runs)).collect())
     }
 
     /// Whether a child's notice waits for delivery.
@@ -431,7 +449,7 @@ impl Drop for BackgroundDelivery {
         let Some(subagents) = &mut self.subagents else {
             return;
         };
-        let _delivery = crate::app::notification_delivery::lock();
+        let _delivery = notification_delivery::lock();
         subagents.manager.unbind_notices();
         // Cancellation can leave queued notices behind. A host that drops the
         // binding instead of holding it retires their receipts with it.
