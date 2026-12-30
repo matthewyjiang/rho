@@ -23,7 +23,7 @@ use super::{
 
 /// App-owned events that use the hook runtime without extending the SDK model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WorkflowHookEventKind {
+pub enum WorkflowHookEventKind {
     Started,
     NodeStarted,
     NodeFinished,
@@ -64,7 +64,7 @@ impl WorkflowHookEventKind {
 /// Configured event vocabulary. Generic SDK events stay in the SDK; workflow
 /// lifecycle events stay in the app that owns workflow policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ConfiguredHookEvent {
+pub enum ConfiguredHookEvent {
     Sdk(HookEventKind),
     Workflow(WorkflowHookEventKind),
     /// Something keeps a trigger from running. Only the user's own hooks hear

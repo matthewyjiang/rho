@@ -418,7 +418,7 @@ pub(super) fn record_snapshot_record(
     };
     save().inspect_err(|error| {
         ROW_MISSED.store(true, Ordering::Relaxed);
-        tracing::warn!(session = %session.id, "could not write a session's row: {error:#}");
+        tracing::warn!(target: "rho_coding_agent::session::index", session = %session.id, "could not write a session's row: {error:#}");
     })
 }
 

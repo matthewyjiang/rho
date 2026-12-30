@@ -36,7 +36,7 @@ pub(crate) struct ToolCatalogEntry {
 /// the tool name. The tools list then changes only with the mode, so the
 /// provider's prompt cache survives a session's searches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ContextExposure {
+pub enum ContextExposure {
     /// Declared directly while `[codemode] mode` is `on`.
     Direct,
     /// Declared in every mode: `ui`, which the model then uses without a

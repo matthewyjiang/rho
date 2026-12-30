@@ -541,7 +541,7 @@ fn bind_rho_capabilities(
                 }
             }
             if !left_out.is_empty() {
-                tracing::info!(
+                tracing::info!(target: "rho_coding_agent::app::agent_binding",
                     agent = %definition.id,
                     role = ?invocation.role,
                     tools = left_out.join(", "),

@@ -44,7 +44,7 @@ impl StartedSessions {
         match stored.session_metadata(STARTED_SESSION_DEFAULTS_METADATA) {
             Ok(record) => Self::read(record),
             Err(error) => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::app::session_runtime::started_sessions",
                     error = format!("{error:#}"),
                     "could not read what the sessions this one starts open with; none will start until a person sets their permission mode again"
                 );
@@ -65,7 +65,7 @@ impl StartedSessions {
         match decoded {
             Ok(defaults) => Self::Chosen(defaults),
             Err(error) => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::app::session_runtime::started_sessions",
                     %error,
                     "could not read the saved choice of what the sessions this one starts open with; it is kept as saved, and none will start until a person sets their permission mode again"
                 );

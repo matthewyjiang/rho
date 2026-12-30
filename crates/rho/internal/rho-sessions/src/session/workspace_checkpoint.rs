@@ -13,11 +13,11 @@ use sha2::{Digest as _, Sha256};
 
 #[path = "workspace_checkpoint_restore.rs"]
 mod restore;
+pub(crate) use restore::plan_restore;
 #[cfg(any(test, feature = "test-support"))]
 pub use restore::RestoreAuditEntry;
 pub use restore::{
-    plan_restore, AuditResult, RestoreAudit, RestoreClassification, RestorePlan, RestorePlanEntry,
-    RewoundTurns,
+    AuditResult, RestoreAudit, RestoreClassification, RestorePlan, RestorePlanEntry, RewoundTurns,
 };
 
 use super::{

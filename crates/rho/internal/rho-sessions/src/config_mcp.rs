@@ -26,7 +26,7 @@ impl McpConfig {
     pub fn merge(&mut self, other: Self) {
         for (identity, server) in other.servers {
             if self.servers.insert(identity.clone(), server).is_some() {
-                tracing::warn!(server = %identity, "MCP server definition replaced during merge");
+                tracing::warn!(target: "rho_coding_agent::config::mcp", server = %identity, "MCP server definition replaced during merge");
             }
         }
         self.invalid_servers.extend(other.invalid_servers);
@@ -172,7 +172,7 @@ impl Serialize for McpOAuth {
 /// the credential store, never in config.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct McpOAuthConfig {
+pub struct McpOAuthConfig {
     /// Client id issued out of band. Unset asks for dynamic client
     /// registration (RFC 7591) against the discovered registration endpoint.
     #[serde(default, skip_serializing_if = "Option::is_none")]

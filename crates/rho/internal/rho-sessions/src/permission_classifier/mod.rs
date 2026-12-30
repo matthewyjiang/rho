@@ -4,10 +4,8 @@ mod transcript;
 mod verdict;
 
 use budget::{TranscriptBudget, TranscriptOverBudget};
-pub use classify::{
-    check_screen_config, classify_capability_request, screen_allow_percent, screen_warning,
-    ClassifyRequest,
-};
+pub(crate) use classify::classify_capability_request;
+pub use classify::{check_screen_config, screen_allow_percent, screen_warning, ClassifyRequest};
 #[cfg(test)]
 pub(crate) use transcript::render_classifier_transcript;
 pub(crate) use verdict::{

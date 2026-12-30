@@ -439,7 +439,7 @@ impl SessionRuntime {
             ..prompt.settle(TurnEnd::Failed)
         };
         if let Err(error) = self.persist_turn(checkpoint, settled, /*assistant_text*/ None) {
-            tracing::warn!(%error, "could not save failed turn");
+            tracing::warn!(target: "rho_coding_agent::app::session_runtime::persist", %error, "could not save failed turn");
         }
     }
 

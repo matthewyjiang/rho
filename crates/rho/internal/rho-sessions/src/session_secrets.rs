@@ -95,7 +95,7 @@ pub struct SecretTurn(u64);
 
 /// Why the session took no secret it was given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum GiveRefused {
+pub enum GiveRefused {
     #[error("the turn that asked for the secret has ended")]
     TurnEnded,
     #[error("a secret must be at least {MIN_SECRET_CHARS} characters; this one has {0}")]

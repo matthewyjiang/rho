@@ -44,7 +44,7 @@ pub async fn forget_all(
             for spare in &spares {
                 if let Err(error) = spare.put_back() {
                     let admin = spare.admin.display();
-                    tracing::error!(%admin, %error, "could not put back what git kept of a worktree");
+                    tracing::error!(target: "rho_coding_agent::worktree::forget", %admin, %error, "could not put back what git kept of a worktree");
                     undone = false;
                 }
             }

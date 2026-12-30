@@ -147,7 +147,9 @@ pub(super) fn attach_outputs(
             Some(row) => row.output = Some(Arc::clone(output)),
             // Written by something other than a save; the card replays
             // without it.
-            None => tracing::warn!(call = output.call, "display output names no saved result"),
+            None => {
+                tracing::warn!(target: "rho_coding_agent::session::display_marks", call = output.call, "display output names no saved result")
+            }
         }
     }
 }

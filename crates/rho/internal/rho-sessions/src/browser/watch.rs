@@ -199,7 +199,7 @@ impl Watch {
                         // Unreachable while the pacer holds frames to the
                         // relay's budget; the client's next ack recovers.
                         Err(FrameRefused::Full) => {
-                            tracing::warn!(watch = %self.id, seq, "a browser watch's relay was full");
+                            tracing::warn!(target: "rho_coding_agent::browser::watch", watch = %self.id, seq, "a browser watch's relay was full");
                         }
                         Err(FrameRefused::Closed) => return false,
                     }

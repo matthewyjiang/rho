@@ -209,7 +209,7 @@ fn authorization_plan<'a>(
     };
     if headers.contains_key(&http::header::AUTHORIZATION) {
         if opt_in == OptIn::Configured {
-            tracing::info!(
+            tracing::info!(target: "rho_coding_agent::tools::mcp::oauth",
                 server = %identity,
                 "MCP server has a configured Authorization header; its OAuth configuration is unused"
             );
@@ -302,7 +302,7 @@ async fn authorize(
         })??;
     match stored {
         StoredTokens::Usable => {
-            tracing::debug!(server = %server.identity, "reusing stored MCP OAuth credentials");
+            tracing::debug!(target: "rho_coding_agent::tools::mcp::oauth", server = %server.identity, "reusing stored MCP OAuth credentials");
             return Ok(Prepared::Client(authorized_client(*manager)?));
         }
         StoredTokens::None => {}
@@ -407,7 +407,7 @@ async fn discover_server(
         // A server that only might sign in connects as configured, and
         // fails there with its own reason.
         (Ok(Err(error)), Lookup::IfChallenged) => {
-            tracing::debug!(
+            tracing::debug!(target: "rho_coding_agent::tools::mcp::oauth",
                 server = %server.identity,
                 error = %format!("{error:#}"),
                 "MCP server's 401 points at no usable OAuth metadata; connecting without OAuth"
@@ -415,7 +415,7 @@ async fn discover_server(
             Ok(Discovery::Plain)
         }
         (Err(_), Lookup::IfChallenged) => {
-            tracing::info!(
+            tracing::info!(target: "rho_coding_agent::tools::mcp::oauth",
                 server = %server.identity,
                 budget_secs = DISCOVERY_BUDGET.as_secs(),
                 "MCP server's OAuth check exceeded DISCOVERY_BUDGET; connecting without OAuth"
@@ -478,7 +478,7 @@ async fn discover(
         source => bail!("OAuth metadata came from an unrecognized source: {source:?}"),
     }
     validate_metadata(&resolution.metadata)?;
-    tracing::debug!(
+    tracing::debug!(target: "rho_coding_agent::tools::mcp::oauth",
         server = %identity,
         issuer = resolution.metadata.issuer.as_deref().unwrap_or("-"),
         "resolved MCP authorization server metadata"
@@ -526,7 +526,7 @@ async fn protected_resource_challenge(
     let client = match transport_http_client() {
         Ok(client) => client,
         Err(error) => {
-            tracing::debug!(
+            tracing::debug!(target: "rho_coding_agent::tools::mcp::oauth",
                 error = %error,
                 "MCP authorization HTTP client could not be built; falling back to well-known discovery"
             );
@@ -548,7 +548,7 @@ async fn protected_resource_challenge(
     let response = match request.send().await {
         Ok(response) => response,
         Err(error) => {
-            tracing::debug!(error = %error, "MCP authorization probe failed; falling back to well-known discovery");
+            tracing::debug!(target: "rho_coding_agent::tools::mcp::oauth", error = %error, "MCP authorization probe failed; falling back to well-known discovery");
             return Challenge::NotUnauthorized;
         }
     };

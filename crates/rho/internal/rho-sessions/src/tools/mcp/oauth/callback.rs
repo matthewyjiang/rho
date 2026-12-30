@@ -69,7 +69,7 @@ impl LoopbackRedirect {
             let request = match read_request(&mut stream).await {
                 Ok(request) => request,
                 Err(error) => {
-                    tracing::debug!(error = %error, "discarding unreadable MCP OAuth callback request");
+                    tracing::debug!(target: "rho_coding_agent::tools::mcp::oauth::callback", error = %error, "discarding unreadable MCP OAuth callback request");
                     respond(&mut stream, CallbackVerdict::Unreadable).await;
                     continue;
                 }
@@ -80,13 +80,13 @@ impl LoopbackRedirect {
                     return Ok(format!("http://{}{target}", self.listener.local_addr()?));
                 }
                 Err(CallbackReject::WrongState) => {
-                    tracing::debug!(
+                    tracing::debug!(target: "rho_coding_agent::tools::mcp::oauth::callback",
                         "ignoring MCP OAuth callback with a non-matching state parameter"
                     );
                     respond(&mut stream, CallbackVerdict::WrongState).await;
                 }
                 Err(CallbackReject::NotOurs(error)) => {
-                    tracing::debug!(error = %error, "ignoring non-callback request on the MCP OAuth listener");
+                    tracing::debug!(target: "rho_coding_agent::tools::mcp::oauth::callback", error = %error, "ignoring non-callback request on the MCP OAuth listener");
                     respond(&mut stream, CallbackVerdict::NotOurs).await;
                 }
             }
@@ -182,7 +182,7 @@ async fn respond(stream: &mut TcpStream, verdict: CallbackVerdict) {
         body.len()
     );
     if let Err(error) = stream.write_all(response.as_bytes()).await {
-        tracing::debug!(error = %error, "could not answer the MCP OAuth callback request");
+        tracing::debug!(target: "rho_coding_agent::tools::mcp::oauth::callback", error = %error, "could not answer the MCP OAuth callback request");
     }
 }
 

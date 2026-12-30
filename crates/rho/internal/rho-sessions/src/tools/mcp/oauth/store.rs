@@ -55,7 +55,7 @@ impl McpOAuthCredentialStore {
             Ok(stored) => Ok(Some(stored)),
             Err(error) => {
                 // The place of the damage, never what was stored.
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::tools::mcp::oauth::store",
                     account = %self.account,
                     line = error.line(),
                     column = error.column(),

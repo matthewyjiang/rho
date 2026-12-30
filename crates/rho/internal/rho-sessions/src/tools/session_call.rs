@@ -18,7 +18,7 @@ pub enum Route {
 
 /// A call that reads saved history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HistoryAction {
+pub enum HistoryAction {
     /// Searches the index of saved sessions.
     Search,
     /// Reads a passage a search found: a `read` with an `anchor`.

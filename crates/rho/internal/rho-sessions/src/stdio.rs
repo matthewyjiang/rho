@@ -22,7 +22,7 @@ pub fn set_tui_draws(draws: bool) {
 /// the text would land on top of its frame.
 pub(crate) fn warn(warning: &str) {
     if TUI_DRAWS.load(Ordering::Relaxed) {
-        tracing::warn!("{warning}");
+        tracing::warn!(target: "rho_coding_agent::stdio", "{warning}");
     } else {
         eprintln!("warning: {warning}");
     }

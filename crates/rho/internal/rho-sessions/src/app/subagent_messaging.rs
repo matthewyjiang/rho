@@ -42,7 +42,7 @@ pub(crate) const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 /// reported as invalid arguments once, rather than surfacing as an execution
 /// failure deeper in the send path.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ValidatedMessage(String);
+pub struct ValidatedMessage(String);
 
 impl ValidatedMessage {
     /// Trims and budget-checks a caller-supplied body.
@@ -411,7 +411,7 @@ impl SubagentNoticeBridge {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum NoticePostError {
+pub enum NoticePostError {
     #[error("delegated agent notices require an interactive parent session listening for them")]
     Unbound,
     #[error(

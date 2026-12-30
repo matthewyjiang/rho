@@ -518,7 +518,7 @@ impl TierLoad {
     /// it becomes unavailable from this tier down. A plugin file never blocks
     /// a built-in id, since plugins cannot override built-ins.
     fn skip(&mut self, id: Option<AgentId>, error: AgentCatalogError) {
-        tracing::warn!(error = %error, "skipping invalid agent definition");
+        tracing::warn!(target: "rho_coding_agent::agent::catalog", error = %error, "skipping invalid agent definition");
         let blocks = |id: &AgentId| {
             !matches!(
                 reserved_id(self.origin, id),

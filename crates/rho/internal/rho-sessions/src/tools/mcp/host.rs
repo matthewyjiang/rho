@@ -100,7 +100,7 @@ impl McpChanges {
 
 /// Why a session's MCP servers were not reloaded.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum McpReloadError {
+pub enum McpReloadError {
     #[error("this session does not connect MCP servers")]
     NotConnecting,
     #[error("could not read {path}: {error:#}")]

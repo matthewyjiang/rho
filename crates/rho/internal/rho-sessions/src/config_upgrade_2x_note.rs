@@ -47,7 +47,7 @@ pub fn take_upgrade_note(rho_dir: &Path) -> Option<String> {
         Ok(note) => note,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
         Err(error) => {
-            tracing::warn!(%error, path = %path.display(), "could not read the config upgrade note");
+            tracing::warn!(target: "rho_coding_agent::config::upgrade_2x_note", %error, path = %path.display(), "could not read the config upgrade note");
             return None;
         }
     };
@@ -57,7 +57,7 @@ pub fn take_upgrade_note(rho_dir: &Path) -> Option<String> {
         Ok(()) => Some(note),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
-            tracing::warn!(%error, path = %path.display(), "could not remove the config upgrade note");
+            tracing::warn!(target: "rho_coding_agent::config::upgrade_2x_note", %error, path = %path.display(), "could not remove the config upgrade note");
             None
         }
     }

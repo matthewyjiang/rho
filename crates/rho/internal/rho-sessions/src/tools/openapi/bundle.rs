@@ -184,7 +184,7 @@ async fn load_source(
             cache.remember(&fetched);
         }
         for skipped in &spec.skipped {
-            tracing::debug!(
+            tracing::debug!(target: "rho_coding_agent::tools::openapi::bundle",
                 source = %plan.name,
                 path = %skipped.path,
                 reason = %skipped.reason,
@@ -256,13 +256,13 @@ fn build_tools(
             None => default_server,
         });
         let Some(base) = base else {
-            tracing::debug!(source = %plan.name, path = %operation.path, "OpenAPI operation has no usable server");
+            tracing::debug!(target: "rho_coding_agent::tools::openapi::bundle", source = %plan.name, path = %operation.path, "OpenAPI operation has no usable server");
             continue;
         };
         let (shape, input_schema) = match RequestShape::new(operation, &spec.document) {
             Ok(built) => built,
             Err(error) => {
-                tracing::debug!(source = %plan.name, path = %operation.path, error = %error, "OpenAPI operation schema did not render");
+                tracing::debug!(target: "rho_coding_agent::tools::openapi::bundle", source = %plan.name, path = %operation.path, error = %error, "OpenAPI operation schema did not render");
                 continue;
             }
         };

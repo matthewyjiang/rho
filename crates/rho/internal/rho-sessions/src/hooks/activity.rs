@@ -98,7 +98,7 @@ pub struct HookActivityLog {
 
 impl HookActivityLog {
     pub fn record(&self, activity: HookActivity) {
-        tracing::debug!(
+        tracing::debug!(target: "rho_coding_agent::hooks::activity",
             hook = activity.hook_label(),
             event = activity.event.wire_name(),
             outcome = activity.outcome.label(),

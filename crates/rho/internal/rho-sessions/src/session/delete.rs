@@ -626,14 +626,14 @@ impl<'a> BatchDelete<'a> {
                     Err(e) => Err(e),
                 };
                 if let Err(error) = cleanup {
-                    tracing::warn!(kind = ?error.kind(), "attachment retirement needs reconciliation");
+                    tracing::warn!(target: "rho_coding_agent::session::delete", kind = ?error.kind(), "attachment retirement needs reconciliation");
                 }
             }
             return Err(error);
         }
         if let Some(retirement) = retirement {
             if let Err(error) = retirement.commit() {
-                tracing::warn!(kind = ?error.kind(), "could not remove deleted session uploads");
+                tracing::warn!(target: "rho_coding_agent::session::delete", kind = ?error.kind(), "could not remove deleted session uploads");
             }
         }
         drop(cleanup_guard);
@@ -661,10 +661,10 @@ impl<'a> BatchDelete<'a> {
     fn finish(self) {
         let ids = self.removed.iter().map(|(_, id)| id.as_str());
         if let Err(error) = remove_drafts(self.session_root, ids) {
-            tracing::warn!(%error, "could not drop the drafts of deleted sessions");
+            tracing::warn!(target: "rho_coding_agent::session::delete", %error, "could not drop the drafts of deleted sessions");
         }
         if let Err(error) = index::remove_sessions(self.session_root, &self.removed) {
-            tracing::warn!(%error, "could not drop deleted sessions from the session index");
+            tracing::warn!(target: "rho_coding_agent::session::delete", %error, "could not drop deleted sessions from the session index");
         }
     }
 }
@@ -693,7 +693,7 @@ fn delete_downloads(id: &str) {
     };
     for root in session_temp_dir::possible_roots() {
         if let Err(error) = SessionTempDir::delete_downloads(&root, &id) {
-            tracing::warn!(session = %id, error = %format!("{error:#}"), "could not delete the session's downloads");
+            tracing::warn!(target: "rho_coding_agent::session::delete", session = %id, error = %format!("{error:#}"), "could not delete the session's downloads");
         }
     }
 }

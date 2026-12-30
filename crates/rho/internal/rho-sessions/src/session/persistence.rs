@@ -253,7 +253,7 @@ impl SessionStore {
             Ok(summaries) => Ok(summaries),
             Err(error) => {
                 let sqlite_code = crate::sqlite_support::extended_code(&error);
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::session::persistence",
                     operation = "list a workspace's sessions",
                     database = sqlite_code.map(|_| "sessions/index.sqlite3"),
                     sqlite_code,

@@ -193,7 +193,7 @@ impl ExternalRun {
             Ok(file) => (file, None),
             // The run goes on; its session shows only while it runs.
             Err(error) => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::app::subagent_pool",
                     session = %self.session,
                     run = %self.run,
                     error = format!("{error:#}"),

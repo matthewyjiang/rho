@@ -48,7 +48,7 @@ pub fn reopened(
             {
                 Some(text) => PromptPolicy::Extend(text.to_owned()),
                 None => {
-                    tracing::warn!(
+                    tracing::warn!(target: "rho_coding_agent::app::agent_reopen",
                         agent = %saved.id,
                         "a session saved before its agent's instructions were kept, whose prompt holds none, runs the agent's current ones"
                     );

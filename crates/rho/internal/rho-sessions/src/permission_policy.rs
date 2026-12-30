@@ -201,7 +201,7 @@ impl fmt::Debug for SessionWriteLog {
 
 /// Policy that enforces a single [`PermissionMode`].
 #[derive(Clone, Debug)]
-pub(crate) struct ModePolicy {
+pub struct ModePolicy {
     mode: PermissionMode,
     session_writes: SessionWriteLog,
     user_instructions: crate::paths::UserInstructionSurfaces,

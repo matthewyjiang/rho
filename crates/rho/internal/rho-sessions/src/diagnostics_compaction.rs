@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::{compaction::CompactionConfig, compaction_metrics::CompactionRecord};
 
 #[derive(Clone, Debug, Serialize)]
-pub(crate) struct CompactionContext {
+pub struct CompactionContext {
     pub enabled: bool,
     pub context_tokens: u64,
     pub estimate: ContextEstimate,
@@ -35,7 +35,7 @@ impl CompactionContext {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub(crate) struct ProviderCompactionCheck {
+pub struct ProviderCompactionCheck {
     pub context_tokens: u64,
     #[serde(flatten)]
     pub decision: CompactionDecision,

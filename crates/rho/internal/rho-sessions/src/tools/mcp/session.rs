@@ -426,7 +426,7 @@ async fn apply_log_level(
         .peer_info()
         .is_some_and(|info| info.capabilities.logging.is_some());
     if !declares_logging {
-        tracing::debug!(
+        tracing::debug!(target: "rho_coding_agent::tools::mcp::session",
             server = %identity,
             "MCP server does not support logging; log_level was not applied"
         );
@@ -446,9 +446,9 @@ async fn apply_log_level(
     match tokio::time::timeout_at(deadline, set_level).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {
-            tracing::warn!(server = %identity, error = %error, "MCP logging/setLevel failed");
+            tracing::warn!(target: "rho_coding_agent::tools::mcp::session", server = %identity, error = %error, "MCP logging/setLevel failed");
         }
-        Err(_) => tracing::warn!(
+        Err(_) => tracing::warn!(target: "rho_coding_agent::tools::mcp::session",
             server = %identity,
             limit_seconds = MCP_SERVER_STARTUP_BUDGET.as_secs(),
             "MCP logging/setLevel exhausted the server startup budget"
@@ -567,10 +567,10 @@ pub(super) async fn close_session(mut session: McpSession) {
     match tokio::time::timeout(MCP_SESSION_CLOSE_BUDGET, session.close()).await {
         Ok(Ok(_)) => {}
         Ok(Err(error)) => {
-            tracing::warn!(error = %error, "MCP session shutdown failed");
+            tracing::warn!(target: "rho_coding_agent::tools::mcp::session", error = %error, "MCP session shutdown failed");
         }
         Err(_) => {
-            tracing::warn!(
+            tracing::warn!(target: "rho_coding_agent::tools::mcp::session",
                 limit_seconds = MCP_SESSION_CLOSE_BUDGET.as_secs(),
                 "MCP session shutdown exceeded its close budget"
             );
@@ -625,7 +625,7 @@ pub(super) async fn maintain_session(mut maintenance: SessionMaintenance) {
             },
             _ = ticker.tick(), if keepalive => {
                 if let Err(error) = ping(&maintenance.peer).await {
-                    tracing::warn!(
+                    tracing::warn!(target: "rho_coding_agent::tools::mcp::session",
                         server = %maintenance.identity,
                         error = %error,
                         "MCP keepalive ping failed"
@@ -658,7 +658,7 @@ async fn list_prompts(catalog: &McpCatalogHandle) {
         Ok(prompts) => {
             catalog.set_prompts(catalog::prompts_from_remote(catalog.identity(), prompts))
         }
-        Err(error) => tracing::warn!(
+        Err(error) => tracing::warn!(target: "rho_coding_agent::tools::mcp::session",
             server = %catalog.identity(),
             error = %error,
             "MCP prompts/list failed; this server offers no prompts this session"
@@ -674,7 +674,7 @@ async fn list_resources(catalog: &McpCatalogHandle) {
     // A server may offer concrete resources, templates, or both. One failing
     // must not discard the other.
     if concrete.is_err() && templates.is_err() {
-        tracing::warn!(
+        tracing::warn!(target: "rho_coding_agent::tools::mcp::session",
             server = %catalog.identity(),
             "MCP resource listing failed; this server offers no resources this session"
         );
@@ -727,7 +727,7 @@ async fn refresh_tools(maintenance: &SessionMaintenance) {
     {
         Ok(discovered) => discovered,
         Err(ToolDiscoveryError::Failed(error)) => {
-            tracing::warn!(
+            tracing::warn!(target: "rho_coding_agent::tools::mcp::session",
                 server = %maintenance.identity,
                 error = %format!("{error:#}"),
                 "MCP tools/list refresh failed"
@@ -735,7 +735,7 @@ async fn refresh_tools(maintenance: &SessionMaintenance) {
             return;
         }
         Err(ToolDiscoveryError::TimedOut) => {
-            tracing::warn!(
+            tracing::warn!(target: "rho_coding_agent::tools::mcp::session",
                 server = %maintenance.identity,
                 limit_seconds = MCP_MAINTENANCE_REQUEST_BUDGET.as_secs(),
                 "MCP tools/list refresh exceeded its budget"
@@ -753,7 +753,7 @@ async fn refresh_tools(maintenance: &SessionMaintenance) {
             Some(slot) => {
                 present.insert(remote_name.clone());
                 if slot.refresh(definition) {
-                    tracing::info!(
+                    tracing::info!(target: "rho_coding_agent::tools::mcp::session",
                         server = %maintenance.identity,
                         tool = %remote_name,
                         "MCP tool definition updated"

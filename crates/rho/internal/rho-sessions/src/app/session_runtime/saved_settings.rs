@@ -51,7 +51,7 @@ impl SettingsPolicy {
             Some(Ok(Some(_))) => Self::Keep,
             Some(Ok(None)) | None => Self::FollowConfig,
             Some(Err(error)) => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::app::session_runtime::saved_settings",
                     error = format!("{error:#}"),
                     "could not read the session's saved settings; following the config"
                 );
@@ -202,7 +202,7 @@ impl SessionRuntime {
             Ok(Some(saved)) => saved,
             Ok(None) => return Ok(()),
             Err(error) => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::app::session_runtime::saved_settings",
                     error = format!("{error:#}"),
                     "could not read the session's saved settings; keeping the config's"
                 );
@@ -290,7 +290,7 @@ fn saved_settings(stored: &StoredSession) -> anyhow::Result<Option<SavedSettings
 
 fn warn_unrestored(setting: &str, restored: Result<(), SettingChangeError>) {
     if let Err(error) = restored {
-        tracing::warn!(
+        tracing::warn!(target: "rho_coding_agent::app::session_runtime::saved_settings",
             setting,
             %error,
             "could not restore a saved session setting; keeping the config's"

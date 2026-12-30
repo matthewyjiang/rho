@@ -515,7 +515,7 @@ pub(crate) fn refresh(
     report.omitted_records = connection.query_row(OMITTED_SQL, [], |row| row.get(0))?;
     if let Err(error) = vacuum_if_bloated(connection, VACUUM_MIN_FREE_BYTES) {
         // Compaction is an optimization; the committed index is still valid.
-        tracing::warn!(%error, "could not vacuum the sessions search index");
+        tracing::warn!(target: "rho_coding_agent::session::search_index", %error, "could not vacuum the sessions search index");
     }
     Ok(report)
 }
@@ -657,7 +657,7 @@ fn refresh_file(
                 )?;
             } else {
                 clear_pending()?;
-                tracing::debug!(%error, path = %path.display(), "not a session transcript; not indexed");
+                tracing::debug!(target: "rho_coding_agent::session::search_index", %error, path = %path.display(), "not a session transcript; not indexed");
             }
             report.skipped_files += 1;
         }
@@ -710,7 +710,7 @@ fn vacuum_if_bloated(connection: &Connection, min_free_bytes: u64) -> rusqlite::
     connection.execute_batch("vacuum")?;
     let checkpoint_blocked: bool =
         connection.query_row("pragma wal_checkpoint(truncate)", [], |row| row.get(0))?;
-    tracing::debug!(
+    tracing::debug!(target: "rho_coding_agent::session::search_index",
         ?pages,
         checkpoint_blocked,
         "vacuumed the sessions search index"
@@ -788,7 +788,7 @@ impl Reading {
             Ok(transcript) => transcript,
             Err(error) if transient(&error) => return Err(error),
             Err(error) => {
-                tracing::debug!(%error, path = %path.display(), "session does not load; not indexed");
+                tracing::debug!(target: "rho_coding_agent::session::search_index", %error, path = %path.display(), "session does not load; not indexed");
                 Transcript::unloadable()
             }
         };

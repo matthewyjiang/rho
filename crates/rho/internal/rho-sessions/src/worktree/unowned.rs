@@ -78,7 +78,7 @@ pub async fn unowned(root: &Path, owned: &[&Path], checks: &Semaphore) -> Vec<Un
             return Vec::new();
         }
         Err(error) => {
-            tracing::warn!(
+            tracing::warn!(target: "rho_coding_agent::worktree::unowned",
                 root = %root.display(),
                 %error,
                 "could not list the worktree directory; checking no worktree no session owns"
@@ -91,7 +91,7 @@ pub async fn unowned(root: &Path, owned: &[&Path], checks: &Semaphore) -> Vec<Un
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::worktree::unowned",
                     root = %root.display(),
                     %error,
                     "could not read an entry of the worktree directory; leaving it"
@@ -104,7 +104,7 @@ pub async fn unowned(root: &Path, owned: &[&Path], checks: &Semaphore) -> Vec<Un
         let is_dir = match entry.file_type() {
             Ok(kind) => kind.is_dir(),
             Err(error) => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::worktree::unowned",
                     path = %path.display(),
                     %error,
                     "could not tell what an entry of the worktree directory is; leaving it"
@@ -134,7 +134,7 @@ pub async fn unowned(root: &Path, owned: &[&Path], checks: &Semaphore) -> Vec<Un
             }),
         };
         read.unwrap_or_else(|unfit| {
-            tracing::warn!(
+            tracing::warn!(target: "rho_coding_agent::worktree::unowned",
                 path = %path.display(),
                 ?unfit,
                 "could not read a worktree no session owns; leaving it"

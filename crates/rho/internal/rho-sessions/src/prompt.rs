@@ -116,6 +116,7 @@ pub(crate) enum PluginSkills {
 /// once written, while `/advisor` can swap the reviewer at any time.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) struct PromptModels<'a> {
+    #[cfg(test)]
     pub(crate) running: &'a PromptModel,
     pub(crate) advisor: Option<&'a PromptModel>,
 }

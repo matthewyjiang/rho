@@ -408,6 +408,6 @@ fn execution_error(error: ServiceError) -> ToolError {
 /// consumes the handle, and the select borrows it.
 async fn cancel_handle<R: ServiceRole>(handle: RequestHandle<R>) {
     if let Err(error) = handle.cancel(Some(CANCEL_REASON.into())).await {
-        tracing::debug!(error = %error, "could not notify MCP server of cancellation");
+        tracing::debug!(target: "rho_coding_agent::tools::mcp::tool", error = %error, "could not notify MCP server of cancellation");
     }
 }

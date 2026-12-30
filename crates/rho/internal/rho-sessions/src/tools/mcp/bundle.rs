@@ -73,7 +73,7 @@ impl LiveServer {
         match McpLaunch::now(identity, now, options).await {
             Ok(launch) => launch == self.launch,
             Err(error) => {
-                tracing::warn!(server = %identity, error = %format!("{error:#}"), "could not read what an MCP server would start from; keeping it");
+                tracing::warn!(target: "rho_coding_agent::tools::mcp::bundle", server = %identity, error = %format!("{error:#}"), "could not read what an MCP server would start from; keeping it");
                 true
             }
         }
@@ -230,7 +230,7 @@ async fn start(
     let mut servers = Vec::with_capacity(config.servers.len() + config.invalid_servers.len());
 
     for invalid in &config.invalid_servers {
-        tracing::warn!(
+        tracing::warn!(target: "rho_coding_agent::tools::mcp::bundle",
             server = %invalid.identity,
             error = %invalid.error,
             "ignoring invalid MCP server configuration"
@@ -293,7 +293,7 @@ async fn start(
         let connected = match result {
             ConnectResult::Ready(connected) => connected,
             ConnectResult::Failed { error } => {
-                tracing::warn!(server = %identity, error = %error, "MCP server failed to initialize");
+                tracing::warn!(target: "rho_coding_agent::tools::mcp::bundle", server = %identity, error = %error, "MCP server failed to initialize");
                 servers.push(McpServerReport::failed(
                     identity,
                     transport,
@@ -302,7 +302,7 @@ async fn start(
                 continue;
             }
             ConnectResult::NeedsLogin { error } => {
-                tracing::info!(server = %identity, "MCP server needs a sign-in");
+                tracing::info!(target: "rho_coding_agent::tools::mcp::bundle", server = %identity, "MCP server needs a sign-in");
                 servers.push(McpServerReport::needs_login(
                     identity,
                     transport,
@@ -311,12 +311,12 @@ async fn start(
                 continue;
             }
             ConnectResult::NeedsSecrets { missing } => {
-                tracing::warn!(server = %identity, missing = ?missing, "MCP server needs stored secrets");
+                tracing::warn!(target: "rho_coding_agent::tools::mcp::bundle", server = %identity, missing = ?missing, "MCP server needs stored secrets");
                 servers.push(McpServerReport::needs_secrets(identity, transport, missing));
                 continue;
             }
             ConnectResult::TimedOut => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::tools::mcp::bundle",
                     server = %identity,
                     limit_seconds = session::MCP_SERVER_STARTUP_BUDGET.as_secs(),
                     "MCP server exceeded its startup budget"
@@ -412,7 +412,7 @@ impl McpBundleBuilder {
         for (remote_name, definition) in discovered.definitions {
             let name = definition.spec.name.clone();
             if !self.registered_names.insert(name.clone()) {
-                tracing::warn!(server = %identity, tool = %remote_name, exported = %name, "MCP tool name collision; ignoring tool");
+                tracing::warn!(target: "rho_coding_agent::tools::mcp::bundle", server = %identity, tool = %remote_name, exported = %name, "MCP tool name collision; ignoring tool");
                 collision_skipped_count += 1;
                 continue;
             }

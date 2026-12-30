@@ -88,12 +88,12 @@ pub fn reconcile_behind() {
         let done = root
             .and_then(|root| reconcile_when_due(&root, &DUE, &index::ROW_MISSED, Instant::now()));
         if let Err(error) = done {
-            tracing::warn!("could not bring the session index in line: {error:#}");
+            tracing::warn!(target: "rho_coding_agent::session::catalog", "could not bring the session index in line: {error:#}");
         }
     };
     let thread = std::thread::Builder::new().name("session-index".into());
     if let Err(error) = thread.spawn(reconcile) {
-        tracing::warn!("could not start to bring the session index in line: {error}");
+        tracing::warn!(target: "rho_coding_agent::session::catalog", "could not start to bring the session index in line: {error}");
     }
 }
 
@@ -228,7 +228,7 @@ pub(super) fn list_in_root(
     let after = parse_cursor(cursor)?;
     // Without an index, a workspace's transcripts are still listed.
     let summaries = first_listable(root, cwd, after.as_ref(), limit, pruned).or_else(|error| {
-        tracing::warn!(%error, "could not list sessions by their rows");
+        tracing::warn!(target: "rho_coding_agent::session::catalog", %error, "could not list sessions by their rows");
         listable_in_root(root, cwd, pruned)
     })?;
     Ok(page(summaries, after.as_ref(), limit))
@@ -252,7 +252,7 @@ pub fn top_after(
         .map_err(CatalogError::Store)
         .and_then(|root| top_after_in_root(&root, first, at_work, cwd, limit, pruned))
         .unwrap_or_else(|error| {
-            tracing::warn!(%error, "could not read the top sessions of later pages");
+            tracing::warn!(target: "rho_coding_agent::session::catalog", %error, "could not read the top sessions of later pages");
             Vec::new()
         })
 }

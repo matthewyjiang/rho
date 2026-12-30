@@ -80,7 +80,7 @@ impl TodoState {
             match serde_json::from_str(value) {
                 Ok(list) => list,
                 Err(error) => {
-                    tracing::warn!(%error, "could not restore todo snapshot metadata");
+                    tracing::warn!(target: "rho_coding_agent::tools::todo::state", %error, "could not restore todo snapshot metadata");
                     None
                 }
             }

@@ -291,7 +291,7 @@ fn scan_sessions(
                 );
                 // One folder must not keep the others from being listed.
                 if let Err(error) = read {
-                    tracing::warn!("could not read the sessions of {workspace_key}: {error:#}");
+                    tracing::warn!(target: "rho_coding_agent::session::index::reconcile", "could not read the sessions of {workspace_key}: {error:#}");
                 }
             }
         }

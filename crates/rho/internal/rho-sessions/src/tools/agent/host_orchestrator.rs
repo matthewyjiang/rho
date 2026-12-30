@@ -93,12 +93,12 @@ impl HostContract {
             Ok(output) => output,
             Err(error) if error.kind() == ToolErrorKind::Cancelled => return Err(error),
             Err(error) => {
-                tracing::debug!(%error, model, "T3 orchestrator_capabilities call failed; labelling the child's thread with the parent's model");
+                tracing::debug!(target: "rho_coding_agent::tools::agent::host_orchestrator", %error, model, "T3 orchestrator_capabilities call failed; labelling the child's thread with the parent's model");
                 return Ok(None);
             }
         };
         if output.is_failure() {
-            tracing::debug!(model, "T3 orchestrator_capabilities returned a failure; labelling the child's thread with the parent's model");
+            tracing::debug!(target: "rho_coding_agent::tools::agent::host_orchestrator", model, "T3 orchestrator_capabilities returned a failure; labelling the child's thread with the parent's model");
             return Ok(None);
         }
         let Some(structured) = output.structured_content() else {
@@ -248,7 +248,7 @@ impl HostOrchestrator {
                 .query_launch_target(invocation_id.clone(), model, context.clone())
                 .await?;
             if target.is_none() {
-                tracing::debug!(
+                tracing::debug!(target: "rho_coding_agent::tools::agent::host_orchestrator",
                     model,
                     "T3 will label this child's thread with the parent's model"
                 );

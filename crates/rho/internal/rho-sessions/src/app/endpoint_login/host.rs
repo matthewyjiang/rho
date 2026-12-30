@@ -196,7 +196,7 @@ impl Drop for SavedHost {
             return;
         }
         if let Err(error) = self.login.undo(&self.repository) {
-            tracing::warn!(
+            tracing::warn!(target: "rho_coding_agent::app::endpoint_login::host",
                 provider = self.login.name(),
                 "could not put back the settings a login replaced: {error:#}"
             );

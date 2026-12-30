@@ -228,7 +228,7 @@ impl Drop for AddingWorktree {
                 return;
             };
             if let Err(error) = crate::worktree::discard(&added.worktree).await {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::app::subagent_manager",
                     path = %added.worktree.path.display(),
                     branch = %added.worktree.branch,
                     %error,
@@ -931,7 +931,7 @@ impl SubagentManager {
         let waits = handles.into_iter().map(|(run, mut handle)| async move {
             let ended = tokio::time::timeout(SHUTDOWN_TIMEOUT, handle.wait()).await;
             if ended.is_err() {
-                tracing::warn!(%run, "a subagent still runs after it was stopped");
+                tracing::warn!(target: "rho_coding_agent::app::subagent_manager", %run, "a subagent still runs after it was stopped");
             }
         });
         futures_util::future::join_all(waits).await;

@@ -40,7 +40,7 @@ impl Tabs {
         let resized = unfit.map(|open| async move {
             open.size = viewport;
             if let Err(error) = answer(open.tab.resize(viewport)).await {
-                tracing::warn!(tab = %open.id, %error, "could not resize a browser tab");
+                tracing::warn!(target: "rho_coding_agent::tools::browser::tabs::sizing", tab = %open.id, %error, "could not resize a browser tab");
             }
         });
         join_all(resized).await;

@@ -705,7 +705,7 @@ pub fn log(report: &PluginLoadReport) {
         match entry.status {
             PluginStatus::Rejected => {
                 for problem in &entry.problems {
-                    tracing::warn!(
+                    tracing::warn!(target: "rho_coding_agent::plugins",
                         plugin = %entry.name,
                         root = %entry.root,
                         problem = %problem,
@@ -714,21 +714,21 @@ pub fn log(report: &PluginLoadReport) {
                 }
             }
             PluginStatus::Shadowed => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::plugins",
                     plugin = %entry.name,
                     root = %entry.root,
                     "Agent Plugin shadowed by a higher-precedence plugin root"
                 );
             }
             PluginStatus::Disabled => {
-                tracing::info!(
+                tracing::info!(target: "rho_coding_agent::plugins",
                     plugin = %entry.name,
                     root = %entry.root,
                     "Agent Plugin disabled; components inactive for new sessions"
                 );
             }
             PluginStatus::Untrusted => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::plugins",
                     plugin = %entry.name,
                     root = %entry.root,
                     "project Agent Plugin inactive: workspace not trusted; set {TRUST_PROJECT_PLUGINS_ENV}=1 to activate its components"
@@ -736,14 +736,14 @@ pub fn log(report: &PluginLoadReport) {
             }
             PluginStatus::Loaded => {
                 for problem in &entry.problems {
-                    tracing::warn!(
+                    tracing::warn!(target: "rho_coding_agent::plugins",
                         plugin = %entry.name,
                         problem = %problem,
                         "Agent Plugin component problem"
                     );
                 }
                 if entry.problems.is_empty() {
-                    tracing::debug!(
+                    tracing::debug!(target: "rho_coding_agent::plugins",
                         plugin = %entry.name,
                         skills = entry.skill_count,
                         mcp_servers = entry.mcp_server_count,

@@ -210,7 +210,7 @@ pub fn encoded_len(event: &impl serde::Serialize) -> Option<usize> {
     match serde_json::to_writer(&mut counter, event) {
         Ok(()) => Some(counter.0),
         Err(error) => {
-            tracing::warn!(%error, "dropped a session event JSON cannot hold");
+            tracing::warn!(target: "rho_coding_agent::app::session_events", %error, "dropped a session event JSON cannot hold");
             None
         }
     }

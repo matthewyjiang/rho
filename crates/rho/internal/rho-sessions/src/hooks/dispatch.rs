@@ -185,7 +185,7 @@ impl HookEngine {
     ///
     /// The workflow layer supplies its own serde enum. Only the six frozen node
     /// outcomes are accepted on the wire; invalid values are dropped and logged.
-    pub fn observe_workflow_node_finished<O: Serialize>(
+    pub(crate) fn observe_workflow_node_finished<O: Serialize>(
         &self,
         observation: WorkflowNodeFinished<'_, O>,
     ) {

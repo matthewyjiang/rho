@@ -81,7 +81,7 @@ impl SpecCache {
             return;
         };
         if let Err(error) = self.write(meta, &fetched.bytes) {
-            tracing::warn!(url = %fetched.url, error = %error, "could not cache OpenAPI spec");
+            tracing::warn!(target: "rho_coding_agent::tools::openapi::fetch", url = %fetched.url, error = %error, "could not cache OpenAPI spec");
         }
     }
 

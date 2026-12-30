@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 /// Every `[openapi.<source>]` table, keyed by source name.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(transparent)]
-pub(crate) struct OpenApiConfig {
+pub struct OpenApiConfig {
     pub(crate) sources: BTreeMap<String, OpenApiSourceConfig>,
 }
 

@@ -136,7 +136,7 @@ pub fn auth_to_run(
 
 /// An auth `config.toml` names, and the provider it names it for.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct NamedAuth {
+pub struct NamedAuth {
     provider: String,
     auth: String,
 }

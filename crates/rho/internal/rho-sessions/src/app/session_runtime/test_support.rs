@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 
 use rho_sdk::{
     model::{ModelIdentity, ModelRequest},
-    provider::{ModelProvider, ProviderFuture, ScriptedProvider},
+    provider::{ModelProvider, ProviderFuture},
     SessionOptions,
 };
 
@@ -58,8 +58,9 @@ pub(super) fn root_agent(config: &Config) -> BoundAgent {
 }
 
 /// A provider on `config`'s model with no scripted turns.
+#[cfg(test)]
 fn idle_provider(config: &Config) -> Arc<dyn ModelProvider> {
-    Arc::new(ScriptedProvider::new(
+    Arc::new(rho_sdk::provider::ScriptedProvider::new(
         ModelIdentity::new(
             &config.expect_conversation_model().provider,
             "scripted",
@@ -88,11 +89,13 @@ impl ModelProvider for HangUntilCancel {
 
 /// A tool-less session `id` on `config`'s model, whose provider has no
 /// scripted turns.
+#[cfg(test)]
 pub(super) async fn idle_built(config: &Config, id: rho_sdk::SessionId) -> BuiltSession {
     built_on(config, id, idle_provider(config)).await
 }
 
 /// A tool-less session `id` on `provider`.
+#[cfg(test)]
 pub(super) async fn built_on(
     config: &Config,
     id: rho_sdk::SessionId,
@@ -135,12 +138,14 @@ pub(super) async fn built_with(
 
 /// A runtime around an [`idle_built`] session, saved in a new file under
 /// `root`, which is also its workspace.
+#[cfg(test)]
 pub(super) async fn idle_runtime(root: &Path, config: &Config) -> SessionRuntime {
     runtime_on(root, config, idle_provider(config)).await
 }
 
 /// A runtime around a [`built_on`] session on `provider`, saved in a new
 /// file under `root`, which is also its workspace.
+#[cfg(test)]
 pub(super) async fn runtime_on(
     root: &Path,
     config: &Config,
@@ -356,6 +361,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
 impl SessionRuntime {
     /// A runtime around `built`, saved through `storage`, made as
     /// [`test_build`] says with the storage's workspace.
+    #[cfg(test)]
     pub(super) fn for_tests(built: BuiltSession, storage: SessionStorage, config: &Config) -> Self {
         let build = test_build(config, storage.cwd());
         Self::for_tests_with(build, built, storage, config)
@@ -423,15 +429,16 @@ impl SessionRuntime {
     }
 
     pub fn enable_host_prompt_for_tests(&mut self, root: &Path) {
-        let running =
-            crate::model_identity::PromptModel::from_sdk_identity(&self.built.provider.identity());
         self.built.prompt_template =
             Some(crate::prompt::system_prompt_template_with_home_and_models(
                 &[],
                 root,
                 /*home*/ None,
                 crate::prompt::PromptModels {
-                    running: &running,
+                    #[cfg(test)]
+                    running: &crate::model_identity::PromptModel::from_sdk_identity(
+                        &self.built.provider.identity(),
+                    ),
                     advisor: None,
                 },
             ));

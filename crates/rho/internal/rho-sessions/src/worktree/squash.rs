@@ -91,7 +91,7 @@ pub(super) async fn squashed_into(
         .await?
         .contains(&wanted);
     if found {
-        tracing::debug!(%fork, %commit, %base, "found the squash commit of a worktree's branch");
+        tracing::debug!(target: "rho_coding_agent::worktree::squash", %fork, %commit, %base, "found the squash commit of a worktree's branch");
     }
     Ok(found)
 }

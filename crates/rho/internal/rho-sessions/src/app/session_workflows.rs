@@ -54,7 +54,7 @@ impl DiscoveredWorkflow {
 
 /// A `/workflow:<name> [inputs]` request resolved against the workspace.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct StartCommand {
+pub struct StartCommand {
     pub(crate) workflow: DiscoveredWorkflow,
     /// Explicit input values; omitted inputs use their declared defaults.
     pub(crate) inputs: BTreeMap<String, serde_json::Value>,

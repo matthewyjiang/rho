@@ -57,7 +57,7 @@ pub(crate) struct ClassificationInput {
 /// other's review. Verdicts settle into the budget in completion order, as if
 /// the requests had run one after another in that order, and escalations to
 /// the human go one at a time.
-pub(crate) struct ClassifierApprovalHandler {
+pub struct ClassifierApprovalHandler {
     config: RwLock<Config>,
     workspace_path: PathBuf,
     usage_recording: ProviderRequestUsageRecording,

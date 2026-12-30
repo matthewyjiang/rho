@@ -193,7 +193,7 @@ pub fn upgrade_2x(
     // done. A note that cannot be written costs only the TUI's copy of the
     // notice.
     if let Err(error) = super::upgrade_2x_note::leave(rho_dir, config_path, &upgraded) {
-        tracing::warn!("could not leave the config upgrade note: {error:#}");
+        tracing::warn!(target: "rho_coding_agent::config::upgrade_2x", "could not leave the config upgrade note: {error:#}");
     }
     Ok(Some(upgraded))
 }

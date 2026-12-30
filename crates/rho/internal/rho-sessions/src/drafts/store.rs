@@ -242,7 +242,7 @@ fn read(connection: &Connection, owner: &DraftOwner) -> Result<Saved, DraftError
         saved.next = slot + 1;
         let draft = parse(row);
         if let Err(error) = &draft {
-            tracing::warn!(%error, slot, "skipped a draft that does not read");
+            tracing::warn!(target: "rho_coding_agent::drafts::store", %error, slot, "skipped a draft that does not read");
         }
         if slot == SHOWN {
             saved.shown = draft.map(Some);

@@ -119,7 +119,7 @@ impl SessionRuntime {
         if was != now {
             self.credentials.mark_stale();
         }
-        tracing::debug!(
+        tracing::debug!(target: "rho_coding_agent::app::session_runtime::providers",
             provider = %current.provider,
             host_changed = was != now,
             "the session took changed providers"

@@ -96,9 +96,13 @@ impl Inventory {
             match dir.read(&id.to_string()) {
                 Ok(receipt) => match SessionId::from_string(receipt.session) {
                     Ok(session) => inventory.track(&session, &receipt.id),
-                    Err(_) => tracing::warn!(%id, "invalid session in process receipt"),
+                    Err(_) => {
+                        tracing::warn!(target: "rho_coding_agent::tools::process::helper::receipts", %id, "invalid session in process receipt")
+                    }
                 },
-                Err(error) => tracing::warn!(%id, %error, "could not read process receipt"),
+                Err(error) => {
+                    tracing::warn!(target: "rho_coding_agent::tools::process::helper::receipts", %id, %error, "could not read process receipt")
+                }
             }
         }
         Ok(inventory)
@@ -128,7 +132,7 @@ impl Inventory {
                 Ok(receipt) if receipt.session == session.as_str() => Some(receipt),
                 Ok(_) => None,
                 Err(error) => {
-                    tracing::warn!(%id, %error, "could not recover process receipt");
+                    tracing::warn!(target: "rho_coding_agent::tools::process::helper::receipts", %id, %error, "could not recover process receipt");
                     None
                 }
             })

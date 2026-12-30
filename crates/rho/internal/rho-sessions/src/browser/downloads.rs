@@ -49,7 +49,7 @@ impl Unfinished {
             std::thread::spawn(move || {
                 for left in left {
                     if let Err(error) = std::fs::remove_dir_all(&left) {
-                        tracing::warn!(path = %left.display(), %error, "could not delete unfinished downloads of an earlier daemon");
+                        tracing::warn!(target: "rho_coding_agent::browser::downloads", path = %left.display(), %error, "could not delete unfinished downloads of an earlier daemon");
                     }
                 }
             });

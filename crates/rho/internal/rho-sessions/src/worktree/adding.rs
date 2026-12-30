@@ -96,13 +96,13 @@ impl Adding<'_> {
         match added {
             Ok(hook) => {
                 if hook == Hook::Skipped {
-                    tracing::info!(path = %self.path.display(), "did not run the repository's own post-checkout hook in a new worktree");
+                    tracing::info!(target: "rho_coding_agent::worktree::adding", path = %self.path.display(), "did not run the repository's own post-checkout hook in a new worktree");
                 }
                 Ok(hook)
             }
             Err(error) => {
                 if let Err(left) = self.remove_branch_of_none().await {
-                    tracing::warn!(path = %self.path.display(), error = %left, "could not delete the branch of a worktree git did not add");
+                    tracing::warn!(target: "rho_coding_agent::worktree::adding", path = %self.path.display(), error = %left, "could not delete the branch of a worktree git did not add");
                 }
                 Err(error)
             }
@@ -157,7 +157,7 @@ impl Adding<'_> {
         };
         // Not for whoever reads the refusal: it has names of files, and what
         // the repository's programs say. Nor is a command that hides something.
-        tracing::info!(path = %self.path.display(), %detail, by_hand = %self.by_hand.command, "did not add a worktree whose files need a program of the repository's own");
+        tracing::info!(target: "rho_coding_agent::worktree::adding", path = %self.path.display(), %detail, by_hand = %self.by_hand.command, "did not add a worktree whose files need a program of the repository's own");
         Err(WorktreeError::NeedsPrograms(Box::new(NeedsPrograms {
             repository: self.dir.to_owned(),
             programs,

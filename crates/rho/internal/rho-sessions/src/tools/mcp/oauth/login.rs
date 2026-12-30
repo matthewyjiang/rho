@@ -272,7 +272,7 @@ impl McpLogin {
             .get_authorization_url(&scope_refs)
             .await
             .context("the authorization request could not be prepared")?;
-        tracing::info!(
+        tracing::info!(target: "rho_coding_agent::tools::mcp::oauth::login",
             server = %server.identity,
             origin = %authorization_trace_origin(&url),
             "MCP authorization URL"

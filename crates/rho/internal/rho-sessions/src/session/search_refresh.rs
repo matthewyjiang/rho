@@ -71,7 +71,7 @@ pub fn up_to_date_within(
                 })
                 .inspect_err(|error| {
                     if !is_lock_contention(error.as_ref()) {
-                        tracing::warn!(%error, "could not refresh the sessions search index");
+                        tracing::warn!(target: "rho_coding_agent::session::search_refresh", %error, "could not refresh the sessions search index");
                     }
                 })
                 .ok()

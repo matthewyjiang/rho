@@ -136,7 +136,7 @@ impl CommandDirs {
         let temp_dir = self.temp_dir.as_ref().filter(|temp_dir| match temp_dir.ensure() {
             Ok(()) => true,
             Err(error) => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::session_environment",
                     error = %format!("{error:#}"),
                     "could not make the session's temp dir again; its processes keep the client's"
                 );

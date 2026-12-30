@@ -21,7 +21,7 @@ impl ProcessManager {
         }
         #[cfg(target_os = "linux")]
         if receipts.is_empty() && !Path::new("/proc/self/exe").exists() {
-            tracing::warn!("no /proc/self/exe; background commands in this session cannot survive a daemon restart");
+            tracing::warn!(target: "rho_coding_agent::tools::process::manager::unix", "no /proc/self/exe; background commands in this session cannot survive a daemon restart");
             return Ok(());
         }
         let binding = Binding::new(home, session);

@@ -106,7 +106,7 @@ impl TitleJob {
             Err(error) => {
                 // Nothing else says why a session kept its first message
                 // for a name, such as a title model nobody signed in to.
-                tracing::warn!(error = %format!("{error:#}"), "could not title session");
+                tracing::warn!(target: "rho_coding_agent::app::session_runtime::title", error = %format!("{error:#}"), "could not title session");
                 None
             }
         }
@@ -133,7 +133,7 @@ impl SessionRuntime {
         // session saved: `prompt` itself in a new session. The model's
         // history holds it with whatever context its client added.
         let shown = stored.active_display_history().unwrap_or_else(|error| {
-            tracing::debug!(%error, "could not read the session's first message");
+            tracing::debug!(target: "rho_coding_agent::app::session_runtime::title", %error, "could not read the session's first message");
             Vec::new()
         });
         let first =
@@ -167,7 +167,7 @@ impl SessionRuntime {
     pub fn stored_title(&self) -> Option<String> {
         let stored = self.storage.file()?;
         StoredSession::title(self.storage.cwd(), stored.id()).unwrap_or_else(|error| {
-            tracing::debug!(%error, "could not read the session's title");
+            tracing::debug!(target: "rho_coding_agent::app::session_runtime::title", %error, "could not read the session's title");
             None
         })
     }

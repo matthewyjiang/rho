@@ -203,7 +203,7 @@ impl ProcessManager {
         #[cfg(unix)]
         let image = if self.inner.lock().unwrap().helpers.is_some() {
             super::helper::image::pin().inspect_err(|error| {
-                tracing::warn!(%error, "cannot pin the running Rho binary; command will not survive restart");
+                tracing::warn!(target: "rho_coding_agent::tools::process::manager", %error, "cannot pin the running Rho binary; command will not survive restart");
             }).ok()
         } else {
             None

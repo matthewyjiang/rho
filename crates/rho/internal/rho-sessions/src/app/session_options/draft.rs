@@ -37,7 +37,7 @@ pub fn read_config_file() -> anyhow::Result<Config> {
     let path = Config::default_path()?;
     let (config, warnings) = Config::load_with_warnings(&path)?;
     for warning in warnings {
-        tracing::warn!(path = %path.display(), "{}", warning.message());
+        tracing::warn!(target: "rho_coding_agent::app::session_options::draft", path = %path.display(), "{}", warning.message());
     }
     Ok(config)
 }

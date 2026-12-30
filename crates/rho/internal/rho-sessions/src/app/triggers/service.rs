@@ -129,7 +129,7 @@ impl Triggers {
             Ok(book) => (book, Ok(store)),
             Err(error) => {
                 let why = format!("could not read {}: {error}", store.path().display());
-                tracing::error!("{why}; no trigger runs until it is repaired or deleted");
+                tracing::error!(target: "rho_coding_agent::app::triggers::service", "{why}; no trigger runs until it is repaired or deleted");
                 (Book::default(), Err(why))
             }
         };
@@ -226,7 +226,7 @@ impl Triggers {
                 return;
             }
             if let Err(error) = self.save_file(&newest) {
-                tracing::warn!(%error, "could not save the triggers");
+                tracing::warn!(target: "rho_coding_agent::app::triggers::service", %error, "could not save the triggers");
             }
         });
     }
@@ -675,7 +675,7 @@ impl Triggers {
         // No turn may read a run before it is saved that its session did.
         self.change(|book| Ok(book.take(session, unix_now_secs())))
             .unwrap_or_else(|error| {
-                tracing::warn!(%error, "could not take trigger runs");
+                tracing::warn!(target: "rho_coding_agent::app::triggers::service", %error, "could not take trigger runs");
                 Vec::new()
             })
     }

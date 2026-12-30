@@ -144,7 +144,7 @@ impl McpElicitationService {
     /// A decline plus the reason, at debug level only: elicitation messages are
     /// server-authored prose that can carry whatever the server put in them.
     fn decline(&self, reason: impl AsRef<str>) -> ElicitResult {
-        tracing::debug!(
+        tracing::debug!(target: "rho_coding_agent::tools::mcp::elicitation",
             server = %self.identity,
             reason = reason.as_ref(),
             "declined an MCP elicitation request"

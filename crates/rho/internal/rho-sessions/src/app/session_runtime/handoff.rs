@@ -335,7 +335,7 @@ impl SessionRuntime {
                     provider,
                 },
                 Err(error) => {
-                    tracing::warn!(
+                    tracing::warn!(target: "rho_coding_agent::app::session_runtime::handoff",
                         %error,
                         provider = writer.provider,
                         model = writer.model,

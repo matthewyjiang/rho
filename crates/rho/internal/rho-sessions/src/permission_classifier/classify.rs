@@ -78,7 +78,7 @@ struct CallScope<'a> {
     pub usage_recording: &'a ProviderRequestUsageRecording,
 }
 
-pub async fn classify_capability_request(
+pub(crate) async fn classify_capability_request(
     config: &Config,
     credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
     request: ClassifyRequest<'_>,
@@ -383,7 +383,7 @@ async fn run_pipeline(
         Err(error) => {
             // A broken screen must not decide anything; stage 2 still runs
             // and fails closed on its own if it also breaks.
-            tracing::warn!(error = %error, "permission classifier screen failed; running review");
+            tracing::warn!(target: "rho_coding_agent::permission_classifier::classify", error = %error, "permission classifier screen failed; running review");
         }
     }
     review(provider, reasoning, &request.scope(), &transcript).await
@@ -537,7 +537,7 @@ fn classifier_unavailable(error: anyhow::Error) -> ClassifierVerdict {
     // An over-budget transcript carries only token counts, so the limit and
     // the asked size can be shown instead of hidden behind "unavailable".
     if let Some(over_budget) = error.downcast_ref::<TranscriptOverBudget>() {
-        tracing::warn!(error = %over_budget, "permission classifier transcript over budget");
+        tracing::warn!(target: "rho_coding_agent::permission_classifier::classify", error = %over_budget, "permission classifier transcript over budget");
         return ClassifierVerdict::Deny {
             reason: over_budget.to_string(),
         };
@@ -545,7 +545,7 @@ fn classifier_unavailable(error: anyhow::Error) -> ClassifierVerdict {
     // A misconfigured screen names only configured values, so the fix can
     // be shown too.
     if let Some(screen) = error.downcast_ref::<decision::ConfigError>() {
-        tracing::warn!(error = %screen, "permission classifier screen misconfigured");
+        tracing::warn!(target: "rho_coding_agent::permission_classifier::classify", error = %screen, "permission classifier screen misconfigured");
         return ClassifierVerdict::Deny {
             reason: screen.to_string(),
         };
@@ -556,7 +556,7 @@ fn classifier_unavailable(error: anyhow::Error) -> ClassifierVerdict {
         .chain()
         .find_map(|cause| cause.downcast_ref::<ProviderError>())
         .map(ProviderError::kind);
-    tracing::warn!(error = %error, ?failure, "permission classifier unavailable");
+    tracing::warn!(target: "rho_coding_agent::permission_classifier::classify", error = %error, ?failure, "permission classifier unavailable");
     let reason = match failure {
         Some(ProviderErrorKind::Authentication) => SIGN_IN_FAILED,
         Some(ProviderErrorKind::Unavailable | ProviderErrorKind::Timeout) => PROVIDER_UNAVAILABLE,

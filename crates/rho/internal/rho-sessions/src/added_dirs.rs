@@ -86,7 +86,7 @@ impl AddedDirs {
         match storage.session_metadata(METADATA_KEY) {
             Ok(encoded) => Self::from_metadata(encoded.as_deref(), workspace_root),
             Err(error) => {
-                tracing::warn!(%error, "could not read saved added directories");
+                tracing::warn!(target: "rho_coding_agent::added_dirs", %error, "could not read saved added directories");
                 RestoredDirs::default()
             }
         }
@@ -123,7 +123,7 @@ pub fn saved_dirs(encoded: Option<&str>) -> Vec<PathBuf> {
         return Vec::new();
     };
     serde_json::from_str(encoded).unwrap_or_else(|error| {
-        tracing::warn!(%error, "ignoring unreadable saved added directories");
+        tracing::warn!(target: "rho_coding_agent::added_dirs", %error, "ignoring unreadable saved added directories");
         Vec::new()
     })
 }

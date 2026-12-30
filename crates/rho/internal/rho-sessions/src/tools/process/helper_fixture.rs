@@ -4,6 +4,7 @@ use std::process::Stdio;
 pub struct Run {
     pub(super) home: tempfile::TempDir,
     pub(super) socket: PathBuf,
+    #[cfg(test)]
     pub(super) id: String,
     pub(super) helper: tokio::task::JoinHandle<io::Result<()>>,
 }
@@ -38,6 +39,7 @@ impl Run {
             Self {
                 home,
                 socket,
+                #[cfg(test)]
                 id: id.to_string(),
                 helper,
             },

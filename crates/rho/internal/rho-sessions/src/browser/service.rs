@@ -645,7 +645,7 @@ async fn watch_close(
     }
     *watched = None;
     let state = closed_state(&reason);
-    tracing::debug!(%reason, ?state, "a session's browser closed");
+    tracing::debug!(target: "rho_coding_agent::browser::service", %reason, ?state, "a session's browser closed");
     if let Some(view) = view.upgrade() {
         // Whoever drove the browser still does, so a person keeps it when it
         // starts again.

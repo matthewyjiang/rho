@@ -314,7 +314,7 @@ pub(crate) async fn assemble_tools_and_prompt(
                 )
                 .await
             }
-            .instrument(tracing::info_span!("startup.tool_sources")),
+            .instrument(tracing::info_span!(target: "rho_coding_agent::app::tools_prompt", "startup.tool_sources")),
         );
         let pending = ToolSourcesOutcome {
             mcp: crate::tools::mcp::McpConnectOutcome {
@@ -343,7 +343,7 @@ pub(crate) async fn assemble_tools_and_prompt(
             .iter()
             .chain(&loaded.openapi.report.warnings)
         {
-            tracing::warn!("{problem}");
+            tracing::warn!(target: "rho_coding_agent::app::tools_prompt", "{problem}");
         }
         (loaded, None)
     };
@@ -510,7 +510,7 @@ pub(crate) fn prompt_base(agent: &BoundAgent, no_system_prompt: bool) -> PromptB
 /// host's override in its place; then `suffix`; then the host's appended
 /// section. Without Rho's prompt or an agent's, or with an empty one, the
 /// host's text stands alone.
-pub(crate) fn untemplated_prompt(
+pub(super) fn untemplated_prompt(
     replacing: Option<&str>,
     host: Option<&HostPrompt>,
     suffix: Option<&str>,

@@ -170,34 +170,34 @@ pub(crate) struct RecordIdentity {
 
 /// Metrics for one compactor call.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct CompactionRecord {
+pub struct CompactionRecord {
     #[serde(skip)]
-    pub identity: RecordIdentity,
-    pub outcome: CompactionRunOutcome,
-    pub trigger: CompactionTriggerKind,
+    pub(crate) identity: RecordIdentity,
+    pub(crate) outcome: CompactionRunOutcome,
+    pub(crate) trigger: CompactionTriggerKind,
     /// The tier that produced the result, or the one that failed. `None` when
     /// the call ended before any tier ran.
-    pub tier: Option<CompactionTier>,
+    pub(crate) tier: Option<CompactionTier>,
     /// Set when a text-summary request was sent: the last one tried.
-    pub request_path: Option<SummaryRequestPath>,
+    pub(crate) request_path: Option<SummaryRequestPath>,
     /// `provider/model` that served the last model request, if any.
-    pub model: Option<String>,
+    pub(crate) model: Option<String>,
     /// Tool results replaced with recall stubs in the committed history.
-    pub elided_tool_results: usize,
+    pub(crate) elided_tool_results: usize,
     /// Calibrated context tokens of the history handed to the compactor.
-    pub context_tokens: u64,
+    pub(crate) context_tokens: u64,
     /// Provider-reported usage summed over every compaction request,
     /// including failed native and summary attempts.
-    pub prompt_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    pub cache_read_tokens: Option<u64>,
-    pub cost_usd_micros: Option<u64>,
-    pub latency_ms: u64,
+    pub(crate) prompt_tokens: Option<u64>,
+    pub(crate) output_tokens: Option<u64>,
+    pub(crate) cache_read_tokens: Option<u64>,
+    pub(crate) cost_usd_micros: Option<u64>,
+    pub(crate) latency_ms: u64,
     /// First provider-reported prompt size after the commit. For a commit
     /// that left history unchanged, the surviving measurement.
-    pub next_prompt_tokens: Option<u64>,
+    pub(crate) next_prompt_tokens: Option<u64>,
     /// `None` until the compaction commits.
-    pub reread: Option<RereadStats>,
+    pub(crate) reread: Option<RereadStats>,
 }
 
 impl CompactionRecord {

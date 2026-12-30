@@ -79,7 +79,7 @@ impl EventSource<'_> {
                     Err(refusal) => run.request_refuse(id, refusal).map(drop),
                 };
                 if let Err(error) = queued {
-                    tracing::warn!(%error, "could not answer a host input request");
+                    tracing::warn!(target: "rho_coding_agent::app::session_runtime::pump", %error, "could not answer a host input request");
                 }
             }
             #[cfg(test)]

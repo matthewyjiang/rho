@@ -122,7 +122,7 @@ impl SessionRuntime {
                     )
                     .await
                 {
-                    tracing::warn!(%undo, "could not restore the tool list after a failed advisor change");
+                    tracing::warn!(target: "rho_coding_agent::app::session_runtime::advisor", %undo, "could not restore the tool list after a failed advisor change");
                 }
                 return Err(error);
             }

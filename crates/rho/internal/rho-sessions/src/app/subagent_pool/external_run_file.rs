@@ -58,7 +58,7 @@ impl ExternalRunFile {
         let prompt_row = match session.save_engine_prompt(&run.prompt, model.clone()) {
             Ok(()) => PromptRow::Saved,
             Err(error) => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::app::subagent_pool::external_run_file",
                     session = %run.session,
                     error = format!("{error:#}"),
                     "could not save an external run's prompt to its session file"
@@ -85,7 +85,7 @@ impl ExternalRunFile {
             self.session
                 .save_engine_reply(&self.prompt, reply, self.model, self.prompt_row)
         {
-            tracing::warn!(
+            tracing::warn!(target: "rho_coding_agent::app::subagent_pool::external_run_file",
                 session = self.session.id(),
                 error = format!("{error:#}"),
                 "could not save an external run's reply to its session file"

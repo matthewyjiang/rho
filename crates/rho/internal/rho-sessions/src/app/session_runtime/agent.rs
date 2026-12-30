@@ -205,7 +205,7 @@ impl SessionRuntime {
     /// so its session and tool restrictions can use a scripted build in tests.
     /// `build` builds as [`build_session`] does. The candidate must support
     /// the reasoning mode already selected for this prompt.
-    pub(crate) async fn rebind_agent_with<Build, BuildFuture>(
+    pub(in crate::app) async fn rebind_agent_with<Build, BuildFuture>(
         &mut self,
         prompt: &PromptScope,
         task: &AgentTask,
@@ -317,7 +317,7 @@ impl SessionRuntime {
         self.permission = permission;
         self.auth = chosen.auth;
         self.auth_origin = chosen.auth_origin;
-        tracing::debug!(previous = %self.agent.id(), agent = %bound.id(), "rebound session agent");
+        tracing::debug!(target: "rho_coding_agent::app::session_runtime::agent", previous = %self.agent.id(), agent = %bound.id(), "rebound session agent");
         self.agent = bound;
         self.built.tools.bind_storage(self.storage.file());
         self.report_prompt_problems();

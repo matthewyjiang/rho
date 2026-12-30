@@ -205,7 +205,7 @@ impl WebAccessStore {
         let session_root = session.and_then(crate::session::Session::web_dir);
         let fork_source = session.and_then(|session| {
             session.fork_source_web_dir().unwrap_or_else(|error| {
-                tracing::warn!(%error, "could not locate the fork's inherited web content");
+                tracing::warn!(target: "rho_coding_agent::tools::web::storage", %error, "could not locate the fork's inherited web content");
                 None
             })
         });

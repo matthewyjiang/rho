@@ -113,7 +113,7 @@ pub(crate) fn forget(
     if let Err(error) =
         rho_providers::model::provider_models::forget_provider_models(descriptor.name)
     {
-        tracing::warn!(provider = descriptor.name, %error, "could not drop cached models");
+        tracing::warn!(target: "rho_coding_agent::app::endpoint_login", provider = descriptor.name, %error, "could not drop cached models");
     }
     Ok(true)
 }

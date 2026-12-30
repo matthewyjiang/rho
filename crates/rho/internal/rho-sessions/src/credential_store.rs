@@ -446,7 +446,7 @@ pub fn initialize_from_config(
             );
             // A daemon's stderr may go nowhere, so log it too; under journald it
             // shows twice.
-            tracing::warn!("{warning}");
+            tracing::warn!(target: "rho_coding_agent::credential_store", "{warning}");
             crate::stdio::warn(&warning);
             return Ok(resolved);
         }
@@ -684,7 +684,7 @@ fn retire_legacy_policy(config_path: &Path) {
         _ => Ok(()),
     });
     if let Err(error) = removed {
-        tracing::warn!(error = %format!("{error:#}"), "could not remove the old credential-store policy");
+        tracing::warn!(target: "rho_coding_agent::credential_store", error = %format!("{error:#}"), "could not remove the old credential-store policy");
     }
 }
 

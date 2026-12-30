@@ -13,7 +13,7 @@ use super::{Config, ConfigError, ProviderConfigs};
 /// with what `aws configure export-credentials` prints for whoever runs the
 /// session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct BedrockConfig {
+pub struct BedrockConfig {
     /// Region and its runtime endpoint. `None` uses `AWS_REGION`,
     /// or `AWS_DEFAULT_REGION`.
     region: Option<(String, Url)>,

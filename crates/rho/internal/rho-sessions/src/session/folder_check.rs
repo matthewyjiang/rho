@@ -194,7 +194,7 @@ impl FolderChecks {
             return looked;
         }
         let Some(_turn) = self.turn(deadline) else {
-            tracing::warn!(limit = ?self.limit, "another look at folders took all the time of this one (LOOK_LIMIT)");
+            tracing::warn!(target: "rho_coding_agent::session::folder_check", limit = ?self.limit, "another look at folders took all the time of this one (LOOK_LIMIT)");
             return looked;
         };
         if look == Look::Named {
@@ -215,7 +215,7 @@ impl FolderChecks {
                     }
                     if threads <= waiting.len() {
                         if let Err(error) = self.start(&taken, &tell) {
-                            tracing::warn!(%error, "could not start looking for the sessions' folders");
+                            tracing::warn!(target: "rho_coding_agent::session::folder_check", %error, "could not start looking for the sessions' folders");
                             break;
                         }
                         threads += 1;
@@ -240,7 +240,7 @@ impl FolderChecks {
             }
             looked.0.insert(at, presence);
         }
-        tracing::warn!(
+        tracing::warn!(target: "rho_coding_agent::session::folder_check",
             unanswered = ?waiting.keys(),
             limit = ?self.limit,
             "folders did not answer in time (LOOK_LIMIT); the sessions in them stay listed"

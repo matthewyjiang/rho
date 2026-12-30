@@ -186,7 +186,7 @@ pub(super) fn prepare_delete(
         Owner::new(&resolved.cwd, &resolved.id).prepare(&home, &evidence)
     };
     prepare().map_err(|error| {
-        tracing::warn!(kind = ?error.kind(), "could not prepare session attachment deletion");
+        tracing::warn!(target: "rho_coding_agent::session::uploads", kind = ?error.kind(), "could not prepare session attachment deletion");
         anyhow::anyhow!("could not prepare session attachment deletion")
     })
 }
@@ -267,7 +267,7 @@ impl Retirement {
     pub fn discard(&mut self) -> io::Result<()> {
         self.publish()?;
         if retire(&self.root, &self.key, &self.marker).is_err() {
-            tracing::warn!("marked session uploads await cleanup at startup");
+            tracing::warn!(target: "rho_coding_agent::session::uploads", "marked session uploads await cleanup at startup");
         }
         Ok(())
     }
@@ -444,7 +444,7 @@ impl Drop for Staging {
     fn drop(&mut self) {
         if !self.finished {
             if let Err(error) = self.rollback() {
-                tracing::warn!(kind = ?error.kind(), "could not clean upload staging");
+                tracing::warn!(target: "rho_coding_agent::session::uploads", kind = ?error.kind(), "could not clean upload staging");
             }
         }
     }

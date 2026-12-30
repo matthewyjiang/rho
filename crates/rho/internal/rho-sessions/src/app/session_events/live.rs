@@ -342,7 +342,7 @@ impl LiveEvents {
             )),
             // Display rows only grow along a daemon session's branch.
             None => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::app::session_events::live",
                     from,
                     rows = rows.len(),
                     "a session's saved rows shrank; its replay keeps the rows it had"

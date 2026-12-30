@@ -12,7 +12,7 @@ const SHOWN: &str = "%Y-%m-%d %H:%M";
 /// A date as an agent writes it: a stretch of time, as long as it is exact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
-pub(crate) enum Date {
+pub enum Date {
     /// A whole day.
     Day(NaiveDate),
     /// A whole minute, as [`SHOWN`].
@@ -23,7 +23,7 @@ pub(crate) enum Date {
 
 #[derive(Debug, thiserror::Error)]
 #[error("`{0}` is not a date: write a day as 2026-12-20, or a time as 2026-12-20 17:22 or 2026-12-20T17:22:00+01:00")]
-pub(crate) struct NotADate(String);
+pub struct NotADate(String);
 
 impl TryFrom<String> for Date {
     type Error = NotADate;

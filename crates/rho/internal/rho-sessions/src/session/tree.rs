@@ -249,28 +249,29 @@ impl SessionNode {
             &self.timestamp,
             self.id.as_str(),
         )?;
+        // Metadata from outside a save may name missing rows. Replay without it.
         for (row, key) in self.display_keys {
             match display_messages.get_mut(row) {
                 Some(message) => message.key = Some(key),
-                // Written by something other than a save; the row replays
-                // unkeyed.
-                None => tracing::warn!(row, "display key names no saved row"),
+                None => {
+                    tracing::warn!(target: "rho_coding_agent::session::tree", row, "display key names no saved row")
+                }
             }
         }
         for (row, subagent) in self.display_subagents {
             match display_messages.get_mut(row) {
                 Some(message) => message.subagent = Some(subagent),
-                // Written by something other than a save; the row replays
-                // without it.
-                None => tracing::warn!(row, "display subagent names no saved row"),
+                None => {
+                    tracing::warn!(target: "rho_coding_agent::session::tree", row, "display subagent names no saved row")
+                }
             }
         }
         for (row, origin) in self.display_origins {
             match display_messages.get_mut(row) {
                 Some(message) => message.message_origin = Some(origin),
-                // Written by something other than a save; the row replays
-                // without it.
-                None => tracing::warn!(row, "display origin names no saved row"),
+                None => {
+                    tracing::warn!(target: "rho_coding_agent::session::tree", row, "display origin names no saved row")
+                }
             }
         }
         Ok(SessionNode {

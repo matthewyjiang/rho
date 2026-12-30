@@ -527,7 +527,7 @@ impl ModelCompactor {
         // instructions goes straight to the text summary that can honor them.
         let native = match request.instructions() {
             Some(_) => {
-                tracing::debug!("skipping native compaction to honor preservation instructions");
+                tracing::debug!(target: "rho_coding_agent::app::model_compactor", "skipping native compaction to honor preservation instructions");
                 NativeCompactionResult::SkippedForInstructions
             }
             None => {
@@ -638,7 +638,7 @@ impl ModelCompactor {
         match crate::session::recall::save(&dir, &elision.originals) {
             Ok(()) => Some(elision),
             Err(error) => {
-                tracing::warn!(%error, "could not save elided tool results; skipping elision");
+                tracing::warn!(target: "rho_coding_agent::app::model_compactor", %error, "could not save elided tool results; skipping elision");
                 None
             }
         }
@@ -688,7 +688,7 @@ impl ModelCompactor {
                     return Err(error);
                 }
                 Err(error) => {
-                    tracing::warn!(%error, plan = path.label(), "compaction summary failed; trying the next request");
+                    tracing::warn!(target: "rho_coding_agent::app::model_compactor", %error, plan = path.label(), "compaction summary failed; trying the next request");
                 }
             }
         }

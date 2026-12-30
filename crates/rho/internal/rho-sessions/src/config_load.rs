@@ -521,7 +521,7 @@ impl<'a> PersistedInternalAgent<'a> {
 /// (`Config::waiting_internal_agents`), and written back as it was.
 #[derive(Clone, Debug, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PartialInternalAgent {
+pub struct PartialInternalAgent {
     /// `rho` (default) or `claude-cli`.
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime: Option<String>,

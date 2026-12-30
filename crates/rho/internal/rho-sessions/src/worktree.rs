@@ -502,7 +502,7 @@ async fn fetch_tip(
         Err(error) if has_all_of(repository, commit).await? => {
             // A lock a crashed git left would keep the ref, which cleanup
             // reads, from ever moving again.
-            tracing::warn!(%error, %commit, "a fetch brought the commit but could not move its ref");
+            tracing::warn!(target: "rho_coding_agent::worktree", %error, %commit, "a fetch brought the commit but could not move its ref");
             commit.to_owned()
         }
         Err(error) => return Err(error),
@@ -512,7 +512,7 @@ async fn fetch_tip(
     // This worktree starts right without it, and another fetch that holds
     // its lock records the same.
     if let Err(error) = succeeded(repository, "symbolic-ref", record).await {
-        tracing::warn!(%error, "could not record the remote's default branch");
+        tracing::warn!(target: "rho_coding_agent::worktree", %error, "could not record the remote's default branch");
     }
     Ok(Some(RemoteTip {
         label: format!("{REMOTE}/{branch}"),
@@ -694,7 +694,7 @@ async fn has_changes_of(dir: &Path, base: &str, commit: &str) -> Result<bool, Wo
         // As on a git before 2.38, which has no `--write-tree`, or for
         // unrelated histories: the squash commit check below still runs.
         Err(error) => {
-            tracing::warn!(
+            tracing::warn!(target: "rho_coding_agent::worktree",
                 %error,
                 "could not merge a worktree's branch in memory (it needs git 2.38 or later)"
             );
@@ -710,7 +710,7 @@ async fn has_changes_of(dir: &Path, base: &str, commit: &str) -> Result<bool, Wo
         // As on a git before 2.28, which has no `--no-relative`: the
         // worktree reads as unmerged and stays.
         Err(error) => {
-            tracing::warn!(%error, "could not look for a worktree branch's squash commit");
+            tracing::warn!(target: "rho_coding_agent::worktree", %error, "could not look for a worktree branch's squash commit");
             Ok(false)
         }
     }

@@ -524,7 +524,7 @@ impl Tabs {
         });
         let ended = join_all(ended);
         if tokio::time::timeout(RELEASE_LIMIT, ended).await.is_err() {
-            tracing::debug!("a page did not answer the release of what a person held down");
+            tracing::debug!(target: "rho_coding_agent::tools::browser::tabs::holding", "a page did not answer the release of what a person held down");
         }
     }
 }

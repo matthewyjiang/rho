@@ -317,7 +317,7 @@ pub(crate) fn path_starts_with(path: &[String], key: &str) -> bool {
 }
 
 /// How one Rust value maps to a TOML location and to the protocol.
-pub(crate) trait SettingType: Sized + PartialEq + Clone + 'static {
+pub trait SettingType: Sized + PartialEq + Clone + 'static {
     /// Static facts about the values allowed, such as an integer's range.
     type Spec: Sync;
     /// Whether the type is a number that also takes

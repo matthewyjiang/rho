@@ -38,7 +38,7 @@ pub fn host_mcp_config(servers: &[McpServer]) -> McpConfig {
             // A transport of a later protocol minor fails to decode before
             // it gets here; the arm keeps the match open to new variants.
             _ => {
-                tracing::warn!("skipping host MCP server with an unsupported transport");
+                tracing::warn!(target: "rho_coding_agent::app::host_mcp", "skipping host MCP server with an unsupported transport");
                 continue;
             }
         };
@@ -50,7 +50,7 @@ pub fn host_mcp_config(servers: &[McpServer]) -> McpConfig {
             .invalid_servers
             .retain(|invalid| invalid.identity != name);
         if replaced_valid || config.invalid_servers.len() != before {
-            tracing::warn!(server = %name, "host MCP server listed twice; keeping the last entry");
+            tracing::warn!(target: "rho_coding_agent::app::host_mcp", server = %name, "host MCP server listed twice; keeping the last entry");
         }
         match converted {
             Ok((name, server)) => {

@@ -465,7 +465,7 @@ impl ParentAsks {
             let answer = answered.map_err(|error| match error {
                 rho_sdk::Error::Cancelled => HostInputRefusal::Dismissed,
                 error => {
-                    tracing::debug!(%error, "parent did not answer a delegated question");
+                    tracing::debug!(target: "rho_coding_agent::app::headless_host::view", %error, "parent did not answer a delegated question");
                     HostInputRefusal::Declined
                 }
             });

@@ -172,7 +172,7 @@ impl SessionRuntime {
                 })
                 .collect(),
             Err(error) => {
-                tracing::warn!(%error, "failed to persist workspace checkpoint");
+                tracing::warn!(target: "rho_coding_agent::app::session_runtime::workspace_rewind", %error, "failed to persist workspace checkpoint");
                 tracker.discard_turn();
                 match error.downcast::<CheckpointAppendError>() {
                     Ok(CheckpointAppendError::QuotaExceeded {

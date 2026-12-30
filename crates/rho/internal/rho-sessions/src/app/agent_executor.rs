@@ -966,7 +966,7 @@ fn spawn_run_title(request: TitleRequest, sinks: RunTitleSinks) {
         let title = match generate_title(request).await {
             Ok(title) => title,
             Err(error) => {
-                tracing::warn!(error = %format!("{error:#}"), "could not title delegated run");
+                tracing::warn!(target: "rho_coding_agent::app::agent_executor", error = %format!("{error:#}"), "could not title delegated run");
                 return;
             }
         };

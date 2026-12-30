@@ -941,7 +941,7 @@ impl AppToolSet {
 
     /// Gives a tool set built without a config a session's side of the
     /// triggers.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn set_triggers_for_tests(&mut self, inbox: crate::app::triggers::TriggerInbox) {
         self.triggers = Some(inbox);
     }

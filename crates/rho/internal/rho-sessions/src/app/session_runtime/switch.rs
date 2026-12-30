@@ -326,7 +326,7 @@ pub enum ModelSwitch {
 
 /// The provider a switch installs, with the config it runs on and the
 /// system prompt it takes when the model changes.
-pub(crate) struct NextProvider {
+pub struct NextProvider {
     pub(super) provider: Arc<dyn rho_sdk::provider::ModelProvider>,
     pub(super) config: Config,
     /// The model it runs, as the config names it.

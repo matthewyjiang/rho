@@ -276,7 +276,7 @@ impl SessionRuntime {
             return;
         };
         if let Err(error) = self.switch_model(&selection, origin, process_config).await {
-            tracing::warn!(
+            tracing::warn!(target: "rho_coding_agent::app::session_runtime::tree",
                 %error,
                 provider = writer.provider,
                 model = writer.model,
@@ -295,7 +295,7 @@ impl SessionRuntime {
             return;
         }
         if let Err(error) = self.keep_settings() {
-            tracing::warn!(
+            tracing::warn!(target: "rho_coding_agent::app::session_runtime::tree",
                 error = format!("{error:#}"),
                 provider = writer.provider,
                 model = writer.model,

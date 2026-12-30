@@ -307,7 +307,7 @@ fn remove_captured_file(path: &Path) -> anyhow::Result<()> {
 /// Builds a restore preview without reading or writing the workspace.
 ///
 /// `current` must contain a freshly observed state for each authorized checkpoint path.
-pub fn plan_restore(
+pub(crate) fn plan_restore(
     rewound: &RewoundTurns,
     current: &BTreeMap<PathBuf, ObservedFileState>,
 ) -> anyhow::Result<RestorePlan> {

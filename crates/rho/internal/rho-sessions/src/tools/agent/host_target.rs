@@ -60,7 +60,7 @@ pub(super) fn launch_target(capabilities: &Value, model: &str) -> Option<Value> 
         Ok(capabilities) => capabilities,
         Err(error) => {
             // A shape we cannot read means T3's contract changed, not a decline.
-            tracing::debug!(%error, "could not read T3 orchestrator_capabilities; labelling the child's thread with the parent's model");
+            tracing::debug!(target: "rho_coding_agent::tools::agent::host_target", %error, "could not read T3 orchestrator_capabilities; labelling the child's thread with the parent's model");
             return None;
         }
     };

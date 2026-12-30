@@ -600,7 +600,7 @@ fn read_disabled(path: &Path) -> BTreeSet<String> {
     match load_file(path) {
         Ok(file) => disabled_in(&file),
         Err(error) => {
-            tracing::warn!(
+            tracing::warn!(target: "rho_coding_agent::plugins::state",
                 path = %rho_other_agents::paths::display(path),
                 %error,
                 "ignoring unreadable plugin state"

@@ -515,7 +515,7 @@ impl WorkflowRunTracker {
     }
 
     /// Drains unobserved terminal runs for the session, oldest first.
-    pub fn take_notifications(&self, session_id: &str) -> Vec<WorkflowNotification> {
+    pub(crate) fn take_notifications(&self, session_id: &str) -> Vec<WorkflowNotification> {
         let mut inner = self.inner.lock().expect("workflow tracker lock");
         let mut notifications = inner
             .runs
@@ -553,7 +553,7 @@ impl WorkflowRunTracker {
 
     /// Returns drained notifications so a failed turn setup can deliver them
     /// again. Only terminal entries still present are reopened.
-    pub fn restore_notifications(&self, notifications: &[WorkflowNotification]) {
+    pub(crate) fn restore_notifications(&self, notifications: &[WorkflowNotification]) {
         if notifications.is_empty() {
             return;
         }

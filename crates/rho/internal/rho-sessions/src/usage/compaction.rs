@@ -31,19 +31,19 @@ pub(crate) async fn save_compaction_and_wait(
         return;
     };
     if let Err(error) = tokio::task::spawn_blocking(move || write_compaction(record)).await {
-        tracing::warn!(%error, "could not record compaction metrics");
+        tracing::warn!(target: "rho_coding_agent::usage::compaction", %error, "could not record compaction metrics");
     }
 }
 
 fn write_compaction(record: CompactionRecord) {
     let recorder = DEFAULT_RECORDER.get_or_init(|| {
         SqliteUsageRecorder::at_default_path()
-            .inspect_err(|error| tracing::warn!(%error, "compaction metrics are unavailable"))
+            .inspect_err(|error| tracing::warn!(target: "rho_coding_agent::usage::compaction", %error, "compaction metrics are unavailable"))
             .ok()
     });
     if let Some(recorder) = recorder {
         if let Err(error) = recorder.record_compaction(&record) {
-            tracing::warn!(%error, "could not record compaction metrics");
+            tracing::warn!(target: "rho_coding_agent::usage::compaction", %error, "could not record compaction metrics");
         }
     }
 }

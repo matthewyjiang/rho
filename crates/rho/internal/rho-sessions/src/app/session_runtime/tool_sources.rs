@@ -122,7 +122,7 @@ impl SessionRuntime {
     /// them waiting for the next prompt to try again.
     async fn bind_pending_mcp_tools(&mut self, process_config: &Config) {
         if let Err(error) = self.attach_loaded_tool_sources(process_config).await {
-            tracing::warn!(error = %format!("{error:#}"), "could not rebuild the session on its MCP tools; its next prompt tries again");
+            tracing::warn!(target: "rho_coding_agent::app::session_runtime::tool_sources", error = %format!("{error:#}"), "could not rebuild the session on its MCP tools; its next prompt tries again");
         }
     }
 
@@ -152,7 +152,7 @@ impl SessionRuntime {
             .iter()
             .chain(&self.built.tools.openapi_report().warnings)
         {
-            tracing::warn!("{problem}");
+            tracing::warn!(target: "rho_coding_agent::app::session_runtime::tool_sources", "{problem}");
         }
     }
 

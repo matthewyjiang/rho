@@ -84,7 +84,7 @@ impl DraftStore {
                 [row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?];
             let (Ok(path), Ok(value)) = (Pointer::parse(&path), serde_json::from_str(&value))
             else {
-                tracing::warn!(surface, path, "skipped a surface input that does not read");
+                tracing::warn!(target: "rho_coding_agent::drafts::inputs", surface, path, "skipped a surface input that does not read");
                 continue;
             };
             inputs.insert(

@@ -269,7 +269,7 @@ impl SessionRuntime {
         }
         // The run is over, so the session is idle again.
         if let Err(error) = self.built.session.set_checkpoint_store(None) {
-            tracing::warn!(%error, "could not remove turn checkpoint store");
+            tracing::warn!(target: "rho_coding_agent::app::session_runtime::turn", %error, "could not remove turn checkpoint store");
         }
         result
     }

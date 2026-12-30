@@ -128,7 +128,7 @@ impl ActivePrompt {
             });
         }
         if let Some(prompt) = &self.provenance {
-            tracing::debug!(path = %prompt.path, mode = prompt.mode.as_str(), sha256 = %prompt.sha256, "installed model prompt");
+            tracing::debug!(target: "rho_coding_agent::app::active_prompt", path = %prompt.path, mode = prompt.mode.as_str(), sha256 = %prompt.sha256, "installed model prompt");
         }
     }
 

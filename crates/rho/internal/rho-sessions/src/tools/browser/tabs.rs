@@ -329,7 +329,7 @@ impl SessionTabs {
         tabs.capture = match answer(Capture::of(context.connection(), redact::text)).await {
             Ok(capture) => Some(capture),
             Err(error) => {
-                tracing::warn!(%error, "could not capture the browser's console and network");
+                tracing::warn!(target: "rho_coding_agent::tools::browser::tabs", %error, "could not capture the browser's console and network");
                 None
             }
         };
@@ -439,7 +439,7 @@ impl Tabs {
         let listening = self.capture.as_ref()?.listening(target);
         let capture = tokio::time::timeout(CALL_LIMIT, listening).await.ok();
         if capture.is_none() {
-            tracing::warn!(%target, limit = ?CALL_LIMIT, "a tab's capture did not start in time");
+            tracing::warn!(target: "rho_coding_agent::tools::browser::tabs", %target, limit = ?CALL_LIMIT, "a tab's capture did not start in time");
         }
         capture
     }

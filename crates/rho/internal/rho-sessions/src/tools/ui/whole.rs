@@ -84,7 +84,7 @@ fn built(
     let mut messages = vec![json!({ "version": PROTOCOL_VERSION, "createSurface": create })];
     let data = shown.data().get(&Pointer::root());
     if data.is_some_and(|data| nests_past(data, MAX_DATA_DEPTH)) {
-        tracing::warn!(
+        tracing::warn!(target: "rho_coding_agent::tools::ui::whole",
             limit = MAX_DATA_DEPTH,
             "a client gets a surface's update alone: its data nests past MAX_DATA_DEPTH"
         );

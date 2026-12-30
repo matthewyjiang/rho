@@ -196,7 +196,7 @@ impl Found {
                 Standing::Used(_) => true,
                 Standing::Overridden { skill, by } => {
                     if let Ok(winner) = &by.read {
-                        tracing::warn!(
+                        tracing::warn!(target: "rho_coding_agent::skills::found",
                             skill = %candidate.name,
                             selected = %winner.source,
                             ignored = %skill.source,
@@ -211,7 +211,7 @@ impl Found {
                         &candidate.dir,
                         matches!(candidate.origin, Origin::Plugin { .. }),
                     ) {
-                        tracing::warn!(skill = %dir.display(), error, "skipping invalid skill");
+                        tracing::warn!(target: "rho_coding_agent::skills::found", skill = %dir.display(), error, "skipping invalid skill");
                     }
                     false
                 }
@@ -249,14 +249,14 @@ pub fn entry_names(root: &Path) -> io::Result<Vec<String>> {
         .filter_map(|entry| match entry.file_name().into_string() {
             Ok(name) => Some(name),
             Err(_) => {
-                tracing::warn!(skill = %entry.path().display(), "skipping a skill whose folder's name is not Unicode");
+                tracing::warn!(target: "rho_coding_agent::skills::found", skill = %entry.path().display(), "skipping a skill whose folder's name is not Unicode");
                 None
             }
         })
         .filter(|name| {
             let opens_another = crate::paths::opens_another_entry(name.as_ref());
             if opens_another {
-                tracing::warn!(skill = %name, root = %root.display(), "skipping a skill whose folder's name Windows cannot open");
+                tracing::warn!(target: "rho_coding_agent::skills::found", skill = %name, root = %root.display(), "skipping a skill whose folder's name Windows cannot open");
             }
             !opens_another
         })

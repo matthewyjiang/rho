@@ -34,7 +34,7 @@ pub(crate) fn sdk_bundle(
 /// Typed operations accepted by the model-facing workflow tool.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum WorkflowToolRequest {
+pub enum WorkflowToolRequest {
     Validate {
         file: String,
         #[serde(default)]
@@ -83,7 +83,7 @@ impl WorkflowToolRequest {
 
 /// A bounded artifact pointer. Workflow tool results never contain artifact data.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct WorkflowArtifactSummary {
+pub struct WorkflowArtifactSummary {
     pub(crate) kind: ArtifactKind,
     pub(crate) artifact: ArtifactRef,
 }
@@ -91,7 +91,7 @@ pub(crate) struct WorkflowArtifactSummary {
 /// Cancellation acknowledgement, mirrored because the owning
 /// `CancellationState` lives in the application layer this contract sits above.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WorkflowCancellationStateSummary {
+pub enum WorkflowCancellationStateSummary {
     Acknowledged,
     Pending,
     AlreadyCompleted,
@@ -108,7 +108,7 @@ impl WorkflowCancellationStateSummary {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct WorkflowNodeSummary {
+pub struct WorkflowNodeSummary {
     pub(crate) node_id: String,
     pub(crate) state: NodeState,
     pub(crate) attempt: Option<u32>,
@@ -116,7 +116,7 @@ pub(crate) struct WorkflowNodeSummary {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct WorkflowDiagnosticSummary {
+pub struct WorkflowDiagnosticSummary {
     pub(crate) severity: String,
     pub(crate) code: String,
     pub(crate) message: String,
@@ -130,7 +130,7 @@ pub(crate) struct WorkflowDiagnosticSummary {
 /// These are rendered to text for the model and are never serialized, so the
 /// state fields carry the workflow domain enums directly rather than mirrors.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum WorkflowToolResult {
+pub enum WorkflowToolResult {
     Validate {
         valid: bool,
         diagnostics: Vec<WorkflowDiagnosticSummary>,

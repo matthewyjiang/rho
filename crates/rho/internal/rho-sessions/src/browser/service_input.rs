@@ -198,7 +198,7 @@ impl SessionBrowser {
                 continue;
             }
             if let Err(refused) = self.send(tabs, taken).await {
-                tracing::debug!(?refused, "a person's merged input did not reach the tab");
+                tracing::debug!(target: "rho_coding_agent::browser::service::input", ?refused, "a person's merged input did not reach the tab");
             }
         }
     }

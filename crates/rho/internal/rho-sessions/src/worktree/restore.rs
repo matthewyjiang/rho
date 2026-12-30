@@ -142,7 +142,7 @@ pub(super) async fn add_back(
         Some(commit) => commit,
         None => {
             let head = succeeded(origin, "rev-parse", told(&["rev-parse", "HEAD"])).await?;
-            tracing::warn!(
+            tracing::warn!(target: "rho_coding_agent::worktree::restore",
                 %branch,
                 missing = %commit,
                 %head,

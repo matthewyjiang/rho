@@ -111,7 +111,7 @@ impl Stops {
                 Some(signals) => match signals.recv().await {
                     Ok(signal) => signal,
                     Err(error) => {
-                        tracing::warn!(%error, "could not watch for shutdown signals");
+                        tracing::warn!(target: "rho_coding_agent::app::headless_host", %error, "could not watch for shutdown signals");
                         std::future::pending().await
                     }
                 },

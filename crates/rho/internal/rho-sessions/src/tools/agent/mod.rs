@@ -178,7 +178,7 @@ impl AgentTool {
                 // Finish registration so the manager retains ownership and
                 // host shutdown can cancel the delegated task.
                 if let Err(error) = spawn.await {
-                    tracing::warn!(%error, "a cancelled agent call failed to start its run");
+                    tracing::warn!(target: "rho_coding_agent::tools::agent", %error, "a cancelled agent call failed to start its run");
                 }
                 return Err(ToolError::cancelled());
             }

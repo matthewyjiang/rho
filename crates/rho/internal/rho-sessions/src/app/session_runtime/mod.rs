@@ -347,7 +347,7 @@ impl SessionRuntime {
             if self.reported_prompt_problems.contains(&problem) {
                 continue;
             }
-            tracing::warn!("{problem}");
+            tracing::warn!(target: "rho_coding_agent::app::session_runtime", "{problem}");
             if self.build.run.role.parent().is_none() {
                 self.opening_notices.push(problem.clone());
             }

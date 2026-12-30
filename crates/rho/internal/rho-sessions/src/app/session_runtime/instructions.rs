@@ -110,7 +110,7 @@ impl InstructionSwitch<'_> {
         match std::mem::take(self.next) {
             NextInstructions::Keep => false,
             NextInstructions::Unavailable(reason) => {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::app::session_runtime::instructions",
                     agent = %self.running.agent.id(),
                     %reason,
                     "a compaction kept the session's instructions"

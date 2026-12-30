@@ -312,7 +312,7 @@ fn resolve_named_package(
             .map(|(_, path, _)| rho_other_agents::paths::display(path))
             .collect::<Vec<_>>()
             .join(", ");
-        tracing::warn!(
+        tracing::warn!(target: "rho_coding_agent::plugins::manage",
             plugin = %name,
             selected = %rho_other_agents::paths::display(path),
             ignored = %ignored,

@@ -632,7 +632,7 @@ pub(super) fn session_mcp(process: &McpConfig, host_mcp: &McpConfig) -> McpConfi
 fn overlay_host_mcp(process: &mut McpConfig, host: McpConfig) {
     for invalid in &host.invalid_servers {
         if process.servers.remove(&invalid.identity).is_some() {
-            tracing::warn!(server = %invalid.identity, "host MCP entry is invalid; not connecting the configured server it replaces");
+            tracing::warn!(target: "rho_coding_agent::app::session_runtime::build", server = %invalid.identity, "host MCP entry is invalid; not connecting the configured server it replaces");
         }
     }
     process.merge(host);

@@ -128,7 +128,7 @@ impl ModelRequestGate for RunSlot {
                 }
             };
             let Some(permits) = permits else {
-                tracing::error!(
+                tracing::error!(target: "rho_coding_agent::app::agent_concurrency::run_slot",
                     "an uncancelled wait for a slot ended without one; the request goes unbudgeted"
                 );
                 return ModelRequestPermit::free();

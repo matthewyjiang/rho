@@ -253,7 +253,7 @@ impl Session {
         let record = tree
             .summary_record(&self.path, &self.cwd)
             .inspect_err(|err| {
-                tracing::warn!(
+                tracing::warn!(target: "rho_coding_agent::session::snapshot_store",
                     "failed to generate session index summary from in-memory tree: {err:#}"
                 );
             })

@@ -74,7 +74,7 @@ async fn own_git_folder(path: &Path) -> bool {
     let answer = match succeeded(path, "rev-parse", args).await {
         Ok(answer) => answer,
         Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "could not tell where a project's git settings are; they don't count as trusted");
+            tracing::warn!(target: "rho_coding_agent::worktree::programs", path = %path.display(), %error, "could not tell where a project's git settings are; they don't count as trusted");
             return false;
         }
     };

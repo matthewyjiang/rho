@@ -40,7 +40,7 @@ impl CurrentMcp {
                     )
                 };
                 let notice = format!("could not start the config's MCP servers: {why}");
-                tracing::warn!("{notice}");
+                tracing::warn!(target: "rho_coding_agent::app::session_runtime::current_mcp", "{notice}");
                 Self {
                     servers: McpConfig::default(),
                     notice: Some(notice),

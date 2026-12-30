@@ -288,7 +288,7 @@ async fn load(
         Destination::Reload => tab.go(Step::Reload, NAVIGATION_LIMIT).await,
     };
     if let Err(error) = loaded {
-        tracing::debug!(%error, "a person's navigation did not finish");
+        tracing::debug!(target: "rho_coding_agent::tools::browser::person", %error, "a person's navigation did not finish");
     }
     let info = tab.info().await.ok();
     let target = tab.page().target_id().clone();
