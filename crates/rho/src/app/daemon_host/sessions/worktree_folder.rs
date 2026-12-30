@@ -27,7 +27,7 @@ use super::{
     Sessions,
 };
 use crate::{
-    app::daemon_host::jobs::{JobRecord, Presence, Removed, RemovedInFolder},
+    app::daemon_host::jobs::{JobRecord, Removed, RemovedInFolder},
     worktree::{Allowed, Folder, InFolder, ToBringBack},
 };
 
@@ -288,24 +288,16 @@ impl Sessions {
     /// them. Once that one is deleted nothing brings the rest back, so what is
     /// there is all there is.
     pub(super) fn refuse_half_back(&self, cwd: &Path) -> Result<(), RpcError> {
-        let half_back = self.jobs.list().into_iter().find(|job| {
-            job.presence != Presence::Deleted
-                && matches!(job.removed_worktree(), Some(Removed::Folder(_)))
-                && job
-                    .worktree
-                    .as_ref()
-                    .is_some_and(|worktree| cwd.starts_with(&worktree.path))
-        });
-        match half_back {
-            None => Ok(()),
-            Some(_) => Err(RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                format!(
-                    "the worktrees in {} were removed; reopen the session they were added for first, which adds them back",
-                    cwd.display()
-                ),
-            )),
+        if !self.jobs.is_half_back(cwd) {
+            return Ok(());
         }
+        Err(RpcError::new(
+            ErrorCode::SessionOpenFailed,
+            format!(
+                "the worktrees in {} were removed; reopen the session they were added for first, which adds them back",
+                cwd.display()
+            ),
+        ))
     }
 }
 

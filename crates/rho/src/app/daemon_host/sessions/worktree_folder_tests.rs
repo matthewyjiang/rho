@@ -20,7 +20,7 @@ use super::*;
 use crate::{
     app::{
         daemon_host::{
-            jobs::{unix_now, JobId, JobRegistry, JobStore, RemovedWorktree},
+            jobs::{unix_now, JobId, JobRegistry, JobStore, Presence, RemovedWorktree},
             sessions::{
                 grant::OpenWith,
                 reopen::FirstTurn,
