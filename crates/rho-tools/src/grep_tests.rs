@@ -15,6 +15,33 @@ fn call_grep(dir: &TempDir, args: serde_json::Value) -> Result<String, ToolError
         .map(|output| output.text().to_owned())
 }
 
+// Covers: Windows PowerShell redirection must produce searchable text.
+// Owner: PowerShell to grep boundary
+#[cfg(windows)]
+#[test]
+fn grep_finds_powershell_redirection() {
+    let dir = TempDir::new().unwrap();
+    let output = std::process::Command::new("powershell.exe")
+        .current_dir(dir.path())
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(crate::powershell::wrapped_command(
+            "'needle' > a.txt; 'second' >> a.txt",
+        ))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let results = [".", "a.txt"].map(|path| {
+        call_grep(&dir, json!({"pattern": "^(needle|second)", "path": path})).unwrap()
+    });
+    for result in &results {
+        assert!(
+            result.contains("1 | needle") && result.contains("2 | second"),
+            "{results:?}, bytes: {:?}",
+            std::fs::read(dir.path().join("a.txt")).unwrap()
+        );
+    }
+}
+
 fn write(dir: &TempDir, relative: &str, content: &str) {
     let path = dir.path().join(relative);
     if let Some(parent) = path.parent() {
