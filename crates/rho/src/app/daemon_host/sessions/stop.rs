@@ -98,7 +98,9 @@ impl Sessions {
     /// forgotten, and the empty folders the daemon made for them go too. A
     /// restart or a replacement hands the background work it took to the next
     /// daemon, drained or not. The records wait for the disk until the same
-    /// deadline, and are put in place without a flush after it.
+    /// deadline, and are put in place without a flush after it. A restart waits
+    /// for that however long it takes, as the marks of the turns that go on
+    /// after it are among them.
     /// Returns whether every turn saved and every runtime was torn down in
     /// time. Call once the daemon stopped serving.
     pub(in crate::app::daemon_host) async fn stop(
