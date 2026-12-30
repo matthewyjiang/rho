@@ -5,16 +5,22 @@ use pretty_assertions::assert_eq;
 use super::{plan, Listen, Plan};
 #[cfg(unix)]
 use super::{setup_service, state_of, Path, ServiceFiles, ServiceManager};
+use crate::app::daemon_http::setup_overlay::Overlay;
 #[cfg(unix)]
 use crate::app::daemon_http::setup_service::tests::spec;
-use crate::{app::daemon_http::setup_overlay::Overlay, cli::BridgeSetupArgs};
 
-fn args(http: Option<&str>, url: Option<&str>, allow_host: &[&str]) -> BridgeSetupArgs {
-    BridgeSetupArgs {
+#[derive(Debug)]
+struct Inputs {
+    http: Option<SocketAddr>,
+    url: Option<String>,
+    allow_host: Vec<String>,
+}
+
+fn args(http: Option<&str>, url: Option<&str>, allow_host: &[&str]) -> Inputs {
+    Inputs {
         http: http.map(|http| http.parse().expect("an address")),
         url: url.map(str::to_owned),
         allow_host: allow_host.iter().map(|host| (*host).to_owned()).collect(),
-        token: "rho-ui".to_owned(),
     }
 }
 
@@ -28,10 +34,10 @@ fn tailnet() -> Result<Overlay, String> {
 /// What setup plans for `args` where finding the overlay gives `overlay`,
 /// which is asked only when the flags want it.
 fn plan_of(
-    args: &BridgeSetupArgs,
+    args: &Inputs,
     overlay: impl FnOnce() -> Result<Overlay, String>,
 ) -> anyhow::Result<Plan> {
-    let listen = Listen::of(args)?;
+    let listen = Listen::of(args.http, args.url.as_deref())?;
     let overlay = listen.wants_overlay().then(overlay);
     plan(listen, overlay, &args.allow_host)
 }
