@@ -190,7 +190,8 @@ pub(crate) struct KeptProcess {
     pub(crate) helper: bool,
     pub(crate) started: std::time::Instant,
     pub(crate) role: ProcessRole,
-    /// The saved conversation has its end.
+    /// The saved conversation has its end, and its helper knows: until then
+    /// the receipt must stay, or no later daemon finds the helper.
     pub(crate) told: bool,
     /// Someone asked for its stop, rather than its session's shutdown.
     pub(crate) stop_asked: bool,

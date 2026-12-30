@@ -281,25 +281,31 @@ async fn a_failed_receipt_write_keeps_the_exit_until_storage_recovers() {
     .unwrap();
 }
 
+/// A daemon that connects to `run`, whose conversation has `consumed`, once it
+/// read the result.
+async fn reads_the_result(run: &Run, consumed: &[String]) -> super::super::ProcessManager {
+    let manager = super::super::ProcessManager::new(ProcessLimits::default());
+    let session = rho_sdk::SessionId::from_string("session").unwrap();
+    let receipts = Inventory::scan(run.home.path()).unwrap();
+    let receipts = receipts.read(run.home.path(), &session).unwrap();
+    manager
+        .bind_helpers(run.home.path(), &session, receipts, consumed)
+        .await
+        .unwrap();
+    super::super::manager::ended(&manager.get(&run.id).unwrap()).await;
+    manager
+}
+
 // Covers: a daemon that ends after it read a command's result, but before the
 // conversation was saved with it, takes the output with it.
 // Owner: process helper client.
 #[tokio::test]
 async fn a_result_stays_with_the_helper_until_the_conversation_has_it() {
-    use super::super::ProcessManager;
     timeout(Duration::from_secs(10), async {
         let (run, daemon) = Run::start("printf output; exit 37", ProcessLimits::default(), None);
         drop(daemon);
-        let session = rho_sdk::SessionId::from_string("session").unwrap();
         let read = async || {
-            let manager = ProcessManager::new(ProcessLimits::default());
-            let receipts = Inventory::scan(run.home.path()).unwrap();
-            let receipts = receipts.read(run.home.path(), &session).unwrap();
-            manager
-                .bind_helpers(run.home.path(), &session, receipts, &[])
-                .await
-                .unwrap();
-            super::super::manager::ended(&manager.get(&run.id).unwrap()).await;
+            let manager = reads_the_result(&run, &[]).await;
             let result = manager.poll(&run.id, None, Duration::ZERO).await.unwrap();
             let output: String = result.chunks.into_iter().map(|chunk| chunk.text).collect();
             (manager, (output, result.exit_code))
@@ -313,6 +319,35 @@ async fn a_result_stays_with_the_helper_until_the_conversation_has_it() {
 
         saved.helper_results_saved(std::slice::from_ref(&run.id));
         run.helper.await.unwrap().unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+// Covers: a restart disconnects before the last save, so that save's results
+// count as settled, their receipts go, and no daemon ends their helpers.
+// Owner: process helper client.
+#[tokio::test]
+async fn the_next_daemon_ends_a_helper_the_last_save_missed() {
+    timeout(Duration::from_secs(10), async {
+        let (run, daemon) = Run::start("exit 37", ProcessLimits::default(), None);
+        drop(daemon);
+        let consumed = std::slice::from_ref(&run.id);
+        let restarting = reads_the_result(&run, &[]).await;
+        restarting.detach_helpers();
+        restarting.helper_results_saved(consumed);
+        tokio::task::yield_now().await;
+        assert!(!restarting.kept_summaries()[0].told);
+
+        let next = reads_the_result(&run, consumed).await;
+        run.helper.await.unwrap().unwrap();
+        loop {
+            let changed = next.notified_owned();
+            if next.kept_summaries()[0].told {
+                break;
+            }
+            changed.await;
+        }
     })
     .await
     .unwrap();

@@ -344,6 +344,7 @@ impl Client {
                 }
             };
             tokio::select! {
+                biased;
                 _ = detached.changed() => (),
                 () = follow => (),
             }
@@ -391,6 +392,8 @@ impl Client {
         }
         self.settled().await;
         let _ = write.write_u8(ACK).await;
+        self.record.lock().unwrap().released = true;
+        self.exited.notify_waiters();
         Ok(())
     }
 
@@ -475,6 +478,7 @@ impl Client {
         view.state = state;
         view.next_cursor = view.available_cursor;
         view.terminal_detail = Some(detail);
+        self.record.lock().unwrap().released = true;
         self.apply(view);
     }
 }
