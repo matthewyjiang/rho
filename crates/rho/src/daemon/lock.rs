@@ -25,6 +25,7 @@ use super::{
     login_session::LoginSession,
     paths::DaemonPaths,
     platform::{self, DaemonPathError},
+    stop::DAEMON_STOP_TIMEOUT,
 };
 
 /// Proof that this process is the only daemon for its rho home.
@@ -103,10 +104,21 @@ fn already_running_message(record: Option<&DaemonRecord>) -> String {
 /// taking the lock waits those out, since its caller takes
 /// `AlreadyRunning` as final; [`is_held`] reports the lock as it finds it,
 /// and the callers that wait for it to free poll again.
+///
+/// A child that a killed daemon was just starting can hold the lock for
+/// seconds, so this waits longer while the recorded daemon is dead.
 pub(crate) fn acquire(paths: &DaemonPaths) -> Result<DaemonLock, LockError> {
     paths.prepare_state_dir()?;
     let file = open_lock_file(&paths.lock)?;
-    match past_forks(|| FileExt::try_lock_exclusive(&file)) {
+    let started = Instant::now();
+    let mut taken = past_forks(|| FileExt::try_lock_exclusive(&file));
+    while taken.as_ref().is_err_and(is_contended)
+        && started.elapsed() < DAEMON_STOP_TIMEOUT
+        && recorded_daemon_died(paths)
+    {
+        taken = past_forks(|| FileExt::try_lock_exclusive(&file));
+    }
+    match taken {
         Ok(()) => Ok(DaemonLock { file }),
         Err(error) if is_contended(&error) => Err(LockError::AlreadyRunning {
             record: read_record(paths),
@@ -116,6 +128,19 @@ pub(crate) fn acquire(paths: &DaemonPaths) -> Result<DaemonLock, LockError> {
             source,
         }),
     }
+}
+
+/// Whether the recorded daemon's process is gone. Always no on Windows, where
+/// no child inherits the lock.
+fn recorded_daemon_died(paths: &DaemonPaths) -> bool {
+    #[cfg(unix)]
+    if let Some(pid) = read_record(paths).and_then(|record| record.pid.try_into().ok()) {
+        // SAFETY: signal 0 is not sent, it only asks whether `pid` exists.
+        return unsafe { libc::kill(pid, 0) } != 0
+            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+    }
+    let _ = paths;
+    false
 }
 
 /// Tries `lock` again while it is contended, until [`FORK_HOLD_WAIT`]

@@ -19,7 +19,7 @@ fn second_acquire_names_the_running_daemon_until_the_first_releases() {
     let paths = prepared_paths(&root);
     let first = acquire(&paths).unwrap();
     let record = DaemonRecord {
-        pid: 4242,
+        pid: std::process::id(),
         version: "9.9.9".into(),
         protocol: PROTOCOL_VERSION,
         started_at: 1,
@@ -38,6 +38,39 @@ fn second_acquire_names_the_running_daemon_until_the_first_releases() {
 
     drop(first);
     acquire(&paths).unwrap();
+}
+
+// Covers: a daemon started after another was killed, while a child of that one
+// still holds its lock for longer than a fork does.
+// Owner: daemon single-instance lock.
+#[cfg(unix)]
+#[test]
+fn a_dead_daemons_lock_is_waited_for() {
+    let root = TempDir::new().unwrap();
+    let paths = prepared_paths(&root);
+    let held = acquire(&paths).unwrap();
+    let mut dead = std::process::Command::new("true").spawn().unwrap();
+    dead.wait().unwrap();
+    let record = DaemonRecord {
+        pid: dead.id(),
+        version: "9.9.9".into(),
+        protocol: PROTOCOL_VERSION,
+        started_at: 1,
+        socket: paths.socket.clone(),
+        session: None,
+    };
+    write_record(&paths, &record).unwrap();
+
+    let taken = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // timing-ok: how long the lock is held, longer than for a fork
+            std::thread::sleep(FORK_HOLD_WAIT * 4);
+            drop(held);
+        });
+        acquire(&paths)
+    });
+
+    assert!(taken.is_ok(), "{taken:?}");
 }
 
 // Covers: a daemon of a home too long for a socket path of its own, which
