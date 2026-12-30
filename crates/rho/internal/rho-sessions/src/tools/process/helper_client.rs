@@ -4,7 +4,10 @@ use super::{
     receipts::Directory, snapshot, KeepWarm, ProcessRole, Receipt, Record, SharedRecord, Start,
     State, ACK, STOP, STOP_GRACE, STOP_NOW, VERSION,
 };
-use crate::tools::process::{manager::ended, record::RetainedChunk, Snapshot};
+use crate::{
+    blocking::DiskCalls,
+    tools::process::{manager::ended, record::RetainedChunk, Snapshot},
+};
 use rho_sdk::{ProcessEnvironment, ProcessExecution, ProcessInvocation, SessionId};
 use std::{
     collections::HashMap,
@@ -26,6 +29,7 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
     process::Command,
+    runtime::Handle,
     sync::{mpsc, watch, Notify},
     time::timeout,
 };
@@ -76,7 +80,7 @@ impl Binding {
             let mut client = self.client(record.clone(), exited.clone());
             acquire.push(async move {
                 let initial = client.connect().await;
-                client.begin(initial);
+                client.begin(initial).await;
             });
             records.push(record);
         }
@@ -128,7 +132,7 @@ impl Client {
                 ),
                 // Once spawned, only reconnect. A lost reply doesn't mean the
                 // command failed to start, even before its receipt appears.
-                result => client.begin(result.map(Some)),
+                result => client.begin(result.map(Some)).await,
             }
             Ok(snapshot(&record, 0))
         })
@@ -228,12 +232,16 @@ impl Client {
         .await?
     }
 
-    fn receipt(&self) -> io::Result<Receipt> {
-        let receipt = Directory::open(&self.home)?.read(&self.id)?;
-        if receipt.session != self.session.as_str() {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        Ok(receipt)
+    async fn receipt(&self) -> io::Result<Receipt> {
+        let (home, session, id) = (self.home.clone(), self.session.clone(), self.id.clone());
+        on_disk(move || {
+            let receipt = Directory::open(&home)?.read(&id)?;
+            if receipt.session != session.as_str() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(receipt)
+        })
+        .await
     }
 
     async fn connect(&mut self) -> io::Result<Option<(UnixStream, Snapshot)>> {
@@ -244,6 +252,7 @@ impl Client {
             .is_some_and(tokio::task::JoinHandle::is_finished)
             && self
                 .receipt()
+                .await
                 .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
         {
             self.finish(
@@ -252,9 +261,10 @@ impl Client {
             );
             return Ok(None);
         }
-        let dir = Directory::open(&self.home)?;
-        let socket = dir.socket(&self.id)?;
-        let open = async {
+        let (home, id) = (self.home.clone(), self.id.clone());
+        let open = on_disk(move || {
+            let dir = Directory::open(&home)?;
+            let socket = dir.socket(&id)?;
             let meta = socket.symlink_metadata()?;
             if !meta.file_type().is_socket() || meta.uid() != rho_local_ipc::current_uid() {
                 return Err(io::ErrorKind::PermissionDenied.into());
@@ -269,14 +279,17 @@ impl Client {
                     .tempdir_in("/tmp")?;
                 let alias = short.path().join("owner");
                 symlink(&socket, &alias)?;
-                return UnixStream::connect(alias).await;
+                let stream = Handle::current().block_on(UnixStream::connect(alias))?;
+                return Ok((stream, fs::metadata(&home)?));
             }
-            UnixStream::connect(socket).await
-        };
-        let mut stream = match timeout(STOP_GRACE, open).await? {
-            Ok(stream) => {
+            // Looks the path up on disk too.
+            let stream = Handle::current().block_on(UnixStream::connect(socket))?;
+            Ok((stream, fs::metadata(&home)?))
+        });
+        let (mut stream, meta) = match timeout(STOP_GRACE, open).await? {
+            Ok(opened) => {
                 self.missing = false;
-                stream
+                opened
             }
             Err(e)
                 if matches!(
@@ -285,7 +298,7 @@ impl Client {
                 ) =>
             {
                 // A clean owner publishes its exit before removing the socket.
-                let receipt = self.receipt()?;
+                let receipt = self.receipt().await?;
                 if let Some(end) = receipt.end {
                     self.apply_end(&end);
                     self.finish(end.state, "process output unavailable after restart".into());
@@ -307,7 +320,6 @@ impl Client {
         if !rho_local_ipc::peer_is_owner(&stream, rho_local_ipc::current_uid()) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let meta = fs::metadata(&self.home)?;
         let hello = serde_json::to_vec(&(
             VERSION,
             (meta.dev(), meta.ino()),
@@ -325,8 +337,8 @@ impl Client {
     }
 
     // Publish the first snapshot (or a waiting record) before bind returns.
-    fn begin(mut self, initial: io::Result<Option<(UnixStream, Snapshot)>>) {
-        let mut current = self.accept(initial);
+    async fn begin(mut self, initial: io::Result<Option<(UnixStream, Snapshot)>>) {
+        let mut current = self.accept(initial).await;
         let mut detached = self.detached.clone();
         tokio::spawn(async move {
             let follow = async {
@@ -340,7 +352,7 @@ impl Client {
                     }
                     tokio::time::sleep(STOP_GRACE).await;
                     let next = self.connect().await;
-                    current = self.accept(next);
+                    current = self.accept(next).await;
                 }
             };
             tokio::select! {
@@ -351,13 +363,13 @@ impl Client {
         });
     }
 
-    fn accept(
+    async fn accept(
         &self,
         result: io::Result<Option<(UnixStream, Snapshot)>>,
     ) -> io::Result<Option<UnixStream>> {
         match result {
             Ok(Some((stream, view))) => {
-                self.apply(view);
+                self.apply(view).await;
                 Ok(Some(stream))
             }
             Ok(None) => Ok(None),
@@ -388,7 +400,7 @@ impl Client {
                     }
                 }
             };
-            self.apply(view);
+            self.apply(view).await;
         }
         self.settled().await;
         let _ = write.write_u8(ACK).await;
@@ -412,13 +424,17 @@ impl Client {
         }
     }
 
-    fn apply(&self, view: Snapshot) {
-        let live = view.state.is_live();
-        if !live {
-            if let Ok(Receipt { end: Some(end), .. }) = self.receipt() {
+    async fn apply(&self, view: Snapshot) {
+        if !view.state.is_live() {
+            if let Ok(Receipt { end: Some(end), .. }) = self.receipt().await {
                 self.apply_end(&end);
             }
         }
+        self.show(view);
+    }
+
+    fn show(&self, view: Snapshot) {
+        let live = view.state.is_live();
         let _delivery = crate::app::notification_delivery::lock();
         let mut r = self.record.lock().unwrap();
         if !view.command.is_empty() {
@@ -479,7 +495,7 @@ impl Client {
         view.next_cursor = view.available_cursor;
         view.terminal_detail = Some(detail);
         self.record.lock().unwrap().released = true;
-        self.apply(view);
+        self.show(view);
     }
 }
 
@@ -499,6 +515,13 @@ pub(super) fn helper_command(program: &Path, home: &Path) -> std::process::Comma
         cmd.env(rho_host_process::test_owner::VARIABLE, lock);
     }
     cmd
+}
+
+async fn on_disk<T: Send + 'static>(
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    static CALLS: DiskCalls = DiskCalls::few_at_once();
+    CALLS.run(work).await.map_err(io::Error::other)?
 }
 
 async fn frame(read: &mut (impl AsyncRead + Unpin), id: &str) -> io::Result<Snapshot> {

@@ -65,6 +65,59 @@ fn a_helper_starts_without_a_fork() {
     assert_eq!((started.unwrap().success(), FORKS.get()), (true, 0));
 }
 
+// Covers: with a disk that hangs, the commands that lost their connection try
+// again and hold every worker, or fill the pool that other sessions save on.
+// Owner: process helper client.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn commands_on_a_stuck_disk_hold_up_no_other_session() {
+    let home = tempfile::tempdir().unwrap();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let (looks, mut looking) = tokio::sync::mpsc::unbounded_channel();
+    let hangs = move || {
+        let _ = looks.send(());
+        let _ = released.lock().unwrap().recv();
+    };
+    *receipts::ON_OPEN.lock().unwrap() = Some((home.path().into(), Arc::new(hangs)));
+    let lost: Vec<_> = (0..200)
+        .map(|_| {
+            let session = rho_sdk::SessionId::new();
+            let receipt = Receipt {
+                session: session.to_string(),
+                id: Uuid::new_v4().to_string(),
+                service: true,
+                started: SystemTime::now(),
+                end: None,
+            };
+            let binding = Binding::new(home.path(), &session);
+            tokio::spawn(async move {
+                let recovered = binding.recover(vec![receipt], &[], Arc::default()).await;
+                recovered.unwrap().len()
+            })
+        })
+        .collect();
+    for _ in 0..2 {
+        looking.recv().await.unwrap();
+    }
+
+    let (save, saved) = std::sync::mpsc::channel();
+    tokio::spawn(async move { tokio::task::spawn_blocking(move || save.send(())).await });
+    // Not a wait of the runtime: its timers stop with its workers.
+    let saved = saved.recv_timeout(Duration::from_secs(10));
+    let mut hung = 2;
+    while looking.try_recv().is_ok() {
+        hung += 1;
+    }
+    drop(release);
+
+    saved.expect("another session goes on");
+    assert!(hung <= 8, "{hung} calls at once");
+    for command in lost {
+        assert_eq!(command.await.unwrap(), 1);
+    }
+}
+
 #[tokio::test]
 async fn a_peer_with_the_wrong_uid_is_rejected_before_the_handshake() {
     let home = tempfile::tempdir_in("/tmp").unwrap();
