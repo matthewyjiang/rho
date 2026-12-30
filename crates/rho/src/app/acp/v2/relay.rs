@@ -13,10 +13,10 @@ use std::{
 use agent_client_protocol::{v1::schema as v1, v2::schema as v2};
 use agent_client_protocol::{v2::ConnectionTo as V2ConnectionTo, Client};
 use rho_protocol::{
-    methods::{JobList, SessionObserveQueried},
-    ClientError, DetachReason, EntryId, ErrorCode, JobListParams, JobState, ReplayStart,
-    SessionAttachAnswer, SessionEvent, SessionId, SessionObserveParams, SessionObserveQuery,
-    SessionOptions,
+    methods::{JobList, JobListQueried, SessionObserveQueried},
+    ClientError, DetachReason, EntryId, ErrorCode, JobKind, JobListParams, JobListQuery, JobState,
+    ReplayStart, SessionAttachAnswer, SessionEvent, SessionId, SessionObserveParams,
+    SessionObserveQuery, SessionOptions,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -214,6 +214,30 @@ impl Relay {
                     }
                 }
             }
+        }
+    }
+
+    /// A prompt can link a child before the daemon reopens it. Once its
+    /// saved replay ends, wait for the feed rather than replaying the file
+    /// again while the prompt is queued. A held prompt no longer queues.
+    async fn reopening(&self) -> bool {
+        let query = JobListQuery::of_sessions(vec![self.session.clone()]);
+        loop {
+            let Ok(list) = self.daemon.request::<JobListQueried>(&query).await else {
+                return false;
+            };
+            let Some(job) = list.jobs.iter().find(|job| {
+                job.kind == JobKind::Session && job.session.as_ref() == Some(&self.session)
+            }) else {
+                return false;
+            };
+            if job.live.is_some() {
+                return true;
+            }
+            if !job.state.in_progress() {
+                return false;
+            }
+            tokio::time::sleep(OBSERVE_AGAIN).await;
         }
     }
 
@@ -426,6 +450,9 @@ impl Relay {
                 // stream, so the next observe resumes after that entry.
                 Routed::Detached(DetachReason::NotLoaded) => {
                     lock(&self.state).resume_after = self.entry.take();
+                    if self.kind == ChildKind::Started && self.reopening().await {
+                        return Next::Again;
+                    }
                     return Next::Stop(Stopped::Ended);
                 }
                 // The run ended, or its session is gone.
