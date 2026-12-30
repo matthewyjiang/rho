@@ -186,6 +186,40 @@ async fn disconnect_keeps_the_command_deadline_and_records_which_timer_won() {
     }
 }
 
+// Covers: a command of a session the daemon can't open is stopped as if no
+// daemon ran. One too old to know of helpers doesn't count.
+// Owner: process helper supervision.
+#[tokio::test]
+async fn a_running_daemon_keeps_a_command_nobody_connects_to() {
+    use crate::daemon::{acquire_lock, DaemonPaths};
+    for (version, state) in [
+        (env!("CARGO_PKG_VERSION"), State::Exited),
+        ("0.0.1", State::Terminated),
+    ] {
+        let limits = ProcessLimits {
+            retention: Duration::from_millis(100),
+            ..ProcessLimits::default()
+        };
+        let (run, daemon) = Run::start("while [ ! -e go ]; do sleep 0.01; done", limits, None);
+        let home = run.home.path().canonicalize().unwrap();
+        let paths = DaemonPaths::resolve(&home, |_| None).unwrap();
+        let _lock = acquire_lock(&paths).unwrap();
+        let record = serde_json::json!({
+            "pid": 1, "version": version, "protocol": rho_protocol::PROTOCOL_VERSION,
+            "started_at": 0, "socket": "",
+        });
+        fs::write(&paths.info_file, record.to_string()).unwrap();
+        drop(daemon);
+        // timing-ok: the limit has to pass several times
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        fs::write(home.join("go"), []).unwrap();
+        run.helper.await.unwrap().unwrap();
+        let saved = fs::read(run.socket.with_extension("json")).unwrap();
+        let end = serde_json::from_slice::<Receipt>(&saved).unwrap().end;
+        assert_eq!(end.unwrap().state, state, "{version}");
+    }
+}
+
 #[tokio::test]
 async fn a_failed_receipt_write_keeps_the_exit_until_storage_recovers() {
     timeout(Duration::from_secs(10), async {
