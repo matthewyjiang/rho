@@ -1,0 +1,239 @@
+//! Linux daemon process ownership across restart, crash and deliberate stop.
+
+use std::fs;
+
+use pretty_assertions::assert_eq;
+use rho_protocol::{BackgroundStatus, Client, IdleWake, SessionId, SessionSetup};
+use serde_json::json;
+
+use super::{
+    ended_background::{list, restart, stop, MODE},
+    sessions::{settled_job, Sandbox, UNLOAD_SOON},
+    tools::{running, Sleepers},
+};
+
+async fn start(
+    sandbox: &Sandbox,
+    client: &Client,
+    kind: &str,
+    command: &str,
+) -> (SessionId, Sleepers) {
+    let setup = SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    };
+    let session = sandbox.new_session_with_setup(client, setup).await;
+    let call = json!({
+        "id": "start", "name": "process",
+        "arguments": {"action": "start", "kind": kind, "command": command},
+    });
+    sandbox.prompt_tool_call(client, &session, &call).await;
+    let pids = sandbox
+        .poll_until("the command to record its pids", async || {
+            let line = fs::read_to_string(sandbox.workspace.join(kind)).ok()?;
+            let line = line.strip_suffix('\n')?;
+            Some(Sleepers(
+                line.split_whitespace()
+                    .map(|s| s.parse().unwrap())
+                    .collect(),
+            ))
+        })
+        .await;
+    settled_job(sandbox, client, &session).await;
+    (session, pids)
+}
+
+// Covers: the original service's output and cursor survive restart, but neither
+// the shell nor its child survives an explicit stop of the replacement daemon.
+// Owner: daemon process recovery.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restart_preserves_the_stream_and_stop_ends_the_group() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho(MODE), &[]).await;
+    let command = "sleep 600 & echo $$ $! > service; printf B; \
+                   until [ -e go ]; do sleep 0.05; done; printf A; wait";
+    let (session, pids) = start(&sandbox, &client, "service", command).await;
+    let [shell, child] = pids.0[..] else {
+        panic!("expected shell and child");
+    };
+    let listed = client
+        .request::<rho_protocol::methods::SessionBackgroundList>(
+            &rho_protocol::SessionBackgroundListParams {},
+        )
+        .await
+        .unwrap();
+    let rho_protocol::BackgroundItem::Process { id } = &listed.sessions[0].work[0].item else {
+        panic!("expected a process");
+    };
+    let poll = |cursor: u64| {
+        format!(
+            r#"call_tool("process", {{"action": "poll", "process_id": "{id}", "cursor": {cursor}, "wait_seconds": 30}})["data"]"#
+        )
+    };
+    let script = format!(
+        r#"first = {}
+call_tool("bash", {{"command": "echo " + str(first["next_cursor"]) + " > cursor"}})"#,
+        poll(0)
+    );
+    let call = json!({"id": "before", "name": "codemode", "arguments": {"script": script}});
+    sandbox.prompt_tool_call(&client, &session, &call).await;
+    settled_job(&sandbox, &client, &session).await;
+    let cursor = fs::read_to_string(sandbox.workspace.join("cursor")).unwrap();
+    drop(client);
+
+    // SIGTERM from a service manager is not the explicit stop RPC. The
+    // child is ours and unreaped, so the kernel cannot have reused its pid.
+    let pid = i32::try_from(daemon.id()).unwrap();
+    // SAFETY: kill takes no pointers.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    assert!(daemon.wait().unwrap().success());
+    assert!(running(shell) && running(child));
+    drop(sandbox.start_daemon(MODE).await);
+    let client = restart(&sandbox).await;
+    fs::write(sandbox.workspace.join("go"), "").unwrap();
+    let script = format!(
+        r#"tail = {}
+full = {}
+suffix = "".join([c["text"] for c in tail["chunks"]])
+stream = "".join([c["text"] for c in full["chunks"]])
+if suffix == "A" and stream == "BA":
+    call_tool("bash", {{"command": "touch matched"}})"#,
+        poll(cursor.trim().parse().unwrap()),
+        poll(0)
+    );
+    let call = json!({"id": "after", "name": "codemode", "arguments": {"script": script}});
+    sandbox.prompt_tool_call(&client, &session, &call).await;
+    settled_job(&sandbox, &client, &session).await;
+    assert!(sandbox.workspace.join("matched").exists());
+    assert!(running(shell) && running(child));
+    drop(client);
+    stop(&sandbox);
+    sandbox
+        .poll_until("both members of the group to exit", async || {
+            (!running(shell) && !running(child)).then_some(())
+        })
+        .await;
+}
+
+// Covers: an offline exit wakes only the task. Crashing again after its saved
+// notice cannot redeliver it, and the service waits for a worker prompt.
+// Owner: daemon process delivery.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn crashes_before_and_after_delivery_save_one_result() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho(MODE), &[]).await;
+    fs::write(sandbox.workspace.join("alive"), "").unwrap();
+    let command =
+        |kind| format!("echo $$ > {kind}; while [ -e alive ]; do sleep 0.05; done; exit 37");
+    let (task, task_pid) = start(&sandbox, &client, "task", &command("task")).await;
+    let (service, service_pid) = start(&sandbox, &client, "service", &command("service")).await;
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    assert!(running(task_pid.0[0]) && running(service_pid.0[0]));
+    fs::remove_file(sandbox.workspace.join("alive")).unwrap();
+    sandbox
+        .poll_until("both offline exits", async || {
+            (!running(task_pid.0[0]) && !running(service_pid.0[0])).then_some(())
+        })
+        .await;
+
+    let notices = |session: &SessionId| {
+        sandbox
+            .session_records(session)
+            .iter()
+            .filter(|record| {
+                // Count the card, not copies of the model input in later snapshots.
+                let text = record.to_string().replace('\\', "");
+                text.contains("Failed (exit 37)") && text.contains(r#""outcome":"failed""#)
+            })
+            .count()
+    };
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho(MODE), &UNLOAD_SOON).await;
+    sandbox
+        .poll_until("the saved task notification", async || {
+            (notices(&task) > 0).then_some(())
+        })
+        .await;
+    settled_job(&sandbox, &client, &task).await;
+    assert_eq!((notices(&task), notices(&service)), (1, 0));
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+
+    let client = sandbox.start_daemon(MODE).await;
+    let prompt = json!({
+        "id": "prompt", "name": "sessions",
+        "arguments": {"action": "prompt", "session": service, "prompt": "hello"},
+    });
+    sandbox.prompt_tool_call(&client, &task, &prompt).await;
+    settled_job(&sandbox, &client, &task).await;
+    sandbox
+        .poll_until("the worker's service notification", async || {
+            (notices(&service) > 0).then_some(())
+        })
+        .await;
+    settled_job(&sandbox, &client, &service).await;
+    for session in [&task, &service] {
+        let listed = list(&client, session).await;
+        assert_eq!(listed.work.len(), 1);
+        let work = &listed.work[0].work;
+        assert_eq!(
+            (work.status, work.exit_code),
+            (BackgroundStatus::Completed, Some(37))
+        );
+        assert_eq!(notices(session), 1, "session {session:?}, task {task:?}");
+    }
+}
+
+// Covers: an unresponsive owner cannot delay the first client. Even before
+// its session reopens, an explicit daemon stop must reach the real service.
+// Owner: daemon startup and process recovery.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn serve_before_reopening_processes_and_stop_during_grace() {
+    use std::os::unix::{fs::OpenOptionsExt, net::UnixListener};
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho(MODE), &[]).await;
+    let (session, pids) = start(
+        &sandbox,
+        &client,
+        "service",
+        "echo $$ > service; exec sleep 120",
+    )
+    .await;
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+
+    let dir = sandbox.isolated.rho_home().join("process-v1");
+    let silent = uuid::Uuid::new_v4();
+    let socket = dir.join(silent.simple().to_string());
+    let owner = UnixListener::bind(&socket).unwrap();
+    owner.set_nonblocking(true).unwrap();
+    let file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(socket.with_extension("json"))
+        .unwrap();
+    serde_json::to_writer(
+        file,
+        &json!({
+            "session": session, "id": silent.to_string(), "service": true,
+            "started": std::time::SystemTime::now(), "end": null,
+        }),
+    )
+    .unwrap();
+    let client = sandbox.start_daemon(MODE).await;
+    assert_eq!(
+        owner.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert!(list(&client, &session).await.work.is_empty());
+    drop(client);
+    drop(owner);
+    stop(&sandbox);
+    assert!(!running(pids.0[0]));
+}

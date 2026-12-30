@@ -35,6 +35,8 @@ pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, M
 pub(crate) use process::{stderr_is_journal_stream, StopRequests};
 pub(crate) use service::{current_user_sid, keep_user_services_running};
 pub(in crate::daemon) use service::{reload_services, start_service, stop_service};
+#[cfg(target_os = "linux")]
+pub(crate) use user_scope::isolate_process_helper;
 
 #[cfg(test)]
 pub(crate) mod test_support;

@@ -83,6 +83,22 @@ pub(super) fn leave_caller_unit(pid: u32, paths: &DaemonPaths) {
     );
 }
 
+/// Move the still-unreaped helper before it starts the command. A failed
+/// move leaves it in the daemon's unit, subject to that unit's KillMode.
+#[cfg(target_os = "linux")]
+pub(crate) async fn isolate_process_helper(home: &Path, pid: u32) {
+    let home = home.to_owned();
+    let _ = tokio::task::spawn_blocking(move || {
+        let Ok(cgroup) = std::fs::read_to_string("/proc/self/cgroup") else { return };
+        let Some(slice) = caller_slice(&cgroup) else { return };
+        let unit = format!("rho-process-{pid}.scope");
+        let mut request = scope_request(&unit, slice, pid, &home);
+        if let Err(error) = run_manager_request(&mut request).and_then(|()| wait_until_moved(pid, &unit)) {
+            tracing::warn!(%unit, %error, "could not move background process out of the daemon unit; restarting the unit may stop it");
+        }
+    }).await;
+}
+
 /// The path of the cgroup v2 hierarchy in the contents of a
 /// `/proc/<pid>/cgroup` file: the `0::` line's.
 fn unified_path(proc_cgroup: &str) -> Option<&str> {
@@ -124,7 +140,7 @@ fn is_user_manager(component: &str) -> bool {
 fn scope_request(unit: &str, slice: &str, pid: u32, home: &Path) -> Command {
     let timeout = format!("--timeout={}", SCOPE_CALL_TIMEOUT.as_secs());
     let pid = pid.to_string();
-    let description = format!("rho daemon for {}", home.display());
+    let description = format!("rho for {}", home.display());
     let mut request = user_manager_request("busctl");
     request.args([
         &timeout,

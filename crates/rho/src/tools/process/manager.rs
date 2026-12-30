@@ -18,15 +18,24 @@ use std::{
 use tokio::sync::{mpsc, Notify};
 use uuid::Uuid;
 
+#[cfg(target_os = "linux")]
+#[path = "manager_linux.rs"]
+mod linux;
 #[cfg(test)]
 #[path = "manager_tests.rs"]
 mod tests;
 struct Inner {
+    #[cfg(target_os = "linux")]
+    helpers: Option<super::helper::Binding>,
+    #[cfg(target_os = "linux")]
+    detached: bool,
     records: HashMap<String, SharedRecord>,
     limits: ProcessLimits,
 }
 #[derive(Clone)]
 pub struct ProcessManager {
+    #[cfg(target_os = "linux")]
+    binding: Arc<tokio::sync::Mutex<()>>,
     inner: Arc<Mutex<Inner>>,
     environment: rho_tools::SharedProcessEnvironment,
     pub(super) exited: Arc<Notify>,
@@ -70,7 +79,13 @@ impl ProcessManager {
     ) -> Self {
         let exited = Arc::new(Notify::new());
         Self {
+            #[cfg(target_os = "linux")]
+            binding: Arc::default(),
             inner: Arc::new(Mutex::new(Inner {
+                #[cfg(target_os = "linux")]
+                helpers: None,
+                #[cfg(target_os = "linux")]
+                detached: false,
                 records: HashMap::new(),
                 limits,
             })),
@@ -162,7 +177,6 @@ impl ProcessManager {
         command: String,
         role: ProcessRole,
     ) -> Result<Snapshot, String> {
-        self.prune();
         // Build the spawn plan before registering a live record so setup failures
         // cannot leave a Starting entry with no completion.
         let mut cmd = command_from_execution(&execution)?;
@@ -182,6 +196,10 @@ impl ProcessManager {
 
         let id = Uuid::new_v4().to_string();
         let rec = Arc::new(Mutex::new(Record::new(id.clone(), command, role)));
+        #[cfg(target_os = "linux")]
+        let client;
+        #[cfg(target_os = "linux")]
+        let binding = self.binding.lock().await;
         {
             let mut inner = self.inner.lock().unwrap();
             let live = inner
@@ -192,9 +210,28 @@ impl ProcessManager {
             if live >= inner.limits.max_live {
                 return Err("live process limit reached".into());
             }
+            #[cfg(target_os = "linux")]
+            if inner.detached {
+                return Err("process manager detached".into());
+            }
+            inner.prune_for_start()?;
+            #[cfg(target_os = "linux")]
+            {
+                client = inner
+                    .helpers
+                    .as_ref()
+                    .map(|binding| binding.client(rec.clone(), self.exited.clone()));
+            }
             inner.records.insert(id.clone(), rec.clone());
         }
         self.started.notify_waiters();
+        #[cfg(target_os = "linux")]
+        {
+            drop(binding);
+            if let Some(client) = client {
+                return client.launch(cmd, execution, self.limits().max_bytes).await;
+            }
+        }
         spawn_owned(
             cmd,
             &rec,
@@ -269,14 +306,23 @@ impl ProcessManager {
     /// The conversation was saved with every answer the agent got so far:
     /// it is told of the ends among them, whatever becomes of the daemon.
     pub(crate) fn conversation_saved(&self) {
-        self.settle(|record| record.got != Got::NotYet);
+        self.settle(|record| !record.helper && record.got != Got::NotYet);
     }
 
     /// The conversation was saved with the notices it took, but maybe not
     /// with every answer its calls got: a turn that is cut off loses those of
     /// a script.
     pub(crate) fn notices_saved(&self) {
-        self.settle(|record| record.got == Got::AsNotice);
+        self.settle(|record| !record.helper && record.got == Got::AsNotice);
+    }
+
+    /// Only the helper claims included in the successful append, never
+    /// another answer or notice that arrived while the save was in flight.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn helper_results_saved(&self, ids: &[String]) {
+        if !ids.is_empty() {
+            self.settle(|record| record.helper && ids.contains(&record.id));
+        }
     }
 
     fn settle(&self, saved: impl Fn(&Record) -> bool) {
@@ -439,14 +485,13 @@ impl ProcessManager {
     }
 
     pub async fn shutdown(&self) {
-        let records = self
-            .inner
-            .lock()
-            .unwrap()
-            .records
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+        let records = {
+            let inner = self.inner.lock().unwrap();
+            let records = inner.records.values();
+            #[cfg(target_os = "linux")]
+            let records = records.filter(|r| !inner.detached || !r.lock().unwrap().helper);
+            records.cloned().collect::<Vec<_>>()
+        };
         let requests = records
             .iter()
             .filter_map(|record| record.lock().unwrap().stop.clone())
@@ -511,6 +556,7 @@ impl ProcessManager {
                     started: record.started,
                     role: record.role,
                     told: record.told,
+                    helper: record.helper,
                     stop_asked: record.stop_asked,
                     summary: super::LiveProcessSummary {
                         process_id: record.id.clone(),
@@ -607,9 +653,11 @@ impl ProcessManager {
 
     /// Lists `record`, of a process that runs already.
     pub(super) fn adopt(&self, record: SharedRecord) {
-        self.prune();
         let id = record.lock().unwrap().id.clone();
-        self.inner.lock().unwrap().records.insert(id, record);
+        let mut inner = self.inner.lock().unwrap();
+        // A handover is already running and cannot be refused.
+        inner.prune();
+        inner.records.insert(id, record);
         self.started.notify_waiters();
     }
 
@@ -622,27 +670,45 @@ impl ProcessManager {
             .cloned()
             .ok_or_else(|| "unknown process_id".into())
     }
-    fn prune(&self) {
-        let mut i = self.inner.lock().unwrap();
-        let retention = i.limits.retention;
-        i.records.retain(|_, r| {
-            r.lock()
-                .unwrap()
-                .completed
-                .is_none_or(|t| t.elapsed() < retention)
+}
+
+impl Inner {
+    fn prune_for_start(&mut self) -> Result<(), String> {
+        self.prune();
+        #[cfg(target_os = "linux")]
+        if self.helpers.is_some() && self.records.len() >= self.limits.max_records {
+            return Err(format!(
+                "process record limit is {}; starting another needs {}. Wait for running processes to finish and their results to be saved",
+                self.limits.max_records,
+                self.records.len() + 1,
+            ));
+        }
+        Ok(())
+    }
+
+    fn prune(&mut self) {
+        let limit = self.limits.max_records;
+        #[cfg(target_os = "linux")]
+        let limit = limit.saturating_sub(usize::from(self.helpers.is_some()));
+        let retention = self.limits.retention;
+        self.records.retain(|_, record| {
+            let mut record = record.lock().unwrap();
+            record.completed.is_none_or(|t| t.elapsed() < retention) || !record.evict()
         });
-        if i.records.len() > i.limits.max_records {
-            let mut done = i
+        if self.records.len() > limit {
+            let mut done = self
                 .records
                 .iter()
-                .filter_map(|(k, r)| r.lock().unwrap().completed.map(|t| (k.clone(), t)))
+                .filter_map(|(id, r)| r.lock().unwrap().completed.map(|t| (id.clone(), t)))
                 .collect::<Vec<_>>();
             done.sort_by_key(|x| x.1);
-            for (k, _) in done
-                .into_iter()
-                .take(i.records.len() - i.limits.max_records)
-            {
-                i.records.remove(&k);
+            for (id, _) in done {
+                if self.records.len() <= limit {
+                    break;
+                }
+                if self.records[&id].lock().unwrap().evict() {
+                    self.records.remove(&id);
+                }
             }
         }
     }
@@ -717,7 +783,7 @@ pub(super) async fn ended(record: &SharedRecord) {
         // after the look isn't missed.
         let changed = {
             let record = record.lock().unwrap();
-            if terminal(record.state) {
+            if terminal(record.state) || (record.helper && record.stop.is_none()) {
                 return;
             }
             record.notify.clone().notified_owned()

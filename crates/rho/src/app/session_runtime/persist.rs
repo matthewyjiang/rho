@@ -349,7 +349,9 @@ impl SessionRuntime {
         let turn = TurnMark::settling(store.lock_display().next_save, settled);
         let marks = std::mem::take(&mut pending.marks);
         self.started_sessions.commit(snapshot, |snapshot| {
-            stored.save_turn(snapshot, &pending.rows, marks, turn)
+            store.read_ends.save_with_processes(turn, |turn| {
+                stored.save_turn(snapshot, &pending.rows, marks, turn)
+            })
         })?;
         let saved = store.lock_display().mark_written(pending);
         saved.iter().for_each(Receipt::run);
@@ -624,7 +626,9 @@ impl CheckpointStore {
             let turn = self.lock_display().next_save.into();
             let marks = std::mem::take(&mut pending.marks);
             self.state.started_sessions.commit(snapshot, |snapshot| {
-                stored.save_turn(snapshot, &pending.rows, marks, turn)
+                self.read_ends.save_with_processes(turn, |turn| {
+                    stored.save_turn(snapshot, &pending.rows, marks, turn)
+                })
             })?;
             let saved = self.lock_display().mark_written(pending);
             saved.iter().for_each(Receipt::run);

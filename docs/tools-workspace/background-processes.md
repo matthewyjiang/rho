@@ -10,7 +10,13 @@ done. Use this for long-running servers, watchers, and other work that should
 outlive a single foreground `bash` or `powershell` call.
 
 The [daemon](/daemon) owns these processes, so they run on after you quit the
-terminal UI. Its shutdown cleans them up, and records do not survive a restart. The interactive TUI shows live
+terminal UI. `rho daemon stop` stops them. On Linux, tasks and services started
+with `process` in a saved session running Rho’s own agent survive a daemon
+restart, update or crash. They keep the same id and output cursor. Without a
+[daemon](/daemon) for 30 minutes, the helper stops the command. A shorter
+command timeout still applies. Output stays in memory, not in a log file.
+
+The interactive TUI shows live
 processes in the activity rail as command, freshness (`running`, or `quiet …`
 after 60s of silence), and elapsed time. It does not show the short process
 id. A finished job keeps its exit verdict until its result reaches the
@@ -187,7 +193,7 @@ The `process` tool does not provide:
 - stdin writes after start
 - process listing as its own action
 - a pseudo-terminal or interactive TUI inside the child
-- persistent sessions across Rho restarts
+- persistent shells or recovery after reboot
 - pane or session orchestration
 
 Commands that need a real terminal, interactive prompts, or durable attachable

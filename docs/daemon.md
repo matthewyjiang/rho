@@ -33,7 +33,13 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 
 A daemon keeps a connection up with each machine linked with it, dialing the other's bridge whenever the two aren't connected, and takes the connections a linked machine dials through its own bridge ([Staying connected](/mesh#staying-connected)). Its log says when each linked machine comes online and goes offline. When it stops, and on Linux and macOS before its machine sleeps, it tells each linked machine it is connected to, which then lists it asleep or stopped rather than unreachable. The bridge hands the daemon each connection a linked machine dialed with a key the daemon mints each time it starts, in `daemon/reverse.key` in the rho home.
 
-Stopping the daemon also ends the commands and background processes your sessions started, with [what those started](/tools-workspace/background-processes#what-ends-with-a-command). If the daemon crashes or you kill it with `SIGKILL`, those processes keep running.
+`rho daemon stop` ends commands and background processes too, with [what those started](/tools-workspace/background-processes#what-ends-with-a-command).
+
+On Linux, a saved session running Rho’s own agent keeps tasks and services started with `process` across a daemon restart, update or crash. A helper keeps the command running, with its original deadline and recent output in memory. The next daemon in the same Rho home reconnects without running the command again. A task’s confirmed exit can wake its session even after a crash. A service’s result waits for the next turn.
+
+The daemon reads the process receipts before it starts serving. It reconnects when a client opens the session, or opens the session itself after the first [unload period](#unloading-idle-sessions) if no client does. This wait counts toward the **30 minutes from disconnect**: if the helper has not reconnected by then, it stops the command and the agent is told why. This also applies if `rho daemon stop` has to kill a hung daemon before it can tell the helper to stop. A reboot, logout or external service manager can end the helper sooner. Under systemd, Rho asks for a separate user scope; if the move fails, `systemctl --user restart` of a unit that kills its whole control group can kill the command too.
+
+This does not cover foreground commands moved to the background automatically, kept shells, unsaved sessions or other runtimes. If the daemon crashes, commands it supervised directly may still run without a waiter.
 
 On Linux and macOS, a stop or restart waits up to 45 extra seconds if rho is renewing a sign-in. The provider may have invalidated the old sign-in already, so the daemon saves the replacement before the next daemon starts. `rho run` and `rho workflow` give renewals the same time on exit. If the wait runs out, you may need to sign in again. With no renewal there is no extra wait. On Windows, renewals share the existing two seconds for shutdown.
 
@@ -43,7 +49,7 @@ After releasing its lock, the daemon normally exits within about two seconds and
 
 ### Background processes and subagents a stop ends {#lost-processes}
 
-The next daemon tells each session's agent which background processes and subagents the last one took from it, once. For a process, the agent reads that a stop or restart ended it, or, after a crash, that it may still be running and Rho can no longer read or stop it. A subagent never outlives its daemon. The agent reads which session holds what it did so far, where it can read it and let it go on with the `sessions` tool. A subagent on another runtime, such as Claude Code, has to be started again.
+For work that did not reconnect, the next daemon tells each session’s agent which background processes and subagents the last one took from it, once. For a process, the agent reads that a stop or restart ended it, or, after a crash, that it may still be running and Rho can no longer read or stop it. A subagent never outlives its daemon. The agent reads which session holds what it did so far, where it can read it and let it go on with the `sessions` tool. A subagent on another runtime, such as Claude Code, has to be started again.
 
 Work that had ended by itself just before, without the agent having heard, is told with its exit code or result.
 

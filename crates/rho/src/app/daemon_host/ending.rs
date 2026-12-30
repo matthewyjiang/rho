@@ -58,13 +58,35 @@ impl DaemonHost {
     /// Returns whether all of it finished in time: a turn stuck past the
     /// budget still holds processes only exiting ends.
     pub(in crate::app) async fn stop_sessions(&self, stop_requested: Instant) -> bool {
-        let (drained, (), (), (), ()) = tokio::join!(
+        #[cfg(target_os = "linux")]
+        let unbound = if self
+            .sessions
+            .stop_helpers
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            self.sessions.unbound_processes()
+        } else {
+            self.sessions.detach_processes();
+            Vec::new()
+        };
+        let (drained, (), (), (), (), stopped) = tokio::join!(
             self.sessions.stop(self.shutdown.ending(), stop_requested),
             self.work.installs.stopped(),
             self.work.guest_installs.stopped(),
             self.logins.agents_stopped(),
-            self.machine.shells().kept.stop()
+            self.machine.shells().kept.stop(),
+            async {
+                #[cfg(target_os = "linux")]
+                if !unbound.is_empty() {
+                    let (_, limit) = drain_timeout(Ending::Stop);
+                    let stop = self.sessions.stop_unbound_processes(unbound);
+                    return tokio::time::timeout_at(stop_requested + limit, stop)
+                        .await
+                        .unwrap_or(false);
+                }
+                true
+            }
         );
-        drained
+        drained && stopped
     }
 }

@@ -316,11 +316,26 @@ impl SessionBackground {
             .unwrap_or_else(PoisonError::into_inner);
         let sources = self.sources();
         let session = self.session_id.as_str();
+        #[cfg(target_os = "linux")]
+        let mut receipts = Vec::new();
         let processes = sources
             .processes
             .iter()
             .flat_map(ProcessManager::kept_summaries)
-            .map(|kept| {
+            .filter(|kept| {
+                if kept.helper && !kept.told {
+                    #[cfg(target_os = "linux")]
+                    history.track_process(&kept.summary.process_id);
+                    return false;
+                }
+                true
+            })
+            .map(|mut kept| {
+                if kept.helper {
+                    #[cfg(target_os = "linux")]
+                    receipts.push(kept.summary.process_id.clone());
+                    kept.summary.command = "background process".into();
+                }
                 let sighting = Sighting::new(process_work(kept.summary), kept.started)
                     .stop_asked(kept.stop_asked);
                 match (kept.told, kept.role) {
@@ -343,12 +358,14 @@ impl SessionBackground {
                     false => sighting.untold(LostKind::Task),
                 }
             });
-        history.observe(
-            &processes
-                .chain(workflows)
-                .chain(subagents)
-                .collect::<Vec<_>>(),
-        );
+        let sightings = processes
+            .chain(workflows)
+            .chain(subagents)
+            .collect::<Vec<_>>();
+        if history.observe(&sightings) {
+            #[cfg(target_os = "linux")]
+            history.retire_processes(&receipts);
+        }
     }
 
     /// Keeps the ends the agent was not told of for its next turn, as the idle

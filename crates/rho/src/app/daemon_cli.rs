@@ -440,6 +440,8 @@ async fn run_foreground(
     );
     // Connections made meanwhile wait: serving starts after.
     host.recover_worktree_deletes().await;
+    #[cfg(target_os = "linux")]
+    host.scan_processes().await;
     // Not awaited: a credential store that waits, as a keychain asking to
     // trust a new binary does, must not hold the daemon's start. Until it
     // reads, hellos don't name push.
@@ -477,6 +479,11 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         async move { host.run_saved_queues(unload_idle_after).await }
     });
+    #[cfg(target_os = "linux")]
+    let processes = {
+        let host = Arc::clone(&host);
+        tokio::spawn(async move { host.recover_processes(unload_idle_after).await })
+    };
     let lost_tasks = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.wake_for_lost_tasks(unload_idle_after).await })
@@ -600,6 +607,8 @@ async fn run_foreground(
     kept_up.abort();
     pull_request_polls.abort();
     triggers.abort();
+    #[cfg(target_os = "linux")]
+    processes.abort();
     lost_tasks.abort();
     bot.abort();
     worktree_prunes.abort();

@@ -1,8 +1,8 @@
 //! A session's ended background work through a real daemon: a client that
 //! connects only once the work ended, and the daemon unloaded the session,
 //! lists how each piece ended, and still does after the daemon restarts;
-//! past the cap the oldest is dropped, and the answer says so. A process the
-//! daemon's restart took from a session wakes its agent in the next daemon.
+//! past the cap the oldest is dropped, and the answer says so. On platforms where a
+//! restart ends processes, the next daemon reports the loss.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -16,7 +16,7 @@ use super::sessions::{
 };
 
 /// The fixture that makes the tool calls a prompt spells out as JSON.
-const MODE: &str = "tool-call";
+pub(super) const MODE: &str = "tool-call";
 
 /// The daemon's flags: it unloads a session idle this long.
 const DAEMON_ARGS: &[&str] = &UNLOAD_SOON;
@@ -67,7 +67,7 @@ fn ended(listed: &SessionBackgroundEndedResponse) -> Vec<Ended> {
     ended
 }
 
-async fn list(client: &Client, session: &SessionId) -> SessionBackgroundEndedResponse {
+pub(super) async fn list(client: &Client, session: &SessionId) -> SessionBackgroundEndedResponse {
     client
         .request::<SessionBackgroundEnded>(&SessionBackgroundEndedParams::new(session.clone()))
         .await
@@ -84,7 +84,7 @@ fn process(id: &str, command: &str) -> Value {
 }
 
 /// Restarts the sandbox's daemon, and connects to the new one.
-async fn restart(sandbox: &Sandbox) -> Client {
+pub(super) async fn restart(sandbox: &Sandbox) -> Client {
     let status = sandbox
         .rho(MODE)
         .args(["daemon", "restart"])
@@ -94,7 +94,7 @@ async fn restart(sandbox: &Sandbox) -> Client {
     sandbox.connect().await
 }
 
-fn stop(sandbox: &Sandbox) {
+pub(super) fn stop(sandbox: &Sandbox) {
     let stop = sandbox.rho(MODE).args(["daemon", "stop"]).status().unwrap();
     assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
 }
@@ -155,7 +155,16 @@ async fn ended_background_work_is_listed_to_a_client_that_came_later() {
         (ended(&listed), listed.dropped, listed.limit),
         (
             vec![
-                done("process", Some("exit 3"), Some(3), false),
+                done(
+                    "process",
+                    Some(if cfg!(target_os = "linux") {
+                        "background process"
+                    } else {
+                        "exit 3"
+                    }),
+                    Some(3),
+                    false
+                ),
                 done("subagent", None, None, true),
                 done("workflow", Some("daemon-run"), None, false),
             ],
@@ -210,7 +219,11 @@ async fn ended_background_work_is_listed_to_a_client_that_came_later() {
             &BackgroundItem::Process {
                 id: "older-1".to_owned()
             },
-            Some("exit 0"),
+            Some(if cfg!(target_os = "linux") {
+                "background process"
+            } else {
+                "exit 0"
+            }),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -223,6 +236,7 @@ async fn ended_background_work_is_listed_to_a_client_that_came_later() {
 // session with only a service is not woken. Before this the agent waited
 // for its task for good.
 // Owner: daemon wake for lost background tasks.
+#[cfg(not(target_os = "linux"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_task_a_restart_ended_wakes_its_session_once() {
     let sandbox = Sandbox::new();
@@ -290,6 +304,7 @@ async fn a_task_a_restart_ended_wakes_its_session_once() {
 // took from it with that prompt. Before this it waited for a person's prompt,
 // which a lead's worker may never get.
 // Owner: daemon ended background work.
+#[cfg(not(target_os = "linux"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn another_sessions_prompt_tells_of_a_task_a_crash_took() {
     let sandbox = Sandbox::new();
@@ -399,7 +414,14 @@ async fn a_result_nobody_heard_outlives_an_idle_unload() {
     // it answered before it ended.
     let notices = || {
         let records = sandbox.session_records(&session);
-        let told = |record: &&Value| record.to_string().contains("exited with code 3");
+        let told = |record: &&Value| {
+            let text = record.to_string();
+            if cfg!(target_os = "linux") {
+                text.contains("Failed (exit 3)")
+            } else {
+                text.contains("exited with code 3")
+            }
+        };
         records.iter().filter(told).count()
     };
     let mut heard = Vec::new();

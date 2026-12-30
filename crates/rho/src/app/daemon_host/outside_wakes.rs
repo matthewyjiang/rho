@@ -5,6 +5,16 @@
 use std::time::Duration;
 
 impl super::DaemonHost {
+    #[cfg(target_os = "linux")]
+    pub(in crate::app) async fn scan_processes(&self) {
+        self.sessions.scan_processes().await;
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::app) async fn recover_processes(&self, reconnect: Duration) {
+        self.sessions.recover_processes(reconnect).await;
+    }
+
     /// Polls the sessions' pull requests, tells their clients when they
     /// change, and tells a session's as its work is over, until the daemon
     /// starts stopping. News opens no closed session until clients had

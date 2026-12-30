@@ -77,6 +77,8 @@ mod windows;
 #[cfg(windows)]
 use windows as imp;
 
+#[cfg(target_os = "linux")]
+pub(crate) use imp::isolate_process_helper;
 pub(crate) use imp::uploads;
 pub(crate) use imp::{
     account_lock_path, create_private_file, limit_memory_arenas, lock_account_file, login_session,

@@ -174,8 +174,8 @@ pub(super) const KEEP_WARM_DAEMON_GONE_SCENARIO: Scenario = Scenario::new(
     /*smoke*/ false,
 );
 
-// Covers: a daemon that restarts or stops ends its processes, and with them
-// the warming, without a last report: the counter must go anyway.
+// Covers: cache warming belongs to the old daemon, even when the command
+// survives. The counter must go without a last report.
 // Owner: interactive TUI as a daemon client
 #[cfg(unix)]
 pub(super) fn run_daemon_gone(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
@@ -194,8 +194,9 @@ pub(super) fn run_daemon_gone(runner: &ScenarioRunner) -> Result<ScenarioOutcome
     let mut harness = spawn()?;
     let result = (|| -> Result<()> {
         for (command, told) in [
-            // The restarted daemon tells of the process it ended. That starts a
-            // turn, which may replace the status "reconnected" before it shows.
+            #[cfg(target_os = "linux")]
+            ("restart", "reconnected to rho daemon"),
+            #[cfg(not(target_os = "linux"))]
             ("restart", "Ended with the daemon"),
             ("stop", "the rho daemon stopped"),
         ] {
@@ -215,6 +216,11 @@ pub(super) fn run_daemon_gone(runner: &ScenarioRunner) -> Result<ScenarioOutcome
                 home.daemon_log()
             );
             harness.wait_for_text(told, STREAM)?;
+            #[cfg(target_os = "linux")]
+            if command == "restart" {
+                harness.wait_for_text("1 process running", STREAM)?;
+                harness.wait_for_text(HELD_FIFO, STREAM)?;
+            }
             harness.wait_for_text_gone("warming cache", SETTLE)?;
             let code = harness.quit_with_exit_command()?;
             ensure!(code == 0, "the TUI exited with code {code}");

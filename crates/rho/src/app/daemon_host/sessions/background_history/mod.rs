@@ -70,6 +70,8 @@ const RECORD_VERSION: u32 = 1;
 pub(super) struct BackgroundHistory(Arc<Shared>);
 
 struct Shared {
+    #[cfg(target_os = "linux")]
+    processes: std::sync::OnceLock<crate::tools::process::helper::Inventory>,
     /// Where subagents' runs are kept.
     rho_home: PathBuf,
     /// `None` when the directory could not be made: records then live only
@@ -136,6 +138,13 @@ pub(super) struct LoadHistory {
 }
 
 impl BackgroundHistory {
+    #[cfg(target_os = "linux")]
+    pub(super) fn processes(
+        &self,
+    ) -> &std::sync::OnceLock<crate::tools::process::helper::Inventory> {
+        &self.0.processes
+    }
+
     /// The records in the state dir of the daemon of `rho_home`. A directory
     /// that cannot be made is logged, and the records are kept in memory
     /// only.
@@ -148,6 +157,8 @@ impl BackgroundHistory {
             })
             .ok();
         Self(Arc::new(Shared {
+            #[cfg(target_os = "linux")]
+            processes: Default::default(),
             rho_home: rho_home.to_path_buf(),
             files,
             unloaded: Mutex::default(),
@@ -421,11 +432,36 @@ impl Shared {
 impl LoadHistory {
     /// Takes in `sightings`, all the load's tools keep of their work now,
     /// and writes the record when that changed it.
-    pub(super) fn observe(&self, sightings: &[Sighting]) {
+    pub(super) fn observe(&self, sightings: &[Sighting]) -> bool {
         let mut state = self.history.state();
         let now = super::super::jobs::unix_now();
-        if state.record.observe(self.load, sightings, now) {
-            state.save(&self.history.session);
+        if !state.record.observe(self.load, sightings, now) {
+            return false;
+        }
+        let session = &self.history.session;
+        if let Err(error) = state.write(session, WriteDurability::Replaceable) {
+            tracing::warn!(%session, %error, "could not save the session's ended background work");
+            return false;
+        }
+        state.files.is_some()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn track_process(&self, id: &str) {
+        if let Some(inventory) = self.shared.processes.get() {
+            inventory.track(&self.history.session, id);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn retire_processes(&self, receipts: &[String]) {
+        let Some(inventory) = self.shared.processes.get() else {
+            return;
+        };
+        for id in receipts {
+            if let Err(error) = inventory.retire(&self.shared.rho_home, &self.history.session, id) {
+                tracing::warn!(%id, %error, "could not retire a delivered process result");
+            }
         }
     }
 

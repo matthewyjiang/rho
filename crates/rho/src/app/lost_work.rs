@@ -23,6 +23,7 @@ use std::{
 use super::{lost_processes::LostProcess, lost_subagents::LostSubagent};
 use crate::{
     app::{subagent_manager::SubagentManager, triggers::TriggerInbox},
+    session::settled_turn::TurnMark,
     tools::process::ProcessManager,
 };
 
@@ -206,6 +207,25 @@ pub(crate) struct ReadEnds {
 }
 
 impl ReadEnds {
+    /// Commit helper claims with the result. Only settle those exact IDs,
+    /// not whatever happens to be pending by the time the append returns.
+    pub(crate) fn save_with_processes(
+        &self,
+        turn: TurnMark,
+        save: impl FnOnce(TurnMark) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        #[cfg(target_os = "linux")]
+        if let Some(processes) = &self.processes {
+            let mut turn = turn;
+            let ids = processes.pending_helper_results(turn.interrupted());
+            turn.consumed_processes = ids.clone();
+            save(turn)?;
+            processes.helper_results_saved(&ids);
+            return Ok(());
+        }
+        save(turn)
+    }
+
     /// The conversation was saved with all the agent read so far.
     pub(crate) fn conversation_saved(&self) {
         if let Some(processes) = &self.processes {

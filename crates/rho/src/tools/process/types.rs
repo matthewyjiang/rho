@@ -186,6 +186,8 @@ pub(crate) struct HostProcessView {
 /// A process the manager still keeps, as the daemon records it.
 #[derive(Clone, Debug)]
 pub(crate) struct KeptProcess {
+    /// Started under a helper, including after delivery.
+    pub(crate) helper: bool,
     pub(crate) started: std::time::Instant,
     pub(crate) role: ProcessRole,
     /// The saved conversation has its end.

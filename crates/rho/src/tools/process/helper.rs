@@ -33,13 +33,29 @@ mod tests;
 const VERSION: u8 = 1;
 const STOP: u8 = 1;
 const ACK: u8 = 2;
+const STOP_NOW: u8 = 3;
+
+#[cfg(target_os = "linux")]
+#[path = "helper_client.rs"]
+mod client;
+#[cfg(target_os = "linux")]
+pub(crate) use client::stop_unbound;
+#[cfg(target_os = "linux")]
+#[path = "helper_receipts.rs"]
+mod receipts;
+#[cfg(target_os = "linux")]
+pub(super) use client::Binding;
+#[cfg(target_os = "linux")]
+pub(crate) use receipts::Inventory;
 
 /// Only sent once, on an inherited socket. The helper runs in the Rho home.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Start {
     session: String,
     id: String,
     service: bool,
+    #[serde(default)]
+    label: String,
     cwd: Vec<u8>,
     program: Vec<u8>,
     argv0: Vec<u8>,
@@ -76,7 +92,8 @@ async fn start() -> io::Result<()> {
     if !rho_local_ipc::peer_is_owner(&initial, rho_local_ipc::current_uid()) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    let spec: Start = timeout(STOP_GRACE, async {
+    // Allow another grace interval for the daemon to move us into a scope.
+    let spec: Start = timeout(STOP_GRACE * 2, async {
         if initial.read_u8().await? != VERSION {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -113,14 +130,15 @@ async fn start() -> io::Result<()> {
         max_bytes: spec.max_bytes,
         ..ProcessLimits::default()
     };
-    let owner = Owner::bind(Path::new("."), spec.session, id, spec.service)?;
+    let mut owner = Owner::bind(Path::new("."), spec.session, id, spec.service)?;
+    owner.label = spec.label;
     owner.run(command, spec.timeout, limits, initial).await
 }
 
 #[derive(Serialize, Deserialize)]
-struct Receipt {
+pub(crate) struct Receipt {
     session: String,
-    id: String,
+    pub(crate) id: String,
     service: bool,
     started: SystemTime,
     end: Option<End>,
@@ -136,6 +154,7 @@ struct End {
 }
 
 struct Owner {
+    label: String,
     receipt: Receipt,
     path: PathBuf,
     socket: PathBuf,
@@ -161,6 +180,7 @@ impl Owner {
         let socket = dir.join(id.simple().to_string());
         let listener = UnixListener::bind(&socket)?;
         let owner = Self {
+            label: String::new(),
             path: socket.with_extension("json"),
             socket,
             listener,
@@ -224,7 +244,7 @@ impl Owner {
         };
         let record = Arc::new(Mutex::new(Record::new(
             self.receipt.id.clone(),
-            String::new(),
+            std::mem::take(&mut self.label),
             role,
         )));
         let retention = limits.retention;
@@ -237,6 +257,18 @@ impl Owner {
             &exited,
             super::supervisor::Drain::Bounded,
         );
+        // The sandbox can disappear with no daemon left to stop its helpers.
+        #[cfg(debug_assertions)]
+        crate::daemon::test_owner::stop_when_gone({
+            let record = record.clone();
+            move || {
+                stop(&record, Duration::ZERO);
+                tokio::spawn(async move {
+                    super::manager::ended(&record).await;
+                    std::process::exit(0);
+                });
+            }
+        });
         let hello =
             serde_json::to_vec(&(VERSION, self.home, &self.receipt.session, &self.receipt.id))?;
         // An exit may arrive halfway through a reconnect. Keep that stream.
@@ -344,6 +376,7 @@ async fn serve(stream: UnixStream, mut cursor: u64, record: &SharedRecord) -> io
             result = &mut follow, if !sent => { result?; sent = true; }
             message = read.read_u8() => match message? {
                 STOP => stop(record, STOP_GRACE),
+                STOP_NOW => stop(record, Duration::ZERO),
                 ACK if sent => return Ok(ACK),
                 _ => return Err(io::ErrorKind::InvalidData.into()),
             },

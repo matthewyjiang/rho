@@ -247,6 +247,10 @@ mod child_delivery;
 #[path = "support/daemon_ended_background.rs"]
 mod ended_background;
 
+#[cfg(target_os = "linux")]
+#[path = "support/daemon_process_recovery.rs"]
+mod process_recovery;
+
 #[path = "support/daemon_agents.rs"]
 mod agents;
 #[path = "support/daemon_config.rs"]

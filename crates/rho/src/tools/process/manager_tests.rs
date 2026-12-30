@@ -184,6 +184,63 @@ fn live_summaries_freeze_terminal_rows_at_completion() {
     );
 }
 
+// Covers: a terminal poll can be the only copy of a helper claim when
+// another start needs its slot. Owner: manager retention and settlement.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn terminal_helper_claim_holds_its_slot_until_saved() {
+    use crate::app::lost_work::ReadEnds;
+    use crate::session::settled_turn::TurnSave;
+
+    let (manager, record) = manager_with_record(State::Exited);
+    let home = tempfile::tempdir().unwrap();
+    let session = rho_sdk::SessionId::from_string("fixture").unwrap();
+    {
+        let mut inner = manager.inner.lock().unwrap();
+        inner.helpers = Some(super::super::helper::Binding::new(home.path(), &session));
+        inner.limits.max_records = 1;
+        let mut record = record.lock().unwrap();
+        record.helper = true;
+        record.completed = Some(Instant::now());
+        record.chunks.push_back(RetainedChunk {
+            chunk: Chunk {
+                cursor: 0,
+                stream: super::super::Stream::Stdout,
+                text: "text".into(),
+            },
+            byte_cost: 4,
+        });
+        record.next = 1;
+    }
+    manager.poll("fixture", None, Duration::ZERO).await.unwrap();
+    let error = manager.inner.lock().unwrap().prune_for_start().unwrap_err();
+    assert!(error.contains("process record limit"));
+    assert!(
+        manager
+            .poll("fixture", None, Duration::ZERO)
+            .await
+            .unwrap()
+            .truncated
+    );
+
+    let ends = ReadEnds {
+        processes: Some(manager.clone()),
+        subagents: None,
+        lost: None,
+        triggers: None,
+    };
+    let failed = ends.save_with_processes(TurnSave::Step.into(), |_| anyhow::bail!("disk full"));
+    assert!(failed.is_err());
+    manager.conversation_saved();
+    ends.save_with_processes(TurnSave::Step.into(), |turn| {
+        assert_eq!(turn.consumed_processes, vec!["fixture".to_owned()]);
+        Ok(())
+    })
+    .unwrap();
+    manager.inner.lock().unwrap().prune_for_start().unwrap();
+    assert!(manager.get("fixture").is_err());
+}
+
 fn manager_with_record(state: State) -> (ProcessManager, SharedRecord) {
     let manager = ProcessManager::new(ProcessLimits::default());
     let role = ProcessRole::Task {

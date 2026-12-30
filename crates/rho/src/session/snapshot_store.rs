@@ -310,6 +310,26 @@ impl Session {
             .ok_or_else(|| anyhow::anyhow!("set_leaf produced no mirrored index record"))
     }
 
+    /// Intersect with outstanding receipts on reopen. Even a receipt whose
+    /// cleanup failed long ago counts, including on a branch since left.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn consumed_processes(
+        &self,
+        pending: impl Fn(&str) -> bool,
+    ) -> anyhow::Result<Vec<String>> {
+        self.with_session_tree(|tree| {
+            let mut consumed = Vec::new();
+            for node in tree.nodes_in_storage_order() {
+                for id in &node.turn().consumed_processes {
+                    if pending(id) && !consumed.contains(id) {
+                        consumed.push(id.clone());
+                    }
+                }
+            }
+            Ok(consumed)
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn session_tree(&self) -> anyhow::Result<SessionTree> {
         self.with_session_tree(|tree| {

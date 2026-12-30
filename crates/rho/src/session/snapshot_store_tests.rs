@@ -49,6 +49,33 @@ pub(in crate::session) fn create_session() -> (tempfile::TempDir, tempfile::Temp
     (root, cwd, session)
 }
 
+// Covers: a daemon can die after the append but before receipt cleanup.
+// Owner: session storage; reopening must find the UUID with the result.
+#[cfg(target_os = "linux")]
+#[test]
+fn process_consumption_survives_an_interrupted_commit() -> anyhow::Result<()> {
+    let (root, cwd, session) = create_session();
+    let id = session.id().to_owned();
+    let process = uuid::Uuid::new_v4().to_string();
+    session.save_snapshot(&snapshot(&session, 1, Vec::new()), &[])?;
+    let pending = |candidate: &str| candidate == process;
+    assert!(session.consumed_processes(pending)?.is_empty());
+
+    let result = snapshot(&session, 2, vec![Message::user_text("task ended")]);
+    let mut turn = TurnMark::from(TurnSave::Step);
+    turn.consumed_processes.push(process.clone());
+    session.interrupt_next_append_for_tests(super::Interrupted::Fails);
+    assert!(session
+        .save_turn(&result, result.history(), DisplayMarks::default(), turn)
+        .is_err());
+    drop(session);
+
+    let (reopened, history) = Session::open_by_id_in_root(root.path(), cwd.path(), &id)?;
+    assert_eq!(history.len(), 1);
+    assert_eq!(reopened.consumed_processes(pending)?, vec![process]);
+    Ok(())
+}
+
 // Covers: the durable pre-turn baseline is a session start, not a phantom turn.
 // Owner: session tree projection; assert classification, not picker label copy.
 #[test]
