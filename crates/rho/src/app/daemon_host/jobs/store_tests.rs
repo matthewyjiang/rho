@@ -395,10 +395,10 @@ fn a_stop_out_of_time_leaves_every_record_to_the_next_daemon() {
     });
     ends.recv_timeout(Duration::from_secs(30)).unwrap();
     let all = next();
-    let writer = Arc::downgrade(&store.writer.disk);
+    let writer_is_alive = store.writer.is_alive_probe();
     drop(store);
     drop(release);
-    while writer.strong_count() > 0 {
+    while writer_is_alive() {
         std::thread::yield_now();
     }
 

@@ -174,13 +174,13 @@ impl Deletion {
         // A failed recursive removal may have unlinked only the transcript.
         if parent != self.workspace {
             match std::fs::symlink_metadata(parent) {
-                Ok(meta) if meta.is_dir() => crate::daemon::sync_dir(parent)?,
+                Ok(meta) if meta.is_dir() => rho_atomic_file::sync_dir(parent)?,
                 Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => (),
                 Err(error) => return Err(error),
             }
         }
-        crate::daemon::sync_dir(&self.workspace)
+        rho_atomic_file::sync_dir(&self.workspace)
     }
 }
 

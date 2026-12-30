@@ -20,7 +20,7 @@ use std::{
 use tokio::sync::Notify;
 
 use super::{JobId, JobRecord};
-use crate::app::record_writer::RecordWriter;
+use rho_daemon_records::RecordWriter;
 
 /// The job records on disk. A change is queued for the thread that writes them
 /// ([`RecordWriter`]); who promises that one is saved waits for it with

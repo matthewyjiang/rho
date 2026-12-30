@@ -27,7 +27,7 @@ const RECORD_SUFFIX: &str = ".json";
 
 /// One directory of per-session record files, all in one format version.
 #[derive(Clone, Debug)]
-pub(crate) struct SessionFiles {
+pub struct SessionFiles {
     dir: PathBuf,
     /// The format of the files. A change to the record's shape that an
     /// older rho would misread bumps it; a file of another version is
@@ -63,7 +63,7 @@ impl SessionFiles {
     /// The files in `dir`, in format `version`, the directory created
     /// private: records name the user's sessions. `what` names them in the
     /// log.
-    pub(crate) fn open(dir: PathBuf, version: u32, what: &'static str) -> io::Result<Self> {
+    pub fn open(dir: PathBuf, version: u32, what: &'static str) -> io::Result<Self> {
         rho_atomic_file::create_private_dir(&dir)?;
         Ok(Self { dir, version, what })
     }
@@ -71,12 +71,15 @@ impl SessionFiles {
     /// Every session's record, in no particular order. An unreadable file
     /// is logged and skipped, and so is an unreadable directory: the
     /// daemon runs on without the records it cannot read.
-    pub(crate) fn load_all<T: DeserializeOwned>(&self) -> Vec<(SessionId, T)> {
+    pub fn load_all<T: DeserializeOwned>(&self) -> Vec<(SessionId, T)> {
         let what = self.what;
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(error) => {
-                tracing::warn!(dir = %self.dir.display(), %error, what, "could not list records");
+                tracing::warn!(
+                    target: "rho_coding_agent::app::session_files",
+                    dir = %self.dir.display(), %error, what, "could not list records"
+                );
                 return Vec::new();
             }
         };
@@ -85,7 +88,10 @@ impl SessionFiles {
             let path = match entry {
                 Ok(entry) => entry.path(),
                 Err(error) => {
-                    tracing::warn!(dir = %self.dir.display(), %error, what, "could not list records");
+                    tracing::warn!(
+                        target: "rho_coding_agent::app::session_files",
+                        dir = %self.dir.display(), %error, what, "could not list records"
+                    );
                     continue;
                 }
             };
@@ -99,7 +105,10 @@ impl SessionFiles {
             match self.read(&path, stem) {
                 Ok(record) => records.push(record),
                 Err(error) => {
-                    tracing::warn!(path = %path.display(), %error, what, "skipping unreadable record");
+                    tracing::warn!(
+                        target: "rho_coding_agent::app::session_files",
+                        path = %path.display(), %error, what, "skipping unreadable record"
+                    );
                 }
             }
         }
@@ -108,14 +117,17 @@ impl SessionFiles {
 
     /// `session`'s record; `None` when it has no file, or one that is
     /// logged and skipped as unreadable.
-    pub(crate) fn load<T: DeserializeOwned>(&self, session: &SessionId) -> Option<T> {
+    pub fn load<T: DeserializeOwned>(&self, session: &SessionId) -> Option<T> {
         let path = self.path_of(session).ok()?;
         match self.read(&path, session.as_str()) {
             Ok((_, record)) => Some(record),
             Err(UnreadableRecord::Io(error)) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => {
                 let what = self.what;
-                tracing::warn!(path = %path.display(), %error, what, "skipping unreadable record");
+                tracing::warn!(
+                    target: "rho_coding_agent::app::session_files",
+                    path = %path.display(), %error, what, "skipping unreadable record"
+                );
                 None
             }
         }
@@ -128,8 +140,8 @@ impl SessionFiles {
     /// # Errors
     ///
     /// When writing fails, or `InvalidInput` when `session` cannot name a
-    /// file in the store (see `file_name`).
-    pub(crate) fn save<T: Serialize>(
+    /// file in the store (see [`name_of`]).
+    pub fn save<T: Serialize>(
         &self,
         session: &SessionId,
         record: &T,
@@ -138,17 +150,13 @@ impl SessionFiles {
         let contents = self.contents(session, record)?;
         write_bytes_atomically_with_durability(&self.path_of(session)?, &contents, durability)?;
         match durability {
-            WriteDurability::Durable => crate::daemon::sync_dir(&self.dir),
+            WriteDurability::Durable => rho_atomic_file::sync_dir(&self.dir),
             WriteDurability::Replaceable => Ok(()),
         }
     }
 
     /// What `session`'s file holds for `record`.
-    pub(crate) fn contents<T: Serialize>(
-        &self,
-        session: &SessionId,
-        record: &T,
-    ) -> io::Result<Vec<u8>> {
+    pub fn contents<T: Serialize>(&self, session: &SessionId, record: &T) -> io::Result<Vec<u8>> {
         let file = RecordFileOut {
             version: self.version,
             session,
@@ -162,9 +170,9 @@ impl SessionFiles {
     /// Deletes `session`'s file, if it has one, and flushes the directory,
     /// so a later daemon does not load it. Called when the session is
     /// deleted.
-    pub(crate) fn forget(&self, session: &SessionId) -> io::Result<()> {
+    pub fn forget(&self, session: &SessionId) -> io::Result<()> {
         match fs::remove_file(self.path_of(session)?) {
-            Ok(()) => crate::daemon::sync_dir(&self.dir),
+            Ok(()) => rho_atomic_file::sync_dir(&self.dir),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error),
         }
@@ -205,8 +213,9 @@ impl SessionFiles {
 ///
 /// # Errors
 ///
-/// `InvalidInput` when `session` cannot name a file (see [`file_name`]).
-pub(crate) fn name_of(session: &SessionId) -> io::Result<String> {
+/// `InvalidInput` for empty IDs or characters other than ASCII letters,
+/// digits, `-` and `_`.
+pub fn name_of(session: &SessionId) -> io::Result<String> {
     file_name(session.as_str()).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,

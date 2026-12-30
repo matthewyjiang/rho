@@ -116,7 +116,7 @@ impl Store {
         };
         let bytes = serde_json::to_vec(&file)?;
         write_bytes_atomically_with_durability(&self.path, &bytes, WriteDurability::Durable)?;
-        self.path.parent().map_or(Ok(()), crate::daemon::sync_dir)
+        self.path.parent().map_or(Ok(()), rho_atomic_file::sync_dir)
     }
 
     pub(super) fn path(&self) -> &Path {

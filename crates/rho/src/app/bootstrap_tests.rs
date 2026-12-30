@@ -10,7 +10,7 @@ use rho_providers::model::ModelError;
 use super::{
     is_interactive_startup_unavailable_error, parse_first_run_override, runtime, Cli, SetupEntry,
 };
-use crate::blocking::in_place;
+use rho_daemon_records::in_place;
 
 // Covers: missing credentials or an unsupported provider must not abort
 // interactive startup; the TUI opens so the user can log in or switch.

@@ -55,7 +55,7 @@ fn marker(aside: &Path) -> PathBuf {
 
 fn mark_told(aside: &Path) -> io::Result<()> {
     fs::write(marker(aside), "")?;
-    aside.parent().map_or(Ok(()), crate::daemon::sync_dir)
+    aside.parent().map_or(Ok(()), rho_atomic_file::sync_dir)
 }
 
 impl Queues {

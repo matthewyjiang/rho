@@ -29,6 +29,20 @@ pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
     fs::create_dir_all(path)
 }
 
+/// Flushes the directory `path`, so the files created, renamed, or removed
+/// in it stay that way across a crash.
+#[cfg(unix)]
+pub fn sync_dir(path: &Path) -> std::io::Result<()> {
+    File::open(path)?.sync_all()
+}
+
+/// Nothing to flush: Windows does not open a directory as a file, and NTFS
+/// journals the directory entries a create, rename, or remove changes.
+#[cfg(windows)]
+pub fn sync_dir(_path: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// How hard an atomic write works to survive a power loss.
 ///
 /// Every variant keeps the same reader contract: a unique temp file is written

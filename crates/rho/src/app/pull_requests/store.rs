@@ -10,10 +10,7 @@ use std::{io, path::Path, sync::Arc};
 use rho_sdk::SessionId;
 
 use super::record::SessionRecord;
-use crate::app::{
-    record_writer::RecordWriter,
-    session_files::{name_of, SessionFiles},
-};
+use rho_daemon_records::{name_of, RecordWriter, SessionFiles};
 
 /// The format of a record file. A change to [`SessionRecord`]'s shape that
 /// an older rho would misread bumps it; a file of another version is

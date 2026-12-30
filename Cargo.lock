@@ -5209,6 +5209,7 @@ dependencies = [
  "rho-agent-tools",
  "rho-atomic-file",
  "rho-browser",
+ "rho-daemon-records",
  "rho-gateways",
  "rho-git",
  "rho-host-process",
@@ -5259,6 +5260,21 @@ dependencies = [
  "zbus",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "rho-daemon-records"
+version = "0.1.0"
+dependencies = [
+ "pretty_assertions",
+ "rho-atomic-file",
+ "rho-sdk",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

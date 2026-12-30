@@ -158,7 +158,6 @@ mod slow_disk {
             },
         },
         pull_requests::ScriptedForge,
-        session_files,
         session_runtime::HangUntilCancel,
     };
 
@@ -182,7 +181,7 @@ mod slow_disk {
         // Read once, before the record is one that waits.
         sessions.background_history.lost(&id);
         let record = home.path().join("daemon/background");
-        let record = record.join(session_files::name_of(&id).unwrap());
+        let record = record.join(rho_daemon_records::name_of(&id).unwrap());
         let path = CString::new(record.as_os_str().as_bytes()).unwrap();
         // SAFETY: `path` is a live, NUL-terminated C string.
         assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);

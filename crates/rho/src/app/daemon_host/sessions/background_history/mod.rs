@@ -52,12 +52,12 @@ use crate::{
     app::{
         lost_subagents::{LostSubagent, SavedRun},
         lost_work::LostInbox,
-        session_files::SessionFiles,
     },
     session::Session as StoredSession,
     subagent_storage,
 };
 use rho_atomic_file::{write_bytes_atomically_with_durability, WriteDurability};
+use rho_daemon_records::SessionFiles;
 use rho_other_agents::subagent;
 
 /// The format of a record file. A change to [`Record`]'s shape that an

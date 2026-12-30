@@ -645,7 +645,7 @@ impl PullRequests {
 
     /// See [`RecordWriter::limit_waits`].
     ///
-    /// [`RecordWriter::limit_waits`]: crate::app::record_writer::RecordWriter::limit_waits
+    /// [`RecordWriter::limit_waits`]: rho_daemon_records::RecordWriter::limit_waits
     pub(crate) fn limit_waits(&self, until: std::time::Instant) {
         if let Ok(store) = &self.0.store {
             store.writer.limit_waits(until);

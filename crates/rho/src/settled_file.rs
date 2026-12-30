@@ -450,7 +450,7 @@ mod clock {
     /// Sleeps, letting a runtime worker's other tasks move to another
     /// thread first.
     pub(super) fn pause(step: Duration) {
-        crate::blocking::in_place(|| std::thread::sleep(step));
+        rho_daemon_records::in_place(|| std::thread::sleep(step));
     }
 
     pub(super) async fn pause_async(step: Duration) {

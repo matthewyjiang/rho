@@ -55,6 +55,6 @@ fn persist(
     serde_json::to_writer(&mut staged, value)?;
     staged.as_file().sync_all()?;
     staged.persist(path)?;
-    crate::daemon::sync_dir(dir)?;
+    rho_atomic_file::sync_dir(dir)?;
     Ok(())
 }

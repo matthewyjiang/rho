@@ -16,6 +16,7 @@ path = "src/main.rs"
 rho-gateways = { path = "internal/rho-gateways" }
 rho-other-agents = { path = "internal/rho-other-agents" }
 rho-atomic-file = { path = "internal/rho-atomic-file" }
+rho-daemon-records = { path = "internal/rho-daemon-records" }
 rho-git = { path = "internal/rho-git" }
 rho-host-process = { path = "internal/rho-host-process" }
 rho-local-ipc = { path = "internal/rho-local-ipc" }
@@ -178,6 +179,7 @@ rho-gateways = { path = "internal/rho-gateways", features = ["test-support"] }
 rho-other-agents = { path = "internal/rho-other-agents", features = ["test-support"] }
 rho-workflow = { path = "internal/rho-workflow", features = ["test-support"] }
 rho-atomic-file = { path = "internal/rho-atomic-file", features = ["test-support"] }
+rho-daemon-records = { path = "internal/rho-daemon-records", features = ["test-support"] }
 rho-git = { path = "internal/rho-git", features = ["test-support"] }
 rho-host-process = { path = "internal/rho-host-process", features = ["test-support"] }
 rho-local-ipc = { path = "internal/rho-local-ipc", features = ["test-support"] }

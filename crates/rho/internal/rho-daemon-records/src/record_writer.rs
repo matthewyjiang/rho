@@ -14,18 +14,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::blocking::in_place;
+use crate::in_place;
 use rho_atomic_file::{is_staged, StagedAccess, StagedFile, WriteDurability};
 
 /// The record files of one directory, and the thread that writes them.
 #[derive(Clone)]
-pub(crate) struct RecordWriter {
-    pub(crate) disk: Arc<Disk>,
+pub struct RecordWriter {
+    disk: Arc<Disk>,
     _writer: Arc<Writer>,
 }
 
 /// Runs before each flush of a record's file.
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 type OnFlush = Arc<dyn Fn() + Send + Sync>;
 
 /// How many files are flushed side by side. A disk takes such flushes about
@@ -44,7 +44,7 @@ struct Writer {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
-pub(crate) struct Disk {
+struct Disk {
     dir: PathBuf,
     /// What the files hold, as the log and the thread are named.
     what: &'static str,
@@ -52,13 +52,13 @@ pub(crate) struct Disk {
     moved: Condvar,
     /// Held while files are put in place, and before `queue` where both are.
     placing: Mutex<()>,
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     flushing: Mutex<Option<OnFlush>>,
 }
 
 /// Makes what a file is to hold, on the thread that writes: from a copy, so
 /// that it is what stood as it was queued.
-pub(crate) type Contents = Arc<dyn Fn() -> io::Result<Vec<u8>> + Send + Sync>;
+type Contents = Arc<dyn Fn() -> io::Result<Vec<u8>> + Send + Sync>;
 
 /// What each file is to hold, by name, or `None` for no file. The last change
 /// of a file replaces one still waiting, so none lands over a newer one.
@@ -83,7 +83,7 @@ struct Queue {
 impl RecordWriter {
     /// The writer of the files in `dir`, created private. `what` names them in
     /// the log, and the thread, in at most 15 bytes.
-    pub(crate) fn open(dir: PathBuf, what: &'static str) -> io::Result<Self> {
+    pub fn open(dir: PathBuf, what: &'static str) -> io::Result<Self> {
         rho_atomic_file::create_private_dir(&dir)?;
         delete_staged(&dir);
         let disk = Arc::new(Disk::at(dir, what));
@@ -101,13 +101,13 @@ impl RecordWriter {
         })
     }
 
-    pub(crate) fn dir(&self) -> &Path {
+    pub fn dir(&self) -> &Path {
         &self.disk.dir
     }
 
     /// Has file `name` hold `contents`, or deletes it with none. Call under
     /// the lock what it holds is read under, so changes queue in their order.
-    pub(crate) fn queue(&self, name: String, contents: Option<Contents>) {
+    pub fn queue(&self, name: String, contents: Option<Contents>) {
         let mut queue = self.disk.queue();
         queue.failed.remove(&name);
         queue.waiting.insert(name, contents);
@@ -120,7 +120,7 @@ impl RecordWriter {
     /// # Errors
     ///
     /// When that write failed, or hangs past the stop's limit.
-    pub(crate) fn saved(&self, name: &str) -> io::Result<()> {
+    pub fn saved(&self, name: &str) -> io::Result<()> {
         let busy =
             |queue: &Queue| queue.waiting.contains_key(name) || queue.writing.contains_key(name);
         let queue = in_place(|| self.disk.settled(busy));
@@ -134,7 +134,7 @@ impl RecordWriter {
     }
 
     /// Waits until the disk has every change made so far, or failed to take it.
-    pub(crate) fn all_saved(&self) {
+    pub fn all_saved(&self) {
         in_place(|| {
             let busy = |queue: &Queue| !queue.waiting.is_empty() || !queue.writing.is_empty();
             drop(self.disk.settled(busy));
@@ -144,9 +144,9 @@ impl RecordWriter {
     /// From `until` on, no wait here waits for a flush: what is not on the disk
     /// by then is put in place without one. The next daemon finds it there, and
     /// only a machine that goes down right after loses it. If the disk takes no
-    /// write at all, waits end [`HANGS_AFTER`] later. A limit that already ran
+    /// write at all, waits end after a short grace period. A limit that already ran
     /// out stays, so the rest of the stop doesn't wait for that disk again.
-    pub(crate) fn limit_waits(&self, until: Instant) {
+    pub fn limit_waits(&self, until: Instant) {
         let mut queue = self.disk.queue();
         if queue.until.is_none_or(|was| was > Instant::now()) {
             queue.until = Some(until);
@@ -155,25 +155,31 @@ impl RecordWriter {
         self.disk.moved.notify_all();
     }
 
-    #[cfg(test)]
-    pub(crate) fn on_flush(&self, flushing: impl Fn() + Send + Sync + 'static) {
+    #[cfg(feature = "test-support")]
+    pub fn is_alive_probe(&self) -> impl Fn() -> bool + use<> {
+        let disk = Arc::downgrade(&self.disk);
+        move || disk.strong_count() > 0
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn on_flush(&self, flushing: impl Fn() + Send + Sync + 'static) {
         *self.disk.flushing.lock().unwrap() = Some(Arc::new(flushing));
     }
 
     /// From now on nothing is written until [`Self::write_queued`], as with a
     /// disk that hangs. Clones made before go on.
-    #[cfg(test)]
-    pub(crate) fn hang(&mut self) {
+    #[cfg(feature = "test-support")]
+    pub fn hang(&mut self) {
         self.disk = Arc::new(Disk::at(self.disk.dir.clone(), self.disk.what));
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_queued(&self, name: &str) -> bool {
+    #[cfg(feature = "test-support")]
+    pub fn is_queued(&self, name: &str) -> bool {
         self.disk.queue().waiting.contains_key(name)
     }
 
-    #[cfg(test)]
-    pub(crate) fn write_queued(&self) {
+    #[cfg(feature = "test-support")]
+    pub fn write_queued(&self) {
         while self.disk.write_waiting() && !self.disk.queue().waiting.is_empty() {}
     }
 }
@@ -200,7 +206,7 @@ impl Disk {
             queue: Mutex::default(),
             moved: Condvar::new(),
             placing: Mutex::default(),
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             flushing: Mutex::default(),
         }
     }
@@ -273,6 +279,7 @@ impl Disk {
         // Everyone who waited gets here.
         if !was_told {
             tracing::warn!(
+                target: "rho_coding_agent::app::record_writer",
                 what = self.what,
                 files = files.len(),
                 "the disk is slow; stopping without waiting until it has these records"
@@ -281,7 +288,10 @@ impl Disk {
         for (name, contents) in &*files {
             let staged = self.stage(name, contents.as_ref(), WriteDurability::Replaceable);
             if let Err(error) = staged.and_then(|staged| self.place(name, staged)) {
-                tracing::error!(what = self.what, %name, %error, "could not save a record");
+                tracing::error!(
+                    target: "rho_coding_agent::app::record_writer",
+                    what = self.what, %name, %error, "could not save a record"
+                );
                 let mut queue = self.queue();
                 if !queue.waiting.contains_key(name) {
                     queue.failed.insert(name.clone(), error);
@@ -317,7 +327,7 @@ impl Disk {
             }
         }
         // One flush for all of them. The renames are lost together without it.
-        if let Err(error) = crate::daemon::sync_dir(&self.dir) {
+        if let Err(error) = rho_atomic_file::sync_dir(&self.dir) {
             let error = |name: &String| {
                 (
                     name.clone(),
@@ -327,7 +337,10 @@ impl Disk {
             failed.extend(files.keys().map(error));
         }
         for (name, error) in &failed {
-            tracing::error!(what = self.what, %name, %error, "could not save a record");
+            tracing::error!(
+                target: "rho_coding_agent::app::record_writer",
+                what = self.what, %name, %error, "could not save a record"
+            );
         }
         let mut queue = self.queue();
         if queue.unflushed {
@@ -388,7 +401,7 @@ impl Disk {
         let Some(contents) = contents else {
             return Ok(None);
         };
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         if let WriteDurability::Durable = durability {
             let flushing = self.flushing.lock().unwrap().clone();
             if let Some(flushing) = flushing {
@@ -430,7 +443,10 @@ fn delete_staged(dir: &Path) {
             continue;
         }
         if let Err(error) = fs::remove_file(&path) {
-            tracing::warn!(path = %path.display(), %error, "could not delete what a cut off write of a record left");
+            tracing::warn!(
+                target: "rho_coding_agent::app::record_writer",
+                path = %path.display(), %error, "could not delete what a cut off write of a record left"
+            );
         }
     }
 }

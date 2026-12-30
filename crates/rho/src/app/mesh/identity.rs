@@ -172,7 +172,7 @@ impl ThisMachine {
             .with_context(|| format!("could not save the machine's name in {}", path.display()))?;
         // The file holds the name now, so this daemon goes by it too.
         *current = DaemonIdentity::new(stored.id, name);
-        if let Err(error) = crate::daemon::sync_dir(&self.state_dir) {
+        if let Err(error) = rho_atomic_file::sync_dir(&self.state_dir) {
             tracing::warn!(%error, "could not sync the machine's new name to disk");
         }
         Ok(current.clone())
@@ -204,7 +204,7 @@ fn create(state_dir: &Path, path: &Path) -> io::Result<()> {
         name: None,
     };
     match staged(state_dir, &new)?.persist_noclobber(path) {
-        Ok(_) => crate::daemon::sync_dir(state_dir),
+        Ok(_) => rho_atomic_file::sync_dir(state_dir),
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(error.error),
     }

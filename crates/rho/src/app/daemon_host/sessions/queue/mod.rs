@@ -35,9 +35,9 @@ use crate::{
         daemon_host::jobs::{JobRegistry, SessionJob},
         peer_sessions::Expectation,
     },
-    blocking::in_place,
     session::SessionPersistence,
 };
+use rho_daemon_records::in_place;
 
 mod admission;
 mod aside;
