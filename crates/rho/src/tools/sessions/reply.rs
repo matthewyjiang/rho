@@ -7,7 +7,7 @@ use rho_sdk::tool::{
 };
 use serde_json::{json, Value};
 
-use crate::app::bot::BotRegistry;
+use rho_bot::BotRegistry;
 
 pub(super) const ACTION: &str = "reply";
 

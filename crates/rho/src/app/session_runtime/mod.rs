@@ -547,7 +547,7 @@ impl SessionRuntime {
     }
 
     /// The session as one of the machine's bot, if it is one.
-    pub(crate) fn bot(&self) -> Option<&crate::app::bot::BotSession> {
+    pub(crate) fn bot(&self) -> Option<&rho_bot::BotSession> {
         self.build.host.bot.as_ref()
     }
 

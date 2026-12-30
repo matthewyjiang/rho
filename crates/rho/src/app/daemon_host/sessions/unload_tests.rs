@@ -356,7 +356,7 @@ fn waiting_in(folder: &Path) -> std::process::Child {
 async fn a_session_dropped_unsaved_takes_only_the_empty_folder_made_for_it() {
     for drops in [Drops::IdleSweep, Drops::Stop] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-        let home = crate::paths::canonicalize(home.path()).unwrap();
+        let home = rho_other_agents::paths::canonicalize(home.path()).unwrap();
         let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
         let sessions = Sessions::new(jobs, &home, ScriptedForge::new());
         let machine = Machine::hosting(&home, &sessions);
@@ -467,7 +467,7 @@ async fn a_dropped_session_never_takes_a_folder_through_a_symlink() {
         TempDir::new().unwrap(),
         TempDir::new().unwrap(),
     );
-    let home = crate::paths::canonicalize(home.path()).unwrap();
+    let home = rho_other_agents::paths::canonicalize(home.path()).unwrap();
     symlink(outside.path(), home.join("leads")).unwrap();
     let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
     let sessions = Sessions::new(jobs, &home, ScriptedForge::new());

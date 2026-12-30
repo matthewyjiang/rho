@@ -41,8 +41,8 @@ use crate::{
         starter_report::{ReportKind, StarterReport},
     },
     caller_context::CallerContext,
-    grant_limits::Workspaces,
 };
+use rho_other_agents::grant_limits::Workspaces;
 use rho_pull_requests::ScriptedForge;
 
 /// What every prompt of these tests asks.

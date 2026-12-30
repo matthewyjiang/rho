@@ -16,7 +16,7 @@ use rho_sdk::{
 };
 use rho_tools::MAX_IMAGE_FILE_BYTES;
 
-use crate::context_fence::fence_context;
+use rho_other_agents::context_fence::fence_context;
 
 /// Why a prompt's content cannot start a turn, or a steer's attachments
 /// cannot join it. The client sent it, so callers answer it as invalid

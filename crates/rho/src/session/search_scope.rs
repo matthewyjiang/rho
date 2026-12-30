@@ -13,7 +13,7 @@ use super::{
     search_dates::Period,
     workspace_scope::Workspace,
 };
-use crate::paths::{bot_address, BotPlace, BotRoot};
+use rho_bot::paths::{bot_address, BotPlace, BotRoot};
 
 /// The `files.bot` value shared by one bot's channels. Preserve legacy rows.
 pub(super) fn channel_key(root: BotRoot) -> String {

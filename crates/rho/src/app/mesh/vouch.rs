@@ -14,7 +14,7 @@ use std::path::Path;
 use rho_protocol::{LinkGrant, VouchRefusal};
 use serde::{Deserialize, Serialize};
 
-use crate::app::state_file;
+use rho_atomic_file::state_file;
 
 /// The file's name in the daemon's state directory.
 const FILE: &str = "vouches.json";

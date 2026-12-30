@@ -15,8 +15,8 @@ use rho_protocol::{
 use rho_sdk::{ProcessEnvironment, ProcessExecution};
 use tokio::sync::{broadcast, watch, Notify};
 
-use crate::grant_limits::ModeCap;
 use rho_daemon_records::in_place;
+use rho_other_agents::grant_limits::ModeCap;
 use rho_other_agents::{permission::PermissionMode, subagent::unix_now_secs};
 
 use super::{
@@ -292,7 +292,8 @@ impl Triggers {
             // Resolved, so that the folder its rights reach is the one it
             // runs in. One that isn't there, or is relative, is refused below.
             if path.is_absolute() {
-                *path = crate::paths::canonicalize(&*path).unwrap_or_else(|_| path.clone());
+                *path =
+                    rho_other_agents::paths::canonicalize(&*path).unwrap_or_else(|_| path.clone());
             }
         }
         // Once, before the check, so that all of it goes by the same.

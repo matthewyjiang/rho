@@ -36,7 +36,7 @@ async fn a_linked_machine_reads_only_a_persons_sessions() {
     let home = TempDir::new().unwrap();
     let project = TempDir::new().unwrap();
     let root = session_root_in(home.path());
-    let chat = home.path().join(crate::paths::BOT);
+    let chat = home.path().join(rho_bot::paths::BOT);
     let channel = chat.join("100");
     std::fs::create_dir_all(&channel).unwrap();
     let save = |cwd: &Path, origin| {

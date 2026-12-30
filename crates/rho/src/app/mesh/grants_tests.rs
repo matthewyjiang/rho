@@ -16,7 +16,7 @@ fn a_grant_change_is_applied_with_known_modes_and_real_folders() {
     std::fs::create_dir(&folder).unwrap();
     let file = home.path().join("notes.txt");
     std::fs::write(&file, "").unwrap();
-    let canonical = crate::paths::canonicalize(&folder).unwrap();
+    let canonical = rho_other_agents::paths::canonicalize(&folder).unwrap();
     let through_parent = folder.join("..").join("src");
 
     let update = || MeshGrantUpdateParams::new("mac");

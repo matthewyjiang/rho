@@ -11,11 +11,11 @@ use rho_protocol::{
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::console::one_line;
-use crate::{
-    app::bot::asked_by_bot,
+use rho_bot::asked_by_bot;
+use rho_other_agents::{
     control_chars::{escape_controls, LineBreaks},
+    permission::PermissionMode,
 };
-use rho_other_agents::permission::PermissionMode;
 
 /// One input request being answered.
 pub(super) struct Prompt {

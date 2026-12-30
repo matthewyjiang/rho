@@ -78,7 +78,7 @@ pub(super) fn make_folder(
 /// Never recursive. `made` lets go of it first: Windows may keep a
 /// removed folder's name taken while anything holds the folder open.
 pub(super) fn remove_empty_folder(path: &HostPath, made: &MadeFolders) -> Result<(), RpcError> {
-    if let Ok(folder) = crate::paths::canonicalize(Path::new(path.as_str())) {
+    if let Ok(folder) = rho_other_agents::paths::canonicalize(Path::new(path.as_str())) {
         made.forget(&folder);
     }
     std::fs::remove_dir(path.as_str())

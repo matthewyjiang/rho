@@ -29,10 +29,6 @@ use uuid::Uuid;
 
 use crate::{
     app::{
-        bot::{
-            link_for_work, link_to, refused, said_there, Bots, NoAnswer, NoStart, Refused, There,
-            Told, Work, WorkStop,
-        },
         daemon_host::{jobs::SessionJob, wire::session_to_wire},
         daemon_http::device_pair::machine_name,
         mesh::{
@@ -43,9 +39,9 @@ use crate::{
         unix_ms,
     },
     caller_context::{CallerContext, Scope},
-    grant_limits::ModeCap,
 };
-use rho_other_agents::permission::PermissionMode;
+use rho_bot::{refused, said_there, Bots, NoAnswer, NoStart, Refused, There, Told, Work, WorkStop};
+use rho_other_agents::{grant_limits::ModeCap, permission::PermissionMode};
 
 /// The wait between two looks: one small call each, and an end is news to
 /// people who waited for minutes.
@@ -432,3 +428,5 @@ pub(super) fn at_most(mode: PermissionMode) -> CallerContext {
 #[cfg(test)]
 #[path = "bot_work_there_tests.rs"]
 mod tests;
+
+use crate::app::bot_links::{link_for_work, link_to};

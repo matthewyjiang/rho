@@ -143,7 +143,7 @@ fn not_a_folder(folder: &HostPath) -> RpcError {
 /// Windows verbatim prefix, a share's included, as a client canonicalizes
 /// its own paths to compare them with these.
 pub(super) fn canonical(path: &Path) -> io::Result<PathBuf> {
-    crate::paths::canonicalize(path).map(without_verbatim_unc)
+    rho_other_agents::paths::canonicalize(path).map(without_verbatim_unc)
 }
 
 /// Makes `folder` with its parents, answering it with its symlinks

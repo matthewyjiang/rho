@@ -1,4 +1,4 @@
-//! `rho/bot/*`, answered by the machine's bot (`crate::app::bot`).
+//! `rho/bot/*`, answered by the machine's bot (`rho_bot`).
 
 use std::sync::Arc;
 
@@ -12,13 +12,13 @@ use rho_protocol::{
 };
 
 use super::machine::Machine;
-use crate::app::bot::{id, BotRegistry, Bots, Part, Refused};
+use rho_bot::{id, BotRegistry, Bots, Part, Refused};
 
 fn target(bots: &BotRegistry, id: Option<BotId>) -> Result<Bots, Refused> {
     let Some(id) = id else {
         return bots.single().cloned();
     };
-    let parsed = crate::app::bot::canonical_id(id.as_str()).map_err(|_| Refused::UnknownBot)?;
+    let parsed = rho_bot::canonical_id(id.as_str()).map_err(|_| Refused::UnknownBot)?;
     bots.get(parsed)
 }
 
@@ -314,8 +314,13 @@ impl BotService for Machine {
         match &params.machine {
             None => bot.set_can_read(channel, &params.path, params.allowed)?,
             Some(machine) => {
-                let setting =
-                    bot.set_can_read_there(channel, machine, &params.path, params.allowed);
+                let setting = bot.set_can_read_there(
+                    channel,
+                    machine,
+                    &params.path,
+                    params.allowed,
+                    crate::app::bot_links::ask::<rho_protocol::methods::BotLinkedFolderAsked>,
+                );
                 setting.await?;
             }
         }

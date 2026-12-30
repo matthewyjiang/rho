@@ -14,7 +14,10 @@ use crate::{
     app::{
         active_prompt::ActivePrompt,
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent},
-        bot::test_support::{Fake, CHANNEL},
+    },
+};
+use crate::{
+    app::{
         policy::AppPolicy,
         runtime_builder::{build_runtime_with_max_steps, RuntimeBuildOptions},
         session_assembly::{BuiltSession, ProviderCredentials},
@@ -36,6 +39,7 @@ use crate::{
     },
     workspace::{ProjectTrust, ProjectTrusts},
 };
+use rho_bot::test_support::{Fake, CHANNEL};
 use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// Bounds each wait on an explicit signal; never the way a test syncs.

@@ -58,7 +58,7 @@ fn upload_names_are_portable_and_unique() {
 #[test]
 fn an_existing_file_is_never_replaced() {
     let home = TempDir::new().unwrap();
-    let root = crate::paths::canonicalize(home.path()).unwrap();
+    let root = rho_other_agents::paths::canonicalize(home.path()).unwrap();
     let dir = crate::daemon::UploadDir::home(&root)
         .unwrap()
         .create("batch")

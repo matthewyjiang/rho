@@ -8,7 +8,7 @@ use std::{fs, io::Write};
 #[test]
 fn collision_and_startup_never_erase_a_published_directory() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
-    let home = &crate::paths::canonicalize(temp.path())?;
+    let home = &rho_other_agents::paths::canonicalize(temp.path())?;
     let owner = Owner::new(Path::new("first"), "../not-a-component");
     let other = Owner::new(Path::new("second"), "../not-a-component");
     let id = Uuid::new_v4().to_string();

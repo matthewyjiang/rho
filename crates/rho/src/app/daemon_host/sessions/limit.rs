@@ -13,11 +13,14 @@ use super::{
     LoadedSession, Sessions, TurnSlot,
 };
 use crate::{
-    app::{bot::Modes, mesh::addressed::Addressed},
+    app::mesh::addressed::Addressed,
     caller_context::{Access, CallerContext, Scope},
-    grant_limits::{ModeCap, Workspaces},
 };
-use rho_other_agents::permission::PermissionMode;
+use rho_bot::Modes;
+use rho_other_agents::{
+    grant_limits::{ModeCap, Workspaces},
+    permission::PermissionMode,
+};
 
 /// The most a linked machine's call may reach.
 #[derive(Clone, Debug)]
@@ -78,7 +81,7 @@ impl SessionLimit {
                 folder.display()
             ))
         };
-        let canonical = crate::paths::canonicalize(folder).map_err(|_| outside())?;
+        let canonical = rho_other_agents::paths::canonicalize(folder).map_err(|_| outside())?;
         if self.workspaces.allows(&canonical) {
             Ok(())
         } else {

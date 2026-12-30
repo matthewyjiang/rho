@@ -19,13 +19,14 @@ use rho_sdk::{
 };
 
 use crate::{
-    app::{bot::ChannelSession, peer_sessions::PeerInbox},
+    app::peer_sessions::PeerInbox,
     session::{
         recall::{self, RecallRequest, RecallStore},
         search::{Caller, Request, Scope},
     },
     session_environment::SessionEnvironment,
 };
+use rho_bot::ChannelSession;
 
 mod answer;
 mod control;
@@ -474,7 +475,7 @@ fn prepare_open_work(
 }
 
 impl Sessions {
-    fn lead_replies(&self) -> Option<&crate::app::bot::BotRegistry> {
+    fn lead_replies(&self) -> Option<&rho_bot::BotRegistry> {
         let inbox = self.binding.peers.get()?;
         inbox.bots.as_ref().filter(|_| inbox.builtin_lead)
     }

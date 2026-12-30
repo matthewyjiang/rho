@@ -13,6 +13,7 @@ name = "rho"
 path = "src/main.rs"
 
 [dependencies]
+rho-bot = { path = "internal/rho-bot" }
 rho-gateways = { path = "internal/rho-gateways" }
 rho-other-agents = { path = "internal/rho-other-agents" }
 rho-pull-requests = { path = "internal/rho-pull-requests" }
@@ -176,6 +177,7 @@ browser = ["dep:rho-browser", "hyper-util/client-proxy", "hyper-util/client-prox
 bundled-sqlite = ["rusqlite/bundled", "rho-providers/bundled-sqlite"]
 
 [dev-dependencies]
+rho-bot = { path = "internal/rho-bot", features = ["test-support"] }
 rho-gateways = { path = "internal/rho-gateways", features = ["test-support"] }
 rho-other-agents = { path = "internal/rho-other-agents", features = ["test-support"] }
 rho-pull-requests = { path = "internal/rho-pull-requests", features = ["test-support"] }

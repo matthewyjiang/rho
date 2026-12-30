@@ -1,0 +1,42 @@
+[package]
+name = "rho-bot"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+license = "MIT AND Apache-2.0"
+publish = false
+
+[features]
+test-support = ["rho-git/test-support","rho-gateways/test-support", "dep:tempfile"]
+
+[dependencies]
+tempfile = { version = "3", optional = true }
+rho-gateways = { path = "../rho-gateways" }
+rho-other-agents = { path = "../rho-other-agents" }
+rho-pull-requests = { path = "../rho-pull-requests" }
+rho-atomic-file = { path = "../rho-atomic-file" }
+rho-git = { path = "../rho-git" }
+rho-sdk = { version = "6.13.1", path = "../../../rho-sdk" }
+rho-providers = { version = "3.23.1", path = "../../../rho-providers", default-features = false }
+rho-tools = { version = "2.38.1", path = "../../../rho-tools", package = "rho-agent-tools" }
+rho-protocol = { version = "1.39.0", path = "../../../rho-protocol" }
+tokio = { version = "1", features = ["full"] }
+reqwest = { workspace = true }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+anyhow = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+image = { version = "0.25.6", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+futures-util = { version = "0.3", features = ["io", "sink"] }
+base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+pretty_assertions = "1"
+tempfile = "3"
+rho-gateways = { path = "../rho-gateways", features = ["test-support"] }
+rho-git = { path = "../rho-git", features = ["test-support"] }
+rho-pull-requests = { path = "../rho-pull-requests", features = ["test-support"] }

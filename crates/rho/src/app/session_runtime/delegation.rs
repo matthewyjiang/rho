@@ -49,16 +49,15 @@ use rho_protocol::display::{
 use rho_sdk::{BoundaryInputRequest, InputBoundary, Session, UserInput};
 use tokio::sync::mpsc;
 
+use crate::app::background_delivery::{
+    BackgroundDelivery, BackgroundSources, HeldNotices, Notices,
+};
 use crate::{
-    app::{
-        background_delivery::{BackgroundDelivery, BackgroundSources, HeldNotices, Notices},
-        bot::BotSession,
-        boundary_sources::BoundarySource,
-        starter_report::StarterReport,
-    },
+    app::{boundary_sources::BoundarySource, starter_report::StarterReport},
     display_transcript::{DisplayRow, DisplayTranscript, NotificationRow},
     session::SessionPersistence,
 };
+use rho_bot::BotSession;
 
 pub(super) struct Delegation {
     requests: mpsc::Receiver<BoundaryInputRequest>,

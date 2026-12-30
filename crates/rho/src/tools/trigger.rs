@@ -225,7 +225,7 @@ impl TriggerTool {
                             .map_err(|error| invalid(error.to_string()))?;
                     }
                     TriggerTarget::Workspace {
-                        path: crate::paths::canonicalize(&path)
+                        path: rho_other_agents::paths::canonicalize(&path)
                             .map_err(|error| invalid(format!("{}: {error}", path.display())))?,
                     }
                 }

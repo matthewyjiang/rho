@@ -74,7 +74,7 @@ pub(super) fn new_session(
     // workspace canonicalized, and a typed path or the followed workspace's
     // need not be. A path that does not resolve is compared as written.
     let resolved = |path: &Path| -> PathBuf {
-        crate::paths::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        rho_other_agents::paths::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
     };
     let agent = (resolved(workspace) == resolved(&launch.cwd))
         .then(|| launch.agent.clone())

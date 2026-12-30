@@ -182,7 +182,7 @@ impl SessionSummary {
 
     /// The channel it answers in as the bot of `rho_home`, or did, by id.
     pub(crate) fn bot_channel(&self, rho_home: &Path) -> Option<u64> {
-        crate::paths::bot_channel(&self.cwd, rho_home)
+        rho_bot::paths::bot_channel(&self.cwd, rho_home)
     }
 }
 

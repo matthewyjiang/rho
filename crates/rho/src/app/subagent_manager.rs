@@ -422,7 +422,7 @@ impl SubagentManager {
                 Some(root) => root,
                 None => crate::worktree::root(&rho_other_agents::paths::rho_dir()?),
             };
-            let workspace = crate::paths::canonicalize(executor.cwd())?;
+            let workspace = rho_other_agents::paths::canonicalize(executor.cwd())?;
             let start = executor.worktree_start();
             Ok(crate::worktree::add(&root, &workspace, start, allowed).await?)
         })))

@@ -20,10 +20,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    paths::{BotPlace, BotRoot},
     sqlite_support::{is_lock_contention, OwnerOnlySqlite, ParentDirectoryPrivacy},
     tools::todo::RESTATEMENT_TITLE,
 };
+use rho_bot::paths::{BotPlace, BotRoot};
 
 use super::{
     folder_check::{self, Presence},
@@ -889,7 +889,7 @@ impl Transcript {
         // person-facing scopes, like an unreadable one's.
         let bot = root
             .parent()
-            .and_then(|rho_home| crate::paths::bot_address(&cwd, rho_home));
+            .and_then(|rho_home| rho_bot::paths::bot_address(&cwd, rho_home));
         let person_facing = serde_json::from_value::<SessionOrigin>(header["origin"].clone())
             .ok()
             .is_none_or(SessionOrigin::is_person_facing);

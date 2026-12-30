@@ -24,10 +24,9 @@ use rho_protocol::{
 };
 
 use super::prompt::{Prompt, Reply};
-use crate::{
-    app::{asked_act::asked_act, bot::asked_by_bot},
-    control_chars::{escape_controls, LineBreaks},
-};
+use crate::app::asked_act::asked_act;
+use rho_bot::asked_by_bot;
+use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 
 /// What the console asks of the daemon.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -8,7 +8,7 @@
 use rho_protocol as wire;
 
 use super::{Feed, FeedState};
-use crate::app::bot::asked_by_bot;
+use rho_bot::asked_by_bot;
 
 /// A waiting spell the feed started: the session's `number`th of its
 /// [`Asks`], begun by `request`. Only the feed numbers spells, so only it makes one.

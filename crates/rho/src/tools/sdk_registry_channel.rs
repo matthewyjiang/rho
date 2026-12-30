@@ -8,7 +8,9 @@ use super::{
     },
     AppToolSet,
 };
-use crate::{agent::AgentCapabilities, app::bot::ChannelSession, config::Config};
+use crate::agent::AgentCapabilities;
+use crate::config::Config;
+use rho_bot::ChannelSession;
 use rho_pull_requests::PullRequestInbox;
 
 impl AppToolSet {

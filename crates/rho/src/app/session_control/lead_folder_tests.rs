@@ -6,8 +6,8 @@ use super::*;
 use crate::{
     app::session_control::{Grant, Holder, Limits, MachineReach},
     caller_context::{Access, CallerContext, Scope},
-    grant_limits::Workspaces,
 };
+use rho_other_agents::grant_limits::Workspaces;
 
 // Covers: a started lead's folder is named by the rule rho-ui names the
 // leads a person opens by.

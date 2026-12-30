@@ -1,4 +1,4 @@
-//! The private chat of the machine's bot (see `crate::app::bot`): one
+//! The private chat of the machine's bot (see `rho_bot`): one
 //! lasting session, in the bot's own folder. It has the tools, the model and
 //! the rights of any session of the person, and what the bot sends there
 //! with `message_channel` is what they are shown.
@@ -6,7 +6,9 @@
 use rho_protocol::{self as wire, RpcError};
 
 use super::{super::wire::session_to_wire, Sessions};
-use crate::{app::bot::Bots, hooks::Presence, paths::BotPlace};
+use crate::hooks::Presence;
+use rho_bot::paths::BotPlace;
+use rho_bot::Bots;
 
 impl Sessions {
     /// The session of the bot's private chat, loaded: the one it has, or a

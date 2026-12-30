@@ -10,7 +10,7 @@ use rho_protocol::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::grant_limits::ModeCap;
+use rho_other_agents::grant_limits::ModeCap;
 
 use super::{
     due::{Look, Since},

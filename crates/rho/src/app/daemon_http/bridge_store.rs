@@ -317,14 +317,14 @@ fn running(state_dir: &Path) -> anyhow::Result<Option<Recorded>> {
 /// What the bridges on `rho_home` recorded while one runs; `None` when
 /// none does.
 pub(super) fn running_on(rho_home: &Path) -> anyhow::Result<Option<Recorded>> {
-    running(&crate::paths::daemon_state_dir(rho_home))
+    running(&rho_other_agents::paths::daemon_state_dir(rho_home))
 }
 
 /// The store the bridge running on `rho_home` reads its tokens from,
 /// opened, as whatever acts on the bridge's devices must: `rho/device/*`
 /// and push. `None` when no bridge that recorded one runs.
 pub(crate) fn open(rho_home: &Path) -> anyhow::Result<Option<Arc<dyn CredentialStore>>> {
-    running(&crate::paths::daemon_state_dir(rho_home))?
+    running(&rho_other_agents::paths::daemon_state_dir(rho_home))?
         .map(|running| Ok(open_backend(rho_home, running.backend)?))
         .transpose()
 }
@@ -334,7 +334,7 @@ pub(crate) fn open(rho_home: &Path) -> anyhow::Result<Option<Arc<dyn CredentialS
 /// are kept beside its tokens and outlive a stopped bridge. `None` when no
 /// bridge that records one has started there.
 pub(crate) fn open_recorded(rho_home: &Path) -> anyhow::Result<Option<Arc<dyn CredentialStore>>> {
-    recorded(&crate::paths::daemon_state_dir(rho_home))?
+    recorded(&rho_other_agents::paths::daemon_state_dir(rho_home))?
         .map(|recorded| Ok(open_backend(rho_home, recorded.backend)?))
         .transpose()
 }

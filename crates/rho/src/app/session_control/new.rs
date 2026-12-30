@@ -40,9 +40,9 @@ use crate::app::{
     unix_ms,
 };
 use crate::caller_context::Scope;
-use crate::grant_limits::ModeCap;
-use rho_other_agents::agent_runtime::AgentRuntime;
-use rho_other_agents::permission::PermissionMode;
+use rho_other_agents::{
+    agent_runtime::AgentRuntime, grant_limits::ModeCap, permission::PermissionMode,
+};
 
 /// What a session started on another machine names as its starter there.
 enum PeerStarter {

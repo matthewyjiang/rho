@@ -31,7 +31,6 @@ use super::{
 };
 use crate::{
     app::{
-        bot::test_support::{Fake, CHANNEL},
         daemon_host::{
             jobs::{
                 JobEvent, JobId, JobRecord, JobRegistry, JobStore, Pushes, QuestionState,
@@ -45,13 +44,16 @@ use crate::{
         unix_ms,
     },
     caller_context::CallerContext,
-    question_id::QuestionId,
+};
+use crate::{
     session::{Session as StoredSession, SessionMark, SessionSummary},
     tools::{
         process::{KeepWarm, ProcessRole},
         ui::{Found, WaitingItem, WaitingItemId},
     },
 };
+use rho_bot::test_support::{Fake, CHANNEL};
+use rho_other_agents::question_id::QuestionId;
 use rho_pull_requests::{LinkOrigin, PullRequestInbox, ScriptedForge, LINKED_POLL};
 
 /// Bounds each wait on the daemon's own tasks; never the way a test syncs.

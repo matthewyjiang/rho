@@ -28,7 +28,7 @@ struct Home {
 impl Home {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let home = crate::paths::canonicalize(dir.path()).unwrap();
+        let home = rho_other_agents::paths::canonicalize(dir.path()).unwrap();
         fs::create_dir(home.join("work")).unwrap();
         Self {
             sessions: session_root_in(&home),

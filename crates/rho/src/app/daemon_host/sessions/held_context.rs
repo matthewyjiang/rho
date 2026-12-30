@@ -86,7 +86,7 @@ impl Drop for UnsentContext {
     fn drop(&mut self) {
         // In the private chat, context belongs to that prompt alone. A
         // cancelled queued follow-up must not restrict the next direct turn.
-        if matches!(self.session.bot, Some(crate::app::bot::BotSession::Chat(_))) {
+        if matches!(self.session.bot, Some(rho_bot::BotSession::Chat(_))) {
             return;
         }
         if let Some(context) = self.context.take() {

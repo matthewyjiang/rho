@@ -333,3 +333,5 @@ fn set_private_file_permissions(_file: &File) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+pub mod state_file;

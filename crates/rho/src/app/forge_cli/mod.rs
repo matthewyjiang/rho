@@ -24,11 +24,9 @@ use super::{
     read_config_file,
     shutdown_signal::{ShutdownSignals, TerminalClosed},
 };
-use crate::{
-    cli::ForgeCommand,
-    control_chars::{escape_controls, LineBreaks},
-};
+use crate::cli::ForgeCommand;
 use rho_host_process::user_login::UserLogin;
+use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 use rho_pull_requests::{
     adapter::{
         answer::{self, About, Offers},

@@ -318,7 +318,7 @@ pub(super) struct Sessions {
     triggers: Triggers,
     /// The messages that wait in each session (see [`queue`]).
     queues: queue::Queues,
-    bots: crate::app::bot::BotRegistry,
+    bots: rho_bot::BotRegistry,
     #[cfg(target_os = "linux")]
     pub(super) stop_helpers: AtomicBool,
     /// Each session's ended background work (see [`background_history`]).
@@ -446,7 +446,7 @@ struct LoadedSession {
     reopened_by_prompt: bool,
     /// It as a session of the machine's bot; `None` for any other (see
     /// [`bot_turns`] and [`bot_chat`]).
-    bot: Option<crate::app::bot::BotSession>,
+    bot: Option<rho_bot::BotSession>,
     /// What a session on Claude Code runs on, for one its agent starts on
     /// the same; `None` on another runtime.
     claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
@@ -681,7 +681,7 @@ impl LoadedSession {
             });
         let tells_a_session =
             self.peer_wake.reports_to().is_some() || !self.jobs.owed_of(&self.job).is_empty();
-        if let Some(crate::app::bot::BotSession::Chat(chat)) = &self.bot {
+        if let Some(rho_bot::BotSession::Chat(chat)) = &self.bot {
             let told = chat.take_told();
             // A failure, a refusal or a limit is news of its own.
             let as_meant = match &outcome {
@@ -766,7 +766,7 @@ impl Sessions {
         jobs: Arc<JobRegistry>,
         rho_home: &Path,
         forges: impl Into<ForgeRegistry>,
-        bot: crate::app::bot::Bots,
+        bot: rho_bot::Bots,
     ) -> Arc<Self> {
         let stopping = CancellationToken::new();
         let subagents = Subagents::new(Arc::clone(&jobs), stopping.clone());
@@ -779,7 +779,7 @@ impl Sessions {
         let login = Arc::clone(forges.login());
         Arc::new_cyclic(|myself| Self {
             triggers: triggers::open(rho_home, myself, &jobs, &settings, &login),
-            bots: crate::app::bot::BotRegistry::new(bot),
+            bots: rho_bot::BotRegistry::new(bot),
             myself: Weak::clone(myself),
             settings,
             subagents,

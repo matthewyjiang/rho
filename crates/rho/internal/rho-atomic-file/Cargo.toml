@@ -10,6 +10,8 @@ publish = false
 test-support = []
 
 [dependencies]
+serde = "1"
+serde_json = "1"
 anyhow = "1"
 tempfile = "3"
 thiserror = "2"

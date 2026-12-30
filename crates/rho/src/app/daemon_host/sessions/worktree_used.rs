@@ -74,7 +74,7 @@ impl Sessions {
         });
         let (rho_home, folder) = (self.rho_home.clone(), path.to_owned());
         let saved = store_blocking("tell when sessions last worked in a worktree", move || {
-            let folder = crate::paths::canonicalize(&folder)?;
+            let folder = rho_other_agents::paths::canonicalize(&folder)?;
             let changed = StoredSession::changed_since(&rho_home, since)?;
             Ok(changed
                 .into_iter()
@@ -82,7 +82,7 @@ impl Sessions {
                 .any(|(_, workspace)| {
                     // As saved too: what it worked in may be gone since.
                     workspace.starts_with(&folder)
-                        || crate::paths::canonicalize(&workspace)
+                        || rho_other_agents::paths::canonicalize(&workspace)
                             .is_ok_and(|workspace| workspace.starts_with(&folder))
                 }))
         });

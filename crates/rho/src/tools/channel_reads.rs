@@ -17,7 +17,7 @@ use rho_tools::{coding_tool, CodingToolKind, CodingToolOptions, EditFormat, Seen
 use serde_json::Value;
 
 use super::sdk_registry::StaticToolBundle;
-use crate::app::bot::ChannelSession;
+use rho_bot::ChannelSession;
 
 pub(super) fn bundle(
     channel: &ChannelSession,
@@ -103,7 +103,14 @@ impl Tool for ChannelFiles {
                 metadata.clone(),
                 move |_context| {
                     Box::pin(async move {
-                        let read = self.channel.read_there(read, self.max_output_bytes).await;
+                        let read = self
+                            .channel
+                            .read_there(
+                                read,
+                                self.max_output_bytes,
+                                crate::app::bot_links::ask::<rho_protocol::methods::BotLinkedRead>,
+                            )
+                            .await;
                         let text =
                             read.map_err(|why| ToolError::new(ToolErrorKind::Execution, why))?;
                         Ok(ToolOutput::text(text).metadata(metadata))

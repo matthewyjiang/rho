@@ -44,7 +44,7 @@ pub(super) async fn keep(
     let ran_on = stored
         .session_metadata(RAN_ON_METADATA)?
         .unwrap_or_else(|| descriptor.default_auth().id.to_owned());
-    let available = crate::credential_store::read_off_workers(move || {
+    let available = rho_other_agents::read_worker::read_off_workers(move || {
         provider_auths_with_credentials(descriptor.name, credentials.as_ref())
     })
     .await?;

@@ -16,14 +16,14 @@ use crate::config::{AuthOrigin, Config, ConversationModel, ProviderConfigs};
 use rho_other_agents::ambient::Ambient;
 
 mod client;
-mod read_worker;
+
 pub(crate) mod renewals;
 mod selection;
 mod startup_notice;
 pub(crate) mod under_way;
 pub(crate) mod wire;
 pub(crate) use client::ClientCredentialStore;
-pub(crate) use read_worker::read_off_workers;
+
 pub(crate) use selection::{parse_environment, SelectedBy, StoreSelection};
 pub(crate) use startup_notice::{notifying_store, StartupKeyringNotice};
 

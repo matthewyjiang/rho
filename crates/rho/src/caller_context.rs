@@ -18,12 +18,12 @@
 //! limits on the sessions it starts. Neither is a sandbox: a session with a
 //! shell can reach the daemon's socket directly.
 
-use std::{ffi::OsString, path::PathBuf};
+use std::ffi::OsString;
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
-use crate::grant_limits::{ModeCap, Workspaces};
+use rho_other_agents::grant_limits::{ModeCap, Workspaces};
 #[cfg(test)]
 use rho_other_agents::permission::PermissionMode;
 
@@ -73,26 +73,6 @@ impl Access {
         match self {
             Self::Read => "read",
             Self::Write => "write",
-        }
-    }
-}
-
-impl Workspaces {
-    /// The workspaces both reach: of two nested roots, the deeper one.
-    fn intersect(&self, other: &Self) -> Self {
-        match (self, other) {
-            (Self::Any, reached) | (reached, Self::Any) => reached.clone(),
-            (Self::Only(left), Self::Only(right)) => {
-                let mut both: Vec<PathBuf> = left
-                    .iter()
-                    .filter(|root| other.allows(root))
-                    .chain(right.iter().filter(|root| self.allows(root)))
-                    .cloned()
-                    .collect();
-                both.sort();
-                both.dedup();
-                Self::Only(both)
-            }
         }
     }
 }
@@ -334,24 +314,6 @@ impl From<CallerContext> for rho_protocol::SessionGrant {
             workspaces: workspaces.into(),
             origin,
             max_permission_mode: max_mode.map(|cap| cap.0.into()),
-        }
-    }
-}
-
-impl From<rho_protocol::GrantWorkspaces> for Workspaces {
-    fn from(workspaces: rho_protocol::GrantWorkspaces) -> Self {
-        match workspaces {
-            rho_protocol::GrantWorkspaces::Any => Self::Any,
-            rho_protocol::GrantWorkspaces::Only(roots) => Self::Only(roots),
-        }
-    }
-}
-
-impl From<Workspaces> for rho_protocol::GrantWorkspaces {
-    fn from(workspaces: Workspaces) -> Self {
-        match workspaces {
-            Workspaces::Any => Self::Any,
-            Workspaces::Only(roots) => Self::Only(roots),
         }
     }
 }

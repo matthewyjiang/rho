@@ -9,7 +9,7 @@ use crate::git::test_git::{git, hide_edit_git_records_as_none};
 /// A repository with `tracked.txt` and `other.txt` committed on `main`, and
 /// the canonical path a worktree of it is added at.
 fn repository_with_worktree(home: &TempDir) -> (PathBuf, PathBuf) {
-    let home = crate::paths::canonicalize(home.path()).unwrap();
+    let home = rho_other_agents::paths::canonicalize(home.path()).unwrap();
     let repository = home.join("repo");
     std::fs::create_dir(&repository).unwrap();
     git(&repository, &["init", "--quiet", "--initial-branch=main"]);

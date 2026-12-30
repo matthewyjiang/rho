@@ -10,7 +10,6 @@ use rho_sdk::SessionId;
 
 use super::{Message, Owner};
 use crate::app::{
-    bot::{Asker, BotSession},
     daemon_host::{
         jobs::{Delivered, SessionJob},
         mesh::limit_now,
@@ -23,6 +22,7 @@ use crate::app::{
     peer_sessions::{PeerTurnEnd, Receipt},
     prompt_content::Prompt,
 };
+use rho_bot::{Asker, BotSession};
 
 /// What came of trying to start the next message.
 enum Tried {

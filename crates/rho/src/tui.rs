@@ -404,7 +404,7 @@ pub struct RuntimeModelView {
     pub show_reasoning_output: bool,
     pub zen_mode: bool,
     /// The talk with the bot that this session is.
-    pub(crate) bot: Option<crate::app::bot::SavedTalk>,
+    pub(crate) bot: Option<rho_bot::SavedTalk>,
     /// Show the bot's work in such a talk, not only its messages.
     pub bot_details: bool,
     /// Offer the advisor tool, backed by the `advisor` internal agent's model.

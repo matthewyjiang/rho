@@ -75,7 +75,7 @@ impl AppWorkflowToolService {
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         // The workspace resolves to the canonical name of the file, which
         // Windows writes with a prefix the session's directory lacks.
-        if !crate::paths::is_within(resolved.path(), &self.cwd) {
+        if !rho_other_agents::paths::is_within(resolved.path(), &self.cwd) {
             anyhow::bail!("workflow source is outside the workspace");
         }
         context
@@ -86,14 +86,17 @@ impl AppWorkflowToolService {
             ))
             .await
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-        if !crate::paths::same(resolved.path(), &lexical) {
+        if !rho_other_agents::paths::same(resolved.path(), &lexical) {
             return Err(rho_workflow::WorkflowError::SourceSymlink { path: lexical }.into());
         }
         let opened =
             rho_workflow::VerifiedPath::open(resolved.path(), rho_workflow::ContentHash::Skip)?;
         self.authorize_opened_identity(context, &opened.identity)
             .await?;
-        if !crate::paths::same(Path::new(&opened.identity.canonical_path), resolved.path()) {
+        if !rho_other_agents::paths::same(
+            Path::new(&opened.identity.canonical_path),
+            resolved.path(),
+        ) {
             return Err(rho_workflow::WorkflowError::SourceSymlink {
                 path: resolved.path().to_path_buf(),
             }

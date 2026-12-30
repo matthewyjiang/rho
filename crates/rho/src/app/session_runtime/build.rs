@@ -9,12 +9,9 @@ use rho_sdk::{hooks::HookHostLabels, provider::ModelProvider, SessionOptions};
 use super::{
     ensure_auto_classifier_model, ApprovalPolicy, LeftOut, SessionPermission, UnattendedApprovals,
 };
-use crate::config::mcp::McpConfig;
+use crate::{added_dirs::AddedDirs, app::agent_binding::BoundAgent, config::mcp::McpConfig};
 use crate::{
-    added_dirs::AddedDirs,
     app::{
-        agent_binding::BoundAgent,
-        bot::{BotSession, ChannelSession},
         session_assembly::{
             assemble_session, ApprovalInputs, BuiltSession, HookStart, ModelOwner, SessionAssembly,
             SessionAssemblyOptions, SignIn,
@@ -29,6 +26,7 @@ use crate::{
     session::{SessionOrigin, SessionProvenance, SessionTarget},
     tools::{mcp::McpAuthorizationMode, sdk_registry::AppToolSet},
 };
+use rho_bot::{BotSession, ChannelSession};
 
 /// What a host gives every session build of one session: how it was
 /// launched, what the host does for the session, and how each run is

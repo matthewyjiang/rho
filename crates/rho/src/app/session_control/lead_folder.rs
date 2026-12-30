@@ -99,7 +99,7 @@ impl SessionControl {
             .await?
             .iter()
             .filter(|job| job.session.as_ref() == Some(starter))
-            .any(|job| crate::paths::same(&job.workspace, workspace));
+            .any(|job| rho_other_agents::paths::same(&job.workspace, workspace));
         if !here
             || follow::agent(Via::of(&Reached::Local(&self.daemon)), starter)
                 .await?

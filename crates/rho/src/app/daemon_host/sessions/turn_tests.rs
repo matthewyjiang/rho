@@ -19,8 +19,7 @@ use crate::app::daemon_host::sessions::{
         approval, approval_withdrawn, plan, plan_withdrawn, question, question_withdrawn,
     },
 };
-use crate::app::daemon_host::settings::ConfigStore;
-use crate::app::prompt_content::Prompt;
+use crate::app::{daemon_host::settings::ConfigStore, prompt_content::Prompt};
 use crate::{
     app::{
         daemon_host::{
@@ -530,7 +529,7 @@ async fn a_cancel_before_the_prompt_begins_saves_nothing() {
     .spawn(
         text_prompt("hello"),
         message("hello", rho_protocol::PromptAuthor::Person),
-        crate::app::bot::Asker::Other,
+        rho_bot::Asker::Other,
     );
     let start = began(start).await;
     // Released once the turn recorded its end.
@@ -610,7 +609,7 @@ async fn a_client_prompt_that_starts_no_workflow_saves_nothing() {
         .spawn(
             text_prompt(&prompt),
             message(&prompt, rho_protocol::PromptAuthor::Client),
-            crate::app::bot::Asker::Other,
+            rho_bot::Asker::Other,
         );
         let start = began(start).await;
         // Released once the turn recorded its end.
@@ -726,7 +725,7 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
         .spawn(
             text_prompt("hello"),
             message("hello", rho_protocol::PromptAuthor::Person),
-            crate::app::bot::Asker::Other,
+            rho_bot::Asker::Other,
         );
         if case.cancelled_first {
             session.cancel_turn();

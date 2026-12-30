@@ -19,7 +19,6 @@ use std::{
 
 use super::*;
 use crate::app::{
-    bot::{test_support::Fake, Asker, BotSession, Part, REMINDER},
     daemon_host::{
         jobs::{JobEvent, JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},
         sessions::{
@@ -43,6 +42,7 @@ use crate::{
     session::{session_root_in, Session as StoredSession},
     tools::ui::SurfaceRequest,
 };
+use rho_bot::{test_support::Fake, Asker, BotSession, Part, REMINDER};
 use rho_pull_requests::ScriptedForge;
 
 // Covers: a request paid for a next message suggested in the bot's chat,
