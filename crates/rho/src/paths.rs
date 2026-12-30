@@ -1,12 +1,12 @@
 #[cfg(test)]
 use rho_bot::paths::{bot_channel, BOT};
 #[cfg(test)]
+use rho_other_agents::paths::is_within;
+#[cfg(test)]
 use rho_other_agents::paths::may_be_plain_absolute;
 use rho_other_agents::paths::{
     claude_adapter_dir, display, home_dir, is_plain_windows_name, rho_dir, MAX_PLAIN_PATH,
 };
-#[cfg(test)]
-use rho_other_agents::paths::{is_within, without_verbatim_prefix};
 use std::{
     ffi::{OsStr, OsString},
     fs,
@@ -501,7 +501,7 @@ mod tests {
         ];
         let written: Vec<PathBuf> = cases
             .iter()
-            .map(|(path, _)| without_verbatim_prefix(PathBuf::from(path)))
+            .map(|(path, _)| rho_other_agents::paths::without_verbatim_prefix(PathBuf::from(path)))
             .collect();
         let expected: Vec<PathBuf> = cases.iter().map(|(_, plain)| plain.into()).collect();
         assert_eq!(written, expected);

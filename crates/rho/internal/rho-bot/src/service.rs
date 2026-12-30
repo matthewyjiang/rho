@@ -360,14 +360,11 @@ impl Bots {
         unix_ms: fn() -> u64,
     ) -> Self {
         let mut identity = Identity::new(state_dir, BotRoot::Legacy);
-        let (record, unreadable) = match identity.read() {
-            Ok(record) => (record, None),
-            Err(error) => {
+        let record = identity.read().map_err(|error| {
                 let why = format!("could not read {}: {error:#}", identity.file.display());
                 tracing::error!(target: "rho_coding_agent::app::bot::service", "{why}; the bot stays offline until it is repaired or deleted and Rho starts again");
-                (Record::default(), Some(why))
-            }
-        };
+                why
+        });
         let home = rho_other_agents::paths::canonicalize(rho_home)
             .unwrap_or_else(|_| rho_home.to_path_buf());
         Self::new(
@@ -377,9 +374,7 @@ impl Bots {
             discord,
             find,
             unix_ms,
-            identity,
-            record,
-            unreadable,
+            (identity, record),
         )
     }
 
@@ -391,9 +386,7 @@ impl Bots {
             self.0.discord.clone(),
             self.0.find,
             self.0.unix_ms,
-            identity,
-            record,
-            None,
+            (identity, Ok(record)),
         )
     }
 
@@ -404,10 +397,12 @@ impl Bots {
         discord: DiscordApi,
         find: crate::FindMachine,
         unix_ms: fn() -> u64,
-        identity: Identity,
-        record: Record,
-        unreadable: Option<String>,
+        (identity, saved): (Identity, Result<Record, String>),
     ) -> Self {
+        let (record, unreadable) = match saved {
+            Ok(record) => (record, None),
+            Err(why) => (Record::default(), Some(why)),
+        };
         let live = Live::default();
         Self(Arc::new(Shared {
             rho_home,

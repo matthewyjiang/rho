@@ -55,3 +55,42 @@ fn work_looser_than_supervised_needs_the_machine_to_say_auto_again() {
         assert_eq!(still_runs(approved, now), runs, "{approved} {now:?}");
     }
 }
+
+// Covers: a read returning after the channel lost the folder it named.
+// Owner: bot admission on both sides of a linked read.
+#[tokio::test]
+async fn a_withdrawn_folder_withholds_even_a_successful_read() {
+    use crate::test_support::{channel_session, CHANNEL};
+    use rho_protocol::{BotLinkedReadResponse, BotReadTool};
+
+    let (_fake, session) = channel_session().await;
+    let bots = session.bots();
+    bots.change_channel(CHANNEL, |channel| {
+        channel.can_read_there.push(FolderThere {
+            machine: DaemonIdentity::new(
+                DaemonId::new("6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d").unwrap(),
+                "workstation",
+            ),
+            path: "/home/matt/shop".to_owned(),
+            shown: "~/shop".to_owned(),
+            lead: None,
+        });
+    });
+    let args = serde_json::json!({"path": "workstation:~/shop/stock"});
+    let read = || session.named_there(BotReadTool::ReadFile, &args).unwrap();
+    let pending = read();
+    let stale = read();
+    let answer = session
+        .read_there(pending, 128, async |_, params| {
+            assert_eq!(params.max_bytes, 128);
+            bots.change_channel(CHANNEL, |channel| channel.can_read_there.clear());
+            Ok(BotLinkedReadResponse::Read {
+                content: "private".to_owned(),
+            })
+        })
+        .await;
+    let denied = session
+        .read_there(stale, 128, async |_, _| panic!("sent a withdrawn read"))
+        .await;
+    assert_eq!(answer.unwrap_err(), denied.unwrap_err());
+}

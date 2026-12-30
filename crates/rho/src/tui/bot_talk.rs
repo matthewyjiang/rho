@@ -55,8 +55,6 @@ impl Said {
     }
 }
 
-/// What the screen says of a talk around its messages.
-
 #[cfg(test)]
 pub(super) fn chat_with(bot: &str) -> SavedTalk {
     SavedTalk {

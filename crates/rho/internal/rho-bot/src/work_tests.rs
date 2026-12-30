@@ -14,6 +14,7 @@ use super::{
 };
 
 use crate::test_support::{may, project};
+/// Discord takes `text` below John's @ 201, and the record isn't told.
 async fn posts(bots: &Bots, text: &str) {
     let place = Place {
         channel: CHANNEL,

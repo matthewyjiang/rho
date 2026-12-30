@@ -732,8 +732,6 @@ pub async fn may(bots: &Bots, level: rho_protocol::BotLevel) {
     bots.set_level(CHANNEL, JOHN, level).await.unwrap();
 }
 
-/// Discord takes `text` below John's @ 201, and the record isn't told.
-
 impl Bots {
     pub fn answer_any(&self) {
         self.change_channel(CHANNEL, |channel| channel.answered(|_| true));

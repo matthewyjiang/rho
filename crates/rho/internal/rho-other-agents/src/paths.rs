@@ -120,63 +120,6 @@ fn rho_dir_from_env(mut var: impl FnMut(&str) -> Option<OsString>) -> anyhow::Re
         .ok_or_else(|| anyhow::anyhow!("could not determine home directory"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pretty_assertions::assert_eq;
-    fn env(vars: &[(&str, &str)], name: &str) -> Option<OsString> {
-        vars.iter()
-            .find_map(|(key, value)| (*key == name).then(|| OsString::from(value)))
-    }
-
-    #[test]
-    fn rho_home_overrides_default_data_root() {
-        assert_eq!(
-            rho_dir_from_env(|name| env(
-                &[("RHO_HOME", "/var/lib/rho"), ("HOME", "/home/rho")],
-                name
-            ))
-            .unwrap(),
-            PathBuf::from("/var/lib/rho")
-        );
-    }
-
-    #[test]
-    fn uses_home_when_set() {
-        assert_eq!(
-            home_dir_from_env(|name| env(&[("HOME", "/home/rho")], name)),
-            Some(PathBuf::from("/home/rho"))
-        );
-    }
-
-    // Covers: home resolution falls back to the Windows profile variables when
-    // HOME is unset
-    // Owner: path resolution
-    #[cfg(windows)]
-    #[test]
-    fn falls_back_to_windows_profile_variables() {
-        for vars in [
-            &[("USERPROFILE", r"C:\Users\rho")][..],
-            &[("HOMEDRIVE", "C:"), ("HOMEPATH", r"\Users\rho")][..],
-        ] {
-            assert_eq!(
-                home_dir_from_env(|name| env(vars, name)),
-                Some(PathBuf::from(r"C:\Users\rho")),
-                "{vars:?}"
-            );
-        }
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn does_not_use_windows_fallbacks_on_unix() {
-        assert_eq!(
-            home_dir_from_env(|name| env(&[("USERPROFILE", r"C:\Users\rho")], name)),
-            None
-        );
-    }
-}
-
 use std::{fs, io};
 /// `path` resolved to the one name of its file, in the form people and other
 /// programs write a path.
@@ -300,3 +243,60 @@ fn comparable(path: &Path) -> PathBuf {
 
 /// The rho home's folder that holds a folder for each lead.
 pub const LEADS: &str = "leads";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+    fn env(vars: &[(&str, &str)], name: &str) -> Option<OsString> {
+        vars.iter()
+            .find_map(|(key, value)| (*key == name).then(|| OsString::from(value)))
+    }
+
+    #[test]
+    fn rho_home_overrides_default_data_root() {
+        assert_eq!(
+            rho_dir_from_env(|name| env(
+                &[("RHO_HOME", "/var/lib/rho"), ("HOME", "/home/rho")],
+                name
+            ))
+            .unwrap(),
+            PathBuf::from("/var/lib/rho")
+        );
+    }
+
+    #[test]
+    fn uses_home_when_set() {
+        assert_eq!(
+            home_dir_from_env(|name| env(&[("HOME", "/home/rho")], name)),
+            Some(PathBuf::from("/home/rho"))
+        );
+    }
+
+    // Covers: home resolution falls back to the Windows profile variables when
+    // HOME is unset
+    // Owner: path resolution
+    #[cfg(windows)]
+    #[test]
+    fn falls_back_to_windows_profile_variables() {
+        for vars in [
+            &[("USERPROFILE", r"C:\Users\rho")][..],
+            &[("HOMEDRIVE", "C:"), ("HOMEPATH", r"\Users\rho")][..],
+        ] {
+            assert_eq!(
+                home_dir_from_env(|name| env(vars, name)),
+                Some(PathBuf::from(r"C:\Users\rho")),
+                "{vars:?}"
+            );
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn does_not_use_windows_fallbacks_on_unix() {
+        assert_eq!(
+            home_dir_from_env(|name| env(&[("USERPROFILE", r"C:\Users\rho")], name)),
+            None
+        );
+    }
+}
