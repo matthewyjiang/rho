@@ -11,7 +11,7 @@ use crate::{
             jobs::{JobRegistry, JobState, JobStore, TurnEnd},
             sessions::{
                 background::SessionBackground,
-                background_history::BackgroundHistory,
+                background_history::{tests::hang_save, BackgroundHistory},
                 pull_request_wake::TEST_PULL_REQUEST,
                 test_sessions::{load, load_waiting_on, Load, TEST_BUDGET},
                 Sessions,
@@ -184,4 +184,35 @@ async fn a_stop_waits_for_no_disk_past_its_time() {
     assert!(next.standing(&session.id).unmerged, "it is linked");
     let states: Vec<_> = found.into_iter().map(|job| job.state).collect();
     assert_eq!(states, [JobState::Ended(TurnEnd::Interrupted)]);
+}
+
+// Covers: one session's background work that hangs on the disk keeps a stop
+// from ending at its limit, whether the session could be torn down by then or
+// not: `rho daemon stop` gives up on a daemon that never exits.
+// Owner: daemon session teardown.
+#[tokio::test]
+async fn a_background_record_that_hangs_holds_up_no_stop() {
+    // Whether the session's turn never ends.
+    for stuck in [false, true] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+        let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+        let session = load(&sessions, &root, Load::Saved).await;
+        let history = sessions.background_history.load(&session.id);
+        session.background.follow_in(history);
+        let turn = match stuck {
+            true => Some(session.engine.lock().await),
+            false => None,
+        };
+        let (release, save) = hang_save(&sessions.background_history, &session.id);
+
+        let left = Duration::from_millis(200);
+        let asked = Instant::now() - (DRAIN_TIMEOUT - left);
+        let drained = sessions.stop(Ending::Replace, asked).await;
+        drop(release);
+        let ended_first = save.join().unwrap();
+        drop(turn);
+
+        assert_eq!((drained, ended_first), (false, true), "turn stuck: {stuck}");
+    }
 }

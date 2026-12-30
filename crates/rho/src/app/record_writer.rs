@@ -10,8 +10,8 @@ use std::{
     fs, io,
     panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
-    time::Instant,
+    sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
 use crate::blocking::in_place;
@@ -32,6 +32,12 @@ type OnFlush = Arc<dyn Fn() + Send + Sync>;
 /// as fast as one, and a stop writes a record for each turn under way.
 const FLUSHES: usize = 64;
 
+/// How long a wait past the stop's limit goes on: a disk that takes not even
+/// writes without a flush by then hangs, and only exiting is left.
+//
+// Tripwire: such writes wait for no device.
+const HANGS_AFTER: Duration = Duration::from_secs(1);
+
 /// The thread that writes, which ends once it wrote all that was queued.
 struct Writer {
     disk: Arc<Disk>,
@@ -45,9 +51,7 @@ pub(crate) struct Disk {
     queue: Mutex<Queue>,
     moved: Condvar,
     /// Held while files are put in place, and before `queue` where both are.
-    /// `true` once a stop ran out of time and put them there itself, so that
-    /// the writer puts no older one over them.
-    unflushed: Mutex<bool>,
+    placing: Mutex<()>,
     #[cfg(test)]
     flushing: Mutex<Option<OnFlush>>,
 }
@@ -69,6 +73,11 @@ struct Queue {
     closed: bool,
     /// When the daemon's stop gives up waiting for flushes.
     until: Option<Instant>,
+    /// A stop ran out of time and puts the files in place without a flush, so
+    /// the writer puts no older one over them.
+    unflushed: bool,
+    /// That didn't end within [`HANGS_AFTER`], so nobody waits any more.
+    hangs: bool,
 }
 
 impl RecordWriter {
@@ -110,14 +119,14 @@ impl RecordWriter {
     ///
     /// # Errors
     ///
-    /// When that write failed.
+    /// When that write failed, or hangs past the stop's limit.
     pub(crate) fn saved(&self, name: &str) -> io::Result<()> {
-        let queue = in_place(|| {
-            let busy = |queue: &Queue| {
-                queue.waiting.contains_key(name) || queue.writing.contains_key(name)
-            };
-            self.disk.settled(busy)
-        });
+        let busy =
+            |queue: &Queue| queue.waiting.contains_key(name) || queue.writing.contains_key(name);
+        let queue = in_place(|| self.disk.settled(busy));
+        if busy(&queue) {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the disk hangs"));
+        }
         match queue.failed.get(name) {
             Some(error) => Err(io::Error::new(error.kind(), error.to_string())),
             None => Ok(()),
@@ -134,8 +143,9 @@ impl RecordWriter {
 
     /// From `until` on, no wait here waits for a flush: what is not on the disk
     /// by then is put in place without one. The next daemon finds it there, and
-    /// only a machine that goes down right after loses it. A limit that already
-    /// ran out stays, so the rest of the stop doesn't wait for that disk again.
+    /// only a machine that goes down right after loses it. If the disk takes no
+    /// write at all, waits end [`HANGS_AFTER`] later. A limit that already ran
+    /// out stays, so the rest of the stop doesn't wait for that disk again.
     pub(crate) fn limit_waits(&self, until: Instant) {
         let mut queue = self.disk.queue();
         if queue.until.is_none_or(|was| was > Instant::now()) {
@@ -170,10 +180,12 @@ impl RecordWriter {
 
 impl Drop for Writer {
     fn drop(&mut self) {
-        self.disk.queue().closed = true;
-        self.disk.moved.notify_all();
+        let mut queue = self.disk.queue();
+        queue.closed = true;
         // One that a stop did not wait for may hang in a flush.
-        let is_done = *self.disk.unflushed();
+        let is_done = queue.unflushed;
+        drop(queue);
+        self.disk.moved.notify_all();
         if let Some(thread) = self.thread.take().filter(|_| !is_done) {
             let _ = thread.join();
         }
@@ -187,16 +199,14 @@ impl Disk {
             what,
             queue: Mutex::default(),
             moved: Condvar::new(),
-            unflushed: Mutex::default(),
+            placing: Mutex::default(),
             #[cfg(test)]
             flushing: Mutex::default(),
         }
     }
 
-    fn unflushed(&self) -> MutexGuard<'_, bool> {
-        self.unflushed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    fn placing(&self) -> MutexGuard<'_, ()> {
+        self.placing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn queue(&self) -> MutexGuard<'_, Queue> {
@@ -210,8 +220,8 @@ impl Disk {
     }
 
     /// The queue once it is not `busy`, or once [`Self::put_unflushed`] made
-    /// it so as the stop's time ran out.
-    fn settled(&self, busy: impl Fn(&Queue) -> bool) -> MutexGuard<'_, Queue> {
+    /// it so as the stop's time ran out. Still `busy` if the disk hangs.
+    fn settled(self: &Arc<Self>, busy: impl Fn(&Queue) -> bool) -> MutexGuard<'_, Queue> {
         let mut queue = self.queue();
         while busy(&queue) {
             let left = queue
@@ -223,9 +233,20 @@ impl Disk {
                     .wait(queue)
                     .unwrap_or_else(PoisonError::into_inner),
                 Some(left) if left.is_zero() => {
+                    if queue.hangs {
+                        return queue;
+                    }
                     drop(queue);
-                    self.put_unflushed();
-                    self.queue()
+                    let (done, is_done) = mpsc::channel();
+                    let disk = Arc::clone(self);
+                    std::thread::spawn(move || {
+                        disk.put_unflushed();
+                        let _ = done.send(());
+                    });
+                    let hangs = is_done.recv_timeout(HANGS_AFTER).is_err();
+                    let mut queue = self.queue();
+                    queue.hangs |= hangs;
+                    queue
                 }
                 Some(left) => {
                     self.moved
@@ -240,12 +261,15 @@ impl Disk {
 
     /// Puts all that is not on the disk in place without a flush.
     fn put_unflushed(&self) {
-        let mut unflushed = self.unflushed();
-        let was_told = std::mem::replace(&mut *unflushed, true);
+        let _placing = self.placing();
         let mut queue = self.queue();
-        let writing = std::mem::take(&mut queue.writing);
-        let mut files = Files::clone(&writing);
+        let was_told = std::mem::replace(&mut queue.unflushed, true);
+        let mut files = Files::clone(&queue.writing);
         files.append(&mut queue.waiting);
+        let files = Arc::new(files);
+        // Whoever waits for one of them goes on doing so.
+        queue.writing = Arc::clone(&files);
+        drop(queue);
         // Everyone who waited gets here.
         if !was_told {
             tracing::warn!(
@@ -254,13 +278,17 @@ impl Disk {
                 "the disk is slow; stopping without waiting until it has these records"
             );
         }
-        for (name, contents) in files {
-            let staged = self.stage(&name, contents.as_ref(), WriteDurability::Replaceable);
-            if let Err(error) = staged.and_then(|staged| self.place(&name, staged)) {
+        for (name, contents) in &*files {
+            let staged = self.stage(name, contents.as_ref(), WriteDurability::Replaceable);
+            if let Err(error) = staged.and_then(|staged| self.place(name, staged)) {
                 tracing::error!(what = self.what, %name, %error, "could not save a record");
-                queue.failed.insert(name, error);
+                let mut queue = self.queue();
+                if !queue.waiting.contains_key(name) {
+                    queue.failed.insert(name.clone(), error);
+                }
             }
         }
+        self.queue().writing = Arc::default();
         self.moved.notify_all();
     }
 
@@ -269,14 +297,17 @@ impl Disk {
     fn write_waiting(&self) -> bool {
         let files = {
             let mut queue = self.wait_while(|queue| queue.waiting.is_empty() && !queue.closed);
+            if queue.unflushed {
+                return false;
+            }
             queue.writing = Arc::new(std::mem::take(&mut queue.waiting));
             Arc::clone(&queue.writing)
         };
         let staged = self.stage_all(&files);
         let mut failed = Vec::new();
         {
-            let unflushed = self.unflushed();
-            if *unflushed {
+            let _placing = self.placing();
+            if self.queue().unflushed {
                 return false;
             }
             for (name, staged) in staged {
@@ -299,6 +330,9 @@ impl Disk {
             tracing::error!(what = self.what, %name, %error, "could not save a record");
         }
         let mut queue = self.queue();
+        if queue.unflushed {
+            return false;
+        }
         queue.writing = Arc::default();
         for (name, error) in failed {
             if !queue.waiting.contains_key(&name) {
@@ -400,3 +434,7 @@ fn delete_staged(dir: &Path) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "record_writer_tests.rs"]
+mod tests;
