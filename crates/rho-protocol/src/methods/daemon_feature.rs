@@ -574,6 +574,9 @@ pub enum DaemonFeature {
     ///
     /// NEXT_MAJOR(rho-protocol): require bot IDs without a capability check.
     MultipleBots,
+    /// Accepts a custom look in `rho/bot/add` and `rho/bot/set`. Earlier
+    /// daemons silently ignore it, so offer only faces without this feature.
+    BotLook,
     /// It serves `rho/bot/linked/*`, so the bot of a machine it is linked
     /// with can use folders here.
     ///

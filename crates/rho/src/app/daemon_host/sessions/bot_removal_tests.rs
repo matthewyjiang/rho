@@ -141,9 +141,8 @@ async fn removing_one_bot_preserves_the_other_bots_conversations() {
     let second = daemon
         .bots()
         .create(
-            "Robin",
-            rho_protocol::BotFace::default(),
-            /*additional*/ true,
+            &rho_protocol::BotAddParams::new("Robin", rho_protocol::BotFace::default())
+                .additional(),
         )
         .unwrap();
     fake.another_in_channel(&second).await;

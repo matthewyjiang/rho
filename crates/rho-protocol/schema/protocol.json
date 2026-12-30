@@ -1428,7 +1428,19 @@
           "description": "The bot on Discord; absent for one that isn't there."
         },
         "face": {
-          "$ref": "#/$defs/BotFace"
+          "$ref": "#/$defs/BotFace",
+          "description": "The look's matching face or Chat for shapes without one."
+        },
+        "look": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotLook"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Draw `face` if absent, unreadable or of an unknown shape."
         },
         "name": {
           "type": "string"
@@ -1553,7 +1565,19 @@
           "type": "boolean"
         },
         "face": {
-          "$ref": "#/$defs/BotFace"
+          "$ref": "#/$defs/BotFace",
+          "description": "Required even with a look, for older daemons. Send [`BotLook::face`].\n\nNEXT_MAJOR(rho-protocol): accept either a face or a look when adding a bot."
+        },
+        "look": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotLook"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::BotLook`]. When present, the daemon\nderives the face from [`BotLook::face`] instead of using `face`."
         },
         "name": {
           "type": "string"
@@ -2666,6 +2690,34 @@
       ],
       "description": "Whether the bot may start work in a folder, once its person approved it:\na session in a new worktree. Protocol minors may add kinds."
     },
+    "BotLook": {
+      "description": "Draw the bot's face instead for an unknown shape, and use flat for an\nunknown material. The daemon need not know either id.",
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/LookColor"
+        },
+        "depth": {
+          "$ref": "#/$defs/LookDepth"
+        },
+        "eyes": {
+          "$ref": "#/$defs/LookColor"
+        },
+        "material": {
+          "$ref": "#/$defs/LookId"
+        },
+        "shape": {
+          "$ref": "#/$defs/LookId"
+        }
+      },
+      "required": [
+        "shape",
+        "material",
+        "body",
+        "eyes",
+        "depth"
+      ],
+      "type": "object"
+    },
     "BotOpenParams": {
       "description": "Params of [`BOT_OPEN`].",
       "properties": {
@@ -2888,7 +2940,19 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "A face alone clears the look. Omit both to keep the current drawing."
+        },
+        "look": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotLook"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::BotLook`]. Replaces the look and\nsets the face to [`BotLook::face`], overriding any supplied `face`."
         },
         "name": {
           "type": [
@@ -6636,6 +6700,11 @@
         {
           "const": "multiple_bots",
           "description": "Bot snapshots carry stable machine-local IDs. Send those IDs on\nmanagement requests; older daemons would ignore them.\n\nNEXT_MAJOR(rho-protocol): require bot IDs without a capability check.",
+          "type": "string"
+        },
+        {
+          "const": "bot_look",
+          "description": "Accepts a custom look in `rho/bot/add` and `rho/bot/set`. Earlier\ndaemons silently ignore it, so offer only faces without this feature.",
           "type": "string"
         },
         {
@@ -14007,6 +14076,23 @@
         "instruction"
       ],
       "type": "object"
+    },
+    "LookColor": {
+      "description": "An opaque RGB colour in lowercase `#rrggbb` notation.",
+      "pattern": "^#[0-9a-f]{6}$",
+      "type": "string"
+    },
+    "LookDepth": {
+      "description": "Body depth from 3 through 8. Start a new look at 6.",
+      "format": "uint8",
+      "maximum": 8,
+      "minimum": 3,
+      "type": "integer"
+    },
+    "LookId": {
+      "description": "A shape or material id: 1 to 32 lowercase ASCII letters, digits or hyphens.",
+      "pattern": "^[a-z0-9-]{1,32}$",
+      "type": "string"
     },
     "MachineStarter": {
       "description": "A linked machine that started a session through session control with no\nsession of its own there, as an outside agent's call did: \"node0, via\ngrok\". The session runs held to what this machine lets that machine\ndo, as one a session of it started does, with no session to tell how\nits turns end: its starter learns that by waiting on it.",

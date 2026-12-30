@@ -101,18 +101,15 @@ impl BotService for Machine {
     }
 
     async fn add(&self, params: BotAddParams) -> Result<BotState, RpcError> {
-        let bot = self
-            .sessions()?
-            .bots()
-            .create(&params.name, params.face, params.additional)?;
+        let bot = self.sessions()?.bots().create(&params)?;
         let legacy = !params.additional;
         Ok(added(&bot, bot.shown(), legacy))
     }
 
     async fn set(&self, params: BotSetParams) -> Result<BotSetResponse, RpcError> {
         let sessions = self.sessions()?;
-        let bot = target(sessions.bots(), params.bot_id)?;
-        bot.set(params.name.as_deref(), params.face, params.place)?;
+        let bot = target(sessions.bots(), params.bot_id.clone())?;
+        bot.set(&params)?;
         // Moving the bot leaves its chat's title as the person has it.
         if params.name.is_some() {
             sessions.name_bot_chat(&bot).await;

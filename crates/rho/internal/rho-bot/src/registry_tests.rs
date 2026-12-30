@@ -38,11 +38,12 @@ async fn pending_legacy_removal_is_adopted_once() {
     old.end_removal(Ok(())).unwrap();
     assert!(registry.all().is_empty());
     assert_eq!(
-        old.add("Pip", BotFace::Cat).err(),
+        old.add(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat))
+            .err(),
         Some(Refused::UnknownBot)
     );
     let new = registry
-        .create("Pip", BotFace::Cat, /*additional*/ true)
+        .create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat).additional())
         .unwrap();
     assert!(new.id() != id);
     assert!(registry.get(id).is_err());
@@ -63,7 +64,8 @@ async fn discord_creation_requires_an_empty_machine() {
     let signing = registry.legacy().removing().await;
     let mut creating = Box::pin(registry.create_discord(&token));
     assert!(creating.as_mut().now_or_never().is_none());
-    let add = || registry.create("Pip", BotFace::Cat, /*additional*/ true);
+    let add =
+        || registry.create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat).additional());
     assert_eq!(add().err(), Some(Refused::Creating));
     drop(signing);
     let bot = creating.await.unwrap();
@@ -88,7 +90,7 @@ async fn applications_stay_reserved_until_their_own_cleanup_finishes() {
     let registry = BotRegistry::new(fake.bots());
     let add = || {
         registry
-            .create("Pip", BotFace::Cat, /*additional*/ true)
+            .create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat).additional())
             .unwrap()
     };
     let (first, second) = (add(), add());
@@ -121,11 +123,13 @@ async fn applications_stay_reserved_until_their_own_cleanup_finishes() {
     let pending = registry.get(second.id()).unwrap();
     let mut changes = registry.subscribe();
     let third = registry
-        .create("Pip", BotFace::Cat, /*additional*/ true)
+        .create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat).additional())
         .unwrap();
     assert!(changes.has_changed().unwrap());
     changes.borrow_and_update();
-    third.set(Some("Finch"), None, None).unwrap();
+    third
+        .set(&rho_protocol::BotSetParams::new(Some("Finch".into()), None))
+        .unwrap();
     assert!(changes.has_changed().unwrap());
     fake.world().app = app(if winner.id() == second.id() {
         "9"
@@ -161,7 +165,7 @@ async fn a_named_record_must_match_its_exact_address() {
     let registry = BotRegistry::new(fake.bots());
     let add = || {
         registry
-            .create("Pip", BotFace::Cat, /*additional*/ true)
+            .create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat).additional())
             .unwrap()
     };
     let (legacy, named) = (add(), add());
@@ -185,7 +189,7 @@ async fn conflicting_cleanup_keeps_the_whole_registry_offline() {
     let registry = BotRegistry::new(fake.bots());
     let add = || {
         registry
-            .create("Robin", BotFace::Cat, /*additional*/ true)
+            .create(&rho_protocol::BotAddParams::new("Robin", BotFace::Cat).additional())
             .unwrap()
     };
     let (first, other) = (add(), add());
@@ -213,7 +217,7 @@ async fn two_approvals_cannot_commit_the_same_linked_session() {
     let first = fake.in_channel().await;
     let registry = BotRegistry::new(first.clone());
     let second = registry
-        .create("Robin", BotFace::Cat, /*additional*/ true)
+        .create(&rho_protocol::BotAddParams::new("Robin", BotFace::Cat).additional())
         .unwrap();
     fake.another_in_channel(&second).await;
     for bot in [&first, &second] {
@@ -277,7 +281,7 @@ async fn legacy_record_keeps_its_conversations_and_access_in_place() {
     let registry = BotRegistry::new(fake.bots());
     let id = registry.single().unwrap().id();
     let other = registry
-        .create("Robin", BotFace::Cat, /*additional*/ true)
+        .create(&rho_protocol::BotAddParams::new("Robin", BotFace::Cat).additional())
         .unwrap();
     assert!(!other.chat_folder().join(FILE).exists());
     assert!(other.open_approvals().is_empty());

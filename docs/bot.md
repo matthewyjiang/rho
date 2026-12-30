@@ -15,7 +15,7 @@ rho bot add --name Robin --face cat
 rho bot chat
 ```
 
-The faces are `chat`, `cat`, `bunny`, `cloud`, `shield` and `sprout`. `rho bot set` changes the name or the face.
+The faces are `chat`, `cat`, `bunny`, `cloud`, `shield` and `sprout`. `rho bot set --face cat` replaces any custom look with the cat face. Changing only the name keeps the look.
 
 ## Choose a bot
 

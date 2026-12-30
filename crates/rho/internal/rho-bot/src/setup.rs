@@ -9,7 +9,8 @@ use rho_gateways::discord::{
 use std::{collections::BTreeMap, path::Path, str::FromStr, sync::Arc};
 
 use rho_protocol::{
-    BotAccount, BotFace, BotLevel, BotServer, BotState, BotVisibleChannel, Place, SecretValue,
+    BotAccount, BotAddParams, BotFace, BotLevel, BotLook, BotServer, BotSetParams, BotState,
+    BotVisibleChannel, SecretValue,
 };
 
 use super::{
@@ -75,8 +76,15 @@ impl Bots {
     }
 
     /// Adds a bot that lives in Rho alone.
-    pub fn add(&self, name: &str, face: BotFace) -> Result<BotState, Refused> {
-        let bot = Bot::new(name_of_bot(name)?, known(face)?, self.id(), self.0.unix_ms);
+    pub fn add(&self, params: &BotAddParams) -> Result<BotState, Refused> {
+        let face = params.look.as_ref().map_or(params.face, BotLook::face);
+        let mut bot = Bot::new(
+            name_of_bot(&params.name)?,
+            known(face)?,
+            self.id(),
+            self.0.unix_ms,
+        );
+        bot.look = params.look.as_ref().map(|look| serde_json::json!(look));
         let directory = self.directory();
         let _creating = directory
             .as_ref()
@@ -94,16 +102,15 @@ impl Bots {
         Ok(self.shown())
     }
 
-    /// Gives the bot what is there of `name`, `face` and its `place` among
-    /// the bots.
-    pub fn set(
-        &self,
-        name: Option<&str>,
-        face: Option<BotFace>,
-        place: Option<Place>,
-    ) -> Result<(), Refused> {
-        let name = name.map(name_of_bot).transpose()?;
-        let face = face.map(known).transpose()?;
+    pub fn set(&self, params: &BotSetParams) -> Result<(), Refused> {
+        let name = params.name.as_deref().map(name_of_bot).transpose()?;
+        let face = params
+            .look
+            .as_ref()
+            .map(BotLook::face)
+            .or(params.face)
+            .map(known)
+            .transpose()?;
         self.change(|record, _| {
             let bot = record.bot.as_mut().ok_or(Refused::NoBot)?;
             if let Some(name) = name {
@@ -111,9 +118,10 @@ impl Bots {
             }
             if let Some(face) = face {
                 bot.face = face;
+                bot.look = params.look.as_ref().map(|look| serde_json::json!(look));
             }
-            if place.is_some() {
-                bot.place = place;
+            if params.place.is_some() {
+                bot.place.clone_from(&params.place);
             }
             Ok(())
         })
@@ -183,7 +191,10 @@ impl Bots {
                 channels: BTreeMap::new(),
             });
             discord.is_of(owner);
-            Ok((account.bot && discord.account == account.id).then_some(bot.face))
+            Ok(
+                (account.bot && discord.account == account.id && bot.look.is_none())
+                    .then_some(bot.face),
+            )
         });
         if saved.is_err() && self.state().record.discord().is_err() {
             // Or it would be of a bot nobody can remove.
@@ -209,7 +220,7 @@ impl Bots {
                     .record
                     .bot
                     .as_ref()
-                    .is_some_and(|bot| bot.face == face)
+                    .is_some_and(|bot| bot.look.is_none() && bot.face == face)
             };
             let png: Option<&[u8]> = match face {
                 BotFace::Chat => Some(include_bytes!("faces/chat.png")),

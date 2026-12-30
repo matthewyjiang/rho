@@ -69,7 +69,11 @@ async fn a_removal_names_all_of_its_part_until_it_is_deleted() {
         assert_eq!(signed_in.err(), Some(refused.clone()));
         match part {
             Part::Whole => {
-                assert_eq!(bots.add("Pip", Default::default()).err(), Some(refused));
+                assert_eq!(
+                    bots.add(&rho_protocol::BotAddParams::new("Pip", Default::default()))
+                        .err(),
+                    Some(refused)
+                );
             }
             Part::Discord => assert_eq!(bots.chat(), Ok(Some("chat".to_owned()))),
             Part::Channel(channel) => {

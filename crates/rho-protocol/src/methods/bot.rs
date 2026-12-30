@@ -10,7 +10,10 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{BotWorkApproval, DaemonId, DaemonIdentity, PermissionMode, SecretValue, SessionId};
+use super::{
+    bot_look, BotLook, BotWorkApproval, DaemonId, DaemonIdentity, PermissionMode, SecretValue,
+    SessionId,
+};
 
 /// Read the bots, and follow them: from then on the connection hears
 /// [`BOT_CHANGED`].
@@ -169,7 +172,15 @@ impl BotState {
 #[non_exhaustive]
 pub struct Bot {
     pub name: String,
+    /// The look's matching face or Chat for shapes without one.
     pub face: BotFace,
+    /// Draw `face` if absent, unreadable or of an unknown shape.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "bot_look::received"
+    )]
+    pub look: Option<BotLook>,
     /// The session of its private chat; absent until it is first opened, and
     /// once that session was deleted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,8 +196,7 @@ pub struct Bot {
 }
 
 impl Bot {
-    /// Builds it from each of its fields but [`Self::place`], which
-    /// [`Self::at_place`] sets.
+    /// Builds a bot without a custom look or place.
     pub fn new(
         name: impl Into<String>,
         face: BotFace,
@@ -196,6 +206,7 @@ impl Bot {
         Self {
             name: name.into(),
             face,
+            look: None,
             chat,
             discord,
             place: None,
@@ -469,7 +480,18 @@ pub struct BotAddParams {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub additional: bool,
     pub name: String,
+    /// Required even with a look, for older daemons. Send [`BotLook::face`].
+    ///
+    /// NEXT_MAJOR(rho-protocol): accept either a face or a look when adding a bot.
     pub face: BotFace,
+    /// Requires [`super::DaemonFeature::BotLook`]. When present, the daemon
+    /// derives the face from [`BotLook::face`] instead of using `face`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "bot_look::requested"
+    )]
+    pub look: Option<BotLook>,
 }
 
 impl BotAddParams {
@@ -479,11 +501,12 @@ impl BotAddParams {
         self
     }
 
-    /// Builds it from each of its fields.
+    /// Adds a bot with a face alone.
     pub fn new(name: impl Into<String>, face: BotFace) -> Self {
         Self {
             name: name.into(),
             face,
+            look: None,
             additional: false,
         }
     }
@@ -498,8 +521,17 @@ pub struct BotSetParams {
     pub bot_id: Option<BotId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// A face alone clears the look. Omit both to keep the current drawing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<BotFace>,
+    /// Requires [`super::DaemonFeature::BotLook`]. Replaces the look and
+    /// sets the face to [`BotLook::face`], overriding any supplied `face`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "bot_look::requested"
+    )]
+    pub look: Option<BotLook>,
     /// Where to put it among the bots ([`Bot::place`]). Requires
     /// [`super::DaemonFeature::CustomOrder`]: an earlier daemon ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

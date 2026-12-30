@@ -8,7 +8,7 @@ use std::{
     sync::{atomic::Ordering, Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
-use rho_protocol::{BotFace, SecretValue, SessionId};
+use rho_protocol::{BotAddParams, SecretValue, SessionId};
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -214,26 +214,26 @@ impl BotRegistry {
         Ok(bot)
     }
 
-    pub fn create(&self, name: &str, face: BotFace, additional: bool) -> Result<Bots, Refused> {
+    pub fn create(&self, params: &BotAddParams) -> Result<Bots, Refused> {
         self.readable()?;
         let _creating = self
             .directory
             .creating
             .try_read()
             .map_err(|_| Refused::Creating)?;
-        if !additional {
-            self.single()?.add(name, face)?;
+        if !params.additional {
+            self.single()?.add(params)?;
             return Ok(self.legacy.clone());
         }
         if !self.directory.members().ever_named && !self.legacy.retired() {
-            match self.legacy.add(name, face) {
+            match self.legacy.add(params) {
                 Ok(_) => return Ok(self.legacy.clone()),
                 Err(Refused::AnotherBot(_) | Refused::Removing(_) | Refused::UnknownBot) => {}
                 Err(error) => return Err(error),
             }
         }
         let bot = self.fresh();
-        bot.add(name, face)?;
+        bot.add(params)?;
         self.register(&bot)?;
         self.directory.notify();
         Ok(bot)

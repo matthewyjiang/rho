@@ -173,26 +173,112 @@ async fn a_raised_level_counts_from_the_next_at() {
 async fn a_bot_is_what_its_person_makes_it() {
     let fake = Fake::start().await;
     let bots = fake.bots();
-    assert_eq!(bots.add(" ", BotFace::Cat), Err(Refused::NoName));
+    assert_eq!(
+        bots.add(&rho_protocol::BotAddParams::new(" ", BotFace::Cat)),
+        Err(Refused::NoName)
+    );
     let long = "a".repeat(NAME_CHARS + 1);
     let too_long = Refused::LongName(NAME_CHARS + 1);
-    assert_eq!(bots.add(&long, BotFace::Cat), Err(too_long));
+    assert_eq!(
+        bots.add(&rho_protocol::BotAddParams::new(&long, BotFace::Cat)),
+        Err(too_long)
+    );
     let unknown = Err(Refused::UnknownFace);
-    assert_eq!(bots.add("Pip", BotFace::Unknown), unknown);
-    assert_eq!(bots.set(Some("Pip"), None, None), Err(Refused::NoBot));
+    assert_eq!(
+        bots.add(&rho_protocol::BotAddParams::new("Pip", BotFace::Unknown)),
+        unknown
+    );
+    assert_eq!(
+        bots.set(&rho_protocol::BotSetParams::new(Some("Pip".into()), None)),
+        Err(Refused::NoBot)
+    );
     assert!(!fake.file().exists());
 
-    bots.add(" Pip ", BotFace::Cat).unwrap();
+    bots.add(&rho_protocol::BotAddParams::new(" Pip ", BotFace::Cat))
+        .unwrap();
     let another = Err(Refused::AnotherBot("Pip".to_owned()));
-    assert_eq!(bots.add("Pop", BotFace::Cat), another);
-    bots.set(None, Some(BotFace::Cloud), None).unwrap();
-    let refused = bots.set(Some("Pop"), Some(BotFace::Unknown), None);
+    assert_eq!(
+        bots.add(&rho_protocol::BotAddParams::new("Pop", BotFace::Cat)),
+        another
+    );
+    bots.set(&rho_protocol::BotSetParams::new(None, Some(BotFace::Cloud)))
+        .unwrap();
+    let refused = bots.set(&rho_protocol::BotSetParams::new(
+        Some("Pop".into()),
+        Some(BotFace::Unknown),
+    ));
     assert_eq!(refused, Err(Refused::UnknownFace));
     bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
     bots.read_app(&bots.api().await.unwrap()).await.unwrap();
     let bot = fake.bots().shown().bot.unwrap();
     assert_eq!((bot.name.as_str(), bot.face), ("Pip", BotFace::Cloud));
     assert!(bot.discord.is_some());
+}
+
+// Covers: losing a custom look on reload or sending its fallback face to Discord.
+// Owner: bot records and sign-in
+#[tokio::test]
+async fn custom_look_survives_rename_and_sign_in_until_a_face_replaces_it() {
+    let fake = Fake::start().await;
+    let mut add = rho_protocol::BotAddParams::new("Kit", BotFace::Bunny);
+    add.look = Some(
+        serde_json::from_value(json!({
+            "shape":"cat", "material":"metal", "body":"#123456", "eyes":"#ffffff", "depth":6
+        }))
+        .unwrap(),
+    );
+    fake.bots().add(&add).unwrap();
+    let bots = fake.bots();
+    bots.set(&rho_protocol::BotSetParams::new(Some("Pip".into()), None))
+        .unwrap();
+    bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
+    assert!(fake.world().profile_changes.is_empty());
+    let saved = fake.bots().shown().bot.unwrap();
+    assert_eq!(
+        (saved.name.as_str(), saved.face, saved.look),
+        ("Pip", BotFace::Cat, add.look)
+    );
+    bots.set(&rho_protocol::BotSetParams::new(None, Some(BotFace::Cat)))
+        .unwrap();
+    assert_eq!(fake.bots().shown().bot.unwrap().look, None);
+}
+
+// Covers: a rename adding a look to an old record or erasing a future one.
+// Owner: bot persistence
+#[tokio::test]
+async fn rename_preserves_old_and_future_records() {
+    for (look, drawable) in [
+        (None, false),
+        (Some(json!(["cat", "soft", "#111111", "#ffffff", 6])), false),
+        (
+            Some(
+                json!({"shape":"cat", "material":"soft", "body":"#111111", "eyes":"#ffffff", "depth":6, "pattern":"stripes"}),
+            ),
+            true,
+        ),
+        (
+            Some(
+                json!({"shape":"cat", "material":"soft", "body":"#111111", "eyes":"#ffffff", "depth":9}),
+            ),
+            false,
+        ),
+    ] {
+        let fake = Fake::start().await;
+        let mut bot = json!({"name":"Kit", "face":"cat"});
+        if let Some(look) = look {
+            bot["look"] = look;
+        }
+        std::fs::write(fake.file(), json!({"bot":bot}).to_string()).unwrap();
+        let bots = fake.bots();
+        let shown = bots.shown().bot.unwrap();
+        assert_eq!((shown.face, shown.look.is_some()), (BotFace::Cat, drawable));
+        bots.set(&rho_protocol::BotSetParams::new(Some("Pip".into()), None))
+            .unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(fake.file()).unwrap()).unwrap();
+        bot["name"] = json!("Pip");
+        assert_eq!(saved["bot"], bot);
+    }
 }
 
 // Covers: a successful Discord setup leaving a bot without a picture
@@ -213,7 +299,9 @@ async fn setup_fills_an_empty_discord_picture() {
         let registry = BotRegistry::new(fake.bots());
         let token = SecretValue::new(TOKEN);
         let bots = if let Some(face) = face {
-            let bot = registry.create("rho", face, /*additional*/ false).unwrap();
+            let bot = registry
+                .create(&rho_protocol::BotAddParams::new("rho", face))
+                .unwrap();
             bot.add_discord(&token).await.unwrap();
             bot
         } else {

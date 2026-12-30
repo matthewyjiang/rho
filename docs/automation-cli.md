@@ -574,7 +574,7 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho bot add --name <NAME> [--face FACE]` | Create a bot without Discord. Repeat to add another. |
 | `rho bot [--id ID] add discord` | Put the bot on Discord: sign in as it, then choose a channel and who has access there. Without a terminal, reads the token from stdin and only signs in; exits with `75` when the bot is added but could not connect yet, which Rho keeps trying. |
 | `rho bot [--id ID] chat` | Open your Rho chat with the bot in the terminal. |
-| `rho bot [--id ID] set [--name NAME] [--face FACE]` | Change the bot's name or face. |
+| `rho bot [--id ID] set [--name NAME] [--face FACE]` | Change the bot's name or face. `--face` replaces any custom look. |
 | `rho bot [--id ID] channel [add [CHANNEL]\|rm <CHANNEL> [--yes]]` | List the channels the bot can see, add one, or remove one with its conversations, after asking. |
 | `rho bot [--id ID] access <CHANNEL> [<ACCOUNT> none\|ask\|work]` | Show who has access in a channel, or change it. |
 | `rho bot [--id ID] lead <CHANNEL> [<SESSION>\|--rm]` | Show the designated local lead, set it by session ID or clear it. [Handoffs](/bot#message-an-existing-lead) need your approval by default. |

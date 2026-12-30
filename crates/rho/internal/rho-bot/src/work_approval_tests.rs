@@ -165,7 +165,7 @@ async fn approval_is_independent_per_link_and_separate_from_levels() {
         bot.add_channel(OTHER).await.unwrap();
         let registry = BotRegistry::new(bot.clone());
         let sibling = registry
-            .create("Sibling", BotFace::Cat, /*additional*/ true)
+            .create(&rho_protocol::BotAddParams::new("Sibling", BotFace::Cat).additional())
             .unwrap();
         fake.another_in_channel(&sibling).await;
         let initial = setting.shown(&bot);

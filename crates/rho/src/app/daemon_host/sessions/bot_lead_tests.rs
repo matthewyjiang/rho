@@ -76,9 +76,8 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     let other = sessions
         .bots()
         .create(
-            "Robin",
-            rho_protocol::BotFace::default(),
-            /*additional*/ true,
+            &rho_protocol::BotAddParams::new("Robin", rho_protocol::BotFace::default())
+                .additional(),
         )
         .unwrap();
     fake.another_in_channel(&other).await;

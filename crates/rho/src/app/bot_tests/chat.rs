@@ -108,11 +108,7 @@ async fn without_approval_only_the_question_is_skipped() {
     bots.add_channel(OTHER).await.unwrap();
     let registry = rho_bot::BotRegistry::new(bots.clone());
     let sibling = registry
-        .create(
-            "Robin",
-            rho_protocol::BotFace::Cat,
-            /*additional*/ true,
-        )
+        .create(&rho_protocol::BotAddParams::new("Robin", rho_protocol::BotFace::Cat).additional())
         .unwrap();
     fake.another_in_channel(&sibling).await;
     fake.read(&bots).await;
@@ -183,11 +179,7 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
     let first = fake.in_channel().await;
     let registry = rho_bot::BotRegistry::new(first.clone());
     let other = registry
-        .create(
-            "Robin",
-            rho_protocol::BotFace::Cat,
-            /*additional*/ true,
-        )
+        .create(&rho_protocol::BotAddParams::new("Robin", rho_protocol::BotFace::Cat).additional())
         .unwrap();
     fake.another_in_channel(&other).await;
     first.set_chat(&id("first")).unwrap();
@@ -213,7 +205,9 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
             let answer =
                 HostInputResponse::new().answer(question.id(), [question.choices()[1].value()]);
             match change {
-                "rename" => first.set(Some("Finch"), None, None).unwrap(),
+                "rename" => first
+                    .set(&rho_protocol::BotSetParams::new(Some("Finch".into()), None))
+                    .unwrap(),
                 "relink" => {
                     fake.remove(&first, Part::Channel(CHANNEL)).await;
                     first.add_channel(CHANNEL).await.unwrap();
@@ -222,7 +216,7 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
                 "sibling" => registry
                     .get(other.id())
                     .unwrap()
-                    .set(Some("Finch"), None, None)
+                    .set(&rho_protocol::BotSetParams::new(Some("Finch".into()), None))
                     .unwrap(),
                 _ => fake.remove(&first, Part::Whole).await,
             }

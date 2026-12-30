@@ -65,7 +65,12 @@ impl Bots {
         let bot = record.bot.as_ref().map(|bot| {
             let discord = bot.discord.as_ref().map(on_discord);
             let chat = bot.chat.clone().map(SessionId::new);
-            Bot::new(&bot.name, bot.face, chat, discord).at_place(bot.place.clone())
+            let mut shown =
+                Bot::new(&bot.name, bot.face, chat, discord).at_place(bot.place.clone());
+            if let Some(look) = bot.look.as_ref().filter(|look| look.is_object()) {
+                shown.look = serde::Deserialize::deserialize(look).ok();
+            }
+            shown
         });
         let removal_waits = record.removal.as_ref();
         let removal_waits = removal_waits.and_then(|_| live.removal_failed.clone());

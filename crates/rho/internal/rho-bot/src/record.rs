@@ -326,6 +326,9 @@ impl Record {
 pub(super) struct Bot {
     pub(super) name: String,
     pub(super) face: BotFace,
+    /// Keep even fields a newer daemon added when saving unrelated edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) look: Option<serde_json::Value>,
     /// The session of its private chat, once it was opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) chat: Option<String>,
@@ -343,6 +346,7 @@ impl Bot {
         Self {
             name,
             face,
+            look: None,
             chat: None,
             discord: None,
             place: Some(Place::since(now, &id.to_string())),
