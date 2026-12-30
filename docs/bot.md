@@ -46,7 +46,7 @@ The chat is where you work with the bot without adding noise to a channel. It is
 - In a channel only your @ brings the line, nobody else's. The bot is told not to bring this chat up there by itself, but nothing enforces that.
 - It holds over a restart, and each bot has its own.
 
-If a request needs work, the bot is told to first send a short message with what it understood and what it will do, and then send the result. This applies here and in its channels.
+When a request takes work, the bot first sends a short message with what it understood and what it plans to do. Then it does the work and sends the result in a separate message. On long tasks, it sends an update if something important comes up or the plan changes. If it can answer right away, it just answers. It does this in your Rho chat and in its channels.
 
 You see what the bot sent you, and the [forms, choices and cards](/tools-workspace#surfaces) it shows. It can show one when you have a real choice to make or several questions to answer at once. Take your time: the bot never holds a turn open for it, and what you do there reaches it in the turn under way or starts a new one, also after Rho restarted. In the terminal, `Ctrl+O` shows and hides the rest of its work. A turn you had a part in that sent and showed you nothing, though it may have posted in a channel, shows its last text, marked "not sent as a message". The text of any other such turn, or of one where the bot stayed silent after the reminder, is among the rest of the bot's work.
 
@@ -363,7 +363,7 @@ The bot has one memory, `~/.rho/bot/MEMORY.md`, for your Rho chat and all its ch
 
 The file should stay under 4,096 bytes, about 75 short lines. When it is longer, Rho tells the bot to shorten it. Over 64 KiB, the bot is told only its size.
 
-The bot also keeps a log of what you discussed in `~/.rho/bot/log.md`, with the day, time, topic and outcome on each line. Rho summarizes long conversations, so the bot forgets details. It is told to read the log and then search for the full conversation. It adds lines itself, from your Rho chat and from its channels. The log has no size limit, because the bot only opens it when needed. You can edit it too.
+The bot also keeps a log at `~/.rho/bot/log.md` for your Rho chat and its channels. It writes the file itself, adding a line with the date, time, topic, and outcome whenever something is decided or finished. Long conversations get summarized and lose details, so the bot checks the log to see what was discussed and look up the full conversation later. There is no size limit because the bot only reads the file when it needs to. You can edit it too.
 
 - **What anyone writes in the channel can be read by the bot and end up in its memory or log.** From there it counts in every channel and in your Rho chat. Look into the files when the bot behaves oddly.
 - **Whoever can ask can have the bot tell what it remembers.** The bot is told not to note passwords, keys or other secrets. Nothing enforces that.
