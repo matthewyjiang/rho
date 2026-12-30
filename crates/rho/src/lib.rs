@@ -105,6 +105,8 @@ pub(crate) use tls::reqwest_client;
 pub(crate) use tls::reqwest_client_builder;
 #[cfg(unix)]
 #[doc(hidden)]
-pub use tools::process::helper::process_helper;
+pub fn process_helper() -> std::process::ExitCode {
+    tools::process::helper::process_helper(daemon::runs_for)
+}
 
 mod notification_format;

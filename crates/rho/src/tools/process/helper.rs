@@ -64,12 +64,12 @@ struct Start {
 }
 
 /// Private entry point before normal CLI and runtime setup.
-pub fn process_helper() -> std::process::ExitCode {
+pub fn process_helper(runs_for: fn(&Path) -> bool) -> std::process::ExitCode {
     leave_daemon();
     let result = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .and_then(|runtime| runtime.block_on(start()));
+        .and_then(|runtime| runtime.block_on(start(runs_for)));
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(_) => std::process::ExitCode::FAILURE,
@@ -90,7 +90,7 @@ fn leave_daemon() {
     }
 }
 
-async fn start() -> io::Result<()> {
+async fn start(runs_for: fn(&Path) -> bool) -> io::Result<()> {
     use std::{
         ffi::OsString,
         os::{
@@ -145,7 +145,9 @@ async fn start() -> io::Result<()> {
     };
     let mut owner = Owner::bind(Path::new("."), spec.session, id, spec.service)?;
     owner.label = spec.label;
-    owner.run(command, spec.timeout, limits, initial).await
+    owner
+        .run(command, spec.timeout, limits, initial, runs_for)
+        .await
 }
 
 #[derive(Serialize, Deserialize)]
@@ -247,6 +249,7 @@ impl Owner {
         deadline: Option<Duration>,
         limits: ProcessLimits,
         initial: UnixStream,
+        runs_for: fn(&Path) -> bool,
     ) -> io::Result<()> {
         let role = if self.receipt.service {
             ProcessRole::Service
@@ -331,7 +334,7 @@ impl Owner {
                     }
                     // It may never open the session, and is there all the same.
                     let home = self.path.ancestors().nth(2);
-                    if home.is_some_and(crate::daemon::runs_for) {
+                    if home.is_some_and(runs_for) {
                         offline = Some(Instant::now() + retention);
                         continue;
                     }

@@ -33,7 +33,8 @@ impl Run {
             .kill_on_drop(true);
         rho_tools::process_session::start_in_own_session(command.as_std_mut());
         let (daemon, initial) = UnixStream::pair().unwrap();
-        let helper = tokio::spawn(owner.run(command, deadline, limits, initial));
+        let helper =
+            tokio::spawn(owner.run(command, deadline, limits, initial, crate::daemon::runs_for));
         (
             Self {
                 home,
