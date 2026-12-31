@@ -635,14 +635,9 @@ impl AcpTurns {
         if let Some(mode) = run.left_plan_for {
             self.keep_left_plan_for(mode, &view.session);
         }
-        // A run that failed got the ends it was told of all the same.
-        let (status, said) = match run.ended {
-            Ok(ended) => ended,
-            Err(error) => {
-                self.save_said(Vec::new());
-                return Err(error);
-            }
-        };
+        // An error is of a run that never started its agent; one that failed
+        // later ended with a status, which names the agent's session.
+        let (status, said) = run.ended?;
         if let Some(agent_session) = &status.runtime_session_id {
             self.agent_session = Some(agent_session.clone());
         }

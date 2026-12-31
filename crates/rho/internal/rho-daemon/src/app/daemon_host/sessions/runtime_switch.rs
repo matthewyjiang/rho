@@ -294,7 +294,10 @@ impl Sessions {
         // Claude Code gets the tools that hear of a process on its own.
         let counted = match to {
             AgentRuntime::ClaudeCli => CountedWork::Unmovable,
-            _ => CountedWork::Results,
+            AgentRuntime::Rho
+            | AgentRuntime::Antigravity
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro => CountedWork::Results,
         };
         if runtime.has_background_work(counted) {
             return refused(
