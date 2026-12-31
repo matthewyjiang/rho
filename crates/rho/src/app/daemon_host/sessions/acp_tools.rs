@@ -46,8 +46,8 @@
 //! session's A2UI surfaces are the served tools': a client's action on
 //! one reaches the `ui` call waiting on it, and one no call waits on waits
 //! for a turn to deliver it, as the results of the work the tools start do
-//! (see `acp_background.rs`). The questions the session's subagents ask
-//! are the session's input requests (see `child_questions.rs`).
+//! (see `acp_background.rs`). The requests the session's subagents make
+//! are the session's input requests (see `child_inputs.rs`).
 //!
 //! A session that reports to the session that started it (see
 //! `app::starter_report`) is served `report_to_starter` besides, whatever
@@ -299,16 +299,12 @@ impl ToolsSetup<'_> {
             manager.bind_parent_session(id.to_string(), Some(file), SessionPersistence::Saved);
             manager.update_added_dirs(added_dirs.clone());
         }
-        // The session asks a person its subagents' questions, as a Rho
-        // session does, when its clients show questions.
-        let child_questions = match (questions, set.subagents()) {
-            (QuestionSupport::Available, Some(manager)) => {
-                let (sender, receiver) = SubagentHostInputBridge::queue();
-                manager.bind_host_input_to(sender);
-                Some(receiver)
-            }
-            (QuestionSupport::Unavailable, _) | (QuestionSupport::Available, None) => None,
-        };
+        // Permission prompts work even for a client without question forms.
+        let child_inputs = set.subagents().map(|manager| {
+            let (sender, receiver) = SubagentHostInputBridge::queue();
+            manager.bind_host_input_to(sender, questions, Away::default());
+            receiver
+        });
         set.workflow_tracker().bind_parent_session(id.to_string());
         let served: Vec<Arc<dyn Tool>> = set.tools().to_vec();
         let listed: Arc<[rmcp::model::Tool]> = served.iter().map(listed).collect();
@@ -356,7 +352,7 @@ impl ToolsSetup<'_> {
             wired: None,
             held: None,
             model_slot,
-            child_questions,
+            child_inputs,
             idle,
             peers,
             lost_work: services.lost_inbox(id),
@@ -495,9 +491,9 @@ pub(super) struct ServedTools {
     /// agent's requests to them outstanding, which hold back the background
     /// results a turn is sent and let a budgeted turn lend its slot.
     model_slot: Arc<ModelSlot>,
-    /// The questions the session's subagents ask, until the session takes
+    /// The requests the session's subagents make, until the session takes
     /// them.
-    child_questions: Option<mpsc::Receiver<SubagentHostInputRequest>>,
+    child_inputs: Option<mpsc::Receiver<SubagentHostInputRequest>>,
     /// Whether the daemon wakes the idle session for the tools' results.
     idle: IdleDelivery,
     /// Notices of the turns the session's `sessions` calls start in other
@@ -797,12 +793,10 @@ impl ServedTools {
         self.keep_notices(delivery.finish());
     }
 
-    /// The questions the session's subagents ask, for the session to take
-    /// once: `None` when its clients show no questions.
-    pub(super) fn take_child_questions(
-        &mut self,
-    ) -> Option<mpsc::Receiver<SubagentHostInputRequest>> {
-        self.child_questions.take()
+    /// The requests the session's subagents make, for the session to take
+    /// once: `None` when the session has no subagent manager.
+    pub(super) fn take_child_inputs(&mut self) -> Option<mpsc::Receiver<SubagentHostInputRequest>> {
+        self.child_inputs.take()
     }
 
     /// Stops what the tools started (subagents, processes, browser tabs),

@@ -1,6 +1,6 @@
 //! A session's open input requests (#1660): the approvals, plan approvals,
-//! secret asks, and questions its turn waits on a person for, the questions its
-//! subagents ask (see `child_questions`), and those it asks without waiting
+//! secret asks, and questions its turn waits on a person for, the requests its
+//! subagents make (see `child_inputs`), and those it asks without waiting
 //! (see `self_questions`), in the daemon rather than in any client.
 //!
 //! Whoever asks opens and withdraws requests through its events; any client
@@ -59,6 +59,7 @@ use super::{
 
 mod asks;
 mod bot_approvals;
+mod child_approvals;
 
 pub(super) use bot_approvals::Answered;
 
@@ -125,8 +126,8 @@ pub(super) enum Asker {
     /// The turn under way: its end withdraws the request, and the job
     /// waits for input while it is open.
     Turn,
-    /// A subagent, which outlives the turn that started it: only the
-    /// subagent withdraws the request, and no turn waits on it.
+    /// A subagent, which outlives the turn that started it. No turn waits
+    /// on it; a stop withdraws its approvals but not its questions.
     Subagent(wire::SubagentRef),
     /// The session itself, asking question `0` without waiting (see
     /// `self_questions`): only an answer ends the request, and no turn
@@ -248,7 +249,7 @@ impl Inputs {
         let (waiting, ask, tool_call) = match event {
             SessionEvent::ApprovalRequested { id, request } => (
                 Waiting::Approval(*id),
-                asks::approval(request),
+                wire::Ask::Approval(asks::approval(request)),
                 request.tool_call_id(),
             ),
             SessionEvent::PlanApprovalRequested { id, request } => (
@@ -287,10 +288,7 @@ impl Inputs {
                 );
             }
             SessionEvent::ApprovalWithdrawn { id } => {
-                return self.withdraw(
-                    control,
-                    |waiting| matches!(waiting, Waiting::Approval(open) if open == id),
-                );
+                return self.withdraw_approval(control, *id);
             }
             SessionEvent::PlanApprovalWithdrawn { id } => {
                 return self.withdraw(

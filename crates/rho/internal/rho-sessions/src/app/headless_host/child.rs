@@ -14,14 +14,14 @@ use std::{path::PathBuf, sync::Arc};
 use rho_sdk::UserInput;
 use rho_tools::cancellation::RunCancellation;
 
-use super::{run_prompt, HeadlessView, ParentQuestions, PromptEnd, RunReporter, Stops};
+use super::{run_prompt, HeadlessView, ParentInput, PromptEnd, RunReporter, Stops};
 use crate::{
     app::{
         agent_binding::settlement::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
         agent_binding::{narrower_permission_mode, BoundAgent},
         agent_concurrency::RunSlot,
         session_runtime::{
-            subagent_session, CurrentMcp, HostCapabilities, LeftOut, NodeSession, QuestionSupport,
+            subagent_session, ApprovalPolicy, CurrentMcp, HostCapabilities, LeftOut, NodeSession,
             RunShape, SessionBuild, SessionLaunch, SessionOpening, SessionRole, SessionRuntime,
             Turn, TurnStart, UnattendedApprovals,
         },
@@ -121,8 +121,8 @@ pub(crate) struct ChildRun {
     /// always, for a workflow node. Ignored for a reopened session, which is
     /// saved already.
     pub(crate) persistence: SessionPersistence,
-    /// The parent that answers the child's questions, when one listens.
-    pub(crate) questions: Option<ParentQuestions>,
+    /// The parent that answers the child's requests, when one listens.
+    pub(crate) parent_input: Option<ParentInput>,
     /// The child's slot, its runtime's model request gate.
     pub(crate) slot: Arc<RunSlot>,
     /// The parent the child posts notices to, when one listens.
@@ -154,7 +154,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
         output_file,
         role,
         persistence,
-        questions,
+        parent_input,
         slot,
         notices,
         steering_slot,
@@ -235,6 +235,14 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
     };
     let CurrentMcp { servers, notice } = CurrentMcp::read(&config_path);
     config.mcp = servers;
+    let mut host = HostCapabilities::unattended(session_host, approvals);
+    if let Some((support, away)) = parent_input
+        .as_ref()
+        .and_then(|parent| parent.bridge.support())
+    {
+        host.questions = support;
+        host.approvals = ApprovalPolicy::Parent(away);
+    }
     let build = SessionBuild {
         launch: SessionLaunch {
             config_path,
@@ -252,16 +260,12 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
             surfaces: None,
             pull_requests: None,
             browser: None,
-            questions: match &questions {
-                Some(_) => QuestionSupport::Available,
-                None => QuestionSupport::Unavailable,
-            },
             environment,
             parent_notices: notices,
             // The child takes its slot again before a request it makes
-            // after giving it back for a question.
+            // after giving it back for a question or approval.
             model_requests: Some(slot),
-            ..HostCapabilities::unattended(session_host, approvals)
+            ..host
         },
         run: RunShape {
             role,
@@ -315,7 +319,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
     };
     let mut view = HeadlessView::new()
         .reporting_to(&mut reporter)
-        .with_parent_questions(questions);
+        .with_parent_input(parent_input);
     if let Some(events) = events {
         view = view.streaming_to(events);
     }

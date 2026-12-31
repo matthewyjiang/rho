@@ -10,7 +10,7 @@ use super::{
     acp_turns::AcpTurns,
     background::SessionBackground,
     cache_warm::KeepWarm,
-    child_questions::ChildQuestions,
+    child_inputs::ChildInputs,
     commands_refresh::CommandListing,
     engine::Engine,
     feed::Feed,
@@ -134,7 +134,7 @@ pub(super) struct EngineParts {
     pub(super) idle_wake: Option<IdleWatch>,
     pub(super) cache_warm: Option<KeepWarm>,
     pub(super) peer_wake: PeerWake,
-    pub(super) child_questions: Option<ChildQuestions>,
+    pub(super) child_inputs: Option<ChildInputs>,
     pub(super) own_questions: Option<OwnQuestions>,
     pub(super) handle: SessionHandle,
     pub(super) live: LiveEvents,
@@ -165,7 +165,7 @@ impl EngineParts {
             idle_wake: IdleWatch::of(&runtime),
             cache_warm: KeepWarm::of(&runtime),
             peer_wake: PeerWake::of(runtime.session_id(), &runtime),
-            child_questions: ChildQuestions::of(&mut runtime),
+            child_inputs: ChildInputs::of(&mut runtime),
             own_questions: OwnQuestions::of(&runtime),
             handle: runtime.handle(),
             live,
@@ -180,7 +180,7 @@ impl EngineParts {
 
     /// An agent of another runtime running the session's turns, recorded on
     /// `job`, under the config at `config_path`: its opening feed, the
-    /// background work and subagents' questions of the tools it is served,
+    /// background work and subagents' requests of the tools it is served,
     /// the reports and questions it passes up when it reports to its
     /// starter, the idle watcher and the notices of the turns it starts in
     /// other sessions where the daemon wakes it (see `acp_background`), and
@@ -199,7 +199,7 @@ impl EngineParts {
             idle_wake: IdleWatch::for_wait(background.wait()),
             cache_warm: None,
             peer_wake: PeerWake::new(turns.session_id(), peers, report),
-            child_questions: turns.served_mut().and_then(ChildQuestions::served),
+            child_inputs: turns.served_mut().and_then(ChildInputs::served),
             own_questions: turns.served().and_then(OwnQuestions::served),
             handle: SessionHandle::without_runtime(),
             live: LiveEvents::without_tools(turns.workspace()),

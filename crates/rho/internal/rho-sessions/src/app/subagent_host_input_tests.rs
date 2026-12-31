@@ -148,6 +148,9 @@ async fn forwards_the_child_identity_to_the_parent() {
         .await
         .expect("bridge delivery within TEST_BUDGET (10 s)")
         .expect("pending request");
+    let super::SubagentHostInputRequest::Question(pending) = pending else {
+        panic!("expected a question")
+    };
     assert_eq!(
         (&pending.asker, pending.request.id()),
         (&asker(), &request_id)

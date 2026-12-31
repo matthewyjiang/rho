@@ -1,4 +1,4 @@
-//! Routes structured host questionnaires from delegated agents to the parent session.
+//! Routes questions and approvals from delegated agents to the parent session.
 
 use std::{
     collections::BTreeMap,
@@ -6,11 +6,15 @@ use std::{
 };
 
 use rho_sdk::{
-    CancellationToken, Error, HostInputId, HostInputRefusal, HostInputRequest, HostInputResponse,
+    ApprovalDecision, ApprovalRequest, CancellationToken, Error, HostInputId, HostInputRefusal,
+    HostInputRequest, HostInputResponse,
 };
 use tokio::sync::{mpsc, oneshot};
 
-/// The delegated run that asks a questionnaire.
+use super::session_runtime::QuestionSupport;
+use crate::permission_policy::Away;
+
+/// The delegated run asking for input.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChildAsker {
     pub(crate) run_id: String,
@@ -20,6 +24,10 @@ pub struct ChildAsker {
 }
 
 impl ChildAsker {
+    pub fn label(&self) -> String {
+        format!("{} ({})", self.run_id, self.agent_id)
+    }
+
     /// The run as the wire names a subagent.
     pub fn wire(&self) -> rho_protocol::SubagentRef {
         rho_protocol::SubagentRef::new(
@@ -31,12 +39,21 @@ impl ChildAsker {
     }
 }
 
-/// Questionnaires block the child until the parent answers, so this only needs
+/// Requests block the child until the parent answers, so this only needs
 /// to absorb a burst of parallel children before back-pressuring.
 const HOST_INPUT_QUEUE_CAPACITY: usize = 32;
 
+pub enum SubagentHostInputRequest {
+    Question(ChildQuestion),
+    Approval {
+        asker: ChildAsker,
+        request: Box<ApprovalRequest>,
+        response: oneshot::Sender<ApprovalDecision>,
+    },
+}
+
 /// One questionnaire raised by a delegated run and awaiting a parent answer.
-pub struct SubagentHostInputRequest {
+pub struct ChildQuestion {
     pub asker: ChildAsker,
     pub(crate) request: HostInputRequest,
     pub(crate) response: oneshot::Sender<Result<HostInputResponse, Error>>,
@@ -57,15 +74,13 @@ struct OpenChildQuestion {
 impl OpenChildQuestions {
     /// Takes `asked`. Returns the notice that says who asks, and the
     /// questionnaire to put to the person.
-    pub fn open(&mut self, asked: SubagentHostInputRequest) -> (String, HostInputRequest) {
-        let SubagentHostInputRequest {
-            asker: ChildAsker {
-                run_id, agent_id, ..
-            },
+    pub fn open(&mut self, asked: ChildQuestion) -> (String, HostInputRequest) {
+        let ChildQuestion {
+            asker,
             request,
             response,
         } = asked;
-        let asker = format!("{run_id} ({agent_id})");
+        let asker = asker.label();
         let notice = format!("agent {asker} asks: {}", request.title());
         self.0.insert(
             request.id().clone(),
@@ -122,12 +137,19 @@ impl OpenChildQuestions {
     }
 }
 
-/// Where delegated children send their questionnaires: the parent's queue
+#[derive(Clone)]
+struct Parent {
+    sender: mpsc::Sender<SubagentHostInputRequest>,
+    questions: QuestionSupport,
+    away: Away,
+}
+
+/// Where delegated children send requests: the parent's queue
 /// once a host takes them, for the session's life; until then children
 /// ask nobody, and get no questionnaire tool. Clones share the binding.
 #[derive(Clone, Default)]
 pub struct SubagentHostInputBridge {
-    parent: Arc<Mutex<Option<mpsc::Sender<SubagentHostInputRequest>>>>,
+    parent: Arc<Mutex<Option<Parent>>>,
 }
 
 impl SubagentHostInputBridge {
@@ -139,22 +161,31 @@ impl SubagentHostInputBridge {
     #[cfg(test)]
     pub(crate) fn bind_parent(&self) -> mpsc::Receiver<SubagentHostInputRequest> {
         let (sender, receiver) = Self::queue();
-        self.bind_parent_to(sender);
+        self.bind_parent_to(sender, QuestionSupport::Available, Away::default());
         receiver
     }
 
     /// Installs `sender` as the parent's side, for a parent that keeps one
     /// queue across the bridges of every subagent manager it has had.
     /// Replaces any previous binding.
-    pub(crate) fn bind_parent_to(&self, sender: mpsc::Sender<SubagentHostInputRequest>) {
-        *self.parent() = Some(sender);
+    pub(crate) fn bind_parent_to(
+        &self,
+        sender: mpsc::Sender<SubagentHostInputRequest>,
+        questions: QuestionSupport,
+        away: Away,
+    ) {
+        *self.parent() = Some(Parent {
+            sender,
+            questions,
+            away,
+        });
     }
 
-    /// How many questionnaires a parent's queue holds before a child's
+    /// How many requests a parent's queue holds before a child's
     /// request waits for room.
     const QUEUE_CAPACITY: usize = HOST_INPUT_QUEUE_CAPACITY;
 
-    /// A parent's queue of the questionnaires: the side a manager sends
+    /// A parent's queue of the requests: the side a manager sends
     /// them to (`SubagentManager::bind_host_input_to`), and the side its
     /// host takes them from.
     pub fn queue() -> (
@@ -164,7 +195,31 @@ impl SubagentHostInputBridge {
         mpsc::channel(Self::QUEUE_CAPACITY)
     }
 
-    /// True once a host takes the questionnaires.
+    pub(crate) fn support(&self) -> Option<(QuestionSupport, Away)> {
+        self.parent()
+            .as_ref()
+            .map(|parent| (parent.questions, parent.away.clone()))
+    }
+
+    pub(crate) async fn approve(
+        &self,
+        asker: ChildAsker,
+        request: ApprovalRequest,
+    ) -> Option<ApprovalDecision> {
+        let sender = self.parent().as_ref()?.sender.clone();
+        let (response, answer) = oneshot::channel();
+        sender
+            .send(SubagentHostInputRequest::Approval {
+                asker,
+                request: Box::new(request),
+                response,
+            })
+            .await
+            .ok()?;
+        answer.await.ok()
+    }
+
+    /// True once a host takes the requests.
     pub(crate) fn is_bound(&self) -> bool {
         self.parent().is_some()
     }
@@ -178,18 +233,19 @@ impl SubagentHostInputBridge {
     ) -> Result<HostInputResponse, Error> {
         let sender = self
             .parent()
-            .clone()
+            .as_ref()
+            .map(|parent| parent.sender.clone())
             .ok_or_else(|| Error::InvalidConfiguration {
                 message: "delegated agent questionnaires require an interactive parent session"
                     .into(),
                 source: None,
             })?;
         let (response_tx, response_rx) = oneshot::channel();
-        let pending = SubagentHostInputRequest {
+        let pending = SubagentHostInputRequest::Question(ChildQuestion {
             asker,
             request,
             response: response_tx,
-        };
+        });
         tokio::select! {
             result = sender.send(pending) => result.map_err(|_| Error::Interrupted {
                 message: "parent session stopped accepting delegated questionnaires".into(),
@@ -206,7 +262,7 @@ impl SubagentHostInputBridge {
         }
     }
 
-    fn parent(&self) -> MutexGuard<'_, Option<mpsc::Sender<SubagentHostInputRequest>>> {
+    fn parent(&self) -> MutexGuard<'_, Option<Parent>> {
         self.parent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

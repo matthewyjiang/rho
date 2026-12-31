@@ -248,10 +248,10 @@ pub struct SessionRuntime {
     reported_prompt_problems: Vec<String>,
     /// Child notice binding kept between prompts, since children outlive them.
     held_notices: Option<HeldNotices>,
-    /// Where the questions of the session's subagents go when the host
-    /// takes them (see [`Self::host_takes_child_questions`]); `None`, and
+    /// Where the requests of the session's subagents go when the host
+    /// takes them (see [`Self::host_takes_child_inputs`]); `None`, and
     /// its subagents get no questionnaire, otherwise.
-    child_questions: Option<
+    child_inputs: Option<
         tokio::sync::mpsc::Sender<crate::app::subagent_host_input::SubagentHostInputRequest>,
     >,
     /// Whether the session's saves record its settings for a reopen.
@@ -317,7 +317,7 @@ impl SessionRuntime {
             opening_card: None,
             reported_prompt_problems: Vec::new(),
             held_notices: None,
-            child_questions: None,
+            child_inputs: None,
             settings,
             // Restored from the file a reopen or a fork reads.
             started_sessions: started_sessions::SharedChoice::default(),
@@ -512,7 +512,7 @@ impl SessionRuntime {
         self.built.runtime.hooks()
     }
 
-    /// Hands the host the questions the session's subagents ask from now
+    /// Hands the host the requests the session's subagents make from now
     /// on, whether or not a prompt runs: a subagent outlives the prompt that
     /// started it, and may ask long after. A session that starts no
     /// subagents takes them too, for those a later `/agent:` rebind may give
@@ -520,27 +520,29 @@ impl SessionRuntime {
     /// root's tools. `None`, and nothing changes, when nobody can be asked.
     /// Call once.
     // Only the daemon takes them.
-    pub fn host_takes_child_questions(
+    pub fn host_takes_child_inputs(
         &mut self,
     ) -> Option<
         tokio::sync::mpsc::Receiver<crate::app::subagent_host_input::SubagentHostInputRequest>,
     > {
-        match self.build.host.questions {
-            QuestionSupport::Available => {}
-            QuestionSupport::Unavailable => return None,
+        if !matches!(self.build.host.approvals, ApprovalPolicy::Host(_)) {
+            return None;
         }
         let (sender, receiver) = crate::app::subagent_host_input::SubagentHostInputBridge::queue();
-        self.child_questions = Some(sender);
-        self.send_child_questions_to_host();
+        self.child_inputs = Some(sender);
+        self.send_child_inputs_to_host();
         Some(receiver)
     }
 
     /// Points the session's subagents, as its tools hold them now, at the
-    /// host's question queue, when the host takes their questions.
-    fn send_child_questions_to_host(&self) {
-        if let (Some(sender), Some(manager)) = (&self.child_questions, self.built.tools.subagents())
-        {
-            manager.bind_host_input_to(sender.clone());
+    /// host's input queue, when the host takes their requests.
+    fn send_child_inputs_to_host(&self) {
+        if let (Some(sender), Some(manager), ApprovalPolicy::Host(away)) = (
+            &self.child_inputs,
+            self.built.tools.subagents(),
+            &self.build.host.approvals,
+        ) {
+            manager.bind_host_input_to(sender.clone(), self.build.host.questions, away.clone());
         }
     }
 

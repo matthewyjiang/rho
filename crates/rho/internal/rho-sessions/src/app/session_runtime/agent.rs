@@ -322,7 +322,7 @@ impl SessionRuntime {
         self.built.tools.bind_storage(self.storage.file());
         self.report_prompt_problems();
         // The rebuilt tools hold new subagents.
-        self.send_child_questions_to_host();
+        self.send_child_inputs_to_host();
         Ok(())
     }
 }

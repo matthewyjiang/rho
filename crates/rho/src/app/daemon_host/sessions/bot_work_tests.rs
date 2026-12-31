@@ -13,12 +13,14 @@ use crate::{
         jobs::{JobRegistry, JobStore, TurnRecord},
         sessions::{
             feed::ResumeFrom,
+            inputs::Asker as InputAsker,
             limit::SessionLimit,
             new::RemoteStarter,
             prompt_keys::KeyDigest,
             pull_request_wake::watch_for_tests,
             queue::{tests::message, Owner},
             test_connection::connect_person,
+            test_events::approval,
             test_sessions::{
                 isolated_delete_home, load, load_budgeted, load_on, prompts_shown, until, Load,
                 TEST_BUDGET,
@@ -274,6 +276,15 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
             () = ready => {}
         }
 
+        let (control, _answers) = tokio::sync::mpsc::unbounded_channel();
+        let pending = matches!(work, Work::Runs | Work::IsBetweenTurns).then(|| {
+            let child = InputAsker::Subagent(wire::SubagentRef::new("run", /*session*/ None));
+            session.change_inputs(|inputs| {
+                let request = inputs.next_id();
+                inputs.note(child, &control, &approval(0), std::time::SystemTime::now());
+                request
+            })
+        });
         fake.answering(&bots, 202).stop_work(id).unwrap();
         drop(held);
 
@@ -283,6 +294,15 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
             assert!(matches!(ended, WorkEnd::NotStarted(_)), "{ended:?}");
             assert_eq!(prompts_shown(&session), 0);
             continue;
+        }
+        if let Some(request) = pending {
+            let stale = session.change_inputs(|inputs| {
+                inputs.answer(request, InputAnswer::AllowOnce, /*fingerprint*/ None)
+            });
+            assert_eq!(
+                stale.unwrap_err().error_code(),
+                Some(ErrorCode::InputNotOpen)
+            );
         }
         assert_eq!(ended, WorkEnd::Stopped(WorkStop::Cancelled), "{work:?}");
         assert_eq!(prompts_shown(&session), 1);

@@ -11896,7 +11896,7 @@
           "type": "object"
         },
         {
-          "description": "Approve this exact use for the rest of the session.",
+          "description": "Approve this exact use for the rest of the session. For a subagent,\nonly the asking run remembers the approval.",
           "properties": {
             "kind": {
               "const": "allow_for_session",
@@ -12046,7 +12046,7 @@
         },
         {
           "const": "subagent",
-          "description": "A subagent, which outlives the turn that started it: only the\nsubagent withdraws the request, and cancelling the turn does not.",
+          "description": "A subagent, which outlives the turn that started it. Cancelling the\nturn withdraws pending approvals but leaves questions open.",
           "type": "string"
         },
         {

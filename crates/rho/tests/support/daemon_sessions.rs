@@ -2125,6 +2125,151 @@ async fn deleting_a_session_deletes_its_external_runs_sessions() {
     );
 }
 
+fn delegate_write(path: &str) -> serde_json::Value {
+    let write = serde_json::json!({
+        "id": "edit", "name": "write", "arguments": {"path": path, "content": "approved"},
+    });
+    serde_json::json!({
+        "id": path, "name": "agent",
+        "arguments": {"agent_id": "default", "prompt": write.to_string()},
+    })
+}
+
+// Covers: two children sharing one slot can both ask, outlive their parent's
+// turn and receive different decisions in reverse order from another client.
+// Owner: daemon subagent inputs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subagent_approvals_wait_independently_after_the_turn() {
+    let sandbox = Sandbox::new();
+    sandbox.set_config("supervised", "agent_concurrency = 1\n");
+    let client = sandbox.start_daemon("tool-call").await;
+    // As in the TUI, the parent can end its turn before the children finish.
+    let session = sandbox
+        .new_session_with_setup(
+            &client,
+            SessionSetup {
+                idle_wake: rho_protocol::IdleWake::Turn,
+                ..SessionSetup::default()
+            },
+        )
+        .await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let calls = serde_json::json!([delegate_write("first.txt"), delegate_write("second.txt")]);
+    sandbox.prompt_tool_call(&client, &session, &calls).await;
+    for _ in 0..2 {
+        live.read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
+            .await;
+    }
+    let parent = settled_job(&sandbox, &client, &session).await;
+    assert_eq!(parent.state, JobState::Completed);
+    let (later, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let [deny, allow] = &attached.inputs[..] else {
+        panic!("expected two approvals: {:?}", attached.inputs)
+    };
+    let path = |request: &InputRequest| match &request.ask {
+        Ask::Approval(ApprovalAsk {
+            operation: Operation::WritePath { path, .. },
+            ..
+        }) => path.clone(),
+        ask => panic!("expected a write approval: {ask:?}"),
+    };
+    let first = deny.subagent.as_ref().unwrap();
+    let second = allow.subagent.as_ref().unwrap();
+    assert_ne!(first.run, second.run);
+    answer(
+        &later.client,
+        &session,
+        allow.id,
+        InputAnswer::AllowForSession,
+    )
+    .await
+    .unwrap();
+    answer(
+        &later.client,
+        &session,
+        deny.id,
+        InputAnswer::Deny { reason: None },
+    )
+    .await
+    .unwrap();
+    for child in [first, second] {
+        settled_job(&sandbox, &client, child.session.as_ref().unwrap()).await;
+    }
+    assert_eq!(
+        (
+            std::fs::read_to_string(path(allow)).ok(),
+            path(deny).exists()
+        ),
+        (Some("approved".into()), false)
+    );
+}
+
+// Covers: a stop while the parent waits for a child must invalidate the
+// child's pending write, including an answer from a stale client.
+// Owner: daemon session cancellation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subagent_approvals_are_withdrawn_on_stop() {
+    enum Stop {
+        Child,
+        Session,
+    }
+    for stop in [Stop::Child, Stop::Session] {
+        let sandbox = Sandbox::new();
+        sandbox.set_permission_mode("supervised");
+        let client = sandbox.start_daemon("tool-call").await;
+        let session = sandbox
+            .new_session_with_setup(
+                &client,
+                SessionSetup {
+                    without: [rho_protocol::SessionPart::Questions].into(),
+                    ..SessionSetup::default()
+                },
+            )
+            .await;
+        let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+        sandbox
+            .prompt_tool_call(&client, &session, &delegate_write("note.txt"))
+            .await;
+        live.read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
+            .await;
+        let request = first_request(&live.events);
+        let child = request.subagent.unwrap();
+        match stop {
+            Stop::Child => {
+                client
+                    .request::<rho_protocol::methods::SessionBackgroundStop>(
+                        &rho_protocol::SessionBackgroundStopParams {
+                            session: session.clone(),
+                            work: BackgroundItem::Subagent {
+                                run: child.run,
+                                session: child.session,
+                            },
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+            Stop::Session => {
+                client
+                    .request::<SessionCancel>(&SessionCancelParams {
+                        session: session.clone(),
+                    })
+                    .await
+                    .unwrap();
+            }
+        }
+        live.read_until(
+            |event| matches!(event, SessionEvent::InputResolved { id, .. } if *id == request.id),
+        )
+        .await;
+        assert_eq!(resolutions(&live.events), [Resolution::Withdrawn]);
+        assert_eq!(
+            answer(&client, &session, request.id, InputAnswer::AllowOnce).await,
+            Err(Some(ErrorCode::InputNotOpen))
+        );
+    }
+}
+
 // Covers: a subagent's question names the subagent that asks, by the run
 // the session lists as background work and the subagent's own session, and
 // the `agent` call that started it names the same subagent in its content,

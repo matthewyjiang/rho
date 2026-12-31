@@ -23,7 +23,7 @@ use rho_sdk::{
 use serde_json::json;
 use tokio::{sync::Semaphore, time::timeout};
 
-use super::{HeadlessView, ParentQuestions};
+use super::{HeadlessView, ParentInput};
 use crate::{
     app::{
         agent_concurrency::holding_the_only_slot,
@@ -227,8 +227,8 @@ async fn run_prompt(
 }
 
 /// The parent a delegated child asks through `bridge`.
-fn parent_of(bridge: &SubagentHostInputBridge) -> ParentQuestions {
-    ParentQuestions {
+fn parent_of(bridge: &SubagentHostInputBridge) -> ParentInput {
+    ParentInput {
         bridge: bridge.clone(),
         asker: ChildAsker {
             run_id: "run-1".into(),
@@ -242,7 +242,7 @@ fn parent_of(bridge: &SubagentHostInputBridge) -> ParentQuestions {
 /// Answers every question the parent receives with "yes".
 fn answer_yes(mut requests: tokio::sync::mpsc::Receiver<SubagentHostInputRequest>) {
     tokio::spawn(async move {
-        while let Some(request) = requests.recv().await {
+        while let Some(SubagentHostInputRequest::Question(request)) = requests.recv().await {
             let _ = request
                 .response
                 .send(Ok(HostInputResponse::new().answer("answer", ["yes"])));
@@ -293,7 +293,7 @@ async fn questions_go_to_a_listening_parent_or_are_declined() {
             tool.clone(),
         )
         .await;
-        let mut view = HeadlessView::new().with_parent_questions(parent);
+        let mut view = HeadlessView::new().with_parent_input(parent);
         view.bind(&runtime, &config);
 
         let reply = timeout(TEST_BUDGET, run_prompt(&mut runtime, &mut view, &config))
@@ -326,7 +326,7 @@ async fn a_question_waiting_on_the_parent_does_not_stall_the_run() {
     )
     .await;
     let parent = parent_of(&bridge);
-    let mut view = HeadlessView::new().with_parent_questions(Some(parent));
+    let mut view = HeadlessView::new().with_parent_input(Some(parent));
     view.bind(&runtime, &config);
 
     let parent_side = async {
@@ -334,6 +334,9 @@ async fn a_question_waiting_on_the_parent_does_not_stall_the_run() {
             .await
             .expect("the question reaches the parent")
             .expect("the bridge stays bound");
+        let SubagentHostInputRequest::Question(request) = request else {
+            panic!("expected a question")
+        };
         tool.progress_gate.add_permits(2);
         timeout(TEST_BUDGET, async {
             while tool.progress_sent.load(Ordering::Acquire) < 2 {

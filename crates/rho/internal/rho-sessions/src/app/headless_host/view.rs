@@ -3,19 +3,14 @@
 //! the daemon protocol's, to `rho run`'s JSONL stream (#1669) or to the host
 //! that follows a child run (#1668), and its run events to the status file,
 //! and answers the turn's requests.
-//! Nobody is there to approve, so an approval or plan that reaches it
-//! anyway (an unattended session sends none) is refused. A delegated child
-//! whose parent listens forwards its questions there; any other question
-//! was declined by the turn already.
+//! A delegated child forwards questions and approvals to a listening
+//! parent. Other headless runs have nobody to ask.
 
 use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
 
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use rho_protocol::{SessionEvent as WireEvent, TurnOutcome};
-use rho_sdk::{
-    CancellationToken, HostInputId, HostInputRefusal, HostInputRequest, HostInputResponse,
-    UserInput,
-};
+use rho_sdk::{CancellationToken, HostInputId, HostInputRefusal, HostInputRequest, UserInput};
 use tokio::sync::{
     mpsc::{self, UnboundedReceiver, UnboundedSender},
     watch,
@@ -31,8 +26,8 @@ use crate::{
         session_events::LiveEvents,
         session_options,
         session_runtime::{
-            cancelled_approval, PlanReport, SessionEvent, SessionRuntime, TurnControl, TurnIo,
-            TurnView,
+            cancelled_approval, ApprovalId, PlanReport, SessionEvent, SessionRuntime, TurnControl,
+            TurnIo, TurnView,
         },
         subagent_host_input::{ChildAsker, SubagentHostInputBridge},
         subagent_pool::{ChildEvent, ChildEventSender},
@@ -59,8 +54,8 @@ pub struct HeadlessView<'a> {
     /// Whether the session's notices and long waits to retry the provider
     /// also go to stderr, for a run whose output shows only its answer.
     notices_on_stderr: bool,
-    /// The parent that answers a delegated child's questions.
-    parent: Option<ParentQuestions>,
+    /// The parent that answers a delegated child's requests.
+    parent: Option<ParentInput>,
 }
 
 impl Default for HeadlessView<'_> {
@@ -105,8 +100,8 @@ impl<'a> HeadlessView<'a> {
         self
     }
 
-    /// Forwards the session's questions to `parent`.
-    pub(crate) fn with_parent_questions(mut self, parent: Option<ParentQuestions>) -> Self {
+    /// Forwards the session's questions and approvals to `parent`.
+    pub(crate) fn with_parent_input(mut self, parent: Option<ParentInput>) -> Self {
         self.parent = parent;
         self
     }
@@ -172,12 +167,13 @@ impl<'a> HeadlessView<'a> {
         loop {
             tokio::select! {
                 biased;
-                Some((id, answer)) = asked.pending.next() => {
-                    asked.tokens.remove(&id);
-                    if let Some(reporter) = self.reporter.as_deref_mut() {
+                Some((key, answer)) = asked.pending.next() => {
+                    asked.tokens.remove(&key);
+                    if let (AskId::Question(id), Some(reporter)) = (key, self.reporter.as_deref_mut())
+                    {
                         reporter.question_closed(&id);
                     }
-                    let _ = control.send(TurnControl::AnswerQuestion { id, answer });
+                    let _ = control.send(answer);
                 }
                 changed = next_change(&mut slot_wait) => match changed {
                     Some(wait) => {
@@ -200,7 +196,7 @@ impl<'a> HeadlessView<'a> {
                 }
             }
         }
-        // The turn withdrew or answered every question before it ended;
+        // The turn withdrew or answered every request before it ended;
         // stop any parent request still in flight.
         for token in asked.tokens.into_values() {
             token.cancel();
@@ -227,12 +223,16 @@ impl<'a> HeadlessView<'a> {
                     reporter.on_event(&event);
                 }
             }
-            SessionEvent::ApprovalRequested { id, .. } => {
-                let _ = control.send(TurnControl::RespondApproval {
-                    id,
-                    decision: cancelled_approval(),
-                });
-            }
+            SessionEvent::ApprovalRequested { id, request } => match &self.parent {
+                Some(parent) => asked.approve(parent, id, request),
+                None => {
+                    let _ = control.send(TurnControl::RespondApproval {
+                        id,
+                        decision: cancelled_approval(),
+                    });
+                }
+            },
+            SessionEvent::ApprovalWithdrawn { id } => asked.withdraw(AskId::Approval(id)),
             SessionEvent::PlanApprovalRequested { id, .. } => {
                 let _ = control.send(TurnControl::AnswerPlan {
                     id,
@@ -256,11 +256,7 @@ impl<'a> HeadlessView<'a> {
                     });
                 }
             },
-            SessionEvent::QuestionWithdrawn { id } => {
-                if let Some(token) = asked.tokens.remove(&id) {
-                    token.cancel();
-                }
-            }
+            SessionEvent::QuestionWithdrawn { id } => asked.withdraw(AskId::Question(id)),
             SessionEvent::Notice { text } => {
                 if self.notices_on_stderr {
                     eprintln!("rho: {text}");
@@ -275,7 +271,6 @@ impl<'a> HeadlessView<'a> {
             | SessionEvent::RunStarted { .. }
             | SessionEvent::BoundaryApplied { .. }
             | SessionEvent::Card(_)
-            | SessionEvent::ApprovalWithdrawn { .. }
             | SessionEvent::PlanApprovalWithdrawn { .. }
             | SessionEvent::SecretWithdrawn { .. }
             | SessionEvent::RunClosed
@@ -437,31 +432,62 @@ async fn next_change(watched: &mut Option<watch::Receiver<SlotWait>>) -> Option<
     }
 }
 
-/// The parent session a delegated child's questions go to, through the
-/// bridge its TUI listens on.
-pub struct ParentQuestions {
+/// Where a delegated child asks its parent for input.
+pub struct ParentInput {
     pub(crate) bridge: SubagentHostInputBridge,
     /// The child, as the parent names who asks.
     pub(crate) asker: ChildAsker,
-    /// The child's slot, given back while its questions are open.
+    /// The child's slot, given back while its requests are open.
     pub(crate) slot: Arc<RunSlot>,
 }
 
-type Answer = Result<HostInputResponse, HostInputRefusal>;
-type AskFuture = Pin<Box<dyn Future<Output = (HostInputId, Answer)> + Send>>;
+#[derive(Clone, Hash, PartialEq, Eq)]
+enum AskId {
+    Question(HostInputId),
+    Approval(ApprovalId),
+}
+type AskFuture = Pin<Box<dyn Future<Output = (AskId, TurnControl)> + Send>>;
 
-/// The questions waiting on the parent, each with the token that stops its
+/// The requests waiting on the parent, each with the token that stops its
 /// request once the turn withdraws it.
 #[derive(Default)]
 struct ParentAsks {
     pending: FuturesUnordered<AskFuture>,
-    tokens: HashMap<HostInputId, CancellationToken>,
+    tokens: HashMap<AskId, CancellationToken>,
 }
 
 impl ParentAsks {
-    fn ask(&mut self, parent: &ParentQuestions, id: HostInputId, request: HostInputRequest) {
+    fn withdraw(&mut self, id: AskId) {
+        if let Some(token) = self.tokens.remove(&id) {
+            token.cancel();
+        }
+    }
+
+    fn approve(&mut self, parent: &ParentInput, id: ApprovalId, request: rho_sdk::ApprovalRequest) {
         let token = CancellationToken::new();
-        self.tokens.insert(id.clone(), token.clone());
+        self.tokens.insert(AskId::Approval(id), token.clone());
+        let bridge = parent.bridge.clone();
+        let asker = parent.asker.clone();
+        let asking = parent.slot.asking();
+        self.pending.push(Box::pin(async move {
+            let decision = tokio::select! {
+                decision = bridge.approve(asker, request) => {
+                    decision.unwrap_or_else(cancelled_approval)
+                }
+                () = token.cancelled() => cancelled_approval(),
+            };
+            drop(asking);
+            (
+                AskId::Approval(id),
+                TurnControl::RespondApproval { id, decision },
+            )
+        }));
+    }
+
+    fn ask(&mut self, parent: &ParentInput, id: HostInputId, request: HostInputRequest) {
+        let token = CancellationToken::new();
+        self.tokens
+            .insert(AskId::Question(id.clone()), token.clone());
         let bridge = parent.bridge.clone();
         let asker = parent.asker.clone();
         let asking = parent.slot.asking();
@@ -475,7 +501,7 @@ impl ParentAsks {
                     HostInputRefusal::Declined
                 }
             });
-            (id, answer)
+            (AskId::Question(id.clone()), TurnControl::AnswerQuestion { id, answer })
         }));
     }
 }

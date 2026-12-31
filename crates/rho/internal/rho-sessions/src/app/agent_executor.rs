@@ -16,7 +16,7 @@ use {
 use super::{
     agent_binding::{AgentBinder, AgentInvocation, AgentRole, ExternalLaunch, Launch},
     agent_concurrency::{AgentConcurrency, QueueWatch, RunSlot},
-    headless_host::{self, ChildRun, ChildSession, ParentQuestions},
+    headless_host::{self, ChildRun, ChildSession, ParentInput},
     runtime_child_host::RecordedChildren,
     session_runtime::{SessionRole, UnattendedApprovals},
     subagent_host_input::{ChildAsker, SubagentHostInputBridge},
@@ -115,7 +115,7 @@ pub(crate) enum LaunchWorkspace {
 #[derive(Clone)]
 pub(crate) struct DelegatedBinding {
     bound: super::agent_binding::BoundAgent,
-    parent_answers_questions: bool,
+    parent_takes_input: bool,
 }
 
 impl DelegatedBinding {
@@ -451,7 +451,7 @@ impl AgentExecutor {
         model_override: Option<&str>,
     ) -> anyhow::Result<DelegatedBinding> {
         let config = self.config.read().expect("delegated config lock").clone();
-        let parent_answers_questions = self.host_input.is_bound();
+        let parent_takes_input = self.host_input.is_bound();
         let bound = AgentBinder::bind_with_credentials(
             definition,
             AgentInvocation {
@@ -465,14 +465,14 @@ impl AgentExecutor {
         )?;
         Ok(DelegatedBinding {
             bound,
-            parent_answers_questions,
+            parent_takes_input,
         })
     }
 
     pub(crate) fn spawn(&self, request: AgentLaunchRequest) -> anyhow::Result<AgentRunHandle> {
         let DelegatedBinding {
             bound,
-            parent_answers_questions,
+            parent_takes_input,
         } = request.binding;
         // Notices share the parent-session binding, not the questionnaire one.
         let notice_target = self
@@ -506,7 +506,7 @@ impl AgentExecutor {
             workspace: request.workspace,
             persistence: request.persistence,
             output_file: request.output_file,
-            parent_answers_questions,
+            parent_takes_input,
             notice_target,
             frozen_cli: None,
             hook_host_labels: rho_sdk::hooks::HookHostLabels::new(),
@@ -561,7 +561,7 @@ impl AgentExecutor {
             // sessions are part of and `rho workflow` resumes from.
             persistence: SessionPersistence::Saved,
             output_file: request.output_file,
-            parent_answers_questions: false,
+            parent_takes_input: false,
             notice_target: None,
             frozen_cli,
             hook_host_labels: request.hook_host_labels,
@@ -581,7 +581,7 @@ impl AgentExecutor {
             workspace,
             persistence,
             output_file,
-            parent_answers_questions,
+            parent_takes_input,
             notice_target,
             frozen_cli,
             hook_host_labels,
@@ -783,7 +783,7 @@ impl AgentExecutor {
                     let agent_id = bound.id().to_string();
                     let slot =
                         Arc::new(RunSlot::new(runtime_permits, &task_concurrency, task_queue));
-                    let questions = parent_answers_questions.then(|| ParentQuestions {
+                    let parent_input = parent_takes_input.then(|| ParentInput {
                         bridge: host_input,
                         asker: ChildAsker {
                             run_id: run_id.clone(),
@@ -809,7 +809,7 @@ impl AgentExecutor {
                         output_file,
                         role,
                         persistence,
-                        questions,
+                        parent_input,
                         slot: Arc::clone(&slot),
                         notices,
                         steering_slot: task_steering_slot,
@@ -899,9 +899,8 @@ struct BoundLaunchRequest {
     /// session, so its children keep theirs either way.
     persistence: SessionPersistence,
     output_file: PathBuf,
-    /// Whether a parent session listens for this child's questionnaires.
-    /// `false` makes session assembly leave the tool out.
-    parent_answers_questions: bool,
+    /// Whether a parent session takes this child's requests.
+    parent_takes_input: bool,
     /// Parent session that can receive this child's notices, when one is
     /// listening. `None` withholds both child notice tools.
     notice_target: Option<rho_sdk::SessionId>,

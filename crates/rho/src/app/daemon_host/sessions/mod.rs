@@ -102,7 +102,7 @@ mod cancel;
 mod capabilities;
 mod catalog;
 mod child_feeds;
-mod child_questions;
+mod child_inputs;
 mod choices;
 mod clear;
 mod commands_refresh;
@@ -219,7 +219,7 @@ use background::SessionBackground;
 use browser::watch_browser;
 use cache_warm::KeepWarm;
 pub(super) use child_feeds::{ChildFeeds, ChildStream};
-use child_questions::ChildQuestions;
+use child_inputs::ChildInputs;
 use feed::{attach_response, Feed, ResumeFrom};
 use grant::OpenWith;
 pub(super) use guest::GuestInstalls;
@@ -455,8 +455,8 @@ struct LoadedSession {
     /// ([`capabilities::SessionEngine`]).
     turn_started: AtomicBool,
     /// The session's side of the watcher that takes its subagents'
-    /// questions, when a person can be asked (see [`child_questions`]).
-    child_questions: Option<ChildQuestions>,
+    /// requests, when a person can be asked (see [`child_inputs`]).
+    child_inputs: Option<ChildInputs>,
     /// The session's side of the watcher that takes the questions it asks
     /// without waiting, when it reports to its starter (see
     /// [`self_questions`]).
@@ -526,7 +526,7 @@ impl LoadedSession {
             idle_wake,
             cache_warm,
             peer_wake,
-            child_questions,
+            child_inputs,
             own_questions,
             handle,
             live,
@@ -567,7 +567,7 @@ impl LoadedSession {
             push: std::sync::OnceLock::new(),
             held_context: Mutex::new(held_context),
             peer_wake,
-            child_questions,
+            child_inputs,
             own_questions,
             handle,
             persistence: engine.persistence(),
@@ -946,7 +946,7 @@ impl Sessions {
                     if let Some(shortest) = compacts_quiet {
                         entry.compact_when_quiet(shortest);
                     }
-                    self.watch_child_questions(&entry);
+                    self.watch_child_inputs(&entry);
                     if let Some(loaded) = tool_sources {
                         tool_sources::attach_when_loaded(&entry, loaded);
                     }

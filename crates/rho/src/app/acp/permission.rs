@@ -13,7 +13,7 @@ use rho_protocol::{self as wire, ApprovalAsk, InputAnswer, Operation, PlanApprov
 
 use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 use rho_other_agents::permission::PermissionMode;
-use rho_sessions::app::asked_act::asked_act;
+use rho_sessions::app::asked_act::described_operation;
 use rho_sessions::tools::plan_exit;
 
 const OPTION_ALLOW_ONCE: &str = "allow_once";
@@ -80,24 +80,23 @@ pub(super) fn permission_request(
         "" => fields,
         reason => {
             let title = match &ask.operation {
-                Operation::RunProcess {
-                    shell_command: Some(command),
-                    ..
-                } => format!("{command} ({reason})"),
-                Operation::ControlSession {
-                    action,
-                    session,
-                    workspace,
-                    text,
-                } => {
-                    let act = asked_act(*action, session.as_ref(), text.as_deref());
-                    let act = format!("{act} in {} ({reason})", workspace.display());
+                Operation::Bot(_) => reason.to_owned(),
+                Operation::ControlSession { text, .. } => {
+                    let act = described_operation(&ask.operation);
+                    let act = format!("{act} ({reason})");
                     // Last, as an agent writes it at any length.
                     match text {
                         Some(sent) => format!("{act}: {sent}"),
                         None => act,
                     }
                 }
+                operation if matches!(card, Card::Placeholder(_)) => {
+                    format!("{} ({reason})", described_operation(operation))
+                }
+                Operation::RunProcess {
+                    shell_command: Some(command),
+                    ..
+                } => format!("{command} ({reason})"),
                 _ => reason.to_owned(),
             };
             let breaks = match &ask.operation {
