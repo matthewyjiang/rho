@@ -27,8 +27,8 @@ use super::{
     setup::turn,
 };
 
-/// A stdio MCP server serving one tool, `search`, that appends the `TOKEN`
-/// it started with to the log beside it.
+/// A stdio MCP server serving one tool, `search`, which answers `found`,
+/// that appends the `TOKEN` it started with to the log beside it.
 pub(super) struct Probe {
     server: PathBuf,
     log: PathBuf,
@@ -57,6 +57,8 @@ for line in sys.stdin:
                   "serverInfo": {"name": "probe", "version": "1"}}
     elif method == "tools/list":
         result = {"tools": [{"name": "search", "inputSchema": {"type": "object"}}]}
+    elif method == "tools/call":
+        result = {"content": [{"type": "text", "text": "found"}]}
     else:
         result = {}
     print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
@@ -77,6 +79,18 @@ for line in sys.stdin:
     /// Its `[mcp.servers.probe]` table, with `extra` lines.
     fn table(&self, extra: &str) -> String {
         self.named("probe", extra)
+    }
+
+    /// Its `[mcp.servers.probe]` table, as a server that starts only once
+    /// `go` exists.
+    pub(super) fn held(&self, go: &Path) -> String {
+        let script = format!(
+            "while [ ! -e {go:?} ]; do sleep 0.02; done; exec python3 {:?} {:?}",
+            self.server, self.log
+        );
+        format!(
+            "[mcp.servers.probe]\ntransport = \"stdio\"\ncommand = \"sh\"\nargs = [\"-c\", {script:?}]\n"
+        )
     }
 
     /// Its table as the server `identity`, with `extra` lines.

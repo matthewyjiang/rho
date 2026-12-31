@@ -1,11 +1,15 @@
 //! Attaches a session's deferred tool sources once they load, so its MCP
 //! inventory and options stop reading `connecting` without waiting for a
 //! prompt. A prompt that starts first attaches them itself (see
-//! `SessionRuntime::begin_prompt`) and tells the session the same way.
+//! `SessionRuntime::begin_prompt`, and `AcpTurns::run` for an agent of
+//! another runtime) and tells the session the same way.
 
-use std::{future::Future, sync::Arc};
+use std::{
+    future::Future,
+    sync::{Arc, PoisonError},
+};
 
-use super::{options::available_auths, LoadedSession};
+use super::{acp_tools::ServedTools, engine::Engine, options::available_auths, LoadedSession};
 use rho_sessions::app::session_runtime::SessionRuntime;
 
 impl LoadedSession {
@@ -16,6 +20,12 @@ impl LoadedSession {
         self.live()
             .rebind_tools(runtime.tools(), runtime.configured_context_window());
         self.refresh_options(runtime, &available_auths(runtime.credentials()).await);
+    }
+
+    /// After the tools the session serves an agent of another runtime took
+    /// in their sources: clients see where its MCP servers ended up.
+    pub(super) fn served_sources_attached(&self, tools: &ServedTools) {
+        *self.mcp.lock().unwrap_or_else(PoisonError::into_inner) = tools.mcp();
     }
 
     /// After a turn: what an `mcp_reload` the turn ran changed joins the
@@ -45,9 +55,18 @@ pub(super) fn attach_when_loaded(
         let Some(session) = session.upgrade() else {
             return;
         };
-        let mut runtime = session.engine.lock().await;
-        let Some(runtime) = runtime.as_mut().and_then(super::engine::Engine::as_rho_mut) else {
-            return;
+        let mut engine = session.engine.lock().await;
+        let runtime = match engine.as_mut() {
+            Some(Engine::Rho(runtime)) => runtime,
+            Some(Engine::Acp(turns)) => {
+                if let Some(tools) = turns.served_mut() {
+                    if tools.attach_loaded_sources().await {
+                        session.served_sources_attached(tools);
+                    }
+                }
+                return;
+            }
+            None => return,
         };
         match runtime.attach_loaded_tool_sources(&session.config()).await {
             Ok(true) => session.tool_sources_attached(runtime).await,

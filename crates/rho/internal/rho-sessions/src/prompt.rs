@@ -14,8 +14,8 @@ mod model_prompt_template;
 pub mod model_prompts;
 mod project_instructions;
 pub use host_prompt::{HostPrompt, HostPromptMode};
-pub(crate) use mcp_context::tool_sources_context;
 pub use mcp_context::ScriptOnlyTools;
+pub(crate) use mcp_context::ScriptToolNames;
 pub(crate) use model_prompt_template::ModelPromptTemplate;
 pub use project_instructions::{added_dir_context, UnreadInstructions};
 

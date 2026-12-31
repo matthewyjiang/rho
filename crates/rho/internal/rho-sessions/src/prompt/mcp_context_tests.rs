@@ -34,11 +34,14 @@ fn mcp_context_advertises_only_prefixes_every_tool_has() {
     };
     let short = "t3-code";
     let long = "devtools-suite/validator-service";
-    let report = McpSessionReport {
-        servers: vec![server(short), server(long)],
+    let tools = ScriptOnlyTools {
+        mcp: McpSessionReport {
+            servers: vec![server(short), server(long)],
+            ..Default::default()
+        },
         ..Default::default()
     };
-    let context = mcp_context(&report);
+    let context = tools.context(str::to_owned);
     assert_eq!(
         [short, long]
             .map(|identity| context.contains(&format!("`{}*`", exported_name_prefix(identity)))),

@@ -73,7 +73,7 @@ This is the same family as `RHO_TRUST_PROJECT_HOOKS`, `RHO_TRUST_PROJECT_AGENTS`
 
 ## Loading
 
-Interactive sessions load sources in the background, together with MCP servers, so a large spec does not delay the first frame. A prompt sent before loading finishes waits for it. Headless runs, ACP sessions, and subagents load sources before they start.
+Interactive sessions load sources in the background, together with MCP servers, so a large spec does not delay the first frame. A prompt sent before loading finishes waits for it. [Daemon sessions on Claude Code, Antigravity and Kiro](/daemon#external-agent-sessions) load them the same way. Headless runs, ACP sessions, and subagents load sources before they start.
 
 Downloaded specs are cached in `~/.rho/cache/openapi/` and revalidated with their `ETag` every session. If a download fails and a cached copy exists, Rho uses the cached copy and shows a warning. A source that fails to load shows an error in the transcript; the others still load. Headless runs log these with `RHO_LOG=warn`.
 

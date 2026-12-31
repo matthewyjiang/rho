@@ -190,7 +190,10 @@ async fn a_session_without_tools_is_told_of_none() {
     })
     .await
     .unwrap();
-    assert_eq!(assembled.tools.script_only_tools(), Default::default());
+    assert_eq!(
+        assembled.tools.script_only_tools().context(str::to_owned),
+        ""
+    );
 }
 
 // Covers: the advisor must review the prompt the executor actually runs with.
@@ -318,10 +321,10 @@ async fn deferred_mcp_connect_returns_pending_inventory_without_waiting() {
             .map(|server| server.status()),
         Some(McpServerStatus::Connecting)
     );
-    let handle = assembled
-        .pending_tool_sources
-        .expect("deferred connect should leave a join handle");
-    handle.abort();
+    assert!(
+        assembled.pending_tool_sources.is_some(),
+        "the servers still connect"
+    );
 }
 
 // Covers: an interactive session whose only external tool source is an
@@ -356,6 +359,7 @@ auth = { type = "bearer", token_env = "TOKEN" }"#,
     let loaded = assembled
         .pending_tool_sources
         .expect("a failed source should still defer")
+        .outcome()
         .await
         .unwrap();
     assert_eq!(
@@ -384,6 +388,10 @@ fn deferred_mcp_catalog_replaces_startup_status() {
         provider: "test".into(),
         model: "test".into(),
     };
+    let servers = |report: &McpSessionReport| crate::prompt::ScriptOnlyTools {
+        mcp: report.clone(),
+        ..Default::default()
+    };
     let mut deferred = make_template();
     let report = McpSessionReport {
         servers: vec![McpServerReport::connecting(
@@ -393,7 +401,7 @@ fn deferred_mcp_catalog_replaces_startup_status() {
         ..Default::default()
     };
     let before = deferred.render(&running, None);
-    deferred.replace_tool_sources(&report, &Default::default(), &Default::default());
+    deferred.replace_tool_sources(&servers(&report));
     let connecting = deferred.render(&running, None);
     assert_eq!(
         (connecting.text, connecting.sources),
@@ -414,10 +422,10 @@ fn deferred_mcp_catalog_replaces_startup_status() {
         })],
         ..Default::default()
     };
-    deferred.replace_tool_sources(&report, &Default::default(), &Default::default());
-    deferred.replace_tool_sources(&report, &Default::default(), &Default::default());
+    deferred.replace_tool_sources(&servers(&report));
+    deferred.replace_tool_sources(&servers(&report));
     let mut immediate = make_template();
-    immediate.replace_tool_sources(&report, &Default::default(), &Default::default());
+    immediate.replace_tool_sources(&servers(&report));
     let deferred = deferred.render(&running, None);
     let immediate = immediate.render(&running, None);
     assert_eq!(

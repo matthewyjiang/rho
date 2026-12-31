@@ -1,0 +1,69 @@
+{
+  "modes": [
+    "default",
+    "acceptEdits",
+    "plan",
+    "auto",
+    "bypassPermissions"
+  ],
+  "mcp_over_acp": true,
+  "setup_mcp": [
+    {
+      "serverId": "$server",
+      "requestId": "discover",
+      "method": "server/discover",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+        }
+      }
+    },
+    {
+      "serverId": "$server",
+      "requestId": "list",
+      "method": "tools/list",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+        }
+      }
+    }
+  ],
+  "turns": [
+    [
+      {
+        "step": "mcp",
+        "envelope": {
+          "serverId": "$server",
+          "sessionId": "$session",
+          "toolCallId": "toolu_rho_mcp",
+          "requestId": "script",
+          "method": "tools/call",
+          "params": {
+            "name": "codemode",
+            "arguments": {
+              "script": "result = call_tool(\"mcp__probe__search\", {})[\"content\"]"
+            },
+            "_meta": {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-claude-mcp-done"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ]
+}

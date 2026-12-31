@@ -11,13 +11,10 @@ use rho_sdk::SystemPrompt;
 use super::{model_scoped_config, SessionRuntime};
 use crate::config::mcp::McpConfig;
 use crate::{
-    app::{
-        conversation_switch::replace_system_prompt,
-        tools_prompt::{DeferredToolSources, PendingToolSources},
-    },
+    app::{conversation_switch::replace_system_prompt, tool_sources::PendingToolSources},
     config::Config,
     model_identity::PromptModel,
-    tools::mcp::{McpConnectOutcome, McpReloadChanges, McpReloadError},
+    tools::mcp::{McpReloadChanges, McpReloadError},
 };
 
 /// Why a session's MCP servers were not reloaded.
@@ -81,7 +78,9 @@ impl SessionRuntime {
                 self.built.tool_sources = Some(PendingToolSources::Loading(sources));
                 return Ok(false);
             }
-            Some(PendingToolSources::Loading(sources)) => self.attach(sources).await,
+            Some(PendingToolSources::Loading(sources)) => {
+                self.built.tools.attach_tool_sources(sources).await;
+            }
             Some(PendingToolSources::Unbound) => {}
         }
         if let Err(error) = self.bind_tool_sources(process_config).await {
@@ -126,45 +125,11 @@ impl SessionRuntime {
         }
     }
 
-    /// Puts what `sources` loaded into the session's tool set.
-    async fn attach(&mut self, sources: DeferredToolSources) {
-        match sources.outcome().await {
-            Ok(outcome) => {
-                self.built.tools.attach_mcp(outcome.mcp);
-                self.built.tools.attach_openapi(outcome.openapi);
-            }
-            // Say so, or the inventory reads `connecting` until the session ends.
-            Err(error) => {
-                let mut report = self.built.tools.mcp_report().clone();
-                report.fail_connecting(&format!("MCP connect did not finish: {error}"));
-                self.built.tools.attach_mcp(McpConnectOutcome {
-                    report,
-                    bundle: None,
-                    catalog: Default::default(),
-                });
-            }
-        }
-        for problem in self
-            .built
-            .tools
-            .openapi_report()
-            .errors
-            .iter()
-            .chain(&self.built.tools.openapi_report().warnings)
-        {
-            tracing::warn!(target: "rho_coding_agent::app::session_runtime::tool_sources", "{problem}");
-        }
-    }
-
     /// Renders the system prompt with the tool set's sources and rebuilds
     /// the runtime on the tool set.
     async fn bind_tool_sources(&mut self, process_config: &Config) -> anyhow::Result<()> {
         if let Some(template) = self.built.prompt_template.as_mut() {
-            template.replace_tool_sources(
-                self.built.tools.mcp_report(),
-                self.built.tools.openapi_report(),
-                &self.built.tools.script_only_tools(),
-            );
+            template.replace_tool_sources(&self.built.tools.script_only_tools());
             let running = PromptModel::from_sdk_identity(&self.built.provider.identity());
             let built = template.render(&running, self.built.prompt.loaded.as_ref());
             let mut next = crate::app::active_prompt::ActivePrompt::from_prepared(built);

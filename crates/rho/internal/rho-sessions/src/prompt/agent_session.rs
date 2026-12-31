@@ -16,6 +16,7 @@ use std::{
 };
 
 use super::{
+    mcp_context::without_close_tag,
     project_instructions::{
         agent_instruction_paths, agents_md_header, push_added_dirs, InstructionFiles,
         UnreadInstructions,
@@ -71,7 +72,8 @@ pub enum QuestionWait {
 pub struct ServedToolGuide {
     /// The tools the agent is declared, by rho's names for them.
     pub tools: Vec<String>,
-    /// Those it reaches only through `codemode`.
+    /// Those it reaches only through `codemode`, the user's MCP servers and
+    /// OpenAPI sources among them.
     pub script_only: ScriptOnlyTools,
     /// The skills rho finds for the session, which the `skill` tool loads.
     pub skills: Vec<Skill>,
@@ -153,7 +155,7 @@ fn tool_names(claude: &ClaudeNames, served: &ServedToolGuide) -> String {
     for (rho, here) in names {
         text.push_str(&format!("- `{rho}`: {}\n", here.join(" or ")));
     }
-    if !served.script_only.summaries.is_empty() {
+    if !served.script_only.built_ins.is_empty() {
         text.push_str("\nThose under \"More tools\" below keep rho's names, inside a script.\n");
     }
     if served.serves("sessions") {
@@ -218,7 +220,7 @@ pub(crate) fn agent_session_instructions(
             }
         }
         let naming = served.naming;
-        text.push_str(&served.script_only.section(|tool| naming.name_of(tool)));
+        text.push_str(&served.script_only.context(|tool| naming.name_of(tool)));
     }
     let paths = match project {
         ProjectInstructionFiles::FromRho => agent_instruction_paths(cwd, added_dirs, home),
@@ -259,11 +261,13 @@ pub(crate) fn agent_session_instructions(
 }
 
 /// `instructions` tagged as rho's, for a runtime that gets them in a prompt
-/// rather than its system prompt.
+/// rather than its system prompt. They quote text that is not Rho's, such
+/// as an MCP server's, which must not end the tag and pass for the person's
+/// message after it.
 pub fn in_prompt(instructions: &str) -> String {
     format!(
         "<rho_instructions>\n{}\n</rho_instructions>",
-        instructions.trim_end()
+        without_close_tag(instructions.trim_end(), "rho_instructions")
     )
 }
 

@@ -203,7 +203,10 @@ impl EngineParts {
             own_questions: turns.served().and_then(OwnQuestions::served),
             handle: SessionHandle::without_runtime(),
             live: LiveEvents::without_tools(turns.workspace()),
-            mcp: SessionMcp::none(config_path.to_path_buf()),
+            mcp: turns.served().map_or_else(
+                || SessionMcp::none(config_path.to_path_buf()),
+                ServedTools::mcp,
+            ),
             // Its agent lists its own commands.
             command_menu: None,
             background,

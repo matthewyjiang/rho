@@ -39,7 +39,7 @@ mod tool;
 pub use catalog::{
     McpCatalog, McpCatalogError, McpCompletionSupport, McpResource, McpResourceContent,
 };
-pub(crate) use elicitation::McpElicitationSupport;
+pub use elicitation::McpElicitationSupport;
 pub use oauth::{
     login::{
         ClientCallback, ClientRedirect, Redirect as McpLoginRedirect,

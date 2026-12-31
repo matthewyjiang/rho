@@ -26,8 +26,11 @@
 //! reader or checklist, is declared rho's `fetch_content` and `todo`, whose
 //! checklist shows as the session's plan. A script's calls run on the
 //! session's tool host too, so they ask and are refused as the agent's own
-//! calls of the same tools. What needs rho's own loop (plan exit, MCP
-//! reloads) stays out. What needs the daemon
+//! calls of the same tools. The user's MCP servers and OpenAPI sources are
+//! for its scripts too, whatever its definition's tools and in every mode,
+//! as in a Rho session: they load once the session opened, and its turns
+//! wait for them ([`ServedTools::sources_loaded`]). What needs rho's own
+//! loop (plan exit, MCP reloads) stays out. What needs the daemon
 //! to wake the idle session (`watch_pull_request`) is served only where its
 //! client takes the turns the daemon starts (`idle_wake: turn`), as for a
 //! Rho session: there the session also hears of the turns its `sessions`
@@ -66,6 +69,7 @@
 use std::{
     collections::HashMap,
     ffi::OsString,
+    future::Future,
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
 };
@@ -106,11 +110,13 @@ use rho_sessions::{
         policy::AppPolicy,
         session_assembly::{ApprovalInputs, SessionApproval},
         session_events::{runtime_model, LinkSources},
+        session_mcp::SessionMcp,
         session_runtime::{ApprovalPolicy, ModeMove, QuestionSupport, SameMode, SessionPermission},
         session_workflows::tool_service::workflow_tool_service,
         starter_report::StarterReport,
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_pool::SubagentPool,
+        tool_sources::{DeferredToolSources, ToolSourceScope},
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
@@ -121,6 +127,7 @@ use rho_sessions::{
     session::{tree::ShownSurface, Session as StoredSession, SessionPersistence},
     session_environment::SessionEnvironment,
     tools::{
+        mcp::{McpAuthorizationMode, McpElicitationSupport},
         report_to_starter::report_to_starter_bundle,
         sdk_registry::{AppToolSet, DelegationConfig, IdleDelivery, ToolCaller, ToolSetOptions},
         ui::SurfaceHost,
@@ -286,7 +293,7 @@ impl ToolsSetup<'_> {
             .workflow(workflow_tool_service(
                 crate::tools::sessions::host(),
                 cwd.clone(),
-                Some(config_path),
+                Some(config_path.clone()),
                 tracker,
                 subagent_pool,
                 environment.clone(),
@@ -325,6 +332,17 @@ impl ToolsSetup<'_> {
             receiver
         });
         set.workflow_tracker().bind_parent_session(id.to_string());
+        let sources = set.load_tool_sources(&ToolSourceScope {
+            config: &config,
+            config_path: &config_path,
+            cwd: &cwd,
+            environment: &environment,
+            authorization: McpAuthorizationMode::NonInteractive,
+            elicitation: match questions {
+                QuestionSupport::Available => McpElicitationSupport::Available,
+                QuestionSupport::Unavailable => McpElicitationSupport::Unavailable,
+            },
+        });
         let served = set.declared();
         let listed: Arc<[rmcp::model::Tool]> = served.iter().map(listed).collect();
         // A description past what the agent keeps reaches the model cut;
@@ -360,6 +378,8 @@ impl ToolsSetup<'_> {
         Ok(Some(ServedTools {
             cards,
             set,
+            sources,
+            config_path,
             served,
             listed,
             by_name: Arc::new(by_name),
@@ -486,6 +506,9 @@ pub(super) type TurnBackground = (TurnDelivery, TurnMailbox);
 pub(super) struct ServedTools {
     /// Owns the tools and what they started.
     set: AppToolSet,
+    /// The user's MCP servers and OpenAPI sources, until `set` holds them.
+    sources: Option<DeferredToolSources>,
+    config_path: PathBuf,
     /// Those the agent is declared, which it may call.
     served: Vec<Arc<dyn Tool>>,
     listed: Arc<[rmcp::model::Tool]>,
@@ -553,6 +576,30 @@ fn inbox_for(idle: IdleDelivery, inbox: PullRequestInbox) -> PullRequestInbox {
 }
 
 impl ServedTools {
+    /// Resolves once the session's MCP servers and OpenAPI sources finished
+    /// loading; `None` once the tools hold them, or with none to load. It
+    /// borrows nothing, so it can be waited for without the session.
+    pub(super) fn sources_loaded(&self) -> Option<impl Future<Output = ()> + Send + 'static> {
+        self.sources.as_ref().map(DeferredToolSources::loaded)
+    }
+
+    /// Takes in the sources once they finished loading, and says whether it
+    /// did. Scripts reach them from then on, and the next guide names them.
+    pub(super) async fn attach_loaded_sources(&mut self) -> bool {
+        match self.sources.take_if(|sources| sources.is_loaded()) {
+            Some(sources) => {
+                self.set.attach_tool_sources(sources).await;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The MCP servers the session serves, as clients list them.
+    pub(super) fn mcp(&self) -> SessionMcp {
+        SessionMcp::served(&self.set, self.config_path.clone(), self.sources.as_ref())
+    }
+
     /// What the instructions say of the tools, and the skills they list,
     /// found off the async runtime: finding them reads the skill folders.
     pub(super) async fn guide(&self) -> ServedToolGuide {
@@ -841,7 +888,14 @@ impl ServedTools {
     /// Stops what the tools started (subagents, processes, browser tabs),
     /// then the session's hooks, once they ran what they heard.
     pub(super) async fn shutdown(self) {
-        let Self { set, hooks, .. } = self;
+        let Self {
+            set,
+            hooks,
+            sources,
+            ..
+        } = self;
+        // Stops servers that still start.
+        drop(sources);
         set.shutdown().await;
         if let Some(hooks) = hooks {
             hooks.shutdown(rho_sessions::hooks::DRAIN_GRACE).await;

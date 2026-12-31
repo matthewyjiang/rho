@@ -2,48 +2,57 @@
 //! "More tools" built-ins, connected MCP servers with their exported name
 //! patterns, and fenced server-authored instructions.
 
-/// The built-in tools a session reaches only through `codemode`, as its
-/// system prompt names them: one line per bundle of them
-/// (`ToolBundle::script_only_summary`).
+use crate::tools::{
+    mcp::{exported_name::exported_name_prefix, McpServerStatus, McpSessionReport},
+    openapi::report::OpenApiReport,
+};
+
+/// The tools a session reaches only through `codemode`, as its system prompt
+/// names them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScriptOnlyTools {
-    pub(crate) summaries: Vec<String>,
+    /// One line per bundle of built-ins (`ToolBundle::script_only_summary`).
+    pub(crate) built_ins: Vec<String>,
+    pub(crate) mcp: McpSessionReport,
+    pub(crate) openapi: OpenApiReport,
 }
 
 impl ScriptOnlyTools {
-    /// The "More tools" section, for a model that calls rho's tool `<name>`
-    /// as `called(<name>)`; empty without such tools.
-    pub(super) fn section(&self, called: impl Fn(&str) -> String) -> String {
-        if self.summaries.is_empty() {
+    /// What the prompt says of them, for a model that calls rho's tool
+    /// `<name>` as `called(<name>)`: the built-ins, then MCP servers, then
+    /// OpenAPI sources; empty without any.
+    pub(crate) fn context(&self, called: impl Fn(&str) -> String) -> String {
+        let names = ScriptToolNames {
+            codemode: called("codemode"),
+            tool_search: called("tool_search"),
+        };
+        self.built_ins(&names) + &mcp_context(&self.mcp, &names) + &self.openapi.context(&names)
+    }
+
+    fn built_ins(&self, names: &ScriptToolNames) -> String {
+        if self.built_ins.is_empty() {
             return String::new();
         }
         let mut text = format!(
             "\n\n# More tools\n\nCall these through `{}` with `call_tool(name, args)`; `{}` gives their schemas:\n",
-            called("codemode"),
-            called("tool_search"),
+            names.codemode, names.tool_search,
         );
-        for summary in &self.summaries {
+        for summary in &self.built_ins {
             text.push_str(&format!("- {summary}\n"));
         }
         text
     }
 }
 
-/// Stable context for the tools a session reaches only through `codemode`,
-/// shared by startup assembly and deferred notices: the built-ins, then MCP
-/// servers, then OpenAPI sources.
-pub(crate) fn tool_sources_context(
-    mcp: &crate::tools::mcp::McpSessionReport,
-    openapi: &crate::tools::openapi::report::OpenApiReport,
-    built_ins: &ScriptOnlyTools,
-) -> String {
-    built_ins.section(str::to_owned) + &mcp_context(mcp) + &openapi.prompt_context()
+/// What the model calls the two tools that reach the rest.
+pub(crate) struct ScriptToolNames {
+    pub(crate) codemode: String,
+    pub(crate) tool_search: String,
 }
 
 /// Stable MCP prompt context.
 /// Transient connect/failure statuses belong to `/mcp`, never the cached prompt.
-fn mcp_context(report: &crate::tools::mcp::McpSessionReport) -> String {
-    use crate::tools::mcp::{exported_name::exported_name_prefix, McpServerStatus};
+fn mcp_context(report: &McpSessionReport, names: &ScriptToolNames) -> String {
     let mut servers: Vec<_> = report
         .servers
         .iter()
@@ -52,9 +61,10 @@ fn mcp_context(report: &crate::tools::mcp::McpSessionReport) -> String {
     servers.sort_by(|a, b| a.identity.cmp(&b.identity));
     let mut text = String::new();
     if !servers.is_empty() {
-        text.push_str(
-            "\n\n# MCP servers\n\nCall their tools through `codemode`; `tool_search` finds them and gives their schemas:\n",
-        );
+        text.push_str(&format!(
+            "\n\n# MCP servers\n\nCall their tools through `{}`; `{}` finds them and gives their schemas:\n",
+            names.codemode, names.tool_search,
+        ));
         // Name the exported prefix so a model holding a tool name from server
         // or host instructions can map it without a search round trip. A long
         // server identity can leave capped names without the full prefix;
@@ -101,7 +111,7 @@ fn append_mcp_instructions<'a>(
         // the rest read as prompt text from Rho. XML-style end tags also allow
         // whitespace before `>`, so neutralize the end-tag prefix rather than
         // only the exact closing spelling.
-        let instructions = neutralize_mcp_server_instruction_close_tags(instructions);
+        let instructions = without_close_tag(instructions, "mcp_server_instructions");
         sections.push_str(&format!(
             "\n<mcp_server_instructions server=\"{identity}\">\n{instructions}\n</mcp_server_instructions>\n"
         ));
@@ -113,14 +123,13 @@ fn append_mcp_instructions<'a>(
     text.push_str(&sections);
 }
 
-/// Breaks every server-authored spelling of the MCP instructions end tag.
+/// `text` with every spelling of the end tag of `tag` broken, for text that
+/// goes inside that tag and is not all Rho's own.
 ///
 /// Models and naive fence scanners treat `</tag >` and newline variants like
 /// the exact close, so the whole prefix is escaped rather than one literal.
-fn neutralize_mcp_server_instruction_close_tags(text: &str) -> String {
-    const NEEDLE: &str = "</mcp_server_instructions";
-    const REPLACEMENT: &str = r"<\/mcp_server_instructions";
-    text.replace(NEEDLE, REPLACEMENT)
+pub(super) fn without_close_tag(text: &str, tag: &str) -> String {
+    text.replace(&format!("</{tag}"), &format!(r"<\/{tag}"))
 }
 
 #[cfg(test)]

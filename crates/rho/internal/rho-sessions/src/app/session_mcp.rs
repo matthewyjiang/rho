@@ -14,8 +14,9 @@ use rho_protocol::{
 use crate::config::mcp::McpConfig;
 use crate::tools::mcp::McpCompletionSupport;
 use crate::tools::mcp::{McpCatalog, McpLoadMode, McpServerStatus, McpSessionReport};
+use crate::tools::sdk_registry::AppToolSet;
 
-use super::session_runtime::SessionRuntime;
+use super::{session_runtime::SessionRuntime, tool_sources::DeferredToolSources};
 
 /// Handles to a session's inventory, readable while its runtime runs a turn.
 /// Catalog and live server facts remain shared with MCP maintenance tasks.
@@ -43,8 +44,24 @@ impl SessionMcp {
         }
     }
 
-    /// The inventory of a session with no MCP servers of Rho's, as one an
-    /// agent of another runtime runs, under the config at `config_path`.
+    /// The inventory of a session an agent of another runtime runs, which
+    /// Rho serves `tools` under the config at `config_path`; `loading` its
+    /// tool sources, until they attach. The servers' prompts and resources
+    /// stay out: only Rho's loop puts them in a prompt.
+    pub fn served(
+        tools: &AppToolSet,
+        config_path: PathBuf,
+        loading: Option<&DeferredToolSources>,
+    ) -> Self {
+        Self {
+            report: tools.mcp_report().clone(),
+            tool_sources: loading.map(DeferredToolSources::progress),
+            ..Self::none(config_path)
+        }
+    }
+
+    /// The inventory of a session no MCP servers of Rho's reach, under the
+    /// config at `config_path`.
     pub fn none(config_path: PathBuf) -> Self {
         Self {
             report: McpSessionReport::default(),

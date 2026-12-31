@@ -17,9 +17,16 @@ const PROMPT_TAGS: usize = 6;
 const PROMPT_TAG_CHARS: usize = 40;
 
 impl OpenApiReport {
+    /// Logs each source that did not load, or not as asked.
+    pub(crate) fn log_problems(&self) {
+        for problem in self.errors.iter().chain(&self.warnings) {
+            tracing::warn!(target: "rho_coding_agent::app::tool_sources", "{problem}");
+        }
+    }
+
     /// One prompt line per loaded source, beside the MCP server list. The
-    /// operations are called through `codemode`.
-    pub(crate) fn prompt_context(&self) -> String {
+    /// operations are called through the `codemode` of `names`.
+    pub(crate) fn context(&self, names: &crate::prompt::ScriptToolNames) -> String {
         let sources: Vec<&LoadedSource> = self
             .sources
             .iter()
@@ -28,8 +35,9 @@ impl OpenApiReport {
         if sources.is_empty() {
             return String::new();
         }
-        let mut text = String::from(
-            "\n\n# OpenAPI sources\n\nRead-only REST operations, found with `tool_search` and called through `codemode` like MCP tools:\n",
+        let mut text = format!(
+            "\n\n# OpenAPI sources\n\nRead-only REST operations, found with `{}` and called through `{}` like MCP tools:\n",
+            names.tool_search, names.codemode,
         );
         for source in sources {
             text.push_str(&format!(

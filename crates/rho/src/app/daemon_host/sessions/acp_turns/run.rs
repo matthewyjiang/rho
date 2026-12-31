@@ -101,6 +101,19 @@ impl AcpTurns {
         // A person's steer reaches the run through the same inbox.
         let mailbox = mailbox.unwrap_or_else(acp_background::TurnMailbox::steers_only);
         view.session.acp_steers.open(mailbox.messages());
+        if let Some(tools) = &mut self.tools {
+            // As a Rho session's prompts wait. A turn cancelled meanwhile
+            // starts no agent.
+            if let Some(loaded) = tools.sources_loaded() {
+                tokio::select! {
+                    () = cancel.cancelled() => {}
+                    () = loaded => {}
+                }
+            }
+            if tools.attach_loaded_sources().await {
+                view.session.served_sources_attached(tools);
+            }
+        }
         let guide = match &self.tools {
             Some(tools) => Some(tools.guide().await),
             None => None,

@@ -865,13 +865,13 @@ impl Sessions {
         // A saved session may need a new job. Only the opening knows
         // whether a refusal must discard a newly created file.
         let fresh = opened.freshness;
-        let (auths, tool_sources, spend) = match opened.engine.as_rho() {
+        let tool_sources = opened.engine.tool_sources_loaded();
+        let (auths, spend) = match opened.engine.as_rho() {
             Some(runtime) => (
                 options::available_auths(runtime.credentials()).await,
-                runtime.tool_sources_loaded(),
                 cost::Spend::recorded(&session).await,
             ),
-            None => (Vec::new(), None, Default::default()),
+            None => (Vec::new(), Default::default()),
         };
         // Before the lock every opening takes, and the first turn.
         #[cfg(unix)]

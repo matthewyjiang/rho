@@ -145,7 +145,14 @@ pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) 
         // one of rho's that leads others.
         Can::Delegation if runtime == AgentRuntime::ClaudeCli => return None,
         Can::Delegation => format!("{agent} can't start rho's subagents or sessions"),
-        Can::McpReload => format!("{agent} runs its own MCP servers"),
+        Can::McpReload if runtime == AgentRuntime::Devin => {
+            format!("{agent} runs its own MCP servers")
+        }
+        Can::McpReload => {
+            format!(
+                "a session on {agent} starts its MCP servers only as it opens; to apply a change, leave the session for about two minutes, so that it unloads, then open it again"
+            )
+        }
         Can::Hooks => format!("rho's hooks don't run inside {agent}"),
         Can::ContextReports => format!("{agent} keeps its own context, which rho can't report on"),
         // A steer goes into the turn as another prompt, which ACP v2 takes.
