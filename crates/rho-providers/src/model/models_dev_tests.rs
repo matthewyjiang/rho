@@ -48,11 +48,12 @@ fn history_prices_a_proxied_model_by_the_maker_in_its_id() {
             }),
             ..Default::default()
         };
-        write_cached_upstream_model_metadata(
-            MODEL_ID_CATALOG_CACHE_PROVIDER,
-            "maker/fixture",
-            &metadata,
-        );
+        for (rows, model) in [
+            (MODEL_ID_CATALOG_CACHE_PROVIDER, "maker/fixture"),
+            (cliproxyapi::PARTIAL_ROWS, "maker/partial"),
+        ] {
+            write_cached_upstream_model_metadata(rows, model, &metadata);
+        }
         let prices = CachedPrices::open().unwrap();
         let cost = |model| {
             prices
@@ -60,6 +61,7 @@ fn history_prices_a_proxied_model_by_the_maker_in_its_id() {
                 .and_then(|row| row.cost_default)
         };
         assert_eq!(cost("maker/fixture"), metadata.cost_default);
+        assert_eq!(cost("maker/partial"), metadata.cost_default);
         assert_eq!(cost("fixture"), None);
     });
 }
