@@ -2153,9 +2153,9 @@ async fn subagent_approvals_wait_independently_after_the_turn() {
             },
         )
         .await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     let calls = serde_json::json!([delegate_write("first.txt"), delegate_write("second.txt")]);
     sandbox.prompt_tool_call(&client, &session, &calls).await;
-    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     live.read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
         .await;
     while live
