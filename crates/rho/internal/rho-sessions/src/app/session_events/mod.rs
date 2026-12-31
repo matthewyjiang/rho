@@ -64,7 +64,8 @@ pub use deferred::{defer, Deferrables, Wanted};
 pub use external::{external_options, runtime_model, ExternalEvents};
 pub use live::{CompactionEnd, LiveEvents};
 pub use message_ids::user_message_id;
-pub use origins::{RESUME_NOTE, RESUME_NOTICE};
+pub(crate) use origins::is_resume_note;
+pub use origins::{unanswered_prompts, RESUME_NOTE, RESUME_NOTICE, SWITCH_NOTE, SWITCH_NOTICE};
 pub use plan::SentPlan;
 pub use replay::row_locations;
 pub use replay::{

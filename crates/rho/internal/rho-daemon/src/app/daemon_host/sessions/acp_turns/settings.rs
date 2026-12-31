@@ -8,9 +8,9 @@ use std::path::Path;
 use rho_protocol as wire;
 use rho_sdk::{model::ModelIdentity, ReasoningLevel};
 
-use super::super::LoadedSession;
+use super::{super::LoadedSession, unsent::UnsentPrompt};
 use rho_other_agents::{
-    agent_runtime::AgentRuntime, claude_runtime::models::EFFORT_CONFIG_ID,
+    agent_runtime::AgentRuntime, claude_runtime::models::EFFORT_CONFIG_ID, cli_runtime::CliPrompt,
     permission::PermissionMode, runtime_options::RuntimeOptions, subagent,
 };
 use rho_sessions::app::{
@@ -47,19 +47,25 @@ struct AgentSettings {
 /// moves the session to: what an agent it ran on before left there goes,
 /// its conversation (so the first run after the handoff starts one of its
 /// own, from the summary), journal and choices for the sessions it starts,
-/// and `agent`'s mode and model are kept in its place. Run before the
+/// and `agent`'s mode and model are kept in its place, with `unanswered`, the
+/// prompt the session's model has yet to answer. Run before the
 /// handoff's node is saved, and again by a switch run again after a
 /// restart, it leaves the same folder.
 pub(in crate::app::daemon_host::sessions) fn reset(
     artifacts: &Path,
     agent: &ExternalAgent,
+    unanswered: Option<&CliPrompt>,
 ) -> anyhow::Result<()> {
     match std::fs::remove_dir_all(artifacts) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => anyhow::bail!("could not clear {}: {error}", artifacts.display()),
     }
-    write(artifacts, agent)
+    write(artifacts, agent)?;
+    if let Some(prompt) = unanswered {
+        UnsentPrompt::in_folder(artifacts).keep(prompt)?;
+    }
+    Ok(())
 }
 
 /// Saves `agent`'s mode, model, runtime options and its starter's effort in

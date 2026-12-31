@@ -121,7 +121,7 @@ pub(super) struct PeerWake {
     /// Where the session's turns mark their reports, when it reports to the
     /// session that started it. What it owes that session between turns is
     /// on its job ([`super::super::jobs::OwedWord`]).
-    report: Option<StarterReport>,
+    pub(super) report: Option<StarterReport>,
 }
 
 /// Questions of the session `asking` that a session holds (see
@@ -305,7 +305,7 @@ impl PeerWake {
 
     /// What the turn under way owes a second session (see
     /// [`Self::prompter`]).
-    fn prompter(&self) -> MutexGuard<'_, Option<Owed>> {
+    pub(super) fn prompter(&self) -> MutexGuard<'_, Option<Owed>> {
         // Only ever replaced or taken whole.
         self.prompter.lock().unwrap_or_else(PoisonError::into_inner)
     }

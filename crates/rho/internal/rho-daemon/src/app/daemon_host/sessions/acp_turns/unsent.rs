@@ -16,7 +16,9 @@
 //! ([`rho_other_agents::cli_runtime::status_sink::RunObserver::prompting`]), and a turn
 //! the daemon starts clears it, except the one that resends it. So it only
 //! ever names the prompt of the last turn, and only a turn the restart cut
-//! short before its run sent it leaves one.
+//! short before its run sent it leaves one. A handoff to the agent keeps the
+//! prompt the old model never answered here too, for the turn that continues
+//! one the switch cut short (see `make_way`).
 
 use std::path::{Path, PathBuf};
 
@@ -51,9 +53,8 @@ impl UnsentPrompt {
     /// fatal.
     pub(super) fn track(&self, save: &PromptSave, sent: &CliPrompt) {
         let written = match save {
-            PromptSave::First(..) => serde_json::to_vec(sent)
-                .map_err(std::io::Error::other)
-                .and_then(|bytes| rho_atomic_file::write_bytes_atomically(&self.path, &bytes))
+            PromptSave::First(..) => self
+                .keep(sent)
                 .and_then(|()| remove_if_present(&self.legacy_path)),
             PromptSave::OnceSent(_) => self.clear(),
             PromptSave::Saved => Ok(()),
@@ -65,6 +66,13 @@ impl UnsentPrompt {
                 "could not note the prompt the turn's run has yet to send"
             );
         }
+    }
+
+    /// Keeps `prompt`, which the session's model never answered before a
+    /// handoff to the agent, for the turn that continues that prompt's.
+    pub(super) fn keep(&self, prompt: &CliPrompt) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec(prompt).map_err(std::io::Error::other)?;
+        rho_atomic_file::write_bytes_atomically(&self.path, &bytes)
     }
 
     /// The prompt the last turn's run never sent, if any.

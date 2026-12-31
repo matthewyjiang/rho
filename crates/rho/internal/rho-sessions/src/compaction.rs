@@ -7,6 +7,7 @@ use rho_providers::model::{
 use rho_sdk::model::SemanticMessage;
 
 use crate::{
+    app::session_events::is_resume_note,
     config::{CompactionLevels, CompactionPercents, Config, DEFAULT_AUTO_COMPACT},
     history_message::HistoryMessage,
 };
@@ -411,7 +412,7 @@ fn partition<'a>(
 
 /// [`CompactionScope::Handoff`]'s split: everything after the head is
 /// summarized except a latest user message no reply follows, which the next
-/// model answers.
+/// model answers; a note that continues an interrupted turn is none.
 ///
 /// Only model replies carry native blocks, so with no reply after the head
 /// there is nothing to hand off. A bare handoff result stays as it is, with
@@ -425,7 +426,7 @@ fn handoff_partition(messages: &[Message]) -> Option<CompactionPartition<'_>> {
     // Kept at any size: the next model's first turn reads it in full anyway.
     let unanswered_prompt = messages[last_reply..]
         .iter()
-        .rposition(is_user_input)
+        .rposition(|message| is_user_input(message) && !is_resume_note(&message.semantic()))
         .map(|offset| last_reply + offset);
     Some(CompactionPartition {
         messages,

@@ -135,6 +135,7 @@ mod limit;
 mod line;
 mod locate;
 mod lost_wake;
+mod make_way;
 mod marks;
 mod mcp;
 mod mcp_reload;
@@ -245,7 +246,6 @@ use t3_wake::{T3Wake, WakeDir};
 use turn::{DaemonTurn, PromptStart, TurnLimit, TurnTask};
 use turn_slot::{TurnKind, TurnSlot};
 pub(super) use unattended::{OpenedFor, SavedOpening};
-use unload::Residency;
 pub use unload::UNLOAD_IDLE_AFTER;
 pub(super) use worktree::{worktree_stale, Pass, Prune};
 
@@ -388,6 +388,8 @@ struct LoadedSession {
     /// attach, a turn's end, a cancel, and the idle unload are ordered by
     /// this lock.
     turn: Mutex<TurnSlot>,
+    /// Until when the turn under way only waits to send a request again.
+    retry_wait: make_way::RetryWait,
     /// The messages that wait for a turn; the daemon's own once it adds the
     /// session (see [`queue`]).
     queue: Arc<queue::Queue>,
@@ -587,20 +589,8 @@ impl LoadedSession {
             environment,
             setup,
             owner,
-            turn: Mutex::new(TurnSlot {
-                guest: None,
-                active: None,
-                cancel: CancellationToken::new(),
-                stopped: false,
-                kind: TurnKind::Prompt,
-                keys,
-                residency: Residency::InUse,
-                kept: kept_loaded::KeptLoaded::default(),
-                hold: None,
-                plan_switches: 0,
-                prompts: 0,
-                compacted_prompt: None,
-            }),
+            retry_wait: make_way::RetryWait::default(),
+            turn: Mutex::new(TurnSlot::new(keys)),
         }
     }
 
@@ -634,7 +624,8 @@ impl LoadedSession {
     /// its background work goes first, so a client hears what the turn left
     /// running before it hears the turn end, and whether the session settled
     /// follows. A turn that owes the session that started this one a notice
-    /// tells it then (see [`peer_wake`]).
+    /// tells it then (see [`peer_wake`]), unless it goes on (see
+    /// [`Self::tells_at_end`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
         // Lost work this turn left, as a cancelled one does, starts no turn.
@@ -654,19 +645,17 @@ impl LoadedSession {
             Some(TurnOutcome::Answered { text, .. }) => Some(text.clone()),
             _ => None,
         };
-        let word = self.jobs.word_of(&self.job);
         let left = self.background.left();
         // A daemon that stops ends every turn so: the holder did not leave
         // its questions, and their saved holders must outlive the stop.
         let passes_on = !matches!(end, TurnEnd::Interrupted);
-        let told = self.peer_wake.ended(&end, outcome.as_ref(), word.as_ref());
+        // The notice is kept until it is delivered, so a daemon that ends
+        // first, as one whose end interrupts this turn, tells it again as
+        // the starter loads (see `peer_wake`).
+        let (told, starter) = self.tells_at_end(&end, outcome.as_ref());
         // A session that reports to another tells the session that prompted
         // the turn how it ended too, as no report (see `peer_wake`).
         let prompted = self.peer_wake.prompted(&end, outcome.as_ref());
-        // Kept until the notice is delivered, so a daemon that ends first,
-        // as one whose end interrupts this turn, tells it again as the
-        // starter loads (see `peer_wake`).
-        let starter = told.notice();
         let owes_another =
             !told.reports.is_empty() && matches!(told.word, WordChange::Answered { .. });
         self.keep_reports(told.reports);

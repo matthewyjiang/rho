@@ -25,8 +25,9 @@ use std::sync::Arc;
 use rho_protocol::{AgentRuntime, ContextHandoff, HandoffSide, ModelRef, PermissionModeChange};
 use rho_providers::model::catalog::ModelSelection;
 use rho_sdk::{
-    model::{handoff::omitted_message_context, ModelIdentity},
+    model::{handoff::omitted_message_context, Message, ModelIdentity},
     provider::ModelProvider,
+    UserInput,
 };
 
 use super::{
@@ -37,6 +38,7 @@ use super::{
 };
 use crate::{
     app::{
+        claude_summary_model::ClaudeSummaryModel,
         model_compactor::{HandoffCompactor, IncomingModel, Outgoing},
         runtime_builder::build_compaction,
         session_options::{available_auths, resolve_model, AuthPick},
@@ -214,9 +216,10 @@ impl SessionRuntime {
 
     /// The handoff a switch to `to`, an agent of another runtime, needs:
     /// the session's model summarizes the conversation for it, the
-    /// configured compaction model when it cannot, then the session's
-    /// model again on a plain-text transcript, since the agent's own model
-    /// is out of rho's reach. Another model that wrote history the
+    /// configured compaction model when it cannot, then the one `to` names,
+    /// so a session leaves a model that is out of usage or can't be reached.
+    /// Rho can ask only Claude Code's; for another runtime the session's
+    /// model tries again on a plain-text transcript. Another model that wrote history the
     /// session's model cannot read summarizes it, as a turn's handoff
     /// would (see [`Self::unreadable_handoff`]). Its node keeps the
     /// session's settings as they stand, and that `agent` runs it there.
@@ -231,8 +234,32 @@ impl SessionRuntime {
         if self.unsaved_compaction {
             return Err(UnsavedCompaction);
         }
-        let planned = self.handoff_on_own_settings(to, process_config).await;
+        let incoming = match (to.runtime, &to.model) {
+            (AgentRuntime::ClaudeCli, Some(model)) => IncomingModel {
+                provider: Arc::new(ClaudeSummaryModel {
+                    model: model.model.clone(),
+                    cwd: self.cwd().to_path_buf(),
+                    environment: self.build.host.environment.current(),
+                }),
+                reasoning: self.built.session.reasoning_level(),
+            },
+            _ => self.own_incoming(),
+        };
+        let planned = self
+            .handoff_on_own_settings(to, incoming, process_config)
+            .await;
         Ok(planned.map(|planned| PlannedHandoff { agent, ..planned }))
+    }
+
+    /// The latest prompt no model reply follows, which a handoff keeps out
+    /// of its summary for the next model to answer.
+    pub fn unanswered_prompt(&self) -> Option<UserInput> {
+        let history = self.built.session.history();
+        let partition = CompactionScope::Handoff.partition(&history, &[])?;
+        let Message::User(blocks) = partition.kept_latest_user()? else {
+            return None;
+        };
+        UserInput::content(blocks.to_vec()).ok()
     }
 
     /// The handoff `/handoff` runs: the session's model starts over from a
@@ -254,7 +281,7 @@ impl SessionRuntime {
         let current = self.current_model();
         let side = rho_side(&current.provider, &current.model);
         let Some(planned) = self
-            .handoff_on_own_settings(side.clone(), process_config)
+            .handoff_on_own_settings(side.clone(), self.own_incoming(), process_config)
             .await
         else {
             return Ok(None);
@@ -267,24 +294,25 @@ impl SessionRuntime {
     }
 
     /// A handoff to `to` that keeps the session's settings as they stand,
-    /// whose last fallback is the session's own model: written by the
+    /// whose last fallback is `incoming`: written by the
     /// model that wrote history the session's model cannot read, if one
     /// did (see [`Self::writer_handoff`]), else by the session's model.
     /// `None` when no model reply follows what a handoff keeps.
     async fn handoff_on_own_settings(
         &self,
         to: HandoffSide,
+        incoming: IncomingModel,
         process_config: &Config,
     ) -> Option<PlannedHandoff> {
         let settings = NodeSettings::AsTheyStand;
         if let Some(writer) = self.unreadable_writer() {
             return Some(
-                self.writer_handoff(writer, self.own_incoming(), to, settings, process_config)
+                self.writer_handoff(writer, incoming, to, settings, process_config)
                     .await,
             );
         }
         self.has_reply_to_hand_off()
-            .then(|| self.own_model_handoff(self.own_incoming(), to, settings))
+            .then(|| self.own_model_handoff(incoming, to, settings))
     }
 
     /// A handoff to `to` the session's own model writes, then `incoming`

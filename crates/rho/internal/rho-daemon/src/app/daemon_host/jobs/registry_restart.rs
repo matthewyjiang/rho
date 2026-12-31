@@ -33,6 +33,26 @@ impl JobRegistry {
         }
     }
 
+    /// Whether job `id`'s turn may go on in one the daemon starts, should it
+    /// be cut short now: it began, and [`TurnRecord::continues_after_restart`].
+    ///
+    /// [`TurnRecord::continues_after_restart`]: super::TurnRecord
+    pub(in crate::app::daemon_host) fn turn_may_go_on(&self, id: &JobId) -> bool {
+        let jobs = self.lock();
+        let turn = jobs.get(id).and_then(|record| record.turn.as_ref());
+        turn.is_some_and(|turn| turn.began && turn.continues_after_restart)
+    }
+
+    /// Job `id`'s last turn, which was to go on, stays interrupted.
+    pub(in crate::app::daemon_host) fn stays_interrupted(&self, id: &JobId) {
+        let mut jobs = self.lock();
+        if let Some(record) = jobs.get_mut(id) {
+            if std::mem::take(&mut record.resume_after_restart) {
+                persist(&self.store, record);
+            }
+        }
+    }
+
     /// Every start clears the marks on disk before serving any client.
     pub(in crate::app::daemon_host) fn take_restart_interrupted(&self) -> RestartWork {
         let work = self.take_marks(&mut self.lock());

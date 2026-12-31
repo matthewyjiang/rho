@@ -23,6 +23,8 @@ use super::{
 
 #[path = "daemon_acp_leads_dirs.rs"]
 mod dirs;
+#[path = "daemon_acp_leads_outage.rs"]
+mod outage;
 #[path = "daemon_acp_leads_reports.rs"]
 mod reports;
 #[path = "daemon_acp_leads_runtimes.rs"]

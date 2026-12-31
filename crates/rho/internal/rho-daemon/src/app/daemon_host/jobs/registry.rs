@@ -707,6 +707,7 @@ impl JobRegistry {
         let mut jobs = self.lock();
         let record = jobs.get_mut(id).ok_or(UnknownJob)?;
         self.transition(record, JobEvent::TurnEnded(end))?;
+        record.resume_after_restart |= starter == StarterNotice::GoesOn;
         prompted::turn_ended(record, left);
         record.outcome = outcome;
         if let Some(turn) = record.turn.as_mut() {
@@ -801,6 +802,7 @@ impl JobRegistry {
     /// lock, and sets its restart mark, `resume_after_restart`: set when the
     /// daemon's restart in place interrupts a session turn that began and
     /// [`TurnRecord::continues_after_restart`] (see [`Self::stopping_for`]),
+    /// or by [`Self::end_turn`] for one that goes on in this daemon,
     /// cleared by every other transition. Every transition goes through
     /// here, so no mark outlives the interruption that set it. A turn that
     /// had not begun saved nothing to continue, not even its prompt; a

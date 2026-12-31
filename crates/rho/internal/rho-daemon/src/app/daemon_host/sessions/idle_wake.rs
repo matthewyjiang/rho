@@ -40,8 +40,7 @@ use rho_sdk::CancellationToken;
 use tokio::sync::watch;
 
 use super::{
-    awaited::AwaitedWork, restart_resume, DaemonTurn, Entered, LoadedSession, OpenWith, Sessions,
-    TurnTask,
+    awaited::AwaitedWork, DaemonTurn, Entered, LoadedSession, OpenWith, Sessions, TurnTask,
 };
 use rho_sessions::app::session_runtime::{BackgroundWait, SessionRuntime};
 
@@ -147,7 +146,7 @@ impl Sessions {
         // A turn the restart interrupted continues first, here when its
         // session's results wait before the attach that reopened it starts
         // it (see `restart_resume`); it takes them at its first boundary.
-        if let Some(turn) = self.resume_interrupted(session, &mut slot) {
+        if let Some((turn, resume)) = self.resume_interrupted(session, &mut slot) {
             drop(slot);
             let id = turn.id.clone();
             TurnTask {
@@ -156,7 +155,7 @@ impl Sessions {
                 stopping: self.stopping.clone(),
                 pull_requests: self.pull_requests.at_turn_end(),
             }
-            .spawn_daemon(restart_resume::resume_turn());
+            .spawn_daemon(resume);
             return Some(id);
         }
         // The turn of a message that waits takes them.

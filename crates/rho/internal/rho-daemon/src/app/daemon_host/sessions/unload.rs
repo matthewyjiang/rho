@@ -372,6 +372,13 @@ impl LoadedSession {
         self.word_keeps().next().is_some()
     }
 
+    /// [`Self::waits_on_word`], also during a turn, which owes its starter
+    /// word until it ends.
+    pub(super) fn waits_on_others(&self) -> bool {
+        self.word_keeps()
+            .any(|word| !matches!(word, KeptBy::OwedWord))
+    }
+
     /// The word the session waits on, as [`Self::waits_on_word`] says.
     fn word_keeps(&self) -> impl Iterator<Item = KeptBy> {
         let inbox = self.peer_wake.inbox();

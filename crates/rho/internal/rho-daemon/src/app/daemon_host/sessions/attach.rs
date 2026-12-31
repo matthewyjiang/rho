@@ -12,7 +12,7 @@ use super::{
     grant::{self, OpenWith},
     host_prompt,
     reopen::FirstTurn,
-    restart_resume, setup,
+    setup,
     turn::TurnTask,
     LoadedSession, ResumeFrom, Sessions,
 };
@@ -99,7 +99,7 @@ impl Sessions {
         if let Some(prompt) = prompt {
             host_prompt::apply_when_free(&session, prompt, self.stopping.clone());
         }
-        if let Some(turn) = resumed {
+        if let Some((turn, resume)) = resumed {
             // Spawned before anything awaits, as a prompt's turn is.
             TurnTask {
                 session: Arc::clone(&session),
@@ -107,7 +107,7 @@ impl Sessions {
                 stopping: self.stopping.clone(),
                 pull_requests: self.pull_requests.at_turn_end(),
             }
-            .spawn_daemon(restart_resume::resume_turn());
+            .spawn_daemon(resume);
         } else {
             // It waited while that turn might continue.
             session.look_at_queue();

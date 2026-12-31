@@ -5,15 +5,20 @@
 //! the handoff, from the file, then what the agent showed since, from its
 //! attach journal. The agent's first run starts a conversation of its own,
 //! from the handoff's summary, which that run's prompt carries ahead of the
-//! person's.
+//! person's, with the prompts the old model never answered.
 
 use std::path::Path;
 
+use rho_other_agents::cli_runtime::{CliPrompt, PromptBlock};
 use rho_protocol::ContextHandoff;
+use rho_sdk::UserInput;
 
 use super::Feed;
 use rho_sessions::{
-    app::{session_events::LiveEvents, session_runtime::NoTools},
+    app::{
+        session_events::{unanswered_prompts, LiveEvents},
+        session_runtime::NoTools,
+    },
     session::tree::ProjectedMessage,
 };
 
@@ -30,6 +35,75 @@ pub(in crate::app::daemon_host::sessions) fn publish_earlier(
     if let Some(turn) = LiveEvents::without_tools(workspace).replay(rows, workspace, tools.view()) {
         feed.end_turn(turn);
     }
+}
+
+/// What the first run of the agent's conversation carries ahead of its
+/// prompt: sent until a run starts that conversation.
+pub(super) struct Seed {
+    /// See [`summary_preamble`].
+    summary: Option<String>,
+    /// The prompts the old model never answered, as after a turn that failed
+    /// out of usage, oldest first. The summary leaves the last one out.
+    unanswered: Vec<CliPrompt>,
+}
+
+impl Seed {
+    /// Of a session `handoff` moved, which showed `rows` through it.
+    pub(super) fn of(handoff: &ContextHandoff, rows: &[ProjectedMessage]) -> Self {
+        Self {
+            summary: summary_preamble(handoff),
+            unanswered: unanswered_prompts(rows)
+                .into_iter()
+                .filter_map(|blocks| UserInput::content(blocks.to_vec()).ok())
+                .filter_map(|prompt| CliPrompt::from_user_input(&prompt).ok())
+                .collect(),
+        }
+    }
+
+    /// What goes ahead of the run's prompt `sent`, which may be the last of
+    /// the unanswered ones, sent again; `None` for nothing.
+    pub(super) fn ahead_of(&self, sent: &CliPrompt) -> Option<String> {
+        let unanswered = match self.unanswered.split_last() {
+            Some((last, earlier)) if says(sent, last) => earlier,
+            _ => &self.unanswered,
+        };
+        let messages = unanswered
+            .iter()
+            .map(|prompt| format!("<message>\n{}\n</message>\n", written(prompt)))
+            .collect::<String>();
+        let unanswered = (!messages.is_empty()).then(|| {
+            format!(
+                "<unanswered_messages>\nThe previous model failed before it answered these \
+                 messages, oldest first. Nobody has acted on them yet; take them into account \
+                 with the next message.\n{messages}</unanswered_messages>"
+            )
+        });
+        let parts: Vec<_> = self.summary.clone().into_iter().chain(unanswered).collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
+}
+
+/// Whether `sent` ends in all `prompt` says: the model's copy of a prompt has
+/// lines of Rho's above the person's, such as the time.
+fn says(sent: &CliPrompt, prompt: &CliPrompt) -> bool {
+    let (sent, prompt) = (written(sent), written(prompt));
+    sent.strip_suffix(&prompt)
+        .is_some_and(|above| above.is_empty() || above.ends_with('\n'))
+}
+
+/// The text of `prompt`, word for word, and how many images it had.
+fn written(prompt: &CliPrompt) -> String {
+    let (mut lines, mut images) = (Vec::new(), 0);
+    for block in prompt.blocks() {
+        match block {
+            PromptBlock::Text { text } => lines.push(text.clone()),
+            PromptBlock::Image { .. } => images += 1,
+        }
+    }
+    if images > 0 {
+        lines.push(format!("(images left out here: {images})"));
+    }
+    lines.join("\n")
 }
 
 /// What the first prompt of the agent's conversation carries ahead of the

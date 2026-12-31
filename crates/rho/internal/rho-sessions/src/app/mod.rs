@@ -7,6 +7,7 @@ pub mod asked_act;
 pub mod background_delivery;
 pub(crate) mod boundary_results;
 pub mod boundary_sources;
+mod claude_summary_model;
 pub mod compaction_report;
 pub mod config_repository;
 pub mod configured_mcp;

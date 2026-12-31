@@ -213,10 +213,8 @@ pub(super) struct AcpTurns {
     children: Option<Arc<dyn ChildObserver>>,
     /// Whether the session asked rho's title agent to name it yet.
     title: TitleState,
-    /// What the first run of the agent's conversation carries ahead of its
-    /// prompt, for a session a handoff moved to it (see `handed_off.rs`):
-    /// sent until a run starts that conversation.
-    handoff_summary: Option<String>,
+    /// What a handoff that moved the session to the agent left it.
+    handed_over: Option<handed_off::Seed>,
     /// What such a session showed through the handoff, which its opening
     /// feed takes.
     earlier: Vec<ProjectedMessage>,
@@ -256,7 +254,7 @@ impl AcpTurns {
             tools: None,
             children: None,
             title: TitleState::Unasked,
-            handoff_summary: None,
+            handed_over: None,
             earlier: Vec::new(),
         })
     }
@@ -299,10 +297,13 @@ impl AcpTurns {
             .transpose()
             .map_err(|_| anyhow::anyhow!("the session runs in a mode this rho does not know"))?;
         settings::restore(&mut agent, &artifacts, handed_off_mode)?;
-        let (history, handoff_summary, earlier) = match handed_off {
+        let (history, handed_over, earlier) = match handed_off {
             Some(handed_off) => (
                 handed_off.history,
-                handed_off::summary_preamble(&handed_off.handoff),
+                Some(handed_off::Seed::of(
+                    &handed_off.handoff,
+                    &handed_off.earlier,
+                )),
                 handed_off.earlier,
             ),
             None => (
@@ -331,7 +332,7 @@ impl AcpTurns {
             tools: None,
             children: None,
             title: TitleState::Unasked,
-            handoff_summary,
+            handed_over,
             earlier,
         })
     }
@@ -594,8 +595,19 @@ impl AcpTurns {
                 view.name_session(title);
             }
         }
+        // Only the run that starts the agent's conversation gets it.
+        let ahead = (self.handed_over.as_ref())
+            .filter(|_| self.agent_session.is_none())
+            .and_then(|seed| seed.ahead_of(&sent));
         let run = self
-            .run(view, (sent, kind), record, background, environment, cancel)
+            .run(
+                view,
+                (sent, kind, ahead),
+                record,
+                background,
+                environment,
+                cancel,
+            )
             .await;
         // The agent's session holds the runtime options it opened with.
         if run.prompted {

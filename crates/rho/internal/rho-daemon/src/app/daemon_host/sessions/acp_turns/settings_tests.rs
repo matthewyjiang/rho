@@ -87,7 +87,7 @@ fn a_handoff_leaves_the_agents_folder_with_only_its_settled_mode() {
     let mut agent = claude_code(cwd.path());
     agent.set_permission_mode(PermissionMode::Plan).unwrap();
 
-    super::reset(folder.path(), &agent).unwrap();
+    super::reset(folder.path(), &agent, /*unanswered*/ None).unwrap();
 
     let mut left: Vec<_> = std::fs::read_dir(folder.path())
         .unwrap()
