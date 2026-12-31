@@ -148,11 +148,19 @@ pub enum CompactionThreshold {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompactionPolicy {
     threshold: CompactionThreshold,
+    pub(crate) background: Option<BackgroundThresholds>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BackgroundThresholds {
+    pub start: u64,
+    pub wait: u64,
 }
 
 impl CompactionPolicy {
     pub fn after_messages(trigger_messages: NonZeroUsize) -> Self {
         Self {
+            background: None,
             threshold: CompactionThreshold::Messages(trigger_messages),
         }
     }
@@ -161,8 +169,25 @@ impl CompactionPolicy {
     /// supplied threshold. Successful provider prompt usage calibrates the estimate.
     pub fn at_context_tokens(trigger_tokens: NonZeroU64) -> Self {
         Self {
+            background: None,
             threshold: CompactionThreshold::ContextTokens(trigger_tokens),
         }
+    }
+
+    /// Prepare one replacement off the turn's critical path, starting at
+    /// `start_tokens`. Switch at the policy threshold or, if still running,
+    /// as soon as ready. Wait at `wait_tokens`. Only token policies opt in.
+    /// The compactor must support concurrent use with the model provider;
+    /// preparation may span turns and its result may be discarded.
+    #[must_use]
+    pub fn with_background_compaction(mut self, start_tokens: u64, wait_tokens: u64) -> Self {
+        if let CompactionThreshold::ContextTokens(threshold) = self.threshold {
+            self.background = Some(BackgroundThresholds {
+                start: start_tokens.min(threshold.get()),
+                wait: wait_tokens.max(threshold.get()),
+            });
+        }
+        self
     }
 
     pub fn threshold(&self) -> CompactionThreshold {
