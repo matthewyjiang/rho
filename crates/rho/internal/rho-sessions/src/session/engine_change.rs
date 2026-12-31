@@ -5,7 +5,7 @@
 //!
 //! - **Runtime** follows the branch: the latest handoff on the active
 //!   branch names the runtime that runs the session's turns now
-//!   ([`Session::runtime`]), else the header's engine does.
+//!   ([`Session::handed_off_runtime`]), else the header's engine does.
 //!   [`Session::engine`] reads the engine that follows: one a handoff
 //!   moved to an agent of another runtime runs as a session created on that
 //!   agent does, its artifacts in its folder ([`engine_after`]).
@@ -64,6 +64,13 @@ pub struct TurnEngine {
 }
 
 impl Session {
+    /// The runtime the latest handoff on the session's active branch moved
+    /// its turns to; `None` when no handoff there did, so they run on what
+    /// the session was created on.
+    pub(crate) fn handed_off_runtime(&self) -> anyhow::Result<Option<AgentRuntime>> {
+        self.with_session_tree(|tree| Ok(tree.latest_handoff()?.map(|handoff| handoff.to.runtime)))
+    }
+
     /// The agent runtime the latest handoff on the session's active branch
     /// moved its turns to, and which agent runs them there; `None` when none
     /// did, or moved them to Rho's loop or a runtime this rho does not know.

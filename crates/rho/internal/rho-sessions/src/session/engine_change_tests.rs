@@ -141,8 +141,8 @@ fn a_handoff_to_another_runtime_raises_the_header() {
 }
 
 // Covers: the latest handoff on the active branch names the runtime that
-// runs the session's turns: its own before any handoff, the newer of two, and
-// its own again once the branch selected is one from before them.
+// runs the session's turns: none before any handoff, the newer of two, and
+// none again once the branch selected is one from before them.
 // Owner: session engine change.
 #[test]
 fn the_latest_handoff_on_the_active_branch_names_the_runtime() {
@@ -164,7 +164,7 @@ fn the_latest_handoff_on_the_active_branch_names_the_runtime() {
         .with_session_tree(|tree| Ok(tree.active_leaf_id().cloned()))
         .unwrap()
         .unwrap();
-    seen.push(session.runtime().unwrap());
+    seen.push(session.handed_off_runtime().unwrap());
     let summarized = [Message::user_text("summary")];
     for (count, (from, to)) in [(rho_on("outgoing"), claude()), (claude(), rho_on("back"))]
         .into_iter()
@@ -178,18 +178,18 @@ fn the_latest_handoff_on_the_active_branch_names_the_runtime() {
                 HandoffAgent::Runtimes,
             )
             .unwrap();
-        seen.push(session.runtime().unwrap());
+        seen.push(session.handed_off_runtime().unwrap());
     }
     session.set_leaf(&before).unwrap();
-    seen.push(session.runtime().unwrap());
+    seen.push(session.handed_off_runtime().unwrap());
 
     assert_eq!(
         seen,
         [
-            AgentRuntime::Rho,
-            AgentRuntime::ClaudeCli,
-            AgentRuntime::Rho,
-            AgentRuntime::Rho
+            None,
+            Some(AgentRuntime::ClaudeCli),
+            Some(AgentRuntime::Rho),
+            None
         ]
     );
 }
