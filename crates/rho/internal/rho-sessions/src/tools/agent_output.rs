@@ -42,12 +42,17 @@ pub(super) fn format_background_start(
     id: &str,
     agent_id: &str,
     elsewhere: Option<AgentRuntime>,
+    goes_without: &str,
     worktree: Option<StartedWorktree<'_>>,
 ) -> String {
     let on = elsewhere.map_or(String::new(), |runtime| {
         format!(" on {}", runtime.display_name())
     });
     let started = format!("agent {id} ({agent_id}) started in background{on}");
+    let started = match goes_without {
+        "" => started,
+        without => format!("{started}\nIt runs without these, which its runtime lacks: {without}."),
+    };
     match worktree {
         None => started,
         Some(StartedWorktree {

@@ -46,8 +46,8 @@ pub(crate) use internal::{
     effective_internal_agent_reasoning, internal_definition, ADVISOR_PROMPT,
 };
 pub use on_runtime::{
-    on_runtime, session_runtimes, CannotRun, CannotRunOn, ClaudeNames, OnRuntime, RhoTools,
-    SessionAge,
+    child_on_runtime, on_runtime, session_runtimes, CannotRun, CannotRunOn, OnRuntime, OwnNames,
+    RhoTools, SessionAge, StandIn,
 };
 pub(crate) use one_shot::*;
 pub use parser::{parse_definition, parse_tools_list_text};

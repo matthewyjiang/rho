@@ -8,7 +8,7 @@
 //! session may keep another.
 
 use crate::{
-    agent::{AgentDefinition, AntigravityAgentConfig, DevinAgentConfig, KiroAgentConfig},
+    agent::{AgentDefinition, AntigravityAgentConfig, DevinAgentConfig, KiroAgentConfig, RhoTools},
     config::Config,
 };
 use rho_other_agents::agent_runtime::AgentRuntime;
@@ -21,9 +21,12 @@ use rho_workflow::ResolvedAgent;
 
 use super::{AgentInvocation, AgentRole, BoundRuntime};
 
+/// Binds `definition` with `config`, its own or what stands in for it, and
+/// `rho_tools`.
 pub(super) fn bind_antigravity_runtime(
     definition: &AgentDefinition,
     config: &AntigravityAgentConfig,
+    rho_tools: RhoTools,
     invocation: &AgentInvocation,
     host_config: &Config,
 ) -> anyhow::Result<BoundRuntime> {
@@ -49,6 +52,7 @@ pub(super) fn bind_antigravity_runtime(
     Ok(BoundRuntime::Antigravity {
         model: config.model.clone(),
         tools: config.tools.clone(),
+        rho_tools,
         permission_mode: host_config.permission_mode,
         options: config.options.clone(),
     })
@@ -165,6 +169,7 @@ pub(super) fn frozen_antigravity_runtime(
     Ok(BoundRuntime::Antigravity {
         model: frozen.model.clone(),
         tools,
+        rho_tools: RhoTools::Every,
         permission_mode,
         options: frozen.options.clone().into(),
     })

@@ -303,6 +303,9 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     handshake::require_config(&session, &latest, &policy, runtime_options).await
                 } => result?,
             };
+            if let Some(served) = served {
+                served.heard_options(&latest.current());
+            }
             for option in left_out {
                 let agent = policy.lock().expect("ACP policy").label().program;
                 render(renderer, sink, AgentEvent::Notice(format!("{agent}: running without `{option}`, which its model does not take")));

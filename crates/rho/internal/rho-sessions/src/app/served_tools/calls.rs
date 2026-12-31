@@ -31,6 +31,7 @@ use super::{
     activity::{AgentActivity, CallRunning},
     cards::{CallCard, CardScope},
 };
+use crate::app::agent_binding::RunningModel;
 use rho_other_agents::acp_runtime::agent_tools::{
     AgentCallId, AgentRequest, AgentToolCall, AgentTools,
 };
@@ -116,6 +117,8 @@ pub(super) struct TurnCalls {
     host: watch::Receiver<TurnHost>,
     asks: mpsc::UnboundedSender<ServedAsk>,
     waits: AgentWaits,
+    /// What the agent says it runs on, for the subagents it starts.
+    model: Option<RunningModel>,
 }
 
 impl TurnCalls {
@@ -126,6 +129,7 @@ impl TurnCalls {
         host: watch::Receiver<TurnHost>,
         asks: mpsc::UnboundedSender<ServedAsk>,
         waits: AgentWaits,
+        model: Option<RunningModel>,
     ) -> Self {
         Self {
             listed,
@@ -134,11 +138,18 @@ impl TurnCalls {
             host,
             asks,
             waits,
+            model,
         }
     }
 }
 
 impl AgentTools for TurnCalls {
+    fn runs_on(&self, model: &str) {
+        if let Some(running) = &self.model {
+            running.reported(model);
+        }
+    }
+
     fn list(&self) -> Vec<Tool> {
         self.listed.to_vec()
     }

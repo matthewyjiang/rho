@@ -301,6 +301,18 @@ impl Sandbox {
         .unwrap();
     }
 
+    /// Defines `on-rho`, an agent that names the config's model, so it runs
+    /// on Rho's loop whatever runtime the session that starts it is on.
+    pub(super) fn agent_on_rho(&self) {
+        let agents = self.isolated.rho_home().join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("on-rho.md"),
+            "---\nid: on-rho\ndescription: Runs on Rho\nprovider: xai\nmodel: grok-fixture\nauth: xai-oauth\n---\nWork.\n",
+        )
+        .unwrap();
+    }
+
     /// Holds up every read and save of the sandbox's credentials, as a
     /// keychain that asks the user does, until the returned file drops.
     #[cfg(unix)]

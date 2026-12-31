@@ -22,7 +22,8 @@ fn runs(job: &JobSummary, id: &str) -> bool {
 // a script, runs on Claude Code too, on the model the session's
 // adapter reports, as nobody chose one: with Claude's tools and rho's in place
 // of those it lists, no subagents, the directories the session added and the
-// AGENTS.md files. One Claude Code can't run runs on Rho, which the call's answer says. The Claude run holds a place in
+// AGENTS.md files. One Claude Code can't run fails
+// the call, and one that names a model runs on Rho. The Claude run holds a place in
 // `agent_concurrency`: with one, the other waits for it, and both end.
 // Owner: daemon delegation from Claude Code.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -34,12 +35,13 @@ async fn a_claude_sessions_agents_run_on_claude_code_within_the_budget() {
 def start(agent):
     started = call_tool("agent", {"agent_id": agent, "prompt": "Work."})
     return [started["is_error"], "on Rho" in started["content"]]
-result = [start("reviewer"), start("default")]
+result = [start("reviewer"), start("default"), start("on-rho")]
 "#;
     stage.script(
         1,
         vec![call("start", "codemode", json!({"script": script})), end()],
     );
+    sandbox.agent_on_rho();
     let client = sandbox.start_daemon("tool-call").await;
     let added = stage.folder("api");
     std::fs::write(added.join("AGENTS.md"), "API-RULES").unwrap();
@@ -60,14 +62,14 @@ result = [start("reviewer"), start("default")]
     let answers = journaled(&stage.file(1, "jsonl"), "mcp/message", Part::Reply);
     let waiting = jobs
         .iter()
-        .find(|job| runs(job, "default"))
+        .find(|job| runs(job, "on-rho"))
         .unwrap_or_else(|| panic!("no such run among {jobs:#?}; the script answered {answers:#?}"))
         .state;
 
     // The reviewer's, whose adapter waits for it.
     stage.script(2, vec![list_tools(), end()]);
     let reviewer = settled(sandbox, &client, |job| runs(job, "reviewer")).await;
-    let other = settled(sandbox, &client, |job| runs(job, "default")).await;
+    let other = settled(sandbox, &client, |job| runs(job, "on-rho")).await;
 
     let mut given = stage.given(2, "session/new");
     for list in ["tools", "served"] {
@@ -97,7 +99,7 @@ result = [start("reviewer"), start("default")]
             JobState::Queued,
             JobState::Completed,
             JobState::Completed,
-            json!([[false, false], [false, true]]),
+            json!([[false, false], [true, true], [false, true]]),
             json!({
                 "lead": false,
                 "names": true,

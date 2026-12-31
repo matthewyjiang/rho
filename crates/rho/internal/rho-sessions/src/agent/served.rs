@@ -54,6 +54,12 @@ const SERVED: [(ToolCapability, &[Reach]); 23] = [
     ),
 ];
 
+impl Reach {
+    /// All of it: a definition that names rho's own tools gets those it
+    /// lists, whatever its runtime's own reach.
+    pub const ALL: [Self; 2] = [Self::Commands, Self::WebReads];
+}
+
 /// The reach of a Claude definition with `tools`. A grant counts only
 /// bare: `Bash(git *)` runs some commands, not any.
 pub fn claude_reach(tools: &[String]) -> Vec<Reach> {

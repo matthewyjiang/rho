@@ -5,36 +5,44 @@ use pretty_assertions::assert_eq;
 use super::{
     antigravity_reach, claude_reach, delivery,
     fixture::{self, every_served},
-    served_capabilities, AgentRuntime, McpClient, Reach,
+    served_capabilities, AgentRuntime, McpClient,
 };
 use crate::{
-    agent::{AgentCapabilities, ToolCapability},
+    agent::{AgentCapabilities, RhoTools, ToolCapability},
     app::{peer_sessions::PeerInbox, session_runtime::QuestionSupport},
     tools::{
         sdk_registry::{test_host, AppToolSet, IdleDelivery},
         ui::{notation, notation_part},
     },
 };
-use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
 use rho_pull_requests::{PullRequests, ScriptedForge};
 
-/// The reach of a Claude definition with `tools`.
-fn claude(tools: &[&str]) -> Vec<Reach> {
-    let tools: Vec<String> = tools.iter().map(|tool| (*tool).to_owned()).collect();
-    claude_reach(&tools)
+/// What rho serves the agent of a definition of `runtime`'s that lists
+/// `tools`, on clients that show `questions` or not.
+fn served(runtime: AgentRuntime, tools: &[&str], questions: QuestionSupport) -> AgentCapabilities {
+    let reach = match runtime {
+        AgentRuntime::Antigravity => {
+            let tools: Vec<_> = tools.iter().map(|tool| tool.parse().unwrap()).collect();
+            antigravity_reach(&tools)
+        }
+        _ => claude_reach(&tools.iter().map(ToString::to_string).collect::<Vec<_>>()),
+    };
+    let file_reads = RhoTools::Every.file_reads(runtime, tools.iter().copied());
+    let every = every_served(runtime);
+    served_capabilities(runtime, &every, questions, (&reach, &file_reads))
 }
 
 // Covers: a definition's `tools:` bound what rho serves its agent: a bare
 // `Bash`, or agy's `run_command`, brings the tools that run commands or
 // start agents and sessions, and rho's file and shell tools, a bare `WebFetch`, or agy's `search_web`, the
 // one that reads stored web content, and both together the web fetch that
-// also reads GitHub signed in; a scoped `Bash(git *)`, or agy's file tools
-// alone, bring none of them; clients that show no questions get no
+// also reads GitHub signed in; a scoped `Bash(git *)` brings
+// none of them; a tool that only reads files brings rho's that do the same,
+// and no other; clients that show no questions get no
 // questionnaire; the rest are served either way, agy's checklist too.
 // Owner: daemon sessions on an external runtime (served tools' grant).
 #[test]
 fn a_definitions_tools_bound_what_its_agent_is_served() {
-    use AntigravityTool::{EditFile, RunCommand, SearchWeb};
     use ToolCapability::*;
 
     let always = [Questionnaire, Ui, Rho, Skill, PullRequests, Triggers];
@@ -42,76 +50,45 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
         Process, Agent, Agents, Sessions, Workflow, Browser, ReadFile, Glob, Grep, ListDir, Edit,
         WriteFile, Bash, Powershell,
     ];
-    let shown = QuestionSupport::Available;
-    let cases: [(&str, Vec<Reach>, _, Vec<ToolCapability>); 10] = [
+    let (claude, agy) = (AgentRuntime::ClaudeCli, AgentRuntime::Antigravity);
+    let web = [GetSearchContent, FetchContent];
+    let cases: [(_, &[&str], Vec<ToolCapability>); 11] = [
         (
-            "Bash WebFetch",
-            claude(&["Bash", "WebFetch"]),
-            shown,
-            [&always[..], &commands, &[GetSearchContent, FetchContent]].concat(),
+            claude,
+            &["Bash", "WebFetch"],
+            [&commands[..], &web].concat(),
         ),
+        (claude, &["Read", "Bash", "Edit"], commands.to_vec()),
+        (claude, &["Bash(git *)"], vec![]),
+        (claude, &["WebFetch"], vec![GetSearchContent]),
+        (claude, &["Read"], vec![ReadFile]),
+        (claude, &["Read(src/**)", "Edit"], vec![]),
+        (claude, &["Glob", "Grep"], vec![Glob, ListDir, Grep]),
         (
-            "Read Bash Edit",
-            claude(&["Read", "Bash", "Edit"]),
-            shown,
-            [&always[..], &commands].concat(),
+            agy,
+            &["read_file", "run_command", "search_web"],
+            [&commands[..], &web].concat(),
         ),
-        (
-            "Bash(git *)",
-            claude(&["Bash(git *)"]),
-            shown,
-            always.to_vec(),
-        ),
-        (
-            "WebFetch",
-            claude(&["WebFetch"]),
-            shown,
-            [&always[..], &[GetSearchContent]].concat(),
-        ),
-        ("Read", claude(&["Read"]), shown, always.to_vec()),
-        (
-            "Read, no questions",
-            claude(&["Read"]),
-            QuestionSupport::Unavailable,
-            vec![Ui, Rho, Skill, PullRequests, Triggers],
-        ),
-        (
-            "agy run_command search_web",
-            antigravity_reach(&[AntigravityTool::ReadFile, RunCommand, SearchWeb]),
-            shown,
-            [&always[..], &commands, &[GetSearchContent, FetchContent]].concat(),
-        ),
-        (
-            "agy run_command",
-            antigravity_reach(&[RunCommand]),
-            shown,
-            [&always[..], &commands].concat(),
-        ),
-        (
-            "agy search_web",
-            antigravity_reach(&[SearchWeb]),
-            shown,
-            [&always[..], &[GetSearchContent]].concat(),
-        ),
-        (
-            "agy read_file edit_file",
-            antigravity_reach(&[AntigravityTool::ReadFile, EditFile]),
-            shown,
-            always.to_vec(),
-        ),
+        (agy, &["run_command"], commands.to_vec()),
+        (agy, &["search_web"], vec![GetSearchContent]),
+        (agy, &["read_file", "edit_file"], vec![ReadFile]),
     ];
-    for (case, reach, questions, mut expected) in cases {
-        let runtime = match case.starts_with("agy") {
-            true => AgentRuntime::Antigravity,
-            false => AgentRuntime::ClaudeCli,
-        };
-        if runtime == AgentRuntime::Antigravity {
+    for (runtime, tools, mut expected) in cases {
+        expected.extend(always.clone());
+        if runtime == agy {
             expected.push(Todo);
         }
+        let mut expected = AgentCapabilities::new(expected.into_iter().collect());
         assert_eq!(
-            served_capabilities(runtime, &every_served(runtime), questions, &reach),
-            AgentCapabilities::new(expected.into_iter().collect()),
-            "{case}"
+            served(runtime, tools, QuestionSupport::Available),
+            expected,
+            "{tools:?}"
+        );
+        expected.remove(&Questionnaire);
+        assert_eq!(
+            served(runtime, tools, QuestionSupport::Unavailable),
+            expected,
+            "{tools:?}, no questions"
         );
     }
 }

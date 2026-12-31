@@ -4,25 +4,32 @@ use rho_providers::credentials::CredentialStore;
 
 use crate::{
     agent::{
-        on_runtime, AgentCapabilities, AgentDefinition, AgentFingerprint, AgentId,
-        AgentRuntimeSpec, ModelPolicy, OnRuntime, ReasoningLevel, RhoTools, SessionAge,
-        StarterHears, ToolCapability, ToolPolicy,
+        child_on_runtime, on_runtime, AgentCapabilities, AgentDefinition, AgentFingerprint,
+        AgentId, AgentRuntimeSpec, ModelPolicy, OnRuntime, ReasoningLevel, RhoTools, SessionAge,
+        StandIn, StarterHears, ToolCapability, ToolPolicy,
     },
     config::{provider_auths_with_credentials, AuthOrigin, Config, ConversationModel},
 };
 use rho_other_agents::acp_runtime::person::Attendance;
 use rho_other_agents::agent_runtime::AgentRuntime;
-use rho_other_agents::claude_runtime::fence::ClaudeFence;
 use rho_other_agents::prompt_policy::PromptPolicy;
 use rho_other_agents::runtime_options::RuntimeOptions;
 
 #[path = "agent_binding_acp.rs"]
 mod acp;
 use acp::{bind_antigravity_runtime, bind_devin_runtime, bind_kiro_runtime};
+#[path = "agent_binding_child.rs"]
+mod child;
+pub(super) use child::BoundChild;
+use child::{ChildRefused, WhyRefused};
 #[path = "agent_binding_claude.rs"]
 mod claude;
 use claude::bind_claude_runtime;
-pub use claude::{ClaudeModel, RunningClaudeModel};
+#[path = "agent_binding_running_model.rs"]
+mod running_model;
+pub use running_model::{ExternalModel, RunningModel};
+/// The daemon's names for them, which it uses for Claude Code alone.
+pub use running_model::{ExternalModel as ClaudeModel, RunningModel as RunningClaudeModel};
 #[path = "agent_binding_frozen.rs"]
 mod frozen;
 pub(crate) use frozen::{narrower_permission_mode, retired_runtime_refusal};
@@ -58,8 +65,8 @@ pub(super) struct Starter<'a> {
     pub(super) runtime: AgentRuntime,
     /// Whether it can ask a person.
     pub(super) attendance: Attendance,
-    /// What it runs on, on Claude Code.
-    pub(super) claude_model: &'a ClaudeModel,
+    /// What it runs on, on Claude Code or Antigravity.
+    pub(super) external_model: &'a ExternalModel,
 }
 
 #[derive(Clone, Debug)]
@@ -408,9 +415,13 @@ impl AgentBinder {
                 &invocation,
                 host_config,
             )?,
-            AgentRuntimeSpec::Antigravity(config) => {
-                bind_antigravity_runtime(&definition, config, &invocation, host_config)?
-            }
+            AgentRuntimeSpec::Antigravity(config) => bind_antigravity_runtime(
+                &definition,
+                config,
+                RhoTools::Every,
+                &invocation,
+                host_config,
+            )?,
             AgentRuntimeSpec::Devin(config) => {
                 bind_devin_runtime(&definition, config, &invocation, host_config)?
             }
@@ -449,40 +460,45 @@ impl AgentBinder {
         Self::bind_on(on, definition, invocation, host_config, store)
     }
 
-    /// Binds `definition` for a run the `agent` tool starts from `starter`:
-    /// on its runtime and model too where that can run the definition in
-    /// `host_config`'s permission mode, and as defined elsewhere.
+    /// Binds `definition` for a run the `agent` tool starts from `starter`,
+    /// on its runtime and model, unless the definition names a model or
+    /// another runtime. Fails with [`ChildRefused`] where that can't run it
+    /// in `host_config`'s permission mode.
     pub(super) fn bind_child(
         definition: Arc<AgentDefinition>,
         starter: Starter<'_>,
         host_config: &Config,
         store: &dyn CredentialStore,
-    ) -> anyhow::Result<BoundAgent> {
-        let holds = |on: &OnRuntime| match on {
-            OnRuntime::AsDefined => true,
-            OnRuntime::ClaudeCode { config, .. } => ClaudeFence::new(
-                host_config.permission_mode,
-                config.tools.as_slice(),
-                config.inherit_claude_config,
-                starter.attendance,
-            )
-            .is_ok(),
+    ) -> anyhow::Result<BoundChild> {
+        let mode = host_config.permission_mode;
+        let refused = |why| ChildRefused {
+            agent: definition.id.clone(),
+            runtime: starter.runtime,
+            why,
         };
-        let entries = &host_config.internal_agents;
-        let on = on_runtime(&definition, starter.runtime, entries, SessionAge::New)
-            .ok()
-            .filter(holds)
-            .unwrap_or(OnRuntime::AsDefined);
+        let on = child_on_runtime(&definition, starter.runtime, &host_config.internal_agents)
+            .map_err(|why| refused(WhyRefused::Agent(why)))?;
+        let goes_without = match &on {
+            OnRuntime::AsDefined => Vec::new(),
+            OnRuntime::StandIn(stand_in) => {
+                child::hold(stand_in, mode, starter.attendance)
+                    .map_err(|why| refused(WhyRefused::Mode(mode, why)))?;
+                child::goes_without(stand_in, mode)
+            }
+        };
         let invocation = AgentInvocation {
             role: AgentRole::Delegated,
             // `web_search` is gated after bind against the agent's model.
             available_tools: AgentCapabilities::all_host_tools(),
         };
         let mut bound = Self::bind_on(on, definition, invocation, host_config, store)?;
-        if starter.runtime == AgentRuntime::ClaudeCli {
-            starter.claude_model.lend_to(&mut bound.runtime);
+        if starter.runtime == bound.runtime.runtime() {
+            starter.external_model.lend_to(&mut bound.runtime);
         }
-        Ok(bound)
+        Ok(BoundChild {
+            bound,
+            goes_without,
+        })
     }
 
     fn bind_on(
@@ -500,19 +516,37 @@ impl AgentBinder {
                 /*model_override*/ None,
                 store,
             ),
-            OnRuntime::ClaudeCode { config, listed } => {
+            OnRuntime::StandIn(StandIn {
+                runtime, listed, ..
+            }) => {
                 check_role(&definition, invocation.role)?;
+                let rho_tools = RhoTools::Listed(listed);
+                let runtime = match &runtime {
+                    AgentRuntimeSpec::ClaudeCli(config) => bind_claude_runtime(
+                        &definition,
+                        config,
+                        rho_tools,
+                        &invocation,
+                        host_config,
+                    )?,
+                    AgentRuntimeSpec::Antigravity(config) => bind_antigravity_runtime(
+                        &definition,
+                        config,
+                        rho_tools,
+                        &invocation,
+                        host_config,
+                    )?,
+                    AgentRuntimeSpec::Rho { .. }
+                    | AgentRuntimeSpec::Devin(_)
+                    | AgentRuntimeSpec::Kiro(_) => {
+                        unreachable!("no agent of rho's has a stand-in there")
+                    }
+                };
                 Ok(BoundAgent {
                     origin: None,
                     role: invocation.role,
                     fingerprint: definition.fingerprint(),
-                    runtime: bind_claude_runtime(
-                        &definition,
-                        &config,
-                        RhoTools::Listed(listed),
-                        &invocation,
-                        host_config,
-                    )?,
+                    runtime,
                     definition,
                     step_limit: crate::sdk_config::run_step_limit().get() as u64,
                 })

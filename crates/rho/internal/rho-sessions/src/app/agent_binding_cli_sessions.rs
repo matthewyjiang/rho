@@ -109,6 +109,8 @@ impl BoundAgent {
                 permission_mode,
                 // Already in `identity`.
                 model: _,
+                // Its session's to serve.
+                rho_tools: _,
                 options,
             } => Launch::External(Box::new(ExternalLaunch::Antigravity(
                 rho_other_agents::antigravity_runtime::session::AntigravitySessionRequest {

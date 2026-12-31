@@ -28,7 +28,7 @@ use crate::{
 
 /// Every capability rho may serve an agent on `runtime`.
 pub(super) fn every_served(runtime: AgentRuntime) -> AgentCapabilities {
-    AgentCapabilities::new(served_within(runtime, &[Reach::Commands, Reach::WebReads]).collect())
+    AgentCapabilities::new(served_within(runtime, &Reach::ALL).collect())
 }
 
 /// The tools a session serves an agent on `runtime` granted `Bash` and `WebFetch`, on
@@ -47,7 +47,7 @@ pub fn served_set(
         runtime,
         &every_served(runtime),
         QuestionSupport::Available,
-        &[Reach::Commands, Reach::WebReads],
+        (&Reach::ALL, &AgentCapabilities::default()),
     );
     let tracker = WorkflowRunTracker::new();
     let options = ToolSetOptions::new(capabilities)

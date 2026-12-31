@@ -294,7 +294,7 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
 // approves its plan: in the same turn, a served `process` start asks for
 // approval, as Supervised does, rather than being denied as in Plan, and
 // starts once approved, scripts find rho's file and shell tools, which Plan
-// keeps from them, and a trigger the agent adds keeps Supervised, not
+// keeps from them but for those that read, and a trigger the agent adds keeps Supervised, not
 // Plan. A start that is no error spawned the command; the
 // turn does not wait for it to finish.
 // Owner: daemon sessions on an external runtime (served tools' mode).
@@ -378,7 +378,7 @@ async fn served_tools_follow_an_approved_plan_exit_within_the_turn() {
             ),
             json!("supervised"),
             [
-                r#"["workflow"]"#.to_owned(),
+                r#"["read_file","workflow"]"#.to_owned(),
                 r#"["bash","read_file","workflow"]"#.to_owned(),
             ],
             (false, JobState::Completed),
@@ -870,6 +870,7 @@ fn linked_subagent<'a>(events: impl IntoIterator<Item = &'a SessionEvent>) -> Op
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_served_agent_call_links_its_subagent_live_and_on_replay() {
     let sandbox = Sandbox::new();
+    sandbox.agent_on_rho();
     let environment = fake_claude_playing(&sandbox, "session_tools_agent.json");
     sandbox.set_permission_mode("supervised");
     std::fs::write(sandbox.workspace.join("gate"), "go\n").unwrap();

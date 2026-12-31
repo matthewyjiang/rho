@@ -97,13 +97,15 @@ impl SelectOption {
     }
 }
 
-/// The model a session is on, which its select option of category `model`
-/// among `options` shows, if it offers one.
+/// The model a session is on, which its select option of category or id
+/// `model` among `options` shows, if it offers one: agy gives it no category.
 pub(crate) fn current_model(options: &[SessionConfigOption]) -> Option<String> {
     options
         .iter()
         .filter_map(SelectOption::read)
-        .find(|option| option.category == Some(SessionConfigOptionCategory::Model))
+        .find(|option| {
+            option.category == Some(SessionConfigOptionCategory::Model) || option.id == "model"
+        })
         .map(|option| option.current)
 }
 

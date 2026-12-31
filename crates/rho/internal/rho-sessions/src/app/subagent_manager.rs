@@ -407,8 +407,8 @@ impl SubagentManager {
 
     /// What the session, on Claude Code, runs on, as future launches there do
     /// too.
-    pub(crate) fn claude_model(&self) -> &super::agent_binding::RunningClaudeModel {
-        self.executor.claude_model()
+    pub(crate) fn external_model(&self) -> &super::agent_binding::RunningModel {
+        self.executor.external_model()
     }
 
     /// Updates the added workspace directories future launches inherit.
