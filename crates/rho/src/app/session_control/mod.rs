@@ -479,7 +479,8 @@ impl SessionControl {
     /// notice before it is sent, and withdraws it should that machine not
     /// start the turn (see `mesh::expected`), and this machine keeps that
     /// the calling session asked it, so that notice is taken when it comes
-    /// (see `mesh::received`).
+    /// (see `mesh::received`). `true` when the daemon keeps the prompt in the
+    /// session's queue: the notice of its turn is then best effort.
     async fn send_prompt(
         &self,
         caller: &Caller,
@@ -487,8 +488,8 @@ impl SessionControl {
         reached: &Reached<'_>,
         content: Vec<ContentBlock>,
         mut admitted: driven::Admitted<'_>,
-        queue: Option<&rho_daemon_link::daemon_client::Link>,
-    ) -> Result<(), ControlError> {
+        when_busy: WhenBusy<'_>,
+    ) -> Result<bool, ControlError> {
         let addressed = at.addressed();
         // An id no session has, as an empty one, starts no turn that would
         // claim it.
@@ -533,15 +534,15 @@ impl SessionControl {
         // Unbounded but by the link: a prompt may reopen its session first,
         // which may wait on its MCP servers, and a turn the far machine
         // starts after a timeout here would go uncounted.
-        match queue {
-            Some(link) => {
-                query.queue = true;
+        query.queue = !matches!(when_busy, WhenBusy::Refuse);
+        let answer = match when_busy {
+            WhenBusy::JoinOrQueue(link) => {
                 query.steer = true;
                 link.request::<SessionPromptQueried>(&query)
                     .await
                     .map_err(ControlError::from)
             }
-            None => {
+            WhenBusy::Refuse | WhenBusy::Queue => {
                 reached
                     .request_unbounded::<SessionPromptQueried>(&query, "started the turn")
                     .await
@@ -549,14 +550,14 @@ impl SessionControl {
         }
         .map_err(|error| at.message_error(error))?;
         drop(registration);
-        if let Some(expecting) = expecting {
+        if let Some(expecting) = expecting.filter(|_| !answer.queued) {
             expecting.started();
         }
         if let Some(count) = hop {
             count();
         }
         admitted.started = addressed;
-        Ok(())
+        Ok(answer.queued)
     }
 
     /// Checks the session cap for a turn the holder starts on `target`, on the
@@ -772,6 +773,18 @@ fn remote_hop(
             session: at.shown(),
             message,
         })
+}
+
+/// What a prompt does in a session with a turn under way.
+#[derive(Clone, Copy)]
+enum WhenBusy<'a> {
+    /// The daemon refuses it as busy.
+    Refuse,
+    /// It waits in the session's queue for a turn of its own.
+    Queue,
+    /// The daemon at the end of this link saves it, for the turn to read or
+    /// for one of its own.
+    JoinOrQueue(&'a rho_daemon_link::daemon_client::Link),
 }
 
 /// A turn of another machine's session that the calling session expects to

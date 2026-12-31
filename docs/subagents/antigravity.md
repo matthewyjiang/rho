@@ -23,7 +23,7 @@ Use `runtime: antigravity` when you want a Gemini-backed Antigravity agent insid
 
 - Keep Rho as the orchestrator (fan-out, attach, cancel, session tree) while Antigravity owns the child loop and sign-in
 - Give the child a closed tool allow list that agy itself enforces, and run it as a read-and-plan child (Plan) or a worker (Bypass)
-- Steer a running child with follow-up messages, delivered as its next turn
+- Steer a running child with follow-up messages, which reach it in the turn it is working on
 - Work with Antigravity in a daemon session of its own that you follow from any Rho client
 
 Your own `runtime: antigravity` definitions run as delegated agents, through the `agent` tool; a daemon session picks Antigravity by runtime instead (see [Daemon sessions](#daemon-sessions)). The interactive root and `rho run` root cannot bind `runtime: antigravity`.
@@ -77,7 +77,13 @@ flowchart TD
 
 4. **Delegate from a Rho root session** through the `agent` tool. The call returns a run ID immediately, followed by an automatic completion notification.
 
-5. **Watch and cancel** with `/attach` in the TUI or a click on the run's activity-rail row. `agents` action `message` queues plain text for a running child; Rho sends it as the next `session/prompt` once the current turn ends.
+5. **Watch and cancel** with `/attach` in the TUI or a click on the run's activity-rail row. `agents` action `message` reaches a running child in its current turn ([Messages mid-turn](#messages-mid-turn)).
+
+## Messages mid-turn {#messages-mid-turn}
+
+A message to a running Antigravity agent joins the turn it is working on: yours from any Rho client, another session's `prompt`, and a parent's `agents` action `message`. agy reads it when its current step ends, such as the command it is running. A session also takes images this way.
+
+agy speaks ACP v1, and takes the message as another `session/prompt`. It answers the earlier prompt at once and goes on working, so Rho ends the turn when agy has answered the last prompt. If agy refuses the message, Rho sends it as the next turn. Every agy that Rho runs (1.5.0 or later) works this way.
 
 ## Daemon sessions
 
@@ -111,7 +117,7 @@ The MCP servers of your agy config and plugins are not available to these runs: 
 | Define | `runtime: antigravity` + `tools:` + optional `model:` |
 | Permission mode | Plan or Bypass only |
 | Launch | Rho parent `agent` tool |
-| Messaging | `agents` action `message`; delivered as the next turn |
+| Messaging | `agents` action `message`; [joins the running turn](#messages-mid-turn) |
 | Inspect | `/attach` |
 
 ## Execution details

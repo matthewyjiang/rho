@@ -23,6 +23,9 @@ stdio.
   old mode, then replies as a resumed process does.
 - `session_no_images.json`: `session.json` with `image_prompts: false`, so
   its `initialize` advertises no images, as an adapter that takes none.
+- `session_steer.json`: `session.json`, whose first process waits mid-turn
+  for a second `session/prompt`, as agy 1.6.7 takes one: it answers the first
+  with `end_turn` at once, goes on, and answers the second at the turn's end.
 - `session_hang.json`: the same session, whose every turn waits for
   `session/cancel`.
 - `session_unresumable.json`: `session.json` without `resumed_turns`, so it

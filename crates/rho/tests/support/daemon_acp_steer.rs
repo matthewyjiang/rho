@@ -1,9 +1,9 @@
 //! Steering the running turn of a daemon session Claude Code runs over ACP
-//! v2, through the real binary and a scripted `claude-agent-acp`.
+//! v2, or Antigravity over v1, through the real binary and a scripted agent.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionSteerQueried, SessionUnsteer},
+    methods::{SessionNewQueried, SessionSteerQueried, SessionUnsteer},
     ContentBlock, ErrorCode, InputAnswer, PermissionMode, SessionCapability, SessionEvent,
     SessionId, SessionSteerParams, SessionSteerQuery, SessionUnsteerParams, SteerId, TurnId,
 };
@@ -11,10 +11,12 @@ use rho_protocol::{
 use super::{
     acp_sessions::{
         answer, fake_claude_journal, fake_claude_playing, journaled, new_claude_session,
-        next_input, prompt, Part,
+        next_input, on_antigravity, prompt, Part,
     },
     queue::{keyed, queue_of, send},
-    sessions::{settled_job, Follower, Sandbox},
+    sessions::{
+        fake_antigravity_journal, fake_antigravity_playing, settled_job, Follower, Sandbox,
+    },
 };
 
 // Covers: a Claude Code session's first turn on an ACP v2 adapter offers
@@ -126,6 +128,78 @@ async fn a_session_steers_a_claude_turn_with_an_image_over_acp_v2() {
                     { "type": "text", "text": format!("[from session {sender}]\n{text}") },
                     { "type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo=" },
                 ]),
+            ],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a steer of a running Antigravity session, text and an image,
+// reaches agy in that turn as a second prompt over ACP v1; the turn goes on
+// after agy answered the first, and its one reply is saved whole, after the
+// steer. Kills: a steer refused for want of ACP v2, and a turn that ends as
+// the first prompt is answered.
+// Owner: daemon ACP steers (acp_steer.rs, acp_turns.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_steer_joins_an_antigravity_turn_as_its_second_prompt() {
+    let sandbox = Sandbox::new();
+    let environment = fake_antigravity_playing(&sandbox, "session_steer.json");
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = client
+        .request::<SessionNewQueried>(&on_antigravity(
+            &sandbox,
+            environment.clone(),
+            /*parent*/ None,
+        ))
+        .await
+        .expect("the agent's session opens")
+        .session;
+    let prompts = || {
+        journaled(
+            &fake_antigravity_journal(&sandbox),
+            "session/prompt",
+            Part::Param("prompt"),
+        )
+    };
+    prompt(&client, &session, "Start.", &environment).await;
+    sandbox
+        .poll_until("agy's first prompt", async || {
+            (!prompts().is_empty()).then_some(())
+        })
+        .await;
+    let image = ContentBlock::Image {
+        mime_type: "image/png".to_owned(),
+        data: "iVBORw0KGgo=".to_owned(),
+    };
+    client
+        .request::<SessionSteerQueried>(&SessionSteerQuery::new(
+            SessionSteerParams {
+                session: session.clone(),
+                text: "Look at this.".to_owned(),
+            },
+            vec![image],
+        ))
+        .await
+        .expect("the running turn takes the steer");
+    let state = settled_job(&sandbox, &client, &session).await.state;
+
+    assert_eq!(
+        (state, prompts(), saved_conversation(&sandbox, &session)),
+        (
+            rho_protocol::JobState::Completed,
+            vec![
+                serde_json::json!([{ "type": "text", "text": "Start." }]),
+                serde_json::json!([
+                    { "type": "text", "text": "Look at this." },
+                    { "type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo=" },
+                ]),
+            ],
+            vec![
+                "User: Start.".to_owned(),
+                "User: Look at this. [image]".to_owned(),
+                "Assistant: rho-antigravity-working-steered".to_owned(),
             ],
         ),
         "log:\n{}",

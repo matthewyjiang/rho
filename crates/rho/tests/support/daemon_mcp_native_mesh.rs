@@ -18,13 +18,16 @@ use serde_json::{json, Value};
 
 use super::{ask, job_of, native, started};
 use crate::{
+    acp_sessions::{fake_claude_playing, new_claude_session, next_input, prompt},
     devices::{serve_bridge_at, serve_restartable_bridge},
     gate::Gate,
     mcp::{
         bash, call, http_client, http_server, rotate, stdio_server, McpClient, Sandbox, BLOCKED,
     },
     mesh::online,
+    queue::queue_of,
     serve_http::HeldAddress,
+    sessions::Follower,
 };
 
 /// Two linked machines, `a` and `b`, named so; `a`'s agent session, or an
@@ -619,6 +622,49 @@ async fn a_session_a_linked_machine_started_stays_home_within_its_cap() {
             PermissionMode::AllowEdits,
             PermissionMode::Supervised,
             json!("this session's work was started from a, so it uses sessions on this machine only, never on a"),
+        ),
+        "b's log:\n{}",
+        linked.b.isolated.daemon_log()
+    );
+}
+
+// Covers: an agent on `a` prompts a session on `b` whose agent, Claude Code
+// over ACP v1, takes no message mid-turn, while a turn of it waits for a
+// person: the message waits in that session's queue, as the caller's. Kills:
+// a prompt that fails because the session cannot be steered.
+// Owner: session-control prompt (the queue fallback), through the native
+// tool and two linked daemons. The queue runs what it holds by its own tests;
+// here that turn would run in `b`'s login environment, outside the sandbox's
+// scripted agent, so the person never answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_to_a_busy_session_that_takes_no_steer_there_is_queued() {
+    let b = Sandbox::new();
+    let environment = fake_claude_playing(&b, "session_asks.json");
+    b.set_permission_mode("supervised");
+    let b_client = b.start_titling_daemon("tool-call").await;
+    let served = serve_restartable_bridge(&b).await;
+    let linked = Linked::link(b, b_client, served, LinkGrant::default(), Caller::Session).await;
+    let session = new_claude_session(&linked.b, &linked.b_client, environment.clone()).await;
+    let (mut live, _) = Follower::attach(&linked.b, &session, Vec::new(), /*after*/ None).await;
+    prompt(&linked.b_client, &session, "Start.", &environment).await;
+    next_input(&mut live).await;
+
+    let sent = linked
+        .ask(json!({"action": "prompt", "session": format!("b:{session}"), "prompt": "Then this."}))
+        .await
+        .map(|answer| answer["turn"].clone());
+
+    let queued: Vec<_> = queue_of(&linked.b, &session)
+        .await
+        .into_iter()
+        .flat_map(|queue| queue.messages)
+        .map(|message| (message.text, message.steer, message.from.is_some()))
+        .collect();
+    assert_eq!(
+        (sent, queued),
+        (
+            Ok(json!("queued")),
+            vec![("Then this.".to_owned(), false, true)]
         ),
         "b's log:\n{}",
         linked.b.isolated.daemon_log()
