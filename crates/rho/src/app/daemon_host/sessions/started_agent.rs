@@ -34,7 +34,7 @@ use rho_sessions::{
         on_runtime, AgentCatalog, AgentDefinition, SessionAge, SessionModel, StarterHears,
         DEFAULT_AGENT_ID,
     },
-    app::agent_binding::ExternalModel,
+    app::agent_binding::ClaudeModel,
     config::{AuthOrigin, Config, InternalAgentModelConfig},
     workspace::ProjectTrusts,
 };
@@ -187,7 +187,7 @@ impl StartedAgent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum StartersModel {
     Rho(RhoModel),
-    ClaudeCode(ExternalModel),
+    ClaudeCode(ClaudeModel),
 }
 
 /// The model, auth and reasoning a session of rho's loop runs on, as its
@@ -234,16 +234,16 @@ impl StartersModel {
                     rho_sessions::app::session_options::reasoning_from_wire(reasoning.current)
                 }),
             })),
-            AgentRuntime::ClaudeCli => starter.external_model().map(Self::ClaudeCode),
+            AgentRuntime::ClaudeCli => starter.claude_model().map(Self::ClaudeCode),
             AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => None,
         }
     }
 }
 
 impl LoadedSession {
-    /// What the session's agent on another runtime runs on now.
-    fn external_model(&self) -> Option<ExternalModel> {
-        self.external_model
+    /// What the session's Claude Code agent runs on now.
+    fn claude_model(&self) -> Option<ClaudeModel> {
+        self.claude_model
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
@@ -251,9 +251,9 @@ impl LoadedSession {
 
     /// Its agent's later turns run on `model`, as the change that sets it
     /// says while it holds the engine.
-    pub(super) fn set_external_model(&self, model: Option<ExternalModel>) {
+    pub(super) fn set_claude_model(&self, model: Option<ClaudeModel>) {
         *self
-            .external_model
+            .claude_model
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = model;
     }

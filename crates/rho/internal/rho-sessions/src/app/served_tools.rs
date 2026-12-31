@@ -657,6 +657,7 @@ impl ServedTools {
             host,
             asks,
             self.waits.clone(),
+            self.running_model(),
         );
         TurnTools {
             tools: self,
@@ -667,9 +668,15 @@ impl ServedTools {
         }
     }
 
+    /// What the subagents of a session on Claude Code run on, if it can
+    /// start any: what the session does.
+    pub fn claude_model(&self) -> Option<RunningModel> {
+        self.running_model()
+    }
+
     /// What the session runs on, for the subagents it starts, if it can
     /// start any.
-    pub fn external_model(&self) -> Option<RunningModel> {
+    fn running_model(&self) -> Option<RunningModel> {
         Some(self.set.subagents()?.external_model().clone())
     }
 

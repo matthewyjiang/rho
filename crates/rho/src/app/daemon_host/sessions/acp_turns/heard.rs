@@ -8,7 +8,8 @@ use tokio::sync::mpsc;
 use super::{super::turn::DaemonView, commands::AgentCommands, unsent::UnsentPrompt};
 use rho_other_agents::{cli_runtime::status_sink::RunObserver, run_artifacts::AttachmentEvent};
 use rho_sessions::app::{
-    agent_binding::RunningModel, session_events::ExternalEvents, starter_report::StarterReport,
+    agent_binding::RunningClaudeModel, session_events::ExternalEvents,
+    starter_report::StarterReport,
 };
 
 /// The user message a steer the agent took saves as, if `event` shows one:
@@ -110,9 +111,9 @@ pub(super) struct TurnObserver {
     pub(super) unsent: UnsentPrompt,
     /// Where the turn makes its reports (see `app::starter_report`).
     pub(super) report: Option<StarterReport>,
-    /// Told what a session on Claude Code or Antigravity runs on, on the run's task, so a
+    /// Told what a Claude Code session runs on, on the run's task, so a
     /// subagent the prompt starts finds it.
-    pub(super) model: Option<RunningModel>,
+    pub(super) model: Option<RunningClaudeModel>,
 }
 
 impl RunObserver for TurnObserver {

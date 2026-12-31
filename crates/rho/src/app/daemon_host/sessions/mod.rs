@@ -446,7 +446,7 @@ struct LoadedSession {
     bot: Option<rho_bot::BotSession>,
     /// What a session on Claude Code runs on, for one its agent starts on
     /// the same; `None` on another runtime.
-    external_model: std::sync::Mutex<Option<rho_sessions::app::agent_binding::ExternalModel>>,
+    claude_model: std::sync::Mutex<Option<rho_sessions::app::agent_binding::ClaudeModel>>,
     /// Whether a turn of a session an agent runs started its agent's work,
     /// which opened the agent's session on its runtime options
     /// (`AcpTurns::turn_started`), as its clients are told
@@ -537,9 +537,9 @@ impl LoadedSession {
         } = parts;
         let runtime = engine.runtime();
         let bot = bot::session_of(&engine);
-        let (turn_started, external_model) = match &engine {
+        let (turn_started, claude_model) = match &engine {
             Engine::Rho(_) => (false, None),
-            Engine::Acp(turns) => (turns.turn_started(), turns.external_model()),
+            Engine::Acp(turns) => (turns.turn_started(), turns.claude_model()),
         };
         feed.seed_engine(capabilities::SessionEngine {
             runtime,
@@ -559,7 +559,7 @@ impl LoadedSession {
             wake_held_for_prompt: AtomicBool::new(false),
             reopened_by_prompt: false,
             bot,
-            external_model: std::sync::Mutex::new(external_model),
+            claude_model: std::sync::Mutex::new(claude_model),
             turn_started: AtomicBool::new(turn_started),
             cache_warm,
             push: std::sync::OnceLock::new(),

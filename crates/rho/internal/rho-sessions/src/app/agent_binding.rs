@@ -28,6 +28,8 @@ use claude::bind_claude_runtime;
 #[path = "agent_binding_running_model.rs"]
 mod running_model;
 pub use running_model::{ExternalModel, RunningModel};
+/// The daemon's names for them, which it uses for Claude Code alone.
+pub use running_model::{ExternalModel as ClaudeModel, RunningModel as RunningClaudeModel};
 #[path = "agent_binding_frozen.rs"]
 mod frozen;
 pub(crate) use frozen::{narrower_permission_mode, retired_runtime_refusal};

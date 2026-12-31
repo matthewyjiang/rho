@@ -18,7 +18,7 @@ use crate::app::daemon_host::runtimes;
 use rho_other_agents::{agent_runtime::AgentRuntime, permission::PermissionMode};
 use rho_sessions::{
     app::{
-        agent_binding::ExternalModel,
+        agent_binding::ClaudeModel,
         session_options::reasoning_from_wire,
         session_runtime::{ChildChoice, SessionRuntime, StartedMode, StartedSessionDefaults},
     },
@@ -128,7 +128,7 @@ pub(in super::super) enum AgentModel<'a> {
     Asked,
     /// The one its starter runs on, with its effort, in place of a chosen
     /// one.
-    Starters(&'a ExternalModel),
+    Starters(&'a ClaudeModel),
     /// The one its starter chose for the sessions it starts, if any, else
     /// the agent's own.
     Chosen,

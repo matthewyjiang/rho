@@ -41,7 +41,7 @@ use std::{
 use agent_client_protocol::{
     v1::schema::{
         McpError, McpServer, McpServerAcp, McpServerAcpId, MessageMcpRequest, MessageMcpResponse,
-        SessionId, SessionUpdate, ToolCallId,
+        SessionConfigOption, SessionId, SessionUpdate, ToolCallId,
     },
     Agent, ConnectionTo, Error, Protocol, Responder, UntypedMessage,
 };
@@ -58,6 +58,7 @@ use tokio::{sync::mpsc, time::Instant};
 /// The agent's own id for a tool call.
 pub use agent_client_protocol::v1::schema::ToolCallId as AgentCallId;
 
+use super::seen_options::current_model;
 use crate::cli_runtime::agent_event::{AgentEvent, ServedCard};
 use own_calls::OwnCalls;
 
@@ -152,6 +153,9 @@ pub trait AgentTools: Send + Sync {
     /// agent waits on these tools, as a Claude Code Task subagent does,
     /// making model requests of its own. The default ignores it.
     fn agent_calls(&self, _running: HashSet<ToolCallId>) {}
+    /// The agent says its session runs on `model`, before the run's prompt,
+    /// on ACP v1. The default ignores it.
+    fn runs_on(&self, _model: &str) {}
 }
 
 /// One of the agent's requests to its run's tools, outstanding: the agent
@@ -424,6 +428,13 @@ impl Served {
             own_calls: OwnCalls::default(),
         };
         (Arc::new(served), ends_calls)
+    }
+
+    /// Tells the tools the model `options`, the agent's session's, show.
+    pub(super) fn heard_options(&self, options: &[SessionConfigOption]) {
+        if let Some(model) = current_model(options) {
+            self.calls.tools.runs_on(&model);
+        }
     }
 
     /// Serves the tools over the stdio bridge rather than the connection,
