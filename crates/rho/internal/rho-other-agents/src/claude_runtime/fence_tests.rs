@@ -161,12 +161,12 @@ fn rho_permission_modes_map_to_the_claude_fence() {
     }
 }
 
-// Covers: in a run a person attends, no declared tool runs unasked, but in
-// Auto; Supervised opens in Claude's `default` mode with no settings and
+// Covers: where a person answers, Rho preapproves no declared tool;
+// Supervised opens in Claude's `default` mode with no settings and
 // puts every ask to the person; Plan loads no settings either, adds
 // `ExitPlanMode`, and puts only a plan exit to them, leading to
 // Supervised, whose answers an approved plan moves the fence to in the
-// `default` mode; Bypass asks the person; Auto keeps rejecting.
+// `default` mode; Bypass and Auto ask the person.
 // Owner: Claude fence (who answers Claude's asks).
 #[test]
 fn attended_runs_put_asks_to_the_person_by_mode() {
@@ -233,11 +233,11 @@ fn attended_runs_put_asks_to_the_person_by_mode() {
                 person
             ),
             (
-                (("default", &[][..]), true, &[][..]),
-                (reject, reject),
+                (("auto", &[][..]), false, &[][..]),
+                (person, person),
                 false,
-                ("default", &[][..]),
-                reject
+                ("auto", &[][..]),
+                person
             ),
         ]
     );

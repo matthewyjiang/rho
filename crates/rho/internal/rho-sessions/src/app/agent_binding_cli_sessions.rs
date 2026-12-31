@@ -229,7 +229,16 @@ impl ExternalAgent {
     }
 
     pub fn attendance(&self) -> Attendance {
-        self.attendance
+        self.attendance_for(self.permission_mode())
+    }
+
+    // Claude Auto puts remaining asks to a person even in a started session.
+    // Use the proposed mode for admission and the current one for each run.
+    fn attendance_for(&self, mode: PermissionMode) -> Attendance {
+        match (&self.agent.runtime, mode) {
+            (BoundRuntime::ClaudeCli { .. }, PermissionMode::Auto) => Attendance::Attended,
+            _ => self.attendance,
+        }
     }
 
     /// The runtime the agent runs on.
@@ -277,7 +286,12 @@ impl ExternalAgent {
                 inherit_claude_config,
                 ..
             } => {
-                ClaudeFence::new(mode, tools, *inherit_claude_config, self.attendance)?;
+                ClaudeFence::new(
+                    mode,
+                    tools,
+                    *inherit_claude_config,
+                    self.attendance_for(mode),
+                )?;
             }
             BoundRuntime::Antigravity { tools, .. } => {
                 AntigravityFence::new(mode, tools)?;

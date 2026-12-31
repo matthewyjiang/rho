@@ -1039,6 +1039,46 @@ pub(super) async fn answer(
         .expect("the request takes the answer");
 }
 
+// Covers: even a non-reporting child runs Claude Auto and puts a remaining
+// permission request to the person in the child's own session.
+// Owner: daemon sessions on an external runtime (attended asks).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_answers_what_an_agents_session_asks_in_started_auto() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_asks.json");
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let parent = sandbox.new_session(&client).await;
+    let session = client
+        .request::<SessionNewQueried>(
+            &on_claude_code(&sandbox, environment.clone(), Some(parent))
+                .permission_mode(PermissionMode::Auto),
+        )
+        .await
+        .expect("Claude accepts Auto with Bash")
+        .session;
+    let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    prompt(&client, &session, "Go.", &environment).await;
+    let approval = next_input(&mut follower).await;
+    answer(&client, &session, &approval, InputAnswer::AllowOnce).await;
+    let question = next_input(&mut follower).await;
+    answer(&client, &session, &question, InputAnswer::Decline).await;
+    let state = settled_job(&sandbox, &client, &session).await.state;
+    let journal = fake_claude_journal(&sandbox);
+    assert_eq!(
+        (
+            state,
+            journaled(&journal, "session/set_mode", Part::Param("modeId")),
+            journaled(&journal, "session/request_permission", Part::Reply),
+        ),
+        (
+            JobState::Completed,
+            vec![serde_json::json!("auto")],
+            vec![serde_json::json!({"outcome": {"outcome": "selected", "optionId": "allow-once"}})],
+        )
+    );
+}
+
 // Covers: in a Claude Code session a person opened in Supervised, what the
 // agent asks reaches the person as the session's input requests, answered
 // with `rho/session/answer`: a tool call as an approval its agent asks,
@@ -1731,6 +1771,7 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 Some(vec![
                     PermissionMode::Plan,
                     PermissionMode::Supervised,
+                    PermissionMode::Auto,
                     PermissionMode::Bypass
                 ]),
             ),

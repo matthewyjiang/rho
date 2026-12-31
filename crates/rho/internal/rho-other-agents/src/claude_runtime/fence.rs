@@ -11,12 +11,13 @@
 //! |---|---|---|---|---|---|
 //! | Plan | `plan` | inherited or project | none | reject | the person approves a plan exit (`ExitPlanMode`), else reject |
 //! | Bypass | `bypassPermissions` | inherited or project | inherited or project | reject (bypass-immune asks only) | the person |
-//! | Auto, Allow edits | `default` | none | none | reject | reject |
+//! | Auto | `default` unattended, `auto` attended | none | none | reject | the person |
+//! | Allow edits | `default` | none | none | reject | reject |
 //! | Supervised | `default` | refused | none | refused | the person |
 //!
-//! Unattended, the declared tools run without asking (`allowedTools`);
-//! where a person answers, none do, so Claude asks before each tool outside
-//! its own read-only set. Attended Plan adds `ExitPlanMode` to the declared
+//! Unattended, Rho preapproves the declared tools (`allowedTools`). Where
+//! a person answers, Rho sets no `allowedTools`; Claude's mode decides
+//! which calls need approval. Attended Plan adds `ExitPlanMode` to the declared
 //! tools, so Claude can put its plan to the person.
 //!
 //! A plan the person approves moves the run to Supervised: Claude's
@@ -31,7 +32,7 @@
 //! does only when its host follows it and its definition declares a bare
 //! `Task` or `Agent` ([`declares_nested_agents`]).
 //!
-//! Auto and Allow edits reproduce Claude `dontAsk`: Claude runs read-only
+//! Unattended Auto and Allow edits reproduce Claude `dontAsk`: Claude runs read-only
 //! tools and `allowedTools` entries without asking and asks Rho for anything
 //! else, which Rho rejects. Claude also auto-approves read-only Bash, so those
 //! modes refuse unless every declared tool is proven to stay inside the Rho
@@ -61,7 +62,7 @@ pub(crate) const NESTED_AGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ClaudeFenceError {
     #[error(
-        "claude-cli agents cannot run in Auto or Allow edits unless the child stays \
+        "claude-cli agents cannot run in unattended Auto or Allow edits unless the child stays \
 on its declared tools: Claude auto-approves read-only Bash and allowedTools \
 entries. Rho therefore refuses when inherit_claude_config is true, when a tool \
 uses a specifier (for example Bash(git *)), or when any declared tool is not \
@@ -74,7 +75,7 @@ or disable inherited Claude config."
         "claude-cli agents cannot run in Supervised permission mode unattended: \
 only a daemon session a person opened, or one that reports to the session that \
 started it, can ask you for approval. Switch to \
-Auto, Allow edits, Plan, or Bypass, or change the agent. Auto and Allow edits \
+Auto, Allow edits, Plan, or Bypass, or change the agent. Unattended Auto and Allow edits \
 only work when every tool is proven not to bypass that Rho approval class and \
 inherit_claude_config is false."
     )]
@@ -86,6 +87,7 @@ inherit_claude_config is false."
 enum ClaudeMode {
     Plan,
     BypassPermissions,
+    Auto,
     /// Asks before non-read-only tools.
     Default,
 }
@@ -155,7 +157,12 @@ impl ClaudeFence {
                     Attendance::Unattended => Answers::Reject,
                 },
             }),
-            (PermissionMode::Auto | PermissionMode::AllowEdits, _) => {
+            (PermissionMode::Auto, Attendance::Attended) => Ok(Self {
+                mode: ClaudeMode::Auto,
+                settings: SettingSources::None,
+                answers: Answers::Person,
+            }),
+            (PermissionMode::Auto, Attendance::Unattended) | (PermissionMode::AllowEdits, _) => {
                 if preserves_bound_set(mode, tools, inherit_claude_config) {
                     // Claude's `dontAsk`: its own auto-approvals run, every
                     // ask is refused, and no settings can widen that.
@@ -197,7 +204,7 @@ impl ClaudeFence {
             (
                 NestedAgents::Recorded,
                 SettingSources::Inherited | SettingSources::Project,
-                ClaudeMode::Plan | ClaudeMode::Default,
+                ClaudeMode::Plan | ClaudeMode::Auto | ClaudeMode::Default,
             ) => NestedAgents::Off,
         }
     }
@@ -268,6 +275,7 @@ impl ClaudeFence {
     pub(crate) fn session_mode(&self) -> &'static str {
         match self.mode {
             ClaudeMode::Plan => "plan",
+            ClaudeMode::Auto => "auto",
             ClaudeMode::BypassPermissions => "bypassPermissions",
             ClaudeMode::Default => "default",
         }
