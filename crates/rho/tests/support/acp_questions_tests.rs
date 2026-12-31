@@ -242,3 +242,40 @@ fn approved_plan_switches_mode_and_implements_in_the_same_prompt() {
     let reply = agent_text(&exchange.updates);
     assert!(reply.ends_with("fixture response"), "{reply}");
 }
+
+// Covers: a v1 host sees no child cards, so the prompt itself must identify
+// the write without updating another call that happens to have the same id.
+// Owner: ACP v1 permission requests.
+#[test]
+fn a_delegated_write_names_its_target_on_a_fresh_card() {
+    let (home, mut server) = fixture_server("supervised");
+    let session = start_session(&mut server, json!({}), &home);
+    let write = json!({
+        "id": "edit", "name": "write", "arguments": {"path": "notes.txt", "content": "approved"},
+    });
+    let call = json!({
+        "id": "delegate", "name": "agent",
+        "arguments": {"agent_id": "default", "prompt": write.to_string()},
+    });
+    let exchange = prompt_answering(
+        &mut server,
+        &session,
+        &call,
+        |_| json!({"outcome": {"outcome": "selected", "optionId": "allow_once"}}),
+    );
+    let [asked] = &exchange.asked[..] else {
+        panic!("expected one approval: {:?}", exchange.asked)
+    };
+    let card = &asked["params"]["toolCall"];
+    assert!(
+        card["title"]
+            .as_str()
+            .is_some_and(|title| title.contains("notes.txt")),
+        "{card}"
+    );
+    assert_ne!(card["toolCallId"], "edit");
+    assert_eq!(
+        std::fs::read_to_string(home.workspace.join("notes.txt")).unwrap(),
+        "approved"
+    );
+}
