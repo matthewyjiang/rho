@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, Semaphore};
 
 use super::{reopen::parse_session, SessionJob, Sessions};
-use crate::export::{render_transcript, ExportFormat, TranscriptOptions};
+use rho_sessions::export::{render_transcript, RenderFormat, TranscriptOptions};
 use rho_sessions::session::{Session, SessionPersistence};
 
 // Two readers fit the snapshot memory budget (session::transcript). A
@@ -28,9 +28,9 @@ impl Sessions {
         let id = parse_session(&params.session)?;
         let options = TranscriptOptions {
             format: match params.format {
-                TranscriptFormat::Html => ExportFormat::Html,
-                TranscriptFormat::Markdown => ExportFormat::Markdown,
-                TranscriptFormat::Json => ExportFormat::Json,
+                TranscriptFormat::Html => RenderFormat::Html,
+                TranscriptFormat::Markdown => RenderFormat::Markdown,
+                TranscriptFormat::Json => RenderFormat::Json,
                 _ => {
                     return Err(RpcError::new(
                         ErrorCode::InvalidParams,

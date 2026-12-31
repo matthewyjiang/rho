@@ -20,6 +20,7 @@ pub mod display_transcript;
 pub mod drafts;
 pub mod edit_lock;
 pub mod error_causes;
+pub mod export;
 pub mod frontmatter;
 mod history_message;
 pub mod hooks;

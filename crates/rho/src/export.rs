@@ -11,17 +11,15 @@ use std::{
 
 use clap::ValueEnum;
 
-use rho_sessions::session::{Session, SessionExport};
+use rho_sessions::{
+    export::{render_transcript, RenderFormat, TranscriptOptions},
+    session::{Session, SessionExport},
+};
 
-mod html;
-mod projection;
 #[cfg(test)]
 #[path = "export_tests.rs"]
 mod tests;
 
-#[path = "export/markdown.rs"]
-mod markdown;
-#[path = "export/transcript.rs"]
 mod transcript;
 
 const TITLE_SLUG_MAX_CHARS: usize = 40;
@@ -94,18 +92,20 @@ pub(crate) fn write_export(
     let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(cwd))?;
     {
         let mut writer = io::BufWriter::new(file.as_file_mut());
+        let active = |format| TranscriptOptions {
+            format,
+            images: true,
+            tools: true,
+            timestamps: true,
+        };
         match format {
             ExportFormat::Json => transcript::write_legacy_json(export, &mut writer)?,
-            ExportFormat::Html | ExportFormat::Markdown => render_transcript(
-                export,
-                TranscriptOptions {
-                    format,
-                    images: true,
-                    tools: true,
-                    timestamps: true,
-                },
-                &mut writer,
-            )?,
+            ExportFormat::Html => {
+                render_transcript(export, active(RenderFormat::Html), &mut writer)?
+            }
+            ExportFormat::Markdown => {
+                render_transcript(export, active(RenderFormat::Markdown), &mut writer)?
+            }
         }
         writer.flush()?;
     }
@@ -245,10 +245,17 @@ fn default_file_name(export: &SessionExport, format: ExportFormat) -> String {
 }
 
 pub(crate) fn format_file_stamp(unix_secs: u64) -> String {
-    local_datetime(unix_secs).map_or_else(
-        || unix_secs.to_string(),
-        |time| time.format("%Y%m%d-%H%M%S").to_string(),
-    )
+    i64::try_from(unix_secs)
+        .ok()
+        .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0))
+        .map_or_else(
+            || unix_secs.to_string(),
+            |time| {
+                time.with_timezone(&chrono::Local)
+                    .format("%Y%m%d-%H%M%S")
+                    .to_string()
+            },
+        )
 }
 
 fn title_slug(title: &str) -> Option<String> {
@@ -274,62 +281,4 @@ fn title_slug(title: &str) -> Option<String> {
     } else {
         Some(slug)
     }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct TranscriptOptions {
-    pub format: ExportFormat,
-    pub images: bool,
-    pub tools: bool,
-    pub timestamps: bool,
-}
-
-/// Render an active display snapshot. The sink owns the byte limit and
-/// cancellation; on any error discard the entire output, including its prefix.
-pub(crate) fn render_transcript(
-    export: &SessionExport,
-    options: TranscriptOptions,
-    writer: &mut impl Write,
-) -> anyhow::Result<()> {
-    let transcript = projection::Transcript::new(export, options);
-    match options.format {
-        ExportFormat::Html => html::write(&transcript, writer)?,
-        ExportFormat::Markdown => transcript::write_markdown(&transcript, writer)?,
-        ExportFormat::Json => serde_json::to_writer_pretty(writer, &transcript)?,
-    }
-    Ok(())
-}
-
-fn escape_html(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#39;"),
-            _ => escaped.push(ch),
-        }
-    }
-    escaped
-}
-
-pub(super) fn format_datetime(unix_secs: u64) -> String {
-    local_datetime(unix_secs).map_or_else(
-        || unix_secs.to_string(),
-        |time| time.format("%Y-%m-%d %H:%M:%S").to_string(),
-    )
-}
-
-fn format_clock(unix_secs: u64) -> String {
-    local_datetime(unix_secs).map_or_else(
-        || unix_secs.to_string(),
-        |time| time.format("%H:%M:%S").to_string(),
-    )
-}
-
-fn local_datetime(unix_secs: u64) -> Option<chrono::DateTime<chrono::Local>> {
-    let timestamp = i64::try_from(unix_secs).ok()?;
-    Some(chrono::DateTime::from_timestamp(timestamp, 0)?.with_timezone(&chrono::Local))
 }

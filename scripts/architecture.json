@@ -67,8 +67,8 @@
     },
     {
       "manifest": "crates/rho/internal/rho-sessions/Cargo.toml",
-      "packages": ["rho-daemon-link", "rho-coding-agent"],
-      "reason": "the session engine accepts live tools from its host without depending on the application"
+      "packages": ["rho-daemon-link", "rho-coding-agent", "clap"],
+      "reason": "the session engine accepts live tools from its host without depending on the application or CLI parser"
     },
     {
       "manifest": "crates/rho/internal/rho-workflow/Cargo.toml",
@@ -245,6 +245,16 @@
       "roots": ["crates/rho/internal/rho-sessions/src/config*.rs"],
       "sequences": [["agent", "::"], ["permission_classifier", "::"]],
       "reason": "settings own agent keys without loading runtime definitions or classifier policy"
+    },
+    {
+      "roots": ["crates/rho/internal/rho-sessions/src/export.rs", "crates/rho/internal/rho-sessions/src/export"],
+      "sequences": [["fs"], ["tempfile"], ["rho_protocol"], ["daemon_host"]],
+      "reason": "transcript renderers write to a caller's sink; file and stream policy belong to the host"
+    },
+    {
+      "roots": ["crates/rho/internal/rho-sessions/src/app/session_options"],
+      "sequences": [["daemon_host"], ["login_prompt"], ["LoginPrompt"]],
+      "reason": "session menus and auth choices are independent of live hosts and sign-in prompts"
     },
     {
       "roots": ["crates/rho/internal/rho-sessions/src/app/headless_host/child.rs", "crates/rho/internal/rho-sessions/src/app/session_options", "crates/rho/internal/rho-sessions/src/app/agent_binding*.rs"],
