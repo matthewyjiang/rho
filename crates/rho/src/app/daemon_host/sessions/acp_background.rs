@@ -51,7 +51,7 @@ pub(super) fn idle_delivery(rho_wait: BackgroundWait) -> IdleDelivery {
 fn wait(idle: IdleDelivery) -> BackgroundWait {
     match idle {
         IdleDelivery::WakeTurn => BackgroundWait::HostTurns,
-        IdleDelivery::NextPrompt => BackgroundWait::HoldPrompt,
+        IdleDelivery::NextPrompt | IdleDelivery::HoldRun => BackgroundWait::HoldPrompt,
     }
 }
 

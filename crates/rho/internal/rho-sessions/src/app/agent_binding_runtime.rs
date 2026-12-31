@@ -91,7 +91,7 @@ impl BoundRuntime {
     }
 
     /// The runtime this was bound for.
-    pub(super) fn runtime(&self) -> AgentRuntime {
+    pub(in crate::app) fn runtime(&self) -> AgentRuntime {
         match self {
             Self::Rho { .. } => AgentRuntime::Rho,
             Self::ClaudeCli { .. } => AgentRuntime::ClaudeCli,

@@ -377,3 +377,160 @@ async fn a_claude_child_keeps_lending_its_slot_until_its_last_answer() {
     let claude = settled_job(&sandbox, &client, &claude).await;
     assert_eq!((claude.state, replies()), (JobState::Completed, 2));
 }
+
+// Covers: a run the `agent` tool starts on Claude Code is served rho's tools,
+// none that start agents among them. What a served call asks, a question or
+// an approval, waits in the session that started the run, on one slot. The
+// run outlives its turn until the process it started ended, whose result
+// starts its next turn. Kills: a child without the tools, asks nobody
+// hears, and a run that ends, and kills its process, with its turn.
+// Owner: daemon delegation to Claude Code (served tools).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_child_uses_rhos_tools() {
+    use super::{
+        acp_sessions::{answer, next_input},
+        sessions::Follower,
+    };
+    use rho_protocol::{Ask, InputAnswer};
+
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_v2_tools.json");
+    let agents = sandbox.isolated.rho_home().join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        agents.join("helper.md"),
+        "---\nid: helper\ndescription: Run a command\nruntime: claude-cli\ntools: [Bash]\n---\nWork.\n",
+    )
+    .unwrap();
+    let gate = sandbox.workspace.join("gate");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&gate)
+        .status()
+        .unwrap();
+    assert!(made.success(), "mkfifo: {made}");
+    sandbox.set_config("supervised", "agent_concurrency = 1\n");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let call = json!({
+        "id": "delegate", "name": "agent",
+        "arguments": {"agent_id": "helper", "prompt": "Work."},
+    });
+    sandbox
+        .prompt_tool_call_with_environment(&client, &session, &call, environment)
+        .await;
+
+    let question = next_input(&mut live).await;
+    let child = question.subagent.clone().unwrap();
+    answer(
+        &client,
+        &session,
+        &question,
+        InputAnswer::Answers {
+            answers: [("color".to_owned(), vec!["Red".to_owned()])].into(),
+        },
+    )
+    .await;
+    let approval = next_input(&mut live).await;
+    let asked = (
+        matches!(approval.ask, Ask::Approval(_)),
+        approval.subagent.clone(),
+    );
+    answer(&client, &session, &approval, InputAnswer::AllowOnce).await;
+    let journal = fake_claude_journal(&sandbox);
+    let calls = || journaled(&journal, "mcp/message", Part::Reply);
+    sandbox
+        .poll_until("the child to start its process", async || {
+            (calls().len() == 4).then_some(())
+        })
+        .await;
+    // Ends the process, once it reads.
+    std::fs::write(&gate, "from the gate").unwrap();
+    let job = settled_job(&sandbox, &client, child.session.as_ref().unwrap()).await;
+
+    let listed = calls()[1]["result"]["tools"].clone();
+    let mut listed: Vec<_> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .filter(|name| ["agent", "agents", "codemode", "process"].contains(&name.as_str()))
+        .collect();
+    listed.sort();
+    let prompts = journaled(&journal, "session/prompt", Part::Param("prompt"));
+    assert_eq!(
+        (
+            asked,
+            job.state,
+            listed,
+            prompts.len(),
+            prompts[1].to_string().contains("from the gate"),
+        ),
+        (
+            (true, Some(child)),
+            JobState::Completed,
+            vec!["codemode".to_owned(), "process".to_owned()],
+            2,
+            true,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: in Auto too, a run the `agent` tool starts on Claude Code asks in
+// the session that started it, in Claude's own `auto` mode, whatever tools
+// its definition lists. Kills: the unattended fence, which refuses to start
+// a definition with `Bash`.
+// Owner: daemon delegation to Claude Code (Auto).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_auto_claude_child_asks_in_the_parent_session() {
+    use super::{
+        acp_sessions::{answer, next_input},
+        sessions::Follower,
+    };
+    use rho_protocol::InputAnswer;
+
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_asks.json");
+    let agents = sandbox.isolated.rho_home().join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        agents.join("helper.md"),
+        "---\nid: helper\ndescription: Run a command\nruntime: claude-cli\ntools: [Bash]\n---\nWork.\n",
+    )
+    .unwrap();
+    sandbox.set_permission_mode("auto");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let call = json!({
+        "id": "delegate", "name": "agent",
+        "arguments": {"agent_id": "helper", "prompt": "Work."},
+    });
+    sandbox
+        .prompt_tool_call_with_environment(&client, &session, &call, environment)
+        .await;
+    let asked = next_input(&mut live).await;
+    let child = asked.subagent.clone().unwrap();
+    answer(&client, &session, &asked, InputAnswer::AllowOnce).await;
+    let job = settled_job(&sandbox, &client, child.session.as_ref().unwrap()).await;
+
+    let journal = fake_claude_journal(&sandbox);
+    assert_eq!(
+        (
+            job.state,
+            journaled(&journal, "session/set_mode", Part::Param("modeId")),
+            journaled(&journal, "session/request_permission", Part::Reply)[0]["outcome"]
+                ["optionId"]
+                .clone(),
+        ),
+        (
+            JobState::Completed,
+            vec![json!("auto")],
+            json!("allow-once")
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}

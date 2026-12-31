@@ -12,13 +12,14 @@
 //! run rejected loses nothing. Which work holds a prompt open,
 //! or keeps an idle session's wake armed, stays each host's policy.
 
-use std::{future::Future, pin::Pin};
+use std::{future::Future, pin::Pin, time::Instant};
 
 use crate::{
     app::{
         lost_work::{LostBatch, LostInbox},
         peer_sessions::{PeerBatch, PeerInbox},
         self_questions::{AnswerBatch, AnswerInbox},
+        session_runtime::BackgroundWait,
         subagent_manager::{SubagentManager, SubagentNotification},
         triggers::{RunBatch, TriggerInbox},
     },
@@ -77,6 +78,40 @@ impl BoundarySource {
             Self::Triggers(inbox) => Box::pin(inbox.arrived_owned()),
             Self::Peers(inbox) => Box::pin(inbox.arrived_owned()),
             Self::Answers(inbox) => Box::pin(inbox.arrived_owned()),
+        }
+    }
+
+    /// Whether the source holds a run open that waits as `wait` says for
+    /// the work it started since `started`: a finished result no boundary
+    /// took, a subagent still running unless the host starts the turn that
+    /// takes its result, and, where the run waits for its work, a workflow
+    /// or process task it started.
+    pub(crate) fn outstanding(&self, wait: BackgroundWait, started: Instant) -> bool {
+        let holds = match wait {
+            BackgroundWait::HoldPrompt => true,
+            BackgroundWait::HostWakes | BackgroundWait::HostTurns => false,
+        };
+        match self {
+            Self::Subagents { manager, session } => match wait {
+                BackgroundWait::HoldPrompt | BackgroundWait::HostWakes => {
+                    manager.has_active_or_pending_notification(session)
+                }
+                BackgroundWait::HostTurns => false,
+            },
+            Self::Workflows { tracker, session } => {
+                tracker.has_pending_notification(session)
+                    || (holds && tracker.has_live_started_since(session, started))
+            }
+            Self::Processes(processes) => {
+                processes.has_pending_notification()
+                    || (holds && processes.has_live_task_started_since(started))
+            }
+            Self::LostWork(inbox) => inbox.has_any(),
+            Self::Surfaces(surfaces) => surfaces.has_action(),
+            Self::PullRequests(inbox) => inbox.has_news(),
+            Self::Triggers(inbox) => inbox.has_runs(),
+            Self::Peers(inbox) => inbox.has_notices(),
+            Self::Answers(inbox) => inbox.has_answers(),
         }
     }
 

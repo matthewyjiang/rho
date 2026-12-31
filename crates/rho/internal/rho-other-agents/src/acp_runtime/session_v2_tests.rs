@@ -1080,3 +1080,60 @@ async fn v2_keeps_the_agent_while_its_background_work_may_report() {
         );
     }
 }
+
+// Covers: a run stays open between turns while its host still owes it a
+// message, however long that takes: the message goes as the next turn, whose
+// reply is the run's answer. A host whose work ends without a message lets
+// the run end on the reply it had. Kills: a run that ends with its turn, so
+// the result of work a served tool started is lost, and one that never ends.
+// Owner: ACP v2 run boundary (the host's work).
+#[tokio::test(start_paused = true)]
+async fn v2_stays_while_its_host_owes_a_message() {
+    use crate::cli_runtime::parent_messages::Owed;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mut seen = Vec::new();
+    for message in [Some("the result"), None] {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, mut inbox) = message_channel();
+        let owes = Arc::new(AtomicBool::new(true));
+        let (looked, changed) = tokio::sync::watch::channel(());
+        let now = Arc::clone(&owes);
+        inbox.stay_while(Owed {
+            now: Arc::new(move || now.load(Ordering::Relaxed)),
+            changed,
+        });
+        let turn = |reply| vec![V2Step::Running, text(reply), idle()];
+        let script = v2_script(vec![], vec![turn("started"), turn("heard")]);
+        let (client, agent) = Channel::duplex();
+        let (fake, _record, _signals) = ScriptedAgent::new(script);
+        let begun = tokio::time::Instant::now();
+        let host = async {
+            // Past the budget the agent's own background work gets.
+            tokio::time::sleep(std::time::Duration::from_secs(3_000)).await;
+            if let Some(message) = message {
+                handle.send(message.into()).unwrap();
+            }
+            owes.store(false, Ordering::Relaxed);
+            looked.send_replace(());
+        };
+        let request = request(dir.path(), Some(inbox));
+        let (ran, _agent, ()) = tokio::join!(
+            run_on_channel(request, policy(dir.path(), None), client),
+            fake.run(agent),
+            host
+        );
+        ran.unwrap();
+        let (status, _) = read_artifacts(dir.path());
+        seen.push((status.state, status.result, begun.elapsed().as_secs()));
+    }
+
+    // timing-ok: tokio's paused clock (start_paused)
+    assert_eq!(
+        seen,
+        vec![
+            (RunState::Ok, Some("heard".to_owned()), 3_000),
+            (RunState::Ok, Some("started".to_owned()), 3_000),
+        ]
+    );
+}

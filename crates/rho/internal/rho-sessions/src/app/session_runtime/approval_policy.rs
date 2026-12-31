@@ -52,7 +52,7 @@ pub enum UnattendedApprovals {
 impl ApprovalPolicy {
     /// The approval wiring of one runtime build in `inputs.config`'s mode,
     /// or of the tools a daemon session serves an agent on another runtime
-    /// (`daemon_host/sessions/acp_tools.rs`).
+    /// (`app::served_tools`).
     pub fn wire(&self, inputs: ApprovalInputs) -> SessionApproval {
         match self {
             Self::Host(away) | Self::Parent(away) => host_approval(inputs, away.clone()),

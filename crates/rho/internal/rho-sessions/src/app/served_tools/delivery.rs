@@ -47,18 +47,20 @@
 //! next turn in this one, by when the report is taken
 //! ([`ParentMessageInbox::hold_while`]).
 
-use std::future::Future;
+use std::{future::Future, sync::Arc, time::Instant};
 
 use rho_other_agents::{
     cli_runtime::{
         parent_messages::{
-            message_channel, DeliveryReceipt, ParentMessage, ParentMessageHandle,
-            ParentMessageInbox,
+            message_channel, DeliveryReceipt, Owed, ParentMessage, ParentMessageHandle,
+            ParentMessageInbox, ParentMessageSendError,
         },
         PromptKind,
     },
     run_artifacts::AttachmentEvent,
 };
+
+use tokio::sync::watch;
 
 use super::{activity::AgentActivity, ServedTools};
 use crate::{
@@ -79,7 +81,7 @@ pub fn sources(served: &ServedTools) -> BackgroundSources<'_> {
     BackgroundSources {
         // The answers to the questions the session passed up.
         answers: served.report().map(|report| report.questions().answers()),
-        lost_work: Some(served.lost_work()),
+        lost_work: served.lost_work(),
         ..sources_of(served.set(), served.idle(), served.peers())
     }
 }
@@ -99,7 +101,7 @@ pub(super) fn sources_of<'a>(
             peer_sessions: peers,
             ..of
         },
-        IdleDelivery::NextPrompt => BackgroundSources {
+        IdleDelivery::NextPrompt | IdleDelivery::HoldRun => BackgroundSources {
             pull_requests: None,
             ..of
         },
@@ -116,7 +118,7 @@ pub(super) fn sources_of<'a>(
 pub fn has_work(session_id: &str, served: &ServedTools, counted: CountedWork) -> bool {
     let counted = match served.idle() {
         IdleDelivery::WakeTurn => counted,
-        IdleDelivery::NextPrompt => CountedWork::Live,
+        IdleDelivery::NextPrompt | IdleDelivery::HoldRun => CountedWork::Live,
     };
     background_delivery::has_work(session_id, &sources(served), served.held_notices(), counted)
 }
@@ -211,9 +213,37 @@ pub struct TurnDelivery {
     /// How the agent reads the turn's prompt: nothing is delivered into a
     /// command's turn.
     prompt: PromptKind,
+    /// Tells a run that stays open for the results to look whether any is
+    /// still to come.
+    looked: watch::Sender<()>,
 }
 
 impl TurnDelivery {
+    /// Delivers `delivery` into a delegated run, through `messages`, the
+    /// port its parent's messages take too, into `inbox`, which keeps the
+    /// run until each result came. `activity` is as for [`Self::start`].
+    pub fn into_run(
+        delivery: BackgroundDelivery,
+        activity: AgentActivity,
+        messages: ParentMessageHandle,
+        inbox: &mut ParentMessageInbox,
+    ) -> Self {
+        let (looked, changed) = watch::channel(());
+        inbox.stay_while(Owed {
+            now: Arc::new(delivery.holds_run(Instant::now())),
+            changed,
+        });
+        Self {
+            delivery,
+            messages,
+            in_flight: None,
+            activity,
+            report: None,
+            prompt: PromptKind::Message,
+            looked,
+        }
+    }
+
     /// Starts delivering `delivery` into a turn whose agent's use of the
     /// served tools `activity` tells, and which makes its reports, if any,
     /// in `report`: the turn's side, and what its run takes, with what
@@ -236,6 +266,7 @@ impl TurnDelivery {
             activity,
             report,
             prompt,
+            looked: watch::Sender::default(),
         };
         let prompt_results = match prompt {
             PromptKind::Message => turn.due(Moment::TurnStart).map(|(message, in_flight)| {
@@ -284,15 +315,22 @@ impl TurnDelivery {
             if self.report.as_ref().is_some_and(StarterReport::is_writing) {
                 return;
             }
+            self.looked.send_replace(());
             // Subscribed before the look, so a result in between still
             // wakes the wait.
             let arrived = self.delivery.arrivals();
             if let Some((message, in_flight)) = self.due(Moment::MidTurn) {
                 match self.messages.send_message(message) {
                     Ok(()) => self.in_flight = Some(in_flight),
+                    // The parent's messages fill the port they share: the
+                    // batch goes back until there is room.
+                    Err(ParentMessageSendError::QueueFull) => {
+                        drop(in_flight);
+                        self.messages.room().await;
+                    }
                     // The run closed its inbox as it ends: the batch goes
                     // back for the next turn.
-                    Err(_) => return,
+                    Err(ParentMessageSendError::Closed) => return,
                 }
                 continue;
             }

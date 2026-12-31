@@ -60,6 +60,12 @@ pub(super) struct Background {
     open: Vec<String>,
     budget: Option<Instant>,
     follow_up: Option<Instant>,
+    /// The run keeps the agent for a message its host owes
+    /// ([`ParentMessageInbox::stay_while`]), which no budget ends: the
+    /// host knows when its work ends.
+    ///
+    /// [`ParentMessageInbox::stay_while`]: crate::cli_runtime::parent_messages::ParentMessageInbox::stay_while
+    host: bool,
 }
 
 /// One piece of listed work, by the entity the agent names it by. Its
@@ -155,7 +161,30 @@ impl Background {
 
     /// The run keeps the agent for work that may still report.
     pub(super) fn keeping(&self) -> bool {
-        self.budget.is_some()
+        self.budget.is_some() || self.host
+    }
+
+    /// Whether the run keeps the agent at this idle for a message its host
+    /// `owes`.
+    pub(super) fn keep_for_host(&mut self, owes: bool) {
+        self.host = owes;
+    }
+
+    /// The run keeps the agent for a message its host owes.
+    pub(super) fn keeping_for_host(&self) -> bool {
+        self.host
+    }
+
+    /// Gives up on the agent's own work; whether the run still keeps the
+    /// agent, for its host.
+    pub(super) fn host_only(&mut self) -> bool {
+        if self.host {
+            self.listed.clear();
+            self.ended.clear();
+            self.budget = None;
+            self.follow_up = None;
+        }
+        self.host
     }
 
     /// When the run stops keeping the agent, unless the agent goes on.
@@ -194,6 +223,7 @@ impl Background {
     pub(super) fn prompted(&mut self) {
         self.budget = None;
         self.follow_up = None;
+        self.host = false;
     }
 }
 

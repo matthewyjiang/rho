@@ -674,6 +674,16 @@ impl AgentExecutor {
         let task_steering_slot = steering_slot.clone();
         let task_concurrency = self.concurrency.clone();
         let task_queue = queue.clone();
+        // Only the `agent` tool's Claude Code runs are served rho's tools: a
+        // workflow node keeps to what its plan froze.
+        let served_child = match (&role, bound.runtime(), &messaging) {
+            (
+                SessionRole::Subagent { .. },
+                super::agent_binding::BoundRuntime::ClaudeCli { .. },
+                MessagingSupport::Queued { messages },
+            ) => Some((bound.clone(), messages.clone(), title_config.clone())),
+            _ => None,
+        };
 
         let inherited = previous.clone();
         let task_status_tx = status_tx.clone();
@@ -760,24 +770,43 @@ impl AgentExecutor {
                     }
                     if let ExternalLaunch::ClaudeCli(mut request) = launch {
                         claude::configure(&mut request, persistence, runtime_children);
-                        if parent_takes_input
-                            && request.permission_mode
-                                == rho_other_agents::permission::PermissionMode::Supervised
-                        {
-                            let asker = ChildAsker {
-                                run_id,
-                                agent_id: request.identity.agent_id.clone(),
-                                session: Some(session.id().clone()),
+                        if let Some((agent, messages, config)) = served_child {
+                            let agent_id = request.identity.agent_id.clone();
+                            let notices = notice_target.map(|parent_session_id| {
+                                Arc::new(DelegatedNoticePoster {
+                                    run_id: run_id.clone(),
+                                    agent_id: agent_id.clone(),
+                                    parent_session_id,
+                                    notices,
+                                }) as Arc<dyn NoticePoster>
+                            });
+                            let child = claude::Child {
+                                agent,
+                                session: session.id().clone(),
+                                setup: claude::ChildSetup {
+                                    session_host,
+                                    config,
+                                    config_path,
+                                    environment,
+                                    added_dirs,
+                                    host_mcp,
+                                    approvals,
+                                },
+                                messages,
+                                notices,
+                                asker: ChildAsker {
+                                    run_id,
+                                    agent_id,
+                                    session: Some(session.id().clone()),
+                                },
+                                parent: parent_takes_input.then_some(host_input),
+                                slot: claude::Slot {
+                                    held: Some(runtime_permits),
+                                    concurrency: task_concurrency,
+                                    queue: task_queue,
+                                },
                             };
-                            return claude::supervised(
-                                request,
-                                asker,
-                                host_input,
-                                runtime_permits,
-                                task_concurrency,
-                                task_queue,
-                            )
-                            .await;
+                            return child.run(request).await;
                         }
                         return rho_other_agents::claude_runtime::session::run_session(request)
                             .await;

@@ -7,7 +7,7 @@
 //! text and attachments, which they may withdraw until the run takes it.
 
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use rho_protocol::display::NotificationDelivery;
 
@@ -225,6 +225,27 @@ impl ParentMessageHandle {
     }
 }
 
+impl ParentMessageHandle {
+    /// Waits until the queue takes another message, or the port closed.
+    pub async fn room(&self) {
+        let sender = self.gate.lock().expect("parent message gate").clone();
+        if let Some(sender) = sender {
+            let _ = sender.reserve().await;
+        }
+    }
+}
+
+/// Whether a run's host still owes it a message
+/// ([`ParentMessageInbox::stay_while`]).
+#[derive(Clone)]
+pub struct Owed {
+    /// Whether it does now, asked as a turn ends, so it must count work a
+    /// call of that turn just started.
+    pub now: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Changes whenever `now` may have.
+    pub changed: watch::Receiver<()>,
+}
+
 /// Consumer paired with a parent-message port.
 pub struct ParentMessageInbox {
     gate: Arc<Mutex<Option<mpsc::Sender<ParentMessage>>>>,
@@ -238,9 +259,35 @@ pub struct ParentMessageInbox {
     /// The message that arrived as the inbox began to hold, ahead of the
     /// queue.
     held: Option<ParentMessage>,
+    /// What the host still owes the run ([`Self::stay_while`]).
+    owed: Option<Owed>,
 }
 
 impl ParentMessageInbox {
+    /// Keeps the run between turns while its host still owes it a message,
+    /// such as the result of work the agent started with the host's tools:
+    /// the run ends only once `owed` says none is.
+    pub fn stay_while(&mut self, owed: Owed) {
+        self.owed = Some(owed);
+    }
+
+    /// Whether the host still owes a message.
+    pub(crate) fn is_owed(&self) -> bool {
+        self.owed.as_ref().is_some_and(|owed| (owed.now)())
+    }
+
+    /// Resolves once the host owes no message, borrowing nothing.
+    pub(crate) fn settled(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let owed = self.owed.clone();
+        async move {
+            let Some(Owed { now, mut changed }) = owed else {
+                return;
+            };
+            // A host that went away owes nothing more.
+            while now() && changed.changed().await.is_ok() {}
+        }
+    }
+
     /// Holds messages back from the turn in flight ([`Self::recv`]) while
     /// `holds` says so: they go as the next turn instead
     /// ([`Self::take_next_or_close`]).
@@ -401,6 +448,7 @@ pub fn message_channel() -> (ParentMessageHandle, ParentMessageInbox) {
             first: None,
             holds: None,
             held: None,
+            owed: None,
         },
     )
 }

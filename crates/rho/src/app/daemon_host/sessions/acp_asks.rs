@@ -5,7 +5,8 @@
 //! withdraws whatever is still open, and the agent withdraws an ask of its
 //! own it stops waiting on, as when it aborts the call it asked for.
 //!
-//! The tools of rho's the turn serves the agent (see `acp_tools.rs`) ask
+//! The tools of rho's the turn serves the agent (see
+//! `rho_sessions::app::served_tools`) ask
 //! through the same requests, in the same id space: an approval a call
 //! needs, and a question a tool asks, whoever opened the session, as a Rho
 //! session's do. A call that ends withdraws what it still asks.

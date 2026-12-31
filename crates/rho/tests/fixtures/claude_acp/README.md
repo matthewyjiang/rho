@@ -136,6 +136,12 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   asks to run `touch first` and `touch second` at once, neither announced as
   a tool call before, then says `rho-claude-v2-asked` once both are answered,
   and goes `idle`.
+- `session_v2_tools.json`: `session_v2_answers.json`'s agent, which takes MCP
+  servers over its connection. Its first turn discovers and lists rho's
+  server, calls the served `questionnaire` and then the served `process` to
+  start `cat gate`, as `session_tools.json` does, says
+  `rho-claude-v2-tools-started` and goes `idle`. Its next one, on the
+  process's result, says `rho-claude-v2-tools-heard`.
 - `session_v2_compacts.json`: `session_v2_answers.json`'s agent, whose one
   turn says `rho-claude-v2-before`, compacts its conversation as
   claude-agent-acp 0.114.0 reports it, `completed` twice, waits for a

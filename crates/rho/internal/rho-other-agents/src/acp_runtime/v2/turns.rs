@@ -200,6 +200,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         Steer::Off
     };
     loop {
+        let host_settled = inbox.as_ref().map(ParentMessageInbox::settled);
         tokio::select! {
             biased;
             _ = cancellation.cancelled(), if !cancelled_by_us => {
@@ -221,6 +222,10 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 if let Some(notice) = background.expired(tokio::time::Instant::now()) {
                     render(renderer, sink, AgentEvent::Notice(notice));
                 }
+                // The agent's own work is given up on; the host's still comes.
+                if background.host_only() && !working {
+                    continue;
+                }
                 match finish(inbox, &mut steer, renderer, sink) {
                     // A message that came meanwhile goes as the next turn.
                     Some(text) if !working => {
@@ -241,6 +246,17 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             () = sleep_until(question.deadline()), if pending_asks.is_empty() && !cancelled_by_us => {
                 render(renderer, sink, AgentEvent::Notice(question.expired()));
                 match after_turn(background_work, &mut background, inbox, &mut steer, renderer, sink) {
+                    AfterIdle::Keep => {}
+                    AfterIdle::Next(text) => {
+                        next_turn(session, updates, sink, renderer, &mut background, text)?;
+                        awaiting = true;
+                    }
+                    AfterIdle::End => return Ok(DriverOutcome::ended(TurnClassification::Success, renderer, session_id)),
+                }
+            }
+            // What the host owed came, or never will.
+            () = async { host_settled.expect("the host owes through the inbox").await }, if background.keeping_for_host() && !working && !awaiting && !cancelled_by_us => {
+                match after_idle(background_work, &mut background, inbox, &mut steer, renderer, sink) {
                     AfterIdle::Keep => {}
                     AfterIdle::Next(text) => {
                         next_turn(session, updates, sink, renderer, &mut background, text)?;
@@ -483,11 +499,13 @@ fn after_idle(
     renderer: &mut EventRenderer,
     sink: &mut StatusSink,
 ) -> AfterIdle {
-    let keep = match background_work {
+    let own = match background_work {
         BackgroundWork::Await => background.idle(tokio::time::Instant::now()).is_some(),
         BackgroundWork::Leave => false,
     };
-    if keep {
+    let host = inbox.as_ref().is_some_and(ParentMessageInbox::is_owed);
+    background.keep_for_host(host);
+    if own || host {
         return AfterIdle::Keep;
     }
     match finish(inbox, steer, renderer, sink) {
