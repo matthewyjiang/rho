@@ -259,6 +259,7 @@ fn an_agents_saves_keep_what_the_session_records() {
             &[reply],
             /*first_key*/ None,
             ModelIdentity::new("claude-cli", "claude-cli", "default"),
+            Vec::new(),
         )
         .unwrap();
     let id = session.id().to_owned();
@@ -389,7 +390,13 @@ fn an_agents_turns_after_a_handoff_reopen_with_the_session() {
         history.push(message.clone());
         shown.push(message.clone());
         session
-            .save_engine_history(&history, &[message], /*first_key*/ None, agent())
+            .save_engine_history(
+                &history,
+                &[message],
+                /*first_key*/ None,
+                agent(),
+                Vec::new(),
+            )
             .unwrap();
     }
     let id = session.id().to_owned();
@@ -443,6 +450,7 @@ fn the_rows_through_a_handoff_leave_out_the_agents_turns() {
             &[prompt],
             /*first_key*/ None,
             ModelIdentity::new("claude-cli", "claude-cli", "default"),
+            Vec::new(),
         )
         .unwrap();
 

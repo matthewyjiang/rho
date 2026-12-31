@@ -621,7 +621,9 @@ impl AcpTurns {
         view.session.engine();
         // The daemon's own prompt, once the agent got it, as its results.
         if let (PromptSave::OnceSent(message), true) = (save, run.prompted) {
-            if let Err(error) = self.save_messages(vec![message], /*first_key*/ None) {
+            if let Err(error) =
+                self.save_messages(vec![message], /*first_key*/ None, Vec::new())
+            {
                 tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::acp_turns",
                     session = %self.id,
                     error = format!("{error:#}"),
@@ -633,7 +635,14 @@ impl AcpTurns {
         if let Some(mode) = run.left_plan_for {
             self.keep_left_plan_for(mode, &view.session);
         }
-        let (status, said) = run.ended?;
+        // A run that failed got the ends it was told of all the same.
+        let (status, said) = match run.ended {
+            Ok(ended) => ended,
+            Err(error) => {
+                self.save_said(Vec::new());
+                return Err(error);
+            }
+        };
         if let Some(agent_session) = &status.runtime_session_id {
             self.agent_session = Some(agent_session.clone());
         }
@@ -641,13 +650,7 @@ impl AcpTurns {
         // order: a follow-up turn the run sent for background results adds
         // a reply after the first. The journal still holds them, which a
         // reopen shows.
-        if let Err(error) = self.save_messages(said, /*first_key*/ None) {
-            tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::acp_turns",
-                session = %self.id,
-                error = format!("{error:#}"),
-                "could not save the agent's replies to the session's file"
-            );
-        }
+        self.save_said(said);
         match status.state {
             // A run's status keeps its answer, not why the agent stopped.
             RunState::Ok => Ok(Ran::Completed(wire::TurnOutcome::Answered {
@@ -703,7 +706,7 @@ impl AcpTurns {
     /// starting status. Nothing ran if it fails.
     fn prepare(&mut self, save: &PromptSave, sent: &CliPrompt) -> Result<(), wire::TurnError> {
         if let PromptSave::First(message, key) = save {
-            self.save_messages(vec![message.clone()], key.clone())
+            self.save_messages(vec![message.clone()], key.clone(), Vec::new())
                 .map_err(|error| failed(format!("could not save the prompt: {error:#}")))?;
         }
         subagent::ensure_private_directory(&self.artifacts)
@@ -723,24 +726,48 @@ impl AcpTurns {
         }
     }
 
+    /// Saves what the agent `said` in a turn that ended, and which background
+    /// processes it heard the end of by then.
+    fn save_said(&mut self, said: Vec<Message>) {
+        // Shared, so the save may change the rest of the session.
+        let tools = self.tools.take();
+        let saved = match &tools {
+            Some(tools) => {
+                tools.save_heard(|heard| self.save_messages(said, /*first_key*/ None, heard))
+            }
+            None => self.save_messages(said, /*first_key*/ None, Vec::new()),
+        };
+        self.tools = tools;
+        if let Err(error) = saved {
+            tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::acp_turns",
+                session = %self.id,
+                error = format!("{error:#}"),
+                "could not save the agent's replies to the session's file"
+            );
+        }
+    }
+
     /// Adds `messages` to the conversation, saved to the session's file, the
-    /// first under `first_key` if it has one;
-    /// none saves nothing. A save the file did not take leaves them out of
+    /// first under `first_key` if it has one, with the background processes
+    /// the agent `heard` the end of;
+    /// none of either saves nothing. A save the file did not take leaves them out of
     /// the history too, so the next save's revision still follows the
     /// file's.
     fn save_messages(
         &mut self,
         messages: Vec<Message>,
         first_key: Option<MessageKey>,
+        heard: Vec<String>,
     ) -> anyhow::Result<()> {
-        if messages.is_empty() {
+        if messages.is_empty() && heard.is_empty() {
             return Ok(());
         }
         let kept = self.history.len();
         self.history.extend(messages.iter().cloned());
+        let model = self.model.clone();
         let saved =
             self.file
-                .save_engine_history(&self.history, &messages, first_key, self.model.clone());
+                .save_engine_history(&self.history, &messages, first_key, model, heard);
         if saved.is_err() {
             self.history.truncate(kept);
         }

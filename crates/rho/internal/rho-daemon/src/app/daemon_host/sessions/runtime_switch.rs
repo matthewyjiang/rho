@@ -291,7 +291,12 @@ impl Sessions {
         if let Some(why) = RhoOnly::of(&setup).refusal(to) {
             return refused(&why.to_string());
         }
-        if runtime.has_background_work(CountedWork::Results) {
+        // Claude Code gets the tools that hear of a process on its own.
+        let counted = match to {
+            AgentRuntime::ClaudeCli => CountedWork::Unmovable,
+            _ => CountedWork::Results,
+        };
+        if runtime.has_background_work(counted) {
             return refused(
                 "background work it started still runs or has a result it hasn't read; wait for it or stop it, then switch",
             );
@@ -406,6 +411,8 @@ impl Sessions {
         drop(engine);
         drop(held);
         if let Some(rho) = rho {
+            #[cfg(unix)]
+            self.hand_over_processes(id, &rho);
             rho.shutdown().await;
         }
         // To its clients it never closed.

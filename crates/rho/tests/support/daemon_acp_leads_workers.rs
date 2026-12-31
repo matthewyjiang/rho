@@ -21,7 +21,7 @@ use super::{
     reports::{prompts, reports_done, told, told_kind, REPORTED},
     say,
     switch::{on_rho, switch},
-    taking_turns, Stage,
+    Stage,
 };
 
 /// The step that asks the session's starter a question.
@@ -256,8 +256,7 @@ async fn a_lead_that_could_not_open_on_claude_code_loses_nothing() {
     for turn in [2, 3, 4] {
         stage.script(turn, vec![end()]);
     }
-    let _attached =
-        Follower::attach_with_setup(&stage.sandbox, &lead, Vec::new(), None, taking_turns()).await;
+    stage.attach(&client, &lead).await;
     send(&stage, &client, &lead, "Mind the zebra.").await;
     let next = stage.prompt_of(&workspace, 2).await;
     let waited = stage.prompt_of(&workspace, 3).await;

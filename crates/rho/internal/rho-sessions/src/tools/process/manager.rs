@@ -404,6 +404,16 @@ impl ProcessManager {
         self.any_record(|record| record.role.is_task() && record.news_pending())
     }
 
+    /// Whether a process that ends with this manager still runs or holds a
+    /// finished task's result: one no helper runs, which another manager of
+    /// the session's could not connect to.
+    pub(crate) fn has_unmovable(&self) -> bool {
+        self.any_record(|record| {
+            !record.helper
+                && (!terminal(record.state) || record.role.is_task() && record.news_pending())
+        })
+    }
+
     fn any_record(&self, predicate: impl Fn(&Record) -> bool) -> bool {
         self.inner
             .lock()

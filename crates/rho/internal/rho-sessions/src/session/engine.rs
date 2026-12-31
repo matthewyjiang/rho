@@ -253,20 +253,22 @@ impl Session {
     /// Saves `history`, the conversation of a session another engine runs
     /// on `model`, whose last rows, `shown`, it adds, as the next revision
     /// of the session's active leaf; `first_key` is the key the first of
-    /// them is known by, if any.
+    /// them is known by, if any. `heard` are the background processes whose
+    /// ends the engine got by now, which no later load tells it again.
     pub fn save_engine_history(
         &self,
         history: &[Message],
         shown: &[Message],
         first_key: Option<MessageKey>,
         model: ModelIdentity,
+        heard: Vec<String>,
     ) -> anyhow::Result<()> {
         let marks = DisplayMarks {
             keys: first_key.into_iter().map(|key| (0, key)).collect(),
             ..DisplayMarks::default()
         };
         let snapshot = self.engine_snapshot(history, model)?;
-        self.save_turn(&snapshot, shown, marks, TurnMark::default())
+        self.save_turn(&snapshot, shown, marks, TurnMark::heard(heard))
     }
 
     /// Saves `dirs` as the directories the session added, `history` as it

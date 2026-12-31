@@ -133,6 +133,25 @@ pub(crate) fn bind(
     BackgroundDelivery::bind(session_id, sources(served), held)
 }
 
+impl ServedTools {
+    /// Runs `save`, which keeps in the session's file that the agent got the
+    /// ends of the background processes it names, those that outlive the
+    /// daemon: once it is saved, no later load tells the agent of them again.
+    pub fn save_heard(
+        &self,
+        save: impl FnOnce(Vec<String>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        #[cfg(unix)]
+        if let Some(processes) = self.set().processes() {
+            let heard = processes.pending_helper_results(/*notices_only*/ false);
+            save(heard.clone())?;
+            processes.helper_results_saved(&heard);
+            return Ok(());
+        }
+        save(Vec::new())
+    }
+}
+
 /// When a delivery is due.
 #[derive(Clone, Copy)]
 enum Moment {
