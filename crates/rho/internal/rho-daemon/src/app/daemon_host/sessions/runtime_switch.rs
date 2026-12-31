@@ -253,7 +253,19 @@ impl Sessions {
             KeptBy::BotApproval => Err(
                 "it waits for an approval the bot asked for; answer it, then switch".to_owned(),
             ),
-            _ => Ok(()),
+            // They move with it too.
+            KeptBy::AwaitedWord | KeptBy::OwedWord => Ok(()),
+            // None is word it waits on: a turn or a change runs first, its
+            // background work is `switchable`'s to judge, and its queue and
+            // clients outlive the reopen.
+            KeptBy::Turn
+            | KeptBy::Hold
+            | KeptBy::Guest
+            | KeptBy::BackgroundWork
+            | KeptBy::RuntimeInUse
+            | KeptBy::Queue
+            | KeptBy::Client
+            | KeptBy::QuietCompaction => Ok(()),
         })
     }
 
