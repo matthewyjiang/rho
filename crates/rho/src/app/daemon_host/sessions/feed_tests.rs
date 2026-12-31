@@ -958,9 +958,12 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
     // location JSON cannot hold.
     let config = rho_sessions::config::Config::default();
     let tool_set = AppToolSet::new(
-        crate::tools::sessions::host(),
+        crate::tools::sessions::host(crate::usage::ledger(cfg!(test))),
         &config,
-        rho_sessions::diagnostics::RuntimeDiagnostics::new(&config, crate::usage::ledger()),
+        rho_sessions::diagnostics::RuntimeDiagnostics::new(
+            &config,
+            crate::usage::ledger(cfg!(test)),
+        ),
         rho_sessions::tools::sdk_registry::ToolSetOptions::new(
             rho_sessions::agent::AgentCapabilities::new(
                 [rho_sessions::agent::ToolCapability::ReadFile].into(),

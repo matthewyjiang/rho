@@ -46,7 +46,7 @@ pub async fn work_request(
     channel.turn_began(rho_bot::Asker::At(ask.clone()));
     let mut tools = rho_sessions::tools::sdk_registry::AppToolSet::disabled();
     tools.add_channel_tools(
-        crate::tools::sessions::host(),
+        crate::tools::sessions::host(crate::usage::ledger(cfg!(test))),
         &channel,
         /*pull_requests*/ None,
         &Default::default(),

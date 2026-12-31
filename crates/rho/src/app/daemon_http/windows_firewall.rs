@@ -368,7 +368,7 @@ fn profiles(profiles: &[Profile]) -> String {
 }
 
 #[cfg(windows)]
-pub(super) use probe::bridge_warning;
+pub(crate) use probe::bridge_warning;
 
 #[cfg(windows)]
 mod probe {

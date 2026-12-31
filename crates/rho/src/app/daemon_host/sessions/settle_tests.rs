@@ -115,7 +115,7 @@ impl Fixture {
         );
         let processes = ProcessManager::new(ProcessLimits::default());
         let subagents = SubagentManager::new(
-            crate::tools::sessions::host(),
+            crate::tools::sessions::host(crate::usage::ledger(cfg!(test))),
             rho_sessions::config::Config::default(),
             home.path().join("config.toml"),
             home.path().to_path_buf(),

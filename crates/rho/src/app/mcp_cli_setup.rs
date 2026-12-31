@@ -9,9 +9,10 @@ use rho_protocol::{methods, NetworkService, StatusParams};
 use super::serve;
 use crate::{
     app::{
+        daemon_cli::setup::{mcp_service_note, service, Service},
         daemon_http::{
-            setup::{mcp_service_note, service, store_to_name, Service},
-            PROBE_INTERVAL, PROBE_TIMEOUT,
+            self_check::{PROBE_INTERVAL, PROBE_TIMEOUT},
+            setup::store_to_name,
         },
         daemon_listen::{
             check,

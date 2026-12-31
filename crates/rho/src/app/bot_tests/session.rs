@@ -50,7 +50,7 @@ fn channel_tools(session: &ChannelSession, pull_requests: Option<&PullRequestInb
     };
     let mut tools = AppToolSet::disabled();
     tools.add_channel_tools(
-        crate::tools::sessions::host(),
+        crate::tools::sessions::host(crate::usage::ledger(cfg!(test))),
         session,
         pull_requests,
         &config,

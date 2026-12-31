@@ -1,23 +1,11 @@
-//! `rho update --check`: reports the latest release and how `rho update`
-//! would install it, without installing anything or touching the daemon.
-//! Desktop clients run it, locally or over ssh, to offer an update.
+//! What `rho update --check` reports: the latest release and how `rho update`
+//! would install it, found without installing anything or touching the
+//! daemon. Desktop clients ask for it, locally or over ssh, to offer an
+//! update.
 
-use anyhow::Context;
 use serde::Serialize;
 
-use super::{
-    detect_install_method, install_script_ref, latest_release, By, InstallMethod, Lookups,
-    UpdateInfo, Updater,
-};
-
-/// How `rho update --check` prints its report.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CheckFormat {
-    /// A short summary for a person.
-    Text,
-    /// One JSON object, `UpdateCheck`, for a program.
-    Json,
-}
+use super::{install_script_ref, By, InstallMethod, Lookups, UpdateInfo};
 
 /// The report `rho update --check --json` prints, which the daemon also
 /// answers `rho/daemon/update/check` with
@@ -71,51 +59,6 @@ impl UpdateCheck {
                 .transpose()?,
             needs_terminal: method.needs_terminal(by),
         })
-    }
-}
-
-/// Runs `rho update --check`. Unlike `rho update`, which goes on without the
-/// release, a failed lookup is an error: the check has nothing else to report.
-pub(crate) async fn run_check(current_version: &str, format: CheckFormat) -> anyhow::Result<()> {
-    let update = latest_release(current_version)
-        .await
-        .context("could not check the latest rho release")?;
-    let check = UpdateCheck::new(
-        update,
-        detect_install_method(),
-        By::RhoUpdate,
-        &Lookups::OfThisProcess,
-    )?;
-    match format {
-        CheckFormat::Json => println!("{}", serde_json::to_string(&check)?),
-        CheckFormat::Text => print_summary(&check),
-    }
-    Ok(())
-}
-
-fn print_summary(check: &UpdateCheck) {
-    println!("install method: {}", check.method.label());
-    let Some(command) = &check.command else {
-        println!(
-            "rho is up to date (v{}, latest release v{}).",
-            check.current, check.latest
-        );
-        return;
-    };
-    println!(
-        "rho v{} is available (current v{}).",
-        check.latest, check.current
-    );
-    println!("update command: {command}");
-    match check.method.updater(By::RhoUpdate) {
-        Updater::PrintsCommand(why) => {
-            println!("{}", why.why());
-            println!("run the update command to install it.");
-        }
-        Updater::Command if check.needs_terminal => {
-            println!("run `rho update` in a terminal to install it.")
-        }
-        Updater::Command | Updater::InPlace => println!("run `rho update` to install it."),
     }
 }
 

@@ -348,7 +348,7 @@ fn text_for_models_leaves_out_kiro_which_still_works() {
 
     let root = tempfile::tempdir().unwrap();
     let (_, tools) = every_tool(
-        super::host(),
+        super::host(crate::usage::ledger(cfg!(test))),
         root.path(),
         rho_sessions::config::EditTool::default(),
     );
@@ -420,7 +420,13 @@ fn every_served_tool_fits_the_description_claude_code_keeps() {
         let root = tempfile::tempdir().unwrap();
         let inbox = PullRequests::open(root.path(), Arc::new(ScriptedForge::default()))
             .inbox(&rho_sdk::SessionId::new(), root.path());
-        let set = served_set(host(), root.path(), AgentRuntime::Antigravity, idle, inbox);
+        let set = served_set(
+            host(crate::usage::ledger(cfg!(test))),
+            root.path(),
+            AgentRuntime::Antigravity,
+            idle,
+            inbox,
+        );
         let too_long: Vec<(String, usize)> = description_chars(&set)
             .into_iter()
             .filter(|(_, chars)| *chars > CLAUDE_MCP_DESCRIPTION_LIMIT)

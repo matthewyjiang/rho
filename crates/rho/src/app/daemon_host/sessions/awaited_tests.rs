@@ -90,7 +90,7 @@ struct Started {
 async fn started_waiting(wait: BackgroundWait, work: Work, root: &Path) -> Started {
     let processes = ProcessManager::new(ProcessLimits::default());
     let subagents = SubagentManager::new(
-        crate::tools::sessions::host(),
+        crate::tools::sessions::host(crate::usage::ledger(cfg!(test))),
         rho_sessions::config::Config::default(),
         root.join("config.toml"),
         root.to_path_buf(),

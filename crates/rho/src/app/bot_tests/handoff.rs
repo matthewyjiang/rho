@@ -41,7 +41,7 @@ async fn only_live_work_mentions_can_propose_a_designated_lead_task() {
     begin(204, JOHN);
     let mut tools = rho_sessions::tools::sdk_registry::AppToolSet::disabled();
     tools.add_channel_tools(
-        crate::tools::sessions::host(),
+        crate::tools::sessions::host(crate::usage::ledger(cfg!(test))),
         &session,
         /*pull_requests*/ None,
         &Default::default(),

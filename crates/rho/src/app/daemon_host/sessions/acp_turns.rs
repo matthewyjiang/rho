@@ -670,7 +670,7 @@ impl AcpTurns {
         }
         Some(TitleJob::new(
             TitleRequest {
-                session_host: crate::tools::sessions::host(),
+                session_host: crate::tools::sessions::host(crate::usage::ledger(cfg!(test))),
                 config,
                 config_path: session.settings.agent_path().to_path_buf(),
                 cwd: self.workspace.clone(),

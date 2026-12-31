@@ -25,9 +25,9 @@ use super::{bridge_store, peer::MACHINE_ENDPOINT};
 // Tripwire. Moving an earlier bridge to the daemon, which follows its record
 // each second, took 0.8 to 1.3 s in all (one run each on Linux, macOS and
 // Windows CI machines).
-pub(in crate::app) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub(in crate::app) const PROBE_INTERVAL: Duration = Duration::from_millis(200);
+pub(crate) const PROBE_INTERVAL: Duration = Duration::from_millis(200);
 
 /// How long this machine waits for a bridge that recorded it serves to
 /// answer it ([`ask`]).
@@ -36,23 +36,23 @@ pub(in crate::app) const PROBE_INTERVAL: Duration = Duration::from_millis(200);
 // connects to it, open and closed ports alike, each answered in under 10 ms,
 // and 5 `GET /machine` asked of a bridge each answered in under 5 ms (one
 // Linux machine).
-pub(super) const REACH_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const REACH_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A bridge that serves where asked, as its record says and as far as this
 /// machine can tell.
 #[derive(Debug)]
-pub(super) struct Serving {
+pub(crate) struct Serving {
     /// The bridge's process.
-    pub(super) pid: u32,
+    pub(crate) pid: u32,
     /// The credential store it reads its tokens from.
-    pub(super) backend: CredentialStoreBackend,
+    pub(crate) backend: CredentialStoreBackend,
     /// Why this machine could not connect to it, when it could not.
-    pub(super) unreached: Option<Unreached>,
+    pub(crate) unreached: Option<Unreached>,
 }
 
 /// What [`check`] found of the bridge on an address.
 #[derive(Debug)]
-pub(super) enum Check {
+pub(crate) enum Check {
     /// This machine no longer has the address, as when its overlay is down
     /// or gave it another: no bridge can serve there.
     AddressGone,
@@ -68,7 +68,7 @@ pub(super) enum Check {
 /// there, as when the recorded pid is another process's since. Any other
 /// failure, as a connection that never completes, leaves the record's
 /// word while something holds the port, as binding it here tells.
-pub(super) async fn check(rho_home: &Path, listen: SocketAddr) -> anyhow::Result<Check> {
+pub(crate) async fn check(rho_home: &Path, listen: SocketAddr) -> anyhow::Result<Check> {
     let address_gone = std::net::TcpListener::bind(SocketAddr::new(listen.ip(), 0))
         .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrNotAvailable);
     if address_gone {
@@ -127,7 +127,7 @@ async fn ask(listen: SocketAddr) -> std::io::Result<()> {
 /// [`check`], until a bridge serves or the address is gone, trying for at
 /// most [`PROBE_TIMEOUT`], which a last try's [`REACH_TIMEOUT`] may
 /// outlast.
-pub(super) async fn wait_serving(rho_home: &Path, listen: SocketAddr) -> anyhow::Result<Check> {
+pub(crate) async fn wait_serving(rho_home: &Path, listen: SocketAddr) -> anyhow::Result<Check> {
     let started = tokio::time::Instant::now();
     loop {
         let found = check(rho_home, listen).await?;
@@ -141,7 +141,7 @@ pub(super) async fn wait_serving(rho_home: &Path, listen: SocketAddr) -> anyhow:
 /// This machine could not connect to its bridge, which serves on `listen`:
 /// a warning for a person, which says how to check from another machine.
 #[derive(Debug)]
-pub(super) struct Unreached {
+pub(crate) struct Unreached {
     listen: SocketAddr,
     why: String,
 }

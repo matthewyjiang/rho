@@ -418,7 +418,7 @@ fn exit_past_unfinished_work(paths: &DaemonPaths, code: i32) {
 /// The arguments that run `rho daemon run` again in this daemon's place, as
 /// it ran, with the `handoff` token that passes the new run the daemon's
 /// lock and socket where the platform's restart keeps them.
-fn rerun_args(unload_idle_after: Duration, handoff: Option<String>) -> Vec<OsString> {
+pub(super) fn rerun_args(unload_idle_after: Duration, handoff: Option<String>) -> Vec<OsString> {
     let unload_idle_after = humantime::format_duration(unload_idle_after).to_string();
     let run = ["daemon", "run", "--unload-idle-after"].map(str::to_owned);
     let handoff = handoff
@@ -441,7 +441,3 @@ fn open_credential_store() {
         tracing::warn!(target: "rho_coding_agent::app::daemon_cli", error = %format!("{error:#}"), "could not open the credential store");
     }
 }
-
-#[cfg(test)]
-#[path = "daemon_foreground_tests.rs"]
-mod tests;

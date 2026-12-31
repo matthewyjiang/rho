@@ -641,7 +641,7 @@ async fn open_runtime(
             let model_slot = Arc::new(ModelSlot::default());
             environment.use_daemon_dirs(services.rho_home, /*temp_dir*/ None)?;
             let tools = ToolsSetup {
-                session_host: crate::tools::sessions::host(),
+                session_host: crate::tools::sessions::host(crate::usage::ledger(cfg!(test))),
                 config: config.clone(),
                 config_path: config_path.clone(),
                 environment: environment.clone(),
@@ -693,7 +693,7 @@ async fn open_runtime(
         mut config,
         diagnostics,
     } = settle_bound_config(
-        crate::usage::ledger(),
+        crate::usage::ledger(cfg!(test)),
         config,
         &agent,
         environment.credentials(),
@@ -768,7 +768,7 @@ async fn open_runtime(
             host_prompt,
         },
         host: HostCapabilities {
-            session_host: crate::tools::sessions::host(),
+            session_host: crate::tools::sessions::host(crate::usage::ledger(cfg!(test))),
             session_secret_asks,
             questions,
             surfaces,

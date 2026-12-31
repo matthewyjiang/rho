@@ -5,18 +5,19 @@
 //! (`rho/device/push/reload`), so neither restarts the daemon or interrupts
 //! a turn; with no daemon running, the next one reads it as it starts.
 
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 use anyhow::Context as _;
-use rho_protocol::{methods::DevicePushReload, DevicePushReloadParams, SessionId};
+use rho_protocol::{methods::DevicePushReload, DevicePushReloadParams};
 
-use super::{
-    sender::Endpoints,
-    setup::{self, ApnsSetup},
-    trigger::{Category, Due},
-    BridgeContext, Delivery, Notification, PushContext, Sent,
+use crate::{
+    app::push::{
+        send_sample,
+        setup::{self, ApnsSetup},
+        Delivery, Sent,
+    },
+    cli::DaemonPushCommand,
 };
-use crate::cli::DaemonPushCommand;
 use rho_daemon_link::daemon::{ConnectAs, ConnectError, DaemonPaths};
 use rho_sessions::credential_store::DaemonCredentialStore;
 
@@ -86,40 +87,9 @@ async fn tell_daemon() -> anyhow::Result<()> {
 }
 
 /// `rho daemon push test`: sends a sample notification now to `device`, or
-/// to every registered device, as the daemon would, and prints what APNs
-/// answered for each.
+/// to every registered device, and prints what APNs answered for each.
 async fn test(device: Option<&str>) -> anyhow::Result<()> {
-    let sender = super::sender_from(&DaemonCredentialStore, Endpoints::apple())?
-        .context("push is not set up; run `rho daemon push setup` first")?;
-    // Where the devices registered: the bridge's store, not the daemon's.
-    let context: Arc<dyn PushContext> = Arc::new(BridgeContext {
-        rho_home: DaemonPaths::of_this_process()?.home,
-    });
-    let mut targets = super::read_targets(&context).await?;
-    anyhow::ensure!(
-        !targets.is_empty(),
-        "no device is registered for push yet, or no bridge is running to read its devices from"
-    );
-    if let Some(device) = device {
-        targets.retain(|target| target.device == device);
-        anyhow::ensure!(
-            !targets.is_empty(),
-            "device {device:?} is not registered for push; `rho daemon token list` names the paired devices"
-        );
-    }
-    // Sealed as a real one is, so the device's extension is tested too. It
-    // names no session the daemon has, so an answer to it is refused.
-    let due = Due {
-        session: SessionId::new("rho-push-test"),
-        request: rho_protocol::InputRequestId(0),
-        fingerprint: Some(rho_protocol::AskFingerprint::new("rho-push-test")),
-        category: Category::Question,
-        question: "A test notification from rho daemon push test".to_owned(),
-        choices: None,
-    };
-    let sample = Notification::request(&due, "Push test");
-    let deliveries = super::send_to(&sample, targets, sender.as_ref(), &context).await;
-    for Delivery { device, sent } in deliveries {
+    for Delivery { device, sent } in send_sample(device).await? {
         println!("{device}: {}", describe(&sent));
     }
     Ok(())

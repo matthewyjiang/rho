@@ -73,10 +73,13 @@ impl Action {
     }
 }
 
-pub(crate) fn host() -> rho_sessions::tools::sdk_registry::SessionHost {
+/// The live tools a session gets, which records its usage to `ledger`.
+pub(crate) fn host(
+    ledger: rho_sessions::usage::Ledger,
+) -> rho_sessions::tools::sdk_registry::SessionHost {
     rho_sessions::tools::sdk_registry::SessionHost {
         tools: bundle,
-        ledger: crate::usage::ledger(),
+        ledger,
     }
 }
 

@@ -20,10 +20,9 @@
 //!   connection and closes the open ones with `1008`, and a store that
 //!   cannot be read closes them with `1011`).
 
-mod bridge;
+pub(super) mod bridge;
 pub(super) mod bridge_store;
 pub(super) mod by_hand;
-pub(super) mod cli;
 pub(super) mod device_origins;
 pub(super) mod device_pair;
 pub(super) mod devices;
@@ -31,21 +30,20 @@ pub(super) mod hosted;
 mod link_redeem;
 pub(super) mod listen;
 #[cfg(any(target_os = "macos", test))]
-mod macos_firewall;
+pub(super) mod macos_firewall;
 pub(super) mod pairing_codes;
 pub(crate) mod peer;
 pub(crate) use bridge::host_environment;
 mod push_registrations;
 pub(super) mod redeem;
-mod self_check;
-mod server;
-pub(super) use self_check::{PROBE_INTERVAL, PROBE_TIMEOUT};
+pub(super) mod self_check;
+pub(super) mod server;
 pub(super) mod setup;
-mod setup_overlay;
-mod setup_service;
+pub(super) mod setup_overlay;
+pub(super) mod setup_service;
 mod setup_task;
 #[cfg(test)]
 mod test_store;
 pub(super) mod tokens;
 #[cfg(any(windows, test))]
-mod windows_firewall;
+pub(super) mod windows_firewall;

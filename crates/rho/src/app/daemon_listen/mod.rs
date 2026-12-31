@@ -15,7 +15,6 @@ mod follow;
 mod hosted;
 pub(super) mod record;
 mod state;
-pub(crate) mod status_text;
 
 use std::{
     net::{SocketAddr, TcpListener},

@@ -3,8 +3,10 @@ use std::time::Duration;
 use clap::Parser;
 use pretty_assertions::assert_eq;
 
-use super::rerun_args;
-use crate::cli::{Cli, Command, DaemonCommand};
+use crate::{
+    app::daemon_foreground::rerun_args,
+    cli::{Cli, Command, DaemonCommand},
+};
 
 // Covers: the arguments a daemon runs itself again with parse back to the
 // same `rho daemon run`, carrying its idle period and the handoff token, so

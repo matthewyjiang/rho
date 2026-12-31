@@ -10,7 +10,6 @@
 //! own kind, which the session's job decides (`daemon_host::jobs`'s
 //! `registry_waiting.rs`).
 
-pub(crate) mod cli;
 pub(crate) mod fingerprint;
 pub(crate) mod jwt;
 pub(crate) mod sender;
@@ -26,9 +25,12 @@ use std::{
     time::Duration,
 };
 
+use anyhow::Context as _;
+use rho_daemon_link::daemon::DaemonPaths;
 use rho_protocol::{
     seal_push, seal_surface_push, PushContent, SealedPush, SessionId, SurfacePushContent,
 };
+use rho_sessions::credential_store::DaemonCredentialStore;
 use serde_json::json;
 
 pub(crate) use sender::{PushSender, Sent, SharedSender};
@@ -275,6 +277,42 @@ pub(crate) fn sender_from(
     let signer = jwt::Signer::new(&apns.key_pem, &apns.key_id, &apns.team_id)?;
     let sender = sender::ApnsSender::new(signer, apns.topic, endpoints)?;
     Ok(Some(Arc::new(sender)))
+}
+
+/// Sends a sample notification now to `device`, or to every registered
+/// device, as the daemon would, for `rho daemon push test`. Returns what
+/// APNs answered for each.
+pub(crate) async fn send_sample(device: Option<&str>) -> anyhow::Result<Vec<Delivery>> {
+    let sender = sender_from(&DaemonCredentialStore, sender::Endpoints::apple())?
+        .context("push is not set up; run `rho daemon push setup` first")?;
+    // Where the devices registered: the bridge's store, not the daemon's.
+    let context: Arc<dyn PushContext> = Arc::new(BridgeContext {
+        rho_home: DaemonPaths::of_this_process()?.home,
+    });
+    let mut targets = read_targets(&context).await?;
+    anyhow::ensure!(
+        !targets.is_empty(),
+        "no device is registered for push yet, or no bridge is running to read its devices from"
+    );
+    if let Some(device) = device {
+        targets.retain(|target| target.device == device);
+        anyhow::ensure!(
+            !targets.is_empty(),
+            "device {device:?} is not registered for push; `rho daemon token list` names the paired devices"
+        );
+    }
+    // Sealed as a real one is, so the device's extension is tested too. It
+    // names no session the daemon has, so an answer to it is refused.
+    let due = Due {
+        session: SessionId::new("rho-push-test"),
+        request: rho_protocol::InputRequestId(0),
+        fingerprint: Some(rho_protocol::AskFingerprint::new("rho-push-test")),
+        category: Category::Question,
+        question: "A test notification from rho daemon push test".to_owned(),
+        choices: None,
+    };
+    let sample = Notification::request(&due, "Push test");
+    Ok(send_to(&sample, targets, sender.as_ref(), &context).await)
 }
 
 impl Push {

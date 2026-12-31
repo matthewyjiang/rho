@@ -10,10 +10,10 @@ use crate::app::overlay::{
 
 /// This machine on an overlay network.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Overlay {
-    pub(super) ip: Ipv4Addr,
+pub(crate) struct Overlay {
+    pub(crate) ip: Ipv4Addr,
     /// Its name there, such as `devbox.tail1234.ts.net`.
-    pub(super) fqdn: Option<String>,
+    pub(crate) fqdn: Option<String>,
 }
 
 impl Overlay {
@@ -76,7 +76,7 @@ type ParseStatus = fn(&[u8]) -> Result<Overlay, String>;
 
 /// Asks Tailscale, then NetBird, for this machine's overlay address. The
 /// error names what each said.
-pub(super) async fn find_overlay() -> Result<Overlay, String> {
+pub(crate) async fn find_overlay() -> Result<Overlay, String> {
     let overlays: [(&str, &[&str], ParseStatus); 2] = [
         ("Tailscale", tailscale_programs(), parse_tailscale),
         ("NetBird", NETBIRD_PROGRAMS, parse_netbird),

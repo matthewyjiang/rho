@@ -151,7 +151,7 @@ fn blocks_all() -> String {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) use probe::bridge_warning;
+pub(crate) use probe::bridge_warning;
 
 #[cfg(target_os = "macos")]
 mod probe {

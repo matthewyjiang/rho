@@ -1,17 +1,10 @@
 //! Process-local tracing subscriber for startup and runtime spans.
 //!
-//! Interactive and CLI runs log only when `RHO_LOG` is set to an env-filter
-//! (for example `rho=info` or `rho=debug,rho::mcp=trace`), printing to stderr,
-//! or to the daemon's log where stderr is the screen the terminal UI draws on.
 //! `rho daemon run` always logs, to journald or its log file; see
-//! `app::daemon_cli`.
+//! `app::daemon_foreground`. Other runs log only when asked to, as the
+//! command line sets up.
 
-use std::{fs::File, io::IsTerminal};
-
-use anyhow::Context as _;
-
-use crate::cli::Cli;
-use rho_daemon_link::daemon::DaemonPaths;
+use std::fs::File;
 
 /// Where a subscriber writes.
 pub(crate) enum LogSink {
@@ -22,42 +15,6 @@ pub(crate) enum LogSink {
     Journal,
     /// Plain lines appended to a file.
     File(File),
-}
-
-/// Install a subscriber for `cli` when `RHO_LOG` is set and non-empty.
-///
-/// Safe to call more than once: later installs are ignored. Tests should pass
-/// the filter explicitly rather than mutating process environment.
-pub(crate) fn install_from_env(cli: &Cli) {
-    let filter = std::env::var("RHO_LOG").ok();
-    if let Some(filter) = filter
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        let sink = if cli.draws_screen()
-            && std::io::stdout().is_terminal()
-            && std::io::stderr().is_terminal()
-        {
-            // A line on stderr would overwrite what the UI drew.
-            let opened = DaemonPaths::of_this_process().and_then(|paths| {
-                let path = paths.log_file.display();
-                let file = paths.open_log_file().with_context(|| path.to_string())?;
-                eprintln!("RHO_LOG: logging to {path}");
-                Ok(file)
-            });
-            match opened {
-                Ok(file) => LogSink::File(file),
-                Err(error) => {
-                    eprintln!("could not open the log for RHO_LOG: {error:#}");
-                    return;
-                }
-            }
-        } else {
-            LogSink::Terminal
-        };
-        install(filter, sink);
-    }
 }
 
 /// Install a subscriber with an env-filter directive, falling back to `warn`

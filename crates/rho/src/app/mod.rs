@@ -7,6 +7,7 @@ mod bootstrap;
 mod bot_cli;
 pub(crate) mod bot_links;
 mod cli_config;
+mod cli_logging;
 mod daemon_cli;
 mod daemon_foreground;
 mod daemon_host;
@@ -42,6 +43,7 @@ mod sessions_cli;
 
 mod triggers_cli;
 mod uninstall;
+mod update_cli;
 mod workflow_cli;
 mod worktrees_cli;
 

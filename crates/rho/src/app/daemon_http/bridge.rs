@@ -121,12 +121,12 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 // own `CLOSE_GRACE` (1 s, measured: 16 MiB of event lines in 92 ms), which
 // it gives each write once the bridge stops sending. Waiting longer would
 // only keep a revoked device receiving the output of slow requests.
-pub(super) const CUT_OFF_DRAIN: Duration = rho_protocol::CLOSE_GRACE;
+pub(crate) const CUT_OFF_DRAIN: Duration = rho_protocol::CLOSE_GRACE;
 
 /// The longest the close of a WebSocket that was cut off, and what is queued
 /// before it, takes to go once [`CUT_OFF_DRAIN`] is over: a client that takes
 /// nothing is gone after both.
-pub(super) const CUT_OFF_CLOSE: Duration = rho_protocol::CLOSE_GRACE;
+pub(crate) const CUT_OFF_CLOSE: Duration = rho_protocol::CLOSE_GRACE;
 
 /// How long a request the bridge already read may take to reach the daemon
 /// once the bridge drains. A daemon that reads takes the largest in a

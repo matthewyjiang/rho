@@ -33,7 +33,7 @@ const WRITTEN_BY_BRIDGE_SETUP: &str = "Written by `rho daemon bridge setup`";
 
 /// What is saved under the service's name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Installed {
+pub(crate) enum Installed {
     Absent,
     /// A file rho did not write.
     ByHand,
@@ -46,7 +46,7 @@ pub(super) enum Installed {
 impl Installed {
     /// What is saved at `service`'s definition. A file that cannot be read
     /// is an error, not an absent one.
-    pub(super) fn of(service: &ServiceFiles) -> anyhow::Result<Self> {
+    pub(crate) fn of(service: &ServiceFiles) -> anyhow::Result<Self> {
         match service.read() {
             Ok(text) if text.contains(WRITTEN_BY_RHO) => Ok(Self::Rho),
             Ok(text) if text.contains(WRITTEN_BY_BRIDGE_SETUP) => Ok(Self::Bridge(text)),
@@ -58,7 +58,7 @@ impl Installed {
     }
 
     /// The definition of the bridge's own service, if it is one.
-    pub(super) fn bridge(&self) -> Option<&str> {
+    pub(crate) fn bridge(&self) -> Option<&str> {
         match self {
             Self::Bridge(text) => Some(text),
             Self::Absent | Self::ByHand | Self::Rho => None,
@@ -69,7 +69,7 @@ impl Installed {
     /// [`NoPairWith::Unpairable`] unless setup installed it and recorded
     /// where, and as [`NoPairWith::Unreadable`] when that record does not
     /// parse.
-    pub(super) fn pair_with(&self) -> Result<PairWith, NoPairWith> {
+    pub(crate) fn pair_with(&self) -> Result<PairWith, NoPairWith> {
         match self {
             Self::Absent | Self::Rho => Err(Unpairable::NotInstalled.into()),
             Self::ByHand => Err(Unpairable::ByHand.into()),
@@ -80,7 +80,7 @@ impl Installed {
 
 /// Why [`Installed::pair_with`] found nowhere to pair with.
 #[derive(Debug, thiserror::Error)]
-pub(super) enum NoPairWith {
+pub(crate) enum NoPairWith {
     /// What is installed cannot be paired with: what to run instead.
     #[error(transparent)]
     Unpairable(#[from] Unpairable),
@@ -91,7 +91,7 @@ pub(super) enum NoPairWith {
 
 /// Why `rho daemon bridge pair` cannot pair with what is installed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub(super) enum Unpairable {
+pub(crate) enum Unpairable {
     #[error("no bridge is installed; set one up with `rho daemon bridge setup`")]
     NotInstalled,
     #[error(
@@ -107,9 +107,9 @@ pub(super) enum Unpairable {
 /// Where a client pairs with the bridge, and where the bridge listens, so
 /// `rho daemon bridge pair` can check it accepts a new token.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct PairWith {
-    pub(super) url: BridgeUrl,
-    pub(super) listen: SocketAddr,
+pub(crate) struct PairWith {
+    pub(crate) url: BridgeUrl,
+    pub(crate) listen: SocketAddr,
 }
 
 /// What starts the comment that holds a [`PairWith`] in the bridge's own
@@ -150,7 +150,7 @@ impl PairWith {
 
 /// The `Host` names the bridge whose own service rho wrote as `text` allows.
 /// Each manager's file sets its arguments apart by quotes, spaces or tags.
-pub(super) fn allowed_hosts(text: &str) -> Vec<String> {
+pub(crate) fn allowed_hosts(text: &str) -> Vec<String> {
     let mut words = text
         .split(|c: char| c.is_whitespace() || "\"<>&;".contains(c))
         .filter(|word| !matches!(*word, "" | "string" | "/string" | "quot"));

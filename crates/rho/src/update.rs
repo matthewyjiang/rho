@@ -2,15 +2,13 @@ use rho_daemon_link::{
     scoop::ScoopInstallScope,
     version::{parse_version, version_is_newer},
 };
-#[cfg(not(windows))]
-use std::process::Stdio;
 use std::{
     path::{Path, PathBuf},
     sync::OnceLock,
     time::Duration,
 };
 
-use crate::daemon_install::{self, Installed};
+use crate::daemon_install::Installed;
 use crate::installation::{
     self, cargo_install_root_contains_crate, cargo_update_root_for_exe, InstallHint,
     ManagedInstallation, Probe, ThisProcess,
@@ -33,7 +31,7 @@ mod scoop;
 pub(crate) use scoop::ScoopFolder;
 #[path = "update_unattended.rs"]
 mod unattended;
-pub(crate) use check::{run_check, CheckFormat, UpdateCheck};
+pub(crate) use check::UpdateCheck;
 #[cfg(windows)]
 pub(crate) use in_place::remove_update_leftovers;
 pub(crate) use in_place::{hold_swaps, process_runs, verify_checksum};
@@ -138,7 +136,7 @@ impl InstallMethod {
     }
 
     /// How `by` installs a release for this method on this platform.
-    fn updater(self, by: By) -> Updater {
+    pub(crate) fn updater(self, by: By) -> Updater {
         if self.leaves_cargo() {
             return Updater::PrintsCommand(Printed::LeavesCargo);
         }
@@ -176,7 +174,7 @@ impl InstallMethod {
     /// Where this method's update puts the new rho, which decides whether
     /// a running daemon can re-execute it in place. Who runs the update
     /// does not change it.
-    fn installs(self) -> Installed {
+    pub(crate) fn installs(self) -> Installed {
         match self {
             Self::Script if cfg!(windows) => Installed::MovingTheRunningAside,
             Self::Cargo if self.leaves_cargo() => Installed::AtAnotherPath,
@@ -237,7 +235,7 @@ pub(crate) enum By {
 
 /// How an update installs a release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Updater {
+pub(crate) enum Updater {
     /// Runs the install method's update command.
     Command,
     /// Downloads the release and replaces its own executable
@@ -251,7 +249,7 @@ enum Updater {
 
 /// Why an update prints the install method's command rather than run it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Printed {
+pub(crate) enum Printed {
     /// The command replaces Cargo's rho with the installer's
     /// ([`InstallMethod::leaves_cargo`]), which is for a person to decide.
     LeavesCargo,
@@ -270,7 +268,7 @@ enum Printed {
 
 impl Printed {
     /// The reason, as `rho update` says it before the command.
-    fn why(self) -> &'static str {
+    pub(crate) fn why(self) -> &'static str {
         match self {
             Self::LeavesCargo if cfg!(windows) => {
                 "new versions of rho no longer come through crates.io, so Cargo can't update it. This PowerShell command switches to rho's installer and then removes Cargo's rho; your settings, logins and sessions stay."
@@ -322,7 +320,7 @@ pub async fn update_notice(current_version: &str) -> Option<String> {
 }
 
 /// Where an update says what it does, a line at a time: `rho update`
-/// prints to its terminal ([`Terminal`]), and the daemon's update streams
+/// prints to its terminal (`app::update_cli`), and the daemon's update streams
 /// to the client that asked (`app::daemon_host::machine_update`). Neither
 /// may block: an update never waits on its report.
 pub(crate) trait Report {
@@ -330,19 +328,6 @@ pub(crate) trait Report {
     fn say(&mut self, line: &str);
     /// A warning, which `rho update` prints to stderr.
     fn warn(&mut self, line: &str);
-}
-
-/// `rho update`'s report: its terminal.
-struct Terminal;
-
-impl Report for Terminal {
-    fn say(&mut self, line: &str) {
-        println!("{line}");
-    }
-
-    fn warn(&mut self, line: &str) {
-        eprintln!("{line}");
-    }
 }
 
 /// What an update command names besides how rho was installed: the Cargo
@@ -413,7 +398,7 @@ impl Lookups {
 
 /// What `rho update` does, once it looked up the latest release.
 #[derive(Debug, PartialEq, Eq)]
-enum Plan {
+pub(crate) enum Plan {
     /// Runs the install method's command, pinned to `git_ref`.
     Run { git_ref: String },
     /// Prints the install method's command, pinned to `git_ref`, for the
@@ -471,7 +456,7 @@ impl Plan {
 /// update` does, and plans the update `by` runs; `None` once rho is up to
 /// date. Both `rho update` and the daemon's update ([`update_unattended`])
 /// start here.
-async fn prepare(
+pub(crate) async fn prepare(
     method: InstallMethod,
     by: By,
     current_version: &str,
@@ -498,7 +483,7 @@ async fn prepare(
 
 /// Says what `plan` runs, naming what `lookups` found, and what `method`
 /// may ask of a person, as `rho update` does before it installs.
-fn announce(
+pub(crate) fn announce(
     method: InstallMethod,
     plan: &Plan,
     lookups: &Lookups,
@@ -527,49 +512,9 @@ fn announce(
     Ok(())
 }
 
-pub async fn run_update(current_version: &str) -> anyhow::Result<()> {
-    let method = detect_install_method();
-    let mut terminal = Terminal;
-    let Some(plan) = prepare(method, By::RhoUpdate, current_version, &mut terminal).await? else {
-        return Ok(());
-    };
-    announce(method, &plan, &Lookups::OfThisProcess, &mut terminal)?;
-
-    let mut output = std::io::stdout();
-    // The daemon is a courtesy to the update, never a reason to fail it: one
-    // that could not be asked is reported and the update goes on.
-    let watched = daemon_install::before_update(method.installs(), &mut output)
-        .await
-        .inspect_err(|error| {
-            eprintln!(
-                "warning: could not check the running rho daemon: {error:#}; run `rho daemon stop` if the installer cannot replace rho"
-            );
-        })
-        .ok();
-    match plan {
-        Plan::Run { git_ref } => run_update_command(method, &git_ref).await?,
-        Plan::Print { git_ref, why } => {
-            println!("{}", why.why());
-            println!("copy and run this command yourself to update:");
-            println!("{}", method.update_command(&git_ref)?);
-            // Nothing is installed yet for the daemon to follow.
-            return Ok(());
-        }
-        Plan::InPlace(update) => update_in_place(method, &update, &mut terminal).await?,
-    }
-    if let Some(watched) = watched {
-        if let Err(error) = watched.follow(&mut output).await {
-            eprintln!(
-                "warning: could not follow the running rho daemon: {error:#}; `rho daemon restart` moves it to the updated rho"
-            );
-        }
-    }
-    Ok(())
-}
-
 /// Replaces the running rho, installed by `method`, with `update`'s
 /// release, saying so to `report`.
-async fn update_in_place(
+pub(crate) async fn update_in_place(
     method: InstallMethod,
     update: &UpdateInfo,
     report: &mut impl Report,
@@ -594,29 +539,6 @@ async fn update_in_place(
     Ok(())
 }
 
-#[cfg(windows)]
-async fn run_update_command(method: InstallMethod, _git_ref: &str) -> anyhow::Result<()> {
-    // Unreachable: on Windows `InstallMethod::updater` chooses
-    // `Updater::Command` only for the daemon's update of a Scoop install.
-    anyhow::bail!("rho runs no {} update command on Windows", method.label())
-}
-
-#[cfg(not(windows))]
-async fn run_update_command(method: InstallMethod, git_ref: &str) -> anyhow::Result<()> {
-    let status = update_command(method, git_ref, &Lookups::OfThisProcess, None)?
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-        .await
-        .with_context(|| format!("failed to run {} update command", method.label()))?;
-
-    if !status.success() {
-        anyhow::bail!("{} update command exited with {status}", method.label());
-    }
-    Ok(())
-}
-
 /// What `rho update` does for `method`, as the update notice says it.
 fn update_action_label(method: InstallMethod) -> &'static str {
     match method.updater(By::RhoUpdate) {
@@ -630,7 +552,7 @@ fn update_action_label(method: InstallMethod) -> &'static str {
 /// given, as the daemon's update runs it in the user's login environment,
 /// and with this process's otherwise.
 #[cfg(not(windows))]
-fn update_command(
+pub(crate) fn update_command(
     method: InstallMethod,
     git_ref: &str,
     lookups: &Lookups,

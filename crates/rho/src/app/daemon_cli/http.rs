@@ -4,14 +4,17 @@
 use anyhow::Context as _;
 use rho_protocol::ClientEnvironment;
 
-use super::{
-    bridge::{CUT_OFF_CLOSE, CUT_OFF_DRAIN},
-    bridge_store,
-    server::{serve_http, HttpOptions, RECHECK_INTERVAL},
-    tokens::DaemonTokenSet,
-};
 use crate::{
-    app::{http_upgrade, mcp_server::token_store},
+    app::{
+        daemon_http::{
+            bridge::{CUT_OFF_CLOSE, CUT_OFF_DRAIN},
+            bridge_store,
+            server::{serve_http, HttpOptions, RECHECK_INTERVAL},
+            tokens::DaemonTokenSet,
+        },
+        http_upgrade,
+        mcp_server::token_store,
+    },
     cli::{BridgeSetupArgs, Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand},
 };
 use rho_daemon_link::daemon::DaemonPaths;

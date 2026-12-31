@@ -229,9 +229,9 @@ async fn a_person_takes_over_whatever_tools_the_agent_has() {
         let config = Config::with_test_model();
         let with = |capabilities: &[ToolCapability]| {
             AppToolSet::new(
-                crate::tools::sessions::host(),
+                crate::tools::sessions::host(crate::usage::ledger(cfg!(test))),
                 &config,
-                RuntimeDiagnostics::new(&config, crate::usage::ledger()),
+                RuntimeDiagnostics::new(&config, crate::usage::ledger(cfg!(test))),
                 ToolSetOptions::new(AgentCapabilities::new(
                     capabilities.iter().cloned().collect(),
                 ))

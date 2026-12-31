@@ -275,7 +275,7 @@ impl Asked {
                 prompt_cache_key: None,
             },
             usage,
-            crate::usage::default_recording().await,
+            crate::usage::ledger(cfg!(test)).recording().await,
             /*first_attempt_index*/ 1,
             |event| match event {
                 ProviderStreamEvent::Model(ModelEvent::Stopped(ModelStopReason::MaxTokens)) => {
