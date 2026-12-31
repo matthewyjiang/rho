@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.23.2](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.23.1...rho-providers-v3.23.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* **providers:** keep the system prompt in the cache on newer GPT models ([#3415](https://github.com/matthewyjiang/rho/issues/3415)) ([7332063](https://github.com/matthewyjiang/rho/commit/733206322204f60200760cc21e877b1b9d643b33))
+
 ## [3.23.1](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.23.0...rho-providers-v3.23.1) (2026-12-28)
 
 

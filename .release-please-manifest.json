@@ -1,7 +1,7 @@
 {
-  "crates/rho": "3.40.0",
+  "crates/rho": "3.41.0",
   "crates/rho-sdk": "6.13.1",
-  "crates/rho-providers": "3.23.1",
+  "crates/rho-providers": "3.23.2",
   "crates/rho-tools": "2.39.0",
   "crates/rho-protocol": "1.40.0",
   "crates/rho-a2ui": "0.3.0",

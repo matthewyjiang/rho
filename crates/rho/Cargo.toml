@@ -1,6 +1,6 @@
 [package]
 name = "rho-coding-agent"
-version = "3.40.0"
+version = "3.41.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Lightning-fast coding agents, on all your machines, with any model"
@@ -26,7 +26,7 @@ rho-host-process = { path = "internal/rho-host-process" }
 rho-local-ipc = { path = "internal/rho-local-ipc" }
 rho-workflow = { path = "internal/rho-workflow" }
 rho-sdk = { version = "6.13.1", path = "../rho-sdk" }
-rho-providers = { version = "3.23.1", path = "../rho-providers", default-features = false }
+rho-providers = { version = "3.23.2", path = "../rho-providers", default-features = false }
 rho-tools = { version = "2.39.0", path = "../rho-tools", package = "rho-agent-tools" }
 # `push-seal`: the push sender seals notifications with it. It is also what
 # runs rho-protocol's seal tests and published vector in the workspace suite.
