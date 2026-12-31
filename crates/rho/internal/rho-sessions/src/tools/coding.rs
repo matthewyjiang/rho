@@ -70,7 +70,7 @@ pub(super) fn sdk_bundles(
             .map(|tool: &Arc<dyn rho_sdk::tool::Tool>| format!("`{}`", tool.spec().name))
             .collect();
         let summary = format!(
-            "{}: files and commands inside a script, except in plan mode; outside a script, use your own tools",
+            "{}: files and commands inside a script, in plan mode only the reading tools your definition lists; outside a script, use your own tools",
             names.join(", ")
         );
         bundles.push(StaticToolBundle::script_only(scripted, summary));

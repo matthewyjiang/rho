@@ -22,7 +22,8 @@
 //! `get_search_content`. It keeps its own files, shell, web search, page
 //! reader and checklist: rho's file and shell tools and `fetch_content` are
 //! for its scripts alone (`agent::scripts_only`), the former only in a mode
-//! that lets it run commands, and `todo` stays out. agy, which has no page
+//! that lets it run commands, except those its definition lists that read
+//! files ([`RhoTools::file_reads`]), and `todo` stays out. agy, which has no page
 //! reader or checklist, is declared rho's `fetch_content` and `todo`, whose
 //! checklist shows as the session's plan. A script's calls run on the
 //! session's tool host too, so they ask and are refused as the agent's own
@@ -147,9 +148,9 @@ pub use client::CLAUDE_MCP_DESCRIPTION_LIMIT;
 use delivery::{TurnDelivery, TurnMailbox};
 
 /// What the agent on `runtime` of a definition that grants `reach`, and
-/// lists `file_reads`, is served of `available`, the host tools the session's config leaves it, on
-/// clients that show `questions` or not: no wider grant than its
-/// definition's.
+/// lists `file_reads`, is served of `available`, the host tools the
+/// session's config leaves it, on clients that show `questions` or not: no
+/// wider grant than its definition's.
 fn served_capabilities(
     runtime: AgentRuntime,
     available: &AgentCapabilities,
@@ -546,7 +547,7 @@ pub struct ServedTools {
     report: Option<StarterReport>,
     /// The agent's MCP client.
     client: McpClient,
-    /// Claude's tools for those of rho's its instructions name.
+    /// The runtime's own tools for those of rho's its instructions name.
     own_names: Option<OwnNames>,
     /// Rho's tools that read files, of those its definition lists.
     file_reads: AgentCapabilities,
