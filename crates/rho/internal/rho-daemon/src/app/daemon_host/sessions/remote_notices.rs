@@ -263,11 +263,8 @@ impl Sessions {
             reach.received.delivered(kept.id);
             return;
         };
-        let starter = self.loaded().get(&to).cloned();
-        if let Some(inbox) = starter
-            .as_ref()
-            .and_then(|starter| starter.peer_wake.inbox())
-        {
+        let starter = self.links_at(&Addressed::Here(to));
+        if let Some(inbox) = starter.as_ref().and_then(|starter| starter.inbox()) {
             tell_kept_into(reach, inbox, kept);
         }
     }

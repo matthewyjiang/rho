@@ -184,6 +184,8 @@ pub struct SessionInboxes {
     pub browser: Option<SessionBrowser>,
     /// The ended work the agent has yet to be told of.
     pub lost_work: LostInbox,
+    /// Where the daemon tells the session of the turns it starts in others.
+    pub peers: PeerInbox,
 }
 
 /// Whose agent the tools are served to.
@@ -329,19 +331,22 @@ impl ToolsSetup {
             diagnostics.attach_hooks(hooks);
         }
         let tracker = WorkflowRunTracker::new();
-        let (pull_requests, triggers, browser, lost_work) = match inboxes.map(|open| open()) {
+        let (pull_requests, triggers, browser, lost_work, peers) = match inboxes.map(|open| open())
+        {
             Some(SessionInboxes {
                 pull_requests,
                 triggers,
                 browser,
                 lost_work,
+                peers,
             }) => (
                 Some(inbox_for(idle, pull_requests)),
                 Some(triggers),
                 browser,
                 Some(lost_work),
+                peers,
             ),
-            None => (None, None, None, None),
+            None => (None, None, None, None, PeerInbox::default()),
         };
         let options = ToolSetOptions::new(capabilities)
             .scripts_only(scripts_only(runtime))
@@ -390,7 +395,7 @@ impl ToolsSetup {
         // Only a session the daemon wakes hears of the turns it starts in
         // other sessions, as a Rho session (see `peer_wake`).
         let peers = match idle {
-            IdleDelivery::WakeTurn => Some(PeerInbox::default()),
+            IdleDelivery::WakeTurn => Some(peers),
             IdleDelivery::NextPrompt | IdleDelivery::HoldRun => None,
         };
         if let Some(inbox) = &peers {

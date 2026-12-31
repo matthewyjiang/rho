@@ -200,17 +200,17 @@ impl Sessions {
         let Some(HeldBy { session, passed_by }) = held_by else {
             return;
         };
-        let holder = self.loaded_at(&session);
+        let holder = self.links_at(&session);
         let Some((holder, inbox)) = holder
-            .filter(|holder| self.jobs.may_act_on_sessions(&holder.job).is_ok())
+            .filter(|holder| self.jobs.may_act_on_sessions(holder.job()).is_ok())
             .and_then(|holder| {
-                let inbox = holder.peer_wake.inbox()?.clone();
+                let inbox = holder.inbox()?.clone();
                 Some((holder, inbox))
             })
         else {
             return;
         };
-        let to = holder.peer_wake.owner();
+        let to = holder.owner();
         let from = asking.feed.holder_of(request);
         if from.as_ref() == Some(to) {
             return;
@@ -230,9 +230,7 @@ impl Sessions {
                 passed_up,
             );
         }
-        holder
-            .peer_wake
-            .hold_questions(asking, moved.into_iter().map(|(request, _)| request));
+        holder.hold_questions(asking, moved.into_iter().map(|(request, _)| request));
     }
 }
 

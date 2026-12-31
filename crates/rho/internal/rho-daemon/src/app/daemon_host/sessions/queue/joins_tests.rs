@@ -185,7 +185,7 @@ async fn a_turn_tells_the_first_two_senders_it_read() {
     let Entered::Started(turn) = entered else {
         panic!("an idle session starts the turn");
     };
-    first.peer_wake.heard_message_from(target.address());
+    first.peer_wake.links.heard_message_from(target.address());
     let hops = || sessions.jobs.hops_sent(&first.job, &target.address());
     for (index, sender) in [&first, &first, &second, &third].into_iter().enumerate() {
         let waits = Arc::new(Message {
@@ -204,17 +204,18 @@ async fn a_turn_tells_the_first_two_senders_it_read() {
         target.queue_staged(&waits.turn, &SteerId::new(waits.turn.as_str()));
         if index == 0 {
             assert_eq!(hops(), 0);
-            assert!(target.peer_wake.owed().is_none());
+            assert!(target.peer_wake.links.owed().is_none());
         }
         let shown = (waits.turn.clone(), MessageId::new(waits.turn.as_str()));
         target.queued_shown(&turn.id, vec![shown.clone()]);
         target.queued_was_read(&shown.0, &turn.id, shown.1);
-        assert!(target.peer_wake.heard_from(&sender.address()));
+        assert!(target.peer_wake.links.heard_from(&sender.address()));
     }
     assert_eq!(hops(), 2);
-    let wake = &target.peer_wake;
+    let wake = &target.peer_wake.links;
     assert_eq!(wake.owed().as_ref().unwrap().starter(), &first.address());
-    let (other, _) = wake
+    let (other, _) = target
+        .peer_wake
         .prompted(&TurnEnd::Cancelled, /*outcome*/ None)
         .unwrap();
     assert_eq!(other.starter(), &second.address());

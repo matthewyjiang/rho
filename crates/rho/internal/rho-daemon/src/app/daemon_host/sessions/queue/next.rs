@@ -169,8 +169,8 @@ impl Sessions {
         let Some(sender) = message.prompter().filter(|_| message.owed) else {
             return;
         };
-        let loaded = self.loaded_at(sender);
-        let inbox = loaded.as_ref().and_then(|sender| sender.peer_wake.inbox());
+        let links = self.links_at(sender);
+        let inbox = links.as_ref().and_then(|sender| sender.inbox());
         if let Some(inbox) = inbox {
             // The turn the last daemon's end cut off owes its end too, which
             // this tells in its place. Nothing else keeps the notice: a

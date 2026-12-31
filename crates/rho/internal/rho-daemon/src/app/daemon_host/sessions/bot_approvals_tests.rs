@@ -151,7 +151,7 @@ async fn only_the_person_answers_and_once() {
     );
     assert_eq!(open(&session).len(), 1);
     // It stays loaded for its answer.
-    assert!(session.has_bot_approvals() && session.waits_on_word());
+    assert!(session.has_bot_approvals() && session.word_keeps().next().is_some());
 
     let no = || InputAnswer::Deny { reason: None };
     asking.answers(&session, no()).await.unwrap();
@@ -195,7 +195,7 @@ async fn a_question_follows_the_chat_until_it_is_withdrawn() {
     let second = asking.session(BotPlace::Chat).await;
     asking.sessions.show_bot_approvals_now(&asking.bots).await;
     assert_eq!((open(&first).len(), open(&second).len()), (0, 1));
-    assert!(!first.waits_on_word());
+    assert!(first.word_keeps().next().is_none());
 
     // The answer comes before the chat hears that it was withdrawn.
     let channel = Part::Channel(CHANNEL);

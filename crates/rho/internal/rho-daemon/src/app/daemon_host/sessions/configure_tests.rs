@@ -4,17 +4,15 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire, ContentBlock, SessionChange, SessionConfigureParams, SessionPromptParams,
 };
-use rho_sdk::provider::ScriptedProvider;
 use tempfile::TempDir;
 use tokio::time::timeout;
 
 use crate::app::daemon_host::{
     jobs::{JobRegistry, JobState, JobStore},
     sessions::{
-        handoff_test_support::{answer, answered_session, model},
         stopping,
         test_sessions::{load, Load},
-        Entered, Held, Hold, LoadedSession, OpenWith, Sessions,
+        Held, Hold, LoadedSession, Sessions,
     },
     wire::session_to_wire,
 };
@@ -115,7 +113,7 @@ async fn a_prompt_sent_while_a_change_waits_runs_after_it() {
         (
             Some(Hold::Configuring {
                 queued: NonZeroUsize::MIN,
-                switch: None,
+                switch: false,
             }),
             JobState::Running,
             Ok(wire::PermissionMode::Plan),
@@ -205,62 +203,10 @@ async fn nothing_queues_behind_a_switch_to_another_runtime() {
             busy,
             Some(Hold::Configuring {
                 queued: NonZeroUsize::MIN,
-                switch: None
+                switch: false
             }),
             Ok(())
         )
-    );
-}
-
-// Covers: a turn the daemon starts while a switch to another runtime is
-// queued, for a result or a turn a restart cut short, still starts, rather
-// than leaving that work undone, and the switch refuses to move past it
-// rather than unload the session under it. The session has a reply to hand
-// off, so only that refusal answers before the handoff would run.
-// Owner: daemon session settings.
-#[tokio::test]
-async fn a_switch_refuses_to_move_past_a_turn_the_daemon_starts_behind_it() {
-    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let sessions = new_sessions(&home);
-    let replied = ScriptedProvider::new(model("rho"), [answer("done")]);
-    let session = answered_session(&sessions, &root, replied).await;
-    let previous_turn = session.engine.try_lock().unwrap();
-    let switch = sessions.configure(SessionConfigureParams {
-        session: session_to_wire(session.id.clone()),
-        change: SessionChange::Model {
-            model: wire::ModelRef {
-                provider: "antigravity".into(),
-                model: "gemini-3-pro".into(),
-            },
-            auth: None,
-            setup: false,
-        },
-    });
-    tokio::pin!(switch);
-    assert!(futures_util::poll!(switch.as_mut()).is_pending());
-
-    let with = OpenWith::of_open(&session, sessions.jobs.grant_of(&session.job).unwrap());
-    let started = matches!(
-        sessions.start_turn(
-            &session,
-            &mut session.turn(),
-            &with,
-            /*key*/ None,
-            /*limit*/ None,
-            Some(rho_protocol::PromptedBy::Person)
-        ),
-        Ok(Entered::Started(_))
-    );
-    drop(previous_turn);
-    let switched = timeout(TEST_BUDGET, switch)
-        .await
-        .expect("the switch is answered")
-        .map(|_| ())
-        .map_err(|error| error.code);
-
-    assert_eq!(
-        (started, switched),
-        (true, Err(wire::ErrorCode::InvalidParams.code()))
     );
 }
 

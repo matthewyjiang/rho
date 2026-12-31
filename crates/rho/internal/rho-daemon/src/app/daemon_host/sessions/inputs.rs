@@ -738,13 +738,13 @@ impl LoadedSession {
         // The starter could not answer a question for the user alone, so
         // it is told of none, as of no approval.
         questions.retain(|(id, _)| !inputs.is_user_only(*id));
-        let owed = self.peer_wake.owed();
+        let owed = self.peer_wake.links.owed();
         // Nor one it may not answer: it did not start this session, or may
         // not act on sessions. One on another machine hears through its
         // outbox instead (see `remote_notices`), once the job follows.
         let told = owed
             .as_ref()
-            .filter(|_| !questions.is_empty())
+            .filter(|owed| !questions.is_empty() && owed.is_heard())
             .and_then(|owed| Some((owed, self.jobs.may_answer(&self.job, owed.starter()).ok()?)));
         if let Some((owed, starter_id)) = told {
             super::peer_wake::mark_told(&mut events, &questions, starter_id);

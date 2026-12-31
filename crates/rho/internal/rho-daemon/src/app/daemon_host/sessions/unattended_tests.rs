@@ -558,7 +558,7 @@ async fn only_a_session_with_an_opening_shows_that_it_could_not_be_opened() {
             forge.clone(),
         );
         let starter = load(&sessions, &root, Load::Waking).await;
-        let inbox = starter.peer_wake.inbox().expect("the starter hears");
+        let inbox = starter.peer_wake.links.inbox().expect("the starter hears");
         let job = JobRecord {
             workspace: root.path().join("gone"),
             ..session_job(opening)

@@ -471,9 +471,7 @@ impl Sessions {
         limit: Option<&SessionLimit>,
     ) -> Result<Entered, RpcError> {
         session.check_chat_prompt(message.prompted_by(), message.has_nobody_there())?;
-        // A turn the daemon starts may still queue behind a switch, which
-        // refuses to move past it.
-        Hold::admits_prompt(turn.hold)?;
+        Hold::admits_turn(turn.hold)?;
         // Checked and counted under the prompted session's turn lock, so its
         // prompts count one at a time.
         let tally = self.tally(message.sender(), message.prompter(), session)?;
@@ -538,7 +536,7 @@ impl Sessions {
         prompted_by: Option<PromptedBy>,
     ) -> Result<Entered, RpcError> {
         // The turn queues on the runtime behind the changes, so they apply
-        // first, the prompt waiting for them; not behind a switch under way.
+        // first, the prompt waiting for them; not behind a switch.
         Hold::admits_turn(turn.hold)?;
         // Before anything of the session changes: its job, its feed, and
         // the clients attached to it stay as they were.
@@ -606,7 +604,7 @@ impl Sessions {
                 // it heard from nobody yet (see `peer_hops`).
                 let claim = message.and_then(|message| message.claim.as_ref());
                 self.owe_for_turn(session, &id, claim);
-                session.peer_wake.turn_began();
+                session.peer_wake.links.turn_began();
                 (budget, grant)
             }
             Err(StartTurnError::Busy) => match turn.kind {

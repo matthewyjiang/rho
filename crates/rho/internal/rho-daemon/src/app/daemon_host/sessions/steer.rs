@@ -161,7 +161,7 @@ impl Sessions {
             // A turn that ended since, as one cancelled, owes nothing.
             let slot = session.turn();
             if slot.active.as_ref() == Some(&turn) {
-                session.peer_wake.heard_message_from(prompter.clone());
+                session.peer_wake.links.heard_message_from(prompter.clone());
                 match (prompter, &query.idempotency_key) {
                     // Only a session here registers a key to hear by.
                     (Addressed::There(_), _) => self.asked_more(&session, prompter),

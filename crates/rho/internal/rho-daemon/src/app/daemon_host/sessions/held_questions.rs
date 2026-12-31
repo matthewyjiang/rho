@@ -19,7 +19,7 @@
 //! A question whose session still has a notice waiting in the holder's
 //! inbox, which no turn of the holder took, stays with the holder: the
 //! turn that takes the notice moves it on as it ends. A holder that is gone
-//! gives each question it holds to the person (see `PeerWake`'s drop).
+//! gives each question it holds to the person (see `PeerLinks`' drop).
 //! Each move tells the asking session's clients
 //! ([`rho_protocol::SessionEvent::InputHolderChanged`]). A person may
 //! answer a held question first, from the asking session.
@@ -32,7 +32,9 @@ use std::sync::Arc;
 
 use rho_protocol as wire;
 
-use super::{super::jobs::HeldBy, inputs::Inputs, peer_wake::ask_of, LoadedSession};
+use super::{
+    super::jobs::HeldBy, inputs::Inputs, peer_links::PeerLinks, peer_wake::ask_of, LoadedSession,
+};
 use rho_sessions::app::peer_sessions::PassedUp;
 
 /// Whether a move of held questions outlives the daemon.
@@ -97,26 +99,27 @@ impl LoadedSession {
     /// it reports to while that session is loaded (see
     /// `PeerWake::report_target`), when that session may act on sessions,
     /// else to the person. Call as the turn ends.
-    pub(super) fn pass_on_held(&self, note: Option<String>, starter: Option<Arc<LoadedSession>>) {
-        let held = self.peer_wake.take_held_questions();
+    pub(super) fn pass_on_held(&self, note: Option<String>, starter: Option<Arc<PeerLinks>>) {
+        let held = self.peer_wake.links.take_held_questions();
         if held.is_empty() {
             return;
         }
         let up = starter
-            .filter(|starter| self.jobs.may_act_on_sessions(&starter.job).is_ok())
+            .filter(|starter| self.jobs.may_act_on_sessions(starter.job()).is_ok())
             .and_then(|starter| {
-                let inbox = starter.peer_wake.inbox()?.clone();
+                let inbox = starter.inbox()?.clone();
                 Some((starter, inbox))
             });
-        let holder = self.peer_wake.owner();
+        let holder = self.peer_wake.links.owner();
         for (asking, requests) in held {
             // No turn of this session saw it yet.
             if self
                 .peer_wake
+                .links
                 .inbox()
                 .is_some_and(|inbox| inbox.holds_notice_of(&asking.address()))
             {
-                self.peer_wake.hold_questions(&asking, requests);
+                self.peer_wake.links.hold_questions(&asking, requests);
                 continue;
             }
             let Some((starter, inbox)) = &up else {
@@ -131,7 +134,7 @@ impl LoadedSession {
             let moved = asking.give_held(
                 &requests,
                 Some(holder),
-                Some(starter.peer_wake.owner()),
+                Some(starter.owner()),
                 Kept::Saved(Some(held_by)),
             );
             if moved.is_empty() {
@@ -154,9 +157,7 @@ impl LoadedSession {
                     }),
                 );
             }
-            starter
-                .peer_wake
-                .hold_questions(&asking, moved.into_iter().map(|(request, _)| request));
+            starter.hold_questions(&asking, moved.into_iter().map(|(request, _)| request));
         }
     }
 }

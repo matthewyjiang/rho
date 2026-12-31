@@ -364,31 +364,19 @@ impl LoadedSession {
             .collect()
     }
 
-    /// Whether the session waits on word only it, loaded, takes or gives,
+    /// The word the session waits on that only it, loaded, takes or gives,
     /// which unloading it would drop: peer notices it has not heard, word
     /// of its work it owes its starter, which it waits loaded to report, or
     /// its own questions, answerable only while it is loaded.
-    pub(super) fn waits_on_word(&self) -> bool {
-        self.word_keeps().next().is_some()
-    }
-
-    /// [`Self::waits_on_word`], also during a turn, which owes its starter
-    /// word until it ends.
-    pub(super) fn waits_on_others(&self) -> bool {
-        self.word_keeps()
-            .any(|word| !matches!(word, KeptBy::OwedWord))
-    }
-
-    /// The word the session waits on, as [`Self::waits_on_word`] says.
-    fn word_keeps(&self) -> impl Iterator<Item = KeptBy> {
-        let inbox = self.peer_wake.inbox();
+    pub(super) fn word_keeps(&self) -> impl Iterator<Item = KeptBy> {
+        let inbox = self.peer_wake.links.inbox();
         let own_questions = self.own_questions.as_ref();
         holding([
             (
                 KeptBy::AwaitedWord,
                 inbox.is_some_and(PeerInbox::outstanding),
             ),
-            (KeptBy::OwedWord, self.peer_wake.owes_word()),
+            (KeptBy::OwedWord, self.peer_wake.links.owes_word()),
             (
                 KeptBy::OwnQuestion,
                 own_questions.is_some_and(OwnQuestions::outstanding),

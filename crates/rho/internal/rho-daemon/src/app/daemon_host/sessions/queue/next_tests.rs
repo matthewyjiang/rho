@@ -416,7 +416,7 @@ async fn a_prompt_waits_with_a_persons_held_message_across_restart() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let (sessions, target) = answered(&root, &home).await;
     let sender = load(&sessions, &root, Load::Waking).await;
-    let inbox = sender.peer_wake.inbox().unwrap();
+    let inbox = sender.peer_wake.links.inbox().unwrap();
     let held = message("later", Owner::Person);
     target.queue.add(&held).unwrap();
     stop(&sessions, &target).await;
@@ -448,7 +448,7 @@ async fn a_sender_hears_why_its_message_is_held() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let (sessions, target) = answered(&root, &home).await;
     let sender = load(&sessions, &root, Load::Waking).await;
-    let inbox = sender.peer_wake.inbox().unwrap();
+    let inbox = sender.peer_wake.links.inbox().unwrap();
     let sent = |text| message(text, Owner::Session(sender.address()));
     target.queue.add(&sent("quiet")).unwrap();
     stop(&sessions, &target).await;
@@ -510,7 +510,7 @@ async fn a_sender_hears_that_its_message_does_not_run_on() {
     assert_eq!(sessions.queues.cut_off(&id), Some(CutOff::RunsOn));
 
     let heard = || {
-        let inbox = sender.peer_wake.inbox().unwrap();
+        let inbox = sender.peer_wake.links.inbox().unwrap();
         let mut taken = inbox.take();
         let heard: Vec<_> = taken
             .notices

@@ -189,7 +189,7 @@ impl DaemonView {
                 && *self.start.borrow() == PromptStart::Pending
                 && !self.waited
             {
-                self.session.peer_wake.forget();
+                self.session.peer_wake.links.forget();
                 self.session
                     .jobs
                     .forget_prompter(&self.session.job, &self.turn);

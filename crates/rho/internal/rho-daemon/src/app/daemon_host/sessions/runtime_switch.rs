@@ -9,6 +9,10 @@
 //! or is refused; the runtime's own agent takes over only from rho's plain
 //! one (`open_agent::bind_switched_agent`).
 //!
+//! The sessions it started work on: what they tell it and ask it moves to the
+//! reopened session (`peer_links.rs`). From the request on no turn starts on
+//! the session, and prompts wait in its queue, which outlives the reopen.
+//!
 //! A turn that only waits to send a request again makes way for the switch,
 //! and goes on where that leaves the session (`make_way.rs`).
 //!
@@ -30,6 +34,7 @@ use super::{
     capabilities,
     engine::Engine,
     grant::OpenWith,
+    kept_loaded::KeptBy,
     open_agent::bind_switched_agent,
     open_failed::{labels, mode_unsupported},
     reopen::FirstTurn,
@@ -52,11 +57,6 @@ use rho_sessions::{
     hooks::Presence,
     session::{tree::HandoffAgent, Session as StoredSession},
 };
-
-const WORK_NOT_DONE: &str =
-    "wait for or stop the sessions, subagents and background work it started";
-const WAITS_ON_WORD: &str =
-    "it waits on notices, its questions, or word it owes its starter; let it finish first";
 
 /// What a session an agent of another runtime can run brings to the
 /// switch, once [`Sessions::switchable`] found nothing refuses it.
@@ -133,20 +133,13 @@ impl Sessions {
         } = self
             .switchable(session, runtime, to)
             .map_err(unswitchable)?;
-        {
-            // Under the turn lock every turn starts under. Only the daemon
-            // starts one behind a queued switch (see `hold::Switch`): for a
-            // result, or one a restart cut short, which runs first. From now
-            // on none starts, so none is left behind when the session is
-            // unloaded.
-            let mut turn = session.turn();
-            if matches!(self.jobs.session_job(&session.id), SessionJob::Busy(_)) {
-                return Err(could_not(
-                    ErrorCode::InvalidParams,
-                    "a turn the daemon started on it runs first; send it again once it ends",
-                ));
-            }
-            held.switch_under_way(&mut turn);
+        // The hold the change was counted with starts no turn behind it, and
+        // those before it are done.
+        if matches!(self.jobs.session_job(&session.id), SessionJob::Busy(_)) {
+            return Err(could_not(
+                ErrorCode::InvalidParams,
+                "a run of it is under way; switch once it has ended",
+            ));
         }
         // The grant the reopen opens it under.
         let grant = self
@@ -241,21 +234,46 @@ impl Sessions {
         if let Some(why) = runtimes::unavailable(to, &session.environment.current()) {
             return Err(why);
         }
-        if self.jobs.session_started_in_progress(&session.id) {
-            return Err(WORK_NOT_DONE.to_owned());
+        // They live in the old engine, which the switch ends.
+        if let Some(runs) = self.jobs.runs_of(&session.id).listed() {
+            return Err(format!(
+                "it still runs {runs}; switch once that has ended, or stop it first"
+            ));
         }
-        if session.waits_on_others() {
-            return Err(WAITS_ON_WORD.to_owned());
-        }
-        Ok(())
+        session.word_keeps().try_for_each(|word| match word {
+            // It moves with the session (see `peer_links`), to an agent that
+            // is served the tools that hear it.
+            KeptBy::AwaitedWord if to == AgentRuntime::Devin => Err(
+                "it waits to hear from a session it started or prompted, which Devin can't; switch once it has"
+                    .to_owned(),
+            ),
+            KeptBy::OwnQuestion => Err(
+                "it waits for the answer to a question it asked; answer it, then switch".to_owned(),
+            ),
+            KeptBy::BotApproval => Err(
+                "it waits for an approval the bot asked for; answer it, then switch".to_owned(),
+            ),
+            // They move with it too.
+            KeptBy::AwaitedWord | KeptBy::OwedWord => Ok(()),
+            // None is word it waits on: a turn or a change runs first, its
+            // background work is `switchable`'s to judge, and its queue and
+            // clients outlive the reopen.
+            KeptBy::Turn
+            | KeptBy::Hold
+            | KeptBy::Guest
+            | KeptBy::BackgroundWork
+            | KeptBy::RuntimeInUse
+            | KeptBy::Queue
+            | KeptBy::Client
+            | KeptBy::QuietCompaction => Ok(()),
+        })
     }
 
     /// What `session`, which `runtime` runs, brings to a switch to the agent
     /// of runtime `to`, or why it cannot move: it is not saved in a
     /// folder of its own, it holds what that agent does not take, as an open
-    /// on such an agent refuses, or it waits on what the agent could not
-    /// take over: work it started that is not done, or word the idle
-    /// unload would not drop either ([`LoadedSession::waits_on_word`]).
+    /// on such an agent refuses, or background work it started is not
+    /// done, which the agent could not take over.
     fn switchable(
         &self,
         session: &LoadedSession,
@@ -274,10 +292,9 @@ impl Sessions {
             return refused(&why.to_string());
         }
         if runtime.has_background_work(CountedWork::Results) {
-            return refused(WORK_NOT_DONE);
-        }
-        if session.waits_on_word() {
-            return refused(WAITS_ON_WORD);
+            return refused(
+                "background work it started still runs or has a result it hasn't read; wait for it or stop it, then switch",
+            );
         }
         let Some(folder) = StoredSession::agent_dir(stored) else {
             return refused("the session was saved before sessions had folders, so it has nowhere to keep the agent's files");
@@ -377,6 +394,7 @@ impl Sessions {
         };
         // From before it is unloaded.
         let open = self.begin_open();
+        let _moving = self.moving.begin(&session.peer_wake.links);
         {
             let mut turn = session.turn();
             if !self.evict(&mut [(id, session, &mut *turn)]) {

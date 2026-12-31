@@ -23,55 +23,24 @@ pub(super) enum Hold {
     /// is a `switch`.
     Configuring {
         queued: NonZeroUsize,
-        /// Where the one of them that moves the session to another runtime,
-        /// if one does, has got to.
-        switch: Option<Switch>,
+        /// Whether one of them moves the session to another runtime, which
+        /// unloads it. No turn starts and no change queues behind that one,
+        /// since none would reach the reopened session; what comes meanwhile
+        /// waits for it.
+        switch: bool,
     },
     /// A delete is unloading the session to delete its files; no turn
     /// starts and no change queues meanwhile.
     Deleting,
 }
 
-/// Where a switch to another runtime, which unloads the session, has got
-/// to. No prompt or change queues behind one, since none would reach the
-/// reopened session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Switch {
-    /// Waiting for the session's runtime: a turn the daemon starts, for a
-    /// result or one a restart cut short, still queues, and the switch,
-    /// once it has the runtime, refuses to move past it.
-    Queued,
-    /// It has the runtime and found no turn behind it: no turn starts,
-    /// what the daemon would start waiting for the reopened session.
-    UnderWay,
-}
-
 impl Hold {
-    /// `Ok` when a person's prompt may start a turn on a session `hold`
-    /// holds, if anything does.
-    pub(super) fn admits_prompt(hold: Option<Self>) -> Result<(), RpcError> {
-        match hold {
-            None | Some(Self::Configuring { switch: None, .. }) => Ok(()),
-            Some(Self::Configuring {
-                switch: Some(_), ..
-            }) => Err(switching()),
-            Some(Self::Deleting) => Err(being_deleted()),
-        }
-    }
-
-    /// `Ok` when any turn, a person's or the daemon's, may start on a
-    /// session `hold` holds, if anything does.
+    /// `Ok` when a turn, a prompt's or the daemon's, may start on a session
+    /// `hold` holds, if anything does.
     pub(super) fn admits_turn(hold: Option<Self>) -> Result<(), RpcError> {
         match hold {
-            None
-            | Some(Self::Configuring {
-                switch: None | Some(Switch::Queued),
-                ..
-            }) => Ok(()),
-            Some(Self::Configuring {
-                switch: Some(Switch::UnderWay),
-                ..
-            }) => Err(switching()),
+            None | Some(Self::Configuring { switch: false, .. }) => Ok(()),
+            Some(Self::Configuring { switch: true, .. }) => Err(switching()),
             Some(Self::Deleting) => Err(being_deleted()),
         }
     }
@@ -97,7 +66,7 @@ impl Held {
     }
 
     /// [`Self::change`] for a change that moves `session` to another
-    /// runtime, after which no prompt or change queues until it is dropped.
+    /// runtime: no turn starts and no change queues until it is dropped.
     pub(super) fn switch(
         session: &Arc<LoadedSession>,
         turn: &mut TurnSlot,
@@ -114,33 +83,18 @@ impl Held {
             None => NonZeroUsize::MIN,
             Some(Hold::Configuring {
                 queued,
-                switch: None,
+                switch: false,
             }) => queued
                 .checked_add(1)
                 .expect("each queued change is a request in flight"),
-            Some(Hold::Configuring {
-                switch: Some(_), ..
-            }) => return Err(switching()),
+            Some(Hold::Configuring { switch: true, .. }) => return Err(switching()),
             Some(Hold::Deleting) => return Err(being_deleted()),
         };
-        turn.hold = Some(Hold::Configuring {
-            queued,
-            switch: switch.then_some(Switch::Queued),
-        });
+        turn.hold = Some(Hold::Configuring { queued, switch });
         Ok(Self {
             session: Arc::clone(session),
             switch,
         })
-    }
-
-    /// Marks the switch this holds for under way, once it has the
-    /// session's runtime: no turn starts from now on. `turn` is the
-    /// session's turn lock, held. Only a switch's hold gets under way.
-    pub(super) fn switch_under_way(&self, turn: &mut TurnSlot) {
-        debug_assert!(self.switch, "only a switch's hold is under way");
-        if let (true, Some(Hold::Configuring { switch, .. })) = (self.switch, &mut turn.hold) {
-            *switch = Some(Switch::UnderWay);
-        }
     }
 
     /// Holds `session` for its delete. `turn` is `session`'s turn lock,
@@ -162,23 +116,22 @@ impl Drop for Held {
         let mut turn = self.session.turn();
         // Changes and a delete exclude each other, so the hold in place is
         // the kind this one is part of; only the switch sets `switch`.
-        let (hold, refused_turns) = match turn.hold {
-            Some(Hold::Configuring { queued, switch }) => (
+        let hold = match turn.hold {
+            Some(Hold::Configuring { queued, switch }) => {
                 NonZeroUsize::new(queued.get() - 1).map(|queued| Hold::Configuring {
                     queued,
-                    switch: switch.filter(|_| !self.switch),
-                }),
-                self.switch && switch == Some(Switch::UnderWay),
-            ),
-            Some(Hold::Deleting) | None => (None, false),
+                    switch: switch && !self.switch,
+                })
+            }
+            Some(Hold::Deleting) | None => None,
         };
         turn.hold = hold;
         drop(turn);
-        // A switch under way refused the turns that deliver results, so
-        // they are looked for again: on the session, which stays on Rho's
-        // loop, when the switch was refused or failed; the evicted session
-        // of one that moved it starts none.
-        if let (true, Some(wake)) = (refused_turns, &self.session.idle_wake) {
+        // A switch refused the turns that deliver results, so they are looked
+        // for again: on the session, which stays on Rho's loop, when the
+        // switch was refused or failed; the evicted session of one that moved
+        // it starts none.
+        if let (true, Some(wake)) = (self.switch, &self.session.idle_wake) {
             wake.look_again();
         }
         self.session.look_at_queue();

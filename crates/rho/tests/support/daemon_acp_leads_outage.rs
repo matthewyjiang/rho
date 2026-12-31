@@ -32,7 +32,7 @@ const CLAUDES: &str = "Summary by Claude: remember ZEBRA.";
 
 /// The file whose content says how the old model's provider refuses every
 /// request while it exists.
-fn outage(stage: &Stage) -> PathBuf {
+pub(super) fn outage(stage: &Stage) -> PathBuf {
     stage.root.join("outage")
 }
 
@@ -42,7 +42,7 @@ async fn daemon(stage: &Stage) -> (std::process::Child, Client) {
 }
 
 /// [`daemon`] with the fixture in `mode`.
-async fn daemon_in(stage: &Stage, mode: &str) -> (std::process::Child, Client) {
+pub(super) async fn daemon_in(stage: &Stage, mode: &str) -> (std::process::Child, Client) {
     let mut command = stage.sandbox.rho(mode);
     command.env("RHO_AUTOMATION_TEST_OUTAGE", outage(stage));
     stage.sandbox.spawn_daemon(command, &[]).await
@@ -50,7 +50,7 @@ async fn daemon_in(stage: &Stage, mode: &str) -> (std::process::Child, Client) {
 
 /// Scripts process `turn` as the one asked for the summary, which speaks
 /// ACP v1 with rho: it answers [`CLAUDES`], or can't open a session.
-fn script_summary(stage: &Stage, turn: usize, answers: bool) {
+pub(super) fn script_summary(stage: &Stage, turn: usize, answers: bool) {
     let option = |value: &str| json!({"value": value, "name": value});
     let mut script = json!({
         "modes": ["default", "plan", "bypassPermissions"],

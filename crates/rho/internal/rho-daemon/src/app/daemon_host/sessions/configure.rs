@@ -271,7 +271,7 @@ impl Sessions {
             biased;
             () = self.stopping.cancelled() => return Err(stopping()),
             runtime = queued.acquire() => runtime,
-            never = makes_way.ends_retry_waits(&held, switch.as_ref()) => match never {},
+            never = makes_way.ends_retry_waits(switch.as_ref()) => match never {},
         };
         // Answered for the reopened session, unless superseded, which the
         // session, still on Rho's loop, answers below.

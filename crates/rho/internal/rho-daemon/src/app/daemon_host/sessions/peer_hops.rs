@@ -107,7 +107,7 @@ impl Sessions {
     pub(super) fn hop(&self, from: &SessionId, to: &LoadedSession) -> Option<Hop> {
         let from = self.loaded().get(from).cloned()?;
         let to_address = to.address();
-        if !from.peer_wake.heard_from(&to_address) {
+        if !from.peer_wake.links.heard_from(&to_address) {
             return None;
         }
         if self.jobs.started_one_another(&from.job, &to.job) {
@@ -140,7 +140,7 @@ impl Sessions {
         });
         let to = &Addressed::There(to.clone());
         if started_by_from
-            || !from.peer_wake.heard_from(to)
+            || !from.peer_wake.links.heard_from(to)
             || self.jobs.parent_address_of(&from.job).as_ref() == Some(to)
         {
             return Ok(None);
@@ -182,7 +182,7 @@ impl Tally {
                         None => jobs.owe_starter(&to.job, turn, &from),
                     }
                 }
-                to.peer_wake.heard_message_from(from);
+                to.peer_wake.links.heard_message_from(from);
             }
             Self::Person | Self::Untracked => {}
         }
