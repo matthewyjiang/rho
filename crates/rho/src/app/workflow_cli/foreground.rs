@@ -1,10 +1,7 @@
 //! Foreground workflow presentation and terminal lifetime.
 
-use super::{
-    runtime_present::{drive_with_stream, ForegroundEnd, RuntimePresentation},
-    runtime_tui::RunnerTuiAdapter,
-};
-use crate::cli::WorkflowRunFormat;
+use super::runtime_present::{drive_with_stream, ForegroundEnd, RuntimePresentation};
+use crate::{cli::WorkflowRunFormat, tui::workflow::RunnerTuiAdapter};
 use rho_sessions::{
     app::{
         config_repository::ConfigRepository,

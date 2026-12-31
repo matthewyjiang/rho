@@ -345,8 +345,10 @@
         "crates/rho/src/app/bootstrap.rs",
         "crates/rho/src/app/interactive.rs",
         "crates/rho/src/app/interactive_daemon.rs",
+        "crates/rho/src/app/interactive_resume_tests.rs",
         "crates/rho/src/app/model_prompt_cli.rs",
-        "crates/rho/src/app/workflow_cli/runtime_tui.rs"
+        "crates/rho/src/app/workflow_cli.rs",
+        "crates/rho/src/app/workflow_cli/foreground.rs"
       ],
       "reason": "application code also runs without a terminal; only the files that open the TUI may name it"
     },

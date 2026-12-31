@@ -9,8 +9,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use clap::ValueEnum;
-
 use rho_sessions::{
     export::{render_transcript, RenderFormat, TranscriptOptions},
     session::{Session, SessionExport},
@@ -25,7 +23,7 @@ mod transcript;
 const TITLE_SLUG_MAX_CHARS: usize = 40;
 
 /// Supported session export formats.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExportFormat {
     /// Self-contained HTML transcript with rendered Markdown.
     #[default]

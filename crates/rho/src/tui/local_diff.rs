@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::{anyhow, bail, Context};
 
-use crate::git::Reader;
+use rho_git::git::Reader;
 
 /// Git area a changed file belongs to. A path staged and then edited again
 /// appears once in each of Staged and Unstaged.

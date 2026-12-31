@@ -13,6 +13,8 @@ use std::{
 };
 
 use crate::cli::{Cli, WorkflowCommand, WorkflowDocumentFormat, WorkflowRunFormat};
+#[cfg(debug_assertions)]
+use crate::tui::workflow::{show_workflow_matrix, MatrixWorkflowStart};
 use rho_sessions::presentation::label::short_id;
 use rho_sessions::session_environment::SessionEnvironment;
 use rho_workflow::{
@@ -36,8 +38,6 @@ use rho_workflow::driver::{AttemptRecovery, ResetReason};
 mod documents;
 #[path = "workflow_cli/runtime_present.rs"]
 mod runtime_present;
-#[path = "workflow_cli/runtime_tui.rs"]
-mod runtime_tui;
 use documents::{run_status, write_plan};
 mod foreground;
 
@@ -369,7 +369,7 @@ async fn run_frozen_plan(
     config_path: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     #[cfg(debug_assertions)]
-    if runtime_tui::run_matrix(output).await? {
+    if output.is_none() && show_workflow_matrix(MatrixWorkflowStart::Run).await? {
         return Ok(());
     }
     let ops = WorkflowOps::open(
@@ -441,7 +441,7 @@ async fn run_resume(
     config_path: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     #[cfg(debug_assertions)]
-    if runtime_tui::resume_matrix(output).await? {
+    if output.is_none() && show_workflow_matrix(MatrixWorkflowStart::Resume).await? {
         return Ok(());
     }
     let ops = WorkflowOps::open(

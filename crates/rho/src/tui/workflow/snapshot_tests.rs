@@ -40,7 +40,7 @@ fn tui_artifacts_come_from_durable_completions() {
 
     assert_eq!(
         durable_artifacts_for_node(&state, &rho_workflow::TaskInstanceId::root(id)),
-        vec![crate::tui::workflow::ArtifactReference {
+        vec![crate::tui::workflow::event_adapter::ArtifactReference {
             kind: rho_workflow::ArtifactKind::AgentAnswer,
             artifact,
         }]

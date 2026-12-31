@@ -542,6 +542,8 @@ pub(crate) use daemon_launch::{DaemonLaunch, InitialSettings, LaunchChange};
 pub(crate) use daemon_session::DaemonSession;
 pub(crate) use exit_receipt::{print_exit_report, ExitReport};
 pub use herdr_resume::ResumeLaunchOptions;
+#[cfg(test)]
+pub(crate) use herdr_resume::{resume_argv, ResumeSelection};
 #[cfg(debug_assertions)]
 pub(crate) use smoke_injection::seed_matrix_model_cache;
 

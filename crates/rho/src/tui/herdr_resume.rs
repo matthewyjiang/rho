@@ -32,7 +32,7 @@ pub struct ResumeLaunchOptions {
 
 /// The selection a resumed session would get from config alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ResumeSelection {
+pub(crate) struct ResumeSelection {
     pub provider: String,
     pub model: String,
     pub auth: String,
@@ -257,7 +257,7 @@ impl App {
 
 /// `rho [launch options] [pinned selection] --resume <id>`. `configured` is
 /// what config would select; values that match it are left to config.
-pub(super) fn resume_argv(
+pub(crate) fn resume_argv(
     launch: &ResumeLaunchOptions,
     live: &ResumeSelection,
     configured: Option<&ResumeSelection>,

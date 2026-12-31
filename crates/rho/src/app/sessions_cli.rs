@@ -14,7 +14,7 @@ use rho_protocol::{
 use serde::Serialize;
 
 use crate::{
-    cli::SessionsCommand,
+    cli::{ExportFormat, SessionsCommand},
     export::{self, ExportWriteOptions},
 };
 use rho_daemon_link::daemon::ConnectAs;
@@ -68,7 +68,7 @@ fn export_one(
     cwd: &Path,
     id_prefix: &str,
     output: Option<&Path>,
-    format: Option<export::ExportFormat>,
+    format: Option<ExportFormat>,
     force: bool,
 ) -> anyhow::Result<()> {
     let path_arg = output
@@ -79,7 +79,7 @@ fn export_one(
         id_prefix,
         &ExportWriteOptions {
             path_arg: &path_arg,
-            format,
+            format: format.map(Into::into),
             force,
         },
     )?;

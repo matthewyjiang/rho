@@ -1,14 +1,15 @@
 //! Owner adapter that bridges durable runs into the workflow TUI.
 //!
 //! Snapshot projection lives in `tui::workflow::snapshot`. This module only
-//! owns event delivery, cancel, and worker lifecycle. It is the one place in
-//! the workflow CLI that opens the TUI.
+//! owns event delivery, cancel, and worker lifecycle.
 
 use std::{future::Future, pin::Pin, sync::Arc};
 
-use crate::tui::workflow::{
-    self, snapshot, WorkflowAction, WorkflowEvent as TuiEvent, WorkflowEventAdapter,
-    WorkflowProgress, WorkflowSession, WorkflowSnapshot,
+#[cfg(debug_assertions)]
+use super::event_adapter::MatrixWorkflowStart;
+use super::{
+    snapshot, WorkflowAction, WorkflowEvent as TuiEvent, WorkflowEventAdapter, WorkflowProgress,
+    WorkflowSession, WorkflowSnapshot,
 };
 use rho_workflow::driver::RecoveryDecision;
 use rho_workflow::driver::RuntimeError;
@@ -19,35 +20,16 @@ use rho_workflow::{RunId, StoredRun, WorkflowStore};
 /// Shows the debug matrix's workflow run instead of one from the store, when
 /// the matrix asks for it. Says whether it did.
 #[cfg(debug_assertions)]
-pub(super) async fn run_matrix(
-    output: Option<crate::cli::WorkflowRunFormat>,
-) -> anyhow::Result<bool> {
-    show_matrix(workflow::MatrixWorkflowStart::Run, output).await
-}
-
-/// [`run_matrix`] for a resumed run.
-#[cfg(debug_assertions)]
-pub(super) async fn resume_matrix(
-    output: Option<crate::cli::WorkflowRunFormat>,
-) -> anyhow::Result<bool> {
-    show_matrix(workflow::MatrixWorkflowStart::Resume, output).await
-}
-
-#[cfg(debug_assertions)]
-async fn show_matrix(
-    start: workflow::MatrixWorkflowStart,
-    output: Option<crate::cli::WorkflowRunFormat>,
-) -> anyhow::Result<bool> {
-    if output.is_none()
-        && std::env::var_os("RHO_TUI_TEST_MODE").as_deref() == Some(std::ffi::OsStr::new("matrix"))
-    {
-        workflow::run(workflow::matrix_adapter(start)).await?;
+pub(crate) async fn show_workflow_matrix(start: MatrixWorkflowStart) -> anyhow::Result<bool> {
+    if std::env::var_os("RHO_TUI_TEST_MODE").as_deref() == Some(std::ffi::OsStr::new("matrix")) {
+        super::run(super::event_adapter::matrix_adapter(start)).await?;
         return Ok(true);
     }
     Ok(false)
 }
 
-pub(super) struct RunnerTuiAdapter {
+/// Drives a run and shows it on the workflow screen.
+pub(crate) struct RunnerTuiAdapter {
     runner: Arc<WorkflowRunner>,
     store: WorkflowStore,
     rho_home: std::path::PathBuf,
@@ -58,7 +40,7 @@ pub(super) struct RunnerTuiAdapter {
 }
 
 impl RunnerTuiAdapter {
-    pub(super) fn start(
+    pub(crate) fn start(
         runner: Arc<WorkflowRunner>,
         rho_home: std::path::PathBuf,
         run: StoredRun,
@@ -84,10 +66,10 @@ impl RunnerTuiAdapter {
 
     /// Shows the run on the workflow screen until it ends or is left, then
     /// returns it as saved.
-    pub(super) async fn show(self) -> anyhow::Result<StoredRun> {
+    pub(crate) async fn show(self) -> anyhow::Result<StoredRun> {
         let store = WorkflowStore::new(&self.rho_home)?;
         let run_id = self.run_id;
-        workflow::run(Box::new(self)).await?;
+        super::run(Box::new(self)).await?;
         Ok(store.load_run(run_id)?)
     }
 

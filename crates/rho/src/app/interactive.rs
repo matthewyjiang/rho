@@ -206,3 +206,7 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
     tui::print_exit_report(&result?)?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "interactive_resume_tests.rs"]
+mod resume_tests;
