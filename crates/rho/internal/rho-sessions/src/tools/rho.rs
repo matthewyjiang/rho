@@ -1,4 +1,7 @@
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use serde::Deserialize;
 
@@ -12,20 +15,23 @@ use {
     rho_tools::tool::{AppToolFuture, Tool, ToolContext, ToolError, ToolResult, ToolSpec},
 };
 
-/// The `rho` tool, whose `agents` action reads project agents under the
-/// session's `project_trust`.
+/// The `rho` tool: `agents` rereads project/user agents under `project_trust`,
+/// `settings` rereads `config_path` (or the default `config.toml`), and the
+/// rest read the `diagnostics` snapshot.
 pub(super) fn sdk_bundle(
     diagnostics: RuntimeDiagnostics,
     max_output_bytes: usize,
     project_trust: ProjectTrusts,
+    config_path: Option<PathBuf>,
 ) -> super::sdk_registry::StaticToolBundle {
     super::sdk_registry::StaticToolBundle::script_only(
         vec![Arc::new(SdkRho::with_max_output_bytes(
             diagnostics,
             max_output_bytes,
             project_trust,
+            config_path,
         ))],
-        "`rho`: inspect the running harness: its identity, context use, compaction, prompt sources, tools, hooks, config and agent definitions",
+        "`rho`: inspect the running harness: its identity, context use, compaction, prompt sources, tools, hooks, live session config, saved settings, and agent definitions",
     )
 }
 
@@ -34,6 +40,8 @@ pub(super) struct SdkRho {
     max_output_bytes: usize,
     /// The session's project trust.
     project_trust: ProjectTrusts,
+    /// The session's `config.toml` path, if explicitly configured.
+    config_path: Option<PathBuf>,
 }
 
 impl SdkRho {
@@ -43,27 +51,40 @@ impl SdkRho {
             diagnostics,
             rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
             ProjectTrusts::UNTRUSTED,
+            None,
         )
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_config_path(mut self, path: PathBuf) -> Self {
+        self.config_path = Some(path);
+        self
     }
 
     fn with_max_output_bytes(
         diagnostics: RuntimeDiagnostics,
         max_output_bytes: usize,
         project_trust: ProjectTrusts,
+        config_path: Option<PathBuf>,
     ) -> Self {
         Self {
             diagnostics,
             max_output_bytes: max_output_bytes.max(1),
             project_trust,
+            config_path,
         }
     }
 
     fn execute(&self, args: Args, cwd: Option<&Path>) -> Result<ToolOutput, SdkToolError> {
-        respond(&self.diagnostics, &args.action, cwd, self.project_trust)
-            .map(|content| {
-                ToolOutput::text(rho_tools::tool::truncate(content, self.max_output_bytes))
-            })
-            .map_err(|message| SdkToolError::new(ToolErrorKind::InvalidArguments, message))
+        respond(
+            &self.diagnostics,
+            &args,
+            cwd,
+            self.project_trust,
+            self.config_path.as_deref(),
+        )
+        .map(|content| ToolOutput::text(rho_tools::tool::truncate(content, self.max_output_bytes)))
+        .map_err(|message| SdkToolError::new(ToolErrorKind::InvalidArguments, message))
     }
 }
 
@@ -100,15 +121,32 @@ impl SdkTool for SdkRho {
 }
 
 /// Answers one action: `agents` from disk for `cwd`, project ones under
-/// `project_trust`, the rest from the diagnostics snapshot.
+/// `project_trust`, `settings` by rereading `config_path` (or the default
+/// `config.toml`) against `config_wire::agent_schema()`, and the rest from the
+/// diagnostics snapshot.
 fn respond(
     diagnostics: &RuntimeDiagnostics,
-    action: &str,
+    args: &Args,
     cwd: Option<&Path>,
     project_trust: ProjectTrusts,
+    config_path: Option<&Path>,
 ) -> Result<String, String> {
-    if action != crate::diagnostics::AGENTS_ACTION {
-        return diagnostics.response(action);
+    validate_args(args)?;
+    if args.action == crate::diagnostics::SETTINGS_ACTION {
+        let path = match config_path {
+            Some(path) => path.to_path_buf(),
+            None => crate::config::Config::default_path().map_err(|error| error.to_string())?,
+        };
+        return crate::diagnostics::settings::render_file(
+            &path,
+            crate::diagnostics::settings::SettingsFilter {
+                category: clean_filter(args.category.as_deref()),
+                query: clean_filter(args.query.as_deref()),
+            },
+        );
+    }
+    if args.action != crate::diagnostics::AGENTS_ACTION {
+        return diagnostics.response(&args.action);
     }
     let cwd = cwd.ok_or("rho agents action requires a workspace")?;
     let home = rho_other_agents::paths::home_dir();
@@ -121,6 +159,22 @@ fn respond(
     serde_json::to_string_pretty(&report).map_err(|error| error.to_string())
 }
 
+fn clean_filter(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|text| !text.is_empty())
+}
+
+fn validate_args(args: &Args) -> Result<(), String> {
+    if !crate::diagnostics::supports_action(&args.action) {
+        return Err(crate::diagnostics::unsupported_action_error(&args.action));
+    }
+    if args.action != crate::diagnostics::SETTINGS_ACTION
+        && (args.category.is_some() || args.query.is_some())
+    {
+        return Err("category and query are only supported with action 'settings'".into());
+    }
+    Ok(())
+}
+
 fn metadata() -> ToolMetadata {
     ToolMetadata::new().operation(OperationKind::Read)
 }
@@ -128,20 +182,17 @@ fn metadata() -> ToolMetadata {
 fn parse_args(arguments: serde_json::Value) -> Result<Args, SdkToolError> {
     let args: Args = serde_json::from_value(arguments)
         .map_err(|error| SdkToolError::new(ToolErrorKind::InvalidArguments, error.to_string()))?;
-    if crate::diagnostics::supports_action(&args.action) {
-        Ok(args)
-    } else {
-        Err(SdkToolError::new(
-            ToolErrorKind::InvalidArguments,
-            crate::diagnostics::unsupported_action_error(&args.action),
-        ))
-    }
+    validate_args(&args)
+        .map_err(|message| SdkToolError::new(ToolErrorKind::InvalidArguments, message))?;
+    Ok(args)
 }
 
 pub struct Rho {
     diagnostics: RuntimeDiagnostics,
     /// The session's project trust.
     project_trust: ProjectTrusts,
+    /// The session's `config.toml` path, if explicitly configured.
+    config_path: Option<PathBuf>,
 }
 
 impl Rho {
@@ -149,20 +200,30 @@ impl Rho {
         Self {
             diagnostics,
             project_trust,
+            config_path: None,
         }
+    }
+
+    pub fn with_config_path(mut self, path: PathBuf) -> Self {
+        self.config_path = Some(path);
+        self
     }
 }
 
 #[derive(Deserialize)]
 struct Args {
     action: String,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
 }
 
 impl Tool for Rho {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "rho".into(),
-            description: "Inspect the running Rho harness. Request only what you need: info returns runtime identity; context returns token usage; compaction returns context accounting, thresholds, and the last automatic-compaction decisions; prompt_sources returns source paths and byte contributions without contents; tools returns available tool names; hooks returns sanitized hook configuration and activity; config returns sanitized live configuration; agents rereads agent definition files and returns their save directories, each loaded agent's path, and any invalid file with its field and error."
+            description: "Inspect the running Rho harness. Request only what you need: info returns this session's runtime identity; context returns token usage; compaction returns context accounting, thresholds, and the last automatic-compaction decisions; prompt_sources returns source paths and byte contributions without contents; tools returns available tool names; hooks returns sanitized hook configuration and activity; config returns sanitized live configuration this session is running on; settings rereads the saved config.toml and returns every agent setting from the schema with its saved value and whether the file sets it or uses the default (omit filters for a short list; pass category or query for descriptions, allowed values, defaults, source, and when changes apply; returns load errors if the file is invalid; a running session may still use older values until each setting's applies moment); agents rereads agent definition files and returns their save directories, each loaded agent's path, and any invalid file with its field and error."
                 .into(),
             input_schema: serde_json::json!({
                 "type": "object",
@@ -171,6 +232,14 @@ impl Tool for Rho {
                         "type": "string",
                         "description": "Read-only diagnostics action",
                         "enum": crate::diagnostics::ACTIONS
+                    },
+                    "category": {
+                        "type": "string",
+                        "description": "For action 'settings': filter to one settings category id or label (e.g. models, agent, context, tools, git, notifications, providers)"
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "For action 'settings': case-insensitive search word matching setting keys, labels, descriptions, choices, or file-only tables"
                     }
                 },
                 "required": ["action"],
@@ -189,9 +258,10 @@ impl Tool for Rho {
             let args: Args = serde_json::from_value(args)?;
             let content = respond(
                 &self.diagnostics,
-                &args.action,
+                &args,
                 Some(&ctx.cwd),
                 self.project_trust,
+                self.config_path.as_deref(),
             )
             .map_err(ToolError::Message)?;
             Ok(ToolResult::succeeded(id, content))

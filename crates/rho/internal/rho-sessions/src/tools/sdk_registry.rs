@@ -1,6 +1,6 @@
 //! Composes selected SDK tool bundles and shuts them down through one contract.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 #[path = "sdk_registry_bundle.rs"]
 mod bundle;
@@ -54,6 +54,7 @@ pub struct ToolSetOptions {
     browser: Option<crate::browser::SessionBrowser>,
     caller: ToolCaller,
     result_limit: Option<usize>,
+    config_path: Option<PathBuf>,
 }
 
 impl Default for ToolSetOptions {
@@ -80,7 +81,15 @@ impl ToolSetOptions {
             browser: None,
             caller: ToolCaller::RhoLoop,
             result_limit: None,
+            config_path: None,
         }
+    }
+
+    /// Path to the session's `config.toml`, which `rho(action="settings")`
+    /// rereads on demand. Defaults to [`crate::config::Config::default_path`].
+    pub fn config_path(mut self, path: PathBuf) -> Self {
+        self.config_path = Some(path);
+        self
     }
 
     /// Whose loop calls the tools: rho's own unless set
@@ -335,6 +344,7 @@ impl AppToolSet {
             browser,
             caller,
             result_limit,
+            config_path,
         } = options;
         let mut tool_set = Self::disabled_for(environment.credentials());
         tool_set.secrets = environment.secrets_view();
@@ -399,6 +409,7 @@ impl AppToolSet {
                 diagnostics,
                 config.max_output_bytes,
                 environment.project_trust(),
+                config_path,
             ));
         }
         if capabilities.contains(&ToolCapability::Todo) {

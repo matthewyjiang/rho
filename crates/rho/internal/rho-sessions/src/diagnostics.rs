@@ -9,6 +9,9 @@ use serde::{Serialize, Serializer};
 mod compaction;
 pub(crate) use compaction::{CompactionContext, CompactionDiagnostics};
 
+#[path = "diagnostics_settings.rs"]
+pub(crate) mod settings;
+
 use crate::compaction_metrics::{CompactionMetrics, CompactionRecord, ToolFingerprint};
 
 use {
@@ -16,8 +19,8 @@ use {
     rho_providers::reasoning::ReasoningLevel,
 };
 
-/// Actions the `rho` tool advertises. All but [`AGENTS_ACTION`] read the
-/// [`RuntimeDiagnostics`] snapshot.
+/// Actions the `rho` tool advertises. All but [`SETTINGS_ACTION`] and
+/// [`AGENTS_ACTION`] read the [`RuntimeDiagnostics`] snapshot.
 pub(crate) const ACTIONS: &[&str] = &[
     "info",
     "context",
@@ -26,8 +29,13 @@ pub(crate) const ACTIONS: &[&str] = &[
     "tools",
     "hooks",
     "config",
+    SETTINGS_ACTION,
     AGENTS_ACTION,
 ];
+
+/// Rereads saved `config.toml` from disk and pairs it with
+/// `config_wire::agent_schema()`, optionally filtered by category or query.
+pub(crate) const SETTINGS_ACTION: &str = "settings";
 
 /// Rediscovers agent definitions from disk for the session workspace, so the
 /// `rho` tool answers it with the workspace instead of the snapshot.
