@@ -10,17 +10,17 @@ use serde_json::json;
 use tokio::sync::mpsc;
 
 use super::{CallCard, CardScope};
-use rho_other_agents::{
-    acp_runtime::agent_tools::CallCards,
-    cli_runtime::agent_event::{AgentEvent, ServedCard},
-    subagent::{RunState, RunStatus},
-};
-use rho_sessions::{
+use crate::{
     app::{
         session_events::LinkSources, subagent_manager::SubagentManager, subagent_pool::SubagentPool,
     },
     session::SessionPersistence,
     tools::sdk_registry::AppToolSet,
+};
+use rho_other_agents::{
+    acp_runtime::agent_tools::CallCards,
+    cli_runtime::agent_event::{AgentEvent, ServedCard},
+    subagent::{RunState, RunStatus},
 };
 
 // Covers: a served `agent` call's finished card links the subagent the call
@@ -35,8 +35,8 @@ use rho_sessions::{
 async fn a_finished_served_agent_call_links_its_subagent() {
     let root = tempfile::tempdir().unwrap();
     let subagents = SubagentManager::new(
-        crate::tools::sessions::host(),
-        rho_sessions::config::Config::default(),
+        crate::tools::sdk_registry::test_host(),
+        crate::config::Config::default(),
         root.path().join("config.toml"),
         root.path().to_path_buf(),
         SubagentPool::Own,

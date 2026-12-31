@@ -11,9 +11,7 @@ use tokio::sync::mpsc;
 use super::{
     super::{
         acp_asks::TurnAsks,
-        acp_background,
         acp_instructions::{self, Instructed},
-        acp_tools::{ServedTools, TurnBackground, TurnTools},
         turn::DaemonView,
     },
     children, failed,
@@ -28,6 +26,7 @@ use rho_other_agents::{
     run_artifacts::{JournalStart, PromptRecord},
     subagent::{RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
+use rho_sessions::app::served_tools::{delivery, ServedTools, TurnBackground, TurnTools};
 use rho_sessions::app::{agent_binding::CliRunInputs, session_events::ExternalEvents};
 
 impl AcpTurns {
@@ -97,9 +96,9 @@ impl AcpTurns {
         );
         // What the served tools' background work left, and leaves while the
         // turn runs, reaches the agent.
-        let (delivery, mailbox) = background.unzip();
+        let (turn_delivery, mailbox) = background.unzip();
         // A person's steer reaches the run through the same inbox.
-        let mailbox = mailbox.unwrap_or_else(acp_background::TurnMailbox::steers_only);
+        let mailbox = mailbox.unwrap_or_else(delivery::TurnMailbox::steers_only);
         view.session.acp_steers.open(mailbox.messages());
         if let Some(tools) = &mut self.tools {
             // As a Rho session's prompts wait. A turn cancelled meanwhile
@@ -152,7 +151,7 @@ impl AcpTurns {
             launch.overrides_mut().append_preamble(summary);
         }
         mailbox.install(&mut launch);
-        let run = acp_background::alongside(delivery, launch.run());
+        let run = delivery::alongside(turn_delivery, launch.run());
         tokio::pin!(run);
         let mut of_run = Told::new(&mut self.commands);
         let mut cancelled = false;

@@ -6,17 +6,16 @@
 //! card in the run's journal as it runs (see `cards.rs`), and counts as
 //! running until it ends, as each of the agent's requests to the tools
 //! counts until its answer readies, and the agent's own calls as its run
-//! tells them (`agent_activity`, which the session's budget and background
+//! tells them ([`super::activity`], which the session's budget and background
 //! delivery read). A budgeted turn may lend its slot while the agent waits
 //! on the tools, so each request takes one back for the turn before its
-//! answer goes back ([`ModelSlot::request`]).
+//! answer goes back ([`AgentWaits::request`]).
 
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
 
-use agent_client_protocol::v1::schema::ToolCallId as AgentCallId;
 use futures_util::future::BoxFuture;
 use rho_sdk::{
     tool::{Tool as RhoTool, ToolOutput},
@@ -29,13 +28,27 @@ use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 
 use super::{
-    super::{agent_activity::CallRunning, budget::ModelSlot},
+    activity::{AgentActivity, CallRunning},
     cards::{CallCard, CardScope},
 };
-use rho_other_agents::acp_runtime::agent_tools::{AgentRequest, AgentToolCall, AgentTools};
+use rho_other_agents::acp_runtime::agent_tools::{
+    AgentCallId, AgentRequest, AgentToolCall, AgentTools,
+};
+
+/// What the served tools tell of the agent's waits on them, and ask as an
+/// answer goes back.
+#[derive(Clone)]
+pub struct AgentWaits {
+    /// Counts the calls running, whatever turn made them, and the agent's
+    /// requests to them outstanding.
+    pub activity: AgentActivity,
+    /// Opens one of the agent's requests, which takes back the slot of a
+    /// turn that lent it before the request's answer goes back.
+    pub request: Arc<dyn Fn() -> AgentRequest + Send + Sync>,
+}
 
 /// What a served call hands the turn.
-pub(in crate::app::daemon_host::sessions) enum ServedAsk {
+pub enum ServedAsk {
     /// An approval a call needs, which names the call.
     Approval(PendingApproval),
     /// A question call `call` asks.
@@ -49,33 +62,30 @@ pub(in crate::app::daemon_host::sessions) enum ServedAsk {
 }
 
 /// A served call's approval the person has yet to answer.
-pub(in crate::app::daemon_host::sessions) struct ServedApproval {
+pub struct ServedApproval {
     /// The call that needs it, when the request names one.
-    pub(in crate::app::daemon_host::sessions) call: Option<ToolCallId>,
-    pub(in crate::app::daemon_host::sessions) approval: PendingApproval,
+    pub call: Option<ToolCallId>,
+    pub approval: PendingApproval,
 }
 
 impl ServedApproval {
     /// Hands the call the person's `decision`. A call that stopped waiting
     /// takes none.
-    pub(in crate::app::daemon_host::sessions) fn answer(mut self, decision: ApprovalDecision) {
+    pub fn answer(mut self, decision: ApprovalDecision) {
         let _ = self.approval.respond(decision);
     }
 }
 
 /// A served call's question the person has yet to answer.
-pub(in crate::app::daemon_host::sessions) struct ServedQuestion {
-    pub(in crate::app::daemon_host::sessions) call: ToolCallId,
-    pub(in crate::app::daemon_host::sessions) input: PendingToolHostInput,
+pub struct ServedQuestion {
+    pub call: ToolCallId,
+    pub input: PendingToolHostInput,
 }
 
 impl ServedQuestion {
     /// Hands the call the person's `answer`, or their refusal. A call that
     /// stopped waiting takes none.
-    pub(in crate::app::daemon_host::sessions) fn answer(
-        mut self,
-        answer: Result<HostInputResponse, HostInputRefusal>,
-    ) {
+    pub fn answer(mut self, answer: Result<HostInputResponse, HostInputRefusal>) {
         let delivered = match answer {
             Ok(response) => self.input.respond(response),
             Err(refusal) => self.input.refuse(refusal),
@@ -105,10 +115,7 @@ pub(super) struct TurnCalls {
     /// it started on.
     host: watch::Receiver<TurnHost>,
     asks: mpsc::UnboundedSender<ServedAsk>,
-    /// The session's slot in the agent budget, whose activity counts each
-    /// call while it runs, and which each of the agent's requests takes
-    /// back for a budgeted turn that lent it before its answer goes back.
-    slot: Arc<ModelSlot>,
+    waits: AgentWaits,
 }
 
 impl TurnCalls {
@@ -118,7 +125,7 @@ impl TurnCalls {
         scope: CardScope,
         host: watch::Receiver<TurnHost>,
         asks: mpsc::UnboundedSender<ServedAsk>,
-        slot: Arc<ModelSlot>,
+        waits: AgentWaits,
     ) -> Self {
         Self {
             listed,
@@ -126,7 +133,7 @@ impl TurnCalls {
             scope,
             host,
             asks,
-            slot,
+            waits,
         }
     }
 }
@@ -175,24 +182,24 @@ impl AgentTools for TurnCalls {
             cancellation,
             card,
             // Running from now until the call's future ends or drops.
-            self.slot.activity().call_running(),
+            self.waits.activity.call_running(),
         ))
     }
 
     fn request(&self) -> AgentRequest {
-        self.slot.request()
+        (self.waits.request)()
     }
 
     fn agent_calls(&self, running: HashSet<AgentCallId>) {
         let running = running.iter().map(ToString::to_string).collect();
-        self.slot.activity().set_agent_calls(running);
+        self.waits.activity.set_agent_calls(running);
     }
 }
 
 /// Runs call `id`, `call`, on `host` until it ends or `cancellation`
 /// fires, handing what it asks to the turn through `asks` and drawing its
 /// `card` as it goes. It holds `_running` throughout, so the turn's
-/// delivery of background results waits for it (see `acp_background`).
+/// delivery of background results waits for it (see `delivery`).
 async fn run_call(
     host: TurnHost,
     asks: mpsc::UnboundedSender<ServedAsk>,

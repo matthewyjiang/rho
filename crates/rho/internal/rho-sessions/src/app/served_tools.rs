@@ -4,7 +4,7 @@
 //! ([`rho_other_agents::acp_runtime::agent_tools`]). Each call runs in the session as
 //! the session's own tool call would: under its permission mode and its
 //! hooks, with what needs approval and what a tool asks put to the person
-//! as the session's input requests (see `acp_asks.rs`).
+//! as the session's input requests (see the daemon's `acp_asks.rs`).
 //!
 //! The tools live with the session, not the turn, as a Rho session's do:
 //! its subagents, processes and browser tabs outlive the turn that started
@@ -54,11 +54,11 @@
 //! tool stands in for each of rho's names.
 //!
 //! Each call draws the card a Rho session draws for its call of the same
-//! tool, in place of the agent's own (see `acp_tools/cards.rs`). The
+//! tool, in place of the agent's own (see `served_tools/cards.rs`). The
 //! session's A2UI surfaces are the served tools': a client's action on
 //! one reaches the `ui` call waiting on it, and one no call waits on waits
 //! for a turn to deliver it, as the results of the work the tools start do
-//! (see `acp_background.rs`). The requests the session's subagents make
+//! (see [`delivery`]). The requests the session's subagents make
 //! are the session's input requests (see `child_inputs.rs`).
 //!
 //! A session that reports to the session that started it (see
@@ -83,20 +83,7 @@ use rho_sdk::{
 };
 use tokio::sync::{mpsc, watch};
 
-use super::{
-    acp_background::{self, TurnDelivery, TurnMailbox},
-    budget::ModelSlot,
-    run_services::RunServices,
-};
-use rho_other_agents::{
-    acp_runtime::agent_tools::{AgentTools, McpToolNaming},
-    agent_runtime::AgentRuntime,
-    cli_runtime::PromptKind,
-    permission::PermissionMode,
-    run_artifacts::AttachmentEvent,
-};
-use rho_pull_requests::PullRequestInbox;
-use rho_sessions::{
+use crate::{
     added_dirs::AddedDirs,
     agent::{
         antigravity_reach, claude_reach, scripts_only, served_within, AgentCapabilities,
@@ -117,7 +104,9 @@ use rho_sessions::{
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_pool::SubagentPool,
         tool_sources::{DeferredToolSources, ToolSourceScope},
+        triggers::TriggerInbox,
     },
+    browser::SessionBrowser,
     config::Config,
     diagnostics::RuntimeDiagnostics,
     hooks::{BlockingHookMissing, HookPipeline},
@@ -129,18 +118,31 @@ use rho_sessions::{
     tools::{
         mcp::{McpAuthorizationMode, McpElicitationSupport},
         report_to_starter::report_to_starter_bundle,
-        sdk_registry::{AppToolSet, DelegationConfig, IdleDelivery, ToolCaller, ToolSetOptions},
+        sdk_registry::{
+            AppToolSet, DelegationConfig, IdleDelivery, SessionHost, ToolCaller, ToolSetOptions,
+        },
         ui::SurfaceHost,
         workflow_tracker::WorkflowRunTracker,
     },
 };
+use rho_other_agents::{
+    acp_runtime::agent_tools::{AgentTools, McpToolNaming},
+    agent_runtime::AgentRuntime,
+    cli_runtime::PromptKind,
+    permission::PermissionMode,
+    run_artifacts::AttachmentEvent,
+};
+use rho_pull_requests::PullRequestInbox;
 
+pub mod activity;
 mod calls;
 mod cards;
+pub mod delivery;
 
-pub(super) use calls::{ServedApproval, ServedAsk, ServedQuestion};
+pub use calls::{AgentWaits, ServedApproval, ServedAsk, ServedQuestion};
 use calls::{ToolsByName, TurnCalls, TurnHost};
 use cards::CardScope;
+use delivery::{TurnDelivery, TurnMailbox};
 
 /// What the agent on `runtime` of a definition that grants `reach` is
 /// served of `available`, the host tools the session's config leaves it, on
@@ -165,42 +167,53 @@ fn served_capabilities(
     )
 }
 
-/// What a session's served tools are built from as it opens.
-pub(super) struct ToolsSetup<'a> {
-    pub(super) config: Config,
-    pub(super) config_path: PathBuf,
-    pub(super) environment: SessionEnvironment,
-    /// Where the delegated agents take capacity: the session's pool.
-    pub(super) subagent_pool: SubagentPool,
-    pub(super) services: RunServices<'a>,
-    /// The host tools the session's config leaves it.
-    pub(super) available: AgentCapabilities,
-    /// The directories the session added beside its workspace, which its
-    /// tools and the agents they start reach as a Rho session's do.
-    pub(super) added_dirs: AddedDirs,
-    pub(super) questions: QuestionSupport,
-    /// The session's A2UI surfaces, when its clients draw them.
-    pub(super) surfaces: Option<SurfaceHost>,
-    /// Whether the daemon wakes the idle session for its results (see
-    /// `acp_background::idle_delivery`).
-    pub(super) idle: IdleDelivery,
-    /// Where the session reports and asks its own questions, when it
-    /// reports to the session that started it.
-    pub(super) report: Option<StarterReport>,
-    /// The session's slot in the agent budget, which each of the agent's
-    /// requests to the tools takes back for a turn that lent it before the
-    /// request's answer goes back (see `budget`), and whose activity the
-    /// tools count (see `agent_activity`).
-    pub(super) model_slot: Arc<ModelSlot>,
+/// What a session the daemon runs hears through its tools of what happens
+/// outside it.
+pub struct SessionInboxes {
+    pub pull_requests: PullRequestInbox,
+    pub triggers: TriggerInbox,
+    /// The session's way to the daemon's browser; `None` in a build without
+    /// one.
+    pub browser: Option<SessionBrowser>,
+    /// The ended work the agent has yet to be told of.
+    pub lost_work: LostInbox,
 }
 
-impl ToolsSetup<'_> {
+/// What a session's served tools are built from as it opens.
+pub struct ToolsSetup {
+    pub session_host: SessionHost,
+    pub config: Config,
+    pub config_path: PathBuf,
+    pub environment: SessionEnvironment,
+    /// Where the delegated agents take capacity: the session's pool.
+    pub subagent_pool: SubagentPool,
+    /// The host tools the session's config leaves it.
+    pub available: AgentCapabilities,
+    /// The directories the session added beside its workspace, which its
+    /// tools and the agents they start reach as a Rho session's do.
+    pub added_dirs: AddedDirs,
+    pub questions: QuestionSupport,
+    /// The session's A2UI surfaces, when its clients draw them.
+    pub surfaces: Option<SurfaceHost>,
+    /// Whether the daemon wakes the idle session for its results (see
+    /// the daemon's `acp_background::idle_delivery`).
+    pub idle: IdleDelivery,
+    /// Where the session reports and asks its own questions, when it
+    /// reports to the session that started it.
+    pub report: Option<StarterReport>,
+    /// The activity the tools count (see [`activity`]), and how a request to
+    /// them takes back the slot of a turn that lent it.
+    pub waits: AgentWaits,
+}
+
+impl ToolsSetup {
     /// The tools session `id`, saved as `file`, serves `agent`.
-    pub(super) fn serve(
+    pub fn serve(
         self,
         id: &SessionId,
         file: &StoredSession,
         agent: &ExternalAgent,
+        inboxes: &dyn Fn() -> SessionInboxes,
     ) -> Result<Option<ServedTools>, BlockingHookMissing> {
         let (reach, client, rho_tools) = match agent.agent().runtime() {
             BoundRuntime::ClaudeCli {
@@ -228,18 +241,18 @@ impl ToolsSetup<'_> {
         };
         let identity = agent.agent().artifact_identity();
         let Self {
+            session_host,
             config,
             config_path,
             environment,
             subagent_pool,
-            services,
             available,
             added_dirs,
             questions,
             surfaces,
             idle,
             report,
-            model_slot,
+            waits,
         } = self;
         let cwd = file.cwd().to_path_buf();
         let available = rho_tools.of(available);
@@ -253,7 +266,7 @@ impl ToolsSetup<'_> {
             );
         }
         // What the `rho` tool reports the session running on.
-        let diagnostics = RuntimeDiagnostics::new(&config, crate::usage::ledger());
+        let diagnostics = RuntimeDiagnostics::new(&config, session_host.ledger);
         diagnostics.update_identity(
             &identity.provider,
             runtime_model(identity.model.as_deref()),
@@ -261,12 +274,14 @@ impl ToolsSetup<'_> {
         );
         diagnostics.update_agent(&identity.agent_id, &identity.agent_fingerprint);
         // The session's hooks gate and hear the calls, as a Rho session's.
-        let hooks = rho_sessions::hooks::start_for_cwd(&cwd, environment.clone())?;
+        let hooks = crate::hooks::start_for_cwd(&cwd, environment.clone())?;
         if let Some(hooks) = &hooks {
             diagnostics.attach_hooks(hooks);
         }
         let tracker = WorkflowRunTracker::new();
-        let inbox = services.pull_requests.inbox(id, &cwd);
+        // Only now: a session that can't open leaves none behind.
+        let inboxes = inboxes();
+        let inbox = inboxes.pull_requests;
         let options = ToolSetOptions::new(capabilities)
             .scripts_only(scripts_only(agent.runtime()))
             .caller(ToolCaller::ExternalAgent(idle))
@@ -275,14 +290,11 @@ impl ToolsSetup<'_> {
             .result_limit(client.result_limit())
             .pull_requests(Some(inbox_for(idle, inbox)))
             .triggers(match idle {
-                IdleDelivery::WakeTurn => Some(services.trigger_inbox(id)),
+                IdleDelivery::WakeTurn => Some(inboxes.triggers),
                 // Nothing would start a turn for a trigger's run.
                 IdleDelivery::NextPrompt => None,
             })
-            .browser(rho_sessions::browser::Browsers::session(
-                services.browsers,
-                id,
-            ))
+            .browser(inboxes.browser)
             .workflow_tracker(tracker.clone())
             .delegation(DelegationConfig::new(
                 cwd.clone(),
@@ -291,19 +303,14 @@ impl ToolsSetup<'_> {
                 subagent_pool.clone(),
             ))
             .workflow(workflow_tool_service(
-                crate::tools::sessions::host(),
+                session_host,
                 cwd.clone(),
                 Some(config_path.clone()),
                 tracker,
                 subagent_pool,
                 environment.clone(),
             ));
-        let mut set = AppToolSet::new(
-            crate::tools::sessions::host(),
-            &config,
-            diagnostics,
-            options,
-        );
+        let mut set = AppToolSet::new(session_host, &config, diagnostics, options);
         if let Some(report) = &report {
             set.add_bundle(report_to_starter_bundle(report.clone()));
             // It asks without waiting: nothing below the top of a tree
@@ -377,6 +384,7 @@ impl ToolsSetup<'_> {
         };
         Ok(Some(ServedTools {
             cards,
+            session_host,
             set,
             sources,
             config_path,
@@ -391,11 +399,11 @@ impl ToolsSetup<'_> {
             hooks,
             wired: None,
             held: None,
-            model_slot,
+            waits,
             child_inputs,
             idle,
             peers,
-            lost_work: services.lost_inbox(id),
+            lost_work: inboxes.lost_work,
             report,
             client,
             claude_names: rho_tools.claude_names(),
@@ -411,7 +419,7 @@ impl ToolsSetup<'_> {
 /// tool its tool search defers (`Jle(deferred)`), unless
 /// `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` says otherwise. Whether a tool
 /// is deferred is Claude's choice, so every served tool fits the default.
-pub(super) const CLAUDE_MCP_DESCRIPTION_LIMIT: usize = 4096;
+pub const CLAUDE_MCP_DESCRIPTION_LIMIT: usize = 4096;
 
 /// The longest MCP tool description agy is known to keep whole: no cap,
 /// as far as measured. Receipt: agy 1.5.21 (ACP server 1.5.21) handed its
@@ -500,10 +508,11 @@ fn listed(tool: &Arc<dyn Tool>) -> rmcp::model::Tool {
 /// What a turn's run takes of the served tools' background work (see
 /// [`ServedTools::deliver_into_turn`]): the turn's side of its delivery,
 /// and the run's.
-pub(super) type TurnBackground = (TurnDelivery, TurnMailbox);
+pub type TurnBackground = (TurnDelivery, TurnMailbox);
 
 /// The tools a session serves its agent, for as long as it is loaded.
-pub(super) struct ServedTools {
+pub struct ServedTools {
+    session_host: SessionHost,
     /// Owns the tools and what they started.
     set: AppToolSet,
     /// The user's MCP servers and OpenAPI sources, until `set` holds them.
@@ -528,13 +537,13 @@ pub(super) struct ServedTools {
     /// before the first turn.
     wired: Option<Wired>,
     /// The children's notices the last turn left undelivered, for the next
-    /// (see `acp_background`).
+    /// (see [`delivery`]).
     held: Option<HeldNotices>,
-    /// The session's slot in the agent budget (see `budget`), whose
-    /// activity counts the calls running, whatever turn made them, and the
-    /// agent's requests to them outstanding, which hold back the background
-    /// results a turn is sent and let a budgeted turn lend its slot.
-    model_slot: Arc<ModelSlot>,
+    /// The agent's waits on the tools, whose activity counts the calls
+    /// running, whatever turn made them, and the agent's requests to them
+    /// outstanding, which hold back the background results a turn is sent and
+    /// let a budgeted turn lend its slot.
+    waits: AgentWaits,
     /// The requests the session's subagents make, until the session takes
     /// them.
     child_inputs: Option<mpsc::Receiver<SubagentHostInputRequest>>,
@@ -579,13 +588,13 @@ impl ServedTools {
     /// Resolves once the session's MCP servers and OpenAPI sources finished
     /// loading; `None` once the tools hold them, or with none to load. It
     /// borrows nothing, so it can be waited for without the session.
-    pub(super) fn sources_loaded(&self) -> Option<impl Future<Output = ()> + Send + 'static> {
+    pub fn sources_loaded(&self) -> Option<impl Future<Output = ()> + Send + 'static> {
         self.sources.as_ref().map(DeferredToolSources::loaded)
     }
 
     /// Takes in the sources once they finished loading, and says whether it
     /// did. Scripts reach them from then on, and the next guide names them.
-    pub(super) async fn attach_loaded_sources(&mut self) -> bool {
+    pub async fn attach_loaded_sources(&mut self) -> bool {
         match self.sources.take_if(|sources| sources.is_loaded()) {
             Some(sources) => {
                 self.set.attach_tool_sources(sources).await;
@@ -596,13 +605,13 @@ impl ServedTools {
     }
 
     /// The MCP servers the session serves, as clients list them.
-    pub(super) fn mcp(&self) -> SessionMcp {
+    pub fn mcp(&self) -> SessionMcp {
         SessionMcp::served(&self.set, self.config_path.clone(), self.sources.as_ref())
     }
 
     /// What the instructions say of the tools, and the skills they list,
     /// found off the async runtime: finding them reads the skill folders.
-    pub(super) async fn guide(&self) -> ServedToolGuide {
+    pub async fn guide(&self) -> ServedToolGuide {
         let tools: Vec<String> = self.served.iter().map(|tool| tool.spec().name).collect();
         let skills = match tools.iter().any(|name| name == "skill") {
             true => self.skills().await,
@@ -624,11 +633,11 @@ impl ServedTools {
     }
 
     /// The skills rho finds for the session.
-    async fn skills(&self) -> Vec<rho_sessions::skills::Skill> {
+    async fn skills(&self) -> Vec<crate::skills::Skill> {
         let cwd = self.cwd.clone();
         let trust = self.environment.project_trust();
         tokio::task::spawn_blocking(move || {
-            rho_sessions::skills::discover_with_home(
+            crate::skills::discover_with_home(
                 &cwd,
                 rho_other_agents::paths::home_dir().as_deref(),
                 trust,
@@ -643,7 +652,7 @@ impl ServedTools {
 
     /// The tools for one turn in `mode`, whose commands find executables on
     /// `search_path`.
-    pub(super) async fn turn(
+    pub async fn turn(
         &mut self,
         mode: PermissionMode,
         search_path: Option<OsString>,
@@ -657,7 +666,7 @@ impl ServedTools {
             self.cards.clone(),
             host,
             asks,
-            Arc::clone(&self.model_slot),
+            self.waits.clone(),
         );
         TurnTools {
             tools: self,
@@ -672,7 +681,7 @@ impl ServedTools {
     /// mode: Auto set again rewires, so a classifier model picked since
     /// takes effect, as in a Rho session. A mode that cannot run keeps the
     /// wiring as it was; each turn in it then tells its calls why.
-    pub(super) async fn reapply(&mut self, mode: PermissionMode, config: Config) {
+    pub async fn reapply(&mut self, mode: PermissionMode, config: Config) {
         self.config = config;
         if let Err(why) = self.rewire(mode, SameMode::RebuildAuto).await {
             tracing::debug!(session = %self.session, %why, "rho's tools keep their mode");
@@ -707,7 +716,7 @@ impl ServedTools {
             ApprovalPolicy::Host(Away::default()).wire(ApprovalInputs {
                 config: moved.config.clone(),
                 workspace_root: self.cwd.clone(),
-                usage_recording: crate::usage::default_recording().await,
+                usage_recording: self.session_host.ledger.recording().await,
                 session_writes: moved.writes.clone(),
                 credentials,
                 secrets: self.environment.secrets_view(),
@@ -769,15 +778,15 @@ impl ServedTools {
     }
 
     /// The tools, and what they started, whose background work
-    /// `acp_background` reads.
-    pub(super) fn set(&self) -> &AppToolSet {
+    /// [`delivery`] reads.
+    pub fn set(&self) -> &AppToolSet {
         &self.set
     }
 
     /// Has the tools hold what a journal's `events` showed of them: `todo`
     /// the checklist, so that a later call can change items of it, and `ui`
     /// the surfaces, so that it takes actions on them and updates to them.
-    pub(super) fn restore(&self, events: &[AttachmentEvent]) {
+    pub fn restore(&self, events: &[AttachmentEvent]) {
         let plan = events.iter().rev().find_map(|event| match event {
             AttachmentEvent::Plan(entries) => Some(entries),
             _ => None,
@@ -810,31 +819,31 @@ impl ServedTools {
     }
 
     /// Whether the daemon wakes the idle session for the tools' results.
-    pub(super) fn idle(&self) -> IdleDelivery {
+    pub fn idle(&self) -> IdleDelivery {
         self.idle
     }
 
     /// The work an earlier daemon's end took from the session.
-    pub(super) fn lost_work(&self) -> &LostInbox {
+    pub(crate) fn lost_work(&self) -> &LostInbox {
         &self.lost_work
     }
 
     /// Where the session hears of the turns its `sessions` calls start in
     /// other sessions, if the daemon wakes it for them.
-    pub(super) fn peers(&self) -> Option<&PeerInbox> {
+    pub fn peers(&self) -> Option<&PeerInbox> {
         self.peers.as_ref()
     }
 
     /// Where the session reports and asks its own questions, when it
     /// reports to the session that started it.
-    pub(super) fn report(&self) -> Option<&StarterReport> {
+    pub fn report(&self) -> Option<&StarterReport> {
         self.report.as_ref()
     }
 
     /// Tells the session's hooks what waits on a person outside a call: a
     /// question of the session's own, or of a subagent of its. It tells
     /// nobody in a session without hooks.
-    pub(super) fn hook_dispatcher(&self) -> HookDispatcher {
+    pub fn hook_dispatcher(&self) -> HookDispatcher {
         let mut builder = ToolHost::builder();
         if let Ok(workspace) = &self.workspace {
             builder = builder.workspace(workspace.clone());
@@ -850,7 +859,7 @@ impl ServedTools {
 
     /// The children's notices the last turn left undelivered, held for the
     /// next.
-    pub(super) fn held_notices(&self) -> Option<&HeldNotices> {
+    pub(crate) fn held_notices(&self) -> Option<&HeldNotices> {
         self.held.as_ref()
     }
 
@@ -859,21 +868,21 @@ impl ServedTools {
     /// turn's run left back with [`Self::keep_notices`], or the whole of it
     /// with [`Self::put_back`] when the turn never ran. A turn whose prompt is
     /// a command (`prompt`) carries none of what waits.
-    pub(super) fn deliver_into_turn(&mut self, prompt: PromptKind) -> TurnBackground {
+    pub fn deliver_into_turn(&mut self, prompt: PromptKind) -> TurnBackground {
         let held = self.held.take();
-        let delivery = acp_background::bind(self.session.to_string(), self, held);
-        let activity = self.model_slot.activity().clone();
+        let delivery = delivery::bind(self.session.to_string(), self, held);
+        let activity = self.waits.activity.clone();
         TurnDelivery::start(delivery, activity, self.report.clone(), prompt)
     }
 
     /// Keeps the children's notice binding a turn left, for the next.
-    pub(super) fn keep_notices(&mut self, held: Option<HeldNotices>) {
+    pub fn keep_notices(&mut self, held: Option<HeldNotices>) {
         self.held = held;
     }
 
     /// Puts back the results `background` reserved for a turn that never
     /// ran, keeping the children's notice binding for the next.
-    pub(super) fn put_back(&mut self, (delivery, mailbox): TurnBackground) {
+    pub fn put_back(&mut self, (delivery, mailbox): TurnBackground) {
         // The run never took its inbox or prompt: nothing was delivered.
         drop(mailbox);
         self.keep_notices(delivery.finish());
@@ -881,13 +890,13 @@ impl ServedTools {
 
     /// The requests the session's subagents make, for the session to take
     /// once: `None` when the session has no subagent manager.
-    pub(super) fn take_child_inputs(&mut self) -> Option<mpsc::Receiver<SubagentHostInputRequest>> {
+    pub fn take_child_inputs(&mut self) -> Option<mpsc::Receiver<SubagentHostInputRequest>> {
         self.child_inputs.take()
     }
 
     /// Stops what the tools started (subagents, processes, browser tabs),
     /// then the session's hooks, once they ran what they heard.
-    pub(super) async fn shutdown(self) {
+    pub async fn shutdown(self) {
         let Self {
             set,
             hooks,
@@ -898,13 +907,13 @@ impl ServedTools {
         drop(sources);
         set.shutdown().await;
         if let Some(hooks) = hooks {
-            hooks.shutdown(rho_sessions::hooks::DRAIN_GRACE).await;
+            hooks.shutdown(crate::hooks::DRAIN_GRACE).await;
         }
     }
 }
 
 /// One turn's side of the session's served tools.
-pub(super) struct TurnTools<'a> {
+pub struct TurnTools<'a> {
     tools: &'a mut ServedTools,
     /// Swaps the host the turn's calls start on.
     hosts: watch::Sender<TurnHost>,
@@ -915,7 +924,7 @@ pub(super) struct TurnTools<'a> {
 
 impl TurnTools<'_> {
     /// What the turn's run serves its agent.
-    pub(super) fn agent_tools(&self) -> Arc<dyn AgentTools> {
+    pub fn agent_tools(&self) -> Arc<dyn AgentTools> {
         Arc::clone(&self.calls) as Arc<dyn AgentTools>
     }
 
@@ -926,14 +935,14 @@ impl TurnTools<'_> {
     /// calls under way keep the mode they started in. Plan mode requests
     /// no approvals (its policy denies what it would ask), so they lose
     /// none with the old wiring; their questions go to the turn as before.
-    pub(super) async fn leave_plan(&mut self, mode: PermissionMode) {
+    pub async fn leave_plan(&mut self, mode: PermissionMode) {
         let host = self.tools.host_in(mode, self.search_path.clone()).await;
         // The plan-mode host it replaces is dropped; calls under way hold their own.
         drop(self.hosts.send_replace(host));
     }
 
     /// The next thing a call asks or tells the turn.
-    pub(super) async fn next(&mut self) -> Option<ServedAsk> {
+    pub async fn next(&mut self) -> Option<ServedAsk> {
         // The approvals of the mode wired now, in a mode a person answers.
         let approvals = self
             .tools
@@ -951,6 +960,10 @@ impl TurnTools<'_> {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+#[path = "served_tools_fixture.rs"]
+pub mod fixture;
+
 #[cfg(test)]
-#[path = "acp_tools_tests.rs"]
+#[path = "served_tools_tests.rs"]
 mod tests;

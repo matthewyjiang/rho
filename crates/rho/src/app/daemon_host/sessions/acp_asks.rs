@@ -34,15 +34,13 @@ use rho_protocol as wire;
 use rho_sdk::{ApprovalDecision, HostInputId, HostInputRefusal, HostInputResponse, ToolCallId};
 use tokio::sync::{mpsc, oneshot};
 
-use super::{
-    acp_tools::{ServedApproval, ServedAsk, ServedQuestion},
-    agent_activity::AsksPerson,
-    budget::ModelSlot,
-    LoadedSession,
-};
+use super::{budget::ModelSlot, LoadedSession};
 use rho_other_agents::{
     acp_runtime::person::{Asked, AskedCall, PersonAnswer, PersonAsk},
     permission::PermissionMode,
+};
+use rho_sessions::app::served_tools::{
+    activity::AsksPerson, ServedApproval, ServedAsk, ServedQuestion,
 };
 use rho_sessions::{
     app::session_runtime::{

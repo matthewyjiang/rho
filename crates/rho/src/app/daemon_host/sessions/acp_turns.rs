@@ -18,9 +18,9 @@
 //! turn on; the session's folder keeps them
 //! (see `acp_turns/settings.rs`). A person who attends the session answers what
 //! the agent asks them (see `acp_asks.rs`). The session serves the agent
-//! tools of rho's, whose calls run in the session (see `acp_tools.rs`), and
+//! tools of rho's, whose calls run in the session (see `rho_sessions::app::served_tools`), and
 //! delivers the results of the work they start into its turns (see
-//! `acp_background.rs`), and into the turns the daemon starts on its own
+//! `rho_sessions::app::served_tools::delivery`), and into the turns the daemon starts on its own
 //! where the session's client takes them (see `acp_turns/daemon_turn.rs`).
 //!
 //! Its agent names no session, so rho's title agent names it from its first
@@ -43,13 +43,13 @@ use rho_sdk::{
 
 use super::{
     acp_asks::AllowedForSession,
-    acp_tools::{ServedTools, ToolsSetup, TurnBackground},
     engine_replay::publish_journal,
     feed::Feed,
     held_context::UnsentContext,
     last_turn,
     open::Opening,
     open_failed::ModeUnsupported,
+    run_services::RunServices,
     turn::{DaemonView, Ran},
     LoadedSession,
 };
@@ -61,6 +61,7 @@ use rho_other_agents::{
     run_artifacts::{AttachmentReader, PromptRecord},
     subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
+use rho_sessions::app::served_tools::{ServedTools, ToolsSetup, TurnBackground};
 use rho_sessions::{
     added_dirs::{saved_dirs, AddedDirs, METADATA_KEY},
     app::{
@@ -104,7 +105,8 @@ pub(super) fn open(
     opening: Opening,
     agent: ExternalAgent,
     (opener, started): (Opener, StartedAs),
-    tools: ToolsSetup<'_>,
+    tools: ToolsSetup,
+    services: RunServices<'_>,
 ) -> anyhow::Result<AcpTurns> {
     let agent = agent.attended_as(attendance(started, opener));
     let workspace = opening.cwd().to_path_buf();
@@ -160,7 +162,8 @@ pub(super) fn open(
         false => None,
     };
     tools.environment.name_session(turns.id.as_str());
-    turns.tools = match tools.serve(&turns.id, &turns.file, &turns.agent) {
+    let inboxes = || services.session_inboxes(&turns.id, turns.file.cwd());
+    turns.tools = match tools.serve(&turns.id, &turns.file, &turns.agent, &inboxes) {
         Ok(tools) => tools,
         Err(error) => {
             if fresh {

@@ -12,6 +12,7 @@ use rho_bot::BotRegistry;
 use rho_sessions::{
     app::{
         lost_work::LostInbox,
+        served_tools::SessionInboxes,
         triggers::{TriggerInbox, Triggers},
     },
     browser::Browsers,
@@ -29,6 +30,16 @@ pub(super) struct RunServices<'a> {
 }
 
 impl RunServices<'_> {
+    /// What session `id`, in `cwd`, hears through its tools.
+    pub(super) fn session_inboxes(&self, id: &SessionId, cwd: &Path) -> SessionInboxes {
+        SessionInboxes {
+            pull_requests: self.pull_requests.inbox(id, cwd),
+            triggers: self.trigger_inbox(id),
+            browser: Browsers::session(self.browsers, id),
+            lost_work: self.lost_inbox(id),
+        }
+    }
+
     /// The ended work the agent of session `id` has yet to be told of.
     pub(super) fn lost_inbox(&self, id: &SessionId) -> LostInbox {
         self.background_history.lost(id)

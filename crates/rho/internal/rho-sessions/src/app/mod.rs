@@ -38,6 +38,7 @@ mod retry_wait;
 mod runtime_builder;
 pub mod runtime_child_host;
 pub mod self_questions;
+pub mod served_tools;
 pub mod session_address;
 pub mod session_assembly;
 pub mod session_commands;

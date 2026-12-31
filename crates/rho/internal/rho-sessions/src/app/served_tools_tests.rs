@@ -3,32 +3,20 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::{
-    super::acp_background, antigravity_reach, claude_reach, inbox_for, listed, scripts_only,
-    served_capabilities, served_within, AgentRuntime, McpClient, Reach,
-    CLAUDE_MCP_DESCRIPTION_LIMIT,
+    antigravity_reach, claude_reach, delivery,
+    fixture::{self, every_served},
+    served_capabilities, AgentRuntime, McpClient, Reach,
+};
+use crate::{
+    agent::{AgentCapabilities, ToolCapability},
+    app::{peer_sessions::PeerInbox, session_runtime::QuestionSupport},
+    tools::{
+        sdk_registry::{test_host, AppToolSet, IdleDelivery},
+        ui::{notation, notation_part},
+    },
 };
 use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
 use rho_pull_requests::{PullRequests, ScriptedForge};
-use rho_sessions::{
-    agent::{AgentCapabilities, ToolCapability},
-    app::{
-        peer_sessions::PeerInbox, session_runtime::QuestionSupport,
-        session_workflows::tool_service::workflow_tool_service, subagent_pool::SubagentPool,
-    },
-    browser::Browsers,
-    config::Config,
-    diagnostics::RuntimeDiagnostics,
-    tools::{
-        sdk_registry::{AppToolSet, DelegationConfig, IdleDelivery, ToolCaller, ToolSetOptions},
-        ui::{notation, notation_part, SurfaceHost},
-        workflow_tracker::WorkflowRunTracker,
-    },
-};
-
-/// Every capability rho may serve an agent on `runtime`.
-fn every_served(runtime: AgentRuntime) -> AgentCapabilities {
-    AgentCapabilities::new(served_within(runtime, &[Reach::Commands, Reach::WebReads]).collect())
-}
 
 /// The reach of a Claude definition with `tools`.
 fn claude(tools: &[&str]) -> Vec<Reach> {
@@ -128,57 +116,11 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
     }
 }
 
-/// The tools a session serves an agent on `runtime` granted `Bash` and `WebFetch`, on
-/// clients that show questions and draw surfaces, woken as `idle` says,
-/// with the built-in agents alone.
+/// [`fixture::served_set`] on the test host.
 fn served_set(root: &std::path::Path, runtime: AgentRuntime, idle: IdleDelivery) -> AppToolSet {
-    let config = Config::default();
-    let session = rho_sdk::SessionId::new();
-    let capabilities = served_capabilities(
-        runtime,
-        &every_served(runtime),
-        QuestionSupport::Available,
-        &[Reach::Commands, Reach::WebReads],
-    );
-    let pull_requests = PullRequests::open(root, Arc::new(ScriptedForge::default()));
-    let inbox = pull_requests.inbox(&session, root);
-    let tracker = WorkflowRunTracker::new();
-    let options = ToolSetOptions::new(capabilities)
-        .scripts_only(scripts_only(runtime))
-        .caller(ToolCaller::ExternalAgent(idle))
-        .surfaces(Some(SurfaceHost::default()))
-        .pull_requests(Some(inbox_for(idle, inbox)))
-        // A daemon's browser, which starts nothing until a tool runs.
-        .browser(Browsers::session(
-            Browsers::for_daemon(root, Box::new(|| Box::pin(async { Default::default() })))
-                .as_ref(),
-            &session,
-        ))
-        .workflow_tracker(tracker.clone())
-        // The built-in agents alone, not the ones this machine's user
-        // defined, which the `agent` tool's description lists too.
-        .delegation(DelegationConfig::new(
-            root.to_owned(),
-            root.join("config.toml"),
-            Some(Arc::new(
-                rho_sessions::agent::AgentCatalog::from_sources(Default::default()).unwrap(),
-            )),
-            SubagentPool::Own,
-        ))
-        .workflow(workflow_tool_service(
-            crate::tools::sessions::host(),
-            root.to_owned(),
-            Some(root.join("config.toml")),
-            tracker,
-            SubagentPool::Own,
-            Default::default(),
-        ));
-    AppToolSet::new(
-        crate::tools::sessions::host(),
-        &config,
-        RuntimeDiagnostics::new(&config, crate::usage::ledger()),
-        options,
-    )
+    let inbox = PullRequests::open(root, Arc::new(ScriptedForge::default()))
+        .inbox(&rho_sdk::SessionId::new(), root);
+    fixture::served_set(test_host(), root, runtime, idle, inbox)
 }
 
 // Covers: the tools each runtime's agent is declared are few, one per job:
@@ -216,50 +158,6 @@ fn each_runtime_is_declared_one_tool_per_job() {
         expected.sort_unstable();
         assert_eq!(declared, expected, "{runtime:?}");
     }
-}
-
-// Covers: every tool rho serves an agent, as listed to it, fits the
-// description Claude Code keeps whole, so none reaches the agent cut short,
-// whether or not the daemon wakes the session (each says how results reach
-// the agent, which differs). agy kept a 20,000
-// character description whole (`ANTIGRAVITY_MCP_DESCRIPTION_KEPT`), so
-// what fits Claude Code fits agy too.
-// Owner: daemon sessions on an external runtime (served tools' listing).
-#[test]
-fn every_served_tool_fits_the_description_claude_code_keeps() {
-    let mut seen = Vec::new();
-    for idle in [IdleDelivery::WakeTurn, IdleDelivery::NextPrompt] {
-        let root = tempfile::tempdir().unwrap();
-        let set = served_set(root.path(), AgentRuntime::Antigravity, idle);
-        let too_long: Vec<(String, usize)> = set
-            .tools()
-            .iter()
-            .map(listed)
-            .map(|tool| {
-                let chars = tool
-                    .description
-                    .as_deref()
-                    .unwrap_or_default()
-                    .chars()
-                    .count();
-                (tool.name.to_string(), chars)
-            })
-            .filter(|(_, chars)| *chars > CLAUDE_MCP_DESCRIPTION_LIMIT)
-            .collect();
-        let lists_ui = set.tools().iter().any(|tool| tool.spec().name == "ui");
-        seen.push((idle, lists_ui, too_long));
-    }
-
-    assert_eq!(
-        seen,
-        vec![
-            (IdleDelivery::WakeTurn, true, Vec::new()),
-            (IdleDelivery::NextPrompt, true, Vec::new()),
-        ],
-        "(woken, the served set lists `ui`, served tools (name, description \
-         characters) over Claude Code's {CLAUDE_MCP_DESCRIPTION_LIMIT}-character \
-         description limit)"
-    );
 }
 
 // Covers: the Express notation reaches the agent of every runtime whole:
@@ -360,7 +258,7 @@ fn only_a_woken_session_delivers_pull_request_news_and_peer_notices() {
         let root = tempfile::tempdir().unwrap();
         let set = served_set(root.path(), AgentRuntime::Antigravity, idle);
         let peers = PeerInbox::default();
-        let sources = acp_background::sources_of(&set, idle, Some(&peers));
+        let sources = delivery::sources_of(&set, idle, Some(&peers));
         seen.push((
             idle,
             set.pull_requests().is_some(),
