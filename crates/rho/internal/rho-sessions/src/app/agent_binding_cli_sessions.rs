@@ -447,7 +447,8 @@ impl ExternalLaunch {
         served: Option<&ServedToolGuide>,
     ) -> SessionInstructions {
         let added_dirs = self.overrides_mut().added_dirs.clone();
-        let (system_prompt, cwd, project, skills, resumed) = match self {
+        let skills = self.skill_files();
+        let (system_prompt, cwd, project, resumed) = match self {
             Self::ClaudeCli(request) => {
                 let project = match request.reads_project_instructions() {
                     true => ProjectInstructionFiles::ReadByAgent,
@@ -458,17 +459,14 @@ impl ExternalLaunch {
                     prompt,
                     &request.cwd,
                     project,
-                    SkillFiles::FromRho,
                     ResumedInstructions::KeptFromStart,
                 )
             }
-            // agy reads the project's AGENTS.md itself, and the
-            // `.agents/skills` folders.
+            // agy reads the project's AGENTS.md itself.
             Self::Antigravity(request) => (
                 &mut request.system_prompt,
                 &request.cwd,
                 ProjectInstructionFiles::ReadByAgent,
-                SkillFiles::LooseReadByAgent,
                 ResumedInstructions::Refreshed,
             ),
             // Devin works on its own cloud VM, which has none of the
@@ -480,7 +478,6 @@ impl ExternalLaunch {
                 system_prompt,
                 &request.cwd,
                 ProjectInstructionFiles::FromRho,
-                SkillFiles::FromRho,
                 ResumedInstructions::KeptFromStart,
             ),
             Self::Kiro(request) => (
@@ -496,8 +493,6 @@ impl ExternalLaunch {
                     | PermissionMode::Auto
                     | PermissionMode::AllowEdits => ProjectInstructionFiles::FromRho,
                 },
-                // Its `.kiro` skills aside, which rho does not list.
-                SkillFiles::FromRho,
                 ResumedInstructions::Refreshed,
             ),
         };
@@ -523,6 +518,16 @@ impl ExternalLaunch {
             text,
             resumed,
             unread,
+        }
+    }
+
+    /// Which skills the agent finds itself.
+    pub(in crate::app) fn skill_files(&self) -> SkillFiles {
+        match self {
+            // agy reads the `.agents/skills` folders.
+            Self::Antigravity(_) => SkillFiles::LooseReadByAgent,
+            // Kiro's `.kiro` skills aside, which rho does not list.
+            Self::ClaudeCli(_) | Self::Devin { .. } | Self::Kiro(_) => SkillFiles::FromRho,
         }
     }
 
@@ -592,6 +597,26 @@ impl ExternalLaunch {
             Self::Antigravity(request) => &mut request.parent_messages,
             Self::Devin { request, .. } => &mut request.parent_messages,
             Self::Kiro(request) => &mut request.parent_messages,
+        }
+    }
+
+    /// The folder the run works in.
+    pub(in crate::app) fn cwd(&self) -> &std::path::Path {
+        match self {
+            Self::ClaudeCli(request) => &request.cwd,
+            Self::Antigravity(request) => &request.cwd,
+            Self::Devin { request, .. } => &request.cwd,
+            Self::Kiro(request) => &request.cwd,
+        }
+    }
+
+    /// What stops the run.
+    pub(in crate::app) fn cancellation(&self) -> &rho_tools::cancellation::RunCancellation {
+        match self {
+            Self::ClaudeCli(request) => &request.cancellation,
+            Self::Antigravity(request) => &request.cancellation,
+            Self::Devin { request, .. } => &request.cancellation,
+            Self::Kiro(request) => &request.cancellation,
         }
     }
 

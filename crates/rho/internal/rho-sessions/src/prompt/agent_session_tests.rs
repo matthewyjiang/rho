@@ -37,8 +37,8 @@ fn skill(name: &str, source: SkillSource, disable_model_invocation: bool) -> Ski
 
 // Covers: the skills rho lists for an agent on another runtime are those
 // it may load and does not find itself: agy reads the loose
-// `.agents/skills` folders, so it is listed only rho's built-in and plugin
-// skills, while Claude Code is listed every one; a skill only a person may
+// `.agents/skills` folders, so it is listed rho's built-in and plugin
+// skills and those in `~/.rho/skills` alone, while Claude Code is listed every one; a skill only a person may
 // start is listed to neither.
 // Owner: agent session instructions (skill listing).
 #[test]
@@ -49,6 +49,14 @@ fn an_agent_is_listed_the_skills_it_does_not_find_itself() {
             "loose",
             SkillSource::Filesystem {
                 skill_file: PathBuf::from("/home/user/.agents/skills/loose/SKILL.md"),
+                owner: None,
+            },
+            false,
+        ),
+        skill(
+            "rhos",
+            SkillSource::Filesystem {
+                skill_file: PathBuf::from("/home/user/.rho/skills/rhos/SKILL.md"),
                 owner: None,
             },
             false,
@@ -79,9 +87,14 @@ fn an_agent_is_listed_the_skills_it_does_not_find_itself() {
             vec![
                 "built-in".to_owned(),
                 "loose".to_owned(),
+                "rhos".to_owned(),
                 "plugin".to_owned()
             ],
-            vec!["built-in".to_owned(), "plugin".to_owned()],
+            vec![
+                "built-in".to_owned(),
+                "rhos".to_owned(),
+                "plugin".to_owned()
+            ],
         ]
     );
 }

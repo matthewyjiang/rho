@@ -512,6 +512,99 @@ async fn steering_agent_takes_parent_message_into_running_turn() {
     );
 }
 
+// Covers: on v1 too, a run stays open between turns while its host still owes
+// it a message, however long that takes: the message goes as the next turn,
+// whose reply is the run's answer, and a host whose work ends without one
+// lets the run end on the reply it had. Between turns a cancel stops the run
+// at once, and an agent that goes away costs the run no answer. Kills: a run
+// that ends with its turn, so the result of work a served tool started is
+// lost, and one that never ends.
+// Owner: ACP v1 run boundary (the host's work).
+#[tokio::test(start_paused = true)]
+async fn v1_stays_while_its_host_owes_a_message() {
+    use crate::cli_runtime::parent_messages::Owed;
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
+
+    enum Then {
+        Message,
+        Nothing,
+        Cancel,
+        AgentGone,
+    }
+    // (what comes after 3000 s, how the run ends, its answer, its notices)
+    let cases = [
+        (Then::Message, (RunState::Ok, "heard", 0)),
+        (Then::Nothing, (RunState::Ok, "started", 0)),
+        (Then::Cancel, (RunState::Stopped, "started", 0)),
+        (Then::AgentGone, (RunState::Ok, "started", 1)),
+    ];
+    for (then, (state, answer, notices)) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, mut inbox) = message_channel();
+        let owes = Arc::new(AtomicBool::new(true));
+        let (looked, changed) = tokio::sync::watch::channel(());
+        let now = Arc::clone(&owes);
+        inbox.stay_while(Owed {
+            now: Arc::new(move || now.load(Ordering::Relaxed)),
+            changed,
+        });
+        let request = request(dir.path(), Some(inbox));
+        let cancellation = request.cancellation.clone();
+        let (client, agent) = Channel::duplex();
+        let (fake, _record, _signals) = ScriptedAgent::new(script(vec![
+            vec![text("started"), stop()],
+            vec![text("heard"), stop()],
+        ]));
+        let begun = tokio::time::Instant::now();
+        let agent = async {
+            match then {
+                Then::AgentGone => {
+                    let _ = tokio::time::timeout(Duration::from_secs(3_000), fake.run(agent)).await;
+                }
+                Then::Message | Then::Nothing | Then::Cancel => {
+                    let _ = fake.run(agent).await;
+                }
+            }
+        };
+        let host = async {
+            tokio::time::sleep(Duration::from_secs(3_000)).await;
+            match then {
+                Then::Message => handle.send("the result".into()).unwrap(),
+                Then::Nothing => {}
+                Then::Cancel => return cancellation.cancel(),
+                Then::AgentGone => return,
+            }
+            owes.store(false, Ordering::Relaxed);
+            looked.send_replace(());
+        };
+        let (ran, (), ()) = tokio::join!(
+            run_on_channel(request, TestPolicy::new(dir.path()), client),
+            agent,
+            host
+        );
+        ran.unwrap();
+
+        let (status, events) = read_artifacts(dir.path());
+        let noticed = events
+            .iter()
+            .filter(|event| matches!(event, AttachmentEvent::Notice(_)))
+            .count();
+        // timing-ok: tokio's paused clock (start_paused)
+        assert_eq!(
+            (
+                status.state,
+                status.result.as_deref(),
+                noticed,
+                begun.elapsed().as_secs(),
+            ),
+            (state, Some(answer), notices, 3_000)
+        );
+    }
+}
+
 // Covers: a parent message already waiting when the prompt goes out reaches
 // that turn. Output the agent sends before queueing the turn (an open task
 // plan) gets the steer declined; Rho retries on the turn's next output instead

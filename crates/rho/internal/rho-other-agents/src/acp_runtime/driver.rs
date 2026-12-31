@@ -561,6 +561,10 @@ async fn turns<P: AcpAgentPolicy>(
     )))?;
     connection::prompt_sent(sink, prompt_results, &session_id);
     let connection = session.connection().clone();
+    // A prompt of the run's is unanswered: its turn goes on. Between turns
+    // the run ends as soon as its host owes no message
+    // ([`ParentMessageInbox::settled`]).
+    let mut awaiting = true;
     let mut cancelled_by_us = false;
     let mut cancel_deadline = None;
     let mut tracking = UpdateTracking::default();
@@ -575,8 +579,11 @@ async fn turns<P: AcpAgentPolicy>(
     // `None` while the answer to the turn's own prompt ends it.
     let mut joined: Option<Joined> = None;
     loop {
-        let takes_message =
-            matches!(steering, Steering::Idle) && tracking.turn_live && !cancelled_by_us;
+        let takes_message = match awaiting {
+            true => matches!(steering, Steering::Idle) && tracking.turn_live && !cancelled_by_us,
+            false => inbox.is_some(),
+        };
+        let host_settled = inbox.as_ref().map(ParentMessageInbox::settled);
         // The answer to a steer that is a prompt is read after the turn's.
         let (steer_reply, steer_prompt) = match dialect {
             steering::Dialect::Answered | steering::Dialect::Queued => (steering.reply(), None),
@@ -584,6 +591,10 @@ async fn turns<P: AcpAgentPolicy>(
         };
         let response: Result<PromptResponse, Error> = tokio::select! {
             biased;
+            _ = cancellation.cancelled(), if !awaiting => {
+                if let Some(inbox) = inbox.as_ref() { inbox.seal(); }
+                return Ok(DriverOutcome::stopped(renderer, Some(session_id)));
+            }
             _ = cancellation.cancelled(), if !cancelled_by_us => {
                 connection.send_notification(CancelNotification::new(session.session_id().clone()))?;
                 cancelled_by_us = true;
@@ -605,6 +616,25 @@ async fn turns<P: AcpAgentPolicy>(
                     }
                 }
                 continue;
+            }
+            // Nothing keeps the run any more.
+            () = async { if let Some(settled) = host_settled { settled.await; } }, if !awaiting => {
+                // Atomic with sends: a racing message either becomes the next
+                // turn (port stays open) or is rejected.
+                match inbox.as_mut().and_then(ParentMessageInbox::take_next_or_close) {
+                    Some(text) => {
+                        next_turn(&mut session, &mut tracking, sink, renderer, text)?;
+                        awaiting = true;
+                        continue;
+                    }
+                    None => return Ok(DriverOutcome::ended(TurnClassification::Success, renderer, session_id)),
+                }
+            }
+            _ = connection.incoming_closed(), if !awaiting => {
+                // What the run kept the agent for is lost, not its answer.
+                render(renderer, sink, AgentEvent::Notice("acp: the agent closed the connection while the run waited on its background work".into()));
+                if let Some(inbox) = inbox.as_ref() { inbox.seal(); }
+                return Ok(DriverOutcome::ended(TurnClassification::Success, renderer, session_id));
             }
             message = session.read_update() => match message? {
                 SessionMessage::Message(dispatch) => {
@@ -632,6 +662,12 @@ async fn turns<P: AcpAgentPolicy>(
             // After the updates, so a turn whose end is already in takes none.
             text = async { inbox.as_mut().expect("steering needs an inbox").recv().await }, if takes_message => {
                 steering = match text {
+                    Some(text) if !awaiting => {
+                        next_turn(&mut session, &mut tracking, sink, renderer, text)?;
+                        awaiting = true;
+                        continue;
+                    }
+                    None if !awaiting => return Ok(DriverOutcome::ended(TurnClassification::Success, renderer, session_id)),
                     // Only a steer that is a prompt carries images, so others
                     // wait for the next turn's.
                     Some(text) if text.has_images() && !(features.image && dialect == steering::Dialect::Prompt) => Steering::Declined(text),
@@ -731,22 +767,14 @@ async fn turns<P: AcpAgentPolicy>(
         }
         // classify_stop already reports Stopped once we cancelled.
         if classification == TurnClassification::Success {
-            // Atomic with sends: a racing message either becomes the next
-            // turn (port stays open) or is rejected.
-            if let Some(text) = steering.take_declined().or_else(|| {
-                inbox
-                    .as_mut()
-                    .and_then(ParentMessageInbox::take_next_or_close)
-            }) {
-                // The run's answer is the last turn's reply; the host keeps
-                // this one too.
-                sink.turn_replied(renderer.result_text());
-                session.send_prompt_blocks(connection::v1_blocks(text.content()))?;
-                tracking.turn_live = false;
-                connection::delivered(sink, text, Delivered::NextTurn);
-                continue;
+            awaiting = false;
+            if let Some(text) = steering.take_declined() {
+                next_turn(&mut session, &mut tracking, sink, renderer, text)?;
+                awaiting = true;
             }
-        } else if let Some(text) = steering.take_declined() {
+            continue;
+        }
+        if let Some(text) = steering.take_declined() {
             // It was waiting for a next turn that will not come.
             render(
                 renderer,
@@ -759,6 +787,22 @@ async fn turns<P: AcpAgentPolicy>(
         }
         return Ok(DriverOutcome::ended(classification, renderer, session_id));
     }
+}
+
+/// Sends `text` as the next turn. The run's answer is the last turn's reply;
+/// the host keeps that of the turn that ended too.
+fn next_turn(
+    session: &mut ActiveSession<'_, Agent>,
+    tracking: &mut UpdateTracking,
+    sink: &mut StatusSink,
+    renderer: &EventRenderer,
+    text: ParentMessage,
+) -> Result<(), Error> {
+    sink.turn_replied(renderer.result_text());
+    session.send_prompt_blocks(connection::v1_blocks(text.content()))?;
+    tracking.turn_live = false;
+    connection::delivered(sink, text, Delivered::NextTurn);
+    Ok(())
 }
 
 /// Journal an injected message, or keep it for the next turn.

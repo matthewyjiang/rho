@@ -68,7 +68,7 @@ pub async fn run_session(request: AntigravitySessionRequest) -> anyhow::Result<(
         cwd.clone(),
         system_prompt,
     );
-    // A daemon session serves its agent rho's tools (see
+    // A daemon session or run serves its agent rho's tools (see
     // `acp_runtime::agent_tools`).
     let policy = match overrides.agent_tools {
         Some(_) => policy.serving_rho_tools(),

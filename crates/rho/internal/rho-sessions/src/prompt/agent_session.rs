@@ -46,8 +46,9 @@ pub(crate) enum ProjectInstructionFiles {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SkillFiles {
     /// It reads the `.agents/skills` folders of the user's home and the
-    /// project (agy): rho lists only its built-in skills and its plugins',
-    /// which its served `skill` tool loads.
+    /// project (agy): rho lists only the others, its built-in skills, its
+    /// plugins' and those in `~/.rho/skills`, which its served `skill` tool
+    /// loads.
     LooseReadByAgent,
     /// It reads none of rho's (Claude Code): rho lists every skill it
     /// finds.
@@ -204,12 +205,16 @@ fn push_served_tools(text: &mut String, served: &ServedToolGuide) {
 
 /// What the agent of a delegated run in `cwd`, written for its runtime, is
 /// told of `served` after its definition: how to use the tools, and the
-/// skills one of them loads.
-pub(crate) fn delegated_tool_instructions(served: &ServedToolGuide, cwd: &Path) -> String {
+/// skills one of them loads, less those `skills` says it finds itself.
+pub(crate) fn delegated_tool_instructions(
+    served: &ServedToolGuide,
+    skills: SkillFiles,
+    cwd: &Path,
+) -> String {
     let mut text = String::new();
     push_served_tools(&mut text, served);
     if served.serves("skill") {
-        let listed = listed_skills(&served.skills, SkillFiles::FromRho, cwd);
+        let listed = listed_skills(&served.skills, skills, cwd);
         if !listed.is_empty() {
             text.push_str(&skill_listing(&listed));
         }
@@ -308,7 +313,12 @@ fn listed_skills(skills: &[Skill], files: SkillFiles, cwd: &Path) -> Vec<Skill> 
             (SkillFiles::FromRho, _) => true,
             (SkillFiles::LooseReadByAgent, SkillSource::BuiltIn) => true,
             (SkillFiles::LooseReadByAgent, SkillSource::Filesystem { owner, skill_file }) => {
-                owner.is_some() || unread.iter().any(|folder| skill_file.starts_with(folder))
+                let loose =
+                    |file: &Path| file.ancestors().any(|dir| dir.ends_with(".agents/skills"));
+                owner.is_some()
+                    // Such as those in `~/.rho/skills`, which are rho's alone.
+                    || !loose(skill_file)
+                    || unread.iter().any(|folder| skill_file.starts_with(folder))
             }
         })
         .cloned()

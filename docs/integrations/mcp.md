@@ -455,7 +455,8 @@ An agent a session starts connects the servers config names when that agent star
 | --- | --- |
 | Rho's own loop | Rho runs them, and the agent calls their tools through `codemode`. |
 | A [daemon session](/daemon#external-agent-sessions) on Claude Code, Antigravity or Kiro | The same: Rho runs them, and the agent calls their tools through the `codemode` Rho serves it. `/mcp reload`, `mcp_reload`, prompts and resources are not available there. |
-| A subagent on Claude Code, Antigravity or Kiro | Not available. |
+| A subagent on Claude Code, Antigravity or Kiro that a session's `agent` tool started | The same, as in a session. |
+| A workflow node on Claude Code, Antigravity or Kiro | Not available. |
 | Devin | Not available: Devin works on its own cloud VM. |
 
 Rho never passes its MCP configuration to another runtime, so a server doesn't run twice because of Rho. Kiro also loads the servers of its own configuration, so one you configured in both runs in both.

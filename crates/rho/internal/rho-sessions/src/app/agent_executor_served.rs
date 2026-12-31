@@ -1,8 +1,8 @@
-//! A delegated Claude Code run, and the tools of rho's it is served: what a
-//! Rho subagent gets, as a session on Claude Code gets its own. What the run
-//! asks a person, for Claude's tools or rho's, goes to the session that
-//! started it. Claude itself asks only in Supervised and Auto, where a
-//! parent listens: a person in Plan would change Claude's fence.
+//! A delegated run on another runtime, and the tools of rho's it is served:
+//! what a Rho subagent gets, as a session on that runtime gets its own. What
+//! the run asks a person, for its agent's tools or rho's, goes to the session
+//! that started it. Its agent itself asks only in Supervised and Auto, where
+//! a parent listens: a person in Plan would change Claude's fence.
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
@@ -14,7 +14,7 @@ use rho_other_agents::{
     },
     claude_runtime::{
         fence::declares_nested_agents,
-        session::{run_session, ClaudeSessionRequest, SessionPersistence as ClaudePersistence},
+        session::{ClaudeSessionRequest, SessionPersistence as ClaudePersistence},
     },
     cli_runtime::parent_messages::ParentMessageHandle,
     permission::PermissionMode,
@@ -50,7 +50,8 @@ use crate::{
     tools::sdk_registry::{IdleDelivery, SessionHost},
 };
 
-pub(super) fn configure(
+/// What a delegated Claude Code run keeps, and who records its own subagents.
+pub(super) fn configure_claude(
     session: &mut ClaudeSessionRequest,
     persistence: SessionPersistence,
     children: Option<RecordedChildren>,
@@ -146,8 +147,8 @@ impl ChildSetup {
 }
 
 impl Child {
-    /// Runs `session` to its end, then stops what its tools started.
-    pub(super) async fn run(self, mut session: ClaudeSessionRequest) -> anyhow::Result<()> {
+    /// Runs `launch` to its end, then stops what its tools started.
+    pub(super) async fn run(self, mut launch: ExternalLaunch) -> anyhow::Result<()> {
         let Self {
             agent,
             session: id,
@@ -158,19 +159,19 @@ impl Child {
             parent,
             slot,
         } = self;
-        let cwd = session.cwd.clone();
-        let mode = session.permission_mode;
+        let cwd = launch.cwd().to_path_buf();
+        let mode = launch.permission_mode();
         let added_dirs = setup.added_dirs.as_slice().to_vec();
         let to = ServedTo::Child {
             cwd: cwd.clone(),
             notices,
         };
         let Some(mut tools) = setup.serve(&agent, &id, mode, to, parent.as_ref())? else {
-            return run_session(session).await;
+            return launch.run().await;
         };
         if let Some(loaded) = tools.sources_loaded() {
             tokio::select! {
-                () = session.cancellation.cancelled() => {}
+                () = launch.cancellation().cancelled() => {}
                 () = loaded => {}
             }
         }
@@ -178,28 +179,22 @@ impl Child {
         let guide = tools.guide().await;
         // An agent of rho's works with what rho's loop would give it: the
         // directories the session added and the AGENTS.md files. One written
-        // for Claude Code keeps to its own definition.
+        // for its runtime keeps to its own definition.
         if guide.claude_names.is_some() {
-            session.overrides.added_dirs = added_dirs;
-            let mut launch = ExternalLaunch::ClaudeCli(session);
+            launch.overrides_mut().added_dirs = added_dirs;
             let home = rho_other_agents::paths::home_dir();
             let given = launch.give_session_instructions(home.as_deref(), Some(&guide));
             for file in &given.unread {
                 tracing::warn!("{file}");
             }
-            session = match launch {
-                ExternalLaunch::ClaudeCli(session) => session,
-                ExternalLaunch::Antigravity(_)
-                | ExternalLaunch::Devin { .. }
-                | ExternalLaunch::Kiro(_) => unreachable!("wrapped above"),
-            };
         } else {
+            let told = delegated_tool_instructions(&guide, launch.skill_files(), &cwd);
             let (PromptPolicy::Extend(prompt) | PromptPolicy::Replace(prompt)) =
-                &mut session.system_prompt;
+                launch.system_prompt_mut();
             prompt.push('\n');
-            prompt.push_str(&delegated_tool_instructions(&guide, &cwd));
+            prompt.push_str(&told);
         }
-        let delivery = session.parent_messages.as_mut().map(|inbox| {
+        let delivery = launch.parent_messages_mut().as_mut().map(|inbox| {
             TurnDelivery::into_run(
                 delivery::bind(id.to_string(), &tools, /*held*/ None),
                 tools.activity().clone(),
@@ -207,9 +202,9 @@ impl Child {
                 inbox,
             )
         });
-        let served = tools.turn(mode, session.environment.path()).await;
-        session.overrides.agent_tools = Some(served.agent_tools());
-        let ran = attended(session, served, delivery, Asks::new(asker, parent), slot).await;
+        let served = tools.turn(mode, launch.environment().path()).await;
+        launch.overrides_mut().agent_tools = Some(served.agent_tools());
+        let ran = attended(launch, served, delivery, Asks::new(asker, parent), slot).await;
         tools.shutdown().await;
         ran
     }
@@ -219,6 +214,7 @@ impl Child {
 /// does is wait on a person.
 pub(super) struct Slot {
     pub(super) held: Option<RuntimePermits>,
+    pub(super) class: CapacityClass,
     pub(super) concurrency: AgentConcurrency,
     pub(super) queue: QueueWatch,
 }
@@ -229,7 +225,7 @@ impl Slot {
         if self.held.is_none() {
             let waiting = self
                 .concurrency
-                .join_with_watch(CapacityClass::Claude, self.queue.clone());
+                .join_with_watch(self.class, self.queue.clone());
             self.held = waiting.acquire(cancellation).await;
         }
         self.held.is_some()
@@ -238,11 +234,11 @@ impl Slot {
 
 /// An answer on its way back to what asked.
 enum Answer {
-    /// Claude's own ask, for a tool of its own.
-    Claude {
+    /// The agent's own ask, for a tool of its own.
+    Agent {
         reply: oneshot::Sender<PersonAnswer>,
         covers: Option<String>,
-        /// `None` when Claude stopped asking.
+        /// `None` when the agent stopped asking.
         decision: Option<ApprovalDecision>,
     },
     /// A served call's, which takes it.
@@ -276,7 +272,7 @@ impl Asks {
         async move { parent?.approve(asker, request).await }.boxed()
     }
 
-    /// Puts Claude's own ask, unless the person allowed it for the run
+    /// Puts the agent's own ask, unless the person allowed it for the run
     /// already; whether it waits for them.
     fn put(
         &mut self,
@@ -306,7 +302,7 @@ impl Asks {
                     () = reply.closed() => None,
                     answer = answer => answer,
                 };
-                Answer::Claude {
+                Answer::Agent {
                     reply,
                     covers: asked.covers,
                     decision,
@@ -377,7 +373,7 @@ impl Asks {
 
     fn give(&mut self, answer: Answer) {
         match answer {
-            Answer::Claude {
+            Answer::Agent {
                 reply,
                 covers,
                 decision,
@@ -398,31 +394,31 @@ async fn withdrawn(ended: Option<CancellationToken>) {
     }
 }
 
-/// Runs `session`, delivering `delivery` into it, and puts what it and the
+/// Runs `launch`, delivering `delivery` into it, and puts what it and the
 /// tools it is `served` ask through `asks`.
 async fn attended(
-    mut session: ClaudeSessionRequest,
+    mut launch: ExternalLaunch,
     mut served: TurnTools<'_>,
     delivery: Option<TurnDelivery>,
     mut asks: Asks,
     mut slot: Slot,
 ) -> anyhow::Result<()> {
     // Plan would ask to leave plan mode, and Bypass asks nothing.
-    let mut heard = match (&asks.parent, session.permission_mode) {
+    let mut heard = match (&asks.parent, launch.permission_mode()) {
         (Some(_), PermissionMode::Supervised | PermissionMode::Auto) => {
             let (person, heard) = Person::tool_approvals();
-            session.overrides.person = Some(person);
+            launch.overrides_mut().person = Some(person);
             Some(heard)
         }
         (None, _)
         | (_, PermissionMode::Plan | PermissionMode::Bypass | PermissionMode::AllowEdits) => None,
     };
-    let runtime = session.identity.runtime;
-    let cancellation = session.cancellation.clone();
+    let runtime = launch.identity().runtime;
+    let cancellation = launch.cancellation().clone();
     // Claude's own Task agents can still make model requests while Claude
     // waits. Keep both permits whenever the run can start one.
-    let can_lend = session.overrides.runtime_children.is_none();
-    let run = delivery::alongside(delivery, run_session(session));
+    let can_lend = launch.overrides_mut().runtime_children.is_none();
+    let run = delivery::alongside(delivery, launch.run());
     tokio::pin!(run);
     loop {
         let waits = tokio::select! {
@@ -433,7 +429,7 @@ async fn attended(
             },
             Some(asked) = served.next() => asks.put_served(asked),
             Some(answer) = asks.pending.next() => {
-                // Claude makes its next model request only once every call of
+                // The agent makes its next model request only once every call of
                 // its last reply ended, so an answered call may run without
                 // capacity while another still waits. The last one takes it
                 // back, even withdrawn: the agent goes on.
