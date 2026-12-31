@@ -5242,7 +5242,6 @@ dependencies = [
  "hyper",
  "hyper-util",
  "libc",
- "portable-pty",
  "pretty_assertions",
  "qrcode",
  "regex",

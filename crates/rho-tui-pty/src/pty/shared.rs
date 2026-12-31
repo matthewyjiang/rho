@@ -1,8 +1,5 @@
-//! Low-level PTY session: spawn, inject, resize, drain, and cleanup.
-//!
-//! Shared by the Claude `/usage` probe and the unpublished TUI PTY harness.
-//! The harness compiles this file by path rather than depending on this crate,
-//! so Cargo (and release-please's cargo-workspace plugin) stay acyclic.
+//! The PTY controller for Unix and Windows, and the types it shares with the
+//! stub for other platforms.
 
 /// Terminal size in character cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

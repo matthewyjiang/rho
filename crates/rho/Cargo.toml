@@ -47,12 +47,10 @@ futures-util = { version = "0.3", features = ["io", "sink"] }
 regex = "1"
 hmac = "0.13"
 url = "2"
-libc = "0.2"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 same-file = "1"
 shell-words = "1"
-portable-pty = "0.9"
 # `rho machines pair` draws a device's pairing string as a QR code.
 qrcode = { version = "0.15", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -89,6 +87,7 @@ hex = "0.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+libc = "0.2"
 reqwest = { workspace = true }
 rmcp = { version = "3.11", default-features = false, features = [
     "auth",
