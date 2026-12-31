@@ -25,7 +25,7 @@ use super::{
     AGENT_OR_SESSION_GUIDANCE, RENDERING_GUIDANCE,
 };
 use crate::{
-    agent::ClaudeNames,
+    agent::OwnNames,
     skills::{Skill, SkillSource},
     tools::{sdk_registry::IdleDelivery, ui::notation_note},
 };
@@ -85,9 +85,9 @@ pub struct ServedToolGuide {
     pub idle: IdleDelivery,
     /// How the agent names them.
     pub naming: McpToolNaming,
-    /// Claude's own tool in place of each of rho's that has one, for an
+    /// The runtime's own tool in place of each of rho's that has one, for an
     /// agent whose definition names rho's tools.
-    pub claude_names: Option<ClaudeNames>,
+    pub own_names: Option<OwnNames>,
     /// The tools the definition lists that the session can't have.
     pub left_out: Vec<String>,
 }
@@ -125,11 +125,11 @@ Work you start with them in the background, such as a `process` task, an `agent`
 }
 
 /// Which tool to use for each of rho's names the agent's definition, written
-/// for rho's loop, may use: `claude`'s own, those `served`, or either.
-fn tool_names(claude: &ClaudeNames, served: &ServedToolGuide) -> String {
+/// for rho's loop, may use: the runtime's `own`, those `served`, or either.
+fn tool_names(own: &OwnNames, served: &ServedToolGuide) -> String {
     let mut names: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for (rho, claude) in claude {
-        names.entry(rho).or_default().push(format!("`{claude}`"));
+    for (rho, own) in own {
+        names.entry(rho).or_default().push(format!("`{own}`"));
     }
     for tool in &served.tools {
         let name = format!("`{}`", served.naming.name_of(tool));
@@ -238,10 +238,10 @@ pub(crate) fn agent_session_instructions(
 ) -> (String, Vec<UnreadInstructions>) {
     let mut text = definition.trim_end().to_owned();
     text.push('\n');
-    if let Some((claude, served)) =
-        served.and_then(|served| Some((served.claude_names.as_ref()?, served)))
+    if let Some((own, served)) =
+        served.and_then(|served| Some((served.own_names.as_ref()?, served)))
     {
-        text.push_str(&tool_names(claude, served));
+        text.push_str(&tool_names(own, served));
     }
     text.push_str(RENDERING_GUIDANCE);
     if let Some(served) = served {

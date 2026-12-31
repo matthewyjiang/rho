@@ -61,12 +61,13 @@ impl super::AppToolSet {
             .collect()
     }
 
-    /// Whether scripts may find and call rho's file and shell tools: only
-    /// where the agent's permission mode lets it run commands. Unlike
-    /// rho's own loop, the agent plans with its own.
-    pub fn offer_files_and_shell(&self, offered: bool) {
+    /// Whether scripts may find and call rho's file and shell tools: where
+    /// the agent's permission mode lets it run commands (`offered`), and in
+    /// any other `listed`, those that read files its definition lists.
+    pub fn offer_files_and_shell(&self, offered: bool, listed: AgentCapabilities) {
         self.code_mode().limit_to(move |name| {
-            offered || !is_file_or_shell(&ToolCapability::parse(name.to_owned()))
+            let tool = ToolCapability::parse(name.to_owned());
+            offered || listed.contains(&tool) || !is_file_or_shell(&tool)
         });
     }
 

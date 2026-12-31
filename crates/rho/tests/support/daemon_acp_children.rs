@@ -517,6 +517,98 @@ async fn an_antigravity_child_uses_rhos_tools() {
     );
 }
 
+// Covers: an agent of rho's that a session on Antigravity starts runs there
+// too, on the model agy says the session runs on, as nobody chose one; in
+// Plan its scripts read and search files and read pages, as its definition
+// lists, and neither change files nor run commands; and the call's answer
+// names what it goes without. Kills: a subagent on Rho, or on agy's default
+// model, and an `explorer` on agy that can't search.
+// Owner: daemon delegation from Antigravity.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_antigravity_sessions_agent_runs_on_antigravity() {
+    use super::acp_sessions::{on_antigravity, prompt};
+    use rho_protocol::{
+        methods::{SessionNewQueried, SessionObserve},
+        SessionObserveParams,
+    };
+
+    let sandbox = Sandbox::new();
+    let environment = fake_antigravity_playing(&sandbox, "session_subagents.json");
+    sandbox.set_permission_mode("plan");
+    let client = sandbox.start_daemon("tool-call").await;
+    let opening = on_antigravity(&sandbox, environment.clone(), /*parent*/ None);
+    let session = client
+        .request::<SessionNewQueried>(&opening)
+        .await
+        .expect("the session opens on Antigravity")
+        .session;
+    prompt(&client, &session, "Go.", &environment).await;
+    let explorer = settled(&sandbox, &client, |job| {
+        job.child.as_ref().and_then(|child| child.agent.as_deref()) == Some("explorer")
+    })
+    .await;
+    let observed = client
+        .request::<SessionObserve>(&SessionObserveParams {
+            session: explorer.session.unwrap(),
+            after: None,
+        })
+        .await
+        .unwrap();
+    let model = observed.options.model.current;
+
+    // By process: the session's, then the explorer's.
+    let answers: Vec<_> = journaled(
+        &fake_antigravity_journal(&sandbox),
+        "stdio/mcp",
+        Part::Reply,
+    )
+    .into_iter()
+    .filter_map(|reply| {
+        let result = &reply["result"];
+        let text = result["content"][0]["text"].as_str()?.to_owned();
+        Some((result["isError"] == json!(true), text))
+    })
+    .collect();
+    let started = answers
+        .iter()
+        .find(|(failed, text)| !failed && text.contains("(explorer) started"))
+        .unwrap_or_else(|| panic!("no run started: {answers:#?}"));
+    let scripts: Vec<Vec<String>> = answers
+        .iter()
+        .filter_map(|(_, text)| serde_json::from_str(text).ok())
+        .collect();
+    let explorers = scripts
+        .iter()
+        .find(|names| names.iter().any(|name| name == "grep"))
+        .unwrap_or_else(|| panic!("no script may search: {answers:#?}"));
+    assert_eq!(
+        (
+            explorer.state,
+            (model.provider.as_str(), model.model.as_str()),
+            started.1.contains("reasoning level `low`"),
+            [
+                "read_file",
+                "grep",
+                "glob",
+                "list_dir",
+                "fetch_content",
+                "bash",
+                "edit",
+                "write"
+            ]
+            .map(|name| explorers.iter().any(|offered| offered == name)),
+        ),
+        (
+            JobState::Completed,
+            ("antigravity", "gemini-4-argon"),
+            true,
+            [true, true, true, true, true, false, false, false],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: in Auto too, a run the `agent` tool starts on Claude Code asks in
 // the session that started it, in Claude's own `auto` mode, whatever tools
 // its definition lists. Kills: the unattended fence, which refuses to start

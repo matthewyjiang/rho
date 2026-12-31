@@ -180,7 +180,7 @@ impl Child {
         // An agent of rho's works with what rho's loop would give it: the
         // directories the session added and the AGENTS.md files. One written
         // for its runtime keeps to its own definition.
-        if guide.claude_names.is_some() {
+        if guide.own_names.is_some() {
             launch.overrides_mut().added_dirs = added_dirs;
             let home = rho_other_agents::paths::home_dir();
             let given = launch.give_session_instructions(home.as_deref(), Some(&guide));

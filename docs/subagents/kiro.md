@@ -99,7 +99,7 @@ A message you send while a Kiro turn runs goes to Kiro at once, and Kiro reads i
 - **Token counts and dollars.** Kiro reports neither. Each turn ends with a line of the credits and context it used.
 - **MCP arguments in approvals.** Kiro's request names the server and the tool, not what the call passes.
 - **Compacting by hand.** Kiro compacts its own conversation. `/compact` goes to Kiro once Kiro has listed it as its command, which is not yet tried against real Kiro; until then it is refused. Rho doesn't repeat its instructions right after Kiro compacts: it sends them again with your next prompt to the idle session. A message that was still waiting as a turn ended goes to the same Kiro process, without them.
-- **Kiro's own subagents.** Rho turns them off in every mode. A session starts subagents with Rho's `agent` tool instead.
+- **Kiro's own subagents.** Rho turns them off in every mode. A session starts subagents with Rho's `agent` tool instead. Rho can't run its own agents, such as `explorer`, on Kiro yet: the call fails unless it names a `model`, which runs the agent on Rho.
 - **Kiro's own questions.** Rho dismisses them. In a session, or as a subagent of one, Kiro can ask with Rho's `questionnaire` tool instead.
 - **Background commands.** Rho ends Kiro's process with each turn, so it turns Kiro's background jobs off. Kiro can start one with Rho's `process` tool instead.
 

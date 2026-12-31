@@ -60,7 +60,7 @@ pub(super) async fn agent_change(
             format!("could not change the session: {error:#}"),
         )
     })?;
-    session.set_claude_model(turns.claude_model());
+    session.set_external_model(turns.external_model());
     session.update_options(turns.options());
     session
         .feed

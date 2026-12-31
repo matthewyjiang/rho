@@ -52,6 +52,9 @@ pub enum BoundRuntime {
         /// Session `model` config option. `None` keeps the server default.
         model: Option<String>,
         tools: Vec<AntigravityTool>,
+        /// The tools of rho's it gets besides those, where a session serves
+        /// them.
+        rho_tools: RhoTools,
         /// Snapshot of the parent permission mode at bind time; Auto / Allow
         /// edits / Supervised already failed at bind.
         permission_mode: PermissionMode,

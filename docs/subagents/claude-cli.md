@@ -144,7 +144,7 @@ A lead you open on Claude Code starts with Claude Code as that choice, and you c
 
 What differs from Rho's loop:
 
-- **Tools.** Claude's own tools stand in for Rho's, such as `Bash` for `shell`, and Rho serves the listed tools Claude lacks, such as `sessions`, the rarely used ones for scripts alone. A listed tool that neither has there, such as `advisor`, is left out. A note after the agent's instructions gives the names. An agent that reports to its starter also gets `report_to_starter`, which no definition lists. Nothing else the definition leaves out is served. Subagents start with Rho's `agent` tool, when the definition lists `agent` and a shell. A definition without `tools:`, such as `pr-worker`, leaves nothing out.
+- **Tools.** Claude's own tools stand in for Rho's, such as `Bash` for `shell`, and Rho serves the listed tools Claude lacks, such as `sessions`, the rarely used ones for scripts alone. A listed tool that neither has there, such as `advisor`, is left out. A note after the agent's instructions gives the names. An agent that reports to its starter also gets `report_to_starter`, which no definition lists. Nothing else the definition leaves out is served. Subagents start with Rho's `agent` tool, when the definition lists `agent`. A definition without `tools:`, such as `pr-worker`, leaves nothing out.
 - **Compaction.** When Claude Code compacts its conversation, Rho tells the agent, in the same turn or with its next prompt, to reread the files its instructions name, so a lead reads its brief again.
 - **`quiet_handoff`** isn't offered. A lead uses an ordinary `prompt` and ends its turn in one line.
 - **Usage limits.** A turn that hits your Claude usage limit fails with Claude's message, and the session's starter hears it. Nothing retries by itself: prompt the session again after the reset.
@@ -229,13 +229,16 @@ Rho speaks ACP v2 to the adapter, and falls back to v1 for an adapter that answe
 
 ### Subagents of a Claude Code session
 
-An agent that a Claude Code session starts with `agent` runs on Claude Code too, through the same subscription and on the model Claude says the session runs on and the effort set for the session, with [Claude's tools in place of Rho's](#leads-and-workers), the session's added directories and your `AGENTS.md` files. It runs on Rho instead when:
+An agent that a Claude Code session starts with `agent` runs on Claude Code too, through the same subscription and on the model Claude says the session runs on and the effort set for the session, with [Claude's tools in place of Rho's](#leads-and-workers), the session's added directories and your `AGENTS.md` files. The tool's answer names a reasoning level Claude lacks (`off`, `minimal`), which it runs without.
 
-- its definition or [`[internal_agents]`](/configuration) entry names a `model:`, or the `agent` call does
-- its definition replaces Rho's prompt, has no instructions, or sets a reasoning level Claude lacks
+An agent runs elsewhere only when something names where: the `agent` call, the definition or its [`[internal_agents]`](/configuration) entry with a model, or the definition with another `runtime:`. The line `runtime: rho` doesn't, since `/agents` writes it into every Rho agent it saves. A `runtime: claude-cli` definition that names a model keeps it, and one that names an effort keeps that. The answer names the runtime when it isn't the session's.
+
+The call fails, and says why, for an agent Claude Code can't run, rather than run it on another model:
+
+- its definition replaces Rho's prompt or has no instructions, such as `default`
 - Claude Code can't keep to the session's permission mode with its tools, such as `Bash` in Allow edits
 
-To keep an agent on Rho, name a `model:`. The line `runtime: rho` doesn't, since `/agents` writes it into every Rho agent it saves. A definition with another `runtime:` runs there. A `runtime: claude-cli` definition that names a model keeps it, and one that names an effort keeps that. The `agent` tool's answer names the runtime when it isn't the session's.
+Name a `model` in the call to run such an agent on Rho.
 
 ### Background work
 

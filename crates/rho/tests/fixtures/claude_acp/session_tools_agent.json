@@ -40,7 +40,7 @@
           "kind": "other",
           "status": "pending",
           "rawInput": {
-            "agent_id": "default",
+            "agent_id": "on-rho",
             "prompt": "{\"id\":\"wait\",\"name\":\"bash\",\"arguments\":{\"command\":\"cat gate\"}}"
           },
           "_meta": {
@@ -61,7 +61,7 @@
           "params": {
             "name": "agent",
             "arguments": {
-              "agent_id": "default",
+              "agent_id": "on-rho",
               "prompt": "{\"id\":\"wait\",\"name\":\"bash\",\"arguments\":{\"command\":\"cat gate\"}}"
             },
             "_meta": {

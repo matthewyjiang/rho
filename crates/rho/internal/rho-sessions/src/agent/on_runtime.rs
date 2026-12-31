@@ -1,11 +1,12 @@
 //! Which runtimes a session can run an agent on, and what it runs an agent
 //! of rho's with on another one.
 //!
-//! An agent's file says what the agent is for and names rho's tools. A
-//! session may run such an agent on Claude Code too: [`on_runtime`] answers
-//! whether it can, and with what, or why not. It is the one place that maps
-//! rho's tools to Claude's. The agent stays itself: only what runs it is
-//! derived.
+//! An agent's file says what the agent is for and names rho's tools. Claude
+//! Code can run such an agent's session too ([`on_runtime`]), and the
+//! subagents of a session on Claude Code or Antigravity run there
+//! ([`child_on_runtime`]): each answers whether it can, and with what, or why
+//! not. This is the one place that maps rho's tools to another runtime's. The
+//! agent stays itself: only what runs it is derived.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,14 +14,15 @@ use thiserror::Error;
 
 use crate::config::InternalAgentModelConfig;
 use rho_other_agents::{
-    claude_runtime::fence::require_claude_reasoning, runtime_options::RuntimeOptions,
+    antigravity_runtime::tools::AntigravityTool, claude_runtime::fence::require_claude_reasoning,
+    runtime_options::RuntimeOptions,
 };
 
 use super::{
     builtin_definition, configured_model, session_agent_runtime, AgentCapabilities,
-    AgentCatalogEntry, AgentDefinition, AgentId, AgentOrigin, AgentRuntimeSpec, ClaudeAgentConfig,
-    ClaudeToolPolicy, ModelPolicy, ReasoningLevel, ToolCapability, ToolPolicy,
-    BUILTIN_TOOL_CAPABILITIES,
+    AgentCatalogEntry, AgentDefinition, AgentId, AgentOrigin, AgentRuntimeSpec,
+    AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ReasoningLevel,
+    ToolCapability, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
 };
 use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_other_agents::prompt_policy::PromptPolicy;
@@ -30,12 +32,20 @@ use rho_other_agents::prompt_policy::PromptPolicy;
 pub enum OnRuntime {
     /// As its definition says: the runtime is the definition's own.
     AsDefined,
-    /// An agent of rho's on Claude Code, with these settings in place of
-    /// its definition's, and the tools it lists.
-    ClaudeCode {
-        config: ClaudeAgentConfig,
-        listed: ToolPolicy,
-    },
+    /// An agent of rho's on another runtime.
+    StandIn(StandIn),
+}
+
+/// What runs an agent of rho's on another runtime.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StandIn {
+    /// The settings in place of its definition's.
+    pub runtime: AgentRuntimeSpec,
+    /// The tools of rho's its definition lists.
+    pub listed: ToolPolicy,
+    /// The reasoning level it names that the runtime has no counterpart
+    /// for: it runs at the runtime's own.
+    pub lost_reasoning: Option<ReasoningLevel>,
 }
 
 /// Why no session runs `agent` on `runtime`.
@@ -68,7 +78,50 @@ pub enum CannotRun {
     OwnModel,
     #[error("its reasoning level '{0}' has no counterpart there")]
     Reasoning(ReasoningLevel),
+    #[error("rho can't run its own agents there yet")]
+    RunsNoneOfRhos,
 }
+
+/// The tool of `runtime`'s own that stands in for `tool`, if one does.
+fn own_tool(runtime: AgentRuntime, tool: &ToolCapability) -> Option<&'static str> {
+    match runtime {
+        AgentRuntime::ClaudeCli => claude_tool(tool),
+        AgentRuntime::Antigravity => antigravity_tool(tool).map(AntigravityTool::as_name),
+        AgentRuntime::Rho | AgentRuntime::Devin | AgentRuntime::Kiro => None,
+    }
+}
+
+/// agy's own tool that stands in for `tool`, if one does. It has none that
+/// lists or searches files or reads a page: rho's do, from a script.
+fn antigravity_tool(tool: &ToolCapability) -> Option<AntigravityTool> {
+    match tool {
+        ToolCapability::ReadFile => Some(AntigravityTool::ReadFile),
+        ToolCapability::Edit => Some(AntigravityTool::EditFile),
+        ToolCapability::WriteFile => Some(AntigravityTool::WriteFile),
+        ToolCapability::Shell | ToolCapability::Bash => Some(AntigravityTool::RunCommand),
+        ToolCapability::WebSearch => Some(AntigravityTool::SearchWeb),
+        _ => None,
+    }
+}
+
+/// agy's tools for those `listed`; all of them for all of rho's.
+fn antigravity_tools(listed: &ToolPolicy) -> Vec<AntigravityTool> {
+    match listed {
+        ToolPolicy::All => AntigravityTool::ALL.to_vec(),
+        ToolPolicy::Allow(listed) => {
+            let tools: BTreeSet<_> = listed.iter().filter_map(antigravity_tool).collect();
+            tools.into_iter().collect()
+        }
+    }
+}
+
+/// The tools of rho's that only read files.
+const FILE_READS: [ToolCapability; 4] = [
+    ToolCapability::ReadFile,
+    ToolCapability::Glob,
+    ToolCapability::Grep,
+    ToolCapability::ListDir,
+];
 
 /// Claude's own tool that stands in for `tool`, if one does. None does for
 /// `agent`: rho's own starts the subagents.
@@ -124,11 +177,12 @@ fn claude_tools(listed: &ToolPolicy) -> ClaudeToolPolicy {
     }
 }
 
-/// Which tools an agent on Claude Code gets besides Claude's own, as its
-/// definition lets it: rho's, which its session serves.
+/// Which tools an agent on another runtime gets besides that runtime's own,
+/// as its definition lets it: rho's, which its session serves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RhoTools {
-    /// All of them: a definition of Claude Code's names only Claude's.
+    /// As far as its own tools reach: a definition of that runtime's names
+    /// only those.
     Every,
     /// Those an agent of rho's lists.
     Listed(ToolPolicy),
@@ -148,23 +202,44 @@ impl RhoTools {
         }
     }
 
-    /// The tools the agent lists that it goes without there, `served` being
-    /// what its session serves it: nothing of Claude's stands in for them.
-    pub fn left_out(&self, served: &AgentCapabilities) -> Vec<String> {
+    /// Rho's tools that read files, of those the agent's definition lists:
+    /// by rho's names, or as `runtime`'s own that do the same, `own`. Its
+    /// scripts have them in every mode, though it may run no command.
+    pub fn file_reads<'a>(
+        &self,
+        runtime: AgentRuntime,
+        own: impl IntoIterator<Item = &'a str>,
+    ) -> AgentCapabilities {
+        let own: BTreeSet<&str> = own.into_iter().collect();
+        AgentCapabilities::new(
+            FILE_READS
+                .into_iter()
+                .filter(|tool| match self {
+                    Self::Every => own_tool(runtime, tool).is_some_and(|name| own.contains(name)),
+                    Self::Listed(ToolPolicy::All) => true,
+                    Self::Listed(ToolPolicy::Allow(listed)) => listed.contains(tool),
+                })
+                .collect(),
+        )
+    }
+
+    /// The tools the agent lists that it goes without on `runtime`, `served`
+    /// being what its session serves it: nothing there stands in for them.
+    pub fn left_out(&self, runtime: AgentRuntime, served: &AgentCapabilities) -> Vec<String> {
         match self {
             Self::Every | Self::Listed(ToolPolicy::All) => Vec::new(),
             Self::Listed(ToolPolicy::Allow(listed)) => listed
                 .iter()
-                .filter(|tool| claude_tool(tool).is_none() && !served.contains(tool))
+                .filter(|tool| own_tool(runtime, tool).is_none() && !served.contains(tool))
                 .map(ToString::to_string)
                 .collect(),
         }
     }
 
-    /// Claude's own tool in place of each of rho's the agent lists that has
-    /// one, for an agent whose instructions use rho's names; `None` for one
-    /// written for Claude Code.
-    pub fn claude_names(&self) -> Option<ClaudeNames> {
+    /// `runtime`'s own tool in place of each of rho's the agent lists that
+    /// has one, for an agent whose instructions use rho's names; `None` for
+    /// one written for `runtime`.
+    pub fn own_names(&self, runtime: AgentRuntime) -> Option<OwnNames> {
         let listed: Vec<&ToolCapability> = match self {
             Self::Every => return None,
             Self::Listed(ToolPolicy::All) => BUILTIN_TOOL_CAPABILITIES.iter().collect(),
@@ -173,14 +248,15 @@ impl RhoTools {
         Some(
             listed
                 .into_iter()
-                .filter_map(|tool| Some((tool.to_string(), claude_tool(tool)?)))
+                .filter_map(|tool| Some((tool.to_string(), own_tool(runtime, tool)?)))
                 .collect(),
         )
     }
 }
 
-/// The name of Claude's tool that stands in for each of rho's, by rho's.
-pub type ClaudeNames = BTreeMap<String, &'static str>;
+/// The name of the runtime's own tool that stands in for each of rho's, by
+/// rho's.
+pub type OwnNames = BTreeMap<String, &'static str>;
 
 /// Whether a session is new or opened before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,9 +295,7 @@ pub fn on_runtime(
         return Ok(OnRuntime::AsDefined);
     }
     let AgentRuntimeSpec::Rho {
-        tools,
-        model,
-        reasoning,
+        model, reasoning, ..
     } = &definition.runtime
     else {
         return Err(cannot(CannotRun::AnotherRuntimesAgent(own)));
@@ -233,30 +307,101 @@ pub fn on_runtime(
             return Err(cannot(CannotRun::OnlyItsOwnAgent(runtime)))
         }
     }
+    let stand_in = stand_in(definition, runtime).map_err(cannot)?;
+    match age {
+        SessionAge::New if names_a_model(definition, model, entries) => {
+            Err(cannot(CannotRun::OwnModel))
+        }
+        SessionAge::New => match (stand_in.lost_reasoning, reasoning) {
+            (Some(level), Some(_)) => Err(cannot(CannotRun::Reasoning(level))),
+            _ => Ok(OnRuntime::StandIn(stand_in)),
+        },
+        SessionAge::Saved => Ok(OnRuntime::StandIn(stand_in)),
+    }
+}
+
+/// How a session on `runtime` runs `definition` as its subagent, `entries`
+/// being the config's `[internal_agents]`, or why it can't.
+///
+/// One that names a model or another runtime runs as defined. Any other
+/// runs on `runtime`, without what its definition names that has no
+/// counterpart there.
+pub fn child_on_runtime(
+    definition: &AgentDefinition,
+    runtime: AgentRuntime,
+    entries: &BTreeMap<String, InternalAgentModelConfig>,
+) -> Result<OnRuntime, CannotRun> {
+    match &definition.runtime {
+        AgentRuntimeSpec::Rho { model, .. }
+            if runtime != AgentRuntime::Rho && !names_a_model(definition, model, entries) =>
+        {
+            stand_in(definition, runtime).map(OnRuntime::StandIn)
+        }
+        _ => Ok(OnRuntime::AsDefined),
+    }
+}
+
+/// Whether `definition` names a model, in its file as `model` or in
+/// `entries`.
+fn names_a_model(
+    definition: &AgentDefinition,
+    model: &ModelPolicy,
+    entries: &BTreeMap<String, InternalAgentModelConfig>,
+) -> bool {
+    !(matches!(model, ModelPolicy::Inherit)
+        && matches!(configured_model(definition, entries), Ok(None)))
+}
+
+/// What runs `definition`, an agent of rho's, on `runtime`, whatever model
+/// it names.
+fn stand_in(definition: &AgentDefinition, runtime: AgentRuntime) -> Result<StandIn, CannotRun> {
+    let AgentRuntimeSpec::Rho {
+        tools, reasoning, ..
+    } = &definition.runtime
+    else {
+        return Err(CannotRun::AnotherRuntimesAgent(
+            definition.runtime.runtime(),
+        ));
+    };
     match &definition.prompt {
         PromptPolicy::Extend(text) if text.trim().is_empty() => {
-            return Err(cannot(CannotRun::NoInstructions))
+            return Err(CannotRun::NoInstructions)
         }
         PromptPolicy::Extend(_) => {}
-        PromptPolicy::Replace(_) => return Err(cannot(CannotRun::ReplacesPrompt)),
+        PromptPolicy::Replace(_) => return Err(CannotRun::ReplacesPrompt),
     }
-    let inherits = matches!(model, ModelPolicy::Inherit)
-        && matches!(configured_model(definition, entries), Ok(None));
-    let reasoning = match (age, require_claude_reasoning(*reasoning), reasoning) {
-        (SessionAge::New, _, _) if !inherits => return Err(cannot(CannotRun::OwnModel)),
-        (_, Ok(level), _) => level,
-        (SessionAge::New, Err(_), Some(level)) => return Err(cannot(CannotRun::Reasoning(*level))),
-        (SessionAge::Saved, Err(_), _) | (SessionAge::New, Err(_), None) => None,
+    let (runtime, lost_reasoning) = match runtime {
+        AgentRuntime::ClaudeCli => {
+            let (level, lost) = match require_claude_reasoning(*reasoning) {
+                Ok(level) => (level, None),
+                Err(_) => (None, *reasoning),
+            };
+            let config = ClaudeAgentConfig {
+                tools: claude_tools(tools),
+                inherit_claude_config: false,
+                model: None,
+                reasoning: level,
+                options: RuntimeOptions::default(),
+            };
+            (AgentRuntimeSpec::ClaudeCli(config), lost)
+        }
+        // agy's models carry their own level.
+        AgentRuntime::Antigravity => {
+            let config = AntigravityAgentConfig {
+                tools: antigravity_tools(tools),
+                model: None,
+                options: RuntimeOptions::default(),
+            };
+            (AgentRuntimeSpec::Antigravity(config), *reasoning)
+        }
+        AgentRuntime::Rho | AgentRuntime::Devin | AgentRuntime::Kiro => {
+            return Err(CannotRun::RunsNoneOfRhos)
+        }
     };
-    Ok(OnRuntime::ClaudeCode {
-        config: ClaudeAgentConfig {
-            tools: claude_tools(tools),
-            inherit_claude_config: false,
-            model: None,
-            reasoning,
-            options: RuntimeOptions::default(),
-        },
+    Ok(StandIn {
+        runtime,
         listed: tools.clone(),
+        lost_reasoning,
     })
 }
 

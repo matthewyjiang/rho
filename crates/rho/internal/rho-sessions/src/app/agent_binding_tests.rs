@@ -532,7 +532,7 @@ fn only_an_agent_that_names_its_whole_model_binds_while_none_is_set_up() {
 }
 
 fn claude_definition(model: ModelPolicy) -> Arc<AgentDefinition> {
-    let claude_model = match &model {
+    let external_model = match &model {
         ModelPolicy::Inherit => None,
         ModelPolicy::Select(selection)
         | ModelPolicy::Prefer(selection)
@@ -546,7 +546,7 @@ fn claude_definition(model: ModelPolicy) -> Arc<AgentDefinition> {
             options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::Allow(vec!["Read".into(), "Bash(git *)".into()]),
             inherit_claude_config: true,
-            model: claude_model,
+            model: external_model,
             reasoning: None,
         }),
         starter_hears: crate::agent::StarterHears::TurnEnds,
@@ -1537,20 +1537,23 @@ fn only_a_new_devin_session_carries_the_instructions() {
     }
 }
 
-// Covers: which runtime a run the `agent` tool starts binds to, by the
-// session that starts it: a Claude Code session's agents run there too,
-// except one that names a model or another runtime, and one Claude can't
-// hold to the session's mode, which rho's loop still can. Kills: an agent
-// with a shell that no session on Claude Code in Allow edits can start.
+// Covers: where a run the `agent` tool starts binds to, and on which model,
+// by the session that starts it: a session on Claude Code or Antigravity
+// runs rho's agents there, on its own model, and names what each goes
+// without; one that names a model or another runtime runs as defined; and
+// one the session's runtime can't run fails, saying why. Kills: a run that
+// quietly takes another model, or loses a tool it lists unsaid.
 // Owner: agent binding (delegated runs).
 #[test]
-fn a_child_runs_where_its_session_does_unless_it_cant() {
-    use rho_other_agents::permission::PermissionMode::{self, AllowEdits, Auto, Supervised};
+fn a_child_runs_where_its_session_does_or_fails() {
+    use rho_other_agents::permission::PermissionMode::{
+        self, AllowEdits, Auto, Bypass, Plan, Supervised,
+    };
     use Attendance::{Attended, Unattended};
 
-    let agent = |tools: &[&str], model| {
+    let agent = |prompt, tools: &[&str], model, reasoning| {
         Arc::new(AgentDefinition {
-            prompt: PromptPolicy::Extend("Do it.".into()),
+            prompt,
             runtime: AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::Allow(
                     tools
@@ -1559,90 +1562,157 @@ fn a_child_runs_where_its_session_does_unless_it_cant() {
                         .collect(),
                 ),
                 model,
-                reasoning: None,
+                reasoning,
             },
             ..(*definition(ToolPolicy::All)).clone()
         })
     };
-    let shell = agent(&["shell"], ModelPolicy::Inherit);
-    let reader = agent(&["read_file"], ModelPolicy::Inherit);
-    let pinned = agent(
-        &["read_file"],
+    let adds = || PromptPolicy::Extend("Do it.".into());
+    let selected = |provider: Option<&str>, model: &str| {
         ModelPolicy::Select(ModelSelection {
-            provider: Some("openai".into()),
-            model: "gpt-5.5".into(),
-            auth: Some("api-key".into()),
+            provider: provider.map(str::to_owned),
+            model: model.into(),
+            auth: provider.map(|_| "api-key".into()),
             fast: false,
-        }),
+        })
+    };
+    let inherit = || ModelPolicy::Inherit;
+    let shell = agent(adds(), &["shell", "agent"], inherit(), None);
+    let reader = agent(
+        adds(),
+        &["read_file", "grep"],
+        inherit(),
+        Some(ReasoningLevel::Low),
+    );
+    let searcher = agent(
+        adds(),
+        &["read_file", "web_search"],
+        inherit(),
+        Some(ReasoningLevel::Minimal),
+    );
+    let served_alone = agent(adds(), &["grep"], inherit(), None);
+    let replaces = agent(
+        PromptPolicy::Replace("Only this.".into()),
+        &["read_file"],
+        inherit(),
+        None,
+    );
+    let pinned = agent(
+        adds(),
+        &["read_file"],
+        selected(Some("openai"), "gpt-5.5"),
+        None,
     );
     let claudes = claude_definition(ModelPolicy::Inherit);
-    let on_haiku = claude_definition(ModelPolicy::Select(ModelSelection {
-        provider: None,
-        model: "haiku".into(),
-        auth: None,
-        fast: false,
-    }));
-    let sessions_model = ClaudeModel {
-        model: Some("opus".into()),
+    let on_haiku = claude_definition(selected(None, "haiku"));
+    let sessions_model = ExternalModel {
+        model: Some("the-sessions".into()),
         effort: Some(ReasoningLevel::High),
     };
-    let (rho, claude) = (AgentRuntime::Rho, AgentRuntime::ClaudeCli);
-    let cases: [(&str, &Arc<AgentDefinition>, _, PermissionMode, _, _); 10] = [
-        ("a Rho session's", &shell, rho, Auto, Attended, rho),
+
+    let rho = AgentRuntime::Rho;
+    let (claude, agy) = (AgentRuntime::ClaudeCli, AgentRuntime::Antigravity);
+    let sessions = Some("the-sessions");
+    let on_rho = || Ok((rho, Some("gpt-5.5"), vec![]));
+    let runs = |runtime, without: &[&'static str]| Ok((runtime, sessions, without.to_vec()));
+    let refused = |why| {
+        Err(format!(
+            "`test` can't run on {why}; name a `model` to run it on Rho"
+        ))
+    };
+    type Expected = Result<(AgentRuntime, Option<&'static str>, Vec<&'static str>), String>;
+    let cases: [(&Arc<AgentDefinition>, _, PermissionMode, _, Expected); 21] = [
+        (&shell, rho, Auto, Attended, on_rho()),
+        (&claudes, rho, Plan, Attended, Ok((claude, None, vec![]))),
+        (&shell, claude, Auto, Attended, runs(claude, &[])),
+        (&reader, claude, AllowEdits, Attended, runs(claude, &[])),
         (
-            "a Rho session's of Claude's",
-            &claudes,
-            rho,
-            PermissionMode::Plan,
-            Attended,
+            &searcher,
             claude,
+            Plan,
+            Attended,
+            runs(claude, &["reasoning level `minimal`"]),
         ),
-        ("a Claude session's", &shell, claude, Auto, Attended, claude),
-        ("nobody to ask", &shell, claude, Supervised, Unattended, rho),
         (
-            "a shell in Allow edits",
+            &shell,
+            claude,
+            Supervised,
+            Unattended,
+            refused("Claude Code in Supervised: nobody can answer its approvals"),
+        ),
+        (
             &shell,
             claude,
             AllowEdits,
             Attended,
-            rho,
+            refused(
+                "Claude Code in Allow edits: its tools include some that mode would have to ask about",
+            ),
         ),
         (
-            "reads in Allow edits",
-            &reader,
+            &replaces,
             claude,
-            AllowEdits,
+            Auto,
             Attended,
-            claude,
+            refused("Claude Code: it replaces rho's prompt instead of adding to it"),
         ),
-        ("a model of its own", &pinned, claude, Auto, Attended, rho),
+        (&pinned, claude, Auto, Attended, on_rho()),
+        (&claudes, claude, Plan, Attended, runs(claude, &[])),
         (
-            "Claude's own",
-            &claudes,
-            claude,
-            PermissionMode::Plan,
-            Attended,
-            claude,
-        ),
-        (
-            "Claude's own on a model of its own",
             &on_haiku,
             claude,
-            PermissionMode::Plan,
+            Plan,
             Attended,
-            claude,
+            Ok((claude, Some("haiku"), vec![])),
+        ),
+        (&shell, agy, Bypass, Attended, runs(agy, &[])),
+        (&shell, agy, Plan, Attended, refused("Antigravity in Plan: it lists no tool that reads a file there")),
+        (
+            &reader,
+            agy,
+            Plan,
+            Attended,
+            runs(agy, &["reasoning level `low`"]),
         ),
         (
-            "a Kiro session's",
-            &shell,
-            AgentRuntime::Kiro,
-            Supervised,
+            &searcher,
+            agy,
+            Bypass,
             Attended,
-            rho,
+            runs(agy, &["reasoning level `minimal`"]),
         ),
+        (
+            &searcher,
+            agy,
+            Plan,
+            Attended,
+            runs(
+                agy,
+                &["`web_search`", "reasoning level `minimal`"],
+            ),
+        ),
+        (
+            &served_alone,
+            agy,
+            Bypass,
+            Attended,
+            refused("Antigravity in Bypass: that runtime has none of the tools it lists"),
+        ),
+        (&pinned, agy, Bypass, Attended, on_rho()),
+        (&claudes, agy, Bypass, Attended, Ok((claude, None, vec![]))),
+        (
+            &reader,
+            AgentRuntime::Kiro,
+            Bypass,
+            Attended,
+            refused("Kiro: rho can't run its own agents there yet"),
+        ),
+        (&pinned, AgentRuntime::Kiro, Bypass, Attended, on_rho()),
     ];
     let store = credentials(&["openai"]);
-    for (name, definition, session, permission_mode, attendance, expected) in cases {
+    for (index, (definition, session, permission_mode, attendance, expected)) in
+        cases.into_iter().enumerate()
+    {
         let mut config = Config {
             permission_mode,
             ..Config::default()
@@ -1653,30 +1723,25 @@ fn a_child_runs_where_its_session_does_unless_it_cant() {
             Starter {
                 runtime: session,
                 attendance,
-                claude_model: &sessions_model,
+                external_model: &sessions_model,
             },
             &config,
             &store,
-        )
-        .unwrap_or_else(|error| panic!("{name}: {error:#}"));
-        assert_eq!(bound.runtime().runtime(), expected, "{name}");
-        if let BoundRuntime::ClaudeCli {
-            model, reasoning, ..
-        } = bound.runtime()
-        {
-            let runs_on = ClaudeModel {
-                model: model.clone(),
-                effort: *reasoning,
-            };
-            let expected = match (session == claude, Arc::ptr_eq(definition, &on_haiku)) {
-                (true, false) => sessions_model.clone(),
-                (_, own) => ClaudeModel {
-                    model: own.then(|| "haiku".into()),
-                    effort: None,
-                },
-            };
-            assert_eq!(runs_on, expected, "{name}");
-        }
+        );
+        let bound = bound
+            .map(|child| {
+                let identity = child.bound.artifact_identity();
+                (identity.runtime, identity.model, child.goes_without)
+            })
+            .map_err(|error| error.to_string());
+        let expected = expected.map(|(runtime, model, without)| {
+            let without: Vec<_> = without.into_iter().map(str::to_owned).collect();
+            (runtime, model.map(str::to_owned), without)
+        });
+        assert_eq!(
+            bound, expected,
+            "case {index}: a {session:?} session in {permission_mode:?}"
+        );
     }
 }
 
@@ -1687,7 +1752,7 @@ fn a_child_runs_where_its_session_does_unless_it_cant() {
 // Owner: agent binding (what a Claude Code session runs on).
 #[test]
 fn a_claude_sessions_model_is_the_one_its_adapter_reports() {
-    let set_to = |model: Option<&str>| ClaudeModel {
+    let set_to = |model: Option<&str>| ExternalModel {
         model: model.map(str::to_owned),
         effort: Some(ReasoningLevel::High),
     };
@@ -1699,7 +1764,7 @@ fn a_claude_sessions_model_is_the_one_its_adapter_reports() {
         (Some("opus"), Some("sonnet"), Some("sonnet")),
         (Some("claude-old"), Some("default"), Some("claude-old")),
     ] {
-        let running = RunningClaudeModel::default();
+        let running = RunningModel::default();
         running.starts_on(set_to(set));
         if let Some(reported) = reported {
             running.reported(reported);

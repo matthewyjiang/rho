@@ -392,6 +392,8 @@ fn resolve_agent(
         BoundRuntime::Antigravity {
             model,
             tools,
+            // A node is served none of them.
+            rho_tools: _,
             permission_mode,
             options,
         } => {

@@ -10,7 +10,7 @@ use super::{
     person::{Attendance, Person},
     policy::{AcpAgentPolicy, NestedAgents},
     reopen::{self, Replay},
-    steering,
+    seen_options, steering,
     turn::{classify_stop, TurnClassification},
     ExtensionAnswer,
 };
@@ -303,6 +303,9 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     handshake::require_config(&session, &latest, &policy, runtime_options).await
                 } => result?,
             };
+            if let Some(model) = latest.with_current(seen_options::current_model) {
+                sink.runs_on(&model);
+            }
             for option in left_out {
                 let agent = policy.lock().expect("ACP policy").label().program;
                 render(renderer, sink, AgentEvent::Notice(format!("{agent}: running without `{option}`, which its model does not take")));
@@ -888,6 +891,11 @@ async fn dispatch_update<'a, P: AcpAgentPolicy>(
         .if_notification(async |notification: SessionNotification| {
             let required_mode = policy.lock().expect("ACP policy").session_mode();
             handshake::check_mode_update(&notification.update, required_mode.as_ref())?;
+            if let SessionUpdate::ConfigOptionUpdate(update) = &notification.update {
+                if let Some(model) = seen_options::current_model(&update.config_options) {
+                    sink.runs_on(&model);
+                }
+            }
             if policy
                 .lock()
                 .expect("ACP policy")

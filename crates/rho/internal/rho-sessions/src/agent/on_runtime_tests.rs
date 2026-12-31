@@ -25,7 +25,10 @@ fn on_claude(
         entries,
         SessionAge::New,
     ) {
-        Ok(OnRuntime::ClaudeCode { config, .. }) => {
+        Ok(OnRuntime::StandIn(StandIn {
+            runtime: AgentRuntimeSpec::ClaudeCli(config),
+            ..
+        })) => {
             assert_eq!((config.model, config.inherit_claude_config), (None, false));
             let tools = match config.tools {
                 ClaudeToolPolicy::None => String::new(),
@@ -34,6 +37,7 @@ fn on_claude(
             Ok((tools, config.reasoning))
         }
         Ok(OnRuntime::AsDefined) => Ok(("its own".to_owned(), None)),
+        Ok(other) => panic!("not on Claude Code: {other:?}"),
         Err(refused) => Err(refused.to_string()),
     }
 }
@@ -183,7 +187,11 @@ fn a_saved_session_reopens_whatever_model_its_agent_was_given_since() {
         &BTreeMap::new(),
         SessionAge::Saved,
     );
-    let Ok(OnRuntime::ClaudeCode { config, .. }) = reopened else {
+    let Ok(OnRuntime::StandIn(StandIn {
+        runtime: AgentRuntimeSpec::ClaudeCli(config),
+        ..
+    })) = reopened
+    else {
         panic!("the session reopens, got {reopened:?}");
     };
     assert_eq!((config.model, config.reasoning), (None, None));

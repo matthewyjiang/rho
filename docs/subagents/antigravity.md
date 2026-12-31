@@ -134,6 +134,20 @@ A [daemon session](/daemon#external-agent-sessions) on Antigravity also serves a
 
 A run the `agent` tool starts on Antigravity is served Rho's tools the same way, `await` included, but only what a Rho subagent gets: `questionnaire`, `skill`, `codemode`, `tool_search`, `message_parent`, `request_parent_action`, `todo` and your MCP servers, plus `process` and `sessions` when its `tools:` include `run_command`, and `fetch_content` when they include `search_web` as well. It gets no `agent`, `workflow`, `ui`, browser or pull request tools. Its questions, and the approvals Rho's tools need, wait in the session that started it. When it starts a background task, the run stays open after its turn until the result came, which starts its next turn; a `process` service ends with the run. Workflow nodes on Antigravity are served no tools of Rho's.
 
+### Subagents of an Antigravity session
+
+An agent that an Antigravity session starts with `agent` runs on Antigravity too, on the model agy says the session runs on. agy's own tools stand in for the ones its definition lists, and the rest are Rho's:
+
+| Listed | On Antigravity |
+| --- | --- |
+| `read_file`, `edit`, `write`, `shell`, `web_search` | agy's `read_file`, `edit_file`, `write_file`, `run_command` and `search_web` |
+| `grep`, `glob`, `list_dir` | Rho's, from a [`codemode`](/tools-workspace/codemode) script, in Plan too |
+| `fetch_content`, `todo`, `skill`, `process` and others | Rho's |
+
+agy's models carry their own reasoning level, so an agent's `reasoning:` doesn't apply. The `agent` tool's answer names it, and in Plan a listed `web_search`, which agy may not use there.
+
+An agent runs elsewhere only when the call or its definition names a model, or the definition another `runtime:`. The call fails, and says why, for an agent agy can't run: one that replaces Rho's prompt or has no instructions, or that lists none of agy's tools (in Plan, `read_file`). Name a `model` in the call to run such an agent on Rho.
+
 From 1.5.26, agy lazily loads the tools of a server its client declares and calls them through its own `call_mcp_tool`, which Rho does not recognize as a call of its tools. So each turn that serves them also sends `_meta.antigravity.eagerMcpServers: ["rho"]` on `session/new`, `session/resume` or `session/load`, and agy names them `mcp_rho_<name>` as before. agy does not keep the setting with the session, so every turn sends it.
 
 Cancel sends `session/cancel`. Rho always terminates `agy acp` after the last turn. A delegated run records the ACP session id, but there is no resume command; a daemon session resumes it itself on its next turn.

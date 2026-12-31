@@ -44,6 +44,9 @@ stdio.
   tools as in `session_tools.json`: its first turn asks with a
   `questionnaire` and starts a `process`, whose result its second turn
   answers.
+- `session_subagents.json`: `session_tools.json`'s setup, whose turn lists
+  what its scripts may call and starts an `explorer`. The subagent's own
+  process plays it too, and is refused the `agent` call.
 - `session_tools_todo.json`: `session_tools.json`'s setup, whose first process
   calls the served `todo` to set two items (`Read` in progress, `Write`
   pending) and replies `rho-antigravity-todo-first`. A process that resumes the

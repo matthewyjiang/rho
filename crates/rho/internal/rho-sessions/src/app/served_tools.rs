@@ -86,11 +86,11 @@ use tokio::sync::{mpsc, watch};
 use crate::{
     added_dirs::AddedDirs,
     agent::{
-        antigravity_reach, claude_reach, scripts_only, served_within, AgentCapabilities,
-        ClaudeNames, Reach, RhoTools, ToolCapability,
+        antigravity_reach, claude_reach, scripts_only, served_within, AgentCapabilities, OwnNames,
+        Reach, RhoTools, ToolCapability,
     },
     app::{
-        agent_binding::{remove_tools_beyond, BoundAgent, BoundRuntime, RunningClaudeModel},
+        agent_binding::{remove_tools_beyond, BoundAgent, BoundRuntime, RunningModel},
         background_delivery::HeldNotices,
         lost_work::LostInbox,
         peer_sessions::PeerInbox,
@@ -146,18 +146,22 @@ use client::McpClient;
 pub use client::CLAUDE_MCP_DESCRIPTION_LIMIT;
 use delivery::{TurnDelivery, TurnMailbox};
 
-/// What the agent on `runtime` of a definition that grants `reach` is
-/// served of `available`, the host tools the session's config leaves it, on
+/// What the agent on `runtime` of a definition that grants `reach`, and
+/// lists `file_reads`, is served of `available`, the host tools the session's config leaves it, on
 /// clients that show `questions` or not: no wider grant than its
 /// definition's.
 fn served_capabilities(
     runtime: AgentRuntime,
     available: &AgentCapabilities,
     questions: QuestionSupport,
-    reach: &[Reach],
+    (reach, file_reads): (&[Reach], &AgentCapabilities),
 ) -> AgentCapabilities {
     AgentCapabilities::new(
-        served_within(runtime, reach)
+        served_within(runtime, &Reach::ALL)
+            .filter(|capability| {
+                file_reads.contains(capability)
+                    || served_within(runtime, reach).any(|served| served == *capability)
+            })
             .filter(|capability| available.contains(capability))
             .filter(|capability| match questions {
                 QuestionSupport::Available => true,
@@ -236,23 +240,33 @@ impl ToolsSetup {
         agent: &BoundAgent,
         to: ServedTo<'_>,
     ) -> Result<Option<ServedTools>, BlockingHookMissing> {
-        let (reach, client, rho_tools) = match agent.runtime() {
+        let runtime = agent.runtime().runtime();
+        let (reach, own, client, rho_tools) = match agent.runtime() {
             BoundRuntime::ClaudeCli {
                 tools, rho_tools, ..
-            } => (claude_reach(tools), McpClient::ClaudeCode, rho_tools),
+            } => (
+                claude_reach(tools),
+                tools.iter().map(String::as_str).collect(),
+                McpClient::ClaudeCode,
+                rho_tools,
+            ),
             // Over the stdio bridge: agy takes no MCP server over its
             // connection.
-            BoundRuntime::Antigravity { tools, .. } => (
+            BoundRuntime::Antigravity {
+                tools, rho_tools, ..
+            } => (
                 antigravity_reach(tools),
+                tools.iter().map(|tool| tool.as_name()).collect(),
                 McpClient::Antigravity,
-                &RhoTools::Every,
+                rho_tools,
             ),
             // Over the stdio bridge too: Kiro takes only HTTP and SSE
             // servers over its connection. Its definitions list no tools:
             // it has them all, as far as the permission mode lets it, and
             // the mode bounds rho's the same way.
             BoundRuntime::Kiro { .. } => (
-                vec![Reach::Commands, Reach::WebReads],
+                Reach::ALL.to_vec(),
+                Vec::new(),
                 McpClient::Kiro,
                 &RhoTools::Every,
             ),
@@ -260,8 +274,12 @@ impl ToolsSetup {
             // its own cloud VM, which has no way back to them.
             BoundRuntime::Rho { .. } | BoundRuntime::Devin { .. } => return Ok(None),
         };
+        let file_reads = rho_tools.file_reads(runtime, own);
+        let reach = match rho_tools {
+            RhoTools::Every => reach,
+            RhoTools::Listed(_) => Reach::ALL.to_vec(),
+        };
         let identity = agent.artifact_identity();
-        let runtime = agent.runtime().runtime();
         let Self {
             session_host,
             config,
@@ -285,8 +303,9 @@ impl ToolsSetup {
         };
         let mut available = rho_tools.of(available);
         remove_tools_beyond(agent.role(), &mut available);
-        let capabilities = served_capabilities(runtime, &available, questions, &reach);
-        let left_out = rho_tools.left_out(&capabilities);
+        let capabilities =
+            served_capabilities(runtime, &available, questions, (&reach, &file_reads));
+        let left_out = rho_tools.left_out(runtime, &capabilities);
         if !left_out.is_empty() {
             tracing::info!(
                 agent = %agent.id(),
@@ -454,7 +473,8 @@ impl ToolsSetup {
             lost_work,
             report,
             client,
-            claude_names: rho_tools.claude_names(),
+            own_names: rho_tools.own_names(runtime),
+            file_reads,
             left_out,
         }))
     }
@@ -527,7 +547,9 @@ pub struct ServedTools {
     /// The agent's MCP client.
     client: McpClient,
     /// Claude's tools for those of rho's its instructions name.
-    claude_names: Option<ClaudeNames>,
+    own_names: Option<OwnNames>,
+    /// Rho's tools that read files, of those its definition lists.
+    file_reads: AgentCapabilities,
     /// The tools the agent lists that the session can't have.
     left_out: Vec<String>,
 }
@@ -594,7 +616,7 @@ impl ServedTools {
             },
             idle: self.idle,
             naming: self.client.naming(),
-            claude_names: self.claude_names.clone(),
+            own_names: self.own_names.clone(),
             left_out: self.left_out.clone(),
         }
     }
@@ -644,10 +666,10 @@ impl ServedTools {
         }
     }
 
-    /// What the subagents of a session on Claude Code run on, if it can
-    /// start any: what the session does.
-    pub fn claude_model(&self) -> Option<RunningClaudeModel> {
-        Some(self.set.subagents()?.claude_model().clone())
+    /// What the session runs on, for the subagents it starts, if it can
+    /// start any.
+    pub fn external_model(&self) -> Option<RunningModel> {
+        Some(self.set.subagents()?.external_model().clone())
     }
 
     /// Runs later calls in `mode` under `config`, read as a client sets the
@@ -698,10 +720,13 @@ impl ServedTools {
         if let Some(manager) = self.set.subagents() {
             manager.update_permission_mode(mode);
         }
-        self.set.offer_files_and_shell(!matches!(
-            mode.decision_for(CapabilityKind::Process),
-            PolicyDecision::Deny { .. }
-        ));
+        self.set.offer_files_and_shell(
+            !matches!(
+                mode.decision_for(CapabilityKind::Process),
+                PolicyDecision::Deny { .. }
+            ),
+            self.file_reads.clone(),
+        );
         let permission = match self.wired.take() {
             Some(Wired { mut permission, .. }) => {
                 permission.take(moved);

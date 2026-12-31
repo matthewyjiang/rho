@@ -154,6 +154,7 @@ impl AgentTool {
             .bind(&definition, args.model.as_deref())
             .map_err(start_error)?;
         let runtime = binding.runtime();
+        let goes_without = binding.goes_without().join(", ");
         let elsewhere = (runtime != self.manager.session_runtime()).then_some(runtime);
         let (workspace, worktree) = match args.worktree {
             false => (LaunchWorkspace::Executor, None),
@@ -206,7 +207,7 @@ impl AgentTool {
                 removal: crate::worktree::Removal::Unowned,
             });
         rho_tools::Rendered::new(
-            format_background_start(&run_id, &definition_id, elsewhere, worktree),
+            format_background_start(&run_id, &definition_id, elsewhere, &goes_without, worktree),
             AgentRunView::started_with_identity(&snapshot),
         )
         .limit_data(self.max_output_bytes)?
@@ -235,14 +236,15 @@ impl Tool for AgentTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         let session_runtime = self.manager.session_runtime();
         let runs_on = match session_runtime {
-            AgentRuntime::ClaudeCli => format!(
-                " An agent that names no model runs on {}, as you do, where it can.",
+            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => format!(
+                " An agent that names no model runs on {} and your model, as you do.",
                 session_runtime.display_name()
             ),
-            AgentRuntime::Rho
-            | AgentRuntime::Antigravity
-            | AgentRuntime::Devin
-            | AgentRuntime::Kiro => String::new(),
+            // Only an agent of Kiro's own, or one that names a model, runs.
+            AgentRuntime::Kiro => {
+                " Give an agent that names no model a `model`: rho can't run it on Kiro yet.".into()
+            }
+            AgentRuntime::Rho | AgentRuntime::Devin => String::new(),
         };
         // How the runs behave holds for every caller: the backend is rho's.
         let runs = " Rho and Claude Code runs ask for approval through this session when it can ask a person. Runs can't start agents and are deleted with this session. `agents` checks, messages or stops a run.";

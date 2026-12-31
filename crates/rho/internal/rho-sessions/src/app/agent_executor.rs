@@ -18,7 +18,7 @@ use {
 
 use super::{
     agent_binding::{
-        AgentBinder, AgentInvocation, AgentRole, ExternalLaunch, Launch, RunningClaudeModel,
+        AgentBinder, AgentInvocation, AgentRole, BoundChild, ExternalLaunch, Launch, RunningModel,
         Starter,
     },
     agent_concurrency::{AgentConcurrency, QueueWatch, RunSlot},
@@ -57,7 +57,7 @@ pub(crate) struct AgentExecutor {
     /// names nothing else.
     session_runtime: AgentRuntime,
     /// What a session on Claude Code runs on now.
-    claude_model: RunningClaudeModel,
+    external_model: RunningModel,
     /// What answers a Rho child's approvals besides the child itself.
     approvals: UnattendedApprovals,
     /// The parent session's added workspace directories, inherited by future
@@ -132,12 +132,19 @@ pub(crate) enum LaunchWorkspace {
 pub(crate) struct DelegatedBinding {
     bound: super::agent_binding::BoundAgent,
     parent_takes_input: bool,
+    /// What the agent's definition names that the run has nothing for on
+    /// the session's runtime.
+    goes_without: Vec<String>,
 }
 
 impl DelegatedBinding {
     /// The id of the agent it bound.
     pub(crate) fn agent_id(&self) -> String {
         self.bound.id().to_string()
+    }
+
+    pub(crate) fn goes_without(&self) -> &[String] {
+        &self.goes_without
     }
 
     /// What the run runs on.
@@ -198,7 +205,7 @@ impl AgentExecutor {
             host_input,
             notices,
             session_runtime: AgentRuntime::Rho,
-            claude_model: RunningClaudeModel::default(),
+            external_model: RunningModel::default(),
             approvals: UnattendedApprovals::Alone,
             added_dirs: Arc::default(),
             host_mcp: Arc::default(),
@@ -245,8 +252,8 @@ impl AgentExecutor {
     /// auth keeps whether someone chose it, unless it moves to another model
     /// with an auth chosen for that one: renewed credentials choose nothing.
     ///
-    /// Claude-cli agents never read this snapshot for spawn: theirs is
-    /// [`Self::claude_model`].
+    /// Agents on other runtimes never read this snapshot for spawn: theirs is
+    /// [`Self::external_model`].
     pub(crate) fn update_selection(
         &self,
         running_on: ConversationModel,
@@ -277,10 +284,10 @@ impl AgentExecutor {
         *self.added_dirs.write().expect("delegated added dirs lock") = added_dirs;
     }
 
-    /// What the session, on Claude Code, runs on, as future launches there do
+    /// What the session, on another runtime, runs on, as future launches there do
     /// too.
-    pub(crate) fn claude_model(&self) -> &RunningClaudeModel {
-        &self.claude_model
+    pub(crate) fn external_model(&self) -> &RunningModel {
+        &self.external_model
     }
 
     /// Updates the host's MCP servers future launches connect.
@@ -308,7 +315,7 @@ impl AgentExecutor {
 
     /// Binds `definition` for a delegated run: with `model_override`, one of
     /// rho's models, in place of its model when given, and else on the
-    /// session's own runtime and model where it can run there.
+    /// session's own runtime and model, unless it names others.
     pub(crate) fn bind_delegated(
         &self,
         definition: Arc<AgentDefinition>,
@@ -317,7 +324,10 @@ impl AgentExecutor {
         let config = self.config.read().expect("delegated config lock").clone();
         let parent_takes_input = self.host_input.is_bound();
         let credentials = self.environment.credentials();
-        let bound = match model_override {
+        let BoundChild {
+            bound,
+            goes_without,
+        } = match model_override {
             Some(model) => AgentBinder::bind_with_credentials(
                 definition,
                 AgentInvocation {
@@ -329,7 +339,11 @@ impl AgentExecutor {
                 &config,
                 Some(super::agent_binding::ModelOverride::Reference(model)),
                 credentials.as_ref(),
-            ),
+            )
+            .map(|bound| BoundChild {
+                bound,
+                goes_without: Vec::new(),
+            }),
             None => {
                 let attendance = match parent_takes_input {
                     true => Attendance::Attended,
@@ -340,7 +354,7 @@ impl AgentExecutor {
                     Starter {
                         runtime: self.session_runtime,
                         attendance,
-                        claude_model: &self.claude_model.now(),
+                        external_model: &self.external_model.now(),
                     },
                     &config,
                     credentials.as_ref(),
@@ -350,6 +364,7 @@ impl AgentExecutor {
         Ok(DelegatedBinding {
             bound,
             parent_takes_input,
+            goes_without,
         })
     }
 
@@ -357,6 +372,7 @@ impl AgentExecutor {
         let DelegatedBinding {
             bound,
             parent_takes_input,
+            goes_without: _,
         } = request.binding;
         // Notices share the parent-session binding, not the questionnaire one.
         let notice_target = self
