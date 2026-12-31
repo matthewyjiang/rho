@@ -30,6 +30,9 @@ pub fn claude_effort(level: ReasoningLevel) -> Option<&'static str> {
 /// `_meta` and `ANTHROPIC_MODEL` instead ([`super::policy`]).
 pub(crate) const MODEL_CONFIG_ID: &str = "model";
 
+/// The adapter's highest-priority session model source.
+pub const MODEL_ENV: &str = "ANTHROPIC_MODEL";
+
 /// The model a session reports that runs on its account's default. A session
 /// pinned to it runs on that too, whatever model the settings files it loads
 /// name (claude-agent-acp 0.114.0, against a recording API).

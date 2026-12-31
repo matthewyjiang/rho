@@ -44,8 +44,6 @@ pub const MCP_TOOL_NAMING: McpToolNaming = McpToolNaming::separated_by("__");
 const RATE_LIMIT_META: &str = "_claude/rateLimit";
 /// `usage_update._meta` key naming the model that produced the usage.
 const MODEL_META: &str = "_claude/model";
-/// The adapter's highest-priority session model source.
-const MODEL_ENV: &str = "ANTHROPIC_MODEL";
 /// How long Claude Code waits on one MCP tool call, in milliseconds.
 const MCP_TOOL_TIMEOUT_ENV: &str = "MCP_TOOL_TIMEOUT";
 /// No limit, as Rho's own tool calls have none: a question waits on a
@@ -221,7 +219,7 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
             .shape
             .model
             .iter()
-            .map(|model| (MODEL_ENV.into(), model.into()))
+            .map(|model| (super::models::MODEL_ENV.into(), model.into()))
             .chain([(MCP_TOOL_TIMEOUT_ENV.into(), MCP_TOOL_TIMEOUT_MS.into())])
             .chain(
                 self.shape
