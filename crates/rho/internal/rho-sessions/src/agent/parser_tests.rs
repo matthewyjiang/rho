@@ -642,10 +642,10 @@ fn fast_requires_rho_runtime_and_pinned_model() {
 #[test]
 fn builtin_agent_creator_skill_examples_parse() {
     let skill = crate::skills::find_builtin("rho-agent-creator").unwrap();
-    let body = crate::skills::instructions(&skill.contents);
+    let body = crate::skills::instructions(&skill.contents).replace("\r\n", "\n");
 
     let mut examples = Vec::new();
-    let mut rest = body;
+    let mut rest = body.as_str();
     while let Some(start) = rest.find("```markdown\n") {
         let after_open = &rest[start + "```markdown\n".len()..];
         let end = after_open
