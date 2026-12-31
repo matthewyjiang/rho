@@ -66,19 +66,19 @@ impl AcpTurns {
         let cancellation = RunCancellation::new();
         let search_path = environment.path();
         let (news, mut heard) = mpsc::unbounded_channel();
-        let model = self.claude_model().and_then(|mut set| {
-            let running = self.tools.as_ref()?.claude_model()?;
+        // For the subagents the turn starts. What the agent says it runs on
+        // reaches them through its tools (`AgentTools::runs_on`).
+        let running = self.tools.as_ref().and_then(ServedTools::claude_model);
+        if let (Some(mut set), Some(running)) = (self.claude_model(), running) {
             // The person's environment sets one as well.
             set.model = set.model.or_else(|| environment.read(MODEL_ENV));
             running.starts_on(set);
-            Some(running)
-        });
+        }
         let observer: Box<dyn RunObserver> = Box::new(TurnObserver {
             news,
             mapped: ExternalEvents::default(),
             unsent: UnsentPrompt::in_folder(&self.artifacts),
             report: self.tools.as_ref().and_then(ServedTools::report).cloned(),
-            model,
         });
         let inputs = CliRunInputs {
             prompt,

@@ -153,8 +153,9 @@ pub trait AgentTools: Send + Sync {
     /// agent waits on these tools, as a Claude Code Task subagent does,
     /// making model requests of its own. The default ignores it.
     fn agent_calls(&self, _running: HashSet<ToolCallId>) {}
-    /// The agent says its session runs on `model`, before the run's prompt,
-    /// on ACP v1. The default ignores it.
+    /// The agent says its session runs on `model`, by its own name for it:
+    /// before the run's prompt, and on ACP v2 again when its options change.
+    /// Not every agent says it. Must not block. The default ignores it.
     fn runs_on(&self, _model: &str) {}
 }
 

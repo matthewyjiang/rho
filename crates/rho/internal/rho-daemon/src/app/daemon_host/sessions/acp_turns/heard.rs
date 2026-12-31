@@ -7,10 +7,7 @@ use tokio::sync::mpsc;
 
 use super::{super::turn::DaemonView, commands::AgentCommands, unsent::UnsentPrompt};
 use rho_other_agents::{cli_runtime::status_sink::RunObserver, run_artifacts::AttachmentEvent};
-use rho_sessions::app::{
-    agent_binding::RunningClaudeModel, session_events::ExternalEvents,
-    starter_report::StarterReport,
-};
+use rho_sessions::app::{session_events::ExternalEvents, starter_report::StarterReport};
 
 /// The user message a steer the agent took saves as, if `event` shows one:
 /// its text and images, the only blocks a steer's content holds.
@@ -111,9 +108,6 @@ pub(super) struct TurnObserver {
     pub(super) unsent: UnsentPrompt,
     /// Where the turn makes its reports (see `app::starter_report`).
     pub(super) report: Option<StarterReport>,
-    /// Told what a Claude Code session runs on, on the run's task, so a
-    /// subagent the prompt starts finds it.
-    pub(super) model: Option<RunningClaudeModel>,
 }
 
 impl RunObserver for TurnObserver {
@@ -132,12 +126,6 @@ impl RunObserver for TurnObserver {
 
     fn commands(&mut self, commands: Vec<wire::SessionCommand>) {
         let _ = self.news.send(TurnNews::Commands(commands));
-    }
-
-    fn runs_on(&mut self, model: &str) {
-        if let Some(running) = &self.model {
-            running.reported(model);
-        }
     }
 
     fn replied(&mut self, reply: &str) {

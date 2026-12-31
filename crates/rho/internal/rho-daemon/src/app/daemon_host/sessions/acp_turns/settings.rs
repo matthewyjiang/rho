@@ -14,7 +14,7 @@ use rho_other_agents::{
     permission::PermissionMode, runtime_options::RuntimeOptions, subagent,
 };
 use rho_sessions::app::{
-    agent_binding::{ClaudeModel, ExternalAgent},
+    agent_binding::{ExternalAgent, ExternalModel},
     session_events::{external_options, runtime_model},
 };
 
@@ -226,7 +226,7 @@ impl super::AcpTurns {
     /// with the session.
     pub(in crate::app::daemon_host::sessions) fn follow_starter(
         &mut self,
-        starter: &ClaudeModel,
+        starter: &ExternalModel,
     ) -> anyhow::Result<()> {
         let mut next = self.agent.clone();
         if let Some(model) = &starter.model {
@@ -280,7 +280,7 @@ impl super::AcpTurns {
 
     /// What its agent runs on, for a session it starts on the same; `None`
     /// on another runtime than Claude Code.
-    pub(in crate::app::daemon_host::sessions) fn claude_model(&self) -> Option<ClaudeModel> {
+    pub(in crate::app::daemon_host::sessions) fn claude_model(&self) -> Option<ExternalModel> {
         let identity = self.agent.agent().artifact_identity();
         if identity.runtime != AgentRuntime::ClaudeCli {
             return None;
@@ -304,7 +304,7 @@ impl super::AcpTurns {
                 .ok(),
             None => self.agent.reasoning(),
         };
-        Some(ClaudeModel {
+        Some(ExternalModel {
             model: identity.model,
             effort,
         })
