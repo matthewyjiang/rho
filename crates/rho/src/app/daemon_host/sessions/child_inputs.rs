@@ -23,7 +23,8 @@ use rho_protocol as wire;
 use rho_sdk::{hooks::HookDispatcher, CancellationToken, SessionId};
 use tokio::sync::{mpsc, oneshot};
 
-use super::{acp_tools::ServedTools, inputs::Asker, LoadedSession, Sessions};
+use super::{inputs::Asker, LoadedSession, Sessions};
+use rho_sessions::app::served_tools::ServedTools;
 use rho_sessions::app::{
     session_runtime::{ApprovalId, SessionEvent, SessionRuntime, TurnControl},
     subagent_host_input::{OpenChildQuestions, SubagentHostInputRequest},

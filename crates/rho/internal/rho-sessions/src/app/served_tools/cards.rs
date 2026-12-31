@@ -24,8 +24,7 @@ use rho_sdk::{
 };
 use serde_json::Value;
 
-use rho_other_agents::{acp_runtime::agent_tools::CallCards, cli_runtime::agent_event::ServedCard};
-use rho_sessions::{
+use crate::{
     app::{
         interactive_presenter::InteractiveToolPresenter,
         session_events::{
@@ -35,6 +34,7 @@ use rho_sessions::{
     },
     tools::mcp::exported_name::McpToolNames,
 };
+use rho_other_agents::{acp_runtime::agent_tools::CallCards, cli_runtime::agent_event::ServedCard};
 
 /// What a session's served cards draw with: its working directory, which
 /// the cards show paths relative to, its processes and subagents, which

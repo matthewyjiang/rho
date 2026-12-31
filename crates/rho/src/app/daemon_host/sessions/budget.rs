@@ -31,7 +31,7 @@
 //! The agent of a turn on another runtime makes its own model requests,
 //! which rho cannot hold back, so such a turn lends its slot only while it
 //! does not run alone and the agent waits on rho's served tools or a person
-//! alone ([`Lending::WhileAgentBlocked`], `agent_activity`): blocked on one
+//! alone ([`Lending::WhileAgentBlocked`], `served_tools::activity`): blocked on one
 //! of its requests to the tools, a `tools/call` or, over the stdio bridge, an
 //! `await` of a call still running, or on a person's answer to what it
 //! asked them, with no tool call of its own in progress but those that wait
@@ -88,12 +88,12 @@ use super::{
         subagents::{TurnBudget, TurnLine},
         wire::state_event,
     },
-    agent_activity::AgentActivity,
     turn::{DaemonView, NotAccepted},
     LoadedSession,
 };
 use rho_other_agents::acp_runtime::agent_tools::AgentRequest;
 use rho_sessions::app::agent_concurrency::{Budget, RuntimePermits};
+use rho_sessions::app::served_tools::{activity::AgentActivity, AgentWaits};
 
 /// What a turn runs with in the budget.
 pub(super) enum Slot {
@@ -185,7 +185,7 @@ pub(super) enum Lending {
     /// model request ([`ModelSlot`] as its [`ModelRequestGate`]).
     WhileWaiting,
     /// Only while the session's agent waits on the served tools or a person
-    /// alone ([`super::agent_activity::Activity::waits`]): a turn on another
+    /// alone ([`rho_sessions::app::served_tools::activity::Activity::waits`]): a turn on another
     /// runtime, whose agent makes its own model requests. Each request, and
     /// each ask, takes a slot back before its answer goes back
     /// ([`ModelSlot::retake`]).
@@ -373,6 +373,15 @@ impl ModelSlot {
         }
         turn.held = None;
         true
+    }
+
+    /// What the session's served tools tell this slot, and ask of it.
+    pub(super) fn waits(self: &Arc<Self>) -> AgentWaits {
+        let slot = Arc::clone(self);
+        AgentWaits {
+            activity: self.activity.clone(),
+            request: Arc::new(move || slot.request()),
+        }
     }
 
     /// One of the agent's requests to the served tools, outstanding

@@ -55,6 +55,9 @@ use rmcp::model::{
 use serde_json::{json, Map, Value};
 use tokio::{sync::mpsc, time::Instant};
 
+/// The agent's own id for a tool call.
+pub use agent_client_protocol::v1::schema::ToolCallId as AgentCallId;
+
 use crate::cli_runtime::agent_event::{AgentEvent, ServedCard};
 use own_calls::OwnCalls;
 

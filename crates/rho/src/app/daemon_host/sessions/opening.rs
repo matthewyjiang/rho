@@ -6,7 +6,6 @@ use std::path::Path;
 
 use super::{
     acp_background,
-    acp_tools::ServedTools,
     acp_turns::AcpTurns,
     background::SessionBackground,
     cache_warm::KeepWarm,
@@ -23,6 +22,7 @@ use super::{
     JobId, JobRecord,
 };
 use crate::app::daemon_host::wire::state_event;
+use rho_sessions::app::served_tools::ServedTools;
 use rho_sessions::{
     app::{
         session_commands::CommandScope,

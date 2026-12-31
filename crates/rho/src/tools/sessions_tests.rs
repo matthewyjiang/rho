@@ -395,3 +395,48 @@ fn text_for_models_leaves_out_kiro_which_still_works() {
     assert!(!runtime.to_string().contains("enum"), "{runtime}");
     assert!(new("kiro").is_ok());
 }
+
+// Covers: every tool rho serves an agent, as listed to it, fits the
+// description Claude Code keeps whole, so none reaches the agent cut short,
+// whether or not the daemon wakes the session (each says how results reach
+// the agent, which differs). agy kept a 20,000
+// character description whole (`ANTIGRAVITY_MCP_DESCRIPTION_KEPT`), so
+// what fits Claude Code fits agy too.
+// Owner: daemon sessions on an external runtime (served tools' listing).
+#[test]
+fn every_served_tool_fits_the_description_claude_code_keeps() {
+    use rho_other_agents::agent_runtime::AgentRuntime;
+    use rho_pull_requests::{PullRequests, ScriptedForge};
+    use rho_sessions::{
+        app::served_tools::{
+            fixture::{description_chars, served_set},
+            CLAUDE_MCP_DESCRIPTION_LIMIT,
+        },
+        tools::sdk_registry::IdleDelivery,
+    };
+
+    let mut seen = Vec::new();
+    for idle in [IdleDelivery::WakeTurn, IdleDelivery::NextPrompt] {
+        let root = tempfile::tempdir().unwrap();
+        let inbox = PullRequests::open(root.path(), Arc::new(ScriptedForge::default()))
+            .inbox(&rho_sdk::SessionId::new(), root.path());
+        let set = served_set(host(), root.path(), AgentRuntime::Antigravity, idle, inbox);
+        let too_long: Vec<(String, usize)> = description_chars(&set)
+            .into_iter()
+            .filter(|(_, chars)| *chars > CLAUDE_MCP_DESCRIPTION_LIMIT)
+            .collect();
+        let lists_ui = set.tools().iter().any(|tool| tool.spec().name == "ui");
+        seen.push((idle, lists_ui, too_long));
+    }
+
+    assert_eq!(
+        seen,
+        vec![
+            (IdleDelivery::WakeTurn, true, Vec::new()),
+            (IdleDelivery::NextPrompt, true, Vec::new()),
+        ],
+        "(woken, the served set lists `ui`, served tools (name, description \
+         characters) over Claude Code's {CLAUDE_MCP_DESCRIPTION_LIMIT}-character \
+         description limit)"
+    );
+}

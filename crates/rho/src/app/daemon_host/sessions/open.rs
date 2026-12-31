@@ -40,7 +40,7 @@ use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionSetup};
 
 use super::{
     super::{jobs::JobId, settings::ConfigStore, subagents::Subagents},
-    acp_background, acp_tools,
+    acp_background,
     acp_turns::{self, Opener, StartedAs},
     agent_fit,
     bot_work::away_from_work,
@@ -57,6 +57,7 @@ use super::{
 use rho_bot::paths::{BotPlace, BotRoot};
 use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_other_agents::{ambient::Ambient, permission::PermissionMode};
+use rho_sessions::app::served_tools::ToolsSetup;
 use rho_sessions::{
     agent::DEFAULT_AGENT_ID,
     app::{
@@ -639,21 +640,21 @@ async fn open_runtime(
             // answer to the agent (see `budget.rs`).
             let model_slot = Arc::new(ModelSlot::default());
             environment.use_daemon_dirs(services.rho_home, /*temp_dir*/ None)?;
-            let tools = acp_tools::ToolsSetup {
+            let tools = ToolsSetup {
+                session_host: crate::tools::sessions::host(),
                 config: config.clone(),
                 config_path: config_path.clone(),
                 environment: environment.clone(),
                 subagent_pool: subagent_pool.clone(),
-                services,
                 available: available_tools,
                 added_dirs,
                 questions,
                 surfaces,
                 idle: acp_background::idle_delivery(background_wait),
                 report: starter_report,
-                model_slot: Arc::clone(&model_slot),
+                waits: model_slot.waits(),
             };
-            let turns = acp_turns::open(opening, external, (opener, started), tools)?;
+            let turns = acp_turns::open(opening, external, (opener, started), tools, services)?;
             return Ok(OpenedSession {
                 freshness,
                 local_starter,

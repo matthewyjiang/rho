@@ -17,6 +17,7 @@ use rho_sdk::SessionId;
 use super::{acp_turns::AcpTurns, capabilities};
 use crate::app::daemon_host::jobs::JobAgent;
 use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_sessions::app::served_tools::delivery;
 use rho_sessions::{
     added_dirs::AddedDirs,
     app::{background_delivery::CountedWork, session_runtime::SessionRuntime},
@@ -73,12 +74,12 @@ impl Engine {
     /// would stop or drop. An agent's own process ends with its turn, but
     /// what the tools rho serves it started runs on; a result counts only
     /// where the daemon wakes the session to deliver it (see
-    /// `acp_background::has_work`).
+    /// `served_tools::delivery::has_work`).
     pub(super) fn has_background_work(&self, counted: CountedWork) -> bool {
         match self {
             Self::Rho(runtime) => runtime.has_background_work(counted),
             Self::Acp(turns) => turns.served().is_some_and(|served| {
-                super::acp_background::has_work(turns.session_id().as_str(), served, counted)
+                delivery::has_work(turns.session_id().as_str(), served, counted)
             }),
         }
     }

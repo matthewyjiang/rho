@@ -24,7 +24,6 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::{CancellationToken, SessionId};
 
 use super::{
-    acp_tools::ServedTools,
     engine::Engine,
     pull_request_wake::AtTurnEnd,
     pull_requests::worktree_of,
@@ -37,6 +36,7 @@ use rho_pull_requests::{
     checkout::{Checkout, Worktree},
     LINKED_POLL,
 };
+use rho_sessions::app::served_tools::ServedTools;
 use rho_sessions::{
     app::{
         peer_sessions::PeerTurnEnd,

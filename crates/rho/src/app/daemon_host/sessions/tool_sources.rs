@@ -9,8 +9,8 @@ use std::{
     sync::{Arc, PoisonError},
 };
 
-use super::{acp_tools::ServedTools, engine::Engine, options::available_auths, LoadedSession};
-use rho_sessions::app::session_runtime::SessionRuntime;
+use super::{engine::Engine, options::available_auths, LoadedSession};
+use rho_sessions::app::{served_tools::ServedTools, session_runtime::SessionRuntime};
 
 impl LoadedSession {
     /// After `runtime`'s tool list changed as its tool sources attached:
