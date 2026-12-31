@@ -1,11 +1,13 @@
 //! Composes selected SDK tool bundles and shuts them down through one contract.
 
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 #[path = "sdk_registry_bundle.rs"]
 mod bundle;
 #[path = "sdk_registry_caller.rs"]
 mod caller;
+#[path = "sdk_registry_delegation.rs"]
+mod delegation;
 #[path = "sdk_registry_session.rs"]
 mod session;
 #[cfg(any(test, feature = "test-support"))]
@@ -17,6 +19,7 @@ mod channel;
 mod inventory;
 pub use bundle::{StaticToolBundle, ToolBundle};
 pub use caller::{IdleDelivery, ToolCaller};
+pub use delegation::DelegationConfig;
 use inventory::ToolInventory;
 
 use rho_sdk::tool::Tool;
@@ -32,33 +35,6 @@ use super::{
     agent::{DelegationBundleOptions, DelegationToolSelection, SubagentManager},
     code_mode::ContextExposure,
 };
-
-#[derive(Clone, Debug)]
-pub struct DelegationConfig {
-    cwd: PathBuf,
-    config_path: PathBuf,
-    /// Catalog already discovered for `cwd`; the agent tool rediscovers when
-    /// absent.
-    catalog: Option<Arc<crate::agent::AgentCatalog>>,
-    /// Where the delegated agents take capacity, and who else hears of them.
-    pool: crate::app::subagent_pool::SubagentPool,
-}
-
-impl DelegationConfig {
-    pub fn new(
-        cwd: PathBuf,
-        config_path: PathBuf,
-        catalog: Option<Arc<crate::agent::AgentCatalog>>,
-        pool: crate::app::subagent_pool::SubagentPool,
-    ) -> Self {
-        Self {
-            cwd,
-            config_path,
-            catalog,
-            pool,
-        }
-    }
-}
 
 #[derive(Clone)]
 pub struct ToolSetOptions {
@@ -533,6 +509,7 @@ impl AppToolSet {
                     catalog: delegation.catalog,
                     environment: environment.clone(),
                     pool: delegation.pool,
+                    session_runtime: delegation.session_runtime,
                     caller,
                 },
                 tool_set.checkpoint_tracker.clone(),

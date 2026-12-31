@@ -1536,3 +1536,176 @@ fn only_a_new_devin_session_carries_the_instructions() {
         assert_eq!(overrides.preamble.as_deref(), expected, "{case}");
     }
 }
+
+// Covers: which runtime a run the `agent` tool starts binds to, by the
+// session that starts it: a Claude Code session's agents run there too,
+// except one that names a model or another runtime, and one Claude can't
+// hold to the session's mode, which rho's loop still can. Kills: an agent
+// with a shell that no session on Claude Code in Allow edits can start.
+// Owner: agent binding (delegated runs).
+#[test]
+fn a_child_runs_where_its_session_does_unless_it_cant() {
+    use rho_other_agents::permission::PermissionMode::{self, AllowEdits, Auto, Supervised};
+    use Attendance::{Attended, Unattended};
+
+    let agent = |tools: &[&str], model| {
+        Arc::new(AgentDefinition {
+            prompt: PromptPolicy::Extend("Do it.".into()),
+            runtime: AgentRuntimeSpec::Rho {
+                tools: ToolPolicy::Allow(
+                    tools
+                        .iter()
+                        .map(|name| ToolCapability::parse((*name).to_owned()))
+                        .collect(),
+                ),
+                model,
+                reasoning: None,
+            },
+            ..(*definition(ToolPolicy::All)).clone()
+        })
+    };
+    let shell = agent(&["shell"], ModelPolicy::Inherit);
+    let reader = agent(&["read_file"], ModelPolicy::Inherit);
+    let pinned = agent(
+        &["read_file"],
+        ModelPolicy::Select(ModelSelection {
+            provider: Some("openai".into()),
+            model: "gpt-5.5".into(),
+            auth: Some("api-key".into()),
+            fast: false,
+        }),
+    );
+    let claudes = claude_definition(ModelPolicy::Inherit);
+    let on_haiku = claude_definition(ModelPolicy::Select(ModelSelection {
+        provider: None,
+        model: "haiku".into(),
+        auth: None,
+        fast: false,
+    }));
+    let sessions_model = ClaudeModel {
+        model: Some("opus".into()),
+        effort: Some(ReasoningLevel::High),
+    };
+    let (rho, claude) = (AgentRuntime::Rho, AgentRuntime::ClaudeCli);
+    let cases: [(&str, &Arc<AgentDefinition>, _, PermissionMode, _, _); 10] = [
+        ("a Rho session's", &shell, rho, Auto, Attended, rho),
+        (
+            "a Rho session's of Claude's",
+            &claudes,
+            rho,
+            PermissionMode::Plan,
+            Attended,
+            claude,
+        ),
+        ("a Claude session's", &shell, claude, Auto, Attended, claude),
+        ("nobody to ask", &shell, claude, Supervised, Unattended, rho),
+        (
+            "a shell in Allow edits",
+            &shell,
+            claude,
+            AllowEdits,
+            Attended,
+            rho,
+        ),
+        (
+            "reads in Allow edits",
+            &reader,
+            claude,
+            AllowEdits,
+            Attended,
+            claude,
+        ),
+        ("a model of its own", &pinned, claude, Auto, Attended, rho),
+        (
+            "Claude's own",
+            &claudes,
+            claude,
+            PermissionMode::Plan,
+            Attended,
+            claude,
+        ),
+        (
+            "Claude's own on a model of its own",
+            &on_haiku,
+            claude,
+            PermissionMode::Plan,
+            Attended,
+            claude,
+        ),
+        (
+            "a Kiro session's",
+            &shell,
+            AgentRuntime::Kiro,
+            Supervised,
+            Attended,
+            rho,
+        ),
+    ];
+    let store = credentials(&["openai"]);
+    for (name, definition, session, permission_mode, attendance, expected) in cases {
+        let mut config = Config {
+            permission_mode,
+            ..Config::default()
+        };
+        config.run_conversation_on("openai".into(), "gpt-5.5".into(), "api-key".into());
+        let bound = AgentBinder::bind_child(
+            Arc::clone(definition),
+            Starter {
+                runtime: session,
+                attendance,
+                claude_model: &sessions_model,
+            },
+            &config,
+            &store,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error:#}"));
+        assert_eq!(bound.runtime().runtime(), expected, "{name}");
+        if let BoundRuntime::ClaudeCli {
+            model, reasoning, ..
+        } = bound.runtime()
+        {
+            let runs_on = ClaudeModel {
+                model: model.clone(),
+                effort: *reasoning,
+            };
+            let expected = match (session == claude, Arc::ptr_eq(definition, &on_haiku)) {
+                (true, false) => sessions_model.clone(),
+                (_, own) => ClaudeModel {
+                    model: own.then(|| "haiku".into()),
+                    effort: None,
+                },
+            };
+            assert_eq!(runs_on, expected, "{name}");
+        }
+    }
+}
+
+// Covers: the runs a Claude Code session starts take the model its adapter
+// says it runs on, `default` included, over the one it was set to, unless
+// the adapter only says `default` for a model it was set to; the effort is
+// the one set; and a new turn forgets what the last one's adapter said.
+// Owner: agent binding (what a Claude Code session runs on).
+#[test]
+fn a_claude_sessions_model_is_the_one_its_adapter_reports() {
+    let set_to = |model: Option<&str>| ClaudeModel {
+        model: model.map(str::to_owned),
+        effort: Some(ReasoningLevel::High),
+    };
+    for (set, reported, expected) in [
+        (None, None, None),
+        (None, Some("default"), Some("default")),
+        (None, Some("haiku"), Some("haiku")),
+        (Some("opus"), None, Some("opus")),
+        (Some("opus"), Some("sonnet"), Some("sonnet")),
+        (Some("claude-old"), Some("default"), Some("claude-old")),
+    ] {
+        let running = RunningClaudeModel::default();
+        running.starts_on(set_to(set));
+        if let Some(reported) = reported {
+            running.reported(reported);
+        }
+        assert_eq!(running.now(), set_to(expected), "{set:?} {reported:?}");
+        running.starts_on(set_to(set));
+        assert_eq!(running.now(), set_to(set), "the next turn");
+    }
+}

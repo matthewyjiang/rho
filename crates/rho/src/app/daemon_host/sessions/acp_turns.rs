@@ -61,7 +61,7 @@ use rho_other_agents::{
     run_artifacts::{AttachmentReader, PromptRecord},
     subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
-use rho_sessions::app::served_tools::{ServedTools, ToolsSetup, TurnBackground};
+use rho_sessions::app::served_tools::{ServedTo, ServedTools, ToolsSetup, TurnBackground};
 use rho_sessions::{
     added_dirs::{saved_dirs, AddedDirs, METADATA_KEY},
     app::{
@@ -163,7 +163,14 @@ pub(super) fn open(
     };
     tools.environment.name_session(turns.id.as_str());
     let inboxes = || services.session_inboxes(&turns.id, turns.file.cwd());
-    turns.tools = match tools.serve(&turns.id, &turns.file, &turns.agent, &inboxes) {
+    turns.tools = match tools.serve(
+        &turns.id,
+        turns.agent.agent(),
+        ServedTo::Session {
+            file: &turns.file,
+            inboxes: &inboxes,
+        },
+    ) {
         Ok(tools) => tools,
         Err(error) => {
             if fresh {

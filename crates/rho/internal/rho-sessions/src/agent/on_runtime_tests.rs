@@ -13,28 +13,27 @@ fn agent(id: &str, fields: &str, body: &str) -> AgentDefinition {
     parse_definition(Path::new("agent.md"), id, &file).unwrap()
 }
 
-/// What Claude Code runs `definition` with: Claude's tools, whether it
-/// starts Claude's subagents, and its reasoning level; or why it can't.
+/// What Claude Code runs `definition` with: Claude's tools, never its
+/// subagents, and its reasoning level; or why it can't.
 fn on_claude(
     definition: &AgentDefinition,
     entries: &BTreeMap<String, InternalAgentModelConfig>,
-) -> Result<(String, bool, Option<ReasoningLevel>), String> {
+) -> Result<(String, Option<ReasoningLevel>), String> {
     match on_runtime(
         definition,
         AgentRuntime::ClaudeCli,
         entries,
         SessionAge::New,
     ) {
-        Ok(OnRuntime::ClaudeCode { config, listed }) => {
+        Ok(OnRuntime::ClaudeCode { config, .. }) => {
             assert_eq!((config.model, config.inherit_claude_config), (None, false));
             let tools = match config.tools {
                 ClaudeToolPolicy::None => String::new(),
                 ClaudeToolPolicy::Allow(tools) => tools.join(" "),
             };
-            let subagents = RhoTools::Listed(listed).starts_subagents();
-            Ok((tools, subagents, config.reasoning))
+            Ok((tools, config.reasoning))
         }
-        Ok(OnRuntime::AsDefined) => Ok(("its own".to_owned(), true, None)),
+        Ok(OnRuntime::AsDefined) => Ok(("its own".to_owned(), None)),
         Err(refused) => Err(refused.to_string()),
     }
 }
@@ -53,7 +52,7 @@ fn claude_code_runs_the_agents_that_add_to_its_prompt() {
     let builtin = |id| builtin_definition(id).unwrap();
     let mine = |fields| agent("mine", fields, "Do it.");
     let every = "Bash Edit Glob Grep Read TodoWrite WebFetch WebSearch Write";
-    let runs = |tools: &str, subagents, reasoning| Ok((tools.to_owned(), subagents, reasoning));
+    let runs = |tools: &str, reasoning| Ok((tools.to_owned(), reasoning));
     let refuses = |id: &str, why: &str| Err(format!("could not open '{id}' on Claude Code: {why}"));
     let high = Some(ReasoningLevel::High);
 
@@ -62,35 +61,31 @@ fn claude_code_runs_the_agents_that_add_to_its_prompt() {
             "lead",
             builtin("lead"),
             &none,
-            runs(every, /*subagents*/ false, /*reasoning*/ high),
+            runs(every, /*reasoning*/ high),
         ),
         (
             "served tools alone",
             mine("tools: [questionnaire, rho, skill, ui, pull_requests]\n"),
             &none,
-            runs("", /*subagents*/ false, /*reasoning*/ None),
+            runs("", /*reasoning*/ None),
         ),
         (
             "served tools within a shell's reach",
             mine("tools: [shell, sessions, process, browser, workflow, agents]\n"),
             &none,
-            runs("Bash", /*subagents*/ false, /*reasoning*/ None),
+            runs("Bash", /*reasoning*/ None),
         ),
         (
             "served tools beyond its reach",
             mine("tools: [read_file, sessions, get_search_content, rho]\n"),
             &none,
-            runs("Read", /*subagents*/ false, /*reasoning*/ None),
+            runs("Read", /*reasoning*/ None),
         ),
         (
             "subagents",
             mine("tools: [agent, list_dir, bash]\n"),
             &none,
-            runs(
-                "Bash Glob",
-                /*subagents*/ true,
-                /*reasoning*/ None,
-            ),
+            runs("Bash Glob", /*reasoning*/ None),
         ),
         (
             "every tool",
@@ -98,7 +93,6 @@ fn claude_code_runs_the_agents_that_add_to_its_prompt() {
             &none,
             runs(
                 "Read Glob Grep Edit Write Bash WebSearch WebFetch TodoWrite",
-                /*subagents*/ true,
                 /*reasoning*/ None,
             ),
         ),
@@ -106,7 +100,7 @@ fn claude_code_runs_the_agents_that_add_to_its_prompt() {
             "Claude Code's own",
             builtin("claude-cli"),
             &none,
-            runs("its own", /*subagents*/ true, /*reasoning*/ None),
+            runs("its own", /*reasoning*/ None),
         ),
         (
             "no instructions",
@@ -145,7 +139,7 @@ fn claude_code_runs_the_agents_that_add_to_its_prompt() {
             "tools nothing stands in for",
             mine("tools: [read_file, powershell, advisor]\n"),
             &none,
-            runs("Read", /*subagents*/ false, /*reasoning*/ None),
+            runs("Read", /*reasoning*/ None),
         ),
         (
             "another runtime's",

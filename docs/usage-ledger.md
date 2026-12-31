@@ -78,8 +78,9 @@ proof of zero usage. Recording can fail, and external activity can be absent.
 
 Reported costs win, including zero. Otherwise built-in Ollama counts as local
 zero. Estimates use the built-in model's cached API rates (possibly stale),
-including built-in price overrides and the applicable context tier. A route
-without a price may borrow the first priced route with the same model leaf in
+including built-in price overrides and the applicable context tier. A custom
+provider, such as CLIProxyAPI, uses the cached rates of the model its
+`maker/model` ID names. A route without a price may borrow the first priced route with the same model leaf in
 provider/model order across the ledger. Unlike `/spend`, this read uses UTC
 completed hours, never reads configured overrides or custom host settings,
 and does not discover aliases, initialize caches or contact providers. A busy

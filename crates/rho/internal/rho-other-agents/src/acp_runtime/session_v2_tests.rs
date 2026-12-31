@@ -1080,3 +1080,97 @@ async fn v2_keeps_the_agent_while_its_background_work_may_report() {
         );
     }
 }
+
+// Covers: a run stays open between turns while its host still owes it a
+// message, however long that takes: the message goes as the next turn, whose
+// reply is the run's answer. A host whose work ends without a message lets
+// the run end on the reply it had. The budget of the agent's own work ending
+// in a turn the agent started on its own ends neither while the host's work
+// goes on, and ends the run once that is over, in the middle of the turn too.
+// Once the turn took a message, it has no budget. Kills: a run that ends with
+// its turn, so the result of work a served tool started is lost, and one that
+// never ends.
+// Owner: ACP v2 run boundary (the host's work).
+#[tokio::test(start_paused = true)]
+async fn v2_stays_while_its_host_owes_a_message() {
+    use crate::cli_runtime::parent_messages::Owed;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mut seen = Vec::new();
+    let turn = |reply| vec![V2Step::Running, text(reply), idle()];
+    // Its own turn, a second before the budget ends, goes on as `rest`.
+    let own_turn = |rest: Vec<V2Step>| {
+        let ended = Some(v2::StopReason::EndTurn);
+        let mut steps = vec![
+            V2Step::Running,
+            text("started"),
+            state(/*running*/ false, ended, &["build"]),
+            wait(599_000),
+            state(/*running*/ true, None, &["build"]),
+        ];
+        steps.extend(rest);
+        steps
+    };
+    let past_budget = own_turn(vec![wait(10_000), text("built"), idle()]);
+    let stalled = own_turn(vec![V2Step::Rest]);
+    let steered = own_turn(vec![
+        V2Step::AwaitSteer,
+        wait(10_000),
+        text("built, with it"),
+        idle(),
+    ]);
+    // (the first turn, the host's message, when its work ends in ms)
+    for (first, message, settles) in [
+        (turn("started"), Some("the result"), 3_000_000),
+        (turn("started"), None, 3_000_000),
+        (past_budget, Some("the result"), 3_000_000),
+        (stalled.clone(), None, 599_500),
+        (stalled, None, 700_000),
+        (steered, Some("the result"), 599_500),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, mut inbox) = message_channel();
+        let owes = Arc::new(AtomicBool::new(true));
+        let (looked, changed) = tokio::sync::watch::channel(());
+        let now = Arc::clone(&owes);
+        inbox.stay_while(Owed {
+            now: Arc::new(move || now.load(Ordering::Relaxed)),
+            changed,
+        });
+        let script = v2_script(vec![], vec![first, turn("heard")]);
+        let (client, agent) = Channel::duplex();
+        let (fake, _record, _signals) = ScriptedAgent::new(script);
+        let begun = tokio::time::Instant::now();
+        let host = async {
+            tokio::time::sleep(std::time::Duration::from_millis(settles)).await;
+            if let Some(message) = message {
+                handle.send(message.into()).unwrap();
+            }
+            owes.store(false, Ordering::Relaxed);
+            looked.send_replace(());
+        };
+        let request = request(dir.path(), Some(inbox));
+        let (ran, _agent, ()) = tokio::join!(
+            run_on_channel(request, policy(dir.path(), None), client),
+            fake.run(agent),
+            host
+        );
+        ran.unwrap();
+        let (status, _) = read_artifacts(dir.path());
+        seen.push((status.state, status.result, begun.elapsed().as_secs()));
+    }
+
+    // timing-ok: tokio's paused clock (start_paused)
+    assert_eq!(
+        seen,
+        vec![
+            (RunState::Ok, Some("heard".to_owned()), 3_000),
+            (RunState::Ok, Some("started".to_owned()), 3_000),
+            (RunState::Ok, Some("heard".to_owned()), 3_000),
+            (RunState::Ok, Some("started".to_owned()), 600),
+            (RunState::Ok, Some("started".to_owned()), 700),
+            // Once the build is off the list, 30 s for its report.
+            (RunState::Ok, Some("built, with it".to_owned()), 639),
+        ]
+    );
+}

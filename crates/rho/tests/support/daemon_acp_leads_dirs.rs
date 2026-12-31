@@ -18,7 +18,7 @@ use crate::{
 
 /// The directories turn `turn`'s `method` gave Claude Code, and which of
 /// `told` its instructions hold.
-fn given(stage: &Stage, turn: usize, method: &str, told: &[&str]) -> Value {
+pub(super) fn given(stage: &Stage, turn: usize, method: &str, told: &[&str]) -> Value {
     let journal = stage.file(turn, "jsonl");
     let dirs = journaled(&journal, method, Part::Param("additionalDirectories"));
     let meta = journaled(&journal, method, Part::Param("_meta"));

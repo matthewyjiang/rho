@@ -3,11 +3,12 @@
 use rusqlite::{Connection, OpenFlags};
 
 use super::{
-    cached_entry, decode_cached_row, models_dev_sqlite_path, overrides, priced_catalog_alias,
-    scale_model_cost, CacheFreshness, ModelMetadata,
+    builtin_override_identity, cached_entry, cliproxyapi::PARTIAL_ROWS, decode_cached_row,
+    models_dev_sqlite_path, overrides, priced_catalog_alias, scale_model_cost, CacheFreshness,
+    ModelMetadata, MODEL_ID_CATALOG_CACHE_PROVIDER,
 };
 
-/// A read-only view of built-in API prices for accounting. Does not load
+/// A read-only view of API prices for accounting. Does not load
 /// configuration, refresh the catalog, or create or migrate either cache.
 pub struct CachedPrices(Connection);
 
@@ -31,14 +32,25 @@ impl CachedPrices {
 
     /// Current cached metadata for pricing only (possibly stale). Includes
     /// built-in price overrides, not local overrides or discovery aliases.
+    /// A route of the user's own, such as CLIProxyAPI, has the price of the
+    /// model its `maker/model` id names.
     pub fn lookup(&self, provider: &str, model: &str) -> Option<ModelMetadata> {
-        crate::provider::builtin_providers()
-            .iter()
-            .find(|p| p.name == provider)?;
         let (source, scale) = priced_catalog_alias(provider, model).unwrap_or((model, 1));
-        let (contents, version) = cached_entry(&self.0, provider, source).ok()?;
+        let builtin = crate::provider::builtin_providers()
+            .iter()
+            .any(|builtin| builtin.name == provider);
+        let (provider, entry) = if builtin {
+            (provider, cached_entry(&self.0, provider, source))
+        } else {
+            let tree = MODEL_ID_CATALOG_CACHE_PROVIDER;
+            let entry = cached_entry(&self.0, tree, source)
+                .or_else(|_| cached_entry(&self.0, PARTIAL_ROWS, source));
+            (tree, entry)
+        };
+        let (contents, version) = entry.ok()?;
         let metadata = decode_cached_row(&contents, version, CacheFreshness::AllowStale)?;
-        let metadata = overrides::apply_builtin_overrides(provider, source, metadata);
+        let (provider, source) = builtin_override_identity(provider, source);
+        let metadata = overrides::apply_builtin_overrides(&provider, &source, metadata);
         metadata.cost_default?;
         Some(scale_model_cost(metadata, scale))
     }

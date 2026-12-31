@@ -184,6 +184,39 @@ fn ui_tool(naming: McpToolNaming) -> String {
     )
 }
 
+/// How to use `served`, the tools of rho's a run serves its agent.
+fn push_served_tools(text: &mut String, served: &ServedToolGuide) {
+    text.push_str(&served_tools(served));
+    text.push_str(served.idle.clause());
+    text.push('\n');
+    if served.serves("ui") {
+        text.push_str(&ui_tool(served.naming));
+    }
+    if served.serves("agent") {
+        push_delegation_guidance(text);
+        if served.serves("sessions") {
+            text.push_str(AGENT_OR_SESSION_GUIDANCE);
+        }
+    }
+    let naming = served.naming;
+    text.push_str(&served.script_only.context(|tool| naming.name_of(tool)));
+}
+
+/// What the agent of a delegated run in `cwd`, written for its runtime, is
+/// told of `served` after its definition: how to use the tools, and the
+/// skills one of them loads.
+pub(crate) fn delegated_tool_instructions(served: &ServedToolGuide, cwd: &Path) -> String {
+    let mut text = String::new();
+    push_served_tools(&mut text, served);
+    if served.serves("skill") {
+        let listed = listed_skills(&served.skills, SkillFiles::FromRho, cwd);
+        if !listed.is_empty() {
+            text.push_str(&skill_listing(&listed));
+        }
+    }
+    text
+}
+
 /// The instructions for an agent whose session `definition` text describes,
 /// working in `cwd` with `added_dirs` beside it, with `home`'s
 /// `~/.rho/AGENTS.md`, served `served` of rho's tools, if any, on a runtime
@@ -207,20 +240,7 @@ pub(crate) fn agent_session_instructions(
     }
     text.push_str(RENDERING_GUIDANCE);
     if let Some(served) = served {
-        text.push_str(&served_tools(served));
-        text.push_str(served.idle.clause());
-        text.push('\n');
-        if served.serves("ui") {
-            text.push_str(&ui_tool(served.naming));
-        }
-        if served.serves("agent") {
-            push_delegation_guidance(&mut text);
-            if served.serves("sessions") {
-                text.push_str(AGENT_OR_SESSION_GUIDANCE);
-            }
-        }
-        let naming = served.naming;
-        text.push_str(&served.script_only.context(|tool| naming.name_of(tool)));
+        push_served_tools(&mut text, served);
     }
     let paths = match project {
         ProjectInstructionFiles::FromRho => agent_instruction_paths(cwd, added_dirs, home),

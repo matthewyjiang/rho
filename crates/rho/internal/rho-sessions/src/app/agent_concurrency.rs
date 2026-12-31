@@ -2,9 +2,9 @@
 //! order runs joined them.
 //!
 //! One global pool (`behavior.agent_concurrency`) covers every delegated run
-//! (Rho, Claude, and Antigravity). Claude-cli runs also take a nested
-//! Claude permit first (`RHO_CLAUDE_AGENT_CONCURRENCY`) so queued Claude work
-//! cannot occupy spare global slots.
+//! on every runtime. Claude-cli runs also take a nested Claude permit
+//! first, which `RHO_CLAUDE_AGENT_CONCURRENCY` can limit, so Claude work queued
+//! there cannot occupy spare global slots.
 //!
 //! A run joins its first queue when it is spawned ([`AgentConcurrency::join`]),
 //! so runs get capacity in the order they joined each queue, and its
@@ -33,24 +33,19 @@ mod run_slot;
 pub(crate) use run_slot::holding_the_only_slot;
 pub(crate) use run_slot::{RunSlot, SlotWait};
 
-/// Default Claude-specific concurrency. Always nested under the total pool so
-/// Claude fan-out cannot exceed this even when Rho capacity remains.
-const DEFAULT_CLAUDE_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(2).unwrap();
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConcurrencyLimits {
     /// `None` for no cap.
     pub total: Option<NonZeroUsize>,
-    /// Nested Claude cap before clamping to `total`.
-    pub claude_requested: NonZeroUsize,
+    /// A lower cap for Claude's runs within `total`; `None` for none of
+    /// their own.
+    pub claude: Option<NonZeroUsize>,
 }
 
 impl ConcurrencyLimits {
-    fn claude_nested(self) -> NonZeroUsize {
-        match self.total {
-            Some(total) => self.claude_requested.min(total),
-            None => self.claude_requested,
-        }
+    fn claude_nested(self) -> Option<NonZeroUsize> {
+        let claude = self.claude?;
+        Some(self.total.map_or(claude, |total| claude.min(total)))
     }
 }
 
@@ -88,7 +83,7 @@ pub struct QueuePlace {
 pub struct AgentConcurrency {
     total: Arc<Pool>,
     claude: Arc<Pool>,
-    claude_requested: NonZeroUsize,
+    claude_requested: Option<NonZeroUsize>,
 }
 
 pub struct RuntimePermits {
@@ -399,8 +394,8 @@ impl AgentConcurrency {
     pub fn new(limits: ConcurrencyLimits) -> Self {
         Self {
             total: Pool::new(Budget::AgentConcurrency, limits.total),
-            claude: Pool::new(Budget::ClaudeAgentConcurrency, Some(limits.claude_nested())),
-            claude_requested: limits.claude_requested,
+            claude: Pool::new(Budget::ClaudeAgentConcurrency, limits.claude_nested()),
+            claude_requested: limits.claude,
         }
     }
 
@@ -410,17 +405,18 @@ impl AgentConcurrency {
     }
 
     /// Replace the global cap, or lift it with `None`, which starts every
-    /// waiting run but the Claude ones past their own cap. In-flight runs
+    /// waiting run but the Claude ones past a cap of their own. In-flight runs
     /// keep their slots; a lower cap only delays new acquires until `active`
     /// falls under the new limit. Claude nested capacity is
-    /// `min(requested, total)`, and `requested` with no total.
+    /// `min(requested, total)`, `requested` with no total, and unlimited
+    /// when none was requested.
     pub fn set_total(&self, total: Option<NonZeroUsize>) {
         let limits = ConcurrencyLimits {
             total: total.map(clamp_concurrency),
-            claude_requested: self.claude_requested,
+            claude: self.claude_requested,
         };
         self.total.set_limit(limits.total);
-        self.claude.set_limit(Some(limits.claude_nested()));
+        self.claude.set_limit(limits.claude_nested());
     }
 
     /// The global cap now; `None` for no cap.
@@ -476,7 +472,7 @@ impl AgentConcurrency {
 /// Resolve startup limits from config plus the optional nested Claude env.
 ///
 /// The global cap is `behavior.agent_concurrency` only. `RHO_CLAUDE_AGENT_CONCURRENCY`
-/// still overrides the nested Claude cap. Both are clamped to
+/// sets a nested Claude cap; without it Claude's runs have none of their own. Both are clamped to
 /// [`MAX_AGENT_CONCURRENCY`], and Claude is nested under the resolved total so
 /// the env cannot open a 2N fan-out window.
 pub(crate) fn concurrency_limits(configured_total: Option<NonZeroUsize>) -> ConcurrencyLimits {
@@ -494,9 +490,9 @@ pub(crate) fn concurrency_limits_from_claude_env(
 ) -> ConcurrencyLimits {
     ConcurrencyLimits {
         total: configured_total.map(clamp_concurrency),
-        claude_requested: claude_raw
+        claude: claude_raw
             .and_then(|value| value.parse().ok())
-            .map_or(DEFAULT_CLAUDE_CONCURRENCY, clamp_concurrency),
+            .map(clamp_concurrency),
     }
 }
 

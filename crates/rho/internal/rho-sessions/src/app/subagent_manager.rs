@@ -329,6 +329,20 @@ impl SubagentManager {
         self
     }
 
+    /// The agents are started by a session on `runtime`, which runs those
+    /// that name nothing else.
+    pub(crate) fn with_session_runtime(
+        mut self,
+        runtime: rho_other_agents::agent_runtime::AgentRuntime,
+    ) -> Self {
+        self.executor = self.executor.with_session_runtime(runtime);
+        self
+    }
+
+    pub(crate) fn session_runtime(&self) -> rho_other_agents::agent_runtime::AgentRuntime {
+        self.executor.session_runtime()
+    }
+
     /// Sends the requests of this manager's children to `sender`.
     pub fn bind_host_input_to(
         &self,
@@ -389,6 +403,12 @@ impl SubagentManager {
     /// agents retain the mode captured when they were launched.
     pub fn update_permission_mode(&self, mode: rho_other_agents::permission::PermissionMode) {
         self.executor.update_permission_mode(mode);
+    }
+
+    /// What the session, on Claude Code, runs on, as future launches there do
+    /// too.
+    pub(crate) fn claude_model(&self) -> &super::agent_binding::RunningClaudeModel {
+        self.executor.claude_model()
     }
 
     /// Updates the added workspace directories future launches inherit.

@@ -653,6 +653,7 @@ async fn open_runtime(
                 idle: acp_background::idle_delivery(background_wait),
                 report: starter_report,
                 waits: model_slot.waits(),
+                approvals: ApprovalPolicy::Host(Default::default()),
             };
             let turns = acp_turns::open(opening, external, (opener, started), tools, services)?;
             return Ok(OpenedSession {

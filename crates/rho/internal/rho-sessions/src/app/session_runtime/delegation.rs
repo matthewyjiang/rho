@@ -301,38 +301,12 @@ impl Delegation {
     }
 
     /// Work whose result could still arrive and should hold natural
-    /// completion: a finished result no boundary took, a subagent still
-    /// running unless the host starts the turn that takes its result, and,
-    /// where the prompt waits for its work, a workflow or process task it
-    /// started.
+    /// completion ([`BoundarySource::outstanding`]).
     fn has_outstanding_work(&self) -> bool {
-        let holds = match self.background_wait {
-            BackgroundWait::HoldPrompt => true,
-            BackgroundWait::HostWakes | BackgroundWait::HostTurns => false,
-        };
-        let started = self.prompt_started;
-        self.delivery.sources().iter().any(|source| match source {
-            BoundarySource::Subagents { manager, session } => match self.background_wait {
-                BackgroundWait::HoldPrompt | BackgroundWait::HostWakes => {
-                    manager.has_active_or_pending_notification(session)
-                }
-                BackgroundWait::HostTurns => false,
-            },
-            BoundarySource::Workflows { tracker, session } => {
-                tracker.has_pending_notification(session)
-                    || (holds && tracker.has_live_started_since(session, started))
-            }
-            BoundarySource::Processes(processes) => {
-                processes.has_pending_notification()
-                    || (holds && processes.has_live_task_started_since(started))
-            }
-            BoundarySource::LostWork(inbox) => inbox.has_any(),
-            BoundarySource::Surfaces(surfaces) => surfaces.has_action(),
-            BoundarySource::PullRequests(inbox) => inbox.has_news(),
-            BoundarySource::Triggers(inbox) => inbox.has_runs(),
-            BoundarySource::Peers(inbox) => inbox.has_notices(),
-            BoundarySource::Answers(inbox) => inbox.has_answers(),
-        })
+        self.delivery
+            .sources()
+            .iter()
+            .any(|source| source.outstanding(self.background_wait, self.prompt_started))
     }
 }
 

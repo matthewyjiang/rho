@@ -98,7 +98,6 @@ use crate::app::background_delivery::HeldNotices;
 pub use added_dirs::AddDirError;
 pub(crate) use agent::AgentTask;
 pub use approval_policy::{ensure_auto_classifier_model, ApprovalPolicy, UnattendedApprovals};
-#[cfg(test)]
 pub(in crate::app) use build::session_config;
 pub use build::{
     CacheWarming, ChildAgents, HostCapabilities, IdleTurns, QuestionSupport, RunShape,

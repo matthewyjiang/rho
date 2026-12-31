@@ -104,7 +104,7 @@ WORKFLOW = define(
         "target": input.string(default = "."),
         "workers": input.integer(default = 2),
         "full": input.bool(default = False),
-        "mode": input.enum(["fast", "full"], default = "fast"),
+        "mode": input.enum_(["fast", "full"], default = "fast"),
     },
     build = build,
 )
@@ -298,7 +298,7 @@ condition.is_one_of(status("check"), ["success", "failure"])
 condition.equals(exit_code("check"), 0)
 condition.all([condition_a, condition_b])
 condition.any([condition_a, condition_b])
-condition.not(condition_a)
+condition.not_(condition_a)
 ```
 
 Conditions cannot read assistant prose, stdout substrings, or regular

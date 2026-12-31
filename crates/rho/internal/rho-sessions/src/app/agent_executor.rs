@@ -8,20 +8,26 @@ use {
     crate::config::mcp::McpConfig,
     crate::config::{AuthOrigin, Config, ConversationModel},
     crate::session::SessionPersistence,
-    rho_other_agents::subagent::{self, RunState, RunStatus},
+    rho_other_agents::{
+        acp_runtime::person::Attendance,
+        agent_runtime::AgentRuntime,
+        subagent::{self, RunState, RunStatus},
+    },
     rho_tools::cancellation::RunCancellation,
 };
 
 use super::{
-    agent_binding::{AgentBinder, AgentInvocation, AgentRole, ExternalLaunch, Launch},
+    agent_binding::{
+        AgentBinder, AgentInvocation, AgentRole, ExternalLaunch, Launch, RunningClaudeModel,
+        Starter,
+    },
     agent_concurrency::{AgentConcurrency, QueueWatch, RunSlot},
     headless_host::{self, ChildRun, ChildSession, ParentInput},
     runtime_child_host::RecordedChildren,
     session_runtime::{SessionRole, UnattendedApprovals},
     subagent_host_input::{ChildAsker, SubagentHostInputBridge},
     subagent_messaging::{
-        NoticePostError, NoticePoster, SteeringSlot, SubagentNotice, SubagentNoticeBridge,
-        ValidatedMessage,
+        NoticePostError, NoticePoster, SubagentNotice, SubagentNoticeBridge, ValidatedMessage,
     },
     subagent_pool::{ChildEventSender, ExternalRun, RunSession},
     title_agent::{generate_title, TitleRequest},
@@ -31,7 +37,11 @@ use super::{
 mod claude;
 #[path = "agent_executor_frozen.rs"]
 mod frozen;
+#[path = "agent_executor_handle.rs"]
+mod handle;
 use frozen::{apply_frozen, frozen_cli_launch, FrozenCliLaunch};
+pub use handle::AgentRunHandle;
+use handle::{MessagingSupport, RuntimeMessagingPorts};
 
 #[derive(Clone)]
 pub(crate) struct AgentExecutor {
@@ -43,6 +53,11 @@ pub(crate) struct AgentExecutor {
     concurrency: AgentConcurrency,
     host_input: SubagentHostInputBridge,
     notices: SubagentNoticeBridge,
+    /// What runs the session that starts the runs, and so an agent that
+    /// names nothing else.
+    session_runtime: AgentRuntime,
+    /// What a session on Claude Code runs on now.
+    claude_model: RunningClaudeModel,
     /// What answers a Rho child's approvals besides the child itself.
     approvals: UnattendedApprovals,
     /// The parent session's added workspace directories, inherited by future
@@ -124,6 +139,11 @@ impl DelegatedBinding {
     pub(crate) fn agent_id(&self) -> String {
         self.bound.id().to_string()
     }
+
+    /// What the run runs on.
+    pub(crate) fn runtime(&self) -> AgentRuntime {
+        self.bound.runtime().runtime()
+    }
 }
 
 /// Launch request whose agent definition was resolved and frozen at plan time.
@@ -139,182 +159,6 @@ pub(crate) struct FrozenAgentLaunchRequest {
     /// Where the child sends its session's events, when its host follows
     /// them.
     pub(crate) events: Option<ChildEventSender>,
-}
-
-/// How a live handle can accept parent plain-text messages.
-#[derive(Clone, Debug)]
-enum MessagingSupport {
-    /// Rho runtime: the child session's handle is published once it opens.
-    Rho { steering: SteeringSlot },
-    /// ACP runtimes: steered into the running turn when the agent supports
-    /// `_session/steering`, otherwise delivered as the next `session/prompt`.
-    Queued {
-        messages: rho_other_agents::cli_runtime::parent_messages::ParentMessageHandle,
-    },
-}
-
-/// Messaging ports created with the run handle, before the session task starts.
-struct RuntimeMessagingPorts {
-    messaging: MessagingSupport,
-    steering_slot: Option<SteeringSlot>,
-    parent_rx: Option<rho_other_agents::cli_runtime::parent_messages::ParentMessageInbox>,
-}
-
-impl MessagingSupport {
-    /// Decides messaging support and the run's ports together, so the
-    /// handle and session task cannot disagree about which path is live.
-    fn for_runtime(runtime: &super::agent_binding::BoundRuntime) -> RuntimeMessagingPorts {
-        match runtime {
-            super::agent_binding::BoundRuntime::ClaudeCli { .. }
-            | super::agent_binding::BoundRuntime::Antigravity { .. }
-            | super::agent_binding::BoundRuntime::Devin { .. }
-            | super::agent_binding::BoundRuntime::Kiro { .. } => {
-                let (handle, inbox) =
-                    rho_other_agents::cli_runtime::parent_messages::message_channel();
-                RuntimeMessagingPorts {
-                    messaging: Self::Queued { messages: handle },
-                    steering_slot: None,
-                    parent_rx: Some(inbox),
-                }
-            }
-            super::agent_binding::BoundRuntime::Rho { .. } => {
-                let steering = SteeringSlot::new();
-                RuntimeMessagingPorts {
-                    messaging: Self::Rho {
-                        steering: steering.clone(),
-                    },
-                    steering_slot: Some(steering),
-                    parent_rx: None,
-                }
-            }
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct AgentRunHandle {
-    /// A cancelled follow-up may never have taken over the files.
-    previous: Option<tokio::sync::watch::Receiver<RunStatus>>,
-    cancellation: RunCancellation,
-    status: tokio::sync::watch::Receiver<RunStatus>,
-    completion: tokio::sync::watch::Receiver<bool>,
-    messaging: MessagingSupport,
-    /// Where the run waits for capacity, while it does.
-    queue: QueueWatch,
-    /// The session the run shows its events under; `None` for a run on
-    /// an external runtime that nobody follows.
-    session: Option<RunSession>,
-}
-
-impl AgentRunHandle {
-    pub(crate) fn cancel(&self) {
-        self.cancellation.cancel();
-    }
-
-    pub(crate) fn status(&self) -> RunStatus {
-        self.status.borrow().clone()
-    }
-
-    pub(crate) fn is_complete(&self) -> bool {
-        *self.completion.borrow()
-    }
-
-    pub(crate) async fn wait(&mut self) -> RunStatus {
-        while !*self.completion.borrow() {
-            if self.completion.changed().await.is_err() {
-                break;
-            }
-        }
-        self.status()
-    }
-
-    /// Where the run waits for capacity; see [`QueueWatch::place`].
-    pub(crate) fn queue(&self) -> QueueWatch {
-        self.queue.clone()
-    }
-
-    /// The session the run shows its events under: the one a Rho child
-    /// saves, or the one a run on an external runtime is recorded under;
-    /// `None` for an external run nobody follows.
-    pub(crate) fn session(&self) -> Option<&RunSession> {
-        self.session.as_ref()
-    }
-
-    /// Which run still owns the files when another follow-up is requested.
-    pub(crate) fn artifact_writer(&self) -> tokio::sync::watch::Receiver<RunStatus> {
-        self.previous
-            .as_ref()
-            .filter(|rx| rx.has_changed().is_ok())
-            .unwrap_or(&self.status)
-            .clone()
-    }
-
-    /// Clone of the live status watch used while the run is in flight.
-    pub(crate) fn clone_status_watch(&self) -> tokio::sync::watch::Receiver<RunStatus> {
-        self.status.clone()
-    }
-
-    /// Stages a parent message for the next Rho provider turn or CLI child turn.
-    pub(crate) async fn message_from_parent(
-        &self,
-        message: &ValidatedMessage,
-    ) -> anyhow::Result<()> {
-        match &self.messaging {
-            MessagingSupport::Rho { steering } => {
-                if self.is_complete() {
-                    anyhow::bail!("delegated run has already finished");
-                }
-                steering.send(message).await
-            }
-            MessagingSupport::Queued { messages } => {
-                if self.is_complete() {
-                    anyhow::bail!("delegated run has already finished");
-                }
-                // Drain frames the body the same way Rho steering does.
-                messages
-                    .send(message.as_str().to_string())
-                    .map_err(|error| anyhow::anyhow!("{error}"))
-            }
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn controlled_for_test(
-        status: tokio::sync::watch::Receiver<RunStatus>,
-        completion: tokio::sync::watch::Receiver<bool>,
-        cancellation: RunCancellation,
-    ) -> Self {
-        let (messages, inbox) = rho_other_agents::cli_runtime::parent_messages::message_channel();
-        // No child reads this inbox; parent messages fail closed.
-        drop(inbox);
-        Self {
-            previous: None,
-            cancellation,
-            status,
-            completion,
-            messaging: MessagingSupport::Queued { messages },
-            queue: QueueWatch::default(),
-            session: None,
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn completed_for_test(status: RunStatus) -> Self {
-        let (_status_tx, status_rx) = tokio::sync::watch::channel(status);
-        let (_completion_tx, completion_rx) = tokio::sync::watch::channel(true);
-        let (messages, inbox) = rho_other_agents::cli_runtime::parent_messages::message_channel();
-        // Drop the inbox so late parent messages fail closed like a finished run.
-        drop(inbox);
-        Self {
-            previous: None,
-            cancellation: RunCancellation::new(),
-            status: status_rx,
-            completion: completion_rx,
-            messaging: MessagingSupport::Queued { messages },
-            queue: QueueWatch::default(),
-            session: None,
-        }
-    }
 }
 
 impl AgentExecutor {
@@ -353,6 +197,8 @@ impl AgentExecutor {
             concurrency,
             host_input,
             notices,
+            session_runtime: AgentRuntime::Rho,
+            claude_model: RunningClaudeModel::default(),
             approvals: UnattendedApprovals::Alone,
             added_dirs: Arc::default(),
             host_mcp: Arc::default(),
@@ -367,6 +213,16 @@ impl AgentExecutor {
     ) -> Self {
         self.environment = environment;
         self
+    }
+
+    /// The runs are started by a session on `runtime`.
+    pub(crate) fn with_session_runtime(mut self, runtime: AgentRuntime) -> Self {
+        self.session_runtime = runtime;
+        self
+    }
+
+    pub(crate) fn session_runtime(&self) -> AgentRuntime {
+        self.session_runtime
     }
 
     /// What answers each Rho child's approvals besides the child itself,
@@ -389,8 +245,8 @@ impl AgentExecutor {
     /// auth keeps whether someone chose it, unless it moves to another model
     /// with an auth chosen for that one: renewed credentials choose nothing.
     ///
-    /// Claude-cli agents never read this snapshot for spawn: binding copies
-    /// Claude model/tools/inherit from the definition only, byte-for-byte.
+    /// Claude-cli agents never read this snapshot for spawn: theirs is
+    /// [`Self::claude_model`].
     pub(crate) fn update_selection(
         &self,
         running_on: ConversationModel,
@@ -421,6 +277,12 @@ impl AgentExecutor {
         *self.added_dirs.write().expect("delegated added dirs lock") = added_dirs;
     }
 
+    /// What the session, on Claude Code, runs on, as future launches there do
+    /// too.
+    pub(crate) fn claude_model(&self) -> &RunningClaudeModel {
+        &self.claude_model
+    }
+
     /// Updates the host's MCP servers future launches connect.
     pub(crate) fn update_host_mcp(&self, host_mcp: McpConfig) {
         *self.host_mcp.write().expect("delegated host MCP lock") = host_mcp;
@@ -444,8 +306,9 @@ impl AgentExecutor {
             .permission_mode
     }
 
-    /// Binds `definition` for a delegated run, with `model_override` in
-    /// place of its model when given.
+    /// Binds `definition` for a delegated run: with `model_override`, one of
+    /// rho's models, in place of its model when given, and else on the
+    /// session's own runtime and model where it can run there.
     pub(crate) fn bind_delegated(
         &self,
         definition: Arc<AgentDefinition>,
@@ -453,17 +316,37 @@ impl AgentExecutor {
     ) -> anyhow::Result<DelegatedBinding> {
         let config = self.config.read().expect("delegated config lock").clone();
         let parent_takes_input = self.host_input.is_bound();
-        let bound = AgentBinder::bind_with_credentials(
-            definition,
-            AgentInvocation {
-                role: AgentRole::Delegated,
-                // `web_search` is gated after bind against the agent's model.
-                available_tools: AgentCapabilities::all_host_tools(),
-            },
-            &config,
-            model_override.map(super::agent_binding::ModelOverride::Reference),
-            self.environment.credentials().as_ref(),
-        )?;
+        let credentials = self.environment.credentials();
+        let bound = match model_override {
+            Some(model) => AgentBinder::bind_with_credentials(
+                definition,
+                AgentInvocation {
+                    role: AgentRole::Delegated,
+                    // `web_search` is gated after bind against the agent's
+                    // model.
+                    available_tools: AgentCapabilities::all_host_tools(),
+                },
+                &config,
+                Some(super::agent_binding::ModelOverride::Reference(model)),
+                credentials.as_ref(),
+            ),
+            None => {
+                let attendance = match parent_takes_input {
+                    true => Attendance::Attended,
+                    false => Attendance::Unattended,
+                };
+                AgentBinder::bind_child(
+                    definition,
+                    Starter {
+                        runtime: self.session_runtime,
+                        attendance,
+                        claude_model: &self.claude_model.now(),
+                    },
+                    &config,
+                    credentials.as_ref(),
+                )
+            }
+        }?;
         Ok(DelegatedBinding {
             bound,
             parent_takes_input,
@@ -674,6 +557,16 @@ impl AgentExecutor {
         let task_steering_slot = steering_slot.clone();
         let task_concurrency = self.concurrency.clone();
         let task_queue = queue.clone();
+        // Only the `agent` tool's Claude Code runs are served rho's tools: a
+        // workflow node keeps to what its plan froze.
+        let served_child = match (&role, bound.runtime(), &messaging) {
+            (
+                SessionRole::Subagent { .. },
+                super::agent_binding::BoundRuntime::ClaudeCli { .. },
+                MessagingSupport::Queued { messages },
+            ) => Some((bound.clone(), messages.clone(), title_config.clone())),
+            _ => None,
+        };
 
         let inherited = previous.clone();
         let task_status_tx = status_tx.clone();
@@ -760,24 +653,43 @@ impl AgentExecutor {
                     }
                     if let ExternalLaunch::ClaudeCli(mut request) = launch {
                         claude::configure(&mut request, persistence, runtime_children);
-                        if parent_takes_input
-                            && request.permission_mode
-                                == rho_other_agents::permission::PermissionMode::Supervised
-                        {
-                            let asker = ChildAsker {
-                                run_id,
-                                agent_id: request.identity.agent_id.clone(),
-                                session: Some(session.id().clone()),
+                        if let Some((agent, messages, config)) = served_child {
+                            let agent_id = request.identity.agent_id.clone();
+                            let notices = notice_target.map(|parent_session_id| {
+                                Arc::new(DelegatedNoticePoster {
+                                    run_id: run_id.clone(),
+                                    agent_id: agent_id.clone(),
+                                    parent_session_id,
+                                    notices,
+                                }) as Arc<dyn NoticePoster>
+                            });
+                            let child = claude::Child {
+                                agent,
+                                session: session.id().clone(),
+                                setup: claude::ChildSetup {
+                                    session_host,
+                                    config,
+                                    config_path,
+                                    environment,
+                                    added_dirs,
+                                    host_mcp,
+                                    approvals,
+                                },
+                                messages,
+                                notices,
+                                asker: ChildAsker {
+                                    run_id,
+                                    agent_id,
+                                    session: Some(session.id().clone()),
+                                },
+                                parent: parent_takes_input.then_some(host_input),
+                                slot: claude::Slot {
+                                    held: Some(runtime_permits),
+                                    concurrency: task_concurrency,
+                                    queue: task_queue,
+                                },
                             };
-                            return claude::supervised(
-                                request,
-                                asker,
-                                host_input,
-                                runtime_permits,
-                                task_concurrency,
-                                task_queue,
-                            )
-                            .await;
+                            return child.run(request).await;
                         }
                         return rho_other_agents::claude_runtime::session::run_session(request)
                             .await;

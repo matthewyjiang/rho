@@ -198,7 +198,7 @@ def build(inputs):
         agent(
             name = "review",
             agent = "reviewer",
-            prompt = "review",
+            prompt = template(["review (", inputs["mode"], ")"]),
             needs = [check_name],
             when = condition.all([
                 condition.is_one_of(exit_code(check_name), [0, 1]),
@@ -211,8 +211,20 @@ def build(inputs):
             timeout_seconds = 5,
             max_output_bytes = 4096,
         ),
+        agent(
+            name = "fallback",
+            agent = "reviewer",
+            prompt = "fallback",
+            needs = [check_name],
+            when = condition.not_(condition.equals(exit_code(check_name), 0)),
+            timeout_seconds = 5,
+            max_output_bytes = 4096,
+        ),
     ])
-WORKFLOW = define(inputs = {}, build = build)
+WORKFLOW = define(
+    inputs = {"mode": input.enum_(["fast", "full"], default = "fast")},
+    build = build,
+)
 "#;
     let limits = limits();
     let planned = StarlarkPlanner::new(&limits)
@@ -223,6 +235,16 @@ WORKFLOW = define(inputs = {}, build = build)
         )
         .unwrap();
 
+    assert_eq!(
+        planned.program.root.parameters[&InputName::new("mode").unwrap()],
+        InputSchema::Enum {
+            members: BTreeSet::from([
+                WorkflowValue::String("fast".to_owned()),
+                WorkflowValue::String("full".to_owned()),
+            ]),
+            default: Some(WorkflowValue::String("fast".to_owned())),
+        }
+    );
     assert!(planned
         .program
         .root
@@ -238,6 +260,18 @@ WORKFLOW = define(inputs = {}, build = build)
                     predicate: ExitCodePredicate::IsOneOf(values),
                     ..
                 }] if values == &BTreeSet::from([0, 1])
+            )
+    ));
+    let fallback = &planned.program.root.nodes[&NodeId::new("fallback").unwrap()];
+    assert!(matches!(
+        fallback.condition.as_ref(),
+        Some(Condition::Not { condition })
+            if matches!(
+                condition.as_ref(),
+                Condition::CommandExit {
+                    predicate: ExitCodePredicate::Equals(0),
+                    ..
+                }
             )
     ));
     assert_eq!(

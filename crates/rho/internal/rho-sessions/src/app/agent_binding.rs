@@ -10,7 +10,9 @@ use crate::{
     },
     config::{provider_auths_with_credentials, AuthOrigin, Config, ConversationModel},
 };
+use rho_other_agents::acp_runtime::person::Attendance;
 use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::claude_runtime::fence::ClaudeFence;
 use rho_other_agents::prompt_policy::PromptPolicy;
 use rho_other_agents::runtime_options::RuntimeOptions;
 
@@ -20,6 +22,7 @@ use acp::{bind_antigravity_runtime, bind_devin_runtime, bind_kiro_runtime};
 #[path = "agent_binding_claude.rs"]
 mod claude;
 use claude::bind_claude_runtime;
+pub use claude::{ClaudeModel, RunningClaudeModel};
 #[path = "agent_binding_frozen.rs"]
 mod frozen;
 pub(crate) use frozen::{narrower_permission_mode, retired_runtime_refusal};
@@ -47,6 +50,16 @@ pub enum AgentRole {
     AutomationRoot,
     Delegated,
     Workflow,
+}
+
+/// The session that starts a delegated run, as [`AgentBinder::bind_child`]
+/// reads it.
+pub(super) struct Starter<'a> {
+    pub(super) runtime: AgentRuntime,
+    /// Whether it can ask a person.
+    pub(super) attendance: Attendance,
+    /// What it runs on, on Claude Code.
+    pub(super) claude_model: &'a ClaudeModel,
 }
 
 #[derive(Clone, Debug)]
@@ -349,29 +362,7 @@ impl AgentBinder {
                 definition.runtime.runtime()
             );
         }
-        // A runtime's session agent runs daemon sessions alone, so a caller
-        // that named a user's agent of that id before rho reserved it fails
-        // here rather than run the built-in one.
-        if let Some(runtime) = crate::agent::session_agent_runtime(definition.id.as_str()) {
-            if invocation.role != AgentRole::DaemonRoot {
-                anyhow::bail!(
-                    "agent '{}' runs only daemon sessions on {runtime}; give an agent of yours another id",
-                    definition.id
-                );
-            }
-        }
-        // An agent that reports to the session that starts it needs turns
-        // of its own to be woken for, which no delegated run or workflow
-        // node has; one the `agent` tool names though it was never offered
-        // fails here rather than run without them.
-        match (definition.starter_hears, invocation.role) {
-            (StarterHears::Reports, AgentRole::Delegated | AgentRole::Workflow) => anyhow::bail!(
-                "agent '{}' reports to the session that starts it, so it runs only as a session; start it with the sessions tool",
-                definition.id
-            ),
-            (StarterHears::Reports, AgentRole::InteractiveRoot | AgentRole::DaemonRoot | AgentRole::AutomationRoot)
-            | (StarterHears::TurnEnds, _) => {}
-        }
+        check_role(&definition, invocation.role)?;
         let fingerprint = definition.fingerprint();
         // Only Rho agents take a configured `[internal_agents.<id>]` entry; an
         // entry for any other runtime fails here instead of being ignored.
@@ -454,7 +445,54 @@ impl AgentBinder {
             role: AgentRole::DaemonRoot,
             available_tools,
         };
-        match on_runtime(&definition, runtime, &host_config.internal_agents, age)? {
+        let on = on_runtime(&definition, runtime, &host_config.internal_agents, age)?;
+        Self::bind_on(on, definition, invocation, host_config, store)
+    }
+
+    /// Binds `definition` for a run the `agent` tool starts from `starter`:
+    /// on its runtime and model too where that can run the definition in
+    /// `host_config`'s permission mode, and as defined elsewhere.
+    pub(super) fn bind_child(
+        definition: Arc<AgentDefinition>,
+        starter: Starter<'_>,
+        host_config: &Config,
+        store: &dyn CredentialStore,
+    ) -> anyhow::Result<BoundAgent> {
+        let holds = |on: &OnRuntime| match on {
+            OnRuntime::AsDefined => true,
+            OnRuntime::ClaudeCode { config, .. } => ClaudeFence::new(
+                host_config.permission_mode,
+                config.tools.as_slice(),
+                config.inherit_claude_config,
+                starter.attendance,
+            )
+            .is_ok(),
+        };
+        let entries = &host_config.internal_agents;
+        let on = on_runtime(&definition, starter.runtime, entries, SessionAge::New)
+            .ok()
+            .filter(holds)
+            .unwrap_or(OnRuntime::AsDefined);
+        let invocation = AgentInvocation {
+            role: AgentRole::Delegated,
+            // `web_search` is gated after bind against the agent's model.
+            available_tools: AgentCapabilities::all_host_tools(),
+        };
+        let mut bound = Self::bind_on(on, definition, invocation, host_config, store)?;
+        if starter.runtime == AgentRuntime::ClaudeCli {
+            starter.claude_model.lend_to(&mut bound.runtime);
+        }
+        Ok(bound)
+    }
+
+    fn bind_on(
+        on: OnRuntime,
+        definition: Arc<AgentDefinition>,
+        invocation: AgentInvocation,
+        host_config: &Config,
+        store: &dyn CredentialStore,
+    ) -> anyhow::Result<BoundAgent> {
+        match on {
             OnRuntime::AsDefined => Self::bind_with_credentials(
                 definition,
                 invocation,
@@ -462,27 +500,58 @@ impl AgentBinder {
                 /*model_override*/ None,
                 store,
             ),
-            OnRuntime::ClaudeCode { config, listed } => Ok(BoundAgent {
-                origin: None,
-                role: invocation.role,
-                fingerprint: definition.fingerprint(),
-                runtime: bind_claude_runtime(
-                    &definition,
-                    &config,
-                    RhoTools::Listed(listed),
-                    &invocation,
-                    host_config,
-                )?,
-                definition,
-                step_limit: crate::sdk_config::run_step_limit().get() as u64,
-            }),
+            OnRuntime::ClaudeCode { config, listed } => {
+                check_role(&definition, invocation.role)?;
+                Ok(BoundAgent {
+                    origin: None,
+                    role: invocation.role,
+                    fingerprint: definition.fingerprint(),
+                    runtime: bind_claude_runtime(
+                        &definition,
+                        &config,
+                        RhoTools::Listed(listed),
+                        &invocation,
+                        host_config,
+                    )?,
+                    definition,
+                    step_limit: crate::sdk_config::run_step_limit().get() as u64,
+                })
+            }
         }
     }
 }
 
+/// Refuses `definition` in a `role` it can't have.
+fn check_role(definition: &AgentDefinition, role: AgentRole) -> anyhow::Result<()> {
+    // A runtime's session agent runs daemon sessions alone, so a caller
+    // that named a user's agent of that id before rho reserved it fails
+    // here rather than run the built-in one.
+    if let Some(runtime) = crate::agent::session_agent_runtime(definition.id.as_str()) {
+        if role != AgentRole::DaemonRoot {
+            anyhow::bail!(
+                "agent '{}' runs only daemon sessions on {runtime}; give an agent of yours another id",
+                definition.id
+            );
+        }
+    }
+    // An agent that reports to the session that starts it needs turns
+    // of its own to be woken for, which no delegated run or workflow
+    // node has; one the `agent` tool names though it was never offered
+    // fails here rather than run without them.
+    match (definition.starter_hears, role) {
+        (StarterHears::Reports, AgentRole::Delegated | AgentRole::Workflow) => anyhow::bail!(
+            "agent '{}' reports to the session that starts it, so it runs only as a session; start it with the sessions tool",
+            definition.id
+        ),
+        (StarterHears::Reports, AgentRole::InteractiveRoot | AgentRole::DaemonRoot | AgentRole::AutomationRoot)
+        | (StarterHears::TurnEnds, _) => {}
+    }
+    Ok(())
+}
+
 /// Takes out of `capabilities` the tools that can't work in a run of `role`,
 /// or would escape what holds it.
-fn remove_tools_beyond(role: AgentRole, capabilities: &mut AgentCapabilities) {
+pub(super) fn remove_tools_beyond(role: AgentRole, capabilities: &mut AgentCapabilities) {
     match role {
         AgentRole::InteractiveRoot | AgentRole::DaemonRoot | AgentRole::AutomationRoot => return,
         AgentRole::Delegated => {}

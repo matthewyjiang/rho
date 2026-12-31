@@ -124,7 +124,7 @@ pub(super) fn mcp_server(server: v1::McpServer) -> Result<v2::McpServer, Error> 
 /// carries the whole option set, and answers and config updates apply in
 /// the order the agent sent them, so each choice and the mode are checked
 /// against the latest
-/// ([`Updates::ask`], [`Updates::latest_options`]).
+/// ([`Updates::ask`], [`Updates::latest_options`]), which it returns.
 pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
     session: &agent_client_protocol::v2::ActiveSession<Agent>,
     offered: &[v2::SessionConfigOption],
@@ -132,7 +132,7 @@ pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
     runtime_options: &RuntimeOptions,
     defaults: Vec<SessionDefault>,
     updates: &mut Updates,
-) -> Result<(), Error> {
+) -> Result<Vec<v1::SessionConfigOption>, Error> {
     let (required, config) = {
         let policy = policy.lock().expect("ACP policy");
         (policy.session_mode(), policy.session_config())
@@ -181,7 +181,8 @@ pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
     if let Some(latest) = updates.latest_options(&session.session_id().to_string()) {
         options = v1_options(&latest);
     }
-    check_mode(&options, required.as_ref())
+    check_mode(&options, required.as_ref())?;
+    Ok(options)
 }
 
 /// Sets `choice` unless it is current, looking for its value on the

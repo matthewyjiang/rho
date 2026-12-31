@@ -90,7 +90,7 @@ use crate::{
         ClaudeNames, Reach, RhoTools, ToolCapability,
     },
     app::{
-        agent_binding::{BoundRuntime, ExternalAgent},
+        agent_binding::{remove_tools_beyond, BoundAgent, BoundRuntime, RunningClaudeModel},
         background_delivery::HeldNotices,
         lost_work::LostInbox,
         peer_sessions::PeerInbox,
@@ -102,6 +102,7 @@ use crate::{
         session_workflows::tool_service::workflow_tool_service,
         starter_report::StarterReport,
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
+        subagent_messaging::NoticePoster,
         subagent_pool::SubagentPool,
         tool_sources::{DeferredToolSources, ToolSourceScope},
         triggers::TriggerInbox,
@@ -126,22 +127,23 @@ use crate::{
     },
 };
 use rho_other_agents::{
-    acp_runtime::agent_tools::{AgentTools, McpToolNaming},
-    agent_runtime::AgentRuntime,
-    cli_runtime::PromptKind,
-    permission::PermissionMode,
-    run_artifacts::AttachmentEvent,
+    acp_runtime::agent_tools::AgentTools, agent_runtime::AgentRuntime, cli_runtime::PromptKind,
+    permission::PermissionMode, run_artifacts::AttachmentEvent,
 };
 use rho_pull_requests::PullRequestInbox;
 
 pub mod activity;
 mod calls;
 mod cards;
+mod client;
 pub mod delivery;
 
+use activity::AgentActivity;
 pub use calls::{AgentWaits, ServedApproval, ServedAsk, ServedQuestion};
 use calls::{ToolsByName, TurnCalls, TurnHost};
 use cards::CardScope;
+use client::McpClient;
+pub use client::CLAUDE_MCP_DESCRIPTION_LIMIT;
 use delivery::{TurnDelivery, TurnMailbox};
 
 /// What the agent on `runtime` of a definition that grants `reach` is
@@ -179,6 +181,23 @@ pub struct SessionInboxes {
     pub lost_work: LostInbox,
 }
 
+/// Whose agent the tools are served to.
+pub enum ServedTo<'a> {
+    /// A session the daemon runs, saved as `file`.
+    Session {
+        file: &'a StoredSession,
+        /// Builds them, once the tools can be served.
+        inboxes: &'a dyn Fn() -> SessionInboxes,
+    },
+    /// A run the `agent` tool started, which works in `cwd`. It gets what a
+    /// Rho one gets: no subagents of its own, surfaces, browser or pull
+    /// requests, and `notices` to its parent, when one listens.
+    Child {
+        cwd: PathBuf,
+        notices: Option<Arc<dyn NoticePoster>>,
+    },
+}
+
 /// What a session's served tools are built from as it opens.
 pub struct ToolsSetup {
     pub session_host: SessionHost,
@@ -204,18 +223,20 @@ pub struct ToolsSetup {
     /// The activity the tools count (see [`activity`]), and how a request to
     /// them takes back the slot of a turn that lent it.
     pub waits: AgentWaits,
+    /// Who answers the approvals the calls need.
+    pub approvals: ApprovalPolicy,
 }
 
 impl ToolsSetup {
-    /// The tools session `id`, saved as `file`, serves `agent`.
+    /// The tools session `id` serves `agent`; `None` for a runtime that
+    /// takes none.
     pub fn serve(
         self,
         id: &SessionId,
-        file: &StoredSession,
-        agent: &ExternalAgent,
-        inboxes: &dyn Fn() -> SessionInboxes,
+        agent: &BoundAgent,
+        to: ServedTo<'_>,
     ) -> Result<Option<ServedTools>, BlockingHookMissing> {
-        let (reach, client, rho_tools) = match agent.agent().runtime() {
+        let (reach, client, rho_tools) = match agent.runtime() {
             BoundRuntime::ClaudeCli {
                 tools, rho_tools, ..
             } => (claude_reach(tools), McpClient::ClaudeCode, rho_tools),
@@ -239,7 +260,8 @@ impl ToolsSetup {
             // its own cloud VM, which has no way back to them.
             BoundRuntime::Rho { .. } | BoundRuntime::Devin { .. } => return Ok(None),
         };
-        let identity = agent.agent().artifact_identity();
+        let identity = agent.artifact_identity();
+        let runtime = agent.runtime().runtime();
         let Self {
             session_host,
             config,
@@ -253,14 +275,21 @@ impl ToolsSetup {
             idle,
             report,
             waits,
+            approvals,
         } = self;
-        let cwd = file.cwd().to_path_buf();
-        let available = rho_tools.of(available);
-        let capabilities = served_capabilities(agent.runtime(), &available, questions, &reach);
+        let (file, inboxes, notices, cwd) = match to {
+            ServedTo::Session { file, inboxes } => {
+                (Some(file), Some(inboxes), None, file.cwd().to_path_buf())
+            }
+            ServedTo::Child { cwd, notices } => (None, None, notices, cwd),
+        };
+        let mut available = rho_tools.of(available);
+        remove_tools_beyond(agent.role(), &mut available);
+        let capabilities = served_capabilities(runtime, &available, questions, &reach);
         let left_out = rho_tools.left_out(&capabilities);
         if !left_out.is_empty() {
             tracing::info!(
-                agent = %agent.agent().id(),
+                agent = %agent.id(),
                 tools = left_out.join(", "),
                 "left out tools the agent lists but this session can't have"
             );
@@ -279,29 +308,43 @@ impl ToolsSetup {
             diagnostics.attach_hooks(hooks);
         }
         let tracker = WorkflowRunTracker::new();
-        // Only now: a session that can't open leaves none behind.
-        let inboxes = inboxes();
-        let inbox = inboxes.pull_requests;
+        let (pull_requests, triggers, browser, lost_work) = match inboxes.map(|open| open()) {
+            Some(SessionInboxes {
+                pull_requests,
+                triggers,
+                browser,
+                lost_work,
+            }) => (
+                Some(inbox_for(idle, pull_requests)),
+                Some(triggers),
+                browser,
+                Some(lost_work),
+            ),
+            None => (None, None, None, None),
+        };
         let options = ToolSetOptions::new(capabilities)
-            .scripts_only(scripts_only(agent.runtime()))
+            .scripts_only(scripts_only(runtime))
             .caller(ToolCaller::ExternalAgent(idle))
             .environment(environment.clone())
             .surfaces(surfaces)
             .result_limit(client.result_limit())
-            .pull_requests(Some(inbox_for(idle, inbox)))
+            .pull_requests(pull_requests)
             .triggers(match idle {
-                IdleDelivery::WakeTurn => Some(inboxes.triggers),
+                IdleDelivery::WakeTurn => triggers,
                 // Nothing would start a turn for a trigger's run.
-                IdleDelivery::NextPrompt => None,
+                IdleDelivery::NextPrompt | IdleDelivery::HoldRun => None,
             })
-            .browser(inboxes.browser)
+            .browser(browser)
             .workflow_tracker(tracker.clone())
-            .delegation(DelegationConfig::new(
-                cwd.clone(),
-                config_path.clone(),
-                /*catalog*/ None,
-                subagent_pool.clone(),
-            ))
+            .delegation(
+                DelegationConfig::new(
+                    cwd.clone(),
+                    config_path.clone(),
+                    /*catalog*/ None,
+                    subagent_pool.clone(),
+                )
+                .from_session_on(runtime),
+            )
             .workflow(workflow_tool_service(
                 session_host,
                 cwd.clone(),
@@ -317,19 +360,22 @@ impl ToolsSetup {
             // holds a turn open on a person.
             set.bind_self_questions(report.questions().clone());
         }
-        set.bind_storage(Some(file));
+        if let Some(notices) = notices {
+            set.add_bundle(crate::tools::message_parent_bundle(notices));
+        }
+        set.bind_storage(file);
         set.bind_session_search(id.as_str());
         // Only a session the daemon wakes hears of the turns it starts in
         // other sessions, as a Rho session (see `peer_wake`).
         let peers = match idle {
             IdleDelivery::WakeTurn => Some(PeerInbox::default()),
-            IdleDelivery::NextPrompt => None,
+            IdleDelivery::NextPrompt | IdleDelivery::HoldRun => None,
         };
         if let Some(inbox) = &peers {
             set.bind_peer_sessions(inbox.clone());
         }
         if let Some(manager) = set.subagents() {
-            manager.bind_parent_session(id.to_string(), Some(file), SessionPersistence::Saved);
+            manager.bind_parent_session(id.to_string(), file, SessionPersistence::Saved);
             manager.update_added_dirs(added_dirs.clone());
         }
         // Permission prompts work even for a client without question forms.
@@ -385,6 +431,7 @@ impl ToolsSetup {
         Ok(Some(ServedTools {
             cards,
             session_host,
+            approvals,
             set,
             sources,
             config_path,
@@ -403,95 +450,12 @@ impl ToolsSetup {
             child_inputs,
             idle,
             peers,
-            lost_work: inboxes.lost_work,
+            lost_work,
             report,
             client,
             claude_names: rho_tools.claude_names(),
             left_out,
         }))
-    }
-}
-
-/// The longest MCP tool description Claude Code keeps whole; it cuts the
-/// rest. Receipt: the Claude Agent SDK bundled with claude-agent-acp
-/// 0.114.0 (`@anthropic-ai/claude-agent-sdk-linux-x64/claude`) caps a
-/// description at `Q3r = 4096` characters by default, `Z3r = 16384` for a
-/// tool its tool search defers (`Jle(deferred)`), unless
-/// `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` says otherwise. Whether a tool
-/// is deferred is Claude's choice, so every served tool fits the default.
-pub const CLAUDE_MCP_DESCRIPTION_LIMIT: usize = 4096;
-
-/// The longest MCP tool description agy is known to keep whole: no cap,
-/// as far as measured. Receipt: agy 1.5.21 (ACP server 1.5.21) handed its
-/// model a stdio server's 20,000-character description whole, the model
-/// quoting the code at its end. A tripwire for a description past what was
-/// seen, not a cut agy makes.
-const ANTIGRAVITY_MCP_DESCRIPTION_KEPT: usize = 20_000;
-
-/// The longest MCP tool result Claude Code keeps in the conversation: past
-/// it, it saves the result to a file and gives the agent the path and a
-/// preview. Receipt: Claude Code 2.1.333, bundled with claude-agent-acp
-/// 0.114.0, saves an MCP result past `Qy = 50000` characters (the smaller
-/// of that and the tool's `maxResultSizeChars`, 100,000), and passes one of
-/// up to half of `MAX_MCP_OUTPUT_TOKENS` (25,000 by default) without
-/// counting its tokens, at 4 characters each: 50,000 characters too. A flag
-/// Anthropic sets remotely (`tengu_velvet_ibis`) can change both. Used as
-/// bytes, which no text has fewer of than characters.
-const CLAUDE_MCP_RESULT_LIMIT: usize = 50_000;
-
-/// The longest MCP tool result, in bytes, agy keeps in the conversation:
-/// past it, it saves the result to a file and gives the agent the path.
-/// Receipt: read from agy 1.6.2's binary, not run: `mcpToolCall.callTool`
-/// compares the result with `McpToolConfig.max_output_bytes`, `0x2800` in
-/// agy's default config. Its 1.4.7 changelog names the same 10 KB.
-const ANTIGRAVITY_MCP_RESULT_LIMIT: usize = 10_240;
-
-/// The longest tool result Kiro keeps in the conversation: of a longer one
-/// its model reads the first and last 500 characters, and the path of a file
-/// with all of it. Receipt: github.com/dwalleck/cyril's wire audits of
-/// `kiro-cli` 2.22.0, engine 0.66.0 (`docs/kiro-2.22.0-wire-audit.md`,
-/// section 8), recorded with a shell command; the same handler covers
-/// `mcp_*` tools (`docs/kiro-2.19.2-wire-audit.md`). Nobody recorded it for
-/// an MCP tool, or on 3.13.0. It counts characters; used as bytes, as
-/// [`CLAUDE_MCP_RESULT_LIMIT`] is.
-const KIRO_MCP_RESULT_LIMIT: usize = 30_000;
-
-/// The MCP client of the agent's runtime, which names the served tools
-/// and keeps as much of their descriptions and results as it does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum McpClient {
-    ClaudeCode,
-    Antigravity,
-    Kiro,
-}
-
-impl McpClient {
-    /// How the agent names the served tools.
-    fn naming(self) -> McpToolNaming {
-        match self {
-            Self::ClaudeCode => rho_other_agents::claude_runtime::MCP_TOOL_NAMING,
-            Self::Antigravity => rho_other_agents::antigravity_runtime::policy::MCP_TOOL_NAMING,
-            Self::Kiro => rho_other_agents::kiro_runtime::policy::MCP_TOOL_NAMING,
-        }
-    }
-
-    /// The longest description the agent is known to keep whole; `None`
-    /// where nobody measured one.
-    fn description_limit(self) -> Option<usize> {
-        match self {
-            Self::ClaudeCode => Some(CLAUDE_MCP_DESCRIPTION_LIMIT),
-            Self::Antigravity => Some(ANTIGRAVITY_MCP_DESCRIPTION_KEPT),
-            Self::Kiro => None,
-        }
-    }
-
-    /// The longest tool result, in bytes, the agent keeps whole.
-    fn result_limit(self) -> usize {
-        match self {
-            Self::ClaudeCode => CLAUDE_MCP_RESULT_LIMIT,
-            Self::Antigravity => ANTIGRAVITY_MCP_RESULT_LIMIT,
-            Self::Kiro => KIRO_MCP_RESULT_LIMIT,
-        }
     }
 }
 
@@ -513,6 +477,7 @@ pub type TurnBackground = (TurnDelivery, TurnMailbox);
 /// The tools a session serves its agent, for as long as it is loaded.
 pub struct ServedTools {
     session_host: SessionHost,
+    approvals: ApprovalPolicy,
     /// Owns the tools and what they started.
     set: AppToolSet,
     /// The user's MCP servers and OpenAPI sources, until `set` holds them.
@@ -552,8 +517,9 @@ pub struct ServedTools {
     /// Notices of the turns the session's `sessions` calls start in other
     /// sessions, where the daemon wakes it for them.
     peers: Option<PeerInbox>,
-    /// The work an earlier daemon's end took from the session.
-    lost_work: LostInbox,
+    /// The work an earlier daemon's end took from the session; none for a
+    /// delegated run, which ends with its daemon.
+    lost_work: Option<LostInbox>,
     /// Where the session reports and asks its own questions, when it
     /// reports to the session that started it.
     report: Option<StarterReport>,
@@ -580,7 +546,7 @@ struct Wired {
 fn inbox_for(idle: IdleDelivery, inbox: PullRequestInbox) -> PullRequestInbox {
     match idle {
         IdleDelivery::WakeTurn => inbox,
-        IdleDelivery::NextPrompt => inbox.without_wakes(),
+        IdleDelivery::NextPrompt | IdleDelivery::HoldRun => inbox.without_wakes(),
     }
 }
 
@@ -677,6 +643,12 @@ impl ServedTools {
         }
     }
 
+    /// What the subagents of a session on Claude Code run on, if it can
+    /// start any: what the session does.
+    pub fn claude_model(&self) -> Option<RunningClaudeModel> {
+        Some(self.set.subagents()?.claude_model().clone())
+    }
+
     /// Runs later calls in `mode` under `config`, read as a client sets the
     /// mode: Auto set again rewires, so a classifier model picked since
     /// takes effect, as in a Rho session. A mode that cannot run keeps the
@@ -712,15 +684,14 @@ impl ServedTools {
         let Some(moved) = moved else {
             return Ok(());
         };
-        let SessionApproval { session, receiver } =
-            ApprovalPolicy::Host(Away::default()).wire(ApprovalInputs {
-                config: moved.config.clone(),
-                workspace_root: self.cwd.clone(),
-                usage_recording: self.session_host.ledger.recording().await,
-                session_writes: moved.writes.clone(),
-                credentials,
-                secrets: self.environment.secrets_view(),
-            });
+        let SessionApproval { session, receiver } = self.approvals.wire(ApprovalInputs {
+            config: moved.config.clone(),
+            workspace_root: self.cwd.clone(),
+            usage_recording: self.session_host.ledger.recording().await,
+            session_writes: moved.writes.clone(),
+            credentials,
+            secrets: self.environment.secrets_view(),
+        });
         // Children the session starts from here on run in its mode, as a
         // Rho session's do.
         if let Some(manager) = self.set.subagents() {
@@ -777,6 +748,11 @@ impl ServedTools {
         builder.build().map_err(|error| error.to_string())
     }
 
+    /// What the agent does with the tools.
+    pub(crate) fn activity(&self) -> &AgentActivity {
+        &self.waits.activity
+    }
+
     /// The tools, and what they started, whose background work
     /// [`delivery`] reads.
     pub fn set(&self) -> &AppToolSet {
@@ -824,8 +800,8 @@ impl ServedTools {
     }
 
     /// The work an earlier daemon's end took from the session.
-    pub(crate) fn lost_work(&self) -> &LostInbox {
-        &self.lost_work
+    pub(crate) fn lost_work(&self) -> Option<&LostInbox> {
+        self.lost_work.as_ref()
     }
 
     /// Where the session hears of the turns its `sessions` calls start in

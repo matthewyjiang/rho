@@ -70,13 +70,8 @@ pub enum CannotRun {
     Reasoning(ReasoningLevel),
 }
 
-/// The tool that starts Claude's own subagents, as Claude Code names it now;
-/// older ones called it `Task`.
-const CLAUDE_SUBAGENT_TOOL: &str = "Agent";
-
-/// Claude's own tool that stands in for `tool`, if one does. `Agent` has
-/// Claude's subagents, which a run turns on apart from its tools
-/// ([`RhoTools::starts_subagents`]).
+/// Claude's own tool that stands in for `tool`, if one does. None does for
+/// `agent`: rho's own starts the subagents.
 fn claude_tool(tool: &ToolCapability) -> Option<&'static str> {
     Some(match tool {
         ToolCapability::ReadFile => "Read",
@@ -130,8 +125,7 @@ fn claude_tools(listed: &ToolPolicy) -> ClaudeToolPolicy {
 }
 
 /// Which tools an agent on Claude Code gets besides Claude's own, as its
-/// definition lets it: rho's, which its session serves, and Claude's
-/// subagents.
+/// definition lets it: rho's, which its session serves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RhoTools {
     /// All of them: a definition of Claude Code's names only Claude's.
@@ -161,21 +155,9 @@ impl RhoTools {
             Self::Every | Self::Listed(ToolPolicy::All) => Vec::new(),
             Self::Listed(ToolPolicy::Allow(listed)) => listed
                 .iter()
-                .filter(|tool| {
-                    **tool != ToolCapability::Agent
-                        && claude_tool(tool).is_none()
-                        && !served.contains(tool)
-                })
+                .filter(|tool| claude_tool(tool).is_none() && !served.contains(tool))
                 .map(ToString::to_string)
                 .collect(),
-        }
-    }
-
-    /// Whether the agent may start Claude's own subagents.
-    pub(crate) fn starts_subagents(&self) -> bool {
-        match self {
-            Self::Every | Self::Listed(ToolPolicy::All) => true,
-            Self::Listed(ToolPolicy::Allow(listed)) => listed.contains(&ToolCapability::Agent),
         }
     }
 
@@ -191,13 +173,7 @@ impl RhoTools {
         Some(
             listed
                 .into_iter()
-                .filter_map(|tool| {
-                    let name = match tool {
-                        ToolCapability::Agent => CLAUDE_SUBAGENT_TOOL,
-                        _ => claude_tool(tool)?,
-                    };
-                    Some((tool.to_string(), name))
-                })
+                .filter_map(|tool| Some((tool.to_string(), claude_tool(tool)?)))
                 .collect(),
         )
     }

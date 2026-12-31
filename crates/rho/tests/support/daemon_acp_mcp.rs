@@ -4,13 +4,13 @@
 use pretty_assertions::assert_eq;
 
 use rho_protocol::{
-    methods::{JobList, SessionCancel, SessionMcp},
-    JobListParams, JobState, SessionCancelParams, SessionMcpParams, SessionMcpStatus,
+    methods::{SessionCancel, SessionMcp},
+    JobState, SessionCancelParams, SessionMcpParams, SessionMcpStatus,
 };
 
 use super::{
     super::mcp_reload::Probe, fake_claude_journal, fake_claude_playing, journaled,
-    new_claude_session, prompt, settled_job, Part, Sandbox,
+    new_claude_session, prompt, settled_job, tools::saved_messages, Part, Sandbox,
 };
 
 // Covers: a Claude Code session in Plan opens while a server of the user's
@@ -50,12 +50,10 @@ async fn a_claude_session_reaches_the_users_mcp_servers() {
     let opened = servers().await;
     let cancel = async {
         sandbox
-            .poll_until("the turn to wait for the servers", async || {
-                let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
-                jobs.jobs
-                    .iter()
-                    .any(|job| job.state == JobState::Running)
-                    .then_some(())
+            // Its prompt saved, the turn goes on to the wait; a cancel
+            // before then ends it with nothing saved, and the prompt fails.
+            .poll_until("the turn to save its prompt", async || {
+                (!saved_messages(&sandbox, &session, "User").is_empty()).then_some(())
             })
             .await;
         client

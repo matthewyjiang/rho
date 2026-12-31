@@ -74,6 +74,12 @@ pub trait RunObserver: Send {
     /// block. A host that lists none ignores it.
     fn commands(&mut self, _commands: Vec<rho_protocol::SessionCommand>) {}
 
+    /// Called as the agent says which model its session runs on, by the
+    /// agent's own name for it: before the prompt goes out, and again when it
+    /// changes. Must not block. Not every agent says it, and none on ACP v1
+    /// is heard. A host that needs no model ignores it.
+    fn runs_on(&mut self, _model: &str) {}
+
     /// Called once, right after [`Self::recorded`] heard how the run ended,
     /// with the reply the run gives its parent, if it gave one. May write a
     /// file, as the run's journal is written on the same task.
@@ -182,6 +188,14 @@ impl StatusSink {
     pub(crate) fn turn_replied(&mut self, reply: &str) {
         if let (Some(observer), false) = (self.observer.as_mut(), reply.is_empty()) {
             observer.replied(reply);
+        }
+    }
+
+    /// Tells the observer, if any, the model the agent says it runs on
+    /// ([`RunObserver::runs_on`]).
+    pub(crate) fn runs_on(&mut self, model: &str) {
+        if let Some(observer) = self.observer.as_mut() {
+            observer.runs_on(model);
         }
     }
 

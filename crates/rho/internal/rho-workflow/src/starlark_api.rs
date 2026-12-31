@@ -322,7 +322,7 @@ fn condition_api(builder: &mut GlobalsBuilder) {
         ))
     }
 
-    fn not<'v>(
+    fn not_<'v>(
         condition: Value<'v>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
