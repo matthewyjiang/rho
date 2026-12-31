@@ -7,14 +7,14 @@ use tokio::{
 };
 
 use crate::{
-    CompactionFuture, CompactionOutput, CompactionPolicy, CompactionRequest, Compactor, Rho,
-    Session, SessionOptions,
     model::{
-        ContentBlock, Message, ModelIdentity, ModelResponse, ToolCall, ToolSpec,
-        context::estimate_context_tokens,
+        context::estimate_context_tokens, ContentBlock, Message, ModelIdentity, ModelResponse,
+        ToolCall, ToolSpec,
     },
     provider::{ScriptedProvider, ScriptedTurn},
     tool::{ScriptedTool, ScriptedToolOutcome, ToolOutput},
+    CompactionFuture, CompactionOutput, CompactionPolicy, CompactionRequest, Compactor, Rho,
+    Session, SessionOptions,
 };
 
 // On the paused clock, a blocked scripted run has no other timer to advance.

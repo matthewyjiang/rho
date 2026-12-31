@@ -15,7 +15,7 @@ Models without a known context window get no automatic compaction or overflow re
 
 ## Threshold and target
 
-A compaction starts at the threshold and aims for the target. By default Rho chooses both from the model's effective context window, and `/config` shows them as `Automatic`:
+The threshold is where Rho aims to switch to a shorter conversation. The target is how much of the conversation to keep. By default Rho chooses both from the model's effective context window, and `/config` shows them as `Automatic`:
 
 | Context window | Compacts at | Down to |
 | --- | --- | --- |
