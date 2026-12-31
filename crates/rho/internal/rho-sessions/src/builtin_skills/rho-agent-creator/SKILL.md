@@ -67,6 +67,12 @@ Inspect relevant files and return a concise, self-contained plan.
 
 ## 5. Write and verify
 
-Confirm `<dir>/<id>.md` and text, `read_file` that path first (confirm overwrite if shadowed), `write`, then re-run `rho(action="agents")` and fix `field` if under `invalid` (leave other invalid files alone). Report the path; `agent` rereads disk each call (new session or `/agents` save refreshes advertised list). Remind external users of CLI install, `/login <runtime>`, `/doctor`, `/attach`, and project users of `RHO_TRUST_PROJECT_AGENTS=1`.
+1. `read_file` `<dir>/<id>.md` first. If it exists, show what is there and ask explicitly before replacing it — always, whether `agents` lists it or not.
+2. Show the target path and full text, confirm with `questionnaire`, then `write` the file.
+3. Call `rho(action="agents")` again and check the exact written path:
+   - Under `agents`: verified.
+   - Under `invalid`: fix `field`, rewrite, and recheck (leave pre-existing invalid files alone).
+   - Missing from both: a higher-precedence file or built-in with that ID wins. Tell the user which one wins and offer another ID or location instead of reporting success.
+4. Once verified, report the path. Each `agent` call rereads disk (a new session or `/agents` save refreshes the advertised list). Remind external-runtime users of CLI install, `/login <runtime>`, `/doctor`, `/attach`, and project users of `RHO_TRUST_PROJECT_AGENTS=1`.
 
 Docs: `https://matthewyjiang.github.io/rho/subagents/definition-schema`, `https://matthewyjiang.github.io/rho/subagents/claude-cli`, `https://matthewyjiang.github.io/rho/subagents/antigravity`, `https://matthewyjiang.github.io/rho/subagents/devin`, `https://matthewyjiang.github.io/rho/subagents/kiro`.
