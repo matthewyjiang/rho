@@ -126,7 +126,7 @@ impl Sessions {
         futures_util::future::join_all(ids.into_iter().map(|id| async move {
             let result = async {
                 let receipts = super::in_place(|| inventory.read(&self.rho_home, &id))?;
-                helper::stop_unbound(&self.rho_home, &id, receipts).await
+                helper::stop_unbound(&self.rho_home, &id, receipts, &[]).await
             }
             .await;
             if let Err(error) = result {
@@ -138,6 +138,38 @@ impl Sessions {
         .await
         .into_iter()
         .all(|stopped| stopped)
+    }
+
+    /// Ends the commands of `deleted` sessions that no daemon opened since the
+    /// one that started them, and drops their receipts.
+    pub(super) fn end_unbound_processes(&self, deleted: &[&SessionId]) {
+        let mut ids = self.unbound_processes();
+        ids.retain(|id| deleted.contains(&id));
+        let Some(sessions) = self.myself.upgrade().filter(|_| !ids.is_empty()) else {
+            return;
+        };
+        tokio::spawn(async move {
+            for id in ids {
+                if let Err(error) = sessions.end_processes_of(&id).await {
+                    tracing::warn!(session = %id, %error, "could not end a deleted session's background processes");
+                }
+            }
+        });
+    }
+
+    async fn end_processes_of(&self, id: &SessionId) -> std::io::Result<()> {
+        let Some(inventory) = self.background_history.processes().get() else {
+            return Ok(());
+        };
+        let home = &self.rho_home;
+        let receipts = super::in_place(|| inventory.read(home, id))?;
+        let processes: Vec<_> = receipts.iter().map(|receipt| receipt.id.clone()).collect();
+        helper::stop_unbound(home, id, receipts, &processes).await?;
+        super::in_place(|| {
+            processes
+                .iter()
+                .try_for_each(|process| inventory.retire(home, id, process))
+        })
     }
 
     pub(in crate::app::daemon_host) fn detach_processes(&self) {
