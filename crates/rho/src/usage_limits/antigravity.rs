@@ -73,7 +73,7 @@ fn parse(stdout: &[u8]) -> Result<Vec<UsageLimitWindow>, ()> {
             windows.push(UsageLimitWindow {
                 label,
                 remaining_percent: Some((bucket.remaining_fraction * 100.0).clamp(0.0, 100.0)),
-                resets_at_unix: reset_unix(&bucket.reset_time),
+                resets_at_unix: reset_unix(bucket.reset_time.as_deref()),
                 note: None,
             });
         }
@@ -92,9 +92,10 @@ enum BucketWindow {
     Other,
 }
 
-/// agy stamps a bucket nothing has drawn from with the Unix epoch.
-fn reset_unix(reset_time: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(reset_time)
+/// A bucket nothing has drawn from has no reset: agy 1.6.7 leaves the time
+/// out, 1.5.22 stamps the Unix epoch.
+fn reset_unix(reset_time: Option<&str>) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(reset_time?)
         .ok()
         .map(|reset| reset.timestamp())
         .filter(|&unix| unix > 0)
@@ -126,7 +127,7 @@ struct UsageGroup {
 struct UsageBucket {
     window: BucketWindow,
     remaining_fraction: f64,
-    reset_time: String,
+    reset_time: Option<String>,
 }
 
 #[cfg(test)]

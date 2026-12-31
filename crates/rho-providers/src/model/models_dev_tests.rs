@@ -34,6 +34,36 @@ fn history_prices_leave_missing_and_incompatible_caches_alone() {
     });
 }
 
+// Covers: usage through a proxy of the user's own counted as unpriced, though
+// the catalog has the model its id names; and a bare id taking a guess.
+// Owner: read-only models.dev lookup.
+#[test]
+fn history_prices_a_proxied_model_by_the_maker_in_its_id() {
+    let dir = tempfile::tempdir().unwrap();
+    with_models_dev_cache_dir_for_tests(dir.path().to_owned(), || {
+        let metadata = ModelMetadata {
+            cost_default: Some(ModelCost {
+                input_micros_per_m: Some(4_000_000),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        write_cached_upstream_model_metadata(
+            MODEL_ID_CATALOG_CACHE_PROVIDER,
+            "maker/fixture",
+            &metadata,
+        );
+        let prices = CachedPrices::open().unwrap();
+        let cost = |model| {
+            prices
+                .lookup("proxy", model)
+                .and_then(|row| row.cost_default)
+        };
+        assert_eq!(cost("maker/fixture"), metadata.cost_default);
+        assert_eq!(cost("fixture"), None);
+    });
+}
+
 fn catalog(api: &Value) -> super::document::ModelsDevCatalog {
     super::document::ModelsDevCatalog::from_json_value(api)
 }

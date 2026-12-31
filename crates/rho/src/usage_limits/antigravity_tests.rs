@@ -16,28 +16,32 @@ fn window(label: &str, remaining_percent: f64, resets_at_unix: Option<i64>) -> U
 }
 
 // Covers: agy's real report becomes one row per bucket, 5-hour first, with
-// untouched (epoch) buckets showing no reset.
+// untouched buckets showing no reset, whether agy stamps them with the epoch
+// or, as 1.6.7 does, leaves the time out.
 // Owner: pure unit
 #[test]
 fn parses_agy_usage_report() {
-    let windows = parse(AGY_1_5_22_USAGE.as_bytes()).unwrap();
-    assert_eq!(
-        windows,
-        vec![
-            window(
-                "Gemini 5-hour",
-                0.9072046875953674 * 100.0,
-                Some(1_796_260_944)
-            ),
-            window(
-                "Gemini Weekly",
-                0.5335460901260376 * 100.0,
-                Some(1_796_722_713)
-            ),
-            window("Claude and GPT 5-hour", 100.0, None),
-            window("Claude and GPT Weekly", 100.0, None),
-        ]
-    );
+    let without_epoch = AGY_1_5_22_USAGE.replace(r#","reset_time":"1970-01-01T00:00:00Z""#, "");
+    assert_ne!(without_epoch, AGY_1_5_22_USAGE);
+    for report in [AGY_1_5_22_USAGE, &without_epoch] {
+        assert_eq!(
+            parse(report.as_bytes()).unwrap(),
+            vec![
+                window(
+                    "Gemini 5-hour",
+                    0.9072046875953674 * 100.0,
+                    Some(1_796_260_944)
+                ),
+                window(
+                    "Gemini Weekly",
+                    0.5335460901260376 * 100.0,
+                    Some(1_796_722_713)
+                ),
+                window("Claude and GPT 5-hour", 100.0, None),
+                window("Claude and GPT Weekly", 100.0, None),
+            ]
+        );
+    }
 }
 
 // Covers: arbitrary group and bucket names never become display text, but
