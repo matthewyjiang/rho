@@ -357,7 +357,11 @@ pub fn child_on_runtime(
         {
             stand_in(definition, runtime).map(OnRuntime::StandIn)
         }
-        _ => Ok(OnRuntime::AsDefined),
+        AgentRuntimeSpec::Rho { .. }
+        | AgentRuntimeSpec::ClaudeCli(_)
+        | AgentRuntimeSpec::Antigravity(_)
+        | AgentRuntimeSpec::Devin(_)
+        | AgentRuntimeSpec::Kiro(_) => Ok(OnRuntime::AsDefined),
     }
 }
 
