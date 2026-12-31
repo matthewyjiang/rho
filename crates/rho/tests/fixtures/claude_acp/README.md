@@ -119,6 +119,10 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   and goes `idle`.
 - `session_v2_answers.json`: `session_v2_steer.json`'s agent, without
   images, whose one turn says `rho-claude-v2-reply` and goes `idle`.
+- `session_v2_asks.json`: `session_v2_answers.json`'s agent, whose one turn
+  asks to run `touch first` and `touch second` at once, neither announced as
+  a tool call before, then says `rho-claude-v2-asked` once both are answered,
+  and goes `idle`.
 - `session_v2_compacts.json`: `session_v2_answers.json`'s agent, whose one
   turn says `rho-claude-v2-before`, compacts its conversation as
   claude-agent-acp 0.114.0 reports it, `completed` twice, waits for a
