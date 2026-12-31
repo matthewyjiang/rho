@@ -1,127 +1,72 @@
 ---
 name: rho-agent-creator
-description: >-
-  Create a new Rho agent through a guided questionnaire.
+description: Create a new Rho agent through a guided questionnaire.
 disable-model-invocation: true
 ---
 
 # Rho agent creator
 
-Guide the user to one valid agent definition: collect decisions with the `questionnaire` tool, draft, confirm, `write` the file, then check it with `rho` action `agents`. Do not ask for anything the user already supplied.
+Gather missing choices with `questionnaire`, draft, confirm, `write`, and verify with `rho(action="agents")`. Skip anything already given.
 
-The field contract is `docs/subagents/definition-schema.md` and the agent parser. Do not invent fields or values. Rho ships no built-in `claude-cli` or `antigravity` agents; users who want one create it here.
+Create a file for a repeatable role with its own prompt, tools, reasoning, or external runtime. Skip it for one call on another model (pass `model` to `agent`), an external daemon session (built-ins `claude-cli`, `antigravity`, `devin`, `kiro` run those directly), or an existing built-in (`explorer`, `reviewer`, `worker`, `lead`, `orchestrator`, `pr-worker`).
 
-## 1. Scope and identity
+## 1. Where it goes
 
-First call `rho` with `action: "agents"` (through `codemode` in a Rho session, where `rho` is not declared). It returns absolute save directories (`dirs`) and the currently loaded agents. Write only to those paths; `write` does not expand `~`.
+Call `rho(action="agents")` via `codemode` for absolute `dirs` (`write` does not expand `~`) and file-backed agents (built-ins and reserved IDs are omitted).
+- `dirs`: `agents_home` (`~/.agents/agents`), `rho_home` (`~/.rho/agents`), or `project` (`<project-root>/.agents/agents`, needs `RHO_TRUST_PROJECT_AGENTS=1`; null when untrusted).
+- `id`: 1-64 lowercase ASCII letters, digits, single hyphens (`<id>.md`; defaults to stem). Never reuse runtime IDs or `session-title`, `advisor`, `permission-classifier`, `compaction`, `prompt-suggestion`.
 
-Then one questionnaire:
+## 2. Frontmatter fields
 
-1. Location: `agents_home` (`~/.agents/agents`, shared), `rho_home` (`~/.rho/agents`), or `project` (`<project-root>/.agents/agents`, loaded only with `RHO_TRUST_PROJECT_AGENTS=1`; `dirs.project` is null when untrusted).
-2. Agent ID (Other): 1-64 chars of lowercase ASCII letters, digits, and single hyphens; no leading, trailing, or double hyphen. File is `<id>.md`.
-3. Description (Other): 1-1024 chars. It is the delegation metadata other agents use to decide when to call this one.
+Unknown keys or invalid values invalidate the file; omit unused optional fields.
+- `description` (required, 1-1024 chars), `runtime` (`rho` default, `claude-cli`, `antigravity`, `devin` preview, `kiro` preview; `cursor` removed), `prompt` (`extend` default, or `replace` on `rho`/`claude-cli` with non-empty body).
+- `model-policy` & `model`: `rho` takes `inherit`|`prefer`|`require`|`select` and `@alias`; external runtimes take omitted, `inherit` (no `model`), or `select` (pass-through `model`, no `@alias`).
+- `provider`, `auth`, `fast` (`bool`, pinned fast-capable model; ignores parent `/fast`): `rho` only, never with `inherit`.
+- `reasoning`: `rho` `off`|`minimal`|`low`|`medium`|`high`|`xhigh`|`max`; `claude-cli` `low`..`max`; rejected on `antigravity`/`devin`/`kiro`.
+- `inherit_claude_config` (`bool`, default `false`, `claude-cli` Plan/Bypass only); `options` (indented `id: value`, external only; never the model option or Kiro `mode`/`autopilot`/`contentCollection`).
+- `rho` session fields (see schema docs): `starter_hears`, `session_model`, `compact_when_quiet`.
 
-## 2. Role
+## 3. Runtimes, tools, and traps
 
-Ask what the agent should do (Other). Follow up only where useful: may it modify files, what to avoid, what the final response contains, when to ask instead of proceeding.
+Tool vocabularies never mix. In a Claude Code session, a subagent inherits the session's runtime and model: `runtime: rho` alone does **not** keep an agent on Rho — a `model:` does. Custom external-runtime files are delegated/workflow only, not interactive or `rho run` roots.
 
-## 3. Runtime
+- `rho`: `tools: all` (default) or subset of `advisor`, `agent`, `agents`, `bash`, `browser`, `edit`, `fetch_content`, `get_search_content`, `glob`, `grep`, `list_dir`, `powershell`, `process`, `pull_requests`, `questionnaire`, `read_file`, `rho`, `sessions`, `shell`, `skill`, `todo`, `trigger`, `ui`, `web_search`, `workflow`, `write`. Role-unavailable tools drop at bind.
+- `claude-cli`: `claude-agent-acp`, `/login claude-code`. `tools:` uses Claude entries (`Read`, `Edit`, `Glob`, `Grep`, `Bash(git *)`; no commas; omitted = none; `all` rejected). Subagents also get Rho's tools (`process`/`sessions` with bare `Bash`). Plan, Bypass, or attended Supervised/Auto; unattended Auto/Allow edits need proven no-prompt built-ins and `inherit_claude_config: false`.
+- `antigravity`: `agy` 1.5.0+, `/login antigravity`, Plan/Bypass only. `tools:` required nonempty subset of `read_file`, `write_file`, `edit_file`, `run_command`, `search_web` (Plan keeps `read_file`). Takes messages mid-turn.
+- `devin` (preview): `devin`, `/login devin`, Bypass only, clean pushed branch, uses quota; `tools:` omitted or `all`; `options:` e.g. `platform`, `repos`, `org_id`.
+- `kiro` (preview): `kiro-cli` (3.9.0+ for Plan/Supervised), `/login kiro`, Plan/Bypass delegated; `tools:` omitted or `all`; `options:` `effortLevel` with a model.
 
-Runtime (harness) and model are separate axes. Do not pick an external runtime just because the user named a model ("Opus", "Gemini"); a normal Rho agent can pin that model through a configured provider.
+**Models:** never guess versioned IDs. For `rho`, check `/model`, `/agents`, `rho(action="info")`, or `rho(action="settings", category="models")`. For external runtimes, omit `model` or use what the user named (`claude-cli`: `opus`/`sonnet`/`haiku`/`fable`; `antigravity`: `agy models`; unsupported values fail before the prompt listing offered ones).
 
-| Runtime | Use when | Setup |
-| --- | --- | --- |
-| `rho` (default) | Rho's own loop and tools, any configured provider | none |
-| `claude-cli` | child should run on Claude Code and spend a Claude.ai subscription | `claude` on `PATH`, `/login claude-code` |
-| `antigravity` | child should run on Google Antigravity (Gemini) with its Google sign-in | `agy` 1.5.0+ on `PATH`, `/login antigravity` |
-
-Explain before confirming any external runtime:
-
-- Delegated only: interactive and `rho run` roots cannot bind it; a Rho parent launches it with the `agent` tool. Nested fan-out stays in Rho.
-- Rho never sees or stores the external credential. For Claude this is the supported way to use a subscription, since Rho's Anthropic provider is API-key billing only.
-- Permission modes: launch in Plan or Bypass. Supervised always refuses. Antigravity also refuses Auto and Allow edits. Claude allows Auto and Allow edits only when every `tools:` entry is a proven no-prompt Claude built-in for that approval class (for example `Read`, `Glob`, `Grep`) and `inherit_claude_config` is false; specifiers like `Bash(git *)`, write/process tools, and plugin/MCP names refuse spawn.
-- `provider`, `auth`, `fast`, and `@alias` models are Rho only.
-- Antigravity rejects `prompt: replace` and `reasoning`; it uses agy's default thinking level.
-
-Emit `runtime` for external runtimes; omit it for `rho` unless the user wants it explicit.
-
-For `claude-cli`, ask about `inherit_claude_config` (default `false`). `true` loads the user's full Claude settings (`user,project,local`) and blocks Auto and Allow edits; `false` keeps project-only settings.
-
-## 4. Tools
-
-Vocabularies never mix.
-
-- `rho`: `tools: all` (default) or a focused multi-select from `agent`, `agents`, `bash`, `edit`, `fetch_content`, `get_search_content`, `glob`, `grep`, `list_dir`, `powershell`, `process`, `questionnaire`, `read_file`, `rho`, `shell`, `skill`, `todo`, `web_search`, `write`. Prefer focused lists for narrow roles.
-- `claude-cli`: Claude Code entries like `Read`, `Edit`, `Glob`, `Grep`, `Bash(git *)`. No commas inside specifiers. Omitted means no tools; `all` is invalid. Presets: read-only `[Read, Glob, Grep]`; git-aware adds `Bash(git *)`; add `Edit`/`Write` only if the user wants workspace changes.
-- `antigravity`: required nonempty closed list from `read_file`, `write_file`, `edit_file`, `run_command`, `search_web`. agy builds the child with only those built-ins plus `manage_task`. Rho refuses a run that agy does not start on that child. Plan keeps only `read_file` (a list without it refuses in Plan); Bypass keeps every listed tool and approves a command only with `run_command`.
-
-## 5. Model and reasoning
-
-**`rho`**: ask for `model-policy`: `inherit` (keep the parent's provider, model, and auth) or `prefer` / `require` / `select` (pin a model; do not invent finer differences). For a pin, ask for `model` and optional `provider` (non-empty, no whitespace; `@alias` allowed). If the provider has several logins, offer optional `auth` (for example `xai-oauth`, `xai-api-key`); unset keeps a compatible host login. When the pin supports fast mode (Codex GPT-5.5+ / GPT-6, or `xai/grok-4.7` with `auth: xai-oauth`), ask about `fast: true`; it bills higher and ignores the parent's `/fast`. Never emit `model`, `provider`, `auth`, or `fast` with `inherit`.
-
-Reasoning: offer inherit (omit) plus the levels models.dev lists for the target model; if unknown, offer `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
-
-**External runtimes**: `model` is an opaque pass-through string. Never guess ids from memory. Offer the presets below, an exact model the user already named, inherit (omit `model`; the harness picks), and Other (any non-empty string without whitespace, written verbatim). Name the default id in its label. Omit `model-policy` when `model` is set; only `inherit` (without `model`) or `select` (with `model`) are valid.
-
-| Runtime | Presets (do not extend) | Reasoning |
-| --- | --- | --- |
-| `claude-cli` | `claude-opus-5` (default), `claude-sonnet-5`, `claude-fable-5-1` | optional `low`, `medium`, `high`, `xhigh`, `max` (Claude effort) |
-| `antigravity` | `gemini-3.8-flash` (recommended), `gemini-4-argon` | none |
-
-An Antigravity model the server does not offer fails the run before the prompt and lists the offered values.
-
-## 6. Prompt
-
-Ask `extend` (append to the standard Rho prompt) or `replace` (body is the whole system prompt, must be self-contained) with `default: "extend"` and `default_selection: "focused"`. Skip the question for Antigravity: only `extend` is valid, and the body is appended to agy's own system prompt.
-
-Draft a concise body: role first, then operating rules, boundaries, and completion expectations. For external runtimes, the final child message returns verbatim to the parent, so demand a self-contained result.
-
-## 7. Draft and confirm
-
-Omit unselected optional fields. Examples:
+## 4. Examples
 
 ```markdown
 ---
-id: example-agent
-description: Use for ... Not for ...
+id: focused-reviewer
+description: Reviews diffs for bugs and regressions. Not for editing.
 model-policy: inherit
 reasoning: medium
 tools: [read_file, grep, glob]
 ---
 
-You are ...
+Review the changes and report findings with file and line references. Do not edit files.
 ```
 
 ```markdown
 ---
-id: agy-reviewer
-description: Reviews changes with Antigravity on Gemini. Requires /login antigravity. Not for root sessions.
-runtime: antigravity
-model: gemini-3.8-flash
-tools: [read_file, run_command]
+id: claude-planner
+description: Plans changes on Claude Code. Delegated only.
+runtime: claude-cli
+model: sonnet
+reasoning: high
+tools: [Read, Glob, Grep]
 ---
 
-You are a code reviewer running under Antigravity for a Rho parent.
-
-- Read before proposing edits.
-- Return a self-contained review the parent can act on.
+Inspect relevant files and return a concise, self-contained plan.
 ```
 
-Show the destination path and the complete file, then confirm with a confirm questionnaire. Revise and reconfirm as needed.
+## 5. Write and verify
 
-## 8. Write and verify
+Confirm `<dir>/<id>.md` and text, `read_file` that path first (confirm overwrite if shadowed), `write`, then re-run `rho(action="agents")` and fix `field` if under `invalid` (leave other invalid files alone). Report the path; `agent` rereads disk each call (new session or `/agents` save refreshes advertised list). Remind external users of CLI install, `/login <runtime>`, `/doctor`, `/attach`, and project users of `RHO_TRUST_PROJECT_AGENTS=1`.
 
-Target `<dir>/<id>.md` with the chosen directory from `dirs`. Before writing, `read_file` that exact path, even if `agents` does not list it (a higher-precedence directory can shadow it). If it exists, show it and confirm overwrite first.
-
-`write` the confirmed contents, then call `rho` with `action: "agents"` again:
-
-- New path under `agents`: done.
-- New path under `invalid`: fix the named `field`, rewrite, and recheck. Rho skips an invalid file, so the agent does not exist until the check is clean.
-- Other files under `invalid`: they predate this change. Mention them, but do not edit them unless asked.
-
-After a clean check:
-
-1. Report the final path.
-2. Ask the user to run `/agents`, which reloads definitions from disk. Do not claim an already initialized delegation tool schema changed; a new session is guaranteed to load the agent.
-3. For external runtimes, remind them to install the binary, sign in (`/login claude-code` or `/login antigravity`), check with `/doctor`, launch from a Rho parent in Plan or Bypass, and inspect runs with `/attach` in the TUI.
-4. For project agents, mention `RHO_TRUST_PROJECT_AGENTS=1`.
+Docs: `https://matthewyjiang.github.io/rho/subagents/definition-schema`, `https://matthewyjiang.github.io/rho/subagents/claude-cli`, `https://matthewyjiang.github.io/rho/subagents/antigravity`, `https://matthewyjiang.github.io/rho/subagents/devin`, `https://matthewyjiang.github.io/rho/subagents/kiro`.

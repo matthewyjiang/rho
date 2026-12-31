@@ -635,3 +635,59 @@ fn fast_requires_rho_runtime_and_pinned_model() {
             .fingerprint()
     );
 }
+
+// Covers: every complete markdown example in the embedded `rho-agent-creator`
+// skill parses cleanly with the real agent definition parser.
+// Owner: agent parser.
+#[test]
+fn builtin_agent_creator_skill_examples_parse() {
+    let skill = crate::skills::find_builtin("rho-agent-creator").unwrap();
+    let body = crate::skills::instructions(&skill.contents);
+
+    let mut examples = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("```markdown\n") {
+        let after_open = &rest[start + "```markdown\n".len()..];
+        let end = after_open
+            .find("\n```\n")
+            .or_else(|| after_open.find("\n```"))
+            .expect("unterminated markdown fence in rho-agent-creator skill");
+        examples.push(&after_open[..end]);
+        rest = &after_open[end + "\n```".len()..];
+    }
+
+    assert!(
+        !examples.is_empty(),
+        "expected at least one markdown example in rho-agent-creator skill"
+    );
+    for (index, example) in examples.iter().enumerate() {
+        parse_definition(Path::new("example.md"), "example", example).unwrap_or_else(|error| {
+            panic!("rho-agent-creator example #{index} failed to parse: {error}")
+        });
+    }
+}
+
+// Covers: the embedded `rho-agent-creator` skill names every agent runtime and
+// every built-in Rho tool capability so additions cannot silently go undocumented.
+// Owner: agent parser / embedded skill catalog.
+#[test]
+fn builtin_agent_creator_skill_names_every_runtime_and_tool_capability() {
+    let skill = crate::skills::find_builtin("rho-agent-creator").unwrap();
+    let body = crate::skills::instructions(&skill.contents);
+
+    for runtime in rho_other_agents::agent_runtime::AgentRuntime::ALL {
+        let token = format!("`{runtime}`");
+        assert!(
+            body.contains(&token),
+            "rho-agent-creator skill must name runtime {token}"
+        );
+    }
+
+    for capability in crate::agent::BUILTIN_TOOL_CAPABILITIES {
+        let token = format!("`{capability}`");
+        assert!(
+            body.contains(&token),
+            "rho-agent-creator skill must name tool capability {token}"
+        );
+    }
+}

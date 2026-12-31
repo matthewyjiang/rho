@@ -49,7 +49,7 @@ flowchart TD
 | `provider` | string | no | unset | Non-empty; no whitespace. **Rho only**. Rejected on `claude-cli`, `antigravity`, `devin`, and `kiro` |
 | `auth` | string | no | unset | Auth profile id (for example `xai-oauth`, `xai-api-key`). **Rho only**. Rejected on `claude-cli`, `antigravity`, `devin`, `kiro`, and with `model-policy: inherit`. Must be a known profile; when set with `provider`, must be valid for that provider |
 | `reasoning` | enum | no | unset (inherit) | Rho: `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`. Claude: `low` \| `medium` \| `high` \| `xhigh` \| `max` only (maps to Claude `effort`). `off` / `minimal` rejected on Claude. Rejected on `antigravity` (runs use agy's default thinking level), `devin`, and `kiro` (set its `effortLevel` under `options`) |
-| `fast` | bool | no | `false` | `true` \| `false`. **Rho only**, and requires a pinned model (not `model-policy: inherit`). Turns on fast serving for this agent, independent of the parent's `/fast`. Bind fails when the resolved provider, model, and auth do not support fast mode (Codex GPT-5.5+/GPT-6, SpaceXSI OAuth `grok-4.7`). For SpaceXSI, pin `auth: xai-oauth`; with `auth` unset bind may select the API-key login |
+| `fast` | bool | no | `false` | `true` \| `false`. **Rho only**, and requires a pinned model (not `model-policy: inherit`). Turns on fast serving for this agent, independent of the parent's `/fast`. Bind fails when the resolved provider, model, and auth do not support fast mode (Codex GPT-5.6 / supported GPT-6 models, SpaceXSI OAuth `grok-4.7`). For SpaceXSI, pin `auth: xai-oauth`; with `auth` unset bind may select the API-key login |
 | `tools` | `all` or string list | no | runtime-specific | See tool vocabulary. Mixing Rho, Claude, and Antigravity names is a parse error. Required and nonempty on `antigravity`. On `devin` only `all` or absent: Devin runs its own tools on its cloud VM. On `kiro` only `all` or absent: the permission mode decides which tools run |
 | `inherit_claude_config` | bool | no | `false` | `true` \| `false`. `true` only with `runtime: claude-cli` |
 | `starter_hears` | enum | no | `turn_ends` | `turn_ends` \| `reports`. `reports` only with `runtime: rho`. A session another session starts as an agent with `reports` runs on the daemon's turns and tells its starter only what it reports with its `report_to_starter` tool: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent is not offered to the `agent` tool |
@@ -149,6 +149,7 @@ Tool lists are not shared across runtimes. Mixing Rho capability names, Claude t
 Built-in Rho capability names:
 
 ```text
+advisor
 agent
 agents
 bash
@@ -165,11 +166,14 @@ pull_requests
 questionnaire
 read_file
 rho
+sessions
 shell
 skill
 todo
+trigger
 ui
 web_search
+workflow
 write
 ```
 
@@ -178,7 +182,7 @@ Notes:
 - `shell` resolves at bind time to the platform shell (`bash` or `powershell`) when that capability is available
 - an unknown name makes the file invalid
 - the list is a limit, not a requirement: a listed tool that a session can't have, such as `agent` with `--no-subagents`, is left out. What the launch flags or the agent's role take away is logged at `info`: in the daemon's log, or on stderr of a `rho run` with `RHO_LOG=info`
-- delegated agents never receive `agent` / `agents` / `advisor` / `workflow`
+- delegated agents never receive `agent` / `agents` / `advisor` / `trigger` / `workflow`
 - `questionnaire` is offered on delegated Rho runs when a parent session can answer
 - a workflow node gets what a delegated run gets, without `questionnaire`
 - `ui` is offered only to a daemon session whose client draws [surfaces](/tools-workspace#surfaces), never to a delegated run
