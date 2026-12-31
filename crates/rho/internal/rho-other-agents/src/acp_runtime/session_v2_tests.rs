@@ -1085,7 +1085,8 @@ async fn v2_keeps_the_agent_while_its_background_work_may_report() {
 // message, however long that takes: the message goes as the next turn, whose
 // reply is the run's answer. A host whose work ends without a message lets
 // the run end on the reply it had. The budget of the agent's own work ending
-// in a turn the agent started on its own ends neither. Kills: a run that ends
+// in a turn the agent started on its own ends neither, unless the host's work
+// ended meanwhile. Kills: a run that ends
 // with its turn, so the result of work a served tool started is lost, and one
 // that never ends.
 // Owner: ACP v2 run boundary (the host's work).
@@ -1096,24 +1097,27 @@ async fn v2_stays_while_its_host_owes_a_message() {
 
     let mut seen = Vec::new();
     let turn = |reply| vec![V2Step::Running, text(reply), idle()];
-    let past_budget = vec![
-        V2Step::Running,
-        text("started"),
-        state(
-            /*running*/ false,
-            Some(v2::StopReason::EndTurn),
-            &["build"],
-        ),
-        wait(599_000),
-        state(/*running*/ true, None, &["build"]),
-        wait(10_000),
-        text("built"),
-        idle(),
-    ];
-    for (first, message) in [
-        (turn("started"), Some("the result")),
-        (turn("started"), None),
-        (past_budget, Some("the result")),
+    // Its own turn, a second before the budget ends, goes on as `rest`.
+    let own_turn = |rest: Vec<V2Step>| {
+        let ended = Some(v2::StopReason::EndTurn);
+        let mut steps = vec![
+            V2Step::Running,
+            text("started"),
+            state(/*running*/ false, ended, &["build"]),
+            wait(599_000),
+            state(/*running*/ true, None, &["build"]),
+        ];
+        steps.extend(rest);
+        steps
+    };
+    let past_budget = own_turn(vec![wait(10_000), text("built"), idle()]);
+    let stalled = own_turn(vec![V2Step::Rest]);
+    // (the first turn, the host's message, when its work ends in ms)
+    for (first, message, settles) in [
+        (turn("started"), Some("the result"), 3_000_000),
+        (turn("started"), None, 3_000_000),
+        (past_budget, Some("the result"), 3_000_000),
+        (stalled, None, 599_500),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let (handle, mut inbox) = message_channel();
@@ -1129,8 +1133,7 @@ async fn v2_stays_while_its_host_owes_a_message() {
         let (fake, _record, _signals) = ScriptedAgent::new(script);
         let begun = tokio::time::Instant::now();
         let host = async {
-            // Past the budget the agent's own background work gets.
-            tokio::time::sleep(std::time::Duration::from_secs(3_000)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(settles)).await;
             if let Some(message) = message {
                 handle.send(message.into()).unwrap();
             }
@@ -1155,6 +1158,7 @@ async fn v2_stays_while_its_host_owes_a_message() {
             (RunState::Ok, Some("heard".to_owned()), 3_000),
             (RunState::Ok, Some("started".to_owned()), 3_000),
             (RunState::Ok, Some("heard".to_owned()), 3_000),
+            (RunState::Ok, Some("started".to_owned()), 600),
         ]
     );
 }

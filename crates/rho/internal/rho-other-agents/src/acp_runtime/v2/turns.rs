@@ -219,6 +219,9 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 return Ok(DriverOutcome::stopped(renderer, Some(session_id)));
             }
             () = sleep_until(background.deadline()), if background.keeping() && !cancelled_by_us => {
+                // As it is now: a turn of the agent's own may have taken what
+                // the host owed at the last idle.
+                background.keep_for_host(inbox.as_ref().is_some_and(ParentMessageInbox::is_owed));
                 if let Some(notice) = background.expired(tokio::time::Instant::now()) {
                     render(renderer, sink, AgentEvent::Notice(notice));
                 }
