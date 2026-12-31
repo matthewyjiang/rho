@@ -21,6 +21,12 @@ pub type ModelRequestGateFuture<'a> = Pin<Box<dyn Future<Output = ModelRequestPe
 /// - stay cancel-safe: the runtime drops the future when the run is
 ///   cancelled, and a dropped wait must give back anything it took.
 pub trait ModelRequestGate: Send + Sync {
+    /// Whether speculative compaction can share the active turn's slot
+    /// without queuing ahead of its next request. Defaults to serial work.
+    fn can_share_turn(&self) -> bool {
+        false
+    }
+
     fn admit<'a>(&'a self, session_id: &'a SessionId) -> ModelRequestGateFuture<'a>;
 }
 

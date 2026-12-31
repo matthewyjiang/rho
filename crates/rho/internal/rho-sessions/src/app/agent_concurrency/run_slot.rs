@@ -110,6 +110,10 @@ impl Drop for Asking {
 }
 
 impl ModelRequestGate for RunSlot {
+    fn can_share_turn(&self) -> bool {
+        matches!(*self.state(), SlotState::Holding { .. })
+    }
+
     fn admit<'a>(&'a self, _session_id: &'a SessionId) -> ModelRequestGateFuture<'a> {
         Box::pin(async move {
             match &*self.state() {

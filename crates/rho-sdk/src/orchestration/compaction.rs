@@ -3,8 +3,9 @@ use std::sync::Arc;
 use crate::{
     model::{Message, ToolSpec},
     session::{HistoryMetrics, SessionCore},
-    CompactionDecision, CompactionSkipReason, CompactionTrigger, ContextEstimate, Error,
-    ProviderError, ProviderErrorKind, RunEvent,
+    CancellationToken, CompactionDecision, CompactionOutput, CompactionRequest,
+    CompactionSkipReason, CompactionTrigger, ContextEstimate, Error, ProviderError,
+    ProviderErrorKind, RunEvent,
 };
 
 use super::{
@@ -16,6 +17,46 @@ use super::{
     run_wait::{admit_request, serving_run},
     RunControl,
 };
+
+/// Owned by the session, not by the turn that started it. The task owns
+/// the compactor and its input only, never the session or its run channel.
+#[derive(Debug)]
+pub(crate) struct Preparation {
+    request: CompactionRequest,
+    task: tokio::task::JoinHandle<Result<CompactionOutput, Error>>,
+}
+
+impl Drop for Preparation {
+    fn drop(&mut self) {
+        self.request.cancellation().cancel();
+        self.task.abort();
+    }
+}
+
+impl Preparation {
+    fn start(scope: ProviderRequestScope<'_>, mut request: CompactionRequest) -> Self {
+        request.deferred = Some(Arc::default());
+        let compactor = scope
+            .runtime
+            .compactor
+            .clone()
+            .expect("automatic policy requires a compactor");
+        let mut retries = ProviderRetries::new(scope.runtime.provider_max_retries);
+        let input = request.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                match compactor.compact(input.clone()).await {
+                    Err(Error::Provider(error)) => match retries.take_after(&error) {
+                        Some(delay) => tokio::time::sleep(delay).await,
+                        None => return Err(Error::Provider(error)),
+                    },
+                    result => return result,
+                }
+            }
+        });
+        Self { request, task }
+    }
+}
 
 /// Runs automatic compaction when the policy asks for it, rewriting only the
 /// history `limit` allows.
@@ -45,17 +86,47 @@ pub(super) async fn maybe_compact(
         return Ok(Some(estimate));
     };
     core.record_compaction_decision(decision);
+    if let Some(background) = scope
+        .runtime
+        .compaction_policy
+        .as_ref()
+        .and_then(|p| p.background.as_ref())
+    {
+        let tokens = estimate.tokens();
+        if tokens >= background.start && tokens < background.wait {
+            let pending = core.take_preparation().or_else(|| {
+                if scope
+                    .runtime
+                    .model_request_gate
+                    .as_ref()
+                    .is_some_and(|gate| !gate.can_share_turn())
+                {
+                    return None;
+                }
+                let input = request(
+                    core,
+                    scope,
+                    tool_specs,
+                    &history[..compact_end],
+                    prefix_estimate(core, history, compact_end, tool_specs, estimate),
+                    CompactionTrigger::Automatic,
+                    CancellationToken::new(),
+                );
+                Some(Preparation::start(scope, input))
+            });
+            if let Some(pending) = pending {
+                let running = !pending.task.is_finished();
+                core.keep_preparation(pending);
+                if running {
+                    return Ok(Some(estimate));
+                }
+            }
+        }
+    }
     if decision.skip_reason().is_some() {
         return Ok(Some(estimate));
     }
-    // Evaluate the full history above, but give the compactor only the older
-    // prefix and that prefix's accounting so a protected suffix cannot distort
-    // tail sizing.
-    let prefix_estimate = if compact_end == history.len() {
-        estimate
-    } else {
-        core.estimate_context(&history[..compact_end], tool_specs)
-    };
+    let prefix_estimate = prefix_estimate(core, history, compact_end, tool_specs, estimate);
     run_compaction(
         core,
         scope,
@@ -130,15 +201,51 @@ pub(super) async fn recover_context_overflow(
     }
 }
 
-/// Runs the configured compactor over `history[..compact_end]`, commits the
-/// replacement plus the protected suffix, and reports both compaction events.
-///
-/// `tool_specs` are the specs this run's provider turns advertise. The request
-/// carries them with the session prompt cache key, so a compactor can reuse the
-/// provider's cached prefix.
-///
-/// Results of jobs that finish meanwhile are parked in
-/// `control.pending_outputs`.
+fn prefix_estimate(
+    core: &SessionCore,
+    history: &[Message],
+    end: usize,
+    tools: &[ToolSpec],
+    estimate: ContextEstimate,
+) -> ContextEstimate {
+    if end == history.len() {
+        estimate
+    } else {
+        core.estimate_context(&history[..end], tools)
+    }
+}
+
+fn request(
+    core: &SessionCore,
+    scope: ProviderRequestScope<'_>,
+    tool_specs: &[ToolSpec],
+    prefix: &[Message],
+    estimate: ContextEstimate,
+    trigger: CompactionTrigger,
+    cancellation: CancellationToken,
+) -> CompactionRequest {
+    crate::CompactionRequest::new(prefix.to_vec(), cancellation)
+        .with_context_estimate(estimate)
+        .with_trigger(trigger)
+        .with_request_context(
+            scope.session_id.clone(),
+            scope.runtime.usage_parent_session_id.clone(),
+            scope.run_id.clone(),
+            Some(scope.step_index),
+            scope
+                .runtime
+                .workspace
+                .as_ref()
+                .map(|workspace| workspace.root().to_path_buf()),
+        )
+        .with_session_turn(
+            scope.runtime.service_tier,
+            tool_specs.to_vec(),
+            core.prompt_cache_key(),
+        )
+}
+
+/// The only switch point for prepared, blocking and overflow compactions.
 #[allow(clippy::too_many_arguments)]
 async fn run_compaction(
     core: &Arc<SessionCore>,
@@ -150,38 +257,54 @@ async fn run_compaction(
     trigger: CompactionTrigger,
     control: &mut RunControl<'_>,
 ) -> Result<crate::CompactionOutcome, Error> {
-    emit_accepting_commands(
-        control,
-        RunEvent::CompactionStarted {
-            trigger,
-            message_count: history.len(),
-        },
-    )
-    .await?;
-    let cancellation = control.cancellation;
-    let previous = HistoryMetrics::from_history(history);
-    let request = || {
-        crate::CompactionRequest::new(history[..compact_end].to_vec(), cancellation.clone())
-            .with_context_estimate(estimate)
-            .with_trigger(trigger)
-            .with_request_context(
-                scope.session_id.clone(),
-                scope.runtime.usage_parent_session_id.clone(),
-                scope.run_id.clone(),
-                Some(scope.step_index),
-                scope
-                    .runtime
-                    .workspace
-                    .as_ref()
-                    .map(|workspace| workspace.root().to_path_buf()),
-            )
-            .with_session_turn(
-                scope.runtime.service_tier,
-                tool_specs.to_vec(),
-                core.prompt_cache_key(),
-            )
+    let mut pending = core.take_preparation().filter(|pending| {
+        let prefix = pending.request.messages();
+        prefix.len() <= compact_end && history.starts_with(prefix)
+    });
+    let started = pending.as_ref().is_none_or(|p| !p.task.is_finished());
+    let announce = || RunEvent::CompactionStarted {
+        trigger,
+        message_count: history.len(),
     };
-    let output = compact_with_retries(scope, request, control).await?;
+    if started {
+        emit_accepting_commands(control, announce()).await?;
+    }
+    let prepared = match pending.as_mut() {
+        Some(pending) => serving_run(control, &mut pending.task)
+            .await?
+            .ok()
+            .and_then(Result::ok),
+        None => None,
+    };
+    let previous = HistoryMetrics::from_history(history);
+    let (output, compact_end, report) = if let (Some(output), Some(pending)) = (prepared, pending) {
+        (
+            output,
+            pending.request.messages().len(),
+            pending.request.deferred.clone(),
+        )
+    } else {
+        if !started {
+            emit_accepting_commands(control, announce()).await?;
+        }
+        let cancellation = control.cancellation;
+        let input = || {
+            request(
+                core,
+                scope,
+                tool_specs,
+                &history[..compact_end],
+                estimate,
+                trigger,
+                cancellation.clone(),
+            )
+        };
+        (
+            compact_with_retries(scope, input, control).await?,
+            compact_end,
+            None,
+        )
+    };
     let (mut replacement, usage, metadata) = output.into_parts();
     // Do not lose accepted input if the compactor fails or gets cancelled.
     replacement.extend_from_slice(&history[compact_end..]);
@@ -189,6 +312,9 @@ async fn run_compaction(
         .commit_compaction(previous, replacement.clone(), usage, metadata)?
         .with_committed_snapshot(core.persistence_snapshot());
     *history = replacement;
+    if let Some(report) = report {
+        report.committed();
+    }
     // Once committed, deliver the checkpoint even if cancellation races with backpressure.
     let completed = control.events.send(RunEvent::CompactionCompleted {
         trigger,
@@ -272,3 +398,7 @@ mod tests;
 #[cfg(test)]
 #[path = "compaction_retry_tests.rs"]
 mod retry_tests;
+
+#[cfg(test)]
+#[path = "background_compaction_tests.rs"]
+mod background_tests;

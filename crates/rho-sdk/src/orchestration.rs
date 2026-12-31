@@ -26,6 +26,7 @@ mod async_jobs;
 mod boundary_input;
 mod checkpoint;
 mod compaction;
+pub(crate) use compaction::Preparation;
 mod compaction_limit;
 mod model_call_timer;
 mod pending_tool_outputs;

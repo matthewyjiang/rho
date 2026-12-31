@@ -205,7 +205,8 @@ impl CompactionPolicy {
 /// Owned input supplied to a compaction transport.
 #[derive(Clone, Debug)]
 pub struct CompactionRequest {
-    messages: Vec<Message>,
+    messages: Arc<[Message]>,
+    pub(crate) deferred: Option<Arc<DeferredReport>>,
     cancellation: CancellationToken,
     trigger: CompactionTrigger,
     session_id: Option<crate::SessionId>,
@@ -220,12 +221,42 @@ pub struct CompactionRequest {
     instructions: Option<String>,
 }
 
+#[derive(Default)]
+pub(crate) struct DeferredReport(Mutex<Option<Box<dyn FnOnce() + Send>>>);
+
+impl fmt::Debug for DeferredReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DeferredReport")
+    }
+}
+
+impl DeferredReport {
+    pub(crate) fn committed(&self) {
+        let report = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(report) = report {
+            report();
+        }
+    }
+}
+
 impl CompactionRequest {
+    /// Report a compactor result immediately for ordinary requests. For
+    /// speculative work only the last report runs, after the switch, so
+    /// discarded summaries don't show up as completed compactions.
+    pub fn report_when_applied(&self, report: impl FnOnce() + Send + 'static) {
+        if let Some(deferred) = &self.deferred {
+            *deferred.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(report));
+        } else {
+            report();
+        }
+    }
+
     /// Builds a manual request. In-run automatic compaction sets
     /// [`CompactionTrigger::Automatic`] through [`Self::with_trigger`].
     pub fn new(messages: Vec<Message>, cancellation: CancellationToken) -> Self {
         Self {
-            messages,
+            messages: messages.into(),
+            deferred: None,
             cancellation,
             trigger: CompactionTrigger::Manual,
             session_id: None,
