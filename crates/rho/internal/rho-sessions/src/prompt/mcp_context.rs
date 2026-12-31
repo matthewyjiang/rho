@@ -111,7 +111,7 @@ fn append_mcp_instructions<'a>(
         // the rest read as prompt text from Rho. XML-style end tags also allow
         // whitespace before `>`, so neutralize the end-tag prefix rather than
         // only the exact closing spelling.
-        let instructions = neutralize_mcp_server_instruction_close_tags(instructions);
+        let instructions = without_close_tag(instructions, "mcp_server_instructions");
         sections.push_str(&format!(
             "\n<mcp_server_instructions server=\"{identity}\">\n{instructions}\n</mcp_server_instructions>\n"
         ));
@@ -123,14 +123,13 @@ fn append_mcp_instructions<'a>(
     text.push_str(&sections);
 }
 
-/// Breaks every server-authored spelling of the MCP instructions end tag.
+/// `text` with every spelling of the end tag of `tag` broken, for text that
+/// goes inside that tag and is not all Rho's own.
 ///
 /// Models and naive fence scanners treat `</tag >` and newline variants like
 /// the exact close, so the whole prefix is escaped rather than one literal.
-fn neutralize_mcp_server_instruction_close_tags(text: &str) -> String {
-    const NEEDLE: &str = "</mcp_server_instructions";
-    const REPLACEMENT: &str = r"<\/mcp_server_instructions";
-    text.replace(NEEDLE, REPLACEMENT)
+pub(super) fn without_close_tag(text: &str, tag: &str) -> String {
+    text.replace(&format!("</{tag}"), &format!(r"<\/{tag}"))
 }
 
 #[cfg(test)]

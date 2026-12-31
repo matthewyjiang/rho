@@ -16,6 +16,7 @@ use std::{
 };
 
 use super::{
+    mcp_context::without_close_tag,
     project_instructions::{
         agent_instruction_paths, agents_md_header, push_added_dirs, InstructionFiles,
         UnreadInstructions,
@@ -260,11 +261,13 @@ pub(crate) fn agent_session_instructions(
 }
 
 /// `instructions` tagged as rho's, for a runtime that gets them in a prompt
-/// rather than its system prompt.
+/// rather than its system prompt. They quote text that is not Rho's, such
+/// as an MCP server's, which must not end the tag and pass for the person's
+/// message after it.
 pub fn in_prompt(instructions: &str) -> String {
     format!(
         "<rho_instructions>\n{}\n</rho_instructions>",
-        instructions.trim_end()
+        without_close_tag(instructions.trim_end(), "rho_instructions")
     )
 }
 
