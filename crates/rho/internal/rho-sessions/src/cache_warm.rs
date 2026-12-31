@@ -11,7 +11,7 @@
 //! The host supplies the clock, the gate, and the prefix-read time, sends
 //! each [`CacheWarmPing`], and shows [`WarmProgress`] and [`halt_notice`]:
 //! the daemon, from a watcher per session
-//! (`app/daemon_host/sessions/cache_warm.rs`).
+//! (`rho-daemon`'s `app/daemon_host/sessions/cache_warm.rs`).
 
 use std::time::{Duration, Instant};
 
