@@ -114,7 +114,27 @@ fn antigravity_tool(tool: &ToolCapability) -> Option<AntigravityTool> {
         ToolCapability::WriteFile => Some(AntigravityTool::WriteFile),
         ToolCapability::Shell | ToolCapability::Bash => Some(AntigravityTool::RunCommand),
         ToolCapability::WebSearch => Some(AntigravityTool::SearchWeb),
-        _ => None,
+        ToolCapability::Advisor
+        | ToolCapability::Agent
+        | ToolCapability::Agents
+        | ToolCapability::Browser
+        | ToolCapability::FetchContent
+        | ToolCapability::GetSearchContent
+        | ToolCapability::Glob
+        | ToolCapability::Grep
+        | ToolCapability::ListDir
+        | ToolCapability::Powershell
+        | ToolCapability::Process
+        | ToolCapability::PullRequests
+        | ToolCapability::Questionnaire
+        | ToolCapability::Rho
+        | ToolCapability::Sessions
+        | ToolCapability::Skill
+        | ToolCapability::Todo
+        | ToolCapability::Triggers
+        | ToolCapability::Ui
+        | ToolCapability::Workflow
+        | ToolCapability::Extension(_) => None,
     }
 }
 
