@@ -111,8 +111,8 @@ async fn a_lead_switched_to_claude_code_stays_a_lead() {
 
 // Covers: what an agent may do doesn't grow as its session switches, and a
 // model its file names for rho isn't Claude Code's: it gets Claude's tools
-// for those it lists, none of rho's beyond them, and the model the switch
-// names. One without instructions that lists tools, though its id is
+// for those it lists, rho's that it lists and scripts of them, and the model
+// the switch names. One without instructions that lists tools, though its id is
 // `default`, is refused, and its session goes on on rho's loop.
 // Kills: Claude Code's own agent, which has every tool, in place of either.
 // Owner: daemon runtime switch (runtime_switch.rs, open_agent.rs).
@@ -157,7 +157,7 @@ async fn a_switched_agent_gets_no_more_than_it_lists() {
         (
             (Some(ErrorCode::InvalidParams), true),
             (json!("rho"), 0),
-            [&json!(["Read"]), &json!([])],
+            [&json!(["Read"]), &json!(["codemode", "sessions"])],
             "haiku".to_owned(),
         ),
         "log:\n{}",
