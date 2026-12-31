@@ -48,12 +48,17 @@ fn history_prices_a_proxied_model_by_the_maker_in_its_id() {
             }),
             ..Default::default()
         };
-        for (rows, model) in [
-            (MODEL_ID_CATALOG_CACHE_PROVIDER, "maker/fixture"),
-            (cliproxyapi::PARTIAL_ROWS, "maker/partial"),
-        ] {
-            write_cached_upstream_model_metadata(rows, model, &metadata);
+        for model in ["maker/fixture", "maker/partial"] {
+            write_cached_upstream_model_metadata(MODEL_ID_CATALOG_CACHE_PROVIDER, model, &metadata);
         }
+        // Where hydration puts a row without usable reasoning controls.
+        Connection::open(models_dev_sqlite_path())
+            .unwrap()
+            .execute(
+                "UPDATE model_metadata SET provider = ?1 WHERE model = 'maker/partial'",
+                [cliproxyapi::PARTIAL_ROWS],
+            )
+            .unwrap();
         let prices = CachedPrices::open().unwrap();
         let cost = |model| {
             prices
