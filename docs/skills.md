@@ -145,7 +145,7 @@ Rho includes four built-in skills:
 | Skill | Use |
 | --- | --- |
 | `rho-config` | Configure Rho, including models, providers, credentials, aliases, permission mode, and direct config-file edits |
-| `rho-agent-creator` | Power `/agents create` and `/create-agent`, including guided setup for `claude-cli` and `antigravity` delegated runtimes |
+| `rho-agent-creator` | Power `/agents create` and `/create-agent`, including guided setup for external delegated runtimes |
 | `rho-init` | Power `/init`, which creates or updates a repository's `AGENTS.md` |
 | `rho-workflow-authoring` | Write and operate deterministic, resumable Starlark workflows |
 

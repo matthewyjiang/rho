@@ -79,12 +79,13 @@ For the full value set, constraints, and defaults, see [Agent definition schema]
 | `id` | no | Stable lowercase identifier; defaults to the file name |
 | `description` | yes | Description shown by the `agent` tool |
 | `runtime` | no | Execution harness: `rho` (default), `claude-cli`, `antigravity`, `devin` ([a preview](/subagents/devin)), or `kiro` ([a preview](/subagents/kiro)) |
-| `prompt` | no | `extend` (default) or `replace` |
-| `model-policy` | no | For `runtime: rho`: `inherit`, `prefer`, `require`, or `select`. For `runtime: claude-cli`: omit, `inherit`, or `select` |
-| `model` | policy-dependent | Model selected by non-inherit policies. On `runtime: rho`, use `@name` to reference a [model alias](/configuration#model-aliases). On `runtime: claude-cli`, the value is passed through as the Claude session `model` option and must be a Claude model name or Claude alias such as `claude-opus-5` (Rho `@alias` references are rejected) |
-| `provider` | no | Provider selected with the model. Valid only for `runtime: rho`; rejected on `runtime: claude-cli` |
+| `prompt` | no | `extend` (default) or `replace` (`rho` and `claude-cli` only; rejected on `antigravity`, `devin`, and `kiro`) |
+| `model-policy` | no | For `runtime: rho`: `inherit`, `prefer`, `require`, or `select`. For external runtimes: omit, `inherit` (no `model`), or `select` (with `model`) |
+| `model` | policy-dependent | Model selected by non-inherit policies. On `runtime: rho`, use `@name` to reference a [model alias](/configuration#model-aliases). On external runtimes, the value is passed through to the harness (Rho `@alias` references are rejected) |
+| `provider` | no | Provider selected with the model. Valid only for `runtime: rho`; rejected on external runtimes |
+| `auth` | no | Auth profile id (for example `xai-oauth`, `xai-api-key`). Valid only for `runtime: rho` with a pinned model; rejected with `inherit` or on external runtimes |
 | `fast` | no | `runtime: rho` with a pinned model only. `true` turns on fast serving for this agent at a higher credit rate. Subagents never inherit the parent's `/fast`; without `fast: true` they run at standard speed. Launch fails when the bound model cannot use fast mode |
-| `reasoning` | no | For `runtime: rho`: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. For `runtime: claude-cli`: maps to Claude `effort` as `low`, `medium`, `high`, `xhigh`, or `max`. Omit to inherit Claude's default. `off` and `minimal` are rejected on `claude-cli` |
+| `reasoning` | no | For `runtime: rho`: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. For `runtime: claude-cli`: maps to Claude `effort` as `low`, `medium`, `high`, `xhigh`, or `max` (`off` and `minimal` rejected). Rejected on `antigravity`, `devin`, and `kiro` (set Kiro's `effortLevel` under `options`) |
 | `tools` | no | Tool allowlist. Vocabulary depends on `runtime` (see [definition schema](/subagents/definition-schema)). It does not hold [MCP and OpenAPI tools](/integrations/mcp#what-holds-these-tools) |
 | `inherit_claude_config` | no | `true` or `false` (default). Opt in only with `runtime: claude-cli` to load the user's full Claude settings (`user,project,local`). Default stays closed |
 | `starter_hears` | no | `turn_ends` (default) or `reports`, with `runtime: rho` only. With `reports`, a session another session starts as this agent runs on the daemon's turns, so it works on its own between prompts, and tells its starter only what it reports with its `report_to_starter` tool: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent runs only as a started session and is not offered to the `agent` tool |
