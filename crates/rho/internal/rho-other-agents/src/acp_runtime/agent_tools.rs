@@ -192,7 +192,7 @@ impl AgentRequest {
     }
 
     /// A request nothing counts, whose answer is ready at once.
-    pub(crate) fn ready() -> Self {
+    pub fn ready() -> Self {
         Self::new(Box::pin(std::future::ready(())), Box::new(|| None))
     }
 

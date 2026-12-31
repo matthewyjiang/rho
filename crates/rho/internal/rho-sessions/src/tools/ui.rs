@@ -329,7 +329,7 @@ impl Tool for UiTool {
 fn external_agent_description(idle: IdleDelivery) -> String {
     let delivery = idle.clause();
     let when_to_wait = match idle {
-        IdleDelivery::WakeTurn => "",
+        IdleDelivery::WakeTurn | IdleDelivery::HoldRun => "",
         IdleDelivery::NextPrompt => {
             "Use `wait: true` when you can't go on without the user's answer. "
         }

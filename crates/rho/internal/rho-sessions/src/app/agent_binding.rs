@@ -482,7 +482,7 @@ impl AgentBinder {
 
 /// Takes out of `capabilities` the tools that can't work in a run of `role`,
 /// or would escape what holds it.
-fn remove_tools_beyond(role: AgentRole, capabilities: &mut AgentCapabilities) {
+pub(super) fn remove_tools_beyond(role: AgentRole, capabilities: &mut AgentCapabilities) {
     match role {
         AgentRole::InteractiveRoot | AgentRole::DaemonRoot | AgentRole::AutomationRoot => return,
         AgentRole::Delegated => {}

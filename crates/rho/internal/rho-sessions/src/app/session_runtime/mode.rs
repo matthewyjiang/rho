@@ -47,7 +47,7 @@ pub enum SameMode {
 /// A move of a session's permission mode, checked but not yet applied: the
 /// config the mode runs under and the write grants its policy keeps. Rho's
 /// own sessions and the tools a daemon session serves an agent on another
-/// runtime (`daemon_host/sessions/acp_tools.rs`) move through it, wire the
+/// runtime (`app::served_tools`) move through it, wire the
 /// mode's approvals and policy from it, and take it
 /// ([`SessionPermission::take`]) only once that succeeded, so a failed
 /// move leaves the session as it was.

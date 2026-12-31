@@ -87,6 +87,8 @@ pub enum IdleDelivery {
     WakeTurn,
     /// They wait for the session's next prompt: nothing wakes it.
     NextPrompt,
+    /// A delegated run stays open until each came, as a Rho one does.
+    HoldRun,
 }
 
 impl IdleDelivery {
@@ -95,6 +97,7 @@ impl IdleDelivery {
     pub(crate) fn clause(self) -> &'static str {
         match self {
             Self::WakeTurn => "rho delivers results to you by itself: during your turn if they land while you work, or as a follow-up message if they land as your turn ends. Once you are idle, rho wakes you with a new turn that carries them, so you may end your turn to wait for a result.",
+            Self::HoldRun => "rho delivers results to you by itself: during your turn if they land while you work, or as a follow-up message once your turn ended. Your run stays open until each came, so you may end your turn to wait for a result.",
             Self::NextPrompt => "rho delivers results to you by itself: during your turn if they land while you work, or as a follow-up message if they land as your turn ends. rho never wakes you while you are idle; what lands then comes ahead of the user's next message.",
         }
     }
@@ -105,6 +108,7 @@ impl IdleDelivery {
         match self {
             Self::WakeTurn => "nothing waits on it, and its exit result never wakes you: it comes with a later turn",
             Self::NextPrompt => "nothing waits on it, and its exit result is delivered the same way",
+            Self::HoldRun => "nothing waits on it: it ends with your run",
         }
     }
 }

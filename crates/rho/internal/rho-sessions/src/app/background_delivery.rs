@@ -9,6 +9,8 @@
 //! (`daemon_host::sessions::acp_background`) share these mechanics. When a
 //! batch is due, and what holds a prompt open, stays each host's policy.
 
+use std::time::Instant;
+
 use tokio::sync::mpsc;
 
 use crate::{
@@ -19,6 +21,7 @@ use crate::{
         notification_delivery::{self, DeliveryLock},
         peer_sessions::PeerInbox,
         self_questions::AnswerInbox,
+        session_runtime::BackgroundWait,
         subagent_manager::SubagentManager,
         subagent_messaging::{NoticePermits, SubagentNotice},
         triggers::{RunBatch, TriggerInbox},
@@ -323,6 +326,21 @@ impl BackgroundDelivery {
     /// due and what holds a prompt open.
     pub(crate) fn sources(&self) -> &[BoundarySource] {
         &self.sources
+    }
+
+    /// Tells whether the work a run started since `started`, or a result
+    /// nobody took, still holds the run open
+    /// ([`BoundarySource::outstanding`]).
+    pub(crate) fn holds_run(&self, started: Instant) -> impl Fn() -> bool + Send + Sync + 'static {
+        let sources = self.sources.clone();
+        move || {
+            // Results are published under it, so work that ends meanwhile is
+            // still live or its result is there: never neither.
+            let _delivery = notification_delivery::lock();
+            sources
+                .iter()
+                .any(|source| source.outstanding(BackgroundWait::HoldPrompt, started))
+        }
     }
 
     /// Resolves once a result of any source but the subagents may have

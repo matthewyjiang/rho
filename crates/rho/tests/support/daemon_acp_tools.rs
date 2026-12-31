@@ -1112,7 +1112,7 @@ fn saved_replies(sandbox: &Sandbox, session: &SessionId) -> Vec<String> {
 /// The text of each message of `role` (`User`, `Assistant`) `session`'s
 /// file saved, in order: the first save is a snapshot, each later one a
 /// delta.
-fn saved_messages(sandbox: &Sandbox, session: &SessionId, role: &str) -> Vec<String> {
+pub(super) fn saved_messages(sandbox: &Sandbox, session: &SessionId, role: &str) -> Vec<String> {
     sandbox
         .session_records(session)
         .iter()
