@@ -40,6 +40,10 @@ stdio.
   `questionnaire` over stdio, calls `ui` for the two parts of the Express
   notation (`notation: true`, then with `part: 2`), and replies
   `rho-antigravity-tools-done`.
+- `session_child_tools.json`: a run the `agent` tool starts, served rho's
+  tools as in `session_tools.json`: its first turn asks with a
+  `questionnaire` and starts a `process`, whose result its second turn
+  answers.
 - `session_tools_todo.json`: `session_tools.json`'s setup, whose first process
   calls the served `todo` to set two items (`Read` in progress, `Write`
   pending) and replies `rho-antigravity-todo-first`. A process that resumes the

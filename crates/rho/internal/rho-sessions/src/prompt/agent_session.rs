@@ -204,12 +204,16 @@ fn push_served_tools(text: &mut String, served: &ServedToolGuide) {
 
 /// What the agent of a delegated run in `cwd`, written for its runtime, is
 /// told of `served` after its definition: how to use the tools, and the
-/// skills one of them loads.
-pub(crate) fn delegated_tool_instructions(served: &ServedToolGuide, cwd: &Path) -> String {
+/// skills one of them loads, less those `skills` says it finds itself.
+pub(crate) fn delegated_tool_instructions(
+    served: &ServedToolGuide,
+    skills: SkillFiles,
+    cwd: &Path,
+) -> String {
     let mut text = String::new();
     push_served_tools(&mut text, served);
     if served.serves("skill") {
-        let listed = listed_skills(&served.skills, SkillFiles::FromRho, cwd);
+        let listed = listed_skills(&served.skills, skills, cwd);
         if !listed.is_empty() {
             text.push_str(&skill_listing(&listed));
         }

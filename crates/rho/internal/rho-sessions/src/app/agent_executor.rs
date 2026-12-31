@@ -33,12 +33,12 @@ use super::{
     title_agent::{generate_title, TitleRequest},
 };
 
-#[path = "agent_executor_claude.rs"]
-mod claude;
 #[path = "agent_executor_frozen.rs"]
 mod frozen;
 #[path = "agent_executor_handle.rs"]
 mod handle;
+#[path = "agent_executor_served.rs"]
+mod served;
 use frozen::{apply_frozen, frozen_cli_launch, FrozenCliLaunch};
 pub use handle::AgentRunHandle;
 use handle::{MessagingSupport, RuntimeMessagingPorts};
@@ -557,14 +557,12 @@ impl AgentExecutor {
         let task_steering_slot = steering_slot.clone();
         let task_concurrency = self.concurrency.clone();
         let task_queue = queue.clone();
-        // Only the `agent` tool's Claude Code runs are served rho's tools: a
-        // workflow node keeps to what its plan froze.
-        let served_child = match (&role, bound.runtime(), &messaging) {
-            (
-                SessionRole::Subagent { .. },
-                super::agent_binding::BoundRuntime::ClaudeCli { .. },
-                MessagingSupport::Queued { messages },
-            ) => Some((bound.clone(), messages.clone(), title_config.clone())),
+        // Only the `agent` tool's runs are served rho's tools: a workflow
+        // node keeps to what its plan froze.
+        let served_child = match (&role, &messaging) {
+            (SessionRole::Subagent { .. }, MessagingSupport::Queued { messages }) => {
+                Some((bound.clone(), messages.clone(), title_config.clone()))
+            }
             _ => None,
         };
 
@@ -651,48 +649,47 @@ impl AgentExecutor {
                     if let Some(frozen) = frozen_cli {
                         apply_frozen(overrides, frozen, search_path);
                     }
-                    if let ExternalLaunch::ClaudeCli(mut request) = launch {
-                        claude::configure(&mut request, persistence, runtime_children);
-                        if let Some((agent, messages, config)) = served_child {
-                            let agent_id = request.identity.agent_id.clone();
-                            let notices = notice_target.map(|parent_session_id| {
-                                Arc::new(DelegatedNoticePoster {
-                                    run_id: run_id.clone(),
-                                    agent_id: agent_id.clone(),
-                                    parent_session_id,
-                                    notices,
-                                }) as Arc<dyn NoticePoster>
-                            });
-                            let child = claude::Child {
-                                agent,
-                                session: session.id().clone(),
-                                setup: claude::ChildSetup {
-                                    session_host,
-                                    config,
-                                    config_path,
-                                    environment,
-                                    added_dirs,
-                                    host_mcp,
-                                    approvals,
-                                },
-                                messages,
+                    if let ExternalLaunch::ClaudeCli(request) = &mut launch {
+                        served::configure_claude(request, persistence, runtime_children);
+                    }
+                    if let Some((agent, messages, config)) = served_child {
+                        let agent_id = launch.identity().agent_id.clone();
+                        let notices = notice_target.map(|parent_session_id| {
+                            Arc::new(DelegatedNoticePoster {
+                                run_id: run_id.clone(),
+                                agent_id: agent_id.clone(),
+                                parent_session_id,
                                 notices,
-                                asker: ChildAsker {
-                                    run_id,
-                                    agent_id,
-                                    session: Some(session.id().clone()),
-                                },
-                                parent: parent_takes_input.then_some(host_input),
-                                slot: claude::Slot {
-                                    held: Some(runtime_permits),
-                                    concurrency: task_concurrency,
-                                    queue: task_queue,
-                                },
-                            };
-                            return child.run(request).await;
-                        }
-                        return rho_other_agents::claude_runtime::session::run_session(request)
-                            .await;
+                            }) as Arc<dyn NoticePoster>
+                        });
+                        let child = served::Child {
+                            agent,
+                            session: session.id().clone(),
+                            setup: served::ChildSetup {
+                                session_host,
+                                config,
+                                config_path,
+                                environment,
+                                added_dirs,
+                                host_mcp,
+                                approvals,
+                            },
+                            messages,
+                            notices,
+                            asker: ChildAsker {
+                                run_id,
+                                agent_id,
+                                session: Some(session.id().clone()),
+                            },
+                            parent: parent_takes_input.then_some(host_input),
+                            slot: served::Slot {
+                                held: Some(runtime_permits),
+                                class: capacity_class,
+                                concurrency: task_concurrency,
+                                queue: task_queue,
+                            },
+                        };
+                        return child.run(launch).await;
                     }
                     launch.run().await
                 }

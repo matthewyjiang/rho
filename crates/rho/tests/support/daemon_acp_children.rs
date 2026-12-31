@@ -1,6 +1,7 @@
 //! The runs the `agent` tool delegates to Claude Code, and the subagents
 //! Claude starts on its own in one, as child jobs of the run's, through the
-//! real binary and a scripted `claude-agent-acp` (ACP v2).
+//! real binary and a scripted `claude-agent-acp` (ACP v2), and a run it
+//! delegates to Antigravity (ACP v1).
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{methods::JobList, ChildRole, JobListParams, JobState, JobSummary, SessionId};
@@ -8,7 +9,7 @@ use serde_json::json;
 
 use super::{
     acp_sessions::{fake_claude_journal, fake_claude_playing, journaled, Part},
-    sessions::{settled, settled_job, Sandbox},
+    sessions::{fake_antigravity_journal, fake_antigravity_playing, settled, settled_job, Sandbox},
 };
 
 /// Whether `job` is of a child an agent runtime started on its own.
@@ -423,6 +424,91 @@ async fn a_claude_child_uses_rhos_tools() {
             (true, Some(child)),
             JobState::Completed,
             vec!["codemode".to_owned(), "process".to_owned()],
+            2,
+            true,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a run the `agent` tool starts on Antigravity is served rho's tools
+// too, over the stdio bridge and with the bridge's `await`: its question
+// waits in the session that started it, it may start a process and no
+// subagent, and on ACP v1 as well it stays open until that process's result
+// came, which starts its next turn, with one slot in all. Kills: agy children
+// served nothing, and a v1 run that ends with its turn and stops the process.
+// Owner: daemon delegation to Antigravity (served tools, ACP v1).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_antigravity_child_uses_rhos_tools() {
+    use super::{
+        acp_sessions::{answer, next_input},
+        sessions::Follower,
+    };
+    use rho_protocol::InputAnswer;
+
+    let sandbox = Sandbox::new();
+    let environment = fake_antigravity_playing(&sandbox, "session_child_tools.json");
+    let gate = sandbox.workspace.join("gate");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&gate)
+        .status()
+        .unwrap();
+    assert!(made.success(), "mkfifo: {made}");
+    sandbox.set_config("bypass", "agent_concurrency = 1\n");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let call = json!({
+        "id": "delegate", "name": "agent",
+        "arguments": {"agent_id": "antigravity-worker", "prompt": "Work."},
+    });
+    sandbox
+        .prompt_tool_call_with_environment(&client, &session, &call, environment)
+        .await;
+
+    let question = next_input(&mut live).await;
+    let child = question.subagent.clone().unwrap();
+    answer(
+        &client,
+        &session,
+        &question,
+        InputAnswer::Answers {
+            answers: [("color".to_owned(), vec!["Red".to_owned()])].into(),
+        },
+    )
+    .await;
+    let journal = fake_antigravity_journal(&sandbox);
+    let calls = || journaled(&journal, "stdio/mcp", Part::Reply);
+    sandbox
+        .poll_until("the child to start its process", async || {
+            (calls().len() == 4).then_some(())
+        })
+        .await;
+    // Ends the process, once it reads.
+    std::fs::write(&gate, "from the gate").unwrap();
+    let job = settled_job(&sandbox, &client, child.session.as_ref().unwrap()).await;
+
+    let listed = calls()[1]["result"]["tools"].clone();
+    let mut listed: Vec<_> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .filter(|name| ["agent", "agents", "await", "process"].contains(&name.as_str()))
+        .collect();
+    listed.sort();
+    let prompts = journaled(&journal, "session/prompt", Part::Param("prompt"));
+    assert_eq!(
+        (
+            job.state,
+            listed,
+            prompts.len(),
+            prompts[1].to_string().contains("from the gate"),
+        ),
+        (
+            JobState::Completed,
+            vec!["await".to_owned(), "process".to_owned()],
             2,
             true,
         ),
