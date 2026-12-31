@@ -267,7 +267,7 @@ pub(crate) async fn serve_http(
             options.address
         );
     }
-    crate::daemon::raise_open_file_limit();
+    rho_daemon_link::daemon::raise_open_file_limit();
     let listener = match options.inherited_listener {
         Some(socket) => adopted_listener(socket, options.address)?,
         None => tokio::net::TcpListener::bind(options.address)

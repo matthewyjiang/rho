@@ -18,7 +18,9 @@ use rho_protocol::BridgeUrl;
 use serde::Deserialize;
 
 use super::setup_task;
-use crate::daemon::{xml_escape, xml_unescape, ServiceFiles, ServiceManager, TASK_FOLDER};
+use rho_daemon_link::daemon::{
+    xml_escape, xml_unescape, ServiceFiles, ServiceManager, TASK_FOLDER,
+};
 
 /// What every file rho writes says first, which tells it from a service
 /// saved by hand, which rho leaves alone.
@@ -181,7 +183,7 @@ pub(super) fn render(
         ServiceManager::Launchd => launchd_plist(service.unit, spec, &launchd_log(home)),
         ServiceManager::TaskScheduler => setup_task::scheduled_task(
             spec,
-            &crate::daemon::current_user_sid()
+            &rho_daemon_link::daemon::current_user_sid()
                 .context("could not find this user's SID for the task")?,
         ),
     }

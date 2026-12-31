@@ -29,15 +29,13 @@ use super::{
     requests,
     subagents::{child_options, lock, replay_complete, send, tell, ChildState, Told},
 };
-use crate::app::{
-    acp::{
-        prompt,
-        sessions::Attacher,
-        updates::{self, Delivery, Updates},
-        Foreground, TurnEnd,
-    },
-    daemon_client::{Daemon, DaemonError, Part, Routed, StreamPosition},
+use crate::app::acp::{
+    prompt,
+    sessions::Attacher,
+    updates::{self, Delivery, Updates},
+    Foreground, TurnEnd,
 };
+use rho_daemon_link::daemon_client::{Daemon, DaemonError, Part, Routed, StreamPosition};
 
 /// How long a relay waits to ask again to observe a child whose run has
 /// yet to open its session: the interval the session pump reads processes'

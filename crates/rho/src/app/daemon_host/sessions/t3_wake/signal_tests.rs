@@ -43,7 +43,7 @@ async fn starting_a_wait_prunes_only_old_unusable_files() {
     let (_home, dir) = wake_dir();
     let (live, ended) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
     let live_lock = dir.path().join(format!("{live}.lock"));
-    let held = crate::daemon::create_private_file(&live_lock).unwrap();
+    let held = rho_daemon_link::daemon::create_private_file(&live_lock).unwrap();
     held.lock().unwrap();
     let old = SystemTime::now() - EXPIRED_AFTER - Duration::from_secs(60);
     let record = || format!("{}.watcher", uuid::Uuid::new_v4());

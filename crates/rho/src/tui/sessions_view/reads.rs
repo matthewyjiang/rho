@@ -2,6 +2,7 @@
 //! in an [`Update`], which wakes the loop that shows the list, so no key
 //! waits on the daemon or on a file.
 
+use crate::tui::daemon_failure::ask;
 use std::{num::NonZeroU32, path::PathBuf, sync::Arc};
 
 use rho_protocol::{
@@ -10,13 +11,11 @@ use rho_protocol::{
 use rho_providers::model::{ContentBlock, Message};
 use tokio::sync::mpsc;
 
-use crate::{
-    app::daemon_client::Daemon,
-    tui::{
-        daemon_failure::DaemonFailure,
-        listed_pull_requests::{self, Answered},
-    },
+use crate::tui::{
+    daemon_failure::DaemonFailure,
+    listed_pull_requests::{self, Answered},
 };
+use rho_daemon_link::daemon_client::Daemon;
 
 use super::keys::NewSession;
 
@@ -98,7 +97,7 @@ async fn saved(
         limit: (!first).then_some(PAGE),
     };
     loop {
-        let page = daemon.ask::<SessionListDetailed>(&params).await?;
+        let page = ask::<SessionListDetailed>(daemon, &params).await?;
         sessions.extend(page.sessions);
         let Some(cursor) = page.next_cursor else {
             return Ok(sessions);

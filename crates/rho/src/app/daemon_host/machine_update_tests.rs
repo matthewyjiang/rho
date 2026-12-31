@@ -7,10 +7,8 @@ use rho_protocol::{HostStreamEnd, HostStreamReadParams};
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::{
-    daemon::Ending,
-    update::{By, Lookups, ScoopFolder, UpdateInfo},
-};
+use crate::update::{By, Lookups, ScoopFolder, UpdateInfo};
+use rho_daemon_link::daemon::Ending;
 
 /// What the stand-in installer does next.
 enum Step {

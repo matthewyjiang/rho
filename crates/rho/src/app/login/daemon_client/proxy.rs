@@ -7,7 +7,8 @@ use rho_protocol::{
     AuthKeyParams, ClientEnvironment, ModelRefreshOutcome, ModelRefreshParams, ModelRefreshTarget,
 };
 
-use crate::app::{daemon_connect, secret_input};
+use crate::app::secret_input;
+use rho_daemon_link::daemon_connect;
 use rho_sessions::{
     app::{config_repository::ConfigRepository, endpoint_login::ProxyLogin},
     config::{Config, ProxySetup},

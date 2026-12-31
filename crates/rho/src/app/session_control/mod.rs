@@ -91,17 +91,13 @@ use rho_protocol::{
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{
-    daemon_client::{Daemon, DaemonError},
-    daemon_connect::Unreachable,
+use crate::app::mesh::{
+    reach::{HopCount, MeshReach},
+    supervisor::LinkUnavailable,
 };
-use crate::{
-    app::mesh::{
-        reach::{HopCount, MeshReach},
-        supervisor::LinkUnavailable,
-    },
-    daemon::ConnectAs,
-};
+use rho_daemon_link::daemon::ConnectAs;
+use rho_daemon_link::daemon_client::{Daemon, DaemonError};
+use rho_daemon_link::daemon_connect::Unreachable;
 use rho_sessions::app::session_address::Addressed;
 use rho_sessions::{
     app::peer_sessions::Registration,
@@ -131,7 +127,6 @@ mod read;
 mod router;
 mod transcript;
 
-pub(crate) use super::daemon_connect::Reach;
 pub(crate) use act::{FrontEnds, OutsideCaller, OutsideGrant};
 use check::CheckedCall;
 pub(crate) use check::{ActedOn, Checked};
@@ -140,6 +135,7 @@ pub(crate) use evidence::{Covered, HistoryOn};
 use follow::Via;
 pub(crate) use follow::{look, Connect, Follow, FollowEnd, Followed, Look, NewsKey};
 pub(crate) use lead_folder::{serve_lead_folders, LeadFolders};
+pub(crate) use rho_daemon_link::daemon_connect::Reach;
 use rho_sessions::app::session_policy::{Caller, Grant, Holder, Limits, MachineReach, Refusal};
 pub(crate) use router::MachineError;
 use router::{Reached, Routed, Sender, Target};
@@ -491,7 +487,7 @@ impl SessionControl {
         reached: &Reached<'_>,
         content: Vec<ContentBlock>,
         mut admitted: driven::Admitted<'_>,
-        queue: Option<&crate::app::daemon_client::Link>,
+        queue: Option<&rho_daemon_link::daemon_client::Link>,
     ) -> Result<(), ControlError> {
         let addressed = at.addressed();
         // An id no session has, as an empty one, starts no turn that would

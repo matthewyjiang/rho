@@ -3,13 +3,15 @@
 //! apply, and the ones carried from the session it replaces, after `/new`
 //! or a daemon restart, which apply where the daemon takes them.
 
+use crate::tui::daemon_failure::ask_on;
 use rho_protocol::{
     methods::{SessionConfigure, SessionNew},
     ErrorCode, SessionChange, SessionConfigureParams, SessionId, SessionNewParams,
     SessionNewResponse, SessionOptions, SetupModel,
 };
 
-use crate::{app::daemon_client::Link, tui::daemon_failure::DaemonFailure};
+use crate::tui::daemon_failure::DaemonFailure;
+use rho_daemon_link::daemon_client::Link;
 
 /// Opens a new session with `params`, for one that runs on `model`, if that
 /// was picked. The model `params` opens it on, such as the config's, may be
@@ -21,7 +23,7 @@ pub(super) async fn open_new(
     params: &mut SessionNewParams,
     model: Option<SetupModel>,
 ) -> Result<SessionNewResponse, DaemonFailure> {
-    let error = match link.ask::<SessionNew>(params).await {
+    let error = match ask_on::<SessionNew>(link, params).await {
         Ok(created) => return Ok(created),
         Err(error) => error,
     };
@@ -39,7 +41,7 @@ pub(super) async fn open_new(
         "could not open the session on its first model; opening it on the picked one"
     );
     params.setup.model = model;
-    link.ask::<SessionNew>(params).await
+    ask_on::<SessionNew>(link, params).await
 }
 
 /// How a session reports a change of model it takes as it opens.
@@ -108,7 +110,7 @@ pub(super) async fn configure_all(
             session: session.clone(),
             change,
         };
-        match link.ask::<SessionConfigure>(&params).await {
+        match ask_on::<SessionConfigure>(link, &params).await {
             Ok(response) => options = Some(response.options),
             Err(error) => {
                 return Err(Box::new(Refused {

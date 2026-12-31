@@ -138,14 +138,14 @@ pub(super) enum InlineChoicePending {
     /// A choice on a `/machines` page.
     Machines(super::machines::MachinesChoice),
     /// What this machine does with a value another one shared.
-    SyncAnswer(Box<crate::app::machines_sync::Setting>),
+    SyncAnswer(Box<rho_daemon_link::machines_sync::Setting>),
     /// Whether to sync this machine's settings: with those the question said
     /// become the shared ones.
-    SyncStart(Vec<crate::app::machines_sync::Setting>),
+    SyncStart(Vec<rho_daemon_link::machines_sync::Setting>),
     /// Whether to make changes that share values this machine keeps for itself.
     SyncShareKept(Vec<super::daemon_requests::Settle>),
     /// How to stop syncing what the view shows.
-    SyncStop(Box<crate::app::machines_sync::View>),
+    SyncStop(Box<rho_daemon_link::machines_sync::View>),
     /// Whether to trust projects' hooks, asked over `/hooks` when it holds
     /// that, else over a `/config` page.
     TrustHooks {

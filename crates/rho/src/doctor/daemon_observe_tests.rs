@@ -3,10 +3,8 @@ use rho_protocol::{ProtocolVersion, VersionFix, VersionMismatch, PROTOCOL_VERSIO
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    daemon::test_support::RefusingListener,
-    doctor::{probes::placeholder_checks, DoctorProbeId},
-};
+use crate::doctor::{probes::placeholder_checks, DoctorProbeId};
+use rho_daemon_link::daemon::test_support::RefusingListener;
 
 /// Failure bound for a daemon stand-in to answer; no test waits it out.
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -122,7 +120,7 @@ async fn a_daemon_on_another_socket_is_not_reported_as_down() {
 async fn a_socket_others_can_reach_is_reported_as_exposed() {
     use std::os::unix::fs::PermissionsExt;
 
-    use crate::daemon::DaemonPathError;
+    use rho_daemon_link::daemon::DaemonPathError;
 
     let root = TempDir::new().unwrap();
     let paths = paths(&root);
@@ -165,7 +163,7 @@ async fn a_socket_others_can_reach_is_reported_as_exposed() {
 #[cfg(unix)]
 #[test]
 fn the_systemd_unit_is_installed_once_saved_and_enabled_once_wanted() {
-    use crate::daemon::{DAEMON_HTTP_SYSTEMD_UNIT, SYSTEMD_UNIT};
+    use rho_daemon_link::daemon::{DAEMON_HTTP_SYSTEMD_UNIT, SYSTEMD_UNIT};
     let home = TempDir::new().unwrap();
     let default_units = home.path().join(".config/systemd/user");
     let xdg = home.path().join("xdg");
@@ -218,7 +216,7 @@ fn the_systemd_unit_is_installed_once_saved_and_enabled_once_wanted() {
 // Owner: doctor daemon observation (service files).
 #[test]
 fn the_launch_agents_and_the_task_are_installed_once_saved() {
-    use crate::daemon::{DAEMON_HTTP_LAUNCHD_LABEL, DAEMON_HTTP_TASK, LAUNCHD_LABEL};
+    use rho_daemon_link::daemon::{DAEMON_HTTP_LAUNCHD_LABEL, DAEMON_HTTP_TASK, LAUNCHD_LABEL};
     let home = TempDir::new().unwrap();
     let agents = home.path().join("Library/LaunchAgents");
     let tasks = home.path().join("AppData").join("Local").join("rho");

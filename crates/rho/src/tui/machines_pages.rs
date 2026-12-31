@@ -11,7 +11,7 @@ use super::{
     sync_machines::SyncRows,
     App, PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
 };
-use crate::app::machines_client::{
+use rho_daemon_link::machines_client::{
     join::OtherResult,
     labels::{link_state, may_here, may_there, Clock, Reader},
     ssh_hosts::ssh_hosts,

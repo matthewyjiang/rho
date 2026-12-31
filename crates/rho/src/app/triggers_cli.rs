@@ -10,11 +10,10 @@ use rho_protocol::{
 
 use anyhow::Context as _;
 
-use super::{
-    daemon_connect::{self, Reach},
-    sessions_cli,
-};
-use crate::{cli::TriggersCommand, daemon::ConnectAs};
+use super::sessions_cli;
+use crate::cli::TriggersCommand;
+use rho_daemon_link::daemon::ConnectAs;
+use rho_daemon_link::daemon_connect::{self, Reach};
 use rho_other_agents::subagent::unix_now_secs;
 use rho_sessions::app::triggers::{added, facts, ran, time_of, when, why_failed, Standing};
 use rho_sessions::caller_context::SESSION_ID_ENV;

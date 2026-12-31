@@ -13,13 +13,11 @@ use super::{
     prompt::{Choice, Person, PersonLeft},
     sync_text as say,
 };
-use crate::app::machines_client::labels::{and_list, whose_value, Reader};
-use crate::{
-    app::machines_sync::{
-        self, decide, follow_the_same, is_near, keep_all, read_until, set_up, share, Decision,
-        Outcome, Setting, Standing, Started, Stop, SyncError, Syncs, Unreadable, View,
-    },
-    cli::SyncCommand,
+use crate::cli::SyncCommand;
+use rho_daemon_link::machines_client::labels::{and_list, whose_value, Reader};
+use rho_daemon_link::machines_sync::{
+    self, decide, follow_the_same, is_near, keep_all, read_until, set_up, share, Decision, Outcome,
+    Setting, Standing, Started, Stop, SyncError, Syncs, Unreadable, View,
 };
 
 /// Said wherever syncing is turned on.

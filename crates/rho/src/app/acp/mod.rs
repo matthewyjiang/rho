@@ -50,7 +50,6 @@ use rho_protocol::{
     SessionListParams, SessionPart, SubagentRef,
 };
 
-use super::daemon_client::Daemon;
 use crate::{
     cli::Cli,
     herdr::{HerdrReporter, HerdrSource},
@@ -58,6 +57,7 @@ use crate::{
 use auth::LoginFlight;
 use host_features::{NegotiatedFeatures, Turns};
 use requests::{Launch, LaunchHost};
+use rho_daemon_link::daemon_client::Daemon;
 use rho_sessions::app::shutdown_signal::{ShutdownSignals, TerminalClosed};
 use sessions::{Close, IfOpen, Sessions, Started};
 
@@ -331,7 +331,8 @@ impl Adapter {
         let page = self
             .daemon
             .request::<SessionList>(&list_params(request))
-            .await?;
+            .await
+            .map_err(daemon::request_failed)?;
         Ok(requests::session_list(page))
     }
 
@@ -344,7 +345,8 @@ impl Adapter {
         let page = self
             .daemon
             .request::<SessionListDetailed>(&list_params(request))
-            .await?;
+            .await
+            .map_err(daemon::request_failed)?;
         Ok(requests::root_session_list(page))
     }
 

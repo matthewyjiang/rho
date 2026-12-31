@@ -2,6 +2,7 @@
 //! after the daemon restarts, which forgets the connection's subscription
 //! and the TUI's registration.
 
+use crate::tui::daemon_failure::ask_on;
 use rho_protocol::{
     methods::{ConfigGet, ConfigRegister, ConfigSchemaAnswered, ModelListMethod},
     ClientEnvironment, ConfigGetParams, ConfigRegisterParams, ConfigSchemaParams, DaemonFeature,
@@ -14,10 +15,8 @@ use super::{
     daemon_settings::{tui_client, DaemonSettings, ListedModels, SettingsNamespace},
     sync_state::{SyncReading, SyncUpdate},
 };
-use crate::app::{
-    daemon_client::{Daemon, Link, SettingsChange},
-    machines_sync::View,
-};
+use rho_daemon_link::daemon_client::{Daemon, Link, SettingsChange};
+use rho_daemon_link::machines_sync::View;
 
 /// Routes `rho/config/changed`, `rho/model/changed` and
 /// `rho/shared/changed` to the receiver this returns, replacing any earlier route.
@@ -72,14 +71,20 @@ pub(super) fn settings_loaded(settings: anyhow::Result<DaemonSettings>) -> Daemo
 pub(super) async fn load_settings(link: &Link) -> anyhow::Result<DaemonSettings> {
     let tui_specs = crate::tui::client_settings::tui_setting_specs();
     let tui = async {
-        link.ask::<ConfigRegister>(&ConfigRegisterParams {
-            client: tui_client(),
-            settings: tui_specs.clone(),
-        })
+        ask_on::<ConfigRegister>(
+            link,
+            &ConfigRegisterParams {
+                client: tui_client(),
+                settings: tui_specs.clone(),
+            },
+        )
         .await?;
-        link.ask::<ConfigGet>(&ConfigGetParams {
-            namespace: SettingsNamespace::Tui.wire(),
-        })
+        ask_on::<ConfigGet>(
+            link,
+            &ConfigGetParams {
+                namespace: SettingsNamespace::Tui.wire(),
+            },
+        )
         .await
     };
     let agent_get = ConfigGetParams {
@@ -101,9 +106,9 @@ pub(super) async fn load_settings(link: &Link) -> anyhow::Result<DaemonSettings>
     };
     let (tui, schema, agent, models, sync) = tokio::join!(
         tui,
-        link.ask::<ConfigSchemaAnswered>(&ConfigSchemaParams {}),
-        link.ask::<ConfigGet>(&agent_get),
-        link.ask::<ModelListMethod>(&model_list),
+        ask_on::<ConfigSchemaAnswered>(link, &ConfigSchemaParams {}),
+        ask_on::<ConfigGet>(link, &agent_get),
+        ask_on::<ModelListMethod>(link, &model_list),
         sync,
     );
     let tui = tui?;

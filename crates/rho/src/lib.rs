@@ -10,7 +10,6 @@ mod clipboard;
 mod tools;
 mod usage;
 
-mod daemon;
 mod daemon_install;
 mod doctor;
 mod export;
@@ -44,7 +43,7 @@ pub use rho_tools as tools_lib;
 #[cfg(unix)]
 #[doc(hidden)]
 pub fn process_helper() -> std::process::ExitCode {
-    rho_sessions::tools::process::helper::process_helper(daemon::runs_for)
+    rho_sessions::tools::process::helper::process_helper(rho_daemon_link::daemon::runs_for)
 }
 
 #[cfg(all(test, unix))]

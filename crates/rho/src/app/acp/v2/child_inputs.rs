@@ -19,13 +19,11 @@ use agent_client_protocol::{v1::schema as v1, v2::schema as v2};
 use rho_protocol::{InputRequest, SessionEvent, SessionId};
 
 use super::port::V2Port;
-use crate::app::{
-    acp::{
-        host_features::HostFeatures,
-        inputs::{Asking, Asks, InputContext, Inputs, QuestionTimeouts, TurnCancels},
-    },
-    daemon_client::Daemon,
+use crate::app::acp::{
+    host_features::HostFeatures,
+    inputs::{Asking, Asks, InputContext, Inputs, QuestionTimeouts, TurnCancels},
 };
+use rho_daemon_link::daemon_client::Daemon;
 
 /// One child's requests open on the host.
 pub(super) struct ChildInputs {

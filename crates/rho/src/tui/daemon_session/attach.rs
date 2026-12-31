@@ -1,6 +1,7 @@
 //! Connecting to the daemon and attaching to a session on that
 //! connection, as the TUI starts to follow one.
 
+use crate::tui::daemon_failure::{ask, reach};
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -17,16 +18,14 @@ use super::{
     tool_sources::{self, ToolSources},
     Attachment, DaemonSession, LOST,
 };
-use crate::{
-    app::daemon_client::{Daemon, Link, SettingsChange, StreamPosition},
-    tui::{
-        daemon_events::{DaemonEvents, DaemonView},
-        daemon_launch::{DaemonLaunch, InitialSettings},
-        daemon_options::setting_name,
-        daemon_settings_read::route_settings,
-        model_switch::{LaunchSwitch, SwitchRequest},
-    },
+use crate::tui::{
+    daemon_events::{DaemonEvents, DaemonView},
+    daemon_launch::{DaemonLaunch, InitialSettings},
+    daemon_options::setting_name,
+    daemon_settings_read::route_settings,
+    model_switch::{LaunchSwitch, SwitchRequest},
 };
+use rho_daemon_link::daemon_client::{Daemon, Link, SettingsChange, StreamPosition};
 use rho_sessions::app::SettingOrigins;
 
 /// A daemon connection a session is followed on, with its settings
@@ -43,8 +42,7 @@ impl Connection {
     /// A connection of its own, which starts the daemon when none runs.
     pub(super) async fn open() -> anyhow::Result<Self> {
         let daemon = Arc::new(Daemon::for_frontend());
-        let link = daemon
-            .reach()
+        let link = reach(&daemon)
             .await
             .context("could not reach the rho daemon")?;
         let settings_changes = route_settings(&daemon);
@@ -86,7 +84,7 @@ impl DaemonSession {
             environment: ClientEnvironment::of_this_process(),
             setup: launch.setup.clone(),
         });
-        let mut answer = match daemon.ask::<SessionAttachQueried>(&query).await {
+        let mut answer = match ask::<SessionAttachQueried>(daemon, &query).await {
             Ok(answer) => answer,
             Err(error) => {
                 daemon.unroute(&id);

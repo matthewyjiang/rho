@@ -26,7 +26,7 @@ use super::{
     },
     App, InlineChoicePending, PickerBadge, PickerItem, UiPicker,
 };
-use crate::app::machines_sync::{mode_allows, Decision, Setting, Side, Standing, View};
+use rho_daemon_link::machines_sync::{mode_allows, Decision, Setting, Side, Standing, View};
 
 const ALL_MACHINES: &str = "All machines";
 

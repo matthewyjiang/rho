@@ -113,8 +113,8 @@ pub(crate) fn save(store: &dyn CredentialStore, setup: ApnsSetup) -> anyhow::Res
 /// nothing when there was none, so a machine that never set push up gets
 /// no entry, which a daemon would read at every start.
 pub(crate) fn remove(store: &dyn CredentialStore) -> anyhow::Result<bool> {
-    let _lock = crate::daemon::lock_account_file(
-        &crate::daemon::account_lock_path(LOCK_FILE, StoredPush::GUARDED)?,
+    let _lock = rho_daemon_link::daemon::lock_account_file(
+        &rho_daemon_link::daemon::account_lock_path(LOCK_FILE, StoredPush::GUARDED)?,
         StoredPush::GUARDED,
     )?;
     if load(store)?.is_none() {

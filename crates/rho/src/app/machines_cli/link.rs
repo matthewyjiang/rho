@@ -7,7 +7,7 @@
 //! either can reach the other.
 
 use super::{could_not_say, listen, text, Clock, Reader};
-use crate::app::machines_client::{
+use rho_daemon_link::machines_client::{
     link::{link_string, mint_over_ssh, redeem, MINT},
     ssh::{Asks, Remote},
     steps::{code_taken, is_pairing_string, mint_code},

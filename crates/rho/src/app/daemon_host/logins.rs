@@ -56,13 +56,11 @@ use super::{
     models::refresh_after_sign_in,
     sessions::Sessions,
 };
-use crate::{
-    app::login::{
-        drive::{self, Approval},
-        relay_wire::{flow_from_wire, prompt_to_wire},
-    },
-    daemon::Shutdown,
+use crate::app::login::{
+    drive::{self, Approval},
+    relay_wire::{flow_from_wire, prompt_to_wire},
 };
+use rho_daemon_link::daemon::Shutdown;
 use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_sessions::{
     app::credential_writes::{self, CredentialWrite},

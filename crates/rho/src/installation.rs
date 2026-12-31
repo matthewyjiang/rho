@@ -1,4 +1,5 @@
 //! Installation evidence shared by update and uninstall. Policy stays with callers.
+use rho_daemon_link::scoop::{scoop_install_scope_for_path, ScoopInstallScope, ScoopRoots};
 use std::{
     ffi::OsString,
     io,
@@ -10,12 +11,6 @@ use std::{
 mod mise;
 pub(crate) use mise::mise_tool;
 use mise::{mise_install_path, mise_installs_roots};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ScoopInstallScope {
-    User,
-    Global,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ManagedInstallation {
@@ -103,34 +98,6 @@ struct SystemPackageOwner {
     package: String,
 }
 
-#[derive(Default)]
-struct ScoopRoots {
-    user: Option<String>,
-    global: Option<String>,
-}
-
-impl ScoopRoots {
-    fn of_environment() -> Self {
-        Self::of(&ThisProcess)
-    }
-
-    /// The roots `probe`'s variables name; one that is not UTF-8 names none.
-    fn of(probe: &impl Probe) -> Self {
-        let var = |name| probe.var(name).and_then(|value| value.into_string().ok());
-        Self {
-            user: var("SCOOP"),
-            global: var("SCOOP_GLOBAL"),
-        }
-    }
-}
-
-/// The Scoop install `path` belongs to, if any. Unlike [`detect`], this asks
-/// no package manager, so it is cheap enough to call before every daemon
-/// start.
-pub(crate) fn scoop_install_scope(path: &Path) -> Option<ScoopInstallScope> {
-    scoop_install_scope_for_path(path, &ScoopRoots::of_environment())
-}
-
 /// The Scoop scope rho is installed in, for a daemon that runs from its
 /// own copy and so cannot tell from its path: the global one only when rho
 /// is installed there and not for the user, as `scoop update -g` needs an
@@ -149,7 +116,7 @@ pub(crate) fn installed_scoop_scope(probe: &impl Probe) -> ScoopInstallScope {
 /// home or `ProgramData`, which for the daemon on Windows are its login's
 /// too. Scoop's own `root_path` and `global_path` settings are not read.
 pub(crate) fn scoop_root(scope: ScoopInstallScope, probe: &impl Probe) -> Option<PathBuf> {
-    let roots = ScoopRoots::of(probe);
+    let roots = ScoopRoots::from_vars(probe.var("SCOOP"), probe.var("SCOOP_GLOBAL"));
     match scope {
         ScoopInstallScope::User => roots
             .user
@@ -192,7 +159,7 @@ pub(crate) fn detect_in(path: &Path, probe: &impl Probe) -> InstallationEvidence
     let managed = detect_with(
         path,
         &mise_installs_roots(|name| probe.var(name)),
-        &ScoopRoots::of(probe),
+        &ScoopRoots::from_vars(probe.var("SCOOP"), probe.var("SCOOP_GLOBAL")),
         |root| cargo_install_root_contains_crate(root, probe),
         |path| {
             let owner = system_package_owner(path, probe);
@@ -312,62 +279,6 @@ fn system_package_owner(path: &Path, probe: &impl Probe) -> Option<SystemPackage
             &["-qf", "--queryformat", "%{NAME}\n"],
         )
     })
-}
-
-fn scoop_install_scope_for_path(path: &Path, roots: &ScoopRoots) -> Option<ScoopInstallScope> {
-    let lower = normalized_scoop_path(&path.to_string_lossy());
-    // Configured roots need not contain a directory literally named `scoop`.
-    // Prefer global when both variables name the same root.
-    for (root, scope) in [
-        (roots.global.as_deref(), ScoopInstallScope::Global),
-        (roots.user.as_deref(), ScoopInstallScope::User),
-    ] {
-        let Some(root) = root else { continue };
-        let root = normalized_scoop_path(root);
-        let root = root.trim_end_matches('/');
-        if !root.is_empty()
-            && lower
-                .strip_prefix(&format!("{root}/"))
-                .is_some_and(is_scoop_rho_entry)
-        {
-            return Some(scope);
-        }
-    }
-    // Retain default-layout detection when the launching shell lacks Scoop's
-    // environment variables, but require the actual package or shim layout.
-    let (root, entry) = lower.rsplit_once("/scoop/")?;
-    if !is_scoop_rho_entry(entry) {
-        return None;
-    }
-    Some(if root.ends_with("/programdata") {
-        ScoopInstallScope::Global
-    } else {
-        ScoopInstallScope::User
-    })
-}
-
-/// `value`, a path, as Scoop paths compare: lowercase, with `/` between
-/// its parts and without the `\\?\` prefix `canonicalize` adds.
-pub(crate) fn normalized_scoop_path(value: &str) -> String {
-    let lower = value.replace('\\', "/").to_ascii_lowercase();
-    if let Some(unc) = lower.strip_prefix("//?/unc/") {
-        format!("//{unc}")
-    } else {
-        lower.strip_prefix("//?/").unwrap_or(&lower).to_owned()
-    }
-}
-
-fn is_scoop_rho_entry(entry: &str) -> bool {
-    if matches!(entry, "shims/rho" | "shims/rho.exe") {
-        return true;
-    }
-    let Some((version, binary)) = entry
-        .strip_prefix("apps/rho/")
-        .and_then(|entry| entry.split_once('/'))
-    else {
-        return false;
-    };
-    !matches!(version, "" | "." | "..") && matches!(binary, "rho" | "rho.exe")
 }
 
 #[cfg(test)]

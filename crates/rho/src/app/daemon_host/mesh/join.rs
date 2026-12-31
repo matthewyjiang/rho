@@ -132,7 +132,7 @@ impl Mesh {
         };
         let stored = off_workers(load_links).await??;
         let via_link = stored.find(via.id.as_str()).map_err(not_linked)?;
-        if let Err(why) = crate::app::machines_client::full_grant(&via_link.may_here) {
+        if let Err(why) = rho_daemon_link::machines_client::full_grant(&via_link.may_here) {
             let so = format!(
                 "it takes no machine {} vouches for; link with each machine directly",
                 via.name
@@ -275,7 +275,7 @@ impl Mesh {
         let this = self.identity()?;
         let stored = off_workers(load_links).await??;
         let link = stored.find(peer.id.as_str()).map_err(not_linked)?;
-        if let Err(why) = crate::app::machines_client::full_grant(&link.may_here) {
+        if let Err(why) = rho_daemon_link::machines_client::full_grant(&link.may_here) {
             let so = format!(
                 "it vouches for it to no machine; link {} with each machine directly",
                 peer.name
@@ -381,7 +381,7 @@ async fn ask_mint(
     vouched_for: &DaemonIdentity,
 ) -> VouchedLink {
     let other = link.peer.clone();
-    if let Err(why) = crate::app::machines_client::full_grant(&link.may_here) {
+    if let Err(why) = rho_daemon_link::machines_client::full_grant(&link.may_here) {
         let so = format!(
             "it vouches for no machine to it; link {} with {} directly",
             vouched_for.name, other.name

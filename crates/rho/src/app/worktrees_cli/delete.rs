@@ -17,10 +17,8 @@ use rho_protocol::{
 };
 
 use super::human_bytes;
-use crate::{
-    app::daemon_connect::{self, Reach},
-    daemon::ConnectAs,
-};
+use rho_daemon_link::daemon::ConnectAs;
+use rho_daemon_link::daemon_connect::{self, Reach};
 
 /// A folder that can be deleted, and what the person is told of it.
 struct Picked {

@@ -25,18 +25,17 @@ use rho_protocol::{
     MeshRenameParams, PermissionMode,
 };
 
-use super::{
-    daemon_connect::{self, Reach},
-    machines_client::{
-        by_id, could_not, could_not_say,
-        labels::{grant_sentence, Clock, Reader},
-        listen_quietly, listening_notes, machines, older_daemon,
-        steps::{change_access, list, unlink_machine},
-        wait_for, WAIT_POLL,
-    },
-    machines_sync::View,
+use crate::cli::MachinesCommand;
+use rho_daemon_link::daemon::ConnectAs;
+use rho_daemon_link::daemon_connect::{self, Reach};
+use rho_daemon_link::machines_client::{
+    by_id, could_not, could_not_say,
+    labels::{grant_sentence, Clock, Reader},
+    listen_quietly, listening_notes, machines, older_daemon,
+    steps::{change_access, list, unlink_machine},
+    wait_for, WAIT_POLL,
 };
-use crate::{cli::MachinesCommand, daemon::ConnectAs};
+use rho_daemon_link::machines_sync::View;
 use sync_text::SyncState;
 use text::Listing;
 

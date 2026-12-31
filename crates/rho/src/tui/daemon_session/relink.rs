@@ -2,6 +2,7 @@
 //! restarted, or runs again after it stopped: what the reattach asks for and
 //! what it comes back with.
 
+use crate::tui::daemon_failure::{ask_on, reach, reach_running};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use rho_protocol::{
@@ -18,15 +19,13 @@ use super::{
     tool_sources::ToolSources,
     Attachment, DaemonSettings,
 };
-use crate::{
-    app::daemon_client::{Daemon, Link, Routed, SettingsChange},
-    tui::{
-        daemon_failure::DaemonFailure,
-        daemon_launch::DaemonLaunch,
-        daemon_requests::DaemonRequests,
-        daemon_settings_read::{load_settings, route_settings},
-    },
+use crate::tui::{
+    daemon_failure::DaemonFailure,
+    daemon_launch::DaemonLaunch,
+    daemon_requests::DaemonRequests,
+    daemon_settings_read::{load_settings, route_settings},
 };
+use rho_daemon_link::daemon_client::{Daemon, Link, Routed, SettingsChange};
 
 /// How often a session whose daemon stopped looks for one that runs.
 //
@@ -121,9 +120,9 @@ impl Relink {
         }
         // A daemon that failed to come back resets the connections that
         // waited for it; the second try starts a new daemon.
-        let link = match self.daemon.reach().await {
+        let link = match reach(&self.daemon).await {
             Ok(link) => link,
-            Err(_) => self.daemon.reach().await?,
+            Err(_) => reach(&self.daemon).await?,
         };
         self.attach_on(link).await
     }
@@ -146,9 +145,9 @@ impl Relink {
         loop {
             let starts = wanted.is_cancelled();
             let link = if starts {
-                self.daemon.reach().await
+                reach(&self.daemon).await
             } else {
-                self.daemon.reach_running().await
+                reach_running(&self.daemon).await
             };
             let reattached = match link {
                 Ok(link) => self.attach_on(link).await,
@@ -177,7 +176,7 @@ impl Relink {
         let routed = daemon.route_channel(id);
         let settings_changes = route_settings(daemon);
         let settings = load_settings(&link).await;
-        match link.ask::<SessionAttachQueried>(params).await {
+        match ask_on::<SessionAttachQueried>(&link, params).await {
             Ok(answer) => Ok(Reattached {
                 answer,
                 relinked: Some(Relinked {
@@ -232,7 +231,7 @@ impl Relink {
                         after: None,
                         ..params.params.clone()
                     });
-                    let answer = link.ask::<SessionAttachQueried>(&attach).await?;
+                    let answer = ask_on::<SessionAttachQueried>(&link, &attach).await?;
                     Ok(Reattached {
                         answer,
                         relinked: Some(Relinked {

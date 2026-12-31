@@ -1,5 +1,6 @@
 //! Letting go of a session the TUI follows no longer.
 
+use crate::tui::daemon_failure::ask_on;
 use rho_protocol::{methods::SessionDetach, DaemonFeature, SessionDetachParams};
 
 use super::{DaemonSession, Target};
@@ -36,8 +37,6 @@ impl DaemonSession {
         let Target::Attached { link, session } = self.target.borrow().clone() else {
             return;
         };
-        let _ = link
-            .ask::<SessionDetach>(&SessionDetachParams { session })
-            .await;
+        let _ = ask_on::<SessionDetach>(&link, &SessionDetachParams { session }).await;
     }
 }

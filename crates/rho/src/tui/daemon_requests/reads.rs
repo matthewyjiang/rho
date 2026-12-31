@@ -1,6 +1,7 @@
 //! The control worker's reads: requests that change nothing, so they go
 //! at once rather than one after another.
 
+use crate::tui::daemon_failure::ask_on;
 use std::future::Future;
 
 use futures_util::{stream::FuturesUnordered, StreamExt};
@@ -16,13 +17,12 @@ use super::{
     jobs_follow::JobsFollow, on_attachment, report_answer, settle::with_client, Change, Control,
     Target, LOST,
 };
-use crate::{
-    app::{daemon_client::Daemon, machines_sync::View},
-    tui::{
-        daemon_background::BackgroundUpdate, daemon_events::DaemonView,
-        missing_hooks::MissingHooksOf, sync_state::SyncUpdate,
-    },
+use crate::tui::{
+    daemon_background::BackgroundUpdate, daemon_events::DaemonView, missing_hooks::MissingHooksOf,
+    sync_state::SyncUpdate,
 };
+use rho_daemon_link::daemon_client::Daemon;
+use rho_daemon_link::machines_sync::View;
 
 /// A control request that only reads; its answer arrives as a view.
 #[derive(Debug, PartialEq)]
@@ -73,8 +73,11 @@ impl Read {
                 let answer = on_attachment(&mut target, |link, session| {
                     let output = output.clone();
                     async move {
-                        link.ask::<SessionProcesses>(&SessionProcessesParams { session, output })
-                            .await
+                        ask_on::<SessionProcesses>(
+                            &link,
+                            &SessionProcessesParams { session, output },
+                        )
+                        .await
                     }
                 })
                 .await;
@@ -88,8 +91,11 @@ impl Read {
             }
             Self::BackgroundEnded => {
                 let answer = on_attachment(&mut target, |link, session| async move {
-                    link.ask::<SessionBackgroundEnded>(&SessionBackgroundEndedParams::new(session))
-                        .await
+                    ask_on::<SessionBackgroundEnded>(
+                        &link,
+                        &SessionBackgroundEndedParams::new(session),
+                    )
+                    .await
                 })
                 .await;
                 DaemonView::Background(BackgroundUpdate::Ended(match answer {
@@ -113,8 +119,7 @@ impl Read {
             },
             Self::Inspect(report) => {
                 let answer = on_attachment(&mut target, |link, session| async move {
-                    link.ask::<SessionInspect>(&SessionInspectParams { session, report })
-                        .await
+                    ask_on::<SessionInspect>(&link, &SessionInspectParams { session, report }).await
                 })
                 .await;
                 DaemonView::Report {

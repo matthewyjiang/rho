@@ -16,10 +16,8 @@ use super::{
     trigger::{Category, Due},
     BridgeContext, Delivery, Notification, PushContext, Sent,
 };
-use crate::{
-    cli::DaemonPushCommand,
-    daemon::{ConnectAs, ConnectError, DaemonPaths},
-};
+use crate::cli::DaemonPushCommand;
+use rho_daemon_link::daemon::{ConnectAs, ConnectError, DaemonPaths};
 use rho_sessions::credential_store::DaemonCredentialStore;
 
 /// `rho daemon push`.
@@ -68,7 +66,7 @@ fn read_key(path: &Path) -> anyhow::Result<String> {
 /// fine, as the next reads it at start.
 async fn tell_daemon() -> anyhow::Result<()> {
     let paths = DaemonPaths::of_this_process()?;
-    let client = match crate::daemon::connect(&paths, ConnectAs::Frontend.hello()).await {
+    let client = match rho_daemon_link::daemon::connect(&paths, ConnectAs::Frontend.hello()).await {
         Ok(connection) => connection.client,
         Err(ConnectError::NotRunning) => {
             println!("no daemon is running; the next one starts with this setup");

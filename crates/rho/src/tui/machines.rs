@@ -26,13 +26,11 @@ use super::{
     text_input::{TextInput, TextInputTarget},
     App, ComposerMode, Entry, InlineChoice, InlineChoiceModal, InlineChoicePending, UiPicker,
 };
-use crate::app::{
-    daemon_client::Link,
-    machines_client::{
-        host_key::OfferedKey,
-        join::Others,
-        steps::{self, LinkCode, LinkFailure},
-    },
+use rho_daemon_link::daemon_client::Link;
+use rho_daemon_link::machines_client::{
+    host_key::OfferedKey,
+    join::Others,
+    steps::{self, LinkCode, LinkFailure},
 };
 use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 

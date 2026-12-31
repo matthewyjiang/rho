@@ -4,10 +4,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{AgentRuntime, HostService as _, RuntimeInstallParams};
 
 use super::*;
-use crate::{
-    app::daemon_host::{machine::Machine, machine_test_support::caller},
-    daemon::Ending,
-};
+use crate::app::daemon_host::{machine::Machine, machine_test_support::caller};
+use rho_daemon_link::daemon::Ending;
 use rho_other_agents::claude_runtime::{
     executable::{resolve_in, Missing},
     install::test_support::{Login, RUNS},

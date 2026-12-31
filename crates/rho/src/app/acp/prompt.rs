@@ -149,7 +149,7 @@ impl Adapter {
         let Some(key) = place.key() else {
             return Ok(None);
         };
-        let link = self.daemon.link().await.map_err(AcpError::from)?;
+        let link = self.daemon.link().await.map_err(daemon::unreachable)?;
         if !link.answers_retries() {
             return Ok(None);
         }
@@ -172,7 +172,7 @@ impl Adapter {
         accept: &Arc<Mutex<Option<Accept>>>,
         insert: Insert<'_>,
     ) -> Result<Prompted, Refused> {
-        let link = self.daemon.link().await.map_err(AcpError::from)?;
+        let link = self.daemon.link().await.map_err(daemon::unreachable)?;
         let (outcome, ended) = oneshot::channel();
         let waiter = Waiter {
             outcome,

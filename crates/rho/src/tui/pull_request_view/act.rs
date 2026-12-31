@@ -1,6 +1,7 @@
 //! What a person does to a pull request in `/pr`, and how the daemon is asked
 //! to.
 
+use crate::tui::daemon_failure::ask;
 use std::sync::Arc;
 
 use rho_protocol::{
@@ -10,7 +11,7 @@ use rho_protocol::{
 };
 
 use super::super::pull_requests::{Answer, Subject};
-use crate::app::daemon_client::Daemon;
+use rho_daemon_link::daemon_client::Daemon;
 
 /// One act, on the pull request it names whatever the view shows by then.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,7 +100,7 @@ impl Act {
             }
             (Self::Link(text), Subject::Session(session)) => {
                 let params = SessionPullRequestLinkParams::new(session, text);
-                match daemon.ask::<SessionPullRequestLink>(&params).await {
+                match ask::<SessionPullRequestLink>(&daemon, &params).await {
                     Ok(linked) => (
                         Ok(format!("linked #{}", linked.pull_request.number)),
                         Some(Answer::of(linked.pull_requests)),
@@ -110,7 +111,7 @@ impl Act {
             }
             (Self::Unlink { id, url, .. }, Subject::Session(session)) => {
                 let params = SessionPullRequestUnlinkParams::new(session, url);
-                match daemon.ask::<SessionPullRequestUnlink>(&params).await {
+                match ask::<SessionPullRequestUnlink>(&daemon, &params).await {
                     Ok(unlinked) => (
                         Ok(format!("unlinked #{}", id.number)),
                         Some(Answer::of(unlinked.pull_requests)),
@@ -130,7 +131,7 @@ impl Act {
             ) => {
                 let params =
                     ForgeActParams::new(id.clone(), action.clone()).with_seen(seen.clone());
-                let acted = daemon.ask::<ForgeAct>(&params).await;
+                let acted = ask::<ForgeAct>(&daemon, &params).await;
                 // Also when the forge refused: a push since may be why.
                 let answer = subject
                     .show(&daemon, target.clone(), PullRequestRead::Fresh)

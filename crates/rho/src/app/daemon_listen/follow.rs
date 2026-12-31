@@ -18,7 +18,7 @@ use super::{
     state::{NetworkNow, NetworkState},
     Listening, Network,
 };
-use crate::daemon::{DaemonPaths, Ending, Pipes, Shutdown};
+use rho_daemon_link::daemon::{DaemonPaths, Ending, Pipes, Shutdown};
 
 /// How often the record is read again.
 //

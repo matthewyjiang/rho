@@ -11,7 +11,7 @@ use rho_protocol::{
     Cursor, JobState, Replay, Seq, SessionAttachResponse, SessionEvent, TurnId, TurnOutcome,
 };
 
-use crate::app::daemon_client::{Part, StreamPosition};
+use rho_daemon_link::daemon_client::{Part, StreamPosition};
 
 /// How the turn an attachment followed ended.
 #[derive(Clone, Debug, PartialEq, Eq)]

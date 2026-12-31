@@ -12,9 +12,9 @@ use rho_protocol::{
     WorktreeInFolder, WorktreeListParams, WorktreePruneParams, WorktreeReport, WorktreeVerdict,
 };
 
-use super::daemon_connect::{self, Reach};
 use crate::cli::WorktreesCommand;
-use crate::daemon::ConnectAs;
+use rho_daemon_link::daemon::ConnectAs;
+use rho_daemon_link::daemon_connect::{self, Reach};
 
 mod delete;
 

@@ -4,10 +4,8 @@ use rho_protocol::{BuildId, Client, ClientEnvironment, ClientHello, ClientInfo, 
 use serde_json::Map;
 
 use super::{act_on, ActError};
-use crate::{
-    app::session_control::{OutsideCaller, OutsideGrant},
-    daemon::{test_support::StubHost, Shutdown},
-};
+use crate::app::session_control::{OutsideCaller, OutsideGrant};
+use rho_daemon_link::daemon::{test_support::StubHost, Shutdown};
 use rho_sessions::app::session_policy::Limits;
 use rho_sessions::caller_context::{Access, CallerContext};
 use rho_sessions::session::command::Action;

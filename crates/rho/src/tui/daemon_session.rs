@@ -37,6 +37,7 @@
 //! receipt offers to resume a session once it is saved: resumed, titled, past
 //! its first prompt, or given context (`/remember`, a `!` command's output).
 
+use crate::tui::daemon_failure::{ask_on, reach};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -62,9 +63,9 @@ use super::{
     model_switch::LaunchSwitch,
     notification_card_render::fits_its_title,
 };
-use crate::{
-    app::daemon_client::{Daemon, Link, LoginEvent, Part, Routed, SettingsChange, StreamPosition},
-    daemon::DAEMON_RESTART_TIMEOUT,
+use rho_daemon_link::daemon::DAEMON_RESTART_TIMEOUT;
+use rho_daemon_link::daemon_client::{
+    Daemon, Link, LoginEvent, Part, Routed, SettingsChange, StreamPosition,
 };
 use rho_sessions::{
     app::{available_auths, DraftOptions, SettingOrigins},
@@ -281,7 +282,7 @@ impl DaemonSession {
     pub(in crate::tui) fn ended_for_tests(cwd: PathBuf) -> Self {
         use rho_protocol::{JobState, Replay};
 
-        let response = crate::app::daemon_client::test_support::attach_response(
+        let response = rho_daemon_link::daemon_client::test_support::attach_response(
             Replay::Reset,
             /*replay_events*/ 0,
             JobState::Idle,
@@ -602,7 +603,7 @@ impl DaemonSession {
                         // A lost connection never sends prompts or answers on
                         // a new unseen attachment.
                         let link = daemon.current().await.context(LOST)?;
-                        let answer = link.ask::<SessionAttachQueried>(&params).await?;
+                        let answer = ask_on::<SessionAttachQueried>(&link, &params).await?;
                         Ok(Reattached {
                             answer,
                             relinked: None,
@@ -682,7 +683,7 @@ impl DaemonSession {
     /// daemon's, connecting again when it closed.
     pub(super) async fn connected_link(&self) -> anyhow::Result<Arc<Link>> {
         if matches!(*self.target.borrow(), Target::Unopened) {
-            return Ok(self.daemon.reach().await?);
+            return Ok(reach(&self.daemon).await?);
         }
         self.live_link()
     }

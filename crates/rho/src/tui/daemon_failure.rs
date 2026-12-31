@@ -1,43 +1,39 @@
 //! How the TUI asks the daemon for something, and why that failed.
 //! `ClientError`'s own words name the protocol method and error code, for
 //! logs and other clients; a person reads the daemon's reason alone. So the
-//! TUI sends its requests with [`Link::ask`] and [`Daemon::ask`], which
+//! TUI sends its requests with [`ask_on`] and [`ask`], which
 //! `scripts/architecture.json` holds it to, and any failure may be shown.
 
 use std::{fmt, sync::Arc};
 
 use rho_protocol::{methods::Method, ClientError, ErrorCode, TurnOutcome};
 
-use crate::app::daemon_client::{Daemon, DaemonError, Link};
+use rho_daemon_link::daemon_client::{Daemon, DaemonError, Link};
 
-impl Link {
-    /// Sends `M` on this connection.
-    pub(super) async fn ask<M: Method>(
-        &self,
-        params: &M::Params,
-    ) -> Result<M::Result, DaemonFailure> {
-        Ok(self.request::<M>(params).await?)
-    }
+/// Sends `M` on this connection.
+pub(super) async fn ask_on<M: Method>(
+    link: &Link,
+    params: &M::Params,
+) -> Result<M::Result, DaemonFailure> {
+    Ok(link.request::<M>(params).await?)
 }
 
-impl Daemon {
-    /// Sends `M` on the open connection, connecting first if needed.
-    pub(super) async fn ask<M: Method>(
-        &self,
-        params: &M::Params,
-    ) -> Result<M::Result, DaemonFailure> {
-        Ok(self.request::<M>(params).await?)
-    }
+/// Sends `M` on the open connection, connecting first if needed.
+pub(super) async fn ask<M: Method>(
+    daemon: &Daemon,
+    params: &M::Params,
+) -> Result<M::Result, DaemonFailure> {
+    Ok(daemon.request::<M>(params).await?)
+}
 
-    /// The open connection, connecting first if needed.
-    pub(super) async fn reach(&self) -> Result<Arc<Link>, DaemonFailure> {
-        Ok(self.link().await.map_err(DaemonError::from)?)
-    }
+/// The open connection, connecting first if needed.
+pub(super) async fn reach(daemon: &Daemon) -> Result<Arc<Link>, DaemonFailure> {
+    Ok(daemon.link().await.map_err(DaemonError::from)?)
+}
 
-    /// As [`Self::reach`], but never starts a daemon.
-    pub(super) async fn reach_running(&self) -> Result<Arc<Link>, DaemonFailure> {
-        Ok(self.running_link().await.map_err(DaemonError::from)?)
-    }
+/// As [`reach`], but never starts a daemon.
+pub(super) async fn reach_running(daemon: &Daemon) -> Result<Arc<Link>, DaemonFailure> {
+    Ok(daemon.running_link().await.map_err(DaemonError::from)?)
 }
 
 /// Why a request to the daemon failed; its `Display` is for a person, and

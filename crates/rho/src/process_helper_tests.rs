@@ -6,12 +6,12 @@ use std::{fs, time::Duration};
 // Owner: process helper supervision.
 #[tokio::test]
 async fn a_running_daemon_keeps_a_command_nobody_connects_to() {
-    use crate::daemon::{acquire_lock, DaemonPaths};
+    use rho_daemon_link::daemon::{acquire_lock, DaemonPaths};
     for (version, state) in [
         (env!("CARGO_PKG_VERSION"), State::Exited),
         ("0.0.1", State::Terminated),
     ] {
-        let (run, daemon) = Run::offline(crate::daemon::runs_for);
+        let (run, daemon) = Run::offline(rho_daemon_link::daemon::runs_for);
         let home = run.home();
         let paths = DaemonPaths::resolve(&home, |_| None).unwrap();
         let _lock = acquire_lock(&paths).unwrap();

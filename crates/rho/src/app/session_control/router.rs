@@ -202,7 +202,7 @@ impl Reached<'_> {
             // Refused once the daemon ends, as its list would be.
             return tokio::select! {
                 biased;
-                () = crate::daemon::ending_here() => Err(ControlError::Stopping),
+                () = rho_daemon_link::daemon::ending_here() => Err(ControlError::Stopping),
                 () = std::future::ready(()) => Ok(Vec::new()),
             };
         }
@@ -316,7 +316,7 @@ pub(super) async fn unless_ending<T>(
     tokio::select! {
         biased;
         read = reading => read,
-        () = crate::daemon::ending_here() => Err(ControlError::Stopping),
+        () = rho_daemon_link::daemon::ending_here() => Err(ControlError::Stopping),
     }
 }
 

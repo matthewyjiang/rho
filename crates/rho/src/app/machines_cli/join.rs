@@ -32,7 +32,7 @@ use super::{
     by_id, could_not, could_not_say, devices, link, machines, need, pair, qr, reported_join_once,
     text, Clock, Reader, WAIT_POLL,
 };
-use crate::app::machines_client::{
+use rho_daemon_link::machines_client::{
     join::{LinkedAll, OtherMachine, OtherResult, Others, JOIN_WAIT},
     labels::{and_list, link_state},
     link::{minted_by, redeem},

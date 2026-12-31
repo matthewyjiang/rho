@@ -10,7 +10,7 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::CancellationToken;
 
 use super::{installs::Installs, machine::failed};
-use crate::daemon::Shutdown;
+use rho_daemon_link::daemon::Shutdown;
 use rho_other_agents::{
     agent_runtime::AgentRuntime,
     ambient::Ambient,

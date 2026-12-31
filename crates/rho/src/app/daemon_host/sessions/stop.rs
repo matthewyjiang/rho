@@ -9,7 +9,7 @@ use rho_protocol::{DetachReason, RpcError};
 use tokio::time::Instant;
 
 use super::{errors::stopping, LoadedSession, Sessions};
-use crate::daemon::Ending;
+use rho_daemon_link::daemon::Ending;
 
 /// How long the daemon's stop waits for its turns to save once it was
 /// asked to stop, before it records them interrupted and exits anyway. A

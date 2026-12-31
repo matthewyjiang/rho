@@ -68,14 +68,12 @@ use super::{
     relay::{AfterStop, Relay, Show, Stopped},
     requests,
 };
-use crate::app::{
-    acp::{
-        host_features::{HostFeatures, Toggles},
-        inputs::{AskGate, Asking},
-        updates::Updates,
-    },
-    daemon_client::Daemon,
+use crate::app::acp::{
+    host_features::{HostFeatures, Toggles},
+    inputs::{AskGate, Asking},
+    updates::Updates,
 };
+use rho_daemon_link::daemon_client::Daemon;
 
 /// The id a child session has on ACP: its own session's, or its run's
 /// when the daemon gave it none.

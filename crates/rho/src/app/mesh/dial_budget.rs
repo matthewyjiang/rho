@@ -19,7 +19,7 @@ use std::{
 
 use anyhow::Context as _;
 
-use crate::app::machines_client::{
+use rho_daemon_link::machines_client::{
     macos_firewall_commands::allow_path_rho_commands, CONNECT_TIMEOUT,
 };
 

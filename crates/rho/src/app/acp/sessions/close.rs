@@ -233,7 +233,7 @@ impl Adapter {
             unless_attached: false,
             work: close.delete_work(),
         };
-        let link = self.daemon.link().await?;
+        let link = self.daemon.link().await.map_err(daemon::unreachable)?;
         match link.request::<SessionDelete>(&params).await {
             Ok(_) => {}
             Err(error) if error.error_code() == Some(ErrorCode::SessionNotFound) => {}

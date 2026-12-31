@@ -42,7 +42,7 @@ use super::{
     http_upgrade::Drain,
     mcp_server::{self, token_store::Accounts, HttpMcp, Terms},
 };
-use crate::daemon::{DaemonPaths, Ending, Pipes, Shutdown};
+use rho_daemon_link::daemon::{DaemonPaths, Ending, Pipes, Shutdown};
 
 /// How long after an address could not be listened on it is tried again.
 //

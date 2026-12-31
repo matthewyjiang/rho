@@ -8,15 +8,10 @@ mod bot_cli;
 pub(crate) mod bot_links;
 mod cli_config;
 mod daemon_cli;
-// The TUI follows daemon sessions through it too (`tui::daemon_session`,
-// #1667).
-pub(crate) mod daemon_client;
-mod daemon_connect;
 mod daemon_foreground;
 mod daemon_host;
 mod daemon_http;
 mod daemon_listen;
-mod daemon_spawner;
 mod daemon_start_report;
 mod detach;
 mod doctor_cli;
@@ -30,8 +25,6 @@ mod inline_rows;
 mod interactive;
 mod login;
 mod machines_cli;
-pub(crate) mod machines_client;
-pub(crate) mod machines_sync;
 mod mcp_cli;
 mod mcp_server;
 mod mesh;

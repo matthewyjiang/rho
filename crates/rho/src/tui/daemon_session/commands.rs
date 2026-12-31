@@ -4,6 +4,7 @@
 //! ([`rho_protocol::SESSION_COMMANDS_REFRESH`]), without waiting for its
 //! turn; a draft lists them here, as it would open with them.
 
+use crate::tui::daemon_failure::ask_on;
 use std::future::Future;
 
 use rho_protocol::{
@@ -56,7 +57,7 @@ impl DaemonSession {
                 };
             }
             let answer = on_attachment(&mut target, |link, session| async move {
-                link.ask::<SessionCommandsRefresh>(&SessionCommandsRefreshParams::new(session))
+                ask_on::<SessionCommandsRefresh>(&link, &SessionCommandsRefreshParams::new(session))
                     .await
             })
             .await;

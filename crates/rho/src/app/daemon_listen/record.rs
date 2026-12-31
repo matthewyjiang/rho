@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::app::mcp_server::Settings;
 
 /// The record's file in the daemon's state directory
-/// ([`crate::daemon::DaemonPaths::state_dir`]).
+/// ([`rho_daemon_link::daemon::DaemonPaths::state_dir`]).
 const FILE: &str = "network.json";
 
 /// The version of the record this rho reads.

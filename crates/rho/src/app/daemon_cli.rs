@@ -1,7 +1,7 @@
 //! CLI handler for `rho daemon`.
 //!
 //! `rho daemon run` wires the daemon host (`app::daemon_host`) to the generic
-//! transport (`crate::daemon`). It reads the logging environment (`RHO_LOG`,
+//! transport (`rho_daemon_link::daemon`). It reads the logging environment (`RHO_LOG`,
 //! `JOURNAL_STREAM`); [`DaemonPaths::of_this_process`] reads where the
 //! daemon's files go (`RHO_HOME`, `XDG_RUNTIME_DIR`). `start` is the clients' ensure
 //! running path ([`connect`]) as a command; `status` and `stop` never start a
@@ -18,13 +18,12 @@ use rho_protocol::{
 use rho_sessions::credential_store;
 
 use super::{
-    daemon_connect::connect, daemon_foreground::run_foreground, daemon_host::UNLOAD_IDLE_AFTER,
-    daemon_http, daemon_start_report::StartReport,
+    daemon_foreground::run_foreground, daemon_host::UNLOAD_IDLE_AFTER, daemon_http,
+    daemon_start_report::StartReport,
 };
-use crate::{
-    cli::{Cli, Command, DaemonCommand},
-    daemon::{self, AfterStop, ConnectAs, DaemonPaths, DAEMON_RESTART_TIMEOUT},
-};
+use crate::cli::{Cli, Command, DaemonCommand};
+use rho_daemon_link::daemon::{self, AfterStop, ConnectAs, DaemonPaths, DAEMON_RESTART_TIMEOUT};
+use rho_daemon_link::daemon_connect::connect;
 
 pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Result<()> {
     let paths = DaemonPaths::of_this_process()?;
@@ -339,13 +338,14 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
         ),
     };
     let daemon = hello.daemon;
-    let still = if crate::update::version_is_newer(env!("CARGO_PKG_VERSION"), &daemon.version) {
-        Some(daemon.version.clone())
-    } else {
-        hello
-            .skew
-            .map(|_| format!("another build ({})", daemon.build))
-    };
+    let still =
+        if rho_daemon_link::version::version_is_newer(env!("CARGO_PKG_VERSION"), &daemon.version) {
+            Some(daemon.version.clone())
+        } else {
+            hello
+                .skew
+                .map(|_| format!("another build ({})", daemon.build))
+        };
     if let Some(still) = still {
         let started = replace(paths).await?;
         println!(

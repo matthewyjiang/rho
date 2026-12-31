@@ -18,7 +18,7 @@ use rho_protocol::{
     SettingValue, ValueSource,
 };
 
-use crate::app::machines_sync::View;
+use rho_daemon_link::machines_sync::View;
 
 use super::{
     config_row::ConfigRow, picker::PickerDetail, sync_state::SyncReading, PickerBadge,

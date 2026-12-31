@@ -12,7 +12,7 @@ use rho_browser::manager::{Executable, Manager, ManagerError};
 use rho_browser::Sandbox;
 
 use crate::cli::{BrowserCommand, Cli};
-use crate::daemon::DaemonPaths;
+use rho_daemon_link::daemon::DaemonPaths;
 use rho_sessions::app::config_repository::ConfigRepository;
 use rho_sessions::browser::start;
 

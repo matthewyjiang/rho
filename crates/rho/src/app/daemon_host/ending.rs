@@ -6,7 +6,7 @@ use rho_protocol::methods::DetachReason;
 use tokio::time::Instant;
 
 use super::{sessions::drain_timeout, DaemonHost};
-use crate::daemon::Ending;
+use rho_daemon_link::daemon::Ending;
 
 impl DaemonHost {
     /// Starts the daemon's stop: refuses new sessions and prompts, detaches

@@ -19,6 +19,7 @@
 //! fork's turn, if one runs, then deletes the fork once the turn ended, as
 //! the daemon deletes no session mid-turn.
 
+use crate::tui::daemon_failure::ask;
 use std::{collections::HashSet, sync::Arc};
 
 use rho_protocol::{
@@ -33,10 +34,8 @@ use rho_protocol::{
 };
 use tokio::sync::mpsc;
 
-use crate::{
-    app::daemon_client::{Daemon, Part, Routed, StreamPosition},
-    tui::approval::ApprovalPrompt,
-};
+use crate::tui::approval::ApprovalPrompt;
+use rho_daemon_link::daemon_client::{Daemon, Part, Routed, StreamPosition};
 use rho_sessions::hooks::MissingHookView;
 
 /// Why the aside denies an approval, which the model hears and the overlay
@@ -228,26 +227,28 @@ async fn open(
 ) -> anyhow::Result<(Fork, Vec<MissingHookView>)> {
     let mut memory_only = setup.clone();
     memory_only.without.insert(SessionPart::Saving);
-    let forked = daemon
-        .ask::<SessionFork>(&SessionForkParams {
+    let forked = ask::<SessionFork>(
+        daemon,
+        &SessionForkParams {
             session: parent.clone(),
             environment: ClientEnvironment::of_this_process(),
             setup: memory_only,
-        })
-        .await?;
+        },
+    )
+    .await?;
     let id = forked.session;
     let routed = daemon.route_channel(&id);
-    let attached = daemon
-        .ask::<SessionAttachQueried>(
-            &SessionAttachParams {
-                session: id.clone(),
-                after: None,
-                environment: ClientEnvironment::of_this_process(),
-                setup: setup.clone(),
-            }
-            .into(),
-        )
-        .await;
+    let attached = ask::<SessionAttachQueried>(
+        daemon,
+        &SessionAttachParams {
+            session: id.clone(),
+            after: None,
+            environment: ClientEnvironment::of_this_process(),
+            setup: setup.clone(),
+        }
+        .into(),
+    )
+    .await;
     match attached {
         Ok(answer) => {
             let fork = Fork {
@@ -268,8 +269,9 @@ async fn open(
 }
 
 async fn send_prompt(daemon: &Daemon, id: &SessionId, prompt: String) -> anyhow::Result<()> {
-    daemon
-        .ask::<SessionPrompt>(&SessionPromptParams {
+    ask::<SessionPrompt>(
+        daemon,
+        &SessionPromptParams {
             session: id.clone(),
             content: vec![ContentBlock::Text { text: prompt }],
             timeout_ms: None,
@@ -277,29 +279,34 @@ async fn send_prompt(daemon: &Daemon, id: &SessionId, prompt: String) -> anyhow:
             grant: None,
             idempotency_key: None,
             author: Default::default(),
-        })
-        .await?;
+        },
+    )
+    .await?;
     Ok(())
 }
 
 async fn cancel(daemon: &Daemon, id: &SessionId) {
-    let _ = daemon
-        .ask::<SessionCancel>(&SessionCancelParams {
+    let _ = ask::<SessionCancel>(
+        daemon,
+        &SessionCancelParams {
             session: id.clone(),
-        })
-        .await;
+        },
+    )
+    .await;
 }
 
 /// Deletes the fork now. One the delete misses is memory-only all the same:
 /// the daemon discards it once it is idle and nothing follows it.
 async fn delete(daemon: &Daemon, id: &SessionId) {
-    if let Err(error) = daemon
-        .ask::<SessionDelete>(&SessionDeleteParams {
+    if let Err(error) = ask::<SessionDelete>(
+        daemon,
+        &SessionDeleteParams {
             session: id.clone(),
             unless_attached: false,
             work: rho_protocol::DeleteWork::Refuse,
-        })
-        .await
+        },
+    )
+    .await
     {
         tracing::debug!(?error, session = %id, "could not delete side chat fork");
     }
@@ -408,13 +415,15 @@ async fn refuse(daemon: &Daemon, id: &SessionId, request: InputRequest) -> Optio
         _ => return None,
     };
     // A request that closed meanwhile needs no answer.
-    let _ = daemon
-        .ask::<SessionAnswer>(&SessionAnswerParams {
+    let _ = ask::<SessionAnswer>(
+        daemon,
+        &SessionAnswerParams {
             session: id.clone(),
             request: request.id,
             answer,
-        })
-        .await;
+        },
+    )
+    .await;
     shown
 }
 

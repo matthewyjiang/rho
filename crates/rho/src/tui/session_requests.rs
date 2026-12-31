@@ -1,6 +1,7 @@
 //! What a list of sessions asks the daemon to do with one this TUI does not
 //! follow: hand it a message, or start another.
 
+use crate::tui::daemon_failure::{ask, reach};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -13,7 +14,7 @@ use rho_protocol::{
 };
 
 use super::{daemon_failure::DaemonFailure, daemon_launch::DaemonLaunch};
-use crate::app::daemon_client::Daemon;
+use rho_daemon_link::daemon_client::Daemon;
 
 /// Hands `text` to `session`: the turn under way reads it, else it starts the
 /// next. Returns whether the daemon can have a turn read it; an earlier one
@@ -23,7 +24,7 @@ pub(super) async fn message(
     session: SessionId,
     text: String,
 ) -> Result<bool, DaemonFailure> {
-    let steers = daemon.reach().await?.names(DaemonFeature::PromptSteers);
+    let steers = reach(&daemon).await?.names(DaemonFeature::PromptSteers);
     send(&daemon, prompt_of(session, text).steering()).await?;
     Ok(steers)
 }
@@ -52,7 +53,9 @@ fn prompt_of(session: SessionId, text: String) -> SessionPromptQuery {
 async fn send(daemon: &Daemon, query: SessionPromptQuery) -> Result<(), DaemonFailure> {
     // Nothing here shows what the session would warn of.
     let query = query.unattended();
-    daemon.ask::<SessionPromptQueried>(&query).await.map(|_| ())
+    ask::<SessionPromptQueried>(daemon, &query)
+        .await
+        .map(|_| ())
 }
 
 /// What opens a session in `workspace`, in a git worktree of its own there
@@ -94,7 +97,7 @@ pub(super) fn new_session(
 pub(super) async fn open(daemon: &Daemon, params: &SessionNewParams) -> anyhow::Result<SessionId> {
     // Nothing here shows what the session would warn of.
     let query = SessionNewQuery::from(params.clone()).unattended();
-    let opened = daemon.ask::<SessionNewQueried>(&query).await?;
+    let opened = ask::<SessionNewQueried>(daemon, &query).await?;
     // Nothing runs in a checkout the person kept it out of.
     rho_sessions::worktree::require(params.worktree, opened.worktree.as_ref())?;
     Ok(opened.session)

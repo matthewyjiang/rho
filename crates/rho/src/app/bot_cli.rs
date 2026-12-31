@@ -20,15 +20,13 @@ use rho_providers::auth::browser::{self, BrowserAvailability};
 
 use super::automation::AutomationExit;
 use super::{
-    daemon_connect::{self, Reach},
     inline_rows::{choose, Turn},
     secret_input,
 };
-use crate::{
-    cli::{BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName},
-    daemon::{ConnectAs, Connection},
-};
+use crate::cli::{BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName};
 use rho_bot::Refused;
+use rho_daemon_link::daemon::{ConnectAs, Connection};
+use rho_daemon_link::daemon_connect::{self, Reach};
 use rho_other_agents::paths::shown_folder;
 use rho_sessions::app::automation_protocol::TerminalReason;
 use rho_sessions::caller_context::SESSION_ID_ENV;

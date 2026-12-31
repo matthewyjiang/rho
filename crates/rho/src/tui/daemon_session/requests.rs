@@ -5,13 +5,11 @@
 
 use anyhow::Context as _;
 
-use crate::{
-    app::daemon_client,
-    tui::{
-        daemon_requests::{DaemonRequests, SettingsWords, SyncChange},
-        missing_hooks::MissingHooksOf,
-    },
+use crate::tui::{
+    daemon_requests::{DaemonRequests, SettingsWords, SyncChange},
+    missing_hooks::MissingHooksOf,
 };
+use rho_daemon_link::daemon_client;
 
 use super::{DaemonSession, Target, ToolSources, LOST, NOT_OPENED};
 

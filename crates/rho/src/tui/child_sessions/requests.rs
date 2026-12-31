@@ -1,3 +1,4 @@
+use crate::tui::daemon_failure::ask_on;
 use std::num::NonZeroU32;
 
 use rho_protocol::{
@@ -35,13 +36,15 @@ impl Edit {
                     Self::Reasoning(level) => SessionChange::StartedSessionReasoning { level },
                     Self::Mode(mode) => SessionChange::StartedSessionPermissionMode { mode },
                     Self::Inherit => {
-                        return link
-                            .ask::<SessionStartedInherit>(&SessionStartedInheritParams { session })
-                            .await
-                            .map(|_| ())
+                        return ask_on::<SessionStartedInherit>(
+                            &link,
+                            &SessionStartedInheritParams { session },
+                        )
+                        .await
+                        .map(|_| ())
                     }
                 };
-                link.ask::<SessionConfigure>(&SessionConfigureParams { session, change })
+                ask_on::<SessionConfigure>(&link, &SessionConfigureParams { session, change })
                     .await
                     .map(|_| ())
             }
@@ -66,7 +69,7 @@ impl Lookup {
                             limit: NonZeroU32::new(PAGE),
                         };
                         loop {
-                            let page = link.ask::<SessionList>(&params).await?;
+                            let page = ask_on::<SessionList>(&link, &params).await?;
                             if let Some(found) = page.sessions.into_iter().find(|s| s.session == id)
                             {
                                 return Ok(found.title.filter(|s| !s.trim().is_empty()));
@@ -83,9 +86,10 @@ impl Lookup {
             }
             Self::Runtimes => {
                 let result = on_attachment(target, |link, _| async move {
-                    link.ask::<RuntimeList>(&RuntimeListParams::new(
-                        ClientEnvironment::of_this_process(),
-                    ))
+                    ask_on::<RuntimeList>(
+                        &link,
+                        &RuntimeListParams::new(ClientEnvironment::of_this_process()),
+                    )
                     .await
                 })
                 .await;

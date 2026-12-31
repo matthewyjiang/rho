@@ -16,8 +16,8 @@ use rho_protocol::{
 };
 
 use super::{could_not, could_not_say, devices, go_ahead, linked, machines, need, text};
-use crate::app::machines_client::labels::and_list;
 use crate::cli::VouchSetting;
+use rho_daemon_link::machines_client::labels::and_list;
 
 /// `rho machines unpair DEVICE --everywhere`: revokes the device on this
 /// machine at once and on every machine linked with it as each is

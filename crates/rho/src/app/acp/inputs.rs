@@ -41,7 +41,7 @@ use super::{
     permission::{self, Card},
     AcpClientPort,
 };
-use crate::app::daemon_client::Daemon;
+use rho_daemon_link::daemon_client::Daemon;
 
 /// What every input task of a session shares.
 #[derive(Clone)]

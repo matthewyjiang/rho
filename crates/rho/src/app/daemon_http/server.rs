@@ -39,25 +39,23 @@ use super::{
     redeem::{Redeemer, PAIR_ENDPOINT},
     tokens::DaemonTokenSet,
 };
-use crate::{
-    app::{
-        http_connection::{self, Body, HalfSent},
-        http_guard::{
-            bearer_token, check_host, check_origin, is_private, own_hosts, AllowedHost,
-            AllowedOrigin, Refusal, LOOPBACK_HOSTS,
-        },
-        http_newcomers::{Newcomers, Progress},
-        http_refusal_log::RefusalLog,
-        http_upgrade::{adopted_listener, Drain, Upgrade},
-        mcp_server::{shared_reads::SharedReads, token_store::Accounts},
-        mesh::{
-            link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
-            store::LinkSet,
-        },
-        server_log::ServerLog,
+use crate::app::{
+    http_connection::{self, Body, HalfSent},
+    http_guard::{
+        bearer_token, check_host, check_origin, is_private, own_hosts, AllowedHost, AllowedOrigin,
+        Refusal, LOOPBACK_HOSTS,
     },
-    daemon::Opener,
+    http_newcomers::{Newcomers, Progress},
+    http_refusal_log::RefusalLog,
+    http_upgrade::{adopted_listener, Drain, Upgrade},
+    mcp_server::{shared_reads::SharedReads, token_store::Accounts},
+    mesh::{
+        link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
+        store::LinkSet,
+    },
+    server_log::ServerLog,
 };
+use rho_daemon_link::daemon::Opener;
 
 /// The log of `rho daemon serve --http`.
 const LOG: ServerLog = ServerLog::Stderr("rho daemon serve");
@@ -115,7 +113,7 @@ pub(super) trait DaemonConnector: Send + Sync + 'static {
     fn connect(&self, opener: &Opener) -> BoxFuture<anyhow::Result<Self::Stream>>;
 
     /// A fresh stream to the local daemon that opened as a reverse channel
-    /// to linked machine `peer` (`crate::daemon::reverse`), on which the
+    /// to linked machine `peer` (`rho_daemon_link::daemon::reverse`), on which the
     /// daemon is the client. `peer` is the machine whose token signed in.
     fn connect_reverse(&self, peer: DaemonIdentity) -> BoxFuture<anyhow::Result<Self::Stream>>;
 }
@@ -315,7 +313,7 @@ struct LocalDaemonConnector {
 }
 
 impl DaemonConnector for LocalDaemonConnector {
-    type Stream = crate::daemon::RawStream;
+    type Stream = rho_daemon_link::daemon::RawStream;
 
     // The daemon hears who `opener` is from the hello alone.
     fn connect(&self, _opener: &Opener) -> BoxFuture<anyhow::Result<Self::Stream>> {
@@ -329,17 +327,19 @@ impl DaemonConnector for LocalDaemonConnector {
             // Read once the daemon is reached, as it mints its key when it
             // binds.
             let key = tokio::task::spawn_blocking(|| {
-                let paths = crate::daemon::DaemonPaths::of_this_process()?;
-                crate::daemon::reverse::ReverseKey::read(&paths.reverse_key).with_context(|| {
-                    format!(
-                        "could not read the daemon's reverse channel key at {}",
-                        paths.reverse_key.display()
-                    )
-                })
+                let paths = rho_daemon_link::daemon::DaemonPaths::of_this_process()?;
+                rho_daemon_link::daemon::reverse::ReverseKey::read(&paths.reverse_key).with_context(
+                    || {
+                        format!(
+                            "could not read the daemon's reverse channel key at {}",
+                            paths.reverse_key.display()
+                        )
+                    },
+                )
             })
             .await??;
             stream
-                .write_all(&crate::daemon::reverse::opening(&key, &peer))
+                .write_all(&rho_daemon_link::daemon::reverse::opening(&key, &peer))
                 .await
                 .context("could not hand the daemon a reverse channel")?;
             Ok(stream)
@@ -348,8 +348,8 @@ impl DaemonConnector for LocalDaemonConnector {
 }
 
 impl LocalDaemonConnector {
-    fn reach(&self) -> BoxFuture<anyhow::Result<crate::daemon::RawStream>> {
-        Box::pin(crate::app::daemon_connect::connect_raw_or_start(
+    fn reach(&self) -> BoxFuture<anyhow::Result<rho_daemon_link::daemon::RawStream>> {
+        Box::pin(rho_daemon_link::daemon_connect::connect_raw_or_start(
             self.executable.clone(),
         ))
     }
@@ -526,10 +526,10 @@ pub(crate) async fn serve_http(
         );
     }
     let allowed = Allowed::on(ip, &options.allowed_hosts, &options.allowed_origins)?;
-    let state_dir = crate::daemon::DaemonPaths::of_this_process()
+    let state_dir = rho_daemon_link::daemon::DaemonPaths::of_this_process()
         .context("could not find the rho home's daemon state")?
         .state_dir;
-    crate::daemon::raise_open_file_limit();
+    rho_daemon_link::daemon::raise_open_file_limit();
     let listener = match options.inherited_listener {
         Some(socket) => adopted_listener(socket, options.address)?,
         None => {

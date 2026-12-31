@@ -10,7 +10,6 @@ use rho_protocol::{
 };
 
 use super::{ConfigPage, SettingsUpdate};
-use crate::app::machines_sync::View;
 use crate::tui::{
     advisor_status::AdvisorStatus,
     config_row::ConfigRow,
@@ -23,6 +22,7 @@ use crate::tui::{
     text_input::TextInput,
 };
 use crate::tui::{daemon_settings::SettingsNamespace, App, ComposerMode, UiPicker};
+use rho_daemon_link::machines_sync::View;
 
 // Covers: once the daemon's settings are read, every advisor surface shows
 // them, not the config the TUI started with, which `/advisor` and `/config`

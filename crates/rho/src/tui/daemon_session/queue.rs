@@ -2,6 +2,7 @@
 //! ([`rho_protocol::SessionQueue`]): reading a message in full and taking one
 //! out. `prompt` adds one, and what waits arrives as `DaemonView::Queue`.
 
+use crate::tui::daemon_failure::ask_on;
 use rho_protocol::{
     methods::{SessionQueueRead, SessionQueueRemove},
     ContentBlock, DaemonFeature, QueueRemoval, SessionQueueMessageParams, TurnId,
@@ -41,7 +42,7 @@ impl DaemonSession {
         turn: &TurnId,
     ) -> anyhow::Result<Vec<ContentBlock>> {
         let params = SessionQueueMessageParams::new(self.opened_id()?, turn.clone());
-        let answer = self.live_link()?.ask::<SessionQueueRead>(&params).await?;
+        let answer = ask_on::<SessionQueueRead>(self.live_link()?.as_ref(), &params).await?;
         Ok(answer.content)
     }
 
@@ -51,7 +52,7 @@ impl DaemonSession {
         turn: &TurnId,
     ) -> anyhow::Result<QueueRemoval> {
         let params = SessionQueueMessageParams::new(self.opened_id()?, turn.clone());
-        let answer = self.live_link()?.ask::<SessionQueueRemove>(&params).await?;
+        let answer = ask_on::<SessionQueueRemove>(self.live_link()?.as_ref(), &params).await?;
         Ok(answer.outcome)
     }
 }

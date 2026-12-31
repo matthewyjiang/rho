@@ -17,13 +17,9 @@ use super::{
     App, Entry, InlineChoice, InlineChoicePending, PickerBadge, PickerBadgeTone, PickerItem,
     UiPicker,
 };
-use crate::{
-    app::{
-        machines_client::labels::and_list,
-        machines_sync::{is_near, NoRestore, Setting, Standing, Stop, View},
-    },
-    tui::inline_choice::InlineChoiceOption,
-};
+use crate::tui::inline_choice::InlineChoiceOption;
+use rho_daemon_link::machines_client::labels::and_list;
+use rho_daemon_link::machines_sync::{is_near, NoRestore, Setting, Standing, Stop, View};
 
 /// A row about syncing in `/machines`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

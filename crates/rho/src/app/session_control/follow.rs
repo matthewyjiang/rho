@@ -34,17 +34,13 @@ use super::{
     transcript::Transcript,
     ControlError,
 };
-use crate::{
-    app::{
-        daemon_connect::{self, Reach},
-        mesh::{
-            routes::{Busy, Route},
-            supervisor::PeerLink,
-        },
-    },
-    daemon::{ConnectAs, Connection},
+use crate::app::mesh::{
+    routes::{Busy, Route},
+    supervisor::PeerLink,
 };
 use rho_bot::asked_by_bot;
+use rho_daemon_link::daemon::{ConnectAs, Connection};
+use rho_daemon_link::daemon_connect::{self, Reach};
 use rho_sessions::app::session_runtime::IMPLEMENT_PLAN;
 
 /// Which daemon a follow connects to.
@@ -292,7 +288,7 @@ pub(super) async fn wait(
             }
         },
         () = tokio::time::sleep_until(deadline) => follow.now(),
-        () = crate::daemon::ending_here(), if linked => follow.now(),
+        () = rho_daemon_link::daemon::ending_here(), if linked => follow.now(),
     };
     follow.detach().await;
     Ok(result)

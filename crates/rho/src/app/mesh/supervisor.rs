@@ -94,7 +94,8 @@ use super::{
     store::{DialToken, LinkSet},
     vouch,
 };
-use crate::{app::daemon_http::host_environment, daemon::reverse::ReverseStream};
+use crate::app::daemon_http::host_environment;
+use rho_daemon_link::daemon::reverse::ReverseStream;
 use rho_sessions::app::{peer_sessions::Unlinker, unix_ms};
 
 /// The first wait before dialing again after a dial failed, doubled after

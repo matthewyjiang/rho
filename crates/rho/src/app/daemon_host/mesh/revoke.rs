@@ -36,21 +36,19 @@ use rho_protocol::{
 use rho_providers::credentials::CredentialStore;
 
 use super::{load_links, Mesh, Reach};
-use crate::{
-    app::{
-        daemon_host::{
-            auth::off_workers, bridge_calls::log_failure, jobs::unix_now, mcp_secrets::store_error,
-        },
-        daemon_http::{bridge_store, devices},
-        mcp_server::token_store::Accounts,
-        mesh::{
-            outbox::{CommandStall, Outbox, OwedCommand},
-            peer_command::PeerCommand,
-            supervisor::Links,
-        },
+use crate::app::{
+    daemon_host::{
+        auth::off_workers, bridge_calls::log_failure, jobs::unix_now, mcp_secrets::store_error,
     },
-    daemon::DaemonPaths,
+    daemon_http::{bridge_store, devices},
+    mcp_server::token_store::Accounts,
+    mesh::{
+        outbox::{CommandStall, Outbox, OwedCommand},
+        peer_command::PeerCommand,
+        supervisor::Links,
+    },
 };
+use rho_daemon_link::daemon::DaemonPaths;
 
 impl Mesh {
     /// Answers `rho/mesh/device/revoke` for `caller`, which must be a

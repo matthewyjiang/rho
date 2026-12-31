@@ -32,8 +32,8 @@ use rho_protocol::ClientInfo;
 use tokio::sync::Notify;
 
 use super::{machine_update::Follow, DaemonHost};
-use crate::daemon::{Executable, ProbeError};
 use rho_atomic_file::FileIdentity;
+use rho_daemon_link::daemon::{Executable, ProbeError};
 
 /// How often the daemon checks whether its executable was replaced and,
 /// once it was, whether it is idle.
@@ -81,14 +81,13 @@ impl Upgrades {
     /// Notes the client a connection's hello named: a newer one wakes the
     /// watch, so the daemon looks for its replacement at once.
     pub(super) fn heard(&self, client: &ClientInfo) {
-        if !crate::update::version_is_newer(&client.version, env!("CARGO_PKG_VERSION")) {
+        if !rho_daemon_link::version::version_is_newer(&client.version, env!("CARGO_PKG_VERSION")) {
             return;
         }
         let mut newest = lock(&self.newer_client);
-        if newest
-            .as_deref()
-            .is_none_or(|newest| crate::update::version_is_newer(&client.version, newest))
-        {
+        if newest.as_deref().is_none_or(|newest| {
+            rho_daemon_link::version::version_is_newer(&client.version, newest)
+        }) {
             *newest = Some(client.version.clone());
         }
         drop(newest);
@@ -244,7 +243,7 @@ trait Watched {
 /// runs the file at the daemon's path, so it begins only once the watch
 /// probed a rho there, also for an update that asked for one now: until
 /// then the check waits, as one without an update would. A probe can take
-/// [`crate::daemon::Executable::probe`]'s time, during which an update may
+/// [`rho_daemon_link::daemon::Executable::probe`]'s time, during which an update may
 /// start or settle, so the commitment looks at updates again.
 async fn at_check(watched: &mut impl Watched) -> Option<(Begin, Follow)> {
     let follow = watched.follow();

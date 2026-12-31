@@ -46,7 +46,7 @@ use crate::update::process_runs;
 use rho_sessions::credential_store::under_way;
 
 /// The record's file in the daemon's state directory
-/// ([`crate::daemon::DaemonPaths::state_dir`]).
+/// ([`rho_daemon_link::daemon::DaemonPaths::state_dir`]).
 const FILE: &str = "bridge-store.json";
 
 /// The record as saved.

@@ -41,7 +41,7 @@ use anyhow::Context as _;
 use rho_sdk::CancellationToken;
 use tokio::sync::{watch, Notify};
 
-use crate::daemon::Executable;
+use rho_daemon_link::daemon::Executable;
 
 /// The hidden flag that hands a re-executed server its listening socket.
 const LISTENER_FD_FLAG: &str = "--listener-fd";
@@ -126,7 +126,7 @@ impl Upgrade {
     /// Returns only with why that failed.
     pub(crate) fn relaunch(self, listener: TcpListener, version: &str) -> anyhow::Error {
         let running = env!("CARGO_PKG_VERSION");
-        let older = crate::update::version_is_newer(running, version);
+        let older = rho_daemon_link::version::version_is_newer(running, version);
         if older {
             eprintln!(
                 "{}: {version} is older than {running} and may not know how this server hands over; it listens anew",
@@ -166,7 +166,7 @@ pub(crate) fn move_to_copy(
     dir: &Path,
     args: impl Iterator<Item = OsString>,
 ) -> anyhow::Error {
-    let copy = match crate::daemon::stage_executable_copy(executable, dir) {
+    let copy = match rho_daemon_link::daemon::stage_executable_copy(executable, dir) {
         Ok(copy) => copy,
         Err(error) => {
             return anyhow::Error::new(error).context(format!(
@@ -219,7 +219,7 @@ pub(crate) async fn take_over(
 fn inherit_listener(fd: i32) -> io::Result<TcpListener> {
     #[cfg(unix)]
     {
-        let listener = TcpListener::from(crate::daemon::adopt(fd)?);
+        let listener = TcpListener::from(rho_daemon_link::daemon::adopt(fd)?);
         listener.local_addr()?;
         listener.set_nonblocking(true)?;
         Ok(listener)
@@ -239,7 +239,7 @@ async fn wait_for_predecessor(pid: u32) -> anyhow::Result<()> {
     #[cfg(windows)]
     {
         if let Err(error) =
-            tokio::task::spawn_blocking(move || crate::daemon::wait_for_exit(pid)).await?
+            tokio::task::spawn_blocking(move || rho_daemon_link::daemon::wait_for_exit(pid)).await?
         {
             eprintln!("rho: taking over anyway: {error}");
         }
@@ -413,7 +413,7 @@ mod unix {
     };
 
     use super::LISTENER_FD_FLAG;
-    use crate::daemon::{reap_exited_children, set_close_on_exec};
+    use rho_daemon_link::daemon::{reap_exited_children, set_close_on_exec};
 
     /// Re-executes `executable` as this process with `args`, handing it
     /// `handed`, the listening socket, if any; without one the exec closes

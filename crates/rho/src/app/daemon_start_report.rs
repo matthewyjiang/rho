@@ -7,8 +7,8 @@
 use rho_protocol::VersionMismatch;
 use serde::Serialize;
 
-use super::daemon_connect::Unreachable;
-use crate::daemon::Connection;
+use rho_daemon_link::daemon::Connection;
+use rho_daemon_link::daemon_connect::Unreachable;
 
 /// The one JSON object `rho daemon start --json` prints. Clients such as
 /// rho-ui parse it, so keep its field names stable.

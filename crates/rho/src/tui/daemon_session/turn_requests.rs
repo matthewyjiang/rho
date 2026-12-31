@@ -2,6 +2,7 @@
 //! and answering and holding its input requests. Only an
 //! opened session has a turn, so before the first prompt they ask nothing.
 
+use crate::tui::daemon_failure::ask_on;
 use rho_protocol::{
     methods::{SessionAnswer, SessionCancelQueried, SessionHold, SessionSurfaceAction},
     ErrorCode, InputAnswer, InputRequestId, SessionAnswerParams, SessionCancelParams,
@@ -22,10 +23,13 @@ impl DaemonSession {
             return Ok(());
         };
         let params = SessionCancelParams { session };
-        link.ask::<SessionCancelQueried>(&match self.shown_turn() {
-            Some(turn) => SessionCancelQuery::of_turn(params, turn),
-            None => params.into(),
-        })
+        ask_on::<SessionCancelQueried>(
+            &link,
+            &match self.shown_turn() {
+                Some(turn) => SessionCancelQuery::of_turn(params, turn),
+                None => params.into(),
+            },
+        )
         .await?;
         if let Following::Attached(attachment) = &mut self.following {
             attachment.events.shown_turn.stop_asked();
@@ -62,7 +66,7 @@ impl DaemonSession {
             answer,
         };
         let answered = match self.live_link() {
-            Ok(link) => link.ask::<SessionAnswer>(&params).await.map_err(Some),
+            Ok(link) => ask_on::<SessionAnswer>(&link, &params).await.map_err(Some),
             Err(_) => Err(None),
         };
         let refusal = match answered {
@@ -96,7 +100,7 @@ impl DaemonSession {
             session,
             request: id,
         };
-        match link.ask::<SessionHold>(&params).await {
+        match ask_on::<SessionHold>(&link, &params).await {
             Ok(_) => true,
             Err(error) if error.error_code() == Some(ErrorCode::InputNotOpen) => true,
             Err(error) => {
@@ -119,16 +123,18 @@ impl DaemonSession {
         data_model: Option<serde_json::Value>,
     ) -> bool {
         let sent = match (self.live_link(), self.opened_id()) {
-            (Ok(link), Ok(session)) => link
-                .ask::<SessionSurfaceAction>(&SessionSurfaceActionParams {
+            (Ok(link), Ok(session)) => ask_on::<SessionSurfaceAction>(
+                &link,
+                &SessionSurfaceActionParams {
                     session,
                     surface,
                     action,
                     data_model,
-                })
-                .await
-                .map(drop)
-                .map_err(|error| error.to_string()),
+                },
+            )
+            .await
+            .map(drop)
+            .map_err(|error| error.to_string()),
             // Following ends once the TUI reads the connection's loss.
             _ => Err(LOST.to_owned()),
         };

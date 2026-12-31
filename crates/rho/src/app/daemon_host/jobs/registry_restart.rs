@@ -2,7 +2,7 @@
 //! continues or wakes the local sessions it owes its end, never both.
 
 use super::{persist, JobId, JobRecord, JobRegistry};
-use crate::daemon::Ending;
+use rho_daemon_link::daemon::Ending;
 use rho_sdk::SessionId;
 use std::{
     collections::{BTreeMap, HashMap},

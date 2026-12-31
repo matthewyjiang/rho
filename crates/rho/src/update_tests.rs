@@ -1,11 +1,9 @@
+use rho_daemon_link::{scoop::ScoopInstallScope, version::version_is_newer};
 use std::path::Path;
 
 use pretty_assertions::assert_eq;
 
-use super::{
-    install_script_ref, version_is_newer, By, InstallMethod, Plan, Printed, Report, ScoopFolder,
-    ScoopInstallScope, Updater,
-};
+use super::{install_script_ref, By, InstallMethod, Plan, Printed, Report, ScoopFolder, Updater};
 
 /// What an update said, in order, and where `rho update` prints it.
 #[derive(Debug, Default)]

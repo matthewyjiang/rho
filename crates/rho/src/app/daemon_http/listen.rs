@@ -67,7 +67,7 @@ async fn firewall_warning() -> Option<String> {
 /// with a debug log, when the record cannot be read.
 #[cfg(windows)]
 fn serving_pid(listen: std::net::SocketAddr) -> Option<u32> {
-    let recorded = crate::daemon::DaemonPaths::of_this_process()
+    let recorded = rho_daemon_link::daemon::DaemonPaths::of_this_process()
         .and_then(|paths| super::bridge_store::running_on(&paths.home));
     match recorded {
         Ok(recorded) => recorded?.serving(listen),
@@ -115,7 +115,7 @@ pub(crate) async fn listen() -> Result<MeshListenResponse, ListenFailed> {
         server::ws_url,
     };
 
-    let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
+    let rho_home = rho_daemon_link::daemon::DaemonPaths::of_this_process()?.home;
     let refused = || ListenFailed::Refused(ListenRefusal::Unsupported);
     let listen = by_hand::reachable(&rho_home)?.ok_or_else(refused)?;
     match self_check::check(&rho_home, listen).await? {
@@ -140,18 +140,16 @@ mod with_service_manager {
     use rho_protocol::{BridgeUrl, ListenRefusal, MeshListenResponse};
 
     use super::{already, ListenFailed};
-    use crate::{
-        app::daemon_http::{
-            self_check::{self, Check, Serving, PROBE_TIMEOUT},
-            setup::{
-                bridge_service, keep_running_after_logout, keyring_warning, pair_with, plan,
-                run_blocking, turn_on, InstallFailed, Linger, Listen,
-            },
-            setup_overlay::find_overlay,
-            setup_service::{self, Installed, NoPairWith, PairWith, Unpairable},
+    use crate::app::daemon_http::{
+        self_check::{self, Check, Serving, PROBE_TIMEOUT},
+        setup::{
+            bridge_service, keep_running_after_logout, keyring_warning, pair_with, plan,
+            run_blocking, turn_on, InstallFailed, Linger, Listen,
         },
-        daemon::ServiceFiles,
+        setup_overlay::find_overlay,
+        setup_service::{self, Installed, NoPairWith, PairWith, Unpairable},
     };
+    use rho_daemon_link::daemon::ServiceFiles;
 
     /// Has this machine's bridge listen, as the module says: where it
     /// does, whether this call started it, and what a person should know
@@ -164,7 +162,7 @@ mod with_service_manager {
         let (service, home) = bridge_service()?;
         // The rho home this daemon serves, whose bridges record themselves
         // there.
-        let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
+        let rho_home = rho_daemon_link::daemon::DaemonPaths::of_this_process()?.home;
         let refused_at = |refusal: fn(String) -> ListenRefusal| {
             ListenFailed::Refused(refusal(service.definition.display().to_string()))
         };

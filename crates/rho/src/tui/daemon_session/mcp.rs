@@ -3,6 +3,7 @@
 //! resource's bodies, and the values one suggests for a prompt argument
 //! from the daemon, each without waiting for the session's turn.
 
+use crate::tui::daemon_failure::ask_on;
 use rho_protocol::{
     methods::{SessionMcpCatalogRead, SessionMcpComplete, SessionMcpResourceRead},
     SessionMcpCatalogParams, SessionMcpCompleteParams, SessionMcpResourceContent,
@@ -37,8 +38,7 @@ impl DaemonMcp {
     /// What the servers offer now; `None` when the daemon did not say.
     pub(in crate::tui) async fn offers(mut self) -> Option<McpOffers> {
         let (_, answer) = on_attachment(&mut self.target, |link, session| async move {
-            link.ask::<SessionMcpCatalogRead>(&SessionMcpCatalogParams { session })
-                .await
+            ask_on::<SessionMcpCatalogRead>(&link, &SessionMcpCatalogParams { session }).await
         })
         .await?;
         let catalog = answer.ok()?;
@@ -102,7 +102,7 @@ impl DaemonMcp {
                 uri: uri.clone(),
                 max_text_bytes: Some(max_text_bytes as u64),
             };
-            async move { link.ask::<SessionMcpResourceRead>(&params).await }
+            async move { ask_on::<SessionMcpResourceRead>(&link, &params).await }
         })
         .await;
         match answer {
@@ -154,7 +154,7 @@ impl DaemonMcp {
                 argument: argument.clone(),
                 value: typed.clone(),
             };
-            async move { link.ask::<SessionMcpComplete>(&params).await }
+            async move { ask_on::<SessionMcpComplete>(&link, &params).await }
         })
         .await;
         match answer {

@@ -15,7 +15,7 @@ use crate::app::daemon_host::{
     jobs::{JobRegistry, JobStore},
     wire::session_to_wire,
 };
-use crate::daemon::Ending;
+use rho_daemon_link::daemon::Ending;
 use rho_pull_requests::ScriptedForge;
 
 struct Receiver(Service);

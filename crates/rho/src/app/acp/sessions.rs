@@ -66,7 +66,7 @@ use super::{
     prompt::{Holds, Place},
     requests, AcpClientPort, Adapter, Foreground,
 };
-use crate::app::daemon_client::{self, Daemon, Link, Routed, SessionRoute};
+use rho_daemon_link::daemon_client::{self, Daemon, Link, Routed, SessionRoute};
 
 pub(super) use close::Close;
 use close::Wait;
@@ -280,7 +280,7 @@ impl Attacher for Daemon {
         setup: &'a SessionSetup,
     ) -> Pin<Box<dyn Future<Output = Result<SessionAttachResponse, AcpError>> + Send + 'a>> {
         Box::pin(async move {
-            let link = self.link().await?;
+            let link = self.link().await.map_err(daemon::unreachable)?;
             refuse_unapplied_system_prompt(&link, setup)?;
             let params = SessionAttachParams {
                 session: session.clone(),
@@ -564,7 +564,7 @@ impl Adapter {
     }
 
     async fn stop_work(&self, live: &Live, work: BackgroundItem) -> Result<(), AcpError> {
-        let link = self.daemon.link().await?;
+        let link = self.daemon.link().await.map_err(daemon::unreachable)?;
         let params = SessionBackgroundStopParams {
             session: live.id.clone(),
             work,
@@ -616,7 +616,7 @@ impl Adapter {
             system_prompt,
             self.negotiated.get(),
         );
-        let link = self.daemon.link().await?;
+        let link = self.daemon.link().await.map_err(daemon::unreachable)?;
         refuse_unapplied_system_prompt(&link, &setup)?;
         let created = link
             .request::<SessionNew>(&SessionNewParams {
@@ -693,7 +693,10 @@ impl Adapter {
         );
         // Before the session's attachment is touched; the attach checks
         // again on the connection it goes over.
-        refuse_unapplied_system_prompt(&*self.daemon.link().await?, &setup)?;
+        refuse_unapplied_system_prompt(
+            &*self.daemon.link().await.map_err(daemon::unreachable)?,
+            &setup,
+        )?;
         if let Some(live) = self.sessions.get(&session_id.0) {
             let attachment = *live.shared.attachment.borrow();
             match (if_open, attachment) {
@@ -726,7 +729,7 @@ impl Adapter {
         // Held across the attach, so a request finding the session stale
         // meanwhile does not attach it too.
         let _attaching = live.attaching.lock().await;
-        let link = self.daemon.link().await?;
+        let link = self.daemon.link().await.map_err(daemon::unreachable)?;
         // A lost connection took the session's route with it.
         self.daemon.route(&live.id, route(&live.inbound));
         let (replayed, through) = oneshot::channel();
@@ -898,7 +901,7 @@ impl Adapter {
         live: &Live,
         change: SessionChange,
     ) -> Result<SessionOptions, AcpError> {
-        let link = self.daemon.link().await?;
+        let link = self.daemon.link().await.map_err(daemon::unreachable)?;
         let params = SessionConfigureParams {
             session: live.id.clone(),
             change,

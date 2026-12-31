@@ -17,10 +17,8 @@ use super::{
     App, Entry, InlineChoice, InlineChoicePending, PickerBadge, PickerBadgeTone, PickerItem,
     UiPicker,
 };
-use crate::app::{
-    machines_client::labels::and_list,
-    machines_sync::{is_near, Setting, Standing, Syncs, View},
-};
+use rho_daemon_link::machines_client::labels::and_list;
+use rho_daemon_link::machines_sync::{is_near, Setting, Standing, Syncs, View};
 use rho_sessions::presentation::label::plural;
 
 /// Whether syncing is being turned on, or the rest of the settings shared.

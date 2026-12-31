@@ -26,21 +26,19 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use super::spawn;
 use crate::{
-    app::{
-        acp::{
-            daemon,
-            host_features::{HostFeatures, Turns},
-            inputs::{Asking, InputContext, QuestionTimeouts},
-            sessions::{
-                Accept, Attacher, Attachment, Control, Inbound, Opening, ReplayFrom, Resync,
-                Shared, Show, Waiter,
-            },
-            AcpClientPort, BackgroundChanged, Foreground, TurnEnd,
+    app::acp::{
+        daemon,
+        host_features::{HostFeatures, Turns},
+        inputs::{Asking, InputContext, QuestionTimeouts},
+        sessions::{
+            Accept, Attacher, Attachment, Control, Inbound, Opening, ReplayFrom, Resync, Shared,
+            Show, Waiter,
         },
-        daemon_client::{test_support::attach_response, Daemon, Routed},
+        AcpClientPort, BackgroundChanged, Foreground, TurnEnd,
     },
     herdr::HerdrReporter,
 };
+use rho_daemon_link::daemon_client::{test_support::attach_response, Daemon, Routed};
 
 const SESSION: &str = "s1";
 

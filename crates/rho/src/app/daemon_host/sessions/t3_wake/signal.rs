@@ -65,7 +65,7 @@ impl WakeSignal {
             dir: dir.clone(),
             token: uuid::Uuid::new_v4().to_string(),
         };
-        let lock = crate::daemon::create_private_file(&signal.lock_path())?;
+        let lock = rho_daemon_link::daemon::create_private_file(&signal.lock_path())?;
         lock.lock()?;
         Ok((signal, lock))
     }
@@ -302,7 +302,7 @@ pub(super) fn released(path: &Path) -> bool {
 /// Writes `contents` to `path` whole: to the private file `staging`, then
 /// renamed into place, so a reader never sees a partial file.
 fn write_whole(path: &Path, staging: &Path, contents: &str) -> io::Result<()> {
-    crate::daemon::create_private_file(staging)?.write_all(contents.as_bytes())?;
+    rho_daemon_link::daemon::create_private_file(staging)?.write_all(contents.as_bytes())?;
     std::fs::rename(staging, path)
 }
 

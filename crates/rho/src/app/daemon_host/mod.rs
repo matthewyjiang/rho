@@ -1,6 +1,6 @@
 //! What the rho daemon answers over `rho-protocol`.
 //!
-//! `crate::daemon` is the generic transport (socket, lock, accept loop) and
+//! `rho_daemon_link::daemon` is the generic transport (socket, lock, accept loop) and
 //! never learns what a session is; [`DaemonHost`] is the [`Service`] it routes
 //! requests to, and `app::daemon_cli` wires the two together. The host owns
 //! the job registry (`jobs/`), whose records outlive the daemon, and the
@@ -38,10 +38,8 @@ use rho_protocol::{
 };
 use rho_providers::credentials::CredentialStoreBackend;
 
-use crate::{
-    app::{daemon_listen::NetworkNow, mesh::identity::ThisMachine},
-    daemon::{Ending, Shutdown},
-};
+use crate::app::{daemon_listen::NetworkNow, mesh::identity::ThisMachine};
+use rho_daemon_link::daemon::{Ending, Shutdown};
 use rho_host_process::user_login::UserLogin;
 use rho_pull_requests::ForgeRegistry;
 use rho_sessions::app::unix_ms;

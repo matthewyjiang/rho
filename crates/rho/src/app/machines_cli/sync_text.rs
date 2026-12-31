@@ -1,13 +1,13 @@
 //! How `rho machines sync` words what it prints, in the words of Rho UI and
 //! `/config`. Pure: what syncs, how each setting stands and what an answer
-//! changes come from [`machines_sync`](crate::app::machines_sync).
+//! changes come from [`machines_sync`](rho_daemon_link::machines_sync).
 
 use rho_protocol::{methods::SharedMoved, DaemonId, LinkState};
 use serde::Serialize;
 
 use super::could_not_say;
-use crate::app::machines_client::labels::{and_list, link_state, Clock};
-use crate::app::machines_sync::{
+use rho_daemon_link::machines_client::labels::{and_list, link_state, Clock};
+use rho_daemon_link::machines_sync::{
     is_near, Allows, Counts, Decision, Outcome, Setting, Standing, Syncs, Unreadable, View, Waiting,
 };
 

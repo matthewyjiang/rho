@@ -8,10 +8,8 @@ use rho_protocol::{
     ClientError, ErrorCode, McpSecretDeleteParams, McpSecretSetParams,
 };
 
-use crate::{
-    app::{daemon_connect, secret_input},
-    cli::McpSecretCommand,
-};
+use crate::{app::secret_input, cli::McpSecretCommand};
+use rho_daemon_link::daemon_connect;
 use rho_sessions::config::mcp::validate::{validate_identity, validate_secret_name};
 
 pub(in crate::app) async fn secret(command: &McpSecretCommand) -> anyhow::Result<()> {

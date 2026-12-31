@@ -2,7 +2,7 @@ use std::{ffi::OsString, net::TcpListener, path::PathBuf};
 
 use pretty_assertions::assert_eq;
 
-use crate::daemon::Executable;
+use rho_daemon_link::daemon::Executable;
 
 // Covers: a re-execution passes on the arguments the server started with
 // and drops the socket, predecessor or installed path an earlier one handed

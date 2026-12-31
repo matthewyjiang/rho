@@ -1,0 +1,112 @@
+//! Private directories and files, and which file a path names.
+
+use rho_atomic_file::FileIdentity;
+use std::{
+    fs::{File, OpenOptions},
+    io,
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+};
+
+/// Why the daemon's files cannot be used.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum DaemonPathError {
+    #[error(transparent)]
+    SocketPathTooLong(#[from] rho_protocol::SocketPathTooLong),
+    #[error("rho daemon directory {path} is not a directory; remove it and retry")]
+    NotADirectory { path: PathBuf },
+    #[error(
+        "rho daemon directory {path} is owned by uid {owner}, not uid {uid}; remove it and retry"
+    )]
+    WrongOwner { path: PathBuf, owner: u32, uid: u32 },
+    #[error(
+        "rho daemon directory {path} has mode {mode:04o} but must not be accessible to group or others; run `chmod 700 {path}`"
+    )]
+    InsecureMode { path: PathBuf, mode: u32 },
+    #[error("could not prepare rho daemon directory {path}: {message}")]
+    Io { path: PathBuf, message: String },
+    #[error("could not read {path}: {message}")]
+    Unreadable { path: PathBuf, message: String },
+    #[error(
+        "{path} is not a socket; run `rho daemon stop`, remove it, and let the next client start the daemon"
+    )]
+    NotASocket { path: PathBuf },
+    #[error(
+        "rho daemon socket {path} is owned by uid {owner}, not uid {uid}; remove it and let the next client start the daemon"
+    )]
+    SocketWrongOwner { path: PathBuf, owner: u32, uid: u32 },
+    #[error(
+        "rho daemon socket {path} has mode {mode:04o} but must not be accessible to group or others; run `chmod 600 {path}`"
+    )]
+    InsecureSocketMode { path: PathBuf, mode: u32 },
+}
+
+impl DaemonPathError {
+    /// Whether the files could not be checked at all, rather than checked
+    /// and found open to someone else or unusable.
+    pub fn is_unreadable(&self) -> bool {
+        match self {
+            Self::Io { .. } | Self::Unreadable { .. } => true,
+            Self::SocketPathTooLong(_)
+            | Self::NotADirectory { .. }
+            | Self::WrongOwner { .. }
+            | Self::InsecureMode { .. }
+            | Self::NotASocket { .. }
+            | Self::SocketWrongOwner { .. }
+            | Self::InsecureSocketMode { .. } => false,
+        }
+    }
+}
+
+/// Opens the lock file `path` for reading and writing, creating it with
+/// mode 0600, and never through a symlink.
+pub(in crate::daemon) fn open_lock_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+/// Opens the log file `path` for appending, creating it with mode 0600.
+pub(in crate::daemon) fn open_log_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)
+}
+
+/// Opens `path` for writing, emptied, creating it with mode 0600.
+pub fn create_private_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+}
+
+/// Whether an installer can put a new executable at the daemon's path while
+/// the daemon runs. It can: a rename over the path leaves the running
+/// daemon on the old file until it re-executes.
+pub const REPLACEABLE_WHILE_RUNNING: bool = true;
+
+/// Whether a daemon can start while the process of one that stopped still
+/// runs. It can: the lock and the socket's path are free by then.
+pub const STARTS_BESIDE_A_STOPPED_ONE: bool = true;
+
+/// The binary this process runs, even once an installer replaced the path
+/// it started from. Only Linux names it; elsewhere the daemon takes the
+/// path's file at startup.
+pub(in crate::daemon) fn running_identity() -> Option<FileIdentity> {
+    #[cfg(target_os = "linux")]
+    return std::fs::metadata("/proc/self/exe")
+        .ok()
+        .map(|metadata| FileIdentity::of(&metadata));
+    #[cfg(not(target_os = "linux"))]
+    None
+}

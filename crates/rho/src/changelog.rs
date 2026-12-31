@@ -3,11 +3,12 @@
 //! Parses Keep a Changelog sections from the bundled `CHANGELOG.md`, and can
 //! fetch the same file from the latest published release tag when requested.
 
+use rho_daemon_link::version::is_prerelease;
 use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, USER_AGENT};
 
-use crate::update::{is_prerelease, latest_release_tag, release_tag_to_version};
+use crate::update::{latest_release_tag, release_tag_to_version};
 
 /// Bundled app changelog shipped with this build.
 pub const BUNDLED_CHANGELOG: &str = include_str!("../CHANGELOG.md");

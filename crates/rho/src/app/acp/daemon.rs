@@ -1,24 +1,21 @@
-//! The ACP errors for what the daemon connection (`app::daemon_client`)
+//! The ACP errors for what the daemon connection (`rho_daemon_link::daemon_client`)
 //! reports: a daemon that could not be reached, a refused request, or a
 //! connection that closed under a session.
 
 use agent_client_protocol::Error as AcpError;
 use rho_protocol::{ClientError, ErrorCode};
 
-use crate::app::{daemon_client::DaemonError, daemon_connect::Unreachable};
+use rho_daemon_link::daemon_client::DaemonError;
+use rho_daemon_link::daemon_connect::Unreachable;
 
-impl From<Unreachable> for AcpError {
-    fn from(error: Unreachable) -> Self {
-        Self::internal_error().data(error.to_string())
-    }
+pub(super) fn unreachable(error: Unreachable) -> AcpError {
+    AcpError::internal_error().data(error.to_string())
 }
 
-impl From<DaemonError> for AcpError {
-    fn from(error: DaemonError) -> Self {
-        match error {
-            DaemonError::Unreachable(error) => error.into(),
-            DaemonError::Request(error) => daemon_error(&error),
-        }
+pub(super) fn request_failed(error: DaemonError) -> AcpError {
+    match error {
+        DaemonError::Unreachable(error) => unreachable(error),
+        DaemonError::Request(error) => daemon_error(&error),
     }
 }
 

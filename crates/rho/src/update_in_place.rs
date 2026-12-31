@@ -25,7 +25,7 @@ use bytes::Bytes;
 use sha2::{Digest, Sha256};
 
 use super::{Report, UpdateInfo};
-use crate::daemon;
+use rho_daemon_link::daemon;
 
 const RELEASE_DOWNLOAD_URL: &str = "https://github.com/matthewyjiang/rho/releases/download";
 /// The archive each release publishes for Windows, as `install.ps1` names it.

@@ -217,7 +217,7 @@ fn a_closed_registry_interrupts_its_turns_and_takes_no_new_jobs() {
 // Owner: daemon job registry stop and startup.
 #[test]
 fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
-    use crate::daemon::Ending::{self, Restart, Stop};
+    use rho_daemon_link::daemon::Ending::{self, Restart, Stop};
 
     /// How the job's turn ends.
     enum Ends {
@@ -409,7 +409,7 @@ fn a_restart_leaves_no_interrupted_turn_unmarked() {
     };
     registry.register(job).unwrap();
     store.all_saved();
-    registry.stopping_for(crate::daemon::Ending::Restart);
+    registry.stopping_for(rho_daemon_link::daemon::Ending::Restart);
     store.writer.take_no_write();
     store.limit_waits(std::time::Instant::now());
 
@@ -1151,7 +1151,7 @@ fn a_deleted_sessions_kept_job_holds_no_text() {
 // Owner: daemon job recovery.
 #[test]
 fn a_restart_wakes_the_starter_once_without_continuing_its_children() {
-    use crate::daemon::Ending;
+    use rho_daemon_link::daemon::Ending;
 
     for ending in [Ending::Restart, Ending::Stop] {
         let home = TempDir::new().unwrap();

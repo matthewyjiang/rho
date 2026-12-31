@@ -9,8 +9,8 @@ use rho_protocol::{
 };
 
 use super::{listing, Listing, Reader, SyncState};
-use crate::app::machines_client::labels::Clock;
-use crate::app::machines_sync::Counts;
+use rho_daemon_link::machines_client::labels::Clock;
+use rho_daemon_link::machines_sync::Counts;
 
 /// 2026-12-07 02:00 UTC.
 const NOW: u64 = 1_796_608_800;

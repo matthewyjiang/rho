@@ -20,7 +20,8 @@ use tokio_tungstenite::{
     WebSocketStream,
 };
 
-use crate::{app::server_log::ServerLog, daemon::Opener};
+use crate::app::server_log::ServerLog;
+use rho_daemon_link::daemon::Opener;
 
 use super::{
     close_frame, prepare_daemon_line, relay_websocket, Flow, Relayed as Relay, TooLarge,

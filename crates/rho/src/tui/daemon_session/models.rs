@@ -2,6 +2,7 @@
 //! (`rho/model/refresh`): the daemon owns them, so every client reads the
 //! lists it fetched.
 
+use crate::tui::daemon_failure::ask_on;
 use rho_protocol::{
     methods::ModelRefresh, ClientEnvironment, ModelRefreshParams, ModelRefreshResponse,
     ModelRefreshTarget,
@@ -22,6 +23,6 @@ impl DaemonSession {
             only,
         };
         let link = self.connected_link().await?;
-        Ok(link.ask::<ModelRefresh>(&params).await?)
+        Ok(ask_on::<ModelRefresh>(&link, &params).await?)
     }
 }

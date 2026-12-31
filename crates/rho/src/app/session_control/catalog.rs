@@ -13,7 +13,7 @@ use rho_protocol::{
 };
 
 use super::{router::Reached, ControlError};
-use crate::app::daemon_client::DaemonError;
+use rho_daemon_link::daemon_client::DaemonError;
 use rho_sessions::session::catalog;
 
 /// The catalog page a walk asks for: the daemon's largest

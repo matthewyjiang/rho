@@ -15,6 +15,7 @@
 //! The follow lasts as long as the connection: its end closes the changes,
 //! and the next read lists again on the next connection.
 
+use crate::tui::daemon_failure::{ask_on, reach_running};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rho_protocol::{
@@ -31,10 +32,8 @@ use super::{
     counted_jobs::{Clock, CountedJobs, Now},
     on_attachment, Target, LOST,
 };
-use crate::{
-    app::daemon_client::{Daemon, Link},
-    tui::{daemon_events::DaemonView, daemon_failure::DaemonFailure},
-};
+use crate::tui::{daemon_events::DaemonView, daemon_failure::DaemonFailure};
+use rho_daemon_link::daemon_client::{Daemon, Link};
 
 /// The control worker's job reads: the list a follow keeps current, while
 /// one does.
@@ -113,7 +112,7 @@ impl JobsFollow {
         } else {
             // Whichever daemon runs. This starts none: the person may have
             // just stopped it.
-            match daemon.reach_running().await {
+            match reach_running(daemon).await {
                 Ok(link) => Some(ask(daemon, link, open, views, &self.clock).await),
                 Err(error) => return DaemonView::Jobs(Err(error.brief())),
             }
@@ -158,7 +157,7 @@ async fn ask(
     clock: &Clock,
 ) -> Result<Listed, DaemonFailure> {
     if !link.follows_jobs() {
-        let list = link.ask::<JobList>(&JobListParams {}).await?;
+        let list = ask_on::<JobList>(&link, &JobListParams {}).await?;
         return Ok(Listed::Once(list));
     }
     // Routed before asking, so no change sent after the answer is lost.
@@ -166,7 +165,7 @@ async fn ask(
     daemon.route_jobs(sender);
     let since = clock.now();
     let query = JobListQuery::following(FinishedJobs::Include).counting_turn_time();
-    let mut answer = link.ask::<JobListQueried>(&query).await?;
+    let mut answer = ask_on::<JobListQueried>(&link, &query).await?;
     // What came before the answer is of an earlier follow, and may be older
     // than it. A change that came right after can't be told from it, so
     // then the list read next, which holds that change, stands instead.
@@ -176,7 +175,7 @@ async fn ask(
         unclear = true;
     }
     if unclear {
-        answer = link.ask::<JobList>(&JobListParams {}).await?;
+        answer = ask_on::<JobList>(&link, &JobListParams {}).await?;
     }
     let list = Arc::new(Mutex::new(CountedJobs::new(answer, clock.now().counted)));
     // A daemon that does not say when a turn ended and who saw it since

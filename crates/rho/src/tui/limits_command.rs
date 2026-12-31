@@ -1,3 +1,4 @@
+use crate::tui::daemon_failure::ask_on;
 use std::{
     borrow::Cow,
     sync::{Arc, Weak},
@@ -23,7 +24,7 @@ use super::{
     theme::Theme,
     App, ComposerMode, PanelOverlay,
 };
-use crate::app::daemon_client::Link;
+use rho_daemon_link::daemon_client::Link;
 use rho_other_agents::claude_runtime::rate_limit::format_age_since;
 
 const BAR_WIDTH: usize = 10;
@@ -224,7 +225,11 @@ impl App {
         let id = params.refresh.clone();
         self.tasks.spawn(
             TaskId::UsageLimits(id.clone()),
-            async move { link.ask::<LimitsRead>(&params).await.map_err(read_error) },
+            async move {
+                ask_on::<LimitsRead>(&link, &params)
+                    .await
+                    .map_err(read_error)
+            },
             move |result| UiOutput::UsageLimits(id, result.unwrap_or(Err(UNAVAILABLE))).into(),
         );
     }

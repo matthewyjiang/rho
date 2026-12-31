@@ -10,7 +10,8 @@ use std::{fs::File, io::IsTerminal};
 
 use anyhow::Context as _;
 
-use crate::{cli::Cli, daemon::DaemonPaths};
+use crate::cli::Cli;
+use rho_daemon_link::daemon::DaemonPaths;
 
 /// Where a subscriber writes.
 pub(crate) enum LogSink {

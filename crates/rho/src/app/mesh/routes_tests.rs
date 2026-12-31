@@ -7,7 +7,7 @@ use rho_protocol::{
 };
 
 use super::SessionRoutes;
-use crate::daemon::{test_support::StubHost, Shutdown};
+use rho_daemon_link::daemon::{test_support::StubHost, Shutdown};
 
 /// A client of a stub daemon whose connection stays open, and its
 /// notifications.

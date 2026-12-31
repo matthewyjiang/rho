@@ -9,11 +9,12 @@
 //! a daemon run from Scoop's folder by hand each hold it, so the daemon
 //! looks before it runs anything, and names what holds the folder.
 
+use rho_daemon_link::scoop::ScoopInstallScope;
 use std::path::{Path, PathBuf};
 
+use crate::installation::scoop_current;
 #[cfg(windows)]
-use crate::installation::normalized_scoop_path;
-use crate::installation::{scoop_current, ScoopInstallScope};
+use rho_daemon_link::scoop::normalized_scoop_path;
 
 /// Whether Scoop can update rho in its folder now, as the daemon's update
 /// finds it before it runs anything ([`folder`]). Only a Scoop install on
@@ -154,7 +155,7 @@ fn processes_under(dir: &Path) -> Result<Vec<(u32, PathBuf)>, String> {
     while more {
         // None for one gone, or another user's, which Scoop's own check
         // cannot see either.
-        if let Some(path) = crate::daemon::process_image(entry.th32ProcessID) {
+        if let Some(path) = rho_daemon_link::daemon::process_image(entry.th32ProcessID) {
             if normalized_scoop_path(&path.to_string_lossy()).starts_with(&prefix) {
                 found.push((entry.th32ProcessID, path));
             }

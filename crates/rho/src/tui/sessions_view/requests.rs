@@ -1,6 +1,7 @@
 //! What the list asks of the daemon. Nothing waits: each request runs in a
 //! task that ends in an [`Update`] when there is something to say.
 
+use crate::tui::daemon_failure;
 use std::{future::Future, path::Path, sync::Arc, time::Instant};
 
 use rho_protocol::{
@@ -10,13 +11,11 @@ use rho_protocol::{
 };
 
 use super::{keys::NewSession, leftovers::Leftover, reads::Update, SessionsView};
-use crate::{
-    app::daemon_client::Daemon,
-    tui::{
-        message_queue::RESTART_TO_STEER,
-        session_requests::{message, new_session, open, prompt},
-    },
+use crate::tui::{
+    message_queue::RESTART_TO_STEER,
+    session_requests::{message, new_session, open, prompt},
 };
+use rho_daemon_link::daemon_client::Daemon;
 
 impl SessionsView {
     fn request<F>(&self, work: impl FnOnce(Arc<Daemon>) -> F)
@@ -48,7 +47,9 @@ impl SessionsView {
             answer,
         };
         self.request(|daemon| async move {
-            let refused = daemon.ask::<SessionAnswer>(&params).await.err()?;
+            let refused = daemon_failure::ask::<SessionAnswer>(&daemon, &params)
+                .await
+                .err()?;
             Some(Update::NotAnswered {
                 ask,
                 why: format!("could not answer: {refused}"),
@@ -59,7 +60,9 @@ impl SessionsView {
     pub(super) fn stop(&self, session: SessionId) {
         self.request(|daemon| async move {
             let params = SessionCancelParams { session };
-            let refused = daemon.ask::<SessionCancel>(&params).await.err()?;
+            let refused = daemon_failure::ask::<SessionCancel>(&daemon, &params)
+                .await
+                .err()?;
             Some(Update::Refused(format!("could not stop: {refused}")))
         });
     }
@@ -71,20 +74,24 @@ impl SessionsView {
                 unless_attached: true,
                 work: DeleteWork::Refuse,
             };
-            Some(match daemon.ask::<SessionDelete>(&params).await {
-                Ok(_) => Update::Deleted(session),
-                Err(refused) => Update::Refused(format!("could not delete: {refused}")),
-            })
+            Some(
+                match daemon_failure::ask::<SessionDelete>(&daemon, &params).await {
+                    Ok(_) => Update::Deleted(session),
+                    Err(refused) => Update::Refused(format!("could not delete: {refused}")),
+                },
+            )
         });
     }
 
     pub(super) fn rename(&self, session: SessionId, title: String) {
         self.request(|daemon| async move {
             let params = SessionRenameParams { session, title };
-            Some(match daemon.ask::<SessionRename>(&params).await {
-                Ok(_) => Update::Changed,
-                Err(refused) => Update::Refused(format!("could not rename: {refused}")),
-            })
+            Some(
+                match daemon_failure::ask::<SessionRename>(&daemon, &params).await {
+                    Ok(_) => Update::Changed,
+                    Err(refused) => Update::Refused(format!("could not rename: {refused}")),
+                },
+            )
         });
     }
 

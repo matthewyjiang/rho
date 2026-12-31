@@ -22,13 +22,9 @@ use rho_protocol::{
 use serde_json::{Map, Value};
 
 use super::lasts::{denies, lasts_of, Lasts};
-use crate::{
-    app::{
-        daemon_client::{Daemon, DaemonError},
-        session_control::{messaged, unanswered, ControlError, OutsideCaller, Reach},
-    },
-    daemon::ConnectAs,
-};
+use crate::app::session_control::{messaged, unanswered, ControlError, OutsideCaller, Reach};
+use rho_daemon_link::daemon::ConnectAs;
+use rho_daemon_link::daemon_client::{Daemon, DaemonError};
 use rho_sessions::session::command::Action;
 
 /// The daemon's session control, as one call reaches it.

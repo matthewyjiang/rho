@@ -4,7 +4,8 @@
 use std::sync::{MutexGuard, PoisonError};
 
 use super::{super::mesh, apply::Source, *};
-use crate::app::{machines_client::full_grant, mesh::store::NotLinked};
+use crate::app::mesh::store::NotLinked;
+use rho_daemon_link::machines_client::full_grant;
 
 /// Leaves only the machines the links, as they are now, say yes to.
 pub(super) type AskLinks = fn(BTreeSet<DaemonId>) -> Result<BTreeSet<DaemonId>, RpcError>;

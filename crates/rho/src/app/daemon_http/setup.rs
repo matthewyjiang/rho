@@ -36,15 +36,13 @@ use super::{
     setup_service::{self, Installed, NoPairWith, PairWith, ServiceSpec},
     tokens::DaemonTokenSet,
 };
-use crate::{
-    app::{
-        daemon_listen::record::{self, ListenAddress, ListenRecord, Serves},
-        http_guard::{is_private, validate_name, AllowedHost},
-        mcp_server::token_store,
-    },
-    daemon::{
-        find_services, DaemonPaths, ServiceFiles, ServiceManager, LAUNCHD_LABEL, SYSTEMD_UNIT,
-    },
+use crate::app::{
+    daemon_listen::record::{self, ListenAddress, ListenRecord, Serves},
+    http_guard::{is_private, validate_name, AllowedHost},
+    mcp_server::token_store,
+};
+use rho_daemon_link::daemon::{
+    find_services, DaemonPaths, ServiceFiles, ServiceManager, LAUNCHD_LABEL, SYSTEMD_UNIT,
 };
 use rho_sessions::app::config_repository::ConfigRepository;
 
@@ -296,7 +294,7 @@ impl Linger {
 pub(super) fn keep_running_after_logout(service: &ServiceFiles) -> Linger {
     match service.manager {
         ServiceManager::Launchd | ServiceManager::TaskScheduler => Linger::On,
-        ServiceManager::Systemd => match crate::daemon::keep_user_services_running() {
+        ServiceManager::Systemd => match rho_daemon_link::daemon::keep_user_services_running() {
             Ok(true) => Linger::On,
             Ok(false) => Linger::TurnedOn,
             Err(error) => Linger::Off(error),
@@ -441,7 +439,7 @@ pub(crate) async fn pair(name: &str, config: Option<PathBuf>) -> anyhow::Result<
     let target = pair_with(&service)?;
     // A token rotated for a bridge that is down, or would refuse it, cuts
     // its device off for nothing.
-    let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
+    let rho_home = rho_daemon_link::daemon::DaemonPaths::of_this_process()?.home;
     let serving = match self_check::check(&rho_home, target.listen).await? {
         Check::Serving(serving) => serving,
         Check::AddressGone => anyhow::bail!("{}", address_gone(target.listen)),
@@ -469,7 +467,7 @@ pub(crate) async fn pair(name: &str, config: Option<PathBuf>) -> anyhow::Result<
 pub(crate) async fn store_to_name(
     store: Option<CredentialStoreBackend>,
 ) -> anyhow::Result<Option<CredentialStoreBackend>> {
-    let daemon = crate::app::daemon_connect::connect().await?;
+    let daemon = rho_daemon_link::daemon_connect::connect().await?;
     let running = daemon.hello.daemon.version;
     anyhow::ensure!(
         running == env!("CARGO_PKG_VERSION"),
@@ -767,7 +765,7 @@ fn end_left_running(installed: &str) -> anyhow::Result<()> {
     let Some(PairWith { listen, .. }) = PairWith::read(installed)? else {
         return Ok(());
     };
-    let paths = crate::daemon::DaemonPaths::of_this_process()?;
+    let paths = rho_daemon_link::daemon::DaemonPaths::of_this_process()?;
     let Some(running) = bridge_store::running_on(&paths.home)? else {
         return Ok(());
     };
@@ -780,14 +778,14 @@ fn end_left_running(installed: &str) -> anyhow::Result<()> {
     };
     // Never this process: a daemon sets the bridge up for `rho/mesh/listen`.
     // Nor the daemon, which records itself where it listens on the network.
-    let daemon = crate::daemon::lock_holder(&paths)
+    let daemon = rho_daemon_link::daemon::lock_holder(&paths)
         .record()
         .map(|daemon| daemon.pid);
     let failed: Vec<String> = running
         .listeners_on(listen)
         .filter(|pid| *pid != std::process::id() && Some(*pid) != daemon)
         .filter_map(|pid| {
-            crate::daemon::end_process(pid, &runs_bridge)
+            rho_daemon_link::daemon::end_process(pid, &runs_bridge)
                 .err()
                 .map(|error| format!("pid {pid}: {error}"))
         })

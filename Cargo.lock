@@ -5237,6 +5237,7 @@ dependencies = [
  "rho-atomic-file",
  "rho-bot",
  "rho-browser",
+ "rho-daemon-link",
  "rho-daemon-records",
  "rho-gateways",
  "rho-git",
@@ -5287,6 +5288,43 @@ dependencies = [
  "zbus",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "rho-daemon-link"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "fs2",
+ "futures-util",
+ "hex",
+ "humantime",
+ "libc",
+ "pretty_assertions",
+ "rho-agent-tools",
+ "rho-atomic-file",
+ "rho-host-process",
+ "rho-local-ipc",
+ "rho-other-agents",
+ "rho-protocol",
+ "rho-providers",
+ "rho-sdk",
+ "rho-sessions",
+ "rho-tui-pty",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "shell-words",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

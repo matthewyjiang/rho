@@ -13,12 +13,12 @@ use rho_protocol::{
 };
 use serde::Serialize;
 
-use super::daemon_connect::{self, Reach};
 use crate::{
     cli::SessionsCommand,
-    daemon::ConnectAs,
     export::{self, ExportWriteOptions},
 };
+use rho_daemon_link::daemon::ConnectAs;
+use rho_daemon_link::daemon_connect::{self, Reach};
 use rho_other_agents::presentation::format_updated_ago;
 use rho_sessions::{
     presentation::label::short_id,

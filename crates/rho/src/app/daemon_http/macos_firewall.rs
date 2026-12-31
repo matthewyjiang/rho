@@ -32,7 +32,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::app::machines_client::macos_firewall_commands::{allow_commands, SOCKETFILTERFW};
+use rho_daemon_link::machines_client::macos_firewall_commands::{allow_commands, SOCKETFILTERFW};
 
 /// The firewall's global setting, as `--getglobalstate` prints it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

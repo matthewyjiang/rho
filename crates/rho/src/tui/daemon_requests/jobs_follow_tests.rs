@@ -17,14 +17,12 @@ use tokio::{
 };
 
 use super::{Clock, JobsFollow, Now};
-use crate::{
-    app::daemon_client::Daemon,
-    daemon::Connection,
-    tui::{
-        daemon_events::DaemonView,
-        daemon_requests::{counted_jobs::tests::job, Target},
-    },
+use crate::tui::{
+    daemon_events::DaemonView,
+    daemon_requests::{counted_jobs::tests::job, Target},
 };
+use rho_daemon_link::daemon::Connection;
+use rho_daemon_link::daemon_client::Daemon;
 
 /// Failure bound for each step the test waits for.
 const STEP_DEADLINE: Duration = Duration::from_secs(10);

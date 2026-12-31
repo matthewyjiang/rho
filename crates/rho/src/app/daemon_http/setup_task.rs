@@ -3,7 +3,7 @@
 //! line its action runs. Pure; `daemon::ServiceFiles` installs it.
 
 use super::setup_service::{utf8, ServiceSpec, START, WRITTEN_BY_RHO};
-use crate::daemon::xml_escape;
+use rho_daemon_link::daemon::xml_escape;
 
 /// How often the task checks that the daemon runs: the shortest repetition
 /// Task Scheduler takes (`Interval`, at least one minute, in its schema).

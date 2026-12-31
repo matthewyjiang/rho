@@ -18,8 +18,8 @@ use crate::{
         },
     },
     cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope},
-    daemon::Executable,
 };
+use rho_daemon_link::daemon::Executable;
 use rho_other_agents::grant_limits::Workspaces;
 use rho_sessions::{
     app::config_repository::ConfigRepository,

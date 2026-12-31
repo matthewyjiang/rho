@@ -12,7 +12,7 @@ use rho_protocol::{
 use serde::Serialize;
 
 use super::sync_text::SyncState;
-use crate::app::machines_client::labels::{and_list, link_state, may_here, may_there, Reader};
+use rho_daemon_link::machines_client::labels::{and_list, link_state, may_here, may_there, Reader};
 
 /// What `rho machines` lists, and `--json` prints: this machine and where
 /// it listens, whether it takes vouches, the machines linked with it, its

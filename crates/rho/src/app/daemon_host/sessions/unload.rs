@@ -119,7 +119,8 @@ impl Sessions {
         // a little longer; the next sweep that unloads returns that too.
         // It walks the allocator's arenas, so off the async workers.
         if left {
-            let _ = tokio::task::spawn_blocking(crate::daemon::release_freed_memory).await;
+            let _ =
+                tokio::task::spawn_blocking(rho_daemon_link::daemon::release_freed_memory).await;
         }
     }
 

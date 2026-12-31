@@ -1,6 +1,7 @@
 //! Reading the session's MCP servers for `/mcp`, and changing which of their
 //! tools the user says only read.
 
+use crate::tui::daemon_failure::ask_on;
 use std::{collections::BTreeSet, sync::Arc};
 
 use rho_protocol::{
@@ -11,14 +12,12 @@ use rho_protocol::{
 use tokio::sync::watch;
 
 use super::{on_attachment, Target, Unanswered, LOST};
-use crate::{
-    app::daemon_client::Link,
-    tui::{
-        daemon_events::DaemonView,
-        daemon_failure::DaemonFailure,
-        mcp_marks::{all_marked, marks_whole_server, McpMark, McpReloaded, McpServers},
-    },
+use crate::tui::{
+    daemon_events::DaemonView,
+    daemon_failure::DaemonFailure,
+    mcp_marks::{all_marked, marks_whole_server, McpMark, McpReloaded, McpServers},
 };
+use rho_daemon_link::daemon_client::Link;
 
 /// Only config distinguishes a wildcard from individually marking every tool.
 async fn with_marks(
@@ -27,9 +26,7 @@ async fn with_marks(
 ) -> Result<Box<McpServers>, DaemonFailure> {
     let mut marked_whole = BTreeSet::new();
     if inventory.servers.iter().any(all_marked) {
-        let config = link
-            .ask::<McpConfigGet>(&McpConfigGetParams::default())
-            .await?;
+        let config = ask_on::<McpConfigGet>(link, &McpConfigGetParams::default()).await?;
         let whole = config
             .servers
             .into_iter()
@@ -45,9 +42,7 @@ async fn with_marks(
 /// Reads the session's servers, as `/mcp` shows them.
 pub(super) async fn read(target: &mut watch::Receiver<Target>) -> Result<Box<McpServers>, String> {
     let answer = on_attachment(target, |link, session| async move {
-        let inventory = link
-            .ask::<SessionMcpAnswered>(&SessionMcpParams { session })
-            .await?;
+        let inventory = ask_on::<SessionMcpAnswered>(&link, &SessionMcpParams { session }).await?;
         with_marks(&link, inventory).await
     })
     .await;
@@ -62,8 +57,7 @@ pub(super) async fn read(target: &mut watch::Receiver<Target>) -> Result<Box<Mcp
 /// Reloads the session's servers, for `/mcp reload`.
 pub(super) async fn reload(target: &mut watch::Receiver<Target>) -> Result<McpReloaded, String> {
     let answer = on_attachment(target, |link, session| async move {
-        link.ask::<SessionMcpReload>(&SessionMcpReloadParams::new(session))
-            .await
+        ask_on::<SessionMcpReload>(&link, &SessionMcpReloadParams::new(session)).await
     })
     .await;
     let outcome = match answer {
@@ -129,9 +123,7 @@ async fn save_mark(
 }
 
 async fn put_mark(link: Arc<Link>, identity: &str, mark: &McpMark) -> Result<Saved, DaemonFailure> {
-    let config = link
-        .ask::<McpConfigGet>(&McpConfigGetParams::default())
-        .await?;
+    let config = ask_on::<McpConfigGet>(&link, &McpConfigGetParams::default()).await?;
     let Some(server) = config
         .servers
         .into_iter()
@@ -151,7 +143,6 @@ async fn put_mark(link: Arc<Link>, identity: &str, mark: &McpMark) -> Result<Sav
             .map(|slot| McpSecret::new(slot, SecretSource::Keep))
             .collect(),
     };
-    link.ask::<McpConfigSet>(&McpConfigSetParams::new(config.revision, vec![put]))
-        .await?;
+    ask_on::<McpConfigSet>(&link, &McpConfigSetParams::new(config.revision, vec![put])).await?;
     Ok(Saved::Done)
 }

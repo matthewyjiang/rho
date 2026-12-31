@@ -25,7 +25,7 @@ use super::{
     listed_pull_requests::ListedPullRequests, request_focus::KeyHold, session_states::SessionState,
     App, ComposerMode, DefaultTerminal, PanelOverlay,
 };
-use crate::app::daemon_client::Daemon;
+use rho_daemon_link::daemon_client::Daemon;
 
 mod draw;
 mod keys;

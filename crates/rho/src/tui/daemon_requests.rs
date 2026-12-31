@@ -25,6 +25,7 @@
 //! A change still queued here when the TUI quits, as while the daemon
 //! restarts, is not sent.
 
+use crate::tui::daemon_failure::{ask_on, reach};
 use std::{
     future::Future,
     sync::{
@@ -63,7 +64,7 @@ use super::{
     mcp_marks::McpMark,
     missing_hooks::MissingHooksOf,
 };
-use crate::app::daemon_client::{Daemon, Link};
+use rho_daemon_link::daemon_client::{Daemon, Link};
 use rho_sessions::app::SettingOrigins;
 use rho_sessions::config::Config;
 pub(super) use settle::{Settle, SyncChange};
@@ -141,7 +142,7 @@ where
     Fut: Future<Output = Result<T, DaemonFailure>>,
 {
     if matches!(*target.borrow(), Target::Unopened) {
-        let link = daemon.reach().await.ok()?;
+        let link = reach(daemon).await.ok()?;
         return Some(send(link).await);
     }
     on_attachment(target, |link, _| send(link))
@@ -403,7 +404,8 @@ impl DaemonRequests {
                             let answer = on_attachment(&mut target, |link, session| {
                                 let work = item.clone();
                                 async move {
-                                    link.ask::<SessionBackgroundStop>(
+                                    ask_on::<SessionBackgroundStop>(
+                                        &link,
                                         &SessionBackgroundStopParams { session, work },
                                     )
                                     .await
@@ -433,11 +435,11 @@ impl DaemonRequests {
                     Change::ReloadHooks => {
                         let answer =
                             on_attachment(&mut control_target, |link, session| async move {
-                                let reload = link
-                                    .ask::<SessionHooksReload>(&SessionHooksReloadParams::new(
-                                        session.clone(),
-                                    ))
-                                    .await;
+                                let reload = ask_on::<SessionHooksReload>(
+                                    &link,
+                                    &SessionHooksReloadParams::new(session.clone()),
+                                )
+                                .await;
                                 let outcome = match reload {
                                     Ok(answer) => Some(answer.outcome),
                                     // A daemon from before the method reloads
@@ -450,12 +452,14 @@ impl DaemonRequests {
                                     }
                                     Err(error) => return Err(error),
                                 };
-                                let report = link
-                                    .ask::<SessionInspect>(&SessionInspectParams {
+                                let report = ask_on::<SessionInspect>(
+                                    &link,
+                                    &SessionInspectParams {
                                         session,
                                         report: SessionReport::Hooks,
-                                    })
-                                    .await;
+                                    },
+                                )
+                                .await;
                                 Ok((outcome, report))
                             })
                             .await;
@@ -492,8 +496,11 @@ impl DaemonRequests {
                         let answer = on_attachment(&mut control_target, |link, session| {
                             let title = title.clone();
                             async move {
-                                link.ask::<SessionRename>(&SessionRenameParams { session, title })
-                                    .await
+                                ask_on::<SessionRename>(
+                                    &link,
+                                    &SessionRenameParams { session, title },
+                                )
+                                .await
                             }
                         })
                         .await;
@@ -511,7 +518,7 @@ impl DaemonRequests {
                         params.writer = Some(writer.clone());
                         let answer = on_connection(&mut control_target, &daemon, |link| {
                             let params = params.clone();
-                            async move { link.ask::<ConfigSet>(&params).await }
+                            async move { ask_on::<ConfigSet>(&link, &params).await }
                         })
                         .await;
                         // `rho/config/changed`, not this response, updates
@@ -523,7 +530,7 @@ impl DaemonRequests {
                     Change::SetHooksTrust { trusted, words } => {
                         let answer =
                             on_connection(&mut control_target, &daemon, |link| async move {
-                                link.ask::<HooksTrustSet>(&HooksTrustSetParams::new(trusted))
+                                ask_on::<HooksTrustSet>(&link, &HooksTrustSetParams::new(trusted))
                                     .await
                             })
                             .await;

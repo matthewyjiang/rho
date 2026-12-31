@@ -6,6 +6,7 @@
 //! new one, since an interactive login belongs to its connection: the
 //! daemon cancels it when that connection closes.
 
+use crate::tui::daemon_failure::ask_on;
 use std::sync::Arc;
 
 use rho_protocol::{
@@ -16,7 +17,8 @@ use rho_protocol::{
 use tokio::sync::mpsc;
 
 use super::{DaemonSession, Link, Target};
-use crate::{app::daemon_client::LoginEvent, tui::daemon_events::LoginUpdate};
+use crate::tui::daemon_events::LoginUpdate;
+use rho_daemon_link::daemon_client::LoginEvent;
 
 /// The next step of the login under way; never resolves without one.
 pub(super) async fn next_login(
@@ -57,9 +59,8 @@ impl DaemonSession {
         &self,
     ) -> anyhow::Result<rho_protocol::CredentialStoreStatus> {
         let link = self.connected_link().await?;
-        let status = link
-            .ask::<rho_protocol::methods::Status>(&rho_protocol::StatusParams {})
-            .await?;
+        let status =
+            ask_on::<rho_protocol::methods::Status>(&link, &rho_protocol::StatusParams {}).await?;
         Ok(status.credential_store)
     }
 
@@ -75,7 +76,7 @@ impl DaemonSession {
             environment: ClientEnvironment::of_this_process(),
         };
         let link = self.connected_link().await?;
-        Ok(link.ask::<AuthKey>(&params).await?)
+        Ok(ask_on::<AuthKey>(&link, &params).await?)
     }
 
     /// Has the daemon delete `auth`'s saved credentials.
@@ -85,7 +86,7 @@ impl DaemonSession {
             environment: ClientEnvironment::of_this_process(),
         };
         let link = self.connected_link().await?;
-        link.ask::<AuthLogout>(&params).await?;
+        ask_on::<AuthLogout>(&link, &params).await?;
         Ok(())
     }
 
@@ -102,7 +103,7 @@ impl DaemonSession {
             environment: ClientEnvironment::of_this_process(),
         };
         self.start_relayed_login(async |link: Arc<Link>| {
-            Ok(link.ask::<AuthLogin>(&params).await?.login)
+            Ok(ask_on::<AuthLogin>(&link, &params).await?.login)
         })
         .await
     }
@@ -118,7 +119,7 @@ impl DaemonSession {
     ) -> anyhow::Result<LoginId> {
         let params = McpLoginParams::new(identity, ClientEnvironment::of_this_process());
         self.start_relayed_login(async |link: Arc<Link>| {
-            Ok(link.ask::<McpLogin>(&params).await?.login)
+            Ok(ask_on::<McpLogin>(&link, &params).await?.login)
         })
         .await
     }
@@ -160,9 +161,7 @@ impl DaemonSession {
             }) else {
                 return;
             };
-            let _ = link
-                .ask::<AuthLoginCancel>(&AuthLoginCancelParams { login })
-                .await;
+            let _ = ask_on::<AuthLoginCancel>(&link, &AuthLoginCancelParams { login }).await;
         });
     }
 }

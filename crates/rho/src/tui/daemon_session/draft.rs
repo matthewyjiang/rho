@@ -4,6 +4,7 @@
 //! a `!` command or `/remember` adds. The first prompt opens it with all of that, so a
 //! TUI that never prompts leaves nothing behind in the daemon.
 
+use crate::tui::daemon_failure::reach;
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -15,16 +16,14 @@ use super::{
     initial_settings::{carry, changes_between, configure_all, open_new, ModelChange, Refused},
     DaemonSession, Following, Target, LOST, NOT_OPENED,
 };
-use crate::{
-    app::daemon_client::Link,
-    tui::{
-        daemon_events::DaemonView,
-        daemon_launch::{DaemonLaunch, InitialSettings},
-        daemon_options::{change_failure, setting_name},
-        daemon_requests::DaemonRequests,
-        daemon_settings_read::{load_settings, route_settings, settings_loaded},
-    },
+use crate::tui::{
+    daemon_events::DaemonView,
+    daemon_launch::{DaemonLaunch, InitialSettings},
+    daemon_options::{change_failure, setting_name},
+    daemon_requests::DaemonRequests,
+    daemon_settings_read::{load_settings, route_settings, settings_loaded},
 };
+use rho_daemon_link::daemon_client::Link;
 use rho_sessions::app::{DraftOptions, SettingChangeError, SettingOrigin};
 
 /// Why a draft could not open while no model is set up, which the TUI
@@ -133,7 +132,7 @@ impl DaemonSession {
         // The setup names it while `config.toml` names none, and when it is
         // carried, so a broken prompt file for it fails the open rather
         // than leave the session on the config's model.
-        let link = self.daemon.reach().await.context(LOST)?;
+        let link = reach(&self.daemon).await.context(LOST)?;
         let picked = link
             .applies_setup_models()
             .then(|| draft.options.picked_model())

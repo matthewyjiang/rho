@@ -1,6 +1,7 @@
 //! Sending the session a prompt, so that the daemon runs it once: also when
 //! its answer never comes and the person sends it again.
 
+use crate::tui::daemon_failure::ask_on;
 use std::sync::Arc;
 
 use rho_protocol::{
@@ -10,10 +11,10 @@ use rho_protocol::{
 use tokio::sync::oneshot;
 
 use super::{follow::Follow, DaemonSession, Following, LOST, NOT_OPENED};
-use crate::{
-    app::daemon_client::Link,
-    tui::{daemon_failure::DaemonFailure, during_turn::Delivery, persistent_command::PromptMode},
+use crate::tui::{
+    daemon_failure::DaemonFailure, during_turn::Delivery, persistent_command::PromptMode,
 };
+use rho_daemon_link::daemon_client::Link;
 
 /// Why a prompt was not sent, as far as this terminal knows.
 #[derive(Debug)]
@@ -200,7 +201,7 @@ impl DaemonSession {
         key: IdempotencyKey,
     ) -> anyhow::Result<Option<SessionPromptAnswer>> {
         let params = SessionPromptSentParams::new(self.opened_id()?, key);
-        let answer = self.live_link()?.ask::<SessionPromptSent>(&params).await?;
+        let answer = ask_on::<SessionPromptSent>(self.live_link()?.as_ref(), &params).await?;
         Ok(answer.answer)
     }
 }

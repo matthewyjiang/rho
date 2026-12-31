@@ -184,7 +184,7 @@ pub(crate) fn process_check(process: &DaemonProcess, client_version: &str) -> Do
             let summary = format!("running, pid {pid}, version {version}, protocol {protocol}");
             if version == client_version {
                 row(DoctorStatus::Ok, summary).with_hint("same version and protocol as this rho")
-            } else if crate::update::version_is_newer(client_version, version) {
+            } else if rho_daemon_link::version::version_is_newer(client_version, version) {
                 row(DoctorStatus::Warn, summary).with_hint(format!(
                     "older than this rho ({client_version}); run `rho daemon restart` to replace it"
                 ))
@@ -288,7 +288,7 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
                     ),
                     InstalledService::Task { name } => format!(
                         "Task Scheduler starts it at login; `schtasks /query /tn {}{name}` shows whether it runs now",
-                        crate::daemon::TASK_FOLDER
+                        rho_daemon_link::daemon::TASK_FOLDER
                     ),
                 })
                 .collect();

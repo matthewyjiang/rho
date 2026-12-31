@@ -62,7 +62,7 @@ use crate::app::{
     http_upgrade::Drain,
     mcp_server::token_store::Accounts,
 };
-use crate::daemon::Opener;
+use rho_daemon_link::daemon::Opener;
 
 /// Accounts in a credential store of the test's own, with their lock files
 /// in a directory the returned `TempDir` holds.

@@ -6,10 +6,8 @@ use super::{
     allowed_hosts, program, render, rho_home, Installed, NoPairWith, PairWith, ServiceSpec,
     Unpairable,
 };
-use crate::{
-    app::daemon_http::setup_task::scheduled_task,
-    daemon::{ServiceFiles, ServiceManager},
-};
+use crate::app::daemon_http::setup_task::scheduled_task;
+use rho_daemon_link::daemon::{ServiceFiles, ServiceManager};
 
 fn service(manager: ServiceManager) -> ServiceFiles {
     ServiceFiles::daemon_http(manager, Path::new("/nonexistent"), None)

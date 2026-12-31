@@ -25,13 +25,11 @@ use super::{
     text::TextView,
 };
 use crate::{
-    app::{
-        automation::{self, AutomationExit},
-        daemon_client,
-    },
+    app::automation::{self, AutomationExit},
     cli::{AttachInput, AttachOutput},
-    daemon::{self, ConnectAs, Connection},
 };
+use rho_daemon_link::daemon::{self, ConnectAs, Connection};
+use rho_daemon_link::daemon_client;
 use rho_sessions::app::{
     automation_protocol::{JsonlStream, TerminalReason},
     shutdown_signal::ShutdownSignals,

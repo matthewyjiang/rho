@@ -16,7 +16,7 @@ use super::{
     Caller, ControlError, News, PromptParams, PromptedTurn, Refusal, SessionControl, SteerParams,
     SteerResult,
 };
-use crate::app::daemon_client::Link;
+use rho_daemon_link::daemon_client::Link;
 use rho_sessions::app::{peer_sessions::Registration, session_commands::may_be_command};
 
 /// The connection checked for this steer. A local daemon can reconnect

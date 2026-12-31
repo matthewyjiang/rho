@@ -7,16 +7,14 @@ use rho_protocol::ErrorCode;
 use tokio::sync::{mpsc, watch};
 
 use super::{on_connection, Target, LOST};
-use crate::{
-    app::{
-        daemon_client::{Daemon, Link},
-        machines_client::labels::and_list,
-        machines_sync::{
-            decide, follow_the_same, set_up, share, stop, Decision, Outcome, Setting, Started,
-            Stop, SyncError, View,
-        },
-    },
-    tui::{daemon_events::DaemonView, daemon_failure::DaemonFailure, sync_state::SyncUpdate},
+use crate::tui::{
+    daemon_events::DaemonView, daemon_failure::DaemonFailure, sync_state::SyncUpdate,
+};
+use rho_daemon_link::daemon_client::{Daemon, Link};
+use rho_daemon_link::machines_client::labels::and_list;
+use rho_daemon_link::machines_sync::{
+    decide, follow_the_same, set_up, share, stop, Decision, Outcome, Setting, Started, Stop,
+    SyncError, View,
 };
 
 /// What a person decided about syncing.
@@ -237,7 +235,7 @@ async fn end_sync(
     }
 }
 
-/// [`on_connection`] for a step of [`crate::app::machines_sync`], which has
+/// [`on_connection`] for a step of [`rho_daemon_link::machines_sync`], which has
 /// errors of its own.
 pub(super) async fn with_client<T, F, Fut>(
     target: &mut watch::Receiver<Target>,

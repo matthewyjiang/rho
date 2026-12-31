@@ -154,8 +154,8 @@ fn setup_refuses_plans_that_would_leak_the_token_or_not_start() {
 #[tokio::test]
 async fn setup_leaves_a_service_saved_by_hand_alone() {
     let home = tempfile::tempdir().expect("a home");
-    let service = crate::daemon::ServiceFiles::daemon_http(
-        crate::daemon::ServiceManager::Systemd,
+    let service = rho_daemon_link::daemon::ServiceFiles::daemon_http(
+        rho_daemon_link::daemon::ServiceManager::Systemd,
         home.path(),
         None,
     );

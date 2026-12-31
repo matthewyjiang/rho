@@ -1,6 +1,7 @@
 //! The pull requests of sessions a view lists, and when to ask for them. The
 //! TUI does not follow these sessions, so no event says that one changed.
 
+use crate::tui::daemon_failure::ask;
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
@@ -11,7 +12,7 @@ use rho_protocol::{
 };
 
 use super::{pull_request_set::is_looking, pull_requests::LOOKING_EVERY};
-use crate::app::daemon_client::Daemon;
+use rho_daemon_link::daemon_client::Daemon;
 
 #[derive(Debug)]
 pub(super) struct ListedPullRequests {
@@ -44,7 +45,7 @@ pub(super) async fn read(daemon: &Daemon, sessions: Vec<SessionId>) -> Answered 
     let mut answered = Answered::default();
     for sessions in sessions.chunks(SessionPullRequestListParams::MAX_SESSIONS) {
         let params = SessionPullRequestListParams::new(sessions.to_vec());
-        match daemon.ask::<SessionPullRequestList>(&params).await {
+        match ask::<SessionPullRequestList>(daemon, &params).await {
             Ok(listed) => {
                 let sets: HashMap<_, _> = listed
                     .sessions

@@ -19,7 +19,7 @@ use std::{io::Write, time::Duration};
 
 use rho_protocol::{methods, ClientError, PendingUpgrade, StatusParams};
 
-use crate::daemon::{
+use rho_daemon_link::daemon::{
     self, AfterStop, ConnectAs, ConnectError, DaemonPaths, Executable, LockHolder,
     DAEMON_RESTART_TIMEOUT,
 };

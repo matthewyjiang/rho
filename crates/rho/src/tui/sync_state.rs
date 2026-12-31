@@ -12,12 +12,10 @@ use super::{
     settings_screen::status_label,
     App, Entry, InlineChoice, InlineChoicePending, PickerBadge, PickerBadgeTone, UiPicker,
 };
-use crate::{
-    app::{
-        machines_client::labels::whose_value,
-        machines_sync::{mode_allows, Allows, Decision, Setting, Standing, Unreadable, View},
-    },
-    tui::inline_choice::InlineChoiceOption,
+use crate::tui::inline_choice::InlineChoiceOption;
+use rho_daemon_link::machines_client::labels::whose_value;
+use rho_daemon_link::machines_sync::{
+    mode_allows, Allows, Decision, Setting, Standing, Unreadable, View,
 };
 
 /// What the daemon connection says of what syncs.

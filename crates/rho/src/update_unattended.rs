@@ -10,6 +10,7 @@
 //! Scoop from replacing rho. [`check_unattended`] is `rho update --check` the
 //! same way, for `rho/daemon/update/check`.
 
+use rho_daemon_link::{scoop::ScoopInstallScope, version::version_is_newer};
 use std::{
     ffi::OsString,
     io,
@@ -24,15 +25,15 @@ use rho_protocol::ClientEnvironment;
 
 use super::{
     announce, cargo_update_root_in, detect_install_method_in, latest_release, mise_tool_in,
-    prepare, scoop, update_in_place, version_is_newer, By, InstallMethod, Lookups, Plan, Report,
-    ScoopFolder, UpdateCheck, Updater,
+    prepare, scoop, update_in_place, By, InstallMethod, Lookups, Plan, Report, ScoopFolder,
+    UpdateCheck, Updater,
 };
 use crate::{
-    daemon::probe_version,
-    daemon::DaemonPaths,
     daemon_install::Installed,
-    installation::{installed_scoop_scope, scoop_root, Probe, ScoopInstallScope},
+    installation::{installed_scoop_scope, scoop_root, Probe},
 };
+use rho_daemon_link::daemon::probe_version;
+use rho_daemon_link::daemon::DaemonPaths;
 use rho_other_agents::{client_variables, executable::started_path};
 
 /// How long the installer may run.

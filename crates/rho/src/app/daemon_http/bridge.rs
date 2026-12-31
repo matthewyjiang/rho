@@ -70,7 +70,8 @@ use tokio_tungstenite::{
     WebSocketStream,
 };
 
-use crate::{app::server_log::ServerLog, daemon::Opener};
+use crate::app::server_log::ServerLog;
+use rho_daemon_link::daemon::Opener;
 use rho_other_agents::client_variables;
 use rho_sessions::{caller_context::SESSION_ID_ENV, workspace::TRUST_PROJECT_HOOKS_ENV};
 

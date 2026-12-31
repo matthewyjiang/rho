@@ -108,14 +108,14 @@ fn row_severity_follows_what_was_observed() {
         (service_check(&DaemonService::NotInstalled), Info),
         (
             service_check(&DaemonService::Installed(vec![InstalledService::Systemd {
-                unit: crate::daemon::SYSTEMD_UNIT,
+                unit: rho_daemon_link::daemon::SYSTEMD_UNIT,
                 enabled: true,
             }])),
             Ok,
         ),
         (
             service_check(&DaemonService::Installed(vec![InstalledService::Systemd {
-                unit: crate::daemon::DAEMON_HTTP_SYSTEMD_UNIT,
+                unit: rho_daemon_link::daemon::DAEMON_HTTP_SYSTEMD_UNIT,
                 enabled: false,
             }])),
             Warn,
@@ -123,11 +123,11 @@ fn row_severity_follows_what_was_observed() {
         (
             service_check(&DaemonService::Installed(vec![
                 InstalledService::Systemd {
-                    unit: crate::daemon::SYSTEMD_UNIT,
+                    unit: rho_daemon_link::daemon::SYSTEMD_UNIT,
                     enabled: true,
                 },
                 InstalledService::Systemd {
-                    unit: crate::daemon::DAEMON_HTTP_SYSTEMD_UNIT,
+                    unit: rho_daemon_link::daemon::DAEMON_HTTP_SYSTEMD_UNIT,
                     enabled: false,
                 },
             ])),
@@ -135,13 +135,13 @@ fn row_severity_follows_what_was_observed() {
         ),
         (
             service_check(&DaemonService::Installed(vec![InstalledService::Launchd {
-                label: crate::daemon::DAEMON_HTTP_LAUNCHD_LABEL,
+                label: rho_daemon_link::daemon::DAEMON_HTTP_LAUNCHD_LABEL,
             }])),
             Ok,
         ),
         (
             service_check(&DaemonService::Installed(vec![InstalledService::Task {
-                name: crate::daemon::DAEMON_HTTP_TASK,
+                name: rho_daemon_link::daemon::DAEMON_HTTP_TASK,
             }])),
             Ok,
         ),

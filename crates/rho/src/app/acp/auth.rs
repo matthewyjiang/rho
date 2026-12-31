@@ -39,10 +39,8 @@ use super::{
     host_features::{HostFeatures, Turns},
     AcpClientPort, Adapter,
 };
-use crate::app::{
-    daemon_client::{Daemon, LoginEvent},
-    login::{self, drive, relay_wire},
-};
+use crate::app::login::{self, drive, relay_wire};
+use rho_daemon_link::daemon_client::{Daemon, LoginEvent};
 use rho_sessions::{
     agent::{AgentCatalog, DEFAULT_AGENT_ID},
     app::{
@@ -185,7 +183,8 @@ impl Adapter {
                         auth,
                         environment: ClientEnvironment::of_this_process(),
                     })
-                    .await?;
+                    .await
+                    .map_err(daemon::request_failed)?;
                 Ok(LogoutResponse::new())
             })
             .await
@@ -204,7 +203,7 @@ impl Adapter {
             )));
         }
         let label = self.auth_label(auth).await;
-        let link = self.daemon.link().await?;
+        let link = self.daemon.link().await.map_err(daemon::unreachable)?;
         let (sender, events) = mpsc::unbounded_channel();
         self.daemon.route_login(sender);
         let mut running = RunningLogin {

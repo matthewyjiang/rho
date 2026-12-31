@@ -5,7 +5,7 @@ use rho_protocol::{
 };
 
 use super::{Ending, Follow};
-use crate::app::daemon_client::test_support::attach_response;
+use rho_daemon_link::daemon_client::test_support::attach_response;
 
 fn answered(text: &str) -> TurnOutcome {
     TurnOutcome::Answered {

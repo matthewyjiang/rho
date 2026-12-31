@@ -6,6 +6,7 @@
 //! turn runs. Before the first prompt opens a session, the hooks files say
 //! what it would miss.
 
+use crate::tui::daemon_failure::ask_on;
 use rho_protocol::{
     methods::{HooksList, SessionInspect},
     ClientEnvironment, HooksFileStatus, HooksListParams, SessionInspectParams, SessionReport,
@@ -17,7 +18,7 @@ use super::{
     theme::Theme,
     App, Entry,
 };
-use crate::app::daemon_client::Daemon;
+use rho_daemon_link::daemon_client::Daemon;
 use rho_sessions::hooks::{HookReport, MissingHookView};
 
 const SEE: &str = "/hooks";
@@ -42,10 +43,13 @@ impl MissingHooksOf {
         match self {
             Self::Session => {
                 let (_, answer) = on_attachment(target, |link, session| async move {
-                    link.ask::<SessionInspect>(&SessionInspectParams {
-                        session,
-                        report: SessionReport::Hooks,
-                    })
+                    ask_on::<SessionInspect>(
+                        &link,
+                        &SessionInspectParams {
+                            session,
+                            report: SessionReport::Hooks,
+                        },
+                    )
                     .await
                 })
                 .await?;
@@ -55,7 +59,7 @@ impl MissingHooksOf {
             Self::Draft(params) => {
                 let answer = on_connection(target, daemon, |link| {
                     let params = params.clone();
-                    async move { link.ask::<HooksList>(&params).await }
+                    async move { ask_on::<HooksList>(&link, &params).await }
                 })
                 .await?;
                 let files = answer.ok()?.files;

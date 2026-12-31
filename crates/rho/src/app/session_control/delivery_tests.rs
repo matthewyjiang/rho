@@ -1,13 +1,11 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{ClientError, ErrorCode, FrameError, RpcError, SessionId};
 
-use crate::app::{
-    daemon_client::DaemonError,
-    session_control::{
-        router::{Routed, Target},
-        ControlError, MachineError,
-    },
+use crate::app::session_control::{
+    router::{Routed, Target},
+    ControlError, MachineError,
 };
+use rho_daemon_link::daemon_client::DaemonError;
 
 // Covers: a message whose answer was lost, as the connection broke or the
 // linked machine's link dropped, may have arrived, and the error says so; one

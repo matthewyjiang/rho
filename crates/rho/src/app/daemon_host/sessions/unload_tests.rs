@@ -12,22 +12,20 @@ use rho_protocol::{
 };
 use tempfile::TempDir;
 
-use crate::{
-    app::daemon_host::{
-        jobs::{JobId, JobRecord, JobRegistry, JobStore},
-        machine::Machine,
-        machine_test_support::{caller, host},
-        sessions::{
-            engine::Engine,
-            feed::ResumeFrom,
-            pull_request_wake::watch_for_tests,
-            test_sessions::{load, load_in, Load},
-            LoadedSession, Sessions,
-        },
-        wire::session_to_wire,
+use crate::app::daemon_host::{
+    jobs::{JobId, JobRecord, JobRegistry, JobStore},
+    machine::Machine,
+    machine_test_support::{caller, host},
+    sessions::{
+        engine::Engine,
+        feed::ResumeFrom,
+        pull_request_wake::watch_for_tests,
+        test_sessions::{load, load_in, Load},
+        LoadedSession, Sessions,
     },
-    daemon::Ending,
+    wire::session_to_wire,
 };
+use rho_daemon_link::daemon::Ending;
 use rho_pull_requests::ScriptedForge;
 use rho_sessions::{app::triggers::By, tools::workflow_tracker::WorkflowFinishedSnapshot};
 

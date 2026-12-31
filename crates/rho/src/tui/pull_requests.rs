@@ -20,6 +20,7 @@
 //! `/pr` (`pull_request_view`) reads what is held here and shows its own pull
 //! request by the same rules; what it is answered comes back here.
 
+use crate::tui::daemon_failure::ask_on;
 use std::{
     path::PathBuf,
     sync::{Arc, Weak},
@@ -42,7 +43,7 @@ use super::{
     statusline::{CwdExtra, CwdExtraTone},
     App,
 };
-use crate::app::daemon_client::{Daemon, Link};
+use rho_daemon_link::daemon_client::{Daemon, Link};
 use rho_pull_requests::LISTED_LEASE;
 use rho_sessions::session::catalog;
 
@@ -579,7 +580,7 @@ impl<'a> Reader<'a> {
     /// `None` when the daemon can't look the session up.
     async fn list(&self) -> Result<Option<Answer>, DaemonFailure> {
         let params = SessionPullRequestListParams::new(vec![self.session.clone()]);
-        let answer = self.link.ask::<SessionPullRequestList>(&params).await?;
+        let answer = ask_on::<SessionPullRequestList>(self.link, &params).await?;
         let listed = answer.sessions.into_iter().next();
         Ok(listed.map(|listed| Answer::of(self.own(listed.pull_requests))))
     }
@@ -591,7 +592,7 @@ impl<'a> Reader<'a> {
     ) -> Result<Answer, DaemonFailure> {
         let mut params = SessionPullRequestShowParams::new(self.session.clone(), target);
         params.read = read;
-        let answer = self.link.ask::<SessionPullRequestShow>(&params).await?;
+        let answer = ask_on::<SessionPullRequestShow>(self.link, &params).await?;
         Ok(Answer {
             set: self.own(answer.pull_requests),
             detail: answer.detail,

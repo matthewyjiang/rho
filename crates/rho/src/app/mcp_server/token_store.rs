@@ -15,7 +15,7 @@ use anyhow::Context;
 use rho_providers::credentials::CredentialStore;
 use serde::{de::DeserializeOwned, Serialize};
 
-use crate::daemon::{account_lock_path, lock_account_file};
+use rho_daemon_link::daemon::{account_lock_path, lock_account_file};
 use rho_sessions::credential_store::UntrackedCredentialStore;
 
 /// The lock file's name in the account's home. It is named for the tokens,

@@ -155,7 +155,8 @@ async fn start(
         ContentBlock, ErrorCode, SessionNewQuery, SessionPromptParams,
     };
 
-    use super::{automation, daemon_connect};
+    use super::automation;
+    use rho_daemon_link::daemon_connect;
 
     let timeout_ms = timeout
         .map(|timeout| {

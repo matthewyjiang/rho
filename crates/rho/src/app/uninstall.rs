@@ -3,10 +3,11 @@
 //! is stopped and its files removed, before anything they run from goes.
 
 use super::daemon_http::setup::stop_for_uninstall;
-use crate::daemon::{find_services, ServiceFiles, ServiceManager};
 use crate::daemon_install::{self, RunningDaemon};
-use crate::installation::{ManagedInstallation, ScoopInstallScope};
+use crate::installation::ManagedInstallation;
 use anyhow::{bail, Context, Result};
+use rho_daemon_link::daemon::{find_services, ServiceFiles, ServiceManager};
+use rho_daemon_link::scoop::ScoopInstallScope;
 use std::{
     fs,
     io::{self, BufRead, Write},

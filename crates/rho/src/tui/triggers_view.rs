@@ -6,6 +6,7 @@
 //! while the view is open and after each key that changed something.
 //! Requests run beside the view, which hears of their answers on a channel.
 
+use crate::tui::daemon_failure::ask;
 use std::{borrow::Cow, future::Future, ops::Range, sync::Arc, time::Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -29,7 +30,7 @@ use super::{
     render::truncate_one_line,
     App, ComposerMode, DefaultTerminal, PanelOverlay, Theme,
 };
-use crate::app::daemon_client::Daemon;
+use rho_daemon_link::daemon_client::Daemon;
 use rho_other_agents::subagent::unix_now_secs;
 use rho_sessions::app::triggers::{facts, when, Standing};
 
@@ -125,10 +126,7 @@ impl TriggersView {
         if self.asked.is_none_or(|asked| asked.elapsed() >= RAIL_POLL) {
             self.asked = Some(Instant::now());
             self.send(|daemon| async move {
-                match daemon
-                    .ask::<TriggersList>(&TriggersListParams::default())
-                    .await
-                {
+                match ask::<TriggersList>(&daemon, &TriggersListParams::default()).await {
                     Ok(list) => Answer::Listed(list.triggers),
                     Err(error) => Answer::Unreadable(error.brief()),
                 }
@@ -195,7 +193,7 @@ impl TriggersView {
         };
         self.send(|daemon| async move {
             let params = TriggersRunParams::new(name, /*text*/ None);
-            Answer::Done(match daemon.ask::<TriggersRun>(&params).await {
+            Answer::Done(match ask::<TriggersRun>(&daemon, &params).await {
                 Ok(TriggerRunAnswer::NothingNew) => {
                     Some("the check printed nothing new".to_owned())
                 }
@@ -211,7 +209,7 @@ impl TriggersView {
         };
         let params = TriggersPauseParams::new(row.trigger.name.clone(), !row.trigger.paused);
         self.send(|daemon| async move {
-            let paused = daemon.ask::<TriggersPause>(&params).await;
+            let paused = ask::<TriggersPause>(&daemon, &params).await;
             Answer::Done(paused.err().map(|error| {
                 let what = if params.paused { "pause" } else { "resume" };
                 format!("could not {what} trigger: {}", error.brief())
@@ -226,7 +224,7 @@ impl TriggersView {
                 if let Some(name) = self.confirming.take() {
                     self.send(|daemon| async move {
                         let params = TriggersRemoveParams::new(name);
-                        let removed = daemon.ask::<TriggersRemove>(&params).await;
+                        let removed = ask::<TriggersRemove>(&daemon, &params).await;
                         Answer::Done(
                             removed.err().map(|error| {
                                 format!("could not delete trigger: {}", error.brief())

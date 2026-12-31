@@ -1,6 +1,7 @@
 //! Optional quota setup after a committed CLIProxyAPI login. The daemon
 //! owns the draft, and only the link that created it can enable it.
 
+use crate::tui::daemon_failure::ask_on;
 use std::{fmt, sync::Arc};
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -16,7 +17,8 @@ use super::{
     daemon_login::LoginModelLists, line_editor::LineEditor, masked_input::apply_masked_key, App,
     ComposerMode, DefaultTerminal, Entry,
 };
-use crate::{app::daemon_client::Link, clipboard::SessionKind};
+use crate::clipboard::SessionKind;
+use rho_daemon_link::daemon_client::Link;
 
 mod view;
 
@@ -44,10 +46,7 @@ impl Drop for Wizard {
         }
         // Client::request queues the whole request on first poll. Discard even
         // a late validation without holding the composer for an acknowledgement.
-        let _ = self
-            .link
-            .ask::<MonitorGet>(&MonitorGetParams::default())
-            .now_or_never();
+        let _ = ask_on::<MonitorGet>(&self.link, &MonitorGetParams::default()).now_or_never();
     }
 }
 
@@ -258,7 +257,7 @@ impl Step {
 }
 
 async fn inspect(link: &Link, base: &str) -> Result<MonitorState, &'static str> {
-    match link.ask::<MonitorGet>(&MonitorGetParams::default()).await {
+    match ask_on::<MonitorGet>(link, &MonitorGetParams::default()).await {
         Ok(current) if current.inference_base.as_deref() != Some(base) => Err(CHANGED),
         Ok(current)
             if matches!(
@@ -281,7 +280,7 @@ async fn preview(
     expected: MonitorState,
     params: MonitorGetParams,
 ) -> Step {
-    match link.ask::<MonitorGet>(&params).await {
+    match ask_on::<MonitorGet>(&link, &params).await {
         Ok(MonitorGetResponse {
             state,
             inference_base: Some(profile),
@@ -304,7 +303,7 @@ async fn validate(
     destination: String,
     params: MonitorValidateParams,
 ) -> Step {
-    match link.ask::<MonitorValidate>(&params).await {
+    match ask_on::<MonitorValidate>(&link, &params).await {
         Ok(MonitorValidateResponse::Ready {
             validation,
             eligible,
@@ -328,7 +327,7 @@ async fn validate(
 }
 
 async fn enable(link: Arc<Link>, base: String, params: MonitorEnableParams) -> Step {
-    match link.ask::<MonitorEnable>(&params).await {
+    match ask_on::<MonitorEnable>(&link, &params).await {
         Ok(saved) if saved.cleanup_pending => Step::Done(
             "Monitoring enabled. Check the credential store for incomplete cleanup.".into(),
         ),

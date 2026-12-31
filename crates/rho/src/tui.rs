@@ -703,7 +703,7 @@ struct App {
     config_scope: Option<sync_config::ConfigScope>,
     sync_read: sync_state::SyncRead,
     /// The approvals last said to wait here.
-    told_approvals: Vec<crate::app::machines_sync::Setting>,
+    told_approvals: Vec<rho_daemon_link::machines_sync::Setting>,
     sync_set_up: sync_setup::SetUp,
     /// Latest native checklist, mirrored for commands while a turn is running.
     todo_list: Option<rho_sessions::tools::todo::TodoList>,

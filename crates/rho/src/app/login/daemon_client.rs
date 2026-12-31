@@ -43,10 +43,9 @@ use super::{
     store_choice::{self, StoreOffers},
     SignIn, Target,
 };
-use crate::{
-    app::{daemon_connect, secret_input},
-    daemon::Connection,
-};
+use crate::app::secret_input;
+use rho_daemon_link::daemon::Connection;
+use rho_daemon_link::daemon_connect;
 use rho_sessions::{
     app::credential_writes, credential_store, login_prompt_print::eprint_login_prompt,
 };

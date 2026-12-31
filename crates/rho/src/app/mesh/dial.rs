@@ -41,12 +41,10 @@ use super::{
     store::DialToken,
     supervisor::Halves,
 };
-use crate::{
-    app::daemon_http::peer::{
-        self, Dialed, MachineAnswer, OpenFailed, CLIENT_ENDPOINT, MACHINE_ENDPOINT, PEER_ENDPOINT,
-    },
-    daemon::{reverse::ReverseStream, DaemonPaths},
+use crate::app::daemon_http::peer::{
+    self, Dialed, MachineAnswer, OpenFailed, CLIENT_ENDPOINT, MACHINE_ENDPOINT, PEER_ENDPOINT,
 };
+use rho_daemon_link::daemon::{reverse::ReverseStream, DaemonPaths};
 
 /// The most of `GET /machine`'s answer read.
 //
@@ -242,9 +240,11 @@ pub(super) async fn connect(
         .map_err(outdated)?;
     let paths = DaemonPaths::of_this_process()
         .map_err(|error| DialFailed::Unreachable(format!("{error:#}")))?;
-    let daemon = crate::daemon::connect_raw(&paths).await.map_err(|error| {
-        DialFailed::Unreachable(format!("could not reach this daemon: {error}"))
-    })?;
+    let daemon = rho_daemon_link::daemon::connect_raw(&paths)
+        .await
+        .map_err(|error| {
+            DialFailed::Unreachable(format!("could not reach this daemon: {error}"))
+        })?;
     halves.answering.spawn({
         let (peer, close, host_env) = (peer.clone(), close.clone(), host_env.clone());
         async move {

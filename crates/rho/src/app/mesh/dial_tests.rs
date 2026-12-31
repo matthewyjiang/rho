@@ -8,7 +8,7 @@ use super::{
     check_machine, dial, handshake, websocket_beside, DialBudget, DialFailed, DialStop, Endpoint,
     PEER_ENDPOINT,
 };
-use crate::app::machines_client::CONNECT_TIMEOUT;
+use rho_daemon_link::machines_client::CONNECT_TIMEOUT;
 
 // Covers: a linked machine's `/peer` is dialed beside its bridge's
 // WebSocket, over TLS exactly when the bridge's address is `wss://`, and

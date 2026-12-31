@@ -4,13 +4,14 @@
 //! they load each time the session attaches, holds a prompt meanwhile, and
 //! watches them until they have.
 
+use crate::tui::daemon_failure::ask_on;
 use std::{sync::Arc, time::Duration};
 
 use rho_protocol::{
     methods::SessionMcp, SessionId, SessionMcpInventory, SessionMcpParams, SessionMcpStatus,
 };
 
-use crate::app::daemon_client::Link;
+use rho_daemon_link::daemon_client::Link;
 
 /// Whether the session's tool sources still load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,9 +39,12 @@ impl ToolSources {
     /// Reads the inventory of `session`, attached on `link`. One that
     /// cannot be read counts as loaded, so no prompt waits on it forever.
     pub(super) async fn read(link: &Link, session: &SessionId) -> Self {
-        link.ask::<SessionMcp>(&SessionMcpParams {
-            session: session.clone(),
-        })
+        ask_on::<SessionMcp>(
+            link,
+            &SessionMcpParams {
+                session: session.clone(),
+            },
+        )
         .await
         .map_or(Self::Loaded, |inventory| Self::of(&inventory))
     }

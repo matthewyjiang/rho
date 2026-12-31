@@ -10,9 +10,9 @@ use super::{
     daemon_host::{DaemonHost, JobRecords},
     daemon_listen::Follower,
 };
-use crate::{
-    daemon::{self, DaemonPaths, Ending, Executable, Handed, Served, Shutdown, StopRequests},
-    logging::{self, LogSink},
+use crate::logging::{self, LogSink};
+use rho_daemon_link::daemon::{
+    self, DaemonPaths, Ending, Executable, Handed, Served, Shutdown, StopRequests,
 };
 
 /// Runs the daemon until it stops, unloading each session once it sat idle

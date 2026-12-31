@@ -4,7 +4,7 @@
 use std::{io, path::Path, sync::Arc};
 
 use super::jobs::{JobRegistry, JobState, JobStore, JobSubject, TurnEnd};
-use crate::daemon::DaemonLock;
+use rho_daemon_link::daemon::DaemonLock;
 
 impl super::DaemonHost {
     /// Waits until the disk has every job and pull request record. Call last,

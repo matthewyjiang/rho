@@ -17,7 +17,7 @@ use std::{
 
 use rho_protocol::{methods::Status, ClientError, StatusParams};
 
-use crate::daemon::{
+use rho_daemon_link::daemon::{
     self, ConnectError, DaemonPaths, LockHolder, LoginSession, ServiceManager, SocketFound,
     VariableKind,
 };

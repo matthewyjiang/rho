@@ -22,8 +22,9 @@ use super::{
     },
     CancelCause,
 };
-use crate::{app::daemon_host::wire::session_to_wire, daemon::Ending};
+use crate::app::daemon_host::wire::session_to_wire;
 use rho_bot::Asker;
+use rho_daemon_link::daemon::Ending;
 use rho_pull_requests::ScriptedForge;
 use rho_sessions::{
     app::prompt_content::{Prompt, PromptContext},

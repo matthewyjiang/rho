@@ -13,6 +13,7 @@ name = "rho"
 path = "src/main.rs"
 
 [dependencies]
+rho-daemon-link = { path = "internal/rho-daemon-link" }
 rho-sessions = { path = "internal/rho-sessions", default-features = false }
 rho-bot = { path = "internal/rho-bot" }
 rho-gateways = { path = "internal/rho-gateways" }
@@ -168,6 +169,7 @@ browser = ["rho-sessions/browser", "dep:rho-browser", "hyper-util/client-proxy",
 bundled-sqlite = ["rho-sessions/bundled-sqlite", "rusqlite/bundled", "rho-providers/bundled-sqlite"]
 
 [dev-dependencies]
+rho-daemon-link = { path = "internal/rho-daemon-link", features = ["test-support"] }
 rho-sessions = { path = "internal/rho-sessions", default-features = false, features = ["test-support"] }
 rho-bot = { path = "internal/rho-bot", features = ["test-support"] }
 rho-gateways = { path = "internal/rho-gateways", features = ["test-support"] }

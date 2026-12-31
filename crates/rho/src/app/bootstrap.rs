@@ -46,7 +46,7 @@ const DAEMON_BLOCKING_THREADS: usize = 4096;
 /// cores they alone would exceed the worker's address-space limit.
 pub fn runtime(cli: &Cli) -> io::Result<tokio::runtime::Runtime> {
     if daemon_cli::runs_daemon(cli.command.as_ref()) {
-        crate::daemon::limit_memory_arenas();
+        rho_daemon_link::daemon::limit_memory_arenas();
     }
     let mut builder = if workflow_cli::planner_worker_requested(cli) {
         tokio::runtime::Builder::new_current_thread()
@@ -615,7 +615,7 @@ struct AutomationStartup<'a> {
 
 async fn run_automation_startup(startup: AutomationStartup<'_>) -> anyhow::Result<()> {
     // Its subagents run in this process, as many as the config allows.
-    crate::daemon::raise_open_file_limit();
+    rho_daemon_link::daemon::raise_open_file_limit();
     let persistence = match &startup.cli.command {
         Some(Command::Run { no_save: true, .. }) => SessionPersistence::Ephemeral,
         _ => SessionPersistence::Saved,

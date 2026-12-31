@@ -27,19 +27,17 @@ use super::{
     record::{ListenAddress, ListenRecord},
     take_over, NetworkState,
 };
-use crate::{
-    app::{
-        daemon_http::{hosted::HostedBridge, tokens::DaemonTokenSet},
-        http_upgrade::Drain,
-        mcp_server::{
-            token_store::{Accounts, StoredSet as _},
-            tokens::{Rotation, TokenSet},
-            HttpMcp, Settings,
-        },
-        mesh::store::{DialToken, LinkSet, Linked},
+use crate::app::{
+    daemon_http::{hosted::HostedBridge, tokens::DaemonTokenSet},
+    http_upgrade::Drain,
+    mcp_server::{
+        token_store::{Accounts, StoredSet as _},
+        tokens::{Rotation, TokenSet},
+        HttpMcp, Settings,
     },
-    daemon::{self, test_support::StubHost, DaemonPaths, Ending, Shutdown},
+    mesh::store::{DialToken, LinkSet, Linked},
 };
+use rho_daemon_link::daemon::{self, test_support::StubHost, DaemonPaths, Ending, Shutdown};
 
 const MAC: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
 const DESK: &str = "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d";

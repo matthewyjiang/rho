@@ -8,7 +8,7 @@ use super::{
     machines_linking::Reach,
     InlineChoice,
 };
-use crate::app::machines_client::{
+use rho_daemon_link::machines_client::{
     host_key::{OfferedKey, Refused},
     link::NoLinkString,
     macos_firewall_commands::allow_path_rho_command,

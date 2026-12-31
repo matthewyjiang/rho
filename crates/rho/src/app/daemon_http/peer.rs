@@ -10,7 +10,7 @@
 //!   of the far daemon, as a linked machine ([`carry_client`]).
 //! - `GET /peer`, where the roles flip: the far daemon is a client of the
 //!   dialing one. The far bridge hands the WebSocket to its daemon as a
-//!   reverse channel (`crate::daemon::reverse`), on which that daemon asks;
+//!   reverse channel (`rho_daemon_link::daemon::reverse`), on which that daemon asks;
 //!   the dialing daemon relays what arrives into its own socket, stamped as
 //!   that linked machine ([`serve_reverse`]), as its own bridge would.
 //!
@@ -39,17 +39,15 @@ use super::{
     redeem::json_answer,
     server::refusal,
 };
-use crate::{
-    app::{
-        http_connection::Body,
-        mesh::{
-            dial_budget::{DialBudget, DialStop, Stalled},
-            identity,
-        },
-        server_log::ServerLog,
+use crate::app::{
+    http_connection::Body,
+    mesh::{
+        dial_budget::{DialBudget, DialStop, Stalled},
+        identity,
     },
-    daemon::Opener,
+    server_log::ServerLog,
 };
+use rho_daemon_link::daemon::Opener;
 
 /// The bridge's own WebSocket, where a linked machine is this daemon's
 /// client.

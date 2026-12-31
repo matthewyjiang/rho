@@ -14,7 +14,7 @@ use super::{
     settings_screen::ConfigPage,
     App, ComposerMode, Entry, InlineChoice, InlineChoicePending,
 };
-use crate::app::machines_client::{
+use rho_daemon_link::machines_client::{
     host_key::OfferedKey,
     join::{OtherMachine, OtherResult, Others},
     labels::{and_list, Clock},

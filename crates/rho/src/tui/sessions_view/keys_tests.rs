@@ -12,10 +12,8 @@ use super::{
     super::{nodes::tests::job, Scope, SessionsView},
     Letters,
 };
-use crate::{
-    app::daemon_client::Daemon,
-    tui::{overlay_panel::PanelBody, request_focus::KEY_HOLD},
-};
+use crate::tui::{overlay_panel::PanelBody, request_focus::KEY_HOLD};
+use rho_daemon_link::daemon_client::Daemon;
 
 /// The list with one session, where the bot asks for work that is `task`.
 fn asking_for(task: &str) -> SessionsView {

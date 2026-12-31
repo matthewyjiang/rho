@@ -114,7 +114,7 @@ pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
 pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
     use super::by_hand;
 
-    let rho_home = crate::daemon::DaemonPaths::of_this_process()
+    let rho_home = rho_daemon_link::daemon::DaemonPaths::of_this_process()
         .map_err(PairRefused::Failed)?
         .home;
     let listen = by_hand::reachable(&rho_home)
@@ -128,7 +128,7 @@ pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
 /// as its daemon's identity keeps it, or else its [`host_name`].
 /// `rho daemon bridge pair` takes it from here too.
 pub(crate) fn machine_name() -> String {
-    crate::daemon::DaemonPaths::of_this_process()
+    rho_daemon_link::daemon::DaemonPaths::of_this_process()
         .ok()
         .and_then(|paths| identity::load(&paths.state_dir, host_name).ok().flatten())
         .map_or_else(host_name, |identity| identity.name)

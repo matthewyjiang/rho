@@ -8,13 +8,11 @@ use rho_protocol::{Caller, ErrorCode, RpcError};
 use rho_providers::credentials::CredentialStore;
 
 use super::{jobs::unix_now, mcp_secrets::store_error};
-use crate::{
-    app::daemon_http::{
-        bridge_store,
-        device_pair::{self, Minting, PairRefused, Paired},
-    },
-    daemon::DaemonPaths,
+use crate::app::daemon_http::{
+    bridge_store,
+    device_pair::{self, Minting, PairRefused, Paired},
 };
+use rho_daemon_link::daemon::DaemonPaths;
 
 /// The credential store the bridge reads its tokens from, opened;
 /// [`ErrorCode::BridgeNotSetUp`] when no running bridge recorded one, whose

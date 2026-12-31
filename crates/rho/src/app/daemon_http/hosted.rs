@@ -20,16 +20,14 @@ use super::{
     },
     tokens::DaemonTokenSet,
 };
-use crate::{
-    app::{
-        http_connection::Body,
-        http_newcomers::Progress,
-        http_upgrade::Drain,
-        mcp_server::{shared_reads::SharedReads, token_store::Accounts},
-        server_log::ServerLog,
-    },
-    daemon::{Opener, Pipes},
+use crate::app::{
+    http_connection::Body,
+    http_newcomers::Progress,
+    http_upgrade::Drain,
+    mcp_server::{shared_reads::SharedReads, token_store::Accounts},
+    server_log::ServerLog,
 };
+use rho_daemon_link::daemon::{Opener, Pipes};
 
 /// Reaches the daemon this process is.
 struct PipeConnector(Pipes);

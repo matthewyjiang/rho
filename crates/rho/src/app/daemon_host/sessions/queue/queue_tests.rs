@@ -3,13 +3,11 @@ use rho_protocol::{ContentBlock, DaemonId, PromptAuthor, SessionAddress};
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    app::daemon_host::{
-        jobs::JobStore,
-        sessions::test_sessions::{until, TEST_BUDGET},
-    },
-    daemon::Ending,
+use crate::app::daemon_host::{
+    jobs::JobStore,
+    sessions::test_sessions::{until, TEST_BUDGET},
 };
+use rho_daemon_link::daemon::Ending;
 use rho_pull_requests::ScriptedForge;
 use rho_sessions::{
     app::{

@@ -4,13 +4,11 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::StartReport;
-use crate::{
-    app::daemon_connect::Unreachable,
-    daemon::{
-        connect_or_spawn, test_support::RefusingListener, ConnectAs, DaemonPaths, ProcessSpawner,
-        RunFrom,
-    },
+use rho_daemon_link::daemon::{
+    connect_or_spawn, test_support::RefusingListener, ConnectAs, DaemonPaths, ProcessSpawner,
+    RunFrom,
 };
+use rho_daemon_link::daemon_connect::Unreachable;
 
 // Covers: `rho daemon start --json` reports an older daemon someone uses,
 // which refuses the handshake and is left running, with the refusal's data

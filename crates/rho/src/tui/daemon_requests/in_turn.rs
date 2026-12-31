@@ -11,6 +11,7 @@
 //! restarts refused goes again, in the same order, once the session is
 //! attached on another connection.
 
+use crate::tui::daemon_failure::ask_on;
 use std::{
     future::{ready, Future},
     pin::Pin,
@@ -35,14 +36,12 @@ use super::{
     attached, change_failure, moved_off, on_attachment, rewind_view, Asked, Target, Unanswered,
     LOST,
 };
-use crate::{
-    app::daemon_client::Link,
-    tui::{
-        daemon_events::{DaemonView, PreviewAsked},
-        daemon_failure::DaemonFailure,
-        during_turn::Delivery,
-    },
+use crate::tui::{
+    daemon_events::{DaemonView, PreviewAsked},
+    daemon_failure::DaemonFailure,
+    during_turn::Delivery,
 };
+use rho_daemon_link::daemon_client::Link;
 use rho_sessions::app::SettingOrigins;
 
 pub(super) enum Request {
@@ -279,7 +278,7 @@ impl InTurn {
     async fn preview_rewind(&mut self, checkpoint: TreeNodeId, asked: PreviewAsked) {
         let answer = on_attachment(&mut self.target, |link, session| {
             let params = SessionRewindPreviewParams::new(session, checkpoint.clone());
-            async move { link.ask::<SessionRewindPreview>(&params).await }
+            async move { ask_on::<SessionRewindPreview>(&link, &params).await }
         })
         .await;
         // Fenced as a rewind is, so a turn's end read before the answer
@@ -324,7 +323,7 @@ async fn ask_configure(configure: Configure, attached: Option<(Arc<Link>, Sessio
         session,
         change: configure.change.clone(),
     };
-    let answer = link.ask::<SessionConfigure>(&params).await;
+    let answer = ask_on::<SessionConfigure>(&link, &params).await;
     if goes_again(&answer, &configure.pinned) {
         return Answered::Again(InLine::Configure(configure), link);
     }
@@ -358,7 +357,7 @@ async fn ask_prompt(mut prompt: Prompt, attached: Option<(Arc<Link>, SessionId)>
         (PromptAuthor::Person, Delivery::AfterTurn) => query.queued(),
         _ => query,
     };
-    let answer = link.ask::<SessionPromptQueried>(&query).await;
+    let answer = ask_on::<SessionPromptQueried>(&link, &query).await;
     if goes_again(&answer, &prompt.pinned) {
         prompt.refused = answer.err();
         return Answered::Again(InLine::Prompt(prompt), link);
@@ -374,7 +373,7 @@ async fn ask_rewind(rewind: Rewind, attached: Option<(Arc<Link>, SessionId)>) ->
     };
     let (checkpoint, tip) = (rewind.checkpoint.clone(), rewind.tip.clone());
     let params = SessionRewindParams::new(session, checkpoint, tip);
-    let answer = link.ask::<SessionRewind>(&params).await;
+    let answer = ask_on::<SessionRewind>(&link, &params).await;
     if goes_again(&answer, /*pinned*/ &None) {
         return Answered::Again(InLine::Rewind(rewind), link);
     }
