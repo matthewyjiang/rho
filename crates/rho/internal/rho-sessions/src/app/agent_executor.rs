@@ -8,7 +8,11 @@ use {
     crate::config::mcp::McpConfig,
     crate::config::{AuthOrigin, Config, ConversationModel},
     crate::session::SessionPersistence,
-    rho_other_agents::subagent::{self, RunState, RunStatus},
+    rho_other_agents::{
+        acp_runtime::person::Attendance,
+        agent_runtime::AgentRuntime,
+        subagent::{self, RunState, RunStatus},
+    },
     rho_tools::cancellation::RunCancellation,
 };
 
@@ -46,6 +50,9 @@ pub(crate) struct AgentExecutor {
     concurrency: AgentConcurrency,
     host_input: SubagentHostInputBridge,
     notices: SubagentNoticeBridge,
+    /// What runs the session that starts the runs, and so an agent that
+    /// names nothing else.
+    session_runtime: AgentRuntime,
     /// What answers a Rho child's approvals besides the child itself.
     approvals: UnattendedApprovals,
     /// The parent session's added workspace directories, inherited by future
@@ -127,6 +134,11 @@ impl DelegatedBinding {
     pub(crate) fn agent_id(&self) -> String {
         self.bound.id().to_string()
     }
+
+    /// What the run runs on.
+    pub(crate) fn runtime(&self) -> AgentRuntime {
+        self.bound.runtime().runtime()
+    }
 }
 
 /// Launch request whose agent definition was resolved and frozen at plan time.
@@ -180,6 +192,7 @@ impl AgentExecutor {
             concurrency,
             host_input,
             notices,
+            session_runtime: AgentRuntime::Rho,
             approvals: UnattendedApprovals::Alone,
             added_dirs: Arc::default(),
             host_mcp: Arc::default(),
@@ -194,6 +207,16 @@ impl AgentExecutor {
     ) -> Self {
         self.environment = environment;
         self
+    }
+
+    /// The runs are started by a session on `runtime`.
+    pub(crate) fn with_session_runtime(mut self, runtime: AgentRuntime) -> Self {
+        self.session_runtime = runtime;
+        self
+    }
+
+    pub(crate) fn session_runtime(&self) -> AgentRuntime {
+        self.session_runtime
     }
 
     /// What answers each Rho child's approvals besides the child itself,
@@ -271,8 +294,9 @@ impl AgentExecutor {
             .permission_mode
     }
 
-    /// Binds `definition` for a delegated run, with `model_override` in
-    /// place of its model when given.
+    /// Binds `definition` for a delegated run: with `model_override`, one of
+    /// rho's models, in place of its model when given, and else on the
+    /// session's own runtime where it can run there.
     pub(crate) fn bind_delegated(
         &self,
         definition: Arc<AgentDefinition>,
@@ -280,17 +304,33 @@ impl AgentExecutor {
     ) -> anyhow::Result<DelegatedBinding> {
         let config = self.config.read().expect("delegated config lock").clone();
         let parent_takes_input = self.host_input.is_bound();
-        let bound = AgentBinder::bind_with_credentials(
-            definition,
-            AgentInvocation {
-                role: AgentRole::Delegated,
-                // `web_search` is gated after bind against the agent's model.
-                available_tools: AgentCapabilities::all_host_tools(),
-            },
-            &config,
-            model_override.map(super::agent_binding::ModelOverride::Reference),
-            self.environment.credentials().as_ref(),
-        )?;
+        let credentials = self.environment.credentials();
+        let bound = match model_override {
+            Some(model) => AgentBinder::bind_with_credentials(
+                definition,
+                AgentInvocation {
+                    role: AgentRole::Delegated,
+                    // `web_search` is gated after bind against the agent's
+                    // model.
+                    available_tools: AgentCapabilities::all_host_tools(),
+                },
+                &config,
+                Some(super::agent_binding::ModelOverride::Reference(model)),
+                credentials.as_ref(),
+            ),
+            None => {
+                let attendance = match parent_takes_input {
+                    true => Attendance::Attended,
+                    false => Attendance::Unattended,
+                };
+                AgentBinder::bind_child(
+                    definition,
+                    (self.session_runtime, attendance),
+                    &config,
+                    credentials.as_ref(),
+                )
+            }
+        }?;
         Ok(DelegatedBinding {
             bound,
             parent_takes_input,

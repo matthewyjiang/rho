@@ -7,8 +7,8 @@
 //! | Rho mode | tools | allowed | asked | denied | requests |
 //! |---|---|---|---|---|---|
 //! | Plan | read, web, rho's | workspace reads, web | | writes, shell, sub-agents, other MCP servers, other reads | rejected |
-//! | Supervised | all | workspace reads, web | writes, shell, sub-agents, other MCP servers, other reads | | the person's |
-//! | Bypass | all | all | | | approved once |
+//! | Supervised | all but sub-agents | workspace reads, web | writes, shell, other MCP servers, other reads | sub-agents | the person's |
+//! | Bypass | all but sub-agents | all others | | sub-agents | approved once |
 //!
 //! Kiro takes the strictest rule of any scope, deny before ask before allow
 //! (its permissions guide, "Scopes"), so rho's `ask` and `deny` outrank an
@@ -45,6 +45,10 @@ use super::kiro_meta;
 /// session reopened in another rho mode still finds it. Unlike any name a
 /// person would give an agent of their own.
 pub(crate) const AGENT_ID: &str = "rho-fenced-agent";
+
+/// Kiro's own subagents, as a tool and as a capability: off in every mode,
+/// since a run has rho's.
+const SUBAGENTS: &str = "subagent";
 
 /// What Kiro calls a change it already made, put to the person for review
 /// when its `autopilot` is off.
@@ -127,6 +131,7 @@ impl KiroFence {
             "description": "The agent rho runs this session as.",
             "prompt": prompt,
             "tools": self.tools(),
+            "excludedTools": [SUBAGENTS],
             "permissions": {"rules": self.rules()},
             // In Plan rho's is the only MCP server. Elsewhere one of the
             // person's asks, or runs as they allowed everything.
@@ -149,7 +154,12 @@ impl KiroFence {
         let beyond_reading = match self.mode {
             FenceMode::Plan => "deny",
             FenceMode::Supervised => "ask",
-            FenceMode::Bypass => return json!([{"capability": "all", "effect": "allow"}]),
+            FenceMode::Bypass => {
+                return json!([
+                    {"capability": "all", "effect": "allow"},
+                    {"capability": SUBAGENTS, "effect": "deny"},
+                ])
+            }
         };
         // `.` is the workspace's root itself, as a search of all of it
         // names it.
@@ -166,7 +176,7 @@ impl KiroFence {
             },
             {"capability": "fs_write", "effect": beyond_reading},
             {"capability": "shell", "effect": beyond_reading},
-            {"capability": "subagent", "effect": beyond_reading},
+            {"capability": SUBAGENTS, "effect": "deny"},
             {
                 "capability": "mcp",
                 "match": ["*"],

@@ -34,7 +34,7 @@ impl Home {
             self.directory.path(),
             AgentConcurrency::new(ConcurrencyLimits {
                 total: None,
-                claude_requested: NonZeroUsize::MIN,
+                claude: Some(NonZeroUsize::MIN),
             }),
         )
     }

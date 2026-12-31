@@ -27,6 +27,8 @@ mod dirs;
 mod reports;
 #[path = "daemon_acp_leads_runtimes.rs"]
 mod runtimes;
+#[path = "daemon_acp_leads_subagents.rs"]
+mod subagents;
 
 /// A sandbox whose clients find the scripted adapter on their `PATH`.
 struct Stage {

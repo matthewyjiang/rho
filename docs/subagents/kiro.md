@@ -50,8 +50,8 @@ Each run sends Kiro an agent of Rho's, `rho-fenced-agent`, whose tools and permi
 | Rho mode | Kiro's tools | Without asking | Asks you | Refused |
 | --- | --- | --- | --- | --- |
 | Plan | read, web | read the workspace, use the web | - | file changes, commands, sub-agents, reads outside the workspace, other MCP servers |
-| Supervised | all | read the workspace, use the web | file changes, commands, sub-agents, reads outside the workspace, other MCP servers | - |
-| Bypass | all | everything | - | - |
+| Supervised | all but sub-agents | read the workspace, use the web | file changes, commands, reads outside the workspace, other MCP servers | sub-agents |
+| Bypass | all but sub-agents | everything | - | - |
 | Auto, Allow edits | - | - | - | the run |
 
 Supervised needs someone to ask, so it runs only in a session you open yourself. Rho answers each request once and never picks one of Kiro's "always" options. An approval for the session covers the same thing on the same file, the same command in the same folder, or the same MCP tool, and nothing else: allowing a write to a file doesn't allow deleting it. Sub-agents, and tools Rho doesn't know, ask every time. Rho's own tools follow Rho's policy for the mode, called directly or from a [`codemode`](/tools-workspace/codemode) script.
@@ -99,6 +99,7 @@ A message you send while a Kiro turn runs goes to Kiro at once, and Kiro reads i
 - **Token counts and dollars.** Kiro reports neither. Each turn ends with a line of the credits and context it used.
 - **MCP arguments in approvals.** Kiro's request names the server and the tool, not what the call passes.
 - **Compacting by hand.** Kiro compacts its own conversation. `/compact` goes to Kiro once Kiro has listed it as its command, which is not yet tried against real Kiro; until then it is refused. Rho doesn't repeat its instructions right after Kiro compacts: it sends them again with your next prompt to the idle session. A message that was still waiting as a turn ended goes to the same Kiro process, without them.
+- **Kiro's own subagents.** Rho turns them off in every mode. A session starts subagents with Rho's `agent` tool instead.
 - **Kiro's own questions.** Rho dismisses them. In a session, Kiro can ask with Rho's `questionnaire` tool instead.
 - **Background commands.** Rho ends Kiro's process with each turn, so it turns Kiro's background jobs off.
 

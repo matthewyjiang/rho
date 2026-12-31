@@ -13,8 +13,11 @@ use crate::prompt::{
     UnreadInstructions,
 };
 use rho_other_agents::{
-    acp_runtime::person::Attendance, antigravity_runtime::fence::AntigravityFence,
-    claude_runtime::fence::ClaudeFence, kiro_runtime::fence::KiroFence, permission::PermissionMode,
+    acp_runtime::person::Attendance,
+    antigravity_runtime::fence::AntigravityFence,
+    claude_runtime::fence::{declares_nested_agents, ClaudeFence},
+    kiro_runtime::fence::KiroFence,
+    permission::PermissionMode,
     prompt_policy::PromptPolicy,
 };
 
@@ -249,10 +252,10 @@ impl ExternalAgent {
     /// Whether the agent may start subagents of its runtime's own.
     pub fn starts_subagents(&self) -> bool {
         match &self.agent.runtime {
-            BoundRuntime::ClaudeCli { rho_tools, .. } => rho_tools.starts_subagents(),
-            BoundRuntime::Antigravity { .. }
-            | BoundRuntime::Devin { .. }
-            | BoundRuntime::Kiro { .. } => true,
+            BoundRuntime::ClaudeCli { tools, .. } => declares_nested_agents(tools),
+            BoundRuntime::Antigravity { .. } | BoundRuntime::Devin { .. } => true,
+            // rho's agent there leaves Kiro's out (`KiroFence::agent`).
+            BoundRuntime::Kiro { .. } => false,
             BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
         }
     }

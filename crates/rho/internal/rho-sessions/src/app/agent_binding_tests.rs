@@ -1536,3 +1536,107 @@ fn only_a_new_devin_session_carries_the_instructions() {
         assert_eq!(overrides.preamble.as_deref(), expected, "{case}");
     }
 }
+
+// Covers: which runtime a run the `agent` tool starts binds to, by the
+// session that starts it: a Claude Code session's agents run there too,
+// except one that names a model or another runtime, and one Claude can't
+// hold to the session's mode, which rho's loop still can. Kills: an agent
+// with a shell that no session on Claude Code in Allow edits can start.
+// Owner: agent binding (delegated runs).
+#[test]
+fn a_child_runs_where_its_session_does_unless_it_cant() {
+    use rho_other_agents::permission::PermissionMode::{self, AllowEdits, Auto, Supervised};
+    use Attendance::{Attended, Unattended};
+
+    let agent = |tools: &[&str], model| {
+        Arc::new(AgentDefinition {
+            prompt: PromptPolicy::Extend("Do it.".into()),
+            runtime: AgentRuntimeSpec::Rho {
+                tools: ToolPolicy::Allow(
+                    tools
+                        .iter()
+                        .map(|name| ToolCapability::parse((*name).to_owned()))
+                        .collect(),
+                ),
+                model,
+                reasoning: None,
+            },
+            ..(*definition(ToolPolicy::All)).clone()
+        })
+    };
+    let shell = agent(&["shell"], ModelPolicy::Inherit);
+    let reader = agent(&["read_file"], ModelPolicy::Inherit);
+    let pinned = agent(
+        &["read_file"],
+        ModelPolicy::Select(ModelSelection {
+            provider: Some("openai".into()),
+            model: "gpt-5.5".into(),
+            auth: Some("api-key".into()),
+            fast: false,
+        }),
+    );
+    let claudes = claude_definition(ModelPolicy::Inherit);
+    let (rho, claude) = (AgentRuntime::Rho, AgentRuntime::ClaudeCli);
+    let cases: [(&str, &Arc<AgentDefinition>, _, PermissionMode, _, _); 9] = [
+        ("a Rho session's", &shell, rho, Auto, Attended, rho),
+        (
+            "a Rho session's of Claude's",
+            &claudes,
+            rho,
+            PermissionMode::Plan,
+            Attended,
+            claude,
+        ),
+        ("a Claude session's", &shell, claude, Auto, Attended, claude),
+        ("nobody to ask", &shell, claude, Supervised, Unattended, rho),
+        (
+            "a shell in Allow edits",
+            &shell,
+            claude,
+            AllowEdits,
+            Attended,
+            rho,
+        ),
+        (
+            "reads in Allow edits",
+            &reader,
+            claude,
+            AllowEdits,
+            Attended,
+            claude,
+        ),
+        ("a model of its own", &pinned, claude, Auto, Attended, rho),
+        (
+            "Claude's own",
+            &claudes,
+            claude,
+            PermissionMode::Plan,
+            Attended,
+            claude,
+        ),
+        (
+            "a Kiro session's",
+            &shell,
+            AgentRuntime::Kiro,
+            Supervised,
+            Attended,
+            rho,
+        ),
+    ];
+    let store = credentials(&["openai"]);
+    for (name, definition, session, permission_mode, attendance, expected) in cases {
+        let mut config = Config {
+            permission_mode,
+            ..Config::default()
+        };
+        config.run_conversation_on("openai".into(), "gpt-5.5".into(), "api-key".into());
+        let bound = AgentBinder::bind_child(
+            Arc::clone(definition),
+            (session, attendance),
+            &config,
+            &store,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error:#}"));
+        assert_eq!(bound.runtime().runtime(), expected, "{name}");
+    }
+}

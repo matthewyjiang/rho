@@ -336,12 +336,15 @@ impl ToolsSetup {
             })
             .browser(browser)
             .workflow_tracker(tracker.clone())
-            .delegation(DelegationConfig::new(
-                cwd.clone(),
-                config_path.clone(),
-                /*catalog*/ None,
-                subagent_pool.clone(),
-            ))
+            .delegation(
+                DelegationConfig::new(
+                    cwd.clone(),
+                    config_path.clone(),
+                    /*catalog*/ None,
+                    subagent_pool.clone(),
+                )
+                .from_session_on(runtime),
+            )
             .workflow(workflow_tool_service(
                 session_host,
                 cwd.clone(),

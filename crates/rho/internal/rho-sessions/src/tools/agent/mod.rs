@@ -32,6 +32,8 @@ use {
     },
 };
 
+use rho_other_agents::agent_runtime::AgentRuntime;
+
 use super::sdk_registry::ToolCaller;
 
 use super::agent_output::{
@@ -151,6 +153,8 @@ impl AgentTool {
             .manager
             .bind(&definition, args.model.as_deref())
             .map_err(start_error)?;
+        let runtime = binding.runtime();
+        let elsewhere = (runtime != self.manager.session_runtime()).then_some(runtime);
         let (workspace, worktree) = match args.worktree {
             false => (LaunchWorkspace::Executor, None),
             true => {
@@ -202,7 +206,7 @@ impl AgentTool {
                 removal: crate::worktree::Removal::Unowned,
             });
         rho_tools::Rendered::new(
-            format_background_start(&run_id, &definition_id, worktree),
+            format_background_start(&run_id, &definition_id, elsewhere, worktree),
             AgentRunView::started_with_identity(&snapshot),
         )
         .limit_data(self.max_output_bytes)?
@@ -229,11 +233,22 @@ enum WorktreeArgument {
 
 impl Tool for AgentTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
+        let session_runtime = self.manager.session_runtime();
+        let runs_on = match session_runtime {
+            AgentRuntime::ClaudeCli => format!(
+                " An agent that names no model runs on {}, as you do, where it can.",
+                session_runtime.display_name()
+            ),
+            AgentRuntime::Rho
+            | AgentRuntime::Antigravity
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro => String::new(),
+        };
         // How the runs behave holds for every caller: the backend is rho's.
         let runs = " Rho and Claude Code runs ask for approval through this session when it can ask a person. Runs can't start agents and are deleted with this session. `agents` checks, messages or stops a run.";
         let background_guidance = match self.caller {
-            ToolCaller::RhoLoop => format!(" Results arrive on their own and wake you: continue other work or end your turn, and never sleep or poll.{runs}"),
-            ToolCaller::ExternalAgent(idle) => format!(" {} Continue other work so a result can land during this turn, or check on the run with `agents`. Never sleep.{runs}", idle.clause()),
+            ToolCaller::RhoLoop => format!(" Results arrive on their own and wake you: continue other work or end your turn, and never sleep or poll.{runs}{runs_on}"),
+            ToolCaller::ExternalAgent(idle) => format!(" {} Continue other work so a result can land during this turn, or check on the run with `agents`. Never sleep.{runs}{runs_on}", idle.clause()),
         };
         agent_spec(
             &self.advertised,
@@ -624,6 +639,8 @@ pub(super) struct DelegationBundleOptions {
     pub environment: crate::session_environment::SessionEnvironment,
     /// Where the agents take capacity, and who else hears of them.
     pub pool: crate::app::subagent_pool::SubagentPool,
+    /// What runs the session that starts the agents.
+    pub session_runtime: AgentRuntime,
     /// Whose loop calls the tools, which decides how they say results
     /// arrive.
     pub caller: ToolCaller,
@@ -668,7 +685,8 @@ pub(super) fn sdk_bundle(
         options.cwd.clone(),
         options.pool,
     )
-    .with_environment(options.environment.clone());
+    .with_environment(options.environment.clone())
+    .with_session_runtime(options.session_runtime);
     let mut tools = Vec::<Arc<dyn rho_sdk::tool::Tool>>::new();
     let mut advertised = None;
     if options.tools.launches() {
