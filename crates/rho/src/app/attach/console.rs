@@ -19,14 +19,13 @@ use std::{
 };
 
 use rho_protocol::{
-    Ask, InputAnswer, InputRequest, InputRequestId, Operation, PathScope, Replay, Resolution,
-    SessionEvent,
+    Ask, InputAnswer, InputRequest, InputRequestId, Operation, Replay, Resolution, SessionEvent,
 };
 
 use super::prompt::{Prompt, Reply};
 use rho_bot::asked_by_bot;
 use rho_other_agents::control_chars::{escape_controls, LineBreaks};
-use rho_sessions::app::asked_act::asked_act;
+use rho_sessions::app::asked_act::described_operation;
 
 /// What the console asks of the daemon.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -470,7 +469,10 @@ fn asked(ask: &Ask) -> String {
         // Its reason, below, says what.
         Ask::Approval(_) if asked_by_bot(ask).is_some() => "a yes".to_owned(),
         Ask::Approval(approval) => {
-            let mut text = format!("an approval to {}", operation(&approval.operation));
+            let mut text = format!(
+                "an approval to {}",
+                described_operation(&approval.operation)
+            );
             if !approval.reason.is_empty() {
                 text.push_str(&format!(" ({})", one_line(&approval.reason)));
             }
@@ -496,62 +498,6 @@ fn asked(ask: &Ask) -> String {
         ),
         // `Ask` is non-exhaustive.
         _ => "input".to_owned(),
-    }
-}
-
-/// What `operation` does, whole, on one line: a command's line breaks are
-/// shown as `\n`, so none of it can hide.
-fn operation(operation: &Operation) -> String {
-    let path = |verb: &str, path: &std::path::Path, scope: &PathScope| {
-        let outside = match scope {
-            PathScope::Unrestricted => " (outside the workspace)",
-            // `PathScope` is non-exhaustive; a granted root is the user's.
-            _ => "",
-        };
-        format!("{verb} {}{outside}", one_line(&path.to_string_lossy()))
-    };
-    match operation {
-        Operation::ReadPath { path: at, scope } => path("read", at, scope),
-        Operation::WritePath { path: at, scope } => path("write", at, scope),
-        Operation::DiscoverInstructions { path: at, scope } => {
-            path("discover instructions in", at, scope)
-        }
-        Operation::RunProcess {
-            program,
-            args,
-            shell_command,
-            cwd,
-        } => {
-            let command = match shell_command {
-                Some(command) => command.clone(),
-                None => std::iter::once(program.to_string_lossy().into_owned())
-                    .chain(args.iter().cloned())
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            };
-            format!(
-                "run {} in {}",
-                one_line(&command),
-                one_line(&cwd.to_string_lossy())
-            )
-        }
-        Operation::Network { url: Some(url) } => format!("access {}", one_line(url)),
-        Operation::Network { url: None } => "access the network".to_owned(),
-        Operation::LoadSkill { name, .. } => format!("load skill {}", one_line(name)),
-        Operation::ControlSession {
-            action,
-            session,
-            workspace,
-            // `asked` says the text itself.
-            text,
-        } => format!(
-            "{} in {}",
-            one_line(&asked_act(*action, session.as_ref(), text.as_deref())),
-            one_line(&workspace.to_string_lossy()),
-        ),
-        Operation::AgentTool { title } => format!("use its tool: {}", one_line(title)),
-        // `Operation` is non-exhaustive.
-        _ => "do something this rho cannot name".to_owned(),
     }
 }
 

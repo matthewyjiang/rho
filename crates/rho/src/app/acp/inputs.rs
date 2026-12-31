@@ -299,7 +299,7 @@ async fn host_answer(
         placeholders,
         ..
     } = context;
-    // A subagent's question goes to the child session the host was told
+    // A subagent's request goes to the child session the host was told
     // of; it is still answered on this session.
     let child = request
         .subagent
@@ -308,7 +308,13 @@ async fn host_answer(
     let acp_id = child.as_ref().unwrap_or(&context.acp_id);
     match &request.ask {
         Ask::Approval(ask) => {
-            let card = Card::of(request.tool_call.as_ref(), placeholders);
+            // A child call id belongs only to the child's session. On a host
+            // without that session it could name an unrelated parent card.
+            let call = match (&request.subagent, child.as_ref()) {
+                (Some(_), None) => None,
+                _ => request.tool_call.as_ref(),
+            };
+            let card = Card::of(call, placeholders);
             let prompt = permission::permission_request(acp_id, ask, &card);
             let response = port.request_permission(prompt).await?;
             Ok(permission::approval_answer(&response.outcome))

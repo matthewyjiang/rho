@@ -21,11 +21,14 @@ impl Inputs {
         request: &ApprovalRequest,
     ) {
         let mut ask = asks::approval(request);
-        ask.reason = format!(
-            "Subagent {}: a session approval applies only to this run. {}",
-            asker.label(),
-            ask.reason
+        let scope = format!(
+            "Subagent {}: a session approval applies only to this run.",
+            asker.label()
         );
+        ask.reason = match ask.reason.as_str() {
+            "" => scope,
+            reason => format!("{scope} {reason}"),
+        };
         self.open(
             Asker::Subagent(asker.wire()),
             control,
