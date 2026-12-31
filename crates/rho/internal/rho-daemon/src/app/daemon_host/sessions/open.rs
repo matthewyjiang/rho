@@ -294,6 +294,8 @@ pub(super) struct OpenedSession {
     /// the session's file keeps: what the session reopens with when the
     /// daemon opens it with no client (see `unattended.rs`).
     pub(super) setup: SessionSetup,
+    /// What that setup and its file hold that only Rho's loop takes.
+    pub(super) rho_only: agent_fit::RhoOnly,
     /// The session whose delete takes it: the one it forks, for a fork, new
     /// or reopened, or the one that started it, for a subagent's.
     pub(super) owner: Option<Owner>,
@@ -667,6 +669,7 @@ async fn open_runtime(
                     system_prompt: None,
                     ..requested
                 },
+                rho_only,
                 owner: None,
                 held_context: PromptContext::default(),
                 browser: None,
@@ -871,6 +874,7 @@ async fn open_runtime(
             system_prompt: None,
             ..requested
         },
+        rho_only,
         owner,
         held_context: PromptContext::default(),
         browser,

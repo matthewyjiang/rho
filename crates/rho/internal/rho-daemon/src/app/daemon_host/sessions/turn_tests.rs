@@ -206,6 +206,7 @@ async fn loaded_session_under(
             global: Arc::new(Config::with_test_model()),
             environment: SessionEnvironment::default(),
             setup: rho_protocol::SessionSetup::default(),
+            rho_only: super::super::agent_fit::RhoOnly::NOTHING,
             owner: None,
             held_context: Default::default(),
             browser: None,

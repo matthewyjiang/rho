@@ -226,10 +226,8 @@ impl Sessions {
             // Its own tools would come with it.
             return refused("the session is the machine's bot's, which runs on rho alone");
         }
-        // What its client opened it with; `switchable` adds what its file
-        // keeps.
-        let setup = Setup::resolve(&session.setup, &session.workspace, Base::New)?;
-        if let Some(why) = RhoOnly::of(&setup).refusal(to) {
+        // What it opened with; `switchable` adds what came since.
+        if let Some(why) = session.rho_only.refusal(to) {
             return refused(&why.to_string());
         }
         // As `rho/session/new` refuses an agent session, from the

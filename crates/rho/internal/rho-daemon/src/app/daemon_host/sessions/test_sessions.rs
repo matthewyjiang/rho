@@ -473,6 +473,7 @@ pub(super) async fn opened_unadded(
                 idle_wake,
                 ..Default::default()
             },
+            rho_only: super::agent_fit::RhoOnly::NOTHING,
             owner: None,
             held_context: Default::default(),
             browser: None,

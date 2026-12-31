@@ -10,13 +10,7 @@ use rho_sessions::{app::session_runtime::LeftOut, session::SessionPersistence};
 // Owner: daemon sessions on another runtime.
 #[test]
 fn an_agent_is_refused_what_its_runtime_does_not_take() {
-    let none = RhoOnly {
-        left_out: LeftOut::default(),
-        added_dirs: false,
-        client_mcp: false,
-        client_prompt: false,
-        persistence: SessionPersistence::Saved,
-    };
+    let none = RhoOnly::NOTHING;
     let cases = [
         ("nothing", none, None),
         (

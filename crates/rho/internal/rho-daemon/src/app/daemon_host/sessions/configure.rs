@@ -233,7 +233,8 @@ impl Sessions {
             session.require(wire::SessionCapability::Compact)?;
         }
         change.refuse_unable(&session)?;
-        if let Some(model) = change.switch(session.runtime) {
+        // One after a `/compact` may never apply.
+        if let (false, Some(model)) = (after_compaction, change.switch(session.runtime)) {
             self.can_ever_switch(&session, runtimes::model_runtime(model))?;
         }
         #[cfg(test)]
@@ -270,11 +271,14 @@ impl Sessions {
         // Behind the turn under way and the changes queued before this one.
         // The stop first: a turn that outlives the stop's drain must not
         // keep this request, and so the daemon, from exiting.
+        // A change after a `/compact` needs that turn to compact, so it waits
+        // the turn out.
+        let hurries = switch.as_ref().filter(|_| !counted.after_compaction);
         let mut runtime = tokio::select! {
             biased;
             () = self.stopping.cancelled() => return Err(stopping()),
             runtime = queued.acquire() => runtime,
-            refused = makes_way.ends_retry_waits(switch.as_ref()) => return Err(refused),
+            refused = makes_way.ends_retry_waits(hurries) => return Err(refused),
         };
         // Answered for the reopened session, unless superseded, which the
         // session, still on Rho's loop, answers below.

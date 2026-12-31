@@ -37,6 +37,20 @@ pub(super) enum Refused {
 }
 
 impl RhoOnly {
+    /// A saved session that holds nothing of the kind.
+    #[cfg(test)]
+    pub(super) const NOTHING: Self = Self {
+        left_out: LeftOut {
+            tools: false,
+            subagents: false,
+            system_prompt: false,
+        },
+        added_dirs: false,
+        client_mcp: false,
+        client_prompt: false,
+        persistence: SessionPersistence::Saved,
+    };
+
     /// What of `setup`, a session's as it opens, not every runtime takes.
     pub(super) fn of(setup: &Setup) -> Self {
         Self {
