@@ -230,7 +230,7 @@ enum WorktreeArgument {
 impl Tool for AgentTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         // How the runs behave holds for every caller: the backend is rho's.
-        let runs = " Rho runs ask for approval through this session when it can ask a person. Runs can't start agents and are deleted with this session. `agents` checks, messages or stops a run.";
+        let runs = " Rho runs and Supervised Claude Code runs ask for approval through this session when it can ask a person. Runs can't start agents and are deleted with this session. `agents` checks, messages or stops a run.";
         let background_guidance = match self.caller {
             ToolCaller::RhoLoop => format!(" Results arrive on their own and wake you: continue other work or end your turn, and never sleep or poll.{runs}"),
             ToolCaller::ExternalAgent(idle) => format!(" {} Continue other work so a result can land during this turn, or check on the run with `agents`. Never sleep.{runs}", idle.clause()),

@@ -140,14 +140,9 @@ impl Person {
 
     /// A delegated run may ask for tool approval, not a form or plan exit.
     pub fn tool_approvals() -> (Self, mpsc::UnboundedReceiver<Heard>) {
-        let (heard, receiver) = mpsc::unbounded_channel();
-        (
-            Self {
-                heard,
-                tools_only: true,
-            },
-            receiver,
-        )
+        let (mut person, receiver) = Self::channel();
+        person.tools_only = true;
+        (person, receiver)
     }
 
     /// Tells the person the agent left plan mode for `mode`.

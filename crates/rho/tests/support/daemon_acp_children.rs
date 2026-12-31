@@ -225,7 +225,11 @@ async fn supervised_claude_children_ask_in_the_parent_session() {
     let environment = fake_claude_playing(&sandbox, "session_asks.json");
     let agents = sandbox.isolated.rho_home().join("agents");
     std::fs::create_dir_all(&agents).unwrap();
-    std::fs::write(agents.join("helper.md"), "---\nid: helper\ndescription: Run a command\nruntime: claude-cli\ntools: [Bash]\ninherit_claude_config: true\n---\nWork.\n").unwrap();
+    std::fs::write(
+        agents.join("helper.md"),
+        "---\nid: helper\ndescription: Run a command\nruntime: claude-cli\ntools: [Bash]\ninherit_claude_config: true\n---\nWork.\n",
+    )
+    .unwrap();
     sandbox.set_permission_mode("supervised");
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
