@@ -5,7 +5,8 @@
 //! restart cut short does (see `restart_resume`): on the new runtime, which
 //! gets the prompt if the old model never answered it, or on rho's loop when
 //! the switch is refused or fails. A turn with a request or a tool in flight
-//! runs first.
+//! runs first. A switch already known to be refused is answered instead, and
+//! the turn waits on.
 //!
 //! The turn ends interrupted, and its job says in the same write that it
 //! goes on, so a daemon that ends before it did leaves it to the next one.
@@ -14,9 +15,9 @@
 //! daemon's or one with a time limit, is waited for. A client that stops the
 //! session during the switch stops the turn for good.
 
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
-use rho_protocol::{ModelRef, TurnId, TurnOutcome};
+use rho_protocol::{ModelRef, RpcError, TurnId, TurnOutcome};
 use tokio::{sync::watch, time::Instant};
 
 use super::{peer_wake::Ended, turn_slot::TurnKind, LoadedSession, Sessions};
@@ -109,14 +110,20 @@ impl<'a> MakesWay<'a> {
     /// Ends the turn under way once it only waits to retry, for a change
     /// that switches to `model`, whose hold keeps other turns from starting;
     /// nothing for one that does not switch. Poll it while the change waits
-    /// for the session's runtime.
-    pub(super) async fn ends_retry_waits(&mut self, model: Option<&ModelRef>) -> Infallible {
+    /// for the session's runtime. It ends only with why the switch is refused
+    /// while the turn waits so, which can take minutes.
+    pub(super) async fn ends_retry_waits(&mut self, model: Option<&ModelRef>) -> RpcError {
         let mut waits = self.session.retry_wait.0.subscribe();
         if let Some(to) = model.map(runtimes::model_runtime) {
             loop {
                 waits.borrow_and_update();
+                match self.end_retry_wait(to) {
+                    Ok(true) => break,
+                    Ok(false) => {}
+                    Err(refused) => return refused,
+                }
                 // The session holds the sender, so the wait never fails.
-                if self.end_retry_wait(to) || waits.changed().await.is_err() {
+                if waits.changed().await.is_err() {
                     break;
                 }
             }
@@ -125,15 +132,17 @@ impl<'a> MakesWay<'a> {
     }
 
     /// Ends the turn under way if it only waits to retry and can go on, and
-    /// nothing known by now refuses the switch to `to`.
-    fn end_retry_wait(&mut self, to: AgentRuntime) -> bool {
+    /// says whether it did, unless something known by now refuses the switch
+    /// to `to`.
+    fn end_retry_wait(&mut self, to: AgentRuntime) -> Result<bool, RpcError> {
         let session = self.session;
-        if !session.retry_wait.waits() || self.sessions.may_switch(session, to).is_err() {
-            return false;
+        if !session.retry_wait.waits() {
+            return Ok(false);
         }
+        self.sessions.may_switch(session, to)?;
         let mut turn = session.turn();
         let Some(active) = turn.active.clone() else {
-            return false;
+            return Ok(false);
         };
         // Read again under the lock its end is recorded under.
         if turn.stopped
@@ -141,14 +150,14 @@ impl<'a> MakesWay<'a> {
             || !session.retry_wait.waits()
             || !self.sessions.jobs.turn_may_go_on(&session.job)
         {
-            return false;
+            return Ok(false);
         }
         // Before the turn ends, so nothing takes it for one that stays so.
         self.sessions.restart_resumes.cut_by_switch(&session.id);
         turn.makes_way = Some(active.clone());
         session.cancel_turn_for(&turn, CancelCause::Stopped);
         self.ended = Some(active);
-        true
+        Ok(true)
     }
 }
 

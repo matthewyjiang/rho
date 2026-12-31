@@ -24,7 +24,9 @@ use super::{
     reports::{saved_notices, told_kind},
     say,
     switch::{on_rho, opened_on_rho, switch},
-    taking_turns, Stage,
+    taking_turns,
+    workers::starts_a_subagent,
+    Stage,
 };
 
 /// What Claude answers when it is asked for the summary.
@@ -356,6 +358,74 @@ async fn a_turn_at_work_ends_before_the_switch() {
         ),
         (Ok(PermissionMode::Bypass), true, JobState::Completed, 0),
         "log:\n{}",
+        stage.sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a switch no wait can help, here to a program that isn't there, is
+// refused while a turn is at work, which goes on.
+// Kills: a person who hears only after a long turn that nothing will change.
+// Owner: daemon runtime switch (runtime_switch.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_switch_that_can_never_be_is_refused_behind_a_turn_at_work() {
+    let mut stage = Stage::new();
+    let bin = stage.root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    for program in ["bash", "sleep", "touch"] {
+        std::os::unix::fs::symlink(Path::new("/bin").join(program), bin.join(program)).unwrap();
+    }
+    stage.environment = std::mem::take(&mut stage.environment)
+        .into_iter()
+        .filter(|(name, _)| name != "PATH")
+        .chain([("PATH".to_owned(), bin.display().to_string())])
+        .collect();
+    let (_daemon, client) = daemon_in(&stage, "tool-call").await;
+    let session = on_rho(&stage, &client, "lead").await;
+    let blocked = json!([{"id": "blocked", "name": "bash",
+        "arguments": {"command": "touch began; while [ ! -e go ]; do sleep 0.02; done"}}]);
+    let workspace = &stage.sandbox.workspace;
+    prompt(&client, &session, &blocked.to_string(), &stage.environment).await;
+    stage
+        .sandbox
+        .poll_until("the tool to run", async || {
+            workspace.join("began").exists().then_some(())
+        })
+        .await;
+
+    let refused = switch(&client, &session).await;
+    std::fs::write(workspace.join("go"), "").unwrap();
+    let state = settled_job(&stage.sandbox, &client, &session).await.state;
+
+    let (code, why) = refused.expect_err("Claude Code is not installed");
+    assert_eq!(
+        (code, why.contains("claude-agent-acp not found"), state),
+        (Some(ErrorCode::InvalidParams), true, JobState::Completed),
+        "{why}; log:\n{}",
+        stage.sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: while a turn only waits to ask its model again, a switch refused
+// for a running subagent says so at once, and the turn waits on.
+// Kills: a silent menu until every retry is over, and a turn cut for nothing.
+// Owner: daemon runtime switch (make_way.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_switch_does_not_wait_out_the_retries() {
+    let stage = Stage::new();
+    let (_daemon, client) = daemon_in(&stage, "tool-call").await;
+    let session = on_rho(&stage, &client, "default").await;
+    starts_a_subagent(&stage, &client, &session).await;
+    waits_to_retry(&stage, &client, &session, "Fix the giraffe.").await;
+
+    let refused = switch(&client, &session).await;
+    let state = stage.job(&client, &session).await.state;
+    std::fs::write(stage.sandbox.workspace.join("go"), "").unwrap();
+
+    let (code, why) = refused.expect_err("a running subagent refuses the switch");
+    assert_eq!(
+        (code, why.contains("1 subagent;"), state),
+        (Some(ErrorCode::InvalidParams), true, JobState::Running),
+        "{why}; log:\n{}",
         stage.sandbox.isolated.daemon_log()
     );
 }

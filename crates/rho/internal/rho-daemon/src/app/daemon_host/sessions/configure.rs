@@ -233,6 +233,9 @@ impl Sessions {
             session.require(wire::SessionCapability::Compact)?;
         }
         change.refuse_unable(&session)?;
+        if let Some(model) = change.switch(session.runtime) {
+            self.can_ever_switch(&session, runtimes::model_runtime(model))?;
+        }
         #[cfg(test)]
         drop(self.hold_changes.read().await);
         let counted = {
@@ -271,7 +274,7 @@ impl Sessions {
             biased;
             () = self.stopping.cancelled() => return Err(stopping()),
             runtime = queued.acquire() => runtime,
-            never = makes_way.ends_retry_waits(switch.as_ref()) => match never {},
+            refused = makes_way.ends_retry_waits(switch.as_ref()) => return Err(refused),
         };
         // Answered for the reopened session, unless superseded, which the
         // session, still on Rho's loop, answers below.
@@ -439,12 +442,7 @@ impl Counted {
         change: Change,
         after_compaction: bool,
     ) -> Result<Self, RpcError> {
-        let switch = match (&change, change.capability(session.runtime)) {
-            (Change::Model { model, .. }, wire::SessionCapability::SwitchRuntime) => {
-                Some(model.clone())
-            }
-            _ => None,
-        };
+        let switch = change.switch(session.runtime).cloned();
         let held = match switch {
             Some(_) => Held::switch(session, turn)?,
             None => Held::change(session, turn)?,
@@ -528,14 +526,32 @@ impl Change {
             })
     }
 
+    /// The model that moves a session `engine` runs to another runtime.
+    fn switch(&self, engine: AgentRuntime) -> Option<&wire::ModelRef> {
+        match self {
+            Self::Model { model, .. } => {
+                (runtimes::model_runtime(model) != engine).then_some(model)
+            }
+            Self::Reasoning(_)
+            | Self::FastMode { .. }
+            | Self::PersistentReasoning { .. }
+            | Self::ModelCatalog
+            | Self::PermissionMode(_)
+            | Self::AgentCatalog
+            | Self::Context { .. }
+            | Self::AddDirectory(_)
+            | Self::SelectNode(_)
+            | Self::RewindWorkspace { .. }
+            | Self::RuntimeOptions(_) => None,
+        }
+    }
+
     /// What a session `engine` runs must be able to do to take the change:
     /// a model of another runtime is a switch of runtime.
     fn capability(&self, engine: AgentRuntime) -> wire::SessionCapability {
         use wire::SessionCapability as Needs;
         match self {
-            Self::Model { model, .. } if runtimes::model_runtime(model) != engine => {
-                Needs::SwitchRuntime
-            }
+            Self::Model { .. } if self.switch(engine).is_some() => Needs::SwitchRuntime,
             Self::Model { .. } => Needs::SwitchModel,
             Self::Reasoning(_)
             | Self::FastMode { .. }
