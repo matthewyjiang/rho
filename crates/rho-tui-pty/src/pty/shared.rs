@@ -233,6 +233,7 @@ mod native {
                 match self.child.try_wait() {
                     Ok(Some(status)) => return Ok(Some(status.exit_code())),
                     Ok(None) if Instant::now() >= deadline => return Ok(None),
+                    // timing-ok: poll pacing inside the bounded exit wait.
                     Ok(None) => thread::sleep(Duration::from_millis(20)),
                     Err(error) => return Err(error).context("failed to wait for PTY child"),
                 }
