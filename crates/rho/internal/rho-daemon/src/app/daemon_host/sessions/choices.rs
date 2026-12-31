@@ -293,13 +293,15 @@ impl Sessions {
     }
 
     /// Has the sessions `id` starts open on `to` once a switch moves it
-    /// there from `from`, as its own choice in `folder`, which `to`'s agent
-    /// reads. A runtime or model a person chose for them stays; a choice of
-    /// `from` without a model reads as none.
-    pub(super) async fn move_choice(
+    /// there from rho's loop, as its own choice in `folder`. Only a session
+    /// on `to` reads that folder: until the handoff is saved, a restart
+    /// reopens the session on rho's loop with the choice its file keeps. A
+    /// runtime or model a person chose for them stays; a choice of rho's
+    /// loop without a model reads as none.
+    pub(super) async fn move_choice_from_rho(
         &self,
         id: &SessionId,
-        (from, to): (AgentRuntime, AgentRuntime),
+        to: AgentRuntime,
         folder: PathBuf,
     ) -> Result<(), RpcError> {
         let _change = self.choices.changes.lock().await;
@@ -311,7 +313,7 @@ impl Sessions {
             };
             match &value {
                 StartedSessions::Chosen(chosen)
-                    if chosen.runtime == from && chosen.model.is_none() => {}
+                    if chosen.runtime == AgentRuntime::Rho && chosen.model.is_none() => {}
                 // One that does not read is left as it is.
                 StartedSessions::Chosen(_) | StartedSessions::Unreadable(_) => return Ok(()),
             }
@@ -447,6 +449,7 @@ impl Sessions {
         }
     }
 
+    /// Its caller holds [`Transactions::changes`], as an edit does.
     pub(super) async fn republish_choices(&self) -> Result<(), RpcError> {
         let sessions = self.myself.upgrade().expect("daemon sessions");
         store_blocking("refresh child settings", move || {

@@ -194,8 +194,7 @@ impl Sessions {
         // The other runtimes run none of rho's agents, which it may start.
         let moves_children = to == AgentRuntime::ClaudeCli;
         if moves_children {
-            self.move_choice(&session.id, (AgentRuntime::Rho, to), folder)
-                .await?;
+            self.move_choice_from_rho(&session.id, to, folder).await?;
         }
         super::handoff::run_change(session, runtime, planned, &config).await?;
         let options = self
@@ -210,6 +209,7 @@ impl Sessions {
             })?;
         if moves_children {
             // Loaded sessions that follow its choice hear of it.
+            let _change = self.choices.changes.lock().await;
             if let Err(error) = self.republish_choices().await {
                 tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::runtime_switch",
                     session = %session.id,
