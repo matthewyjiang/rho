@@ -334,6 +334,9 @@ impl BackgroundDelivery {
     pub(crate) fn holds_run(&self, started: Instant) -> impl Fn() -> bool + Send + Sync + 'static {
         let sources = self.sources.clone();
         move || {
+            // Results are published under it, so work that ends meanwhile is
+            // still live or its result is there: never neither.
+            let _delivery = notification_delivery::lock();
             sources
                 .iter()
                 .any(|source| source.outstanding(BackgroundWait::HoldPrompt, started))

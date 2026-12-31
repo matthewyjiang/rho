@@ -222,8 +222,9 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 if let Some(notice) = background.expired(tokio::time::Instant::now()) {
                     render(renderer, sink, AgentEvent::Notice(notice));
                 }
-                // The agent's own work is given up on; the host's still comes.
-                if background.host_only() && !working {
+                // The agent's own work is given up on; the host's still
+                // comes, after a turn the agent started on its own.
+                if background.host_only() {
                     continue;
                 }
                 match finish(inbox, &mut steer, renderer, sink) {

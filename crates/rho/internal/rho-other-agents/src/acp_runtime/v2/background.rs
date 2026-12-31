@@ -202,9 +202,9 @@ impl Background {
         if self.budget.is_none_or(|budget| now < budget) {
             return None;
         }
-        let turn = self
-            .running
-            .then(|| "a turn the agent started on its own".to_owned());
+        // The host's message keeps the run, and with it such a turn.
+        let turn =
+            (self.running && !self.host).then(|| "a turn the agent started on its own".to_owned());
         let still: Vec<String> = turn
             .into_iter()
             .chain(self.listed.iter().map(Item::to_string))
@@ -213,8 +213,12 @@ impl Background {
             true => "the report of work that ended".to_owned(),
             false => still.join(", "),
         };
+        let gives_up = match self.host {
+            true => "no longer waiting for",
+            false => "stopping the agent with still running",
+        };
         Some(format!(
-            "acp: background work budget of {} min after the prompted turn is spent; stopping the agent with still running: {still}",
+            "acp: background work budget of {} min after the prompted turn is spent; {gives_up}: {still}",
             BACKGROUND_BUDGET.as_secs() / 60,
         ))
     }

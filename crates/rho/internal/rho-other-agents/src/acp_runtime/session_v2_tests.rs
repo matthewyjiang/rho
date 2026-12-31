@@ -1084,8 +1084,10 @@ async fn v2_keeps_the_agent_while_its_background_work_may_report() {
 // Covers: a run stays open between turns while its host still owes it a
 // message, however long that takes: the message goes as the next turn, whose
 // reply is the run's answer. A host whose work ends without a message lets
-// the run end on the reply it had. Kills: a run that ends with its turn, so
-// the result of work a served tool started is lost, and one that never ends.
+// the run end on the reply it had. The budget of the agent's own work ending
+// in a turn the agent started on its own ends neither. Kills: a run that ends
+// with its turn, so the result of work a served tool started is lost, and one
+// that never ends.
 // Owner: ACP v2 run boundary (the host's work).
 #[tokio::test(start_paused = true)]
 async fn v2_stays_while_its_host_owes_a_message() {
@@ -1093,7 +1095,26 @@ async fn v2_stays_while_its_host_owes_a_message() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let mut seen = Vec::new();
-    for message in [Some("the result"), None] {
+    let turn = |reply| vec![V2Step::Running, text(reply), idle()];
+    let past_budget = vec![
+        V2Step::Running,
+        text("started"),
+        state(
+            /*running*/ false,
+            Some(v2::StopReason::EndTurn),
+            &["build"],
+        ),
+        wait(599_000),
+        state(/*running*/ true, None, &["build"]),
+        wait(10_000),
+        text("built"),
+        idle(),
+    ];
+    for (first, message) in [
+        (turn("started"), Some("the result")),
+        (turn("started"), None),
+        (past_budget, Some("the result")),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let (handle, mut inbox) = message_channel();
         let owes = Arc::new(AtomicBool::new(true));
@@ -1103,8 +1124,7 @@ async fn v2_stays_while_its_host_owes_a_message() {
             now: Arc::new(move || now.load(Ordering::Relaxed)),
             changed,
         });
-        let turn = |reply| vec![V2Step::Running, text(reply), idle()];
-        let script = v2_script(vec![], vec![turn("started"), turn("heard")]);
+        let script = v2_script(vec![], vec![first, turn("heard")]);
         let (client, agent) = Channel::duplex();
         let (fake, _record, _signals) = ScriptedAgent::new(script);
         let begun = tokio::time::Instant::now();
@@ -1134,6 +1154,7 @@ async fn v2_stays_while_its_host_owes_a_message() {
         vec![
             (RunState::Ok, Some("heard".to_owned()), 3_000),
             (RunState::Ok, Some("started".to_owned()), 3_000),
+            (RunState::Ok, Some("heard".to_owned()), 3_000),
         ]
     );
 }
