@@ -1,6 +1,6 @@
 //! CLI handler for `rho daemon`.
 //!
-//! `rho daemon run` wires the daemon host (`app::daemon_host`) to the generic
+//! `rho daemon run` wires the daemon host (`rho_daemon::app::daemon_host`) to the generic
 //! transport (`rho_daemon_link::daemon`). It reads the logging environment (`RHO_LOG`,
 //! `JOURNAL_STREAM`); [`DaemonPaths::of_this_process`] reads where the
 //! daemon's files go (`RHO_HOME`, `XDG_RUNTIME_DIR`). `start` is the clients' ensure
@@ -22,11 +22,12 @@ use rho_protocol::{
 };
 use rho_sessions::credential_store;
 
-use super::{
-    daemon_foreground::run_foreground, daemon_host::UNLOAD_IDLE_AFTER,
-    daemon_http::setup::kept_running_by, daemon_start_report::StartReport,
-};
+use super::daemon_start_report::StartReport;
 use crate::cli::{Cli, Command, DaemonCommand};
+use rho_daemon::app::{
+    daemon_foreground::run_foreground, daemon_host::UNLOAD_IDLE_AFTER,
+    daemon_http::setup::kept_running_by,
+};
 use rho_daemon_link::daemon::{self, AfterStop, ConnectAs, DaemonPaths, DAEMON_RESTART_TIMEOUT};
 use rho_daemon_link::daemon_connect::connect;
 
@@ -69,7 +70,8 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         DaemonCommand::Token { command } => http::token(&command, cli),
         DaemonCommand::Bridge { command } => http::bridge(&command, cli).await,
         DaemonCommand::CliProxyApi { command } => {
-            use crate::{cli::ProxyMonitorCommand, usage_limits::cliproxyapi};
+            use crate::cli::ProxyMonitorCommand;
+            use rho_daemon::usage_limits::cliproxyapi;
             anyhow::ensure!(
                 cli.config.is_none(),
                 "monitoring uses the daemon's config, not --config"

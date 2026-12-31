@@ -4,18 +4,16 @@
 use anyhow::Context as _;
 use rho_protocol::ClientEnvironment;
 
-use crate::{
-    app::{
-        daemon_http::{
-            bridge::{CUT_OFF_CLOSE, CUT_OFF_DRAIN},
-            bridge_store,
-            server::{serve_http, HttpOptions, RECHECK_INTERVAL},
-            tokens::DaemonTokenSet,
-        },
-        http_upgrade,
-        mcp_server::token_store,
+use crate::cli::{BridgeSetupArgs, Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand};
+use rho_daemon::app::{
+    daemon_http::{
+        bridge::{CUT_OFF_CLOSE, CUT_OFF_DRAIN},
+        bridge_store,
+        server::{serve_http, HttpOptions, RECHECK_INTERVAL},
+        tokens::DaemonTokenSet,
     },
-    cli::{BridgeSetupArgs, Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand},
+    http_upgrade,
+    mcp_server::token_store,
 };
 use rho_daemon_link::daemon::DaemonPaths;
 use rho_daemon_link::daemon::Executable;

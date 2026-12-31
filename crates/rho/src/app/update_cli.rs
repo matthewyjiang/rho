@@ -1,5 +1,5 @@
 //! `rho update` and `rho update --check`, run from a terminal. The first
-//! installs the latest release as `crate::update` plans it; the second only
+//! installs the latest release as `rho_daemon::update` plans it; the second only
 //! prints what it would do.
 
 #[cfg(not(windows))]
@@ -7,7 +7,7 @@ use std::process::Stdio;
 
 use anyhow::Context;
 
-use crate::{
+use rho_daemon::{
     daemon_install,
     update::{
         announce, detect_install_method, latest_release, prepare, update_in_place, By,
@@ -86,13 +86,14 @@ async fn run_update_command(method: InstallMethod, _git_ref: &str) -> anyhow::Re
 
 #[cfg(not(windows))]
 async fn run_update_command(method: InstallMethod, git_ref: &str) -> anyhow::Result<()> {
-    let status = crate::update::update_command(method, git_ref, &Lookups::OfThisProcess, None)?
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-        .await
-        .with_context(|| format!("failed to run {} update command", method.label()))?;
+    let status =
+        rho_daemon::update::update_command(method, git_ref, &Lookups::OfThisProcess, None)?
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()
+            .await
+            .with_context(|| format!("failed to run {} update command", method.label()))?;
 
     if !status.success() {
         anyhow::bail!("{} update command exited with {status}", method.label());

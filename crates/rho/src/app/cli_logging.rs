@@ -8,10 +8,8 @@ use std::io::IsTerminal;
 
 use anyhow::Context as _;
 
-use crate::{
-    cli::Cli,
-    logging::{install, LogSink},
-};
+use crate::cli::Cli;
+use rho_daemon::logging::{install, LogSink};
 use rho_daemon_link::daemon::DaemonPaths;
 
 /// Install a subscriber for `cli` when `RHO_LOG` is set and non-empty.

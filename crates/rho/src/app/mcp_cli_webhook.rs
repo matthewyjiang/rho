@@ -10,13 +10,11 @@ use std::{collections::BTreeMap, io::Read};
 use serde::Serialize;
 
 use super::serve::open_credential_store;
-use crate::{
-    app::mcp_server::{
-        token_store,
-        watch::{self, DeliveryRecord, DeliveryResult, WatchFile, WatchStore},
-        webhooks::{self, WebhookSet},
-    },
-    cli::{Cli, McpWebhookCommand},
+use crate::cli::{Cli, McpWebhookCommand};
+use rho_daemon::app::mcp_server::{
+    token_store,
+    watch::{self, DeliveryRecord, DeliveryResult, WatchFile, WatchStore},
+    webhooks::{self, WebhookSet},
 };
 use rho_sessions::credential_store::UntrackedCredentialStore;
 

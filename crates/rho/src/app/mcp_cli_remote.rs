@@ -1,5 +1,5 @@
 //! `rho mcp remote`: the other machines' `rho mcp serve --http` that this
-//! machine's `rho mcp serve` drives as a hub (`app::mcp_server::remotes`).
+//! machine's `rho mcp serve` drives as a hub (`rho_daemon::app::mcp_server::remotes`).
 //! The secret, the token a remote issued this machine, is read from stdin
 //! only, so `ssh` can pipe it straight from the remote's `rho mcp token
 //! rotate` without it reaching a terminal, argv, or shell history. `add`
@@ -12,12 +12,10 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::{serve::open_credential_store, webhook::read_secret};
-use crate::{
-    app::mcp_server::{
-        remotes::{self, check_name, check_url, Remote, RemoteError, RemoteSet},
-        token_store::{self, Accounts},
-    },
-    cli::{Cli, McpRemoteCommand},
+use crate::cli::{Cli, McpRemoteCommand};
+use rho_daemon::app::mcp_server::{
+    remotes::{self, check_name, check_url, Remote, RemoteError, RemoteSet},
+    token_store::{self, Accounts},
 };
 use rho_sessions::session::command::Action;
 use rho_sessions::{caller_context::CallerContext, credential_store::UntrackedCredentialStore};

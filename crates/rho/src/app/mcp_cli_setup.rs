@@ -1,5 +1,5 @@
 //! `rho mcp setup` and `remove`: has the daemon serve MCP itself
-//! (`app::daemon_listen`), kept running by `rho daemon service`.
+//! (`rho_daemon::app::daemon_listen`), kept running by `rho daemon service`.
 
 use std::net::SocketAddr;
 
@@ -8,19 +8,19 @@ use rho_protocol::{methods, NetworkService, StatusParams};
 
 use super::serve;
 use crate::{
-    app::{
-        daemon_cli::setup::{mcp_service_note, service, Service},
-        daemon_http::{
-            self_check::{PROBE_INTERVAL, PROBE_TIMEOUT},
-            setup::store_to_name,
-        },
-        daemon_listen::{
-            check,
-            record::{self, ListenAddress, ListenRecord, Serves},
-        },
-        mcp_server::ENDPOINT,
-    },
+    app::daemon_cli::setup::{mcp_service_note, service, Service},
     cli::{Cli, McpServeArgs},
+};
+use rho_daemon::app::{
+    daemon_http::{
+        self_check::{PROBE_INTERVAL, PROBE_TIMEOUT},
+        setup::store_to_name,
+    },
+    daemon_listen::{
+        check,
+        record::{self, ListenAddress, ListenRecord, Serves},
+    },
+    mcp_server::ENDPOINT,
 };
 use rho_daemon_link::daemon::DaemonPaths;
 use rho_daemon_link::daemon_connect;

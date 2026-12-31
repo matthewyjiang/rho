@@ -12,7 +12,7 @@ use {
     crate::cli::{Cli, Command, CredentialStoreCommand, OutputFormat},
     crate::herdr::HerdrReporter,
     crate::tui::SetupEntry,
-    crate::update,
+    rho_daemon::update,
     rho_providers::model::ModelError,
     rho_sessions::credential_store::AppCredentialStore,
     rho_sessions::diagnostics::RuntimeDiagnostics,
@@ -173,7 +173,7 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
         config,
         diagnostics,
     } = settlement::settle_bound_config(
-        crate::usage::ledger(cfg!(test)),
+        rho_daemon::usage::ledger(cfg!(test)),
         config,
         &bound_agent,
         Arc::new(rho_sessions::credential_store::AppCredentialStore),

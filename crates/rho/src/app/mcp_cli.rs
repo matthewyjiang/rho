@@ -1,6 +1,6 @@
 //! CLI handlers for `rho mcp`: `list` and `show` inspect the MCP servers
 //! rho connects to, and `secret` stores what they read; `serve`, `token`,
-//! `webhook`, and `remote` run rho's sessions as one (`app::mcp_server`).
+//! `webhook`, and `remote` run rho's sessions as one (`rho_daemon::app::mcp_server`).
 
 use serde::Serialize;
 

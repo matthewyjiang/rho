@@ -37,14 +37,14 @@ pub(crate) async fn execute_run(
     let rho_home = rho_other_agents::paths::rho_dir()?;
     let approval_mode = WorkflowApprovalMode::interactive_terminal(
         interactive_input && interactive_display,
-        crate::usage::ledger(cfg!(test)).recording().await,
+        rho_daemon::usage::ledger(cfg!(test)).recording().await,
     );
     let config = ConfigRepository::new(config_path.clone()).load()?;
     // A run driven from the terminal, `rho workflow run` or `resume`, runs in
     // this process's environment (#1659).
     let environment = SessionEnvironment::of_terminal(&config);
     let runtime = WorkflowRuntime::build(
-        crate::tools::sessions::host(crate::usage::ledger(cfg!(test))),
+        rho_daemon::tools::sessions::host(rho_daemon::usage::ledger(cfg!(test))),
         &run,
         &std::env::current_dir()?,
         config_path,

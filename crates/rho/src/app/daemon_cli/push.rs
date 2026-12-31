@@ -10,13 +10,11 @@ use std::path::Path;
 use anyhow::Context as _;
 use rho_protocol::{methods::DevicePushReload, DevicePushReloadParams};
 
-use crate::{
-    app::push::{
-        send_sample,
-        setup::{self, ApnsSetup},
-        Delivery, Sent,
-    },
-    cli::DaemonPushCommand,
+use crate::cli::DaemonPushCommand;
+use rho_daemon::app::push::{
+    send_sample,
+    setup::{self, ApnsSetup},
+    Delivery, Sent,
 };
 use rho_daemon_link::daemon::{ConnectAs, ConnectError, DaemonPaths};
 use rho_sessions::credential_store::DaemonCredentialStore;

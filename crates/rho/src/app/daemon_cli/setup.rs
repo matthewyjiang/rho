@@ -1,6 +1,6 @@
 //! `rho daemon bridge setup`, `pair` and `remove`, and `rho daemon service on`
 //! and `off`: they set the bridge up with
-//! [`daemon_http::setup`](crate::app::daemon_http::setup) and say what they
+//! [`daemon_http::setup`](rho_daemon::app::daemon_http::setup) and say what they
 //! did. Setup prints a pairing string ([`rho_protocol::Pairing`]) once. Pair,
 //! deprecated for `rho machines pair`, prints a string for another device,
 //! under a token of its own. Remove undoes setup. The service is the one that
@@ -15,7 +15,7 @@ use anyhow::Context as _;
 use rho_protocol::{BridgeUrl, Pairing};
 use rho_providers::credentials::CredentialStoreBackend;
 
-use crate::app::{
+use rho_daemon::app::{
     daemon_http::{
         bridge_store, device_pair,
         self_check::{self, Check},
@@ -65,8 +65,8 @@ pub(crate) async fn setup(
         eprintln!("{note}");
     }
     #[cfg(target_os = "macos")]
-    if let Some(warning) = crate::app::daemon_http::macos_firewall::bridge_warning(
-        &crate::app::daemon_http::setup::installed_rho()?,
+    if let Some(warning) = rho_daemon::app::daemon_http::macos_firewall::bridge_warning(
+        &rho_daemon::app::daemon_http::setup::installed_rho()?,
         plan.listen.ip(),
     )
     .await
@@ -76,9 +76,11 @@ pub(crate) async fn setup(
     // Once it serves, as the program it runs and whatever Windows' prompt
     // made of it are what the firewall's rules name.
     #[cfg(windows)]
-    if let Some(warning) =
-        crate::app::daemon_http::windows_firewall::bridge_warning(plan.listen, Some(serving.pid))
-            .await
+    if let Some(warning) = rho_daemon::app::daemon_http::windows_firewall::bridge_warning(
+        plan.listen,
+        Some(serving.pid),
+    )
+    .await
     {
         eprintln!("{warning}");
     }
