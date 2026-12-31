@@ -44,7 +44,7 @@ Pick the highest cheap layer that still fails for the right reason. Do not cover
 
 Defaults:
 
-- Interactive TUI behavior defaults to a **PTY scenario**, not a new unit test under `crates/rho/src/tui`.
+- Interactive TUI behavior defaults to a **PTY scenario**, not a new unit test under `crates/rho/internal/rho-tui/src/tui`.
 - Add or extend a TUI unit test only for pure logic, or when a PTY scenario cannot express the failure mode cheaply. Say why in the PR.
 - Do not add a unit render test, a layout buffer test, and a PTY scenario for the same change.
 
@@ -120,7 +120,7 @@ Tests never synchronize on wall-clock time: wait for an event or condition behin
 
 ## Interactive TUI
 
-PTY is the product gate for interactive behavior. Unit tests under `crates/rho/src/tui` stay limited to pure logic.
+PTY is the product gate for interactive behavior. Unit tests under `crates/rho/internal/rho-tui/src/tui` stay limited to pure logic.
 
 - harness crate: `crates/rho-tui-pty`
 - smoke tests: `cargo nextest run -p rho-coding-agent --test tui_pty`
