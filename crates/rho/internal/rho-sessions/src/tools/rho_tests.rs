@@ -1,11 +1,16 @@
+use tempfile::TempDir;
+
 use super::*;
 
 #[tokio::test]
 async fn advertises_valid_actions_and_rejects_unsupported_ones() {
+    let dir = TempDir::new().unwrap();
+    let config_path = dir.path().join("config.toml");
     let tool = Rho::new(
         crate::diagnostics::test_diagnostics("openai", "gpt-test"),
         crate::workspace::ProjectTrusts::UNTRUSTED,
-    );
+    )
+    .with_config_path(config_path.clone());
     let spec = tool.spec();
     assert_eq!(
         spec.input_schema["properties"]["action"]["enum"],
@@ -48,20 +53,80 @@ async fn advertises_valid_actions_and_rejects_unsupported_ones() {
         );
     }
 
-    let ok = tool
+    // First call reads defaults when config.toml does not exist yet.
+    let first = tool
         .call(
             serde_json::json!({"action": "settings", "category": "context"}),
             ctx(),
-            "call-ok".into(),
+            "call-1".into(),
         )
         .await
         .unwrap();
-    let payload: serde_json::Value = serde_json::from_str(&ok.content).unwrap();
-    let keys: Vec<_> = payload["settings"]
+    let payload: serde_json::Value = serde_json::from_str(&first.content).unwrap();
+    let threshold = payload["settings"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|entry| entry["key"].as_str().unwrap())
-        .collect();
-    assert!(keys.contains(&"compaction.auto_compact"));
+        .find(|entry| entry["key"] == "compaction.compact_threshold_percent")
+        .unwrap();
+    assert_eq!(threshold["value"], "automatic");
+    assert_eq!(threshold["source"], "default");
+
+    // Edit config.toml on disk and verify the same tool instance sees the new value.
+    std::fs::write(
+        &config_path,
+        "[compaction]\ncompact_threshold_percent = 75\ncompact_target_percent = 35\n",
+    )
+    .unwrap();
+    let second = tool
+        .call(
+            serde_json::json!({"action": "settings", "category": "context"}),
+            ctx(),
+            "call-2".into(),
+        )
+        .await
+        .unwrap();
+    let payload: serde_json::Value = serde_json::from_str(&second.content).unwrap();
+    let threshold = payload["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["key"] == "compaction.compact_threshold_percent")
+        .unwrap();
+    assert_eq!(threshold["value"], 75);
+    assert_eq!(threshold["source"], "global");
+}
+
+// Covers: `SdkRho` rereads the configured `config_path` between calls so a
+// session sees edits made to `config.toml` after the tool was constructed.
+// Owner: `rho` SDK tool.
+#[test]
+fn sdk_rho_settings_rereads_config_file_between_calls() {
+    let dir = TempDir::new().unwrap();
+    let config_path = dir.path().join("config.toml");
+    let sdk_tool = SdkRho::new(crate::diagnostics::test_diagnostics("openai", "gpt-test"))
+        .with_config_path(config_path.clone());
+
+    let call = |args: serde_json::Value| {
+        let parsed = parse_args(args).unwrap();
+        let output = sdk_tool.execute(parsed, None).unwrap();
+        serde_json::from_str::<serde_json::Value>(output.content()).unwrap()
+    };
+
+    let before = call(serde_json::json!({"action": "settings"}));
+    assert_eq!(before["set_in_file"], serde_json::json!([]));
+
+    std::fs::write(&config_path, "[behavior]\npermission_mode = \"plan\"\n").unwrap();
+    let after = call(serde_json::json!({"action": "settings"}));
+    assert_eq!(
+        after["set_in_file"],
+        serde_json::json!(["behavior.permission_mode"])
+    );
+    let agent_cat = after["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|cat| cat["id"] == "agent")
+        .unwrap();
+    assert_eq!(agent_cat["settings"]["behavior.permission_mode"], "plan");
 }

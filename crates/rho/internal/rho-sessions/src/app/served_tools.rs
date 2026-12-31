@@ -335,6 +335,7 @@ impl ToolsSetup {
                 IdleDelivery::NextPrompt | IdleDelivery::HoldRun => None,
             })
             .browser(browser)
+            .config_path(config_path.clone())
             .workflow_tracker(tracker.clone())
             .delegation(
                 DelegationConfig::new(

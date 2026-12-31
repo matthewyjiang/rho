@@ -1,69 +1,26 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 use rho_protocol::{
-    Applies, ConfigCategory, FileOnlyTable, IntegerUnit, ModelRuntime, SettingChoice, SettingEntry,
-    SettingKey, SettingKind, SettingSpec, SettingValue, ValueSource,
+    Applies, ConfigCategory, FileOnlyTable, IntegerUnit, ModelRuntime, SettingChoice, SettingKind,
+    SettingSpec, SettingValue, ValueSource,
 };
 use serde::Serialize;
 
-use crate::{
-    compaction::CompactionConfig,
-    config::{agent_schema, agent_values, Config, ConfigDocument},
-};
+use crate::config::{agent_schema, agent_values, resolve_document, ConfigDocument, ConfigError};
 
 const DOCS_BASE_URL: &str = "https://matthewyjiang.github.io/rho";
 
-/// Builds the live setting-value map from `config` via `config_wire::agent_values`.
-pub(crate) fn snapshot(config: &Config) -> BTreeMap<SettingKey, SettingEntry> {
-    agent_values(&ConfigDocument::default(), config)
-}
-
-/// Keeps the compaction entries in `values` aligned with runtime compaction updates.
-pub(crate) fn update_compaction(
-    values: &mut BTreeMap<SettingKey, SettingEntry>,
-    config: &CompactionConfig,
-) {
-    let levels = config.levels.own();
-    set_value(
-        values,
-        "compaction.auto_compact",
-        Some(SettingValue::Bool(config.auto_compact)),
-    );
-    set_value(
-        values,
-        "compaction.compact_threshold_percent",
-        levels.map(|percents| SettingValue::Integer(u64::from(percents.threshold))),
-    );
-    set_value(
-        values,
-        "compaction.compact_target_percent",
-        levels.map(|percents| SettingValue::Integer(u64::from(percents.target))),
-    );
-}
-
-fn set_value(
-    values: &mut BTreeMap<SettingKey, SettingEntry>,
-    key: &str,
-    value: Option<SettingValue>,
-) {
-    let key = SettingKey::new(key);
-    values.insert(
-        key,
-        SettingEntry {
-            value,
-            source: ValueSource::Default,
-        },
-    );
-}
-
-/// Renders agent settings from `config_wire::agent_schema()` and `values`.
+/// Reads `path` from disk and renders saved agent settings from
+/// `config_wire::agent_schema()` and `config_wire::agent_values()`.
 ///
 /// With neither `category` nor `query`, returns a compact overview of every
-/// category's keys and live values plus file-only tables. With either filter,
-/// returns full schema details (description, allowed values, default, live
-/// value, and when changes apply) for matching settings.
-pub(crate) fn render(
-    values: &BTreeMap<SettingKey, SettingEntry>,
+/// category's keys and saved values, which keys are explicitly set in the file,
+/// and file-only tables. With either filter, returns full schema details
+/// (description, allowed values, default, saved value, source, and when changes
+/// apply) for matching settings. If the file fails to parse or validate,
+/// returns its sanitized load errors instead.
+pub(crate) fn render_file(
+    path: &Path,
     category: Option<&str>,
     query: Option<&str>,
 ) -> Result<String, String> {
@@ -75,7 +32,40 @@ pub(crate) fn render(
         None => None,
     };
 
+    let display_path = rho_other_agents::paths::display(path);
+
+    let doc = match ConfigDocument::read(path) {
+        Ok(doc) => doc,
+        Err(error) => {
+            let message = error
+                .downcast_ref::<crate::toml_text::TomlProblem>()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| format!("{error:#}"));
+            return serialize(&ErrorReport {
+                path: display_path,
+                errors: vec![SettingError { key: None, message }],
+            });
+        }
+    };
+
+    let (config, _warnings) = match resolve_document(&doc) {
+        Ok(loaded) => loaded,
+        Err(errors) => {
+            let errors = errors
+                .into_iter()
+                .map(|ConfigError { key, message }| SettingError { key, message })
+                .collect();
+            return serialize(&ErrorReport {
+                path: display_path,
+                errors,
+            });
+        }
+    };
+
+    let values = agent_values(&doc, &config);
+
     if category_id.is_none() && query.is_none() {
+        let mut set_in_file = Vec::new();
         let categories = schema
             .categories
             .iter()
@@ -86,7 +76,11 @@ pub(crate) fn render(
                     .filter(|spec| spec.category == cat.id)
                     .map(|spec| {
                         let is_automatic = answer.automatic.contains(&spec.key);
-                        let value = values.get(&spec.key).and_then(|entry| entry.value.as_ref());
+                        let entry = values.get(&spec.key);
+                        if entry.is_some_and(|entry| entry.source == ValueSource::Global) {
+                            set_in_file.push(spec.key.as_str());
+                        }
+                        let value = entry.and_then(|entry| entry.value.as_ref());
                         (spec.key.as_str(), display_value(value, is_automatic))
                     })
                     .collect();
@@ -104,14 +98,15 @@ pub(crate) fn render(
             .map(|cat| cat.id.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        let report = OverviewReport {
+        return serialize(&OverviewReport {
+            path: display_path,
             categories,
+            set_in_file,
             file_only,
             hint: format!(
-                "Pass category ({category_ids}) or query to inspect descriptions, allowed values, defaults, and when changes apply."
+                "Saved settings from config.toml (this session may still run on older values until each setting's applies moment; use action 'config' or 'info' for live session values). Pass category ({category_ids}) or query for descriptions, allowed values, defaults, source, and applies."
             ),
-        };
-        return serde_json::to_string_pretty(&report).map_err(|error| error.to_string());
+        });
     }
 
     let query_lower = query.map(str::to_ascii_lowercase);
@@ -123,7 +118,9 @@ pub(crate) fn render(
         .map(|spec| {
             let is_unlimited = answer.unlimited.contains(&spec.key);
             let is_automatic = answer.automatic.contains(&spec.key);
-            let value = values.get(&spec.key).and_then(|entry| entry.value.as_ref());
+            let entry = values.get(&spec.key);
+            let value = entry.and_then(|entry| entry.value.as_ref());
+            let source = entry.map_or(ValueSource::Default, |entry| entry.source);
             DetailedSetting {
                 key: spec.key.as_str(),
                 category: &spec.category,
@@ -133,6 +130,7 @@ pub(crate) fn render(
                 allowed: AllowedValues::from_kind(&spec.kind, is_unlimited),
                 default: display_value(spec.default.as_ref(), is_automatic),
                 value: display_value(value, is_automatic),
+                source,
                 applies: spec.applies,
                 read_only: spec.read_only,
                 per_machine: spec.per_machine,
@@ -152,11 +150,15 @@ pub(crate) fn render(
         })
         .unwrap_or_default();
 
-    let report = FilteredReport {
+    serialize(&FilteredReport {
+        path: display_path,
         settings,
         file_only,
-    };
-    serde_json::to_string_pretty(&report).map_err(|error| error.to_string())
+    })
+}
+
+fn serialize(value: &impl Serialize) -> Result<String, String> {
+    serde_json::to_string(value).map_err(|error| error.to_string())
 }
 
 fn resolve_category<'a>(categories: &'a [ConfigCategory], raw: &str) -> Result<&'a str, String> {
@@ -205,42 +207,30 @@ fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
 
 fn display_value(value: Option<&SettingValue>, is_automatic: bool) -> DisplayValue {
     match value {
-        Some(SettingValue::Text(text)) => {
-            DisplayValue::Value(SettingValue::Text(sanitize_text(text)))
-        }
-        Some(other) => DisplayValue::Value(other.clone()),
+        Some(value) => DisplayValue::Value(value.clone()),
         None if is_automatic => DisplayValue::Automatic("automatic"),
         None => DisplayValue::Unset,
     }
 }
 
-/// Defense-in-depth: strips credentials, query strings, and fragments from any
-/// URL value before returning it to the model, even if `Config` was constructed
-/// directly without running `config_load`.
-fn sanitize_text(text: &str) -> String {
-    let Ok(mut parsed) = url::Url::parse(text.trim()) else {
-        return text.to_owned();
-    };
-    if !parsed.has_host() {
-        return text.to_owned();
-    }
-    if parsed.username().is_empty()
-        && parsed.password().is_none()
-        && parsed.query().is_none()
-        && parsed.fragment().is_none()
-    {
-        return text.to_owned();
-    }
-    let _ = parsed.set_username("");
-    let _ = parsed.set_password(None);
-    parsed.set_query(None);
-    parsed.set_fragment(None);
-    parsed.into()
+#[derive(Serialize)]
+struct ErrorReport {
+    path: String,
+    errors: Vec<SettingError>,
+}
+
+#[derive(Serialize)]
+struct SettingError {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    message: String,
 }
 
 #[derive(Serialize)]
 struct OverviewReport<'a> {
+    path: String,
     categories: Vec<OverviewCategory<'a>>,
+    set_in_file: Vec<&'a str>,
     file_only: Vec<FileOnlyEntry<'a>>,
     hint: String,
 }
@@ -254,6 +244,7 @@ struct OverviewCategory<'a> {
 
 #[derive(Serialize)]
 struct FilteredReport<'a> {
+    path: String,
     settings: Vec<DetailedSetting<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     file_only: Vec<FileOnlyEntry<'a>>,
@@ -271,6 +262,7 @@ struct DetailedSetting<'a> {
     allowed: AllowedValues<'a>,
     default: DisplayValue,
     value: DisplayValue,
+    source: ValueSource,
     applies: Applies,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     read_only: bool,

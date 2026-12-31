@@ -91,17 +91,20 @@ fn runtime_updates_do_not_replace_restart_only_config() {
 }
 
 // Covers: unfiltered `settings` lists every schema category, setting, and
-// file-only table and tracks live compaction updates.
+// file-only table, reports which keys the file sets, and rereads edits from
+// disk between calls.
 // Owner: runtime diagnostics settings view.
 #[test]
-fn settings_overview_covers_schema_and_tracks_compaction_updates() {
-    let diagnostics = test_diagnostics("openai", "gpt-test");
+fn settings_overview_covers_schema_and_rereads_file_changes() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config.toml");
     let schema = crate::config::agent_schema();
 
     let overview: serde_json::Value =
-        serde_json::from_str(&diagnostics.response("settings").unwrap()).unwrap();
+        serde_json::from_str(&settings::render_file(&path, None, None).unwrap()).unwrap();
     let categories = overview["categories"].as_array().unwrap();
     assert_eq!(categories.len(), schema.schema.categories.len());
+    assert_eq!(overview["set_in_file"], serde_json::json!([]));
 
     let mut seen_keys = std::collections::BTreeSet::new();
     for category in categories {
@@ -129,7 +132,8 @@ fn settings_overview_covers_schema_and_tracks_compaction_updates() {
         );
     }
 
-    // Automatic compaction starts as "automatic" and updates when compaction changes.
+    // Automatic compaction starts as "automatic" from defaults and updates when
+    // config.toml is edited on disk.
     let context = categories
         .iter()
         .find(|cat| cat["id"] == "context")
@@ -139,16 +143,24 @@ fn settings_overview_covers_schema_and_tracks_compaction_updates() {
         "automatic"
     );
 
-    diagnostics.update_compaction_config(&CompactionConfig {
-        auto_compact: false,
-        levels: CompactionLevels::Own(CompactionPercents {
-            threshold: 75,
-            target: 35,
-        }),
-        summarizer: None,
-    });
+    std::fs::write(
+        &path,
+        "[compaction]\ncompact_threshold_percent = 75\ncompact_target_percent = 35\n",
+    )
+    .unwrap();
+    let updated_overview: serde_json::Value =
+        serde_json::from_str(&settings::render_file(&path, None, None).unwrap()).unwrap();
+    assert_eq!(
+        updated_overview["set_in_file"],
+        serde_json::json!([
+            "compaction.compact_threshold_percent",
+            "compaction.compact_target_percent"
+        ])
+    );
+
     let updated: serde_json::Value =
-        serde_json::from_str(&diagnostics.settings_report(Some("context"), None).unwrap()).unwrap();
+        serde_json::from_str(&settings::render_file(&path, Some("context"), None).unwrap())
+            .unwrap();
     let threshold = updated["settings"]
         .as_array()
         .unwrap()
@@ -157,7 +169,16 @@ fn settings_overview_covers_schema_and_tracks_compaction_updates() {
         .unwrap();
     assert_eq!(threshold["default"], "automatic");
     assert_eq!(threshold["value"], 75);
+    assert_eq!(threshold["source"], "global");
     assert_eq!(threshold["applies"], "next_turn");
+
+    let auto_compact = updated["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["key"] == "compaction.auto_compact")
+        .unwrap();
+    assert_eq!(auto_compact["source"], "default");
 }
 
 // Covers: filtering `settings` by category (id/label/invalid) and query
@@ -165,7 +186,8 @@ fn settings_overview_covers_schema_and_tracks_compaction_updates() {
 // Owner: runtime diagnostics settings view.
 #[test]
 fn settings_filters_by_category_and_query() {
-    let diagnostics = test_diagnostics("openai", "gpt-test");
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config.toml");
 
     for (category, query, expected_setting, expected_file_only) in [
         (
@@ -195,7 +217,7 @@ fn settings_filters_by_category_and_query() {
         ),
     ] {
         let payload: serde_json::Value =
-            serde_json::from_str(&diagnostics.settings_report(category, query).unwrap()).unwrap();
+            serde_json::from_str(&settings::render_file(&path, category, query).unwrap()).unwrap();
         if let Some(key) = expected_setting {
             let entry = payload["settings"]
                 .as_array()
@@ -207,6 +229,7 @@ fn settings_filters_by_category_and_query() {
                 });
             assert!(entry.get("allowed").is_some(), "missing allowed on {key}");
             assert!(entry.get("applies").is_some(), "missing applies on {key}");
+            assert_eq!(entry["source"], "default");
         }
         if let Some(table) = expected_file_only {
             assert!(
@@ -220,19 +243,19 @@ fn settings_filters_by_category_and_query() {
         }
     }
 
-    let error = diagnostics
-        .settings_report(Some("bogus"), None)
-        .unwrap_err();
+    let error = settings::render_file(&path, Some("bogus"), None).unwrap_err();
     assert!(error.contains("unknown settings category 'bogus'"));
     assert!(error.contains("models"));
 }
 
-// Covers: `settings` never exposes secrets from file-only tables, model auth,
-// or credential-bearing URLs placed on an unvalidated Config.
+// Covers: `settings` never exposes secrets or values from file-only tables.
 // Owner: runtime diagnostics settings view.
 #[test]
 fn settings_never_exposes_secrets_or_file_only_values() {
-    let doc = crate::config::ConfigDocument::parse(
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
         r#"
 [model]
 provider = "openai"
@@ -267,35 +290,15 @@ review = "secret-prompt-template-body"
 "#,
     )
     .unwrap();
-    let (mut config, _) = crate::config::resolve_document(&doc).unwrap();
-    // Simulate arbitrary auth strings and an unvalidated credential-bearing URL.
-    config.conversation_model.as_mut().unwrap().auth = "secret-auth-mode".into();
-    if let Some(crate::config::InternalAgentTarget::Rho(rho)) = config
-        .internal_agents
-        .get_mut("advisor")
-        .map(|entry| &mut entry.target)
-    {
-        rho.auth = "secret-advisor-auth".into();
-    }
-    config.web_search.openai.api_base_url =
-        Some("https://user:secret-url-pass@search.example/v1?api_key=secret-url-query#frag".into());
 
-    let diagnostics = RuntimeDiagnostics::new(&config, crate::usage::Ledger::Disabled);
-
-    let mut payloads = vec![diagnostics.settings_report(None, None).unwrap()];
+    let mut payloads = vec![settings::render_file(&path, None, None).unwrap()];
     for category in crate::config::agent_schema().schema.categories {
-        payloads.push(
-            diagnostics
-                .settings_report(Some(&category.id), None)
-                .unwrap(),
-        );
+        payloads.push(settings::render_file(&path, Some(&category.id), None).unwrap());
     }
 
     let secrets = [
-        "secret-auth-mode",
         "secret-favorite",
         "secret-alias-model",
-        "secret-advisor-auth",
         "corp-secret-host",
         "secret-provider-token",
         "mcp-secret.internal",
@@ -305,8 +308,6 @@ review = "secret-prompt-template-body"
         "git.secret.internal",
         "secret-forge-arg",
         "secret-prompt-template-body",
-        "secret-url-pass",
-        "secret-url-query",
     ];
     for payload in &payloads {
         for secret in secrets {
@@ -316,10 +317,75 @@ review = "secret-prompt-template-body"
             );
         }
     }
+}
 
-    // The sanitized URL keeps its origin and path after stripping credentials and query.
-    let tools_report = diagnostics
-        .settings_report(Some("tools"), Some("openai"))
-        .unwrap();
-    assert!(tools_report.contains("https://search.example/v1"));
+// Covers: broken `config.toml` files (both TOML syntax errors and validation
+// errors such as credential-bearing search URLs) return structured `errors`
+// without quoting any secret value from the file.
+// Owner: runtime diagnostics settings view.
+#[test]
+fn settings_reports_load_and_parse_errors_without_quoting_secrets() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config.toml");
+
+    // 1. TOML syntax error on a line containing a secret header.
+    std::fs::write(
+        &path,
+        "[mcp.servers.demo]\nheaders = { Authorization = \"Bearer sk-secret-toml-line\" = broken }\n",
+    )
+    .unwrap();
+    let raw = settings::render_file(&path, None, None).unwrap();
+    assert!(
+        !raw.contains("sk-secret-toml-line"),
+        "TOML error leaked secret: {raw}"
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let errors = parsed["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0]["message"].as_str().unwrap().contains("line 2"));
+
+    // 2. Valid TOML that fails validation: credential-bearing search URL, bad
+    //    choice value, and an adjacent MCP secret header.
+    std::fs::write(
+        &path,
+        r#"
+[behavior]
+permission_mode = "sk-secret-bad-mode"
+
+[web_search.openai]
+api_base_url = "https://user:sk-secret-url@search.example/v1?api_key=sk-secret-query#frag"
+
+[mcp.servers.demo]
+transport = "streamable_http"
+url = "https://mcp.example/rpc"
+headers = { Authorization = "Bearer sk-secret-mcp" }
+"#,
+    )
+    .unwrap();
+    let raw = settings::render_file(&path, None, None).unwrap();
+    for secret in [
+        "sk-secret-bad-mode",
+        "sk-secret-url",
+        "sk-secret-query",
+        "sk-secret-mcp",
+    ] {
+        assert!(
+            !raw.contains(secret),
+            "validation error leaked `{secret}`: {raw}"
+        );
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let errors = parsed["errors"].as_array().unwrap();
+    let keys: Vec<_> = errors
+        .iter()
+        .filter_map(|entry| entry["key"].as_str())
+        .collect();
+    assert!(
+        keys.contains(&"behavior.permission_mode"),
+        "errors: {errors:?}"
+    );
+    assert!(
+        keys.contains(&"web_search.openai.api_base_url"),
+        "errors: {errors:?}"
+    );
 }
