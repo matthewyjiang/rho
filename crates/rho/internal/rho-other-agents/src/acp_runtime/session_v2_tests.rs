@@ -1086,7 +1086,7 @@ async fn v2_keeps_the_agent_while_its_background_work_may_report() {
 // reply is the run's answer. A host whose work ends without a message lets
 // the run end on the reply it had. The budget of the agent's own work ending
 // in a turn the agent started on its own ends neither, unless the host's work
-// ended meanwhile. Kills: a run that ends
+// ended meanwhile; once that turn took a message, it has no budget. Kills: a run that ends
 // with its turn, so the result of work a served tool started is lost, and one
 // that never ends.
 // Owner: ACP v2 run boundary (the host's work).
@@ -1112,12 +1112,19 @@ async fn v2_stays_while_its_host_owes_a_message() {
     };
     let past_budget = own_turn(vec![wait(10_000), text("built"), idle()]);
     let stalled = own_turn(vec![V2Step::Rest]);
+    let steered = own_turn(vec![
+        V2Step::AwaitSteer,
+        wait(10_000),
+        text("built, with it"),
+        idle(),
+    ]);
     // (the first turn, the host's message, when its work ends in ms)
     for (first, message, settles) in [
         (turn("started"), Some("the result"), 3_000_000),
         (turn("started"), None, 3_000_000),
         (past_budget, Some("the result"), 3_000_000),
         (stalled, None, 599_500),
+        (steered, Some("the result"), 599_500),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let (handle, mut inbox) = message_channel();
@@ -1159,6 +1166,8 @@ async fn v2_stays_while_its_host_owes_a_message() {
             (RunState::Ok, Some("started".to_owned()), 3_000),
             (RunState::Ok, Some("heard".to_owned()), 3_000),
             (RunState::Ok, Some("started".to_owned()), 600),
+            // Once the build is off the list, 30 s for its report.
+            (RunState::Ok, Some("built, with it".to_owned()), 639),
         ]
     );
 }

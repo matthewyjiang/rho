@@ -236,11 +236,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         next_turn(session, updates, sink, renderer, &mut background, text)?;
                         awaiting = true;
                     }
-                    // Only the budget expires while the agent works: it is
-                    // stopped mid-turn, and the message goes nowhere.
+                    // It came as the budget ended: the turn takes it.
                     Some(text) => {
-                        render(renderer, sink, AgentEvent::Notice(text.undelivered_notice().into()));
-                        return Ok(kept(kept_reply, renderer, session_id));
+                        updates.prompt(session, connection::v2_blocks(text.content()))?;
+                        background.prompted();
+                        steer = Steer::InFlight { text, late: false };
                     }
                     None => return Ok(kept(kept_reply, renderer, session_id)),
                 }
@@ -273,6 +273,8 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 // While the agent works on its own, it is steered as in any turn.
                 Some(text) if working => {
                     updates.prompt(session, connection::v2_blocks(text.content()))?;
+                    // The budget is for what the agent does unasked.
+                    background.prompted();
                     steer = Steer::InFlight { text, late: false };
                 }
                 Some(text) => {
