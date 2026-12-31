@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     app::runtime_builder::CompactionSetup, compaction::CompactionConfig, config::Config,
-    display_transcript::INSTRUCTIONS_UPDATED,
+    display_transcript::INSTRUCTIONS_UPDATED, session::tree::HandoffAgent,
 };
 
 impl SessionRuntime {
@@ -116,23 +116,27 @@ impl SessionRuntime {
         let quiet = matches!(kind, CompactionKind::Quiet);
         let handoff = match kind {
             CompactionKind::Handoff(node) => {
-                let HandoffNode { handoff, settings } = *node;
+                let HandoffNode {
+                    handoff,
+                    settings,
+                    agent,
+                } = *node;
                 match settings {
                     NodeSettings::SwitchTo(settings) => {
                         state.settings = SettingsRecord::Keep(settings);
                     }
                     NodeSettings::AsTheyStand => {}
                 }
-                Some(handoff)
+                Some((handoff, agent))
             }
             CompactionKind::Asked | CompactionKind::Quiet => None,
         };
         let snapshot = state.decorate(self.built.session.snapshot());
         // Kept with the handoff, so a replay and the tree show the summary
         // of that handoff rather than the session's latest.
-        let handoff = handoff.map(|handoff| match self.latest_summary() {
-            Some(summary) => handoff.with_summary(summary),
-            None => handoff,
+        let handoff = handoff.map(|(handoff, agent)| match self.latest_summary() {
+            Some(summary) => (handoff.with_summary(summary), agent),
+            None => (handoff, agent),
         });
         // An ephemeral session has nothing to save.
         let saved = self.stored().and_then(|stored| {
@@ -154,7 +158,7 @@ impl SessionRuntime {
         self.built.diagnostics.compaction_committed();
         Ok(Some(SavedCompaction {
             outcome,
-            handoff,
+            handoff: handoff.map(|(handoff, _)| handoff),
             instructions_updated,
         }))
     }
@@ -177,6 +181,8 @@ pub(super) struct HandoffNode {
     /// state, its provider and auth among it, is the session's as it
     /// summarizes: only settings say what a reopen runs on.
     pub(super) settings: NodeSettings,
+    /// Which agent runs the session on the runtime it moves to.
+    pub(super) agent: HandoffAgent,
 }
 
 /// What a handoff's node records of the session's settings.

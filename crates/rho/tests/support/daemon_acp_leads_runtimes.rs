@@ -9,7 +9,7 @@ use rho_protocol::{
     SessionNewQuery, SessionSetup, StartedSessionDefaults,
 };
 
-use super::{configure, end, Stage};
+use super::{configure, end, switch, Stage};
 use crate::{
     acp_sessions::on_claude_code,
     git_repo::init_repo,
@@ -220,6 +220,63 @@ async fn what_a_lead_starts_opens_where_its_agent_and_the_choice_say() {
     }
 
     assert_eq!(seen, cases, "log:\n{}", sandbox.isolated.daemon_log());
+}
+
+// Covers: the sessions a lead starts once it switched to Claude Code open
+// there too, an orchestrator on the model the lead switched to, unless a
+// person chose a model for them; a mode chosen for them stays.
+// Owner: daemon runtime switch (runtime_switch.rs, choices.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_switched_lead_starts_follows_it_unless_a_person_chose() {
+    let stage = Stage::new();
+    let sandbox = &stage.sandbox;
+    let client = sandbox.start_daemon("fixed").await;
+    let in_plan = SessionChange::StartedSessionPermissionMode {
+        mode: Some(PermissionMode::Plan),
+    };
+    let on_a_model = SessionChange::StartedSessionRuntime {
+        runtime: AgentRuntime::Rho,
+        model: Some(ModelRef {
+            provider: "xai".to_owned(),
+            model: "grok-fixture".to_owned(),
+        }),
+    };
+    let cases = [
+        (None, "claude-code/default", None),
+        (
+            Some(in_plan),
+            "claude-code/default",
+            Some(PermissionMode::Plan),
+        ),
+        (Some(on_a_model), "xai/grok-fixture", None),
+    ];
+    for (chosen, worker, mode) in cases {
+        let name = format!("{chosen:?}");
+        let lead = switch::on_rho(&stage, &client, "lead").await;
+        if let Some(change) = chosen {
+            configure(&client, &lead, change).await.unwrap();
+        }
+        switch::switch(&client, &lead)
+            .await
+            .expect("the lead switches");
+        let mut opened = Vec::new();
+        for agent in ["pr-worker", "orchestrator"] {
+            let (_, model) = start(&stage, &client, Some(&lead), Names::Agent(agent))
+                .await
+                .expect("what it starts opens");
+            opened.push(format!("{}/{}", model.provider, model.model));
+        }
+        let kept = choice_of(sandbox, &lead).await.pop().unwrap_or_default();
+        assert_eq!(
+            (opened, kept.permission_mode),
+            (
+                vec![worker.to_owned(), "claude-code/haiku".to_owned()],
+                mode
+            ),
+            "{name}; log:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+    }
 }
 
 /// Each choice for the sessions a session starts `events` report, in order.

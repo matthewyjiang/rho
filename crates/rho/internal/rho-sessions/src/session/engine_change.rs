@@ -21,7 +21,9 @@
 //! that predates it would reopen the session on the runtime the header
 //! names, so it refuses the file instead. Only such files take that
 //! version, so every other session still opens in an older release, one
-//! whose handoffs kept the runtime as a plain compaction.
+//! whose handoffs kept the runtime as a plain compaction. One that keeps
+//! the session's agent on the other runtime raises it to
+//! [`KEPT_AGENT_VERSION`], for the same reason.
 
 use std::path::Path;
 
@@ -33,9 +35,9 @@ use super::{
     append_cursor::AppendCursor,
     layout::SessionUnit,
     loaded_history::{display_through, history_from_tree},
-    persistence::{SessionEntry, ENGINE_CHANGE_VERSION},
+    persistence::{SessionEntry, ENGINE_CHANGE_VERSION, KEPT_AGENT_VERSION},
     resolve_saved,
-    tree::{ProjectedMessage, SessionTree, StoredCompactionFacts},
+    tree::{HandoffAgent, ProjectedMessage, RestoredNode, SessionTree, StoredCompactionFacts},
     RunArtifacts, Session, SessionEngine,
 };
 
@@ -44,8 +46,8 @@ use super::{
 /// and keeps only what it ran itself.
 pub struct HandedOff {
     pub handoff: ContextHandoff,
-    /// The runtime of the agent it moved to.
-    pub agent: rho_other_agents::agent_runtime::AgentRuntime,
+    /// The id of the agent that runs it since.
+    pub agent: String,
     /// The rows its transcript shows through the handoff: what ran before
     /// the agent, which the agent's own record does not show.
     pub earlier: Vec<ProjectedMessage>,
@@ -70,12 +72,17 @@ impl Session {
     }
 
     /// The agent runtime the latest handoff on the session's active branch
-    /// moved its turns to; `None` when none did, or moved them to Rho's
-    /// loop or a runtime this rho does not know.
+    /// moved its turns to, and which agent runs them there; `None` when none
+    /// did, or moved them to Rho's loop or a runtime this rho does not know.
     pub fn handed_off_agent(
         &self,
-    ) -> anyhow::Result<Option<rho_other_agents::agent_runtime::AgentRuntime>> {
-        Ok(self.handed_off_runtime()?.and_then(agent_runtime))
+    ) -> anyhow::Result<Option<(rho_other_agents::agent_runtime::AgentRuntime, HandoffAgent)>> {
+        self.with_session_tree(|tree| {
+            let Some((node, handoff)) = tree.latest_handoff_node()? else {
+                return Ok(None);
+            };
+            Ok(agent_runtime(handoff.to.runtime).map(|runtime| (runtime, agent_after(node))))
+        })
     }
 
     /// What runs this session's turns: `None` for Rho's own loop. A
@@ -151,7 +158,8 @@ impl Session {
     /// Readies the header of the file `cursor` appends to, whose parsed
     /// `tree` it holds, for a node whose compaction records `facts`: one
     /// that moves the session's turns to another runtime first raises it
-    /// to [`ENGINE_CHANGE_VERSION`], once. The header goes first, so a
+    /// to [`ENGINE_CHANGE_VERSION`], or [`KEPT_AGENT_VERSION`] when it keeps
+    /// the session's agent there, once. The header goes first, so a
     /// crash before the node leaves a file older releases refuse without
     /// need, never one they misread.
     pub(super) fn prepare_header_for(
@@ -160,19 +168,27 @@ impl Session {
         cursor: &mut AppendCursor,
         tree: &mut SessionTree,
     ) -> anyhow::Result<()> {
+        let Some(facts) = facts else {
+            return Ok(());
+        };
         let changes_runtime = facts
-            .and_then(|facts| facts.handoff.as_ref())
+            .handoff
+            .as_ref()
             .is_some_and(|handoff| handoff.from.runtime != handoff.to.runtime);
-        if !changes_runtime || tree.effective_format_version() >= ENGINE_CHANGE_VERSION {
+        let needed = match facts.handoff_agent {
+            HandoffAgent::Runtimes => ENGINE_CHANGE_VERSION,
+            HandoffAgent::Sessions => KEPT_AGENT_VERSION,
+        };
+        if !changes_runtime || tree.effective_format_version() >= needed {
             return Ok(());
         }
         let (mut header, rest) = self.read_for_rewrite()?;
         let SessionEntry::Session { version, .. } = &mut header else {
             anyhow::bail!("session file does not start with session metadata");
         };
-        *version = ENGINE_CHANGE_VERSION;
+        *version = needed;
         self.replace_file(cursor, &header, &rest)?;
-        tree.set_version(ENGINE_CHANGE_VERSION);
+        tree.set_version(needed);
         Ok(())
     }
 }
@@ -191,6 +207,13 @@ pub(super) fn agent_runtime(
     }
 }
 
+/// Which agent runs the turns after the handoff `node` records.
+fn agent_after(node: &RestoredNode) -> HandoffAgent {
+    node.compaction_facts()
+        .map(|facts| facts.handoff_agent)
+        .unwrap_or_default()
+}
+
 /// [`Session::handed_off`] of the session whose parsed file is `tree`.
 fn handed_off_in(tree: &SessionTree) -> anyhow::Result<Option<HandedOff>> {
     if tree.effective_format_version() < ENGINE_CHANGE_VERSION {
@@ -199,10 +222,17 @@ fn handed_off_in(tree: &SessionTree) -> anyhow::Result<Option<HandedOff>> {
     let Some((node, handoff)) = tree.latest_handoff_node()? else {
         return Ok(None);
     };
-    let agent = match (handoff.from.runtime, agent_runtime(handoff.to.runtime)) {
-        (AgentRuntime::Rho, Some(agent)) => agent,
+    let runtime = match (handoff.from.runtime, agent_runtime(handoff.to.runtime)) {
+        (AgentRuntime::Rho, Some(runtime)) => runtime,
         _ => return Ok(None),
     };
+    let agent = match agent_after(node) {
+        HandoffAgent::Runtimes => runtime.as_str(),
+        HandoffAgent::Sessions => tree.agent().ok_or_else(|| {
+            anyhow::anyhow!("the session has no saved agent, which its handoff kept")
+        })?,
+    }
+    .to_owned();
     Ok(Some(HandedOff {
         handoff: handoff.clone(),
         agent,

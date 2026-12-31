@@ -43,6 +43,7 @@ use crate::{
     },
     compaction::CompactionScope,
     config::{AuthOrigin, Config},
+    session::tree::HandoffAgent,
 };
 
 /// A handoff the session needs, planned by
@@ -54,6 +55,8 @@ pub struct PlannedHandoff {
     handoff: ContextHandoff,
     /// What the handoff's node records of the session's settings.
     settings: NodeSettings,
+    /// Which agent runs the session on another runtime it moves to.
+    agent: HandoffAgent,
     /// What the summary should focus on, as `/handoff <focus>` says.
     instructions: Option<String>,
     /// Whether it is a quiet session's compaction and no handoff to
@@ -216,17 +219,20 @@ impl SessionRuntime {
     /// is out of rho's reach. Another model that wrote history the
     /// session's model cannot read summarizes it, as a turn's handoff
     /// would (see [`Self::unreadable_handoff`]). Its node keeps the
-    /// session's settings as they stand. `None` when no model reply follows
-    /// what a handoff keeps, so there is nothing to hand the agent.
+    /// session's settings as they stand, and that `agent` runs it there.
+    /// `None` when no model reply follows what a handoff keeps, so there is
+    /// nothing to hand the agent.
     pub async fn runtime_handoff(
         &self,
         to: HandoffSide,
+        agent: HandoffAgent,
         process_config: &Config,
     ) -> Result<Option<PlannedHandoff>, UnsavedCompaction> {
         if self.unsaved_compaction {
             return Err(UnsavedCompaction);
         }
-        Ok(self.handoff_on_own_settings(to, process_config).await)
+        let planned = self.handoff_on_own_settings(to, process_config).await;
+        Ok(planned.map(|planned| PlannedHandoff { agent, ..planned }))
     }
 
     /// The handoff `/handoff` runs: the session's model starts over from a
@@ -295,6 +301,7 @@ impl SessionRuntime {
             incoming,
             handoff: ContextHandoff::new(rho_side(&current.provider, &current.model), to),
             settings,
+            agent: HandoffAgent::default(),
             instructions: None,
             quiet: false,
         }
@@ -351,6 +358,7 @@ impl SessionRuntime {
             incoming,
             handoff: ContextHandoff::new(rho_side(&writer.provider, &writer.model), to),
             settings,
+            agent: HandoffAgent::default(),
             instructions: None,
             quiet: false,
         }
@@ -427,6 +435,7 @@ impl SessionRuntime {
             incoming,
             handoff,
             settings,
+            agent,
             instructions,
             quiet,
         } = planned;
@@ -439,7 +448,11 @@ impl SessionRuntime {
         let kind = if quiet {
             CompactionKind::Quiet
         } else {
-            CompactionKind::Handoff(Box::new(HandoffNode { handoff, settings }))
+            CompactionKind::Handoff(Box::new(HandoffNode {
+                handoff,
+                settings,
+                agent,
+            }))
         };
         let config = model_scoped_config(&self.current_model(), process_config);
         let session = self.built.session.clone();

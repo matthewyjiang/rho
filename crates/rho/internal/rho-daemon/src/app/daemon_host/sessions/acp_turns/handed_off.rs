@@ -1,7 +1,7 @@
 //! A daemon session a handoff moved from Rho's loop to an agent on another
 //! runtime (see `session/engine_change.rs`): the same id and file, whose
-//! turns from the handoff on that runtime's session agent runs, as it runs
-//! a session created on it. Its transcript shows what Rho's loop ran up to
+//! turns from the handoff on the session's agent runs there, or that
+//! runtime's own (`HandoffAgent`), as in a session created on it. Its transcript shows what Rho's loop ran up to
 //! the handoff, from the file, then what the agent showed since, from its
 //! attach journal. The agent's first run starts a conversation of its own,
 //! from the handoff's summary, which that run's prompt carries ahead of the

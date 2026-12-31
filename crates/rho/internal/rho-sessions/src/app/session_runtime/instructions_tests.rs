@@ -31,7 +31,10 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     model_identity::PromptModel,
     prompt::{self, ModelPromptTemplate},
-    session::{tree::NodeId, SavedAgent, SavedRoot, Session as StoredSession, SessionOrigin},
+    session::{
+        tree::{HandoffAgent, NodeId},
+        SavedAgent, SavedRoot, Session as StoredSession, SessionOrigin,
+    },
     session_environment::SessionEnvironment,
     tools::{
         advisor::AdvisorSessionStore,
@@ -383,7 +386,8 @@ async fn a_compaction_moves_a_session_to_its_agents_current_instructions() {
                     Compacts::Handoff => runtime.restart_handoff(None, &config).await,
                     _ => {
                         let claude = HandoffSide::new(WireRuntime::ClaudeCli, /*model*/ None);
-                        runtime.runtime_handoff(claude, &config).await
+                        let agent = HandoffAgent::Sessions;
+                        runtime.runtime_handoff(claude, agent, &config).await
                     }
                 };
                 let planned = planned.unwrap().expect("a reply to hand off");

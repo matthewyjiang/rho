@@ -18,6 +18,7 @@ use super::{
     LoadedSession, Sessions,
 };
 use crate::app::daemon_host::wire::session_to_wire;
+use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_other_agents::grant_limits::ModeCap;
 use rho_other_agents::permission::PermissionMode;
 use rho_sessions::app::session_runtime::{
@@ -291,6 +292,37 @@ impl Sessions {
         .await
     }
 
+    /// Has the sessions `id` starts open on `to` once a switch moves it
+    /// there from rho's loop, as its own choice in `folder`. Only a session
+    /// on `to` reads that folder: until the handoff is saved, a restart
+    /// reopens the session on rho's loop with the choice its file keeps. A
+    /// runtime or model a person chose for them stays; a choice of rho's
+    /// loop without a model reads as none.
+    pub(super) async fn move_choice_from_rho(
+        &self,
+        id: &SessionId,
+        to: AgentRuntime,
+        folder: PathBuf,
+    ) -> Result<(), RpcError> {
+        let _change = self.choices.changes.lock().await;
+        let sessions = self.myself.upgrade().expect("daemon sessions");
+        let id = id.clone();
+        store_blocking("move child settings", move || {
+            let Some(Resolved { value, .. }) = sessions.resolve(id, /*cwd*/ None)? else {
+                return Ok(());
+            };
+            match &value {
+                StartedSessions::Chosen(chosen)
+                    if chosen.runtime == AgentRuntime::Rho && chosen.model.is_none() => {}
+                // One that does not read is left as it is.
+                StartedSessions::Chosen(_) | StartedSessions::Unreadable(_) => return Ok(()),
+            }
+            let next = value.with_runtime(to, /*model*/ None)?;
+            started::save(&folder, &ChildChoice::Own(next))
+        })
+        .await
+    }
+
     pub(super) async fn seed_choice(
         &self,
         session: &LoadedSession,
@@ -417,6 +449,7 @@ impl Sessions {
         }
     }
 
+    /// Its caller holds [`Transactions::changes`], as an edit does.
     pub(super) async fn republish_choices(&self) -> Result<(), RpcError> {
         let sessions = self.myself.upgrade().expect("daemon sessions");
         store_blocking("refresh child settings", move || {

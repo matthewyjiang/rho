@@ -12,8 +12,9 @@ use super::super::loaded_history::active_display_from_tree;
 use super::super::search_evidence;
 use super::super::settled_turn::{TurnEnd, TurnMark, TurnSave, UserRow};
 use super::super::tree::{
-    DisplayKeys, DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, RowPrompt, SessionNodeKind,
-    SessionTree, SessionTreeItemContent, ShownOutput, StoredCompactionFacts, StoredStateTransition,
+    DisplayKeys, DisplayMarks, DisplayRowOrigin, HandoffAgent, MessageKey, NodeId, RowPrompt,
+    SessionNodeKind, SessionTree, SessionTreeItemContent, ShownOutput, StoredCompactionFacts,
+    StoredStateTransition,
 };
 use super::super::Session;
 use super::NodeMarks;
@@ -388,6 +389,7 @@ fn a_quiet_compaction_is_no_activity() -> anyhow::Result<()> {
                 handoff: None,
                 instructions: None,
                 quiet,
+                handoff_agent: HandoffAgent::default(),
             }),
             ..NodeMarks::default()
         };

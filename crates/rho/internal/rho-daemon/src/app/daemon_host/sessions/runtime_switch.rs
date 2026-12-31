@@ -4,8 +4,10 @@
 //! as for a model switch (`configure_handoff.rs`), into a handoff node whose
 //! side moves the session's turns to the agent's runtime
 //! (`session/engine_change.rs`); the daemon then reopens the session, which
-//! now opens on that agent, and its clients attach again to the reopened
-//! one.
+//! now opens on that runtime, and its clients attach again to the reopened
+//! one. The session keeps its agent there, with its instructions and tools,
+//! or is refused; the runtime's own agent takes over only from rho's plain
+//! one (`open_agent::bind_switched_agent`).
 //!
 //! Everything that refuses the switch is checked before anything changes.
 //! Commit order, so a restart at any point converges (§3.4): the agent's
@@ -25,7 +27,7 @@ use super::{
     capabilities,
     engine::Engine,
     grant::OpenWith,
-    open_agent::bind_session_agent,
+    open_agent::bind_switched_agent,
     open_failed::{labels, mode_unsupported},
     reopen::FirstTurn,
     setup::{Base, Setup},
@@ -43,22 +45,33 @@ use rho_sessions::{
     caller_context::CallerContext,
     display_transcript::side_label,
     hooks::Presence,
+    session::{tree::HandoffAgent, Session as StoredSession},
 };
 
 /// What a session an agent of another runtime can run brings to the
 /// switch, once [`Sessions::switchable`] found nothing refuses it.
 struct Switchable {
+    /// The session's file, which nothing may hold as the session reopens.
+    stored: StoredSession,
     /// The session's folder, which keeps the agent's files.
     folder: PathBuf,
     /// Whether another session started it through session control.
     started: bool,
 }
 
+/// The agent a switch moves a session to, ready to run it.
+struct Successor {
+    agent: ExternalAgent,
+    /// Which one it is, as the handoff records it.
+    is: HandoffAgent,
+    mode_change: Option<PermissionModeChange>,
+}
+
 /// Why [`Sessions::switchable`] found the session cannot move.
 enum Unswitchable {
     /// Something about the session refuses the switch, for people.
     Refused(String),
-    /// Reading what decides it failed.
+    /// Another refusal, or reading what decides it failed.
     Failed(RpcError),
 }
 
@@ -107,12 +120,17 @@ impl Sessions {
         if let Some(why) = runtimes::unavailable(to, &session.environment.current()) {
             return Err(could_not(ErrorCode::InvalidParams, &why));
         }
-        let Switchable { folder, started } =
-            self.switchable(session, runtime, to)
-                .map_err(|why| match why {
-                    Unswitchable::Refused(why) => could_not(ErrorCode::InvalidParams, &why),
-                    Unswitchable::Failed(error) => error,
-                })?;
+        let unswitchable = |why| match why {
+            Unswitchable::Refused(why) => could_not(ErrorCode::InvalidParams, &why),
+            Unswitchable::Failed(error) => error,
+        };
+        let Switchable {
+            stored,
+            folder,
+            started,
+        } = self
+            .switchable(session, runtime, to)
+            .map_err(unswitchable)?;
         {
             // Under the turn lock every turn starts under. Only the daemon
             // starts one behind a queued switch (see `hold::Switch`): for a
@@ -133,16 +151,23 @@ impl Sessions {
             .jobs
             .grant_of(&session.job)
             .ok_or_else(|| RpcError::new(ErrorCode::InternalError, "the session's job is gone"))?;
-        // The runtime's own agent runs it from now on, which reports to
-        // nobody.
-        let started = StartedAs::of(started, StarterHears::TurnEnds);
-        let attended = acp_turns::attendance(started, Opener::of(&grant));
-        let (agent, mode_change) = self
-            .agent_for(session, runtime, to, model, attended)
-            .await?;
+        let Successor {
+            agent,
+            is,
+            mode_change,
+        } = self
+            .agent_for(
+                session,
+                stored,
+                runtime.permission_mode(),
+                (to, model),
+                |hears| acp_turns::attendance(StartedAs::of(started, hears), Opener::of(&grant)),
+            )
+            .await
+            .map_err(unswitchable)?;
         let config = session.config();
         let planned = runtime
-            .runtime_handoff(HandoffSide::new(to.into(), Some(model.clone())), &config)
+            .runtime_handoff(HandoffSide::new(to.into(), Some(model.clone())), is, &config)
             .await
             .map_err(|_| {
                 could_not(
@@ -161,12 +186,19 @@ impl Sessions {
             None => planned,
         };
         let to_label = side_label(&planned.handoff().to);
+        let agents = folder.clone();
         super::store::store_blocking("ready the agent's folder", move || {
-            settings::reset(&folder, &agent)
+            settings::reset(&agents, &agent)
         })
         .await?;
+        // The other runtimes run none of rho's agents, which it may start.
+        let moves_children = to == AgentRuntime::ClaudeCli;
+        if moves_children {
+            self.move_choice_from_rho(&session.id, to, folder).await?;
+        }
         super::handoff::run_change(session, runtime, planned, &config).await?;
-        self.reopen_switched(session, engine, held, grant)
+        let options = self
+            .reopen_switched(session, engine, held, grant)
             .await
             .map_err(|error| RpcError {
                 message: format!(
@@ -174,7 +206,19 @@ impl Sessions {
                     error.message
                 ),
                 ..error
-            })
+            })?;
+        if moves_children {
+            // Loaded sessions that follow its choice hear of it.
+            let _change = self.choices.changes.lock().await;
+            if let Err(error) = self.republish_choices().await {
+                tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::runtime_switch",
+                    session = %session.id,
+                    error = error.message,
+                    "could not refresh the child settings of the sessions a switched one started"
+                );
+            }
+        }
+        Ok(options)
     }
 
     /// What `session`, which `runtime` runs, brings to a switch to the agent
@@ -212,10 +256,10 @@ impl Sessions {
                 "it waits on notices, its questions, or word it owes its starter; let it finish first",
             );
         }
-        let Some(folder) = rho_sessions::session::Session::agent_dir(stored) else {
+        let Some(folder) = StoredSession::agent_dir(stored) else {
             return refused("the session was saved before sessions had folders, so it has nowhere to keep the agent's files");
         };
-        let started = rho_sessions::session::Session::started_by(stored)
+        let started = StoredSession::started_by(stored)
             .map_err(|error| {
                 Unswitchable::Failed(RpcError::new(
                     ErrorCode::InternalError,
@@ -223,51 +267,62 @@ impl Sessions {
                 ))
             })?
             .is_some();
-        Ok(Switchable { folder, started })
+        Ok(Switchable {
+            stored: stored.clone(),
+            folder,
+            started,
+        })
     }
 
-    /// The session agent of `to`, bound and `attended` as the reopen will
-    /// bind it, set to
-    /// run `model` in the session's mode, or the closest mode at least as
-    /// strict that it takes, with that change of mode, if any. Refused with
-    /// the modes it takes when none is that strict.
+    /// The agent that runs `session` on `to` (see [`bind_switched_agent`]),
+    /// read from its file `stored`, as the reopen will bind it, and attended
+    /// as `attended` says by what its starter hears. It is set to run
+    /// `model`, never one its definition names, in `mode`, the session's, or
+    /// the closest mode at least as strict that it takes, with that change
+    /// of mode, if any. Refused with the modes it takes when none is that
+    /// strict.
     async fn agent_for(
         &self,
         session: &LoadedSession,
-        runtime: &SessionRuntime,
-        to: AgentRuntime,
-        model: &wire::ModelRef,
-        attended: Attendance,
-    ) -> Result<(ExternalAgent, Option<PermissionModeChange>), RpcError> {
+        stored: StoredSession,
+        mode: PermissionMode,
+        (to, model): (AgentRuntime, &wire::ModelRef),
+        attended: impl FnOnce(StarterHears) -> Attendance,
+    ) -> Result<Successor, Unswitchable> {
         let (workspace, config, environment) = (
             session.workspace.clone(),
             (*session.config()).clone(),
             session.environment.clone(),
         );
-        let agent = super::store::store_blocking("bind the agent", move || {
-            bind_session_agent(&workspace, &config, to, &environment)
+        let (agent, is) = super::store::store_blocking("bind the agent", move || {
+            bind_switched_agent(&workspace, &config, &stored, to, &environment)
         })
-        .await?;
-        let mut agent = agent.attended_as(attended);
-        let mode = runtime.permission_mode();
+        .await
+        .map_err(Unswitchable::Failed)?
+        .map_err(Unswitchable::Refused)?;
+        let hears = agent.agent().definition().starter_hears;
+        let mut agent = agent.attended_as(attended(hears));
         let admitted = agent.permission_modes();
         let Some(settled) = mode.closest_at_least_as_strict(admitted.iter().copied()) else {
-            return Err(switch_refused(
+            return Err(Unswitchable::Failed(switch_refused(
                 to,
                 mode,
                 &PermissionMode::strictest_first(admitted),
-            ));
+            )));
         };
         agent.set_permission_mode(settled).map_err(|error| {
-            RpcError::new(
+            Unswitchable::Failed(RpcError::new(
                 ErrorCode::InternalError,
                 format!("could not set the agent's mode: {error:#}"),
-            )
+            ))
         })?;
         agent.set_model(model.model.clone());
-        let change =
-            (settled != mode).then(|| PermissionModeChange::new(mode.into(), settled.into()));
-        Ok((agent, change))
+        Ok(Successor {
+            agent,
+            is,
+            mode_change: (settled != mode)
+                .then(|| PermissionModeChange::new(mode.into(), settled.into())),
+        })
     }
 
     /// Reopens `session`, whose handoff node moved it to an agent, on that
