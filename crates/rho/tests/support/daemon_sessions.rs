@@ -2125,6 +2125,90 @@ async fn deleting_a_session_deletes_its_external_runs_sessions() {
     );
 }
 
+// Covers: two children sharing one slot can both ask, outlive their parent's
+// turn and receive different decisions in reverse order from another client.
+// Owner: daemon subagent inputs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subagent_approvals_wait_independently_after_the_turn() {
+    let sandbox = Sandbox::new();
+    sandbox.set_config("supervised", "agent_concurrency = 1\n");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let delegate = |path: &str| {
+        let write = serde_json::json!({
+            "id": "edit", "name": "write", "arguments": {"path": path, "content": "approved"},
+        });
+        serde_json::json!({
+            "id": path, "name": "agent",
+            "arguments": {"agent_id": "default", "prompt": write.to_string()},
+        })
+    };
+    let calls = serde_json::json!([delegate("first.txt"), delegate("second.txt")]);
+    sandbox.prompt_tool_call(&client, &session, &calls).await;
+    let mut requests = Vec::new();
+    let mut ended = false;
+    while !ended || requests.len() < 2 {
+        live.read_until(|_| true).await;
+        match &live.events.last().unwrap().1 {
+            SessionEvent::TurnEnded { .. } => ended = true,
+            SessionEvent::InputRequested { request } => {
+                let Ask::Approval(ApprovalAsk {
+                    operation: Operation::WritePath { path, .. },
+                    ..
+                }) = &request.ask
+                else {
+                    panic!("expected a write approval: {request:?}");
+                };
+                requests.push((
+                    request.id,
+                    request.subagent.as_ref().unwrap().run.clone(),
+                    path.clone(),
+                ));
+            }
+            _ => {}
+        }
+    }
+    let (later, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    assert_eq!(attached.inputs.len(), 2);
+    let [(deny, first, denied), (allow, second, allowed)] = &requests[..] else {
+        unreachable!()
+    };
+    assert_ne!(first, second);
+    answer(
+        &later.client,
+        &session,
+        *allow,
+        InputAnswer::AllowForSession,
+    )
+    .await
+    .unwrap();
+    answer(
+        &later.client,
+        &session,
+        *deny,
+        InputAnswer::Deny { reason: None },
+    )
+    .await
+    .unwrap();
+    sandbox
+        .poll_until("both children to finish", async || {
+            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            (jobs
+                .jobs
+                .iter()
+                .filter(|job| job.kind == JobKind::Subagent && job.state == JobState::Completed)
+                .count()
+                == 2)
+                .then_some(())
+        })
+        .await;
+    assert_eq!(
+        (std::fs::read_to_string(allowed).ok(), denied.exists()),
+        (Some("approved".into()), false)
+    );
+}
+
 // Covers: a subagent's question names the subagent that asks, by the run
 // the session lists as background work and the subagent's own session, and
 // the `agent` call that started it names the same subagent in its content,
