@@ -211,6 +211,37 @@ fn model_pin_outranks_claude_settings() {
     );
 }
 
+// Covers: a definition that lists `TodoWrite` gets it, which Claude Code
+// leaves out by default; one that lists the Task tools keeps those, and one
+// that lists neither changes nothing.
+// Owner: Claude ACP policy (spawn contract).
+#[test]
+fn a_listed_todo_write_replaces_claudes_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let tasks = |tools: &[&str]| {
+        let mut shape = shape(
+            PromptPolicy::Extend(String::new()),
+            SessionPersistence::Keep,
+        );
+        shape.tools = tools.iter().map(ToString::to_string).collect();
+        ClaudeAcpPolicy::headless(shape, dir.path().into())
+            .spawn_plan()
+            .unwrap()
+            .env
+            .into_iter()
+            .find(|(name, _)| name == "CLAUDE_CODE_ENABLE_TASKS")
+            .map(|(_, value)| value)
+    };
+    assert_eq!(
+        [
+            tasks(&["Read", "TodoWrite"]),
+            tasks(&["TodoWrite", "TaskCreate"]),
+            tasks(&["Read"]),
+        ],
+        [Some("0".into()), None, None]
+    );
+}
+
 // Covers: an agent's tool call, on its permission ask or its update, names
 // the Rho tool it is for from `_meta.claudeCode.toolName`; a built-in tool
 // and a call with no tool name name none. Which names Claude's naming reads
