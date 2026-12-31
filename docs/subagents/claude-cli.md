@@ -210,7 +210,7 @@ Everything Claude-specific travels in `session/new` `_meta`:
 | `systemPrompt` | For a delegated run, the agent definition body plus the delegated-child communication contract; for a daemon session, the instructions Rho adds for the session, always as `{ "append": ... }` and only when the session starts ([later changes](/daemon#external-agent-sessions) go ahead of the next prompt). `prompt: replace` sends a string, which replaces Claude's system prompt; `prompt: extend` sends `{ "append": ... }`. The prompt never appears on argv |
 | `claudeCode.options.tools` | Built-in allowlist: the base Claude tool names from `tools:`. A specifier such as `Bash(git *)` still lists `Bash`. An empty list still restricts, so ambient tools are not inherited |
 | `claudeCode.options.allowedTools` | Omitted when you answer approvals. Otherwise, every declared entry from `tools:` (bare names such as `Read` and patterns such as `Bash(git *)`); these run without asking. `Task` and `Agent` are never listed |
-| `claudeCode.options.disallowedTools` | `Task` and `Agent`, so Claude nested subagents stay off and fan-out stays under Rho. A run of an agent whose `tools:` declares a bare `Task` or `Agent`, which a [daemon session](/daemon#subagents) delegates on an adapter that speaks ACP v2, is the exception where Claude loads no Claude settings or runs in Bypass: there `tools` lists `Task` and `Agent` instead and this is unset, since the daemon shows each subagent Claude starts as a job of its own. Outside the daemon a declared `Task` or `Agent` stays off |
+| `claudeCode.options.disallowedTools` | `Task` and `Agent`, so Claude nested subagents stay off and fan-out stays under Rho. An agent whose `tools:` declares a bare `Task` or `Agent` is the exception, as a [daemon session](/daemon#subagents)'s own agent or as its subagent, on an adapter that speaks ACP v2 and where Claude loads no Claude settings or runs in Bypass: there `tools` lists `Task` and `Agent` instead and this is unset, since the daemon shows each subagent Claude starts as a job of its own. Outside the daemon a declared `Task` or `Agent` stays off |
 | `claudeCode.options.settingSources` | From the [permission mode](#permission-modes) |
 | `claudeCode.options.strictMcpConfig` | `true`: MCP servers only from what the session passes |
 | `claudeCode.options.maxTurns` | Exact configured step/turn cap from the bound launch data |
@@ -229,7 +229,7 @@ Rho speaks ACP v2 to the adapter, and falls back to v1 for an adapter that answe
 
 ### Subagents of a Claude Code session
 
-An agent that a Claude Code session starts with `agent` runs on Claude Code too, through the same subscription, with [Claude's tools in place of Rho's](#leads-and-workers). It runs on Rho instead when:
+An agent that a Claude Code session starts with `agent` runs on Claude Code too, through the same subscription, with [Claude's tools in place of Rho's](#leads-and-workers), the session's added directories and your `AGENTS.md` files. It runs on Rho instead when:
 
 - its definition or [`[internal_agents]`](/configuration) entry names a `model:`, or the `agent` call does
 - its definition replaces Rho's prompt, has no instructions, or sets a reasoning level Claude lacks

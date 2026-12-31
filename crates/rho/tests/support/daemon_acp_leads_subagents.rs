@@ -7,7 +7,7 @@ use rho_protocol::{
 };
 use serde_json::{json, Value};
 
-use super::{call, end, list_tools, Stage};
+use super::{call, dirs, end, list_tools, Stage};
 use crate::{
     acp_sessions::{journaled, on_claude_code, Part},
     sessions::settled,
@@ -20,7 +20,8 @@ fn runs(job: &JobSummary, id: &str) -> bool {
 
 // Covers: an agent of rho's that a session on Claude Code starts, here from
 // a script, runs on Claude Code too: with Claude's tools and rho's in place
-// of those it lists, and no subagents. One Claude Code can't run runs on
+// of those it lists, no subagents, the directories the session added and the
+// AGENTS.md files. One Claude Code can't run runs on
 // Rho, which the call's answer says. The Claude run holds a place in
 // `agent_concurrency`: with one, the other waits for it, and both end.
 // Owner: daemon delegation from Claude Code.
@@ -40,7 +41,11 @@ result = [start("reviewer"), start("default")]
         vec![call("start", "codemode", json!({"script": script})), end()],
     );
     let client = sandbox.start_daemon("tool-call").await;
-    let opening = on_claude_code(sandbox, stage.environment.clone(), /*parent*/ None);
+    let added = stage.folder("api");
+    std::fs::write(added.join("AGENTS.md"), "API-RULES").unwrap();
+    std::fs::write(sandbox.isolated.rho_home().join("AGENTS.md"), "OWN-RULES").unwrap();
+    let mut opening = on_claude_code(sandbox, stage.environment.clone(), /*parent*/ None);
+    opening.params.setup.additional_directories = vec![added.clone()];
     let session = client
         .request::<SessionNewQueried>(&opening)
         .await
@@ -74,8 +79,17 @@ result = [start("reviewer"), start("default")]
         .find_map(|reply| reply["result"]["content"][0]["text"].as_str())
         .and_then(|text| serde_json::from_str(text).ok())
         .unwrap_or_else(|| panic!("the script answered {answers:#?}"));
+    let shared = dirs::given(&stage, 2, "session/new", &["API-RULES", "OWN-RULES"]);
     assert_eq!(
-        (turn, waiting, reviewer.state, other.state, told, given),
+        (
+            turn,
+            waiting,
+            reviewer.state,
+            other.state,
+            told,
+            given,
+            shared,
+        ),
         (
             JobState::Completed,
             JobState::Queued,
@@ -91,6 +105,7 @@ result = [start("reviewer"), start("default")]
                 "effort": "high",
                 "served": ["codemode", "process"],
             }),
+            json!({"dirs": [[added]], "told": ["API-RULES", "OWN-RULES"]}),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
