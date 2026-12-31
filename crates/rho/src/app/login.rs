@@ -7,8 +7,6 @@
 //! which credential store to keep it in (`store_choice.rs`).
 
 mod daemon_client;
-pub(super) mod drive;
-pub(super) mod relay_wire;
 pub(super) mod store_choice;
 
 use rho_providers::{

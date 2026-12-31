@@ -313,7 +313,7 @@ async fn run_session(
         host: HostCapabilities {
             environment,
             ..HostCapabilities::unattended(
-                crate::tools::sessions::host(),
+                rho_daemon::tools::sessions::host(rho_daemon::usage::ledger(cfg!(test))),
                 UnattendedApprovals::Alone,
             )
         },

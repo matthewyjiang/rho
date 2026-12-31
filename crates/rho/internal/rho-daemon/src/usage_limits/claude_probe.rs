@@ -1,0 +1,204 @@
+//! Read Claude Code `/usage` through print mode.
+//!
+//! Claude owns the subscription token. Rho never reads credential files; it
+//! runs the Claude CLI bundled in `claude-agent-acp` (`--cli`) as
+//! `-p /usage --output-format stream-json --verbose`, which answers the local
+//! command without a model turn, and reads the structured report beside the
+//! panel text ([`super::claude_report`]). The call took 0.9 to 1.1 s
+//! (adapter 0.114.0, Agent SDK 0.3.333, four runs).
+
+use std::time::Duration;
+
+use serde::Deserialize;
+use thiserror::Error;
+
+use super::{claude_report::ReportedLimits, probe, UsageFailure};
+use rho_other_agents::claude_runtime::{
+    auth::{ClaudeAuthStatus, PROBE_TIMEOUT, STATUS_ARGS},
+    executable,
+    rate_limit::{self, RateLimitState},
+};
+
+/// Reuse a successful read briefly so reopening `/limits` in quick
+/// succession does not hit Anthropic's usage endpoint, which throttles. A
+/// read costs about 1 s, so a short window keeps the numbers current.
+pub(crate) const LIVE_TTL: Duration = Duration::from_secs(60);
+
+/// Spawn to exit: about 1 s measured. The PTY probe this replaced saw a slow
+/// usage endpoint refresh land 20-30 s in, so the budget leaves that room and
+/// only a hung CLI or endpoint reaches it.
+const PRINT_BUDGET: Duration = Duration::from_secs(30);
+
+const PRINT_ARGS: &[&str] = &[
+    executable::CLI,
+    "-p",
+    "/usage",
+    "--output-format",
+    "stream-json",
+    // stream-json in print mode requires it.
+    "--verbose",
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
+    // A usage read is not a conversation the user should find in `--resume`.
+    "--no-session-persistence",
+    // A CLI too old to answer `/usage` locally sends it to the model; keep
+    // that turn short and unable to touch the workspace.
+    "--max-turns",
+    "1",
+    "--tools",
+    "",
+];
+
+/// The `local_command` print mode reports when `/usage` ran locally.
+const USAGE_LOCAL_COMMAND: &str = "usage";
+
+#[derive(Debug, Error)]
+pub(crate) enum UsageProbeError {
+    #[error("claude code: could not run /usage")]
+    Run,
+    #[error("claude code: /usage did not run as a local command")]
+    NotLocal,
+    #[error("claude code: /usage output was not readable")]
+    Unparseable,
+    #[error("claude code: Claude could not fetch usage rows")]
+    NoReport,
+    #[error("claude code: auth preflight failed")]
+    Auth,
+}
+
+impl UsageProbeError {
+    /// The report says only that the usage fetch failed, not why, so every
+    /// error is a plain failure.
+    pub(crate) fn failure(&self) -> UsageFailure {
+        UsageFailure::Other
+    }
+}
+
+/// `Unavailable`: no live read (signed out, adapter missing). `/limits`
+/// keeps disk windows.
+#[derive(Debug)]
+pub(crate) enum UsageProbeOutcome {
+    Ready(RateLimitState),
+    Unavailable,
+}
+
+pub(crate) fn installed() -> Option<rho_other_agents::cli_runtime::CliExecutable> {
+    executable::resolve_on(Some(&probe::lookup_path()?)).ok()
+}
+
+/// Auth preflight, then one print-mode `/usage` read.
+pub(crate) async fn fetch_usage(
+    adapter: &rho_other_agents::cli_runtime::CliExecutable,
+) -> Result<UsageProbeOutcome, UsageProbeError> {
+    let auth = probe::run(adapter, STATUS_ARGS, PROBE_TIMEOUT)
+        .await
+        .ok_or(UsageProbeError::Auth)?;
+    // Signed out can exit nonzero with valid JSON, as in auth::query.
+    let status: ClaudeAuthStatus =
+        serde_json::from_slice(&auth.stdout).map_err(|_| UsageProbeError::Auth)?;
+    if !status.logged_in {
+        return Ok(UsageProbeOutcome::Unavailable);
+    }
+    let output = probe::run(adapter, PRINT_ARGS, PRINT_BUDGET)
+        .await
+        .filter(|output| output.status.success())
+        .ok_or(UsageProbeError::Run)?;
+    let mut state = parse_print_output(&output.stdout)?;
+    // Capture stamps parse time per window. Restamp the read instant so
+    // `/limits` age is one moment, and so this read sorts ahead of
+    // observations from before it.
+    state.stamp_probe_snapshot();
+    let state = tokio::task::spawn_blocking(move || persist_probe_state(state))
+        .await
+        .map_err(|_| UsageProbeError::Run)?;
+    Ok(UsageProbeOutcome::Ready(state))
+}
+
+/// One stream-json line. Only the two that carry the read matter.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum PrintLine {
+    Assistant {
+        #[serde(default)]
+        usage_report: Option<UsageReport>,
+    },
+    Result {
+        #[serde(default)]
+        is_error: bool,
+        #[serde(default)]
+        local_command: Option<String>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+struct UsageReport {
+    /// Null while Claude cannot fetch usage.
+    #[serde(default)]
+    rate_limits: Option<ReportedLimits>,
+}
+
+/// stream-json lines → windows. Rejects a model answer, a failed command,
+/// and a read without the server's rows.
+fn parse_print_output(stdout: &[u8]) -> Result<RateLimitState, UsageProbeError> {
+    let mut limits = None;
+    let mut finished = None;
+    for line in stdout.split(|byte| *byte == b'\n') {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        match serde_json::from_slice(line).map_err(|_| UsageProbeError::Unparseable)? {
+            PrintLine::Assistant { usage_report } => {
+                if let Some(rate_limits) = usage_report.and_then(|report| report.rate_limits) {
+                    limits = Some(rate_limits);
+                }
+            }
+            PrintLine::Result {
+                is_error,
+                local_command,
+            } => finished = Some((is_error, local_command)),
+            PrintLine::Other => {}
+        }
+    }
+    let Some((is_error, local_command)) = finished else {
+        return Err(UsageProbeError::Unparseable);
+    };
+    if local_command.as_deref() != Some(USAGE_LOCAL_COMMAND) {
+        return Err(UsageProbeError::NotLocal);
+    }
+    if is_error {
+        return Err(UsageProbeError::Run);
+    }
+    let mut state = RateLimitState::default();
+    let windows = limits
+        .and_then(ReportedLimits::windows)
+        .ok_or(UsageProbeError::NoReport)?;
+    for info in windows {
+        state.merge_window(rate_limit::RateLimitObservation::capture(info));
+    }
+    Ok(state)
+}
+
+/// Merge into the disk cache; a cache failure still returns the read.
+fn persist_probe_state(state: RateLimitState) -> RateLimitState {
+    let Ok(path) = rate_limit::default_state_path() else {
+        return state;
+    };
+    match rate_limit::store_probe_snapshot(&path, state.clone()) {
+        Ok(merged) => merged,
+        Err(_) => {
+            tracing::warn!(target: "rho_coding_agent::usage_limits::claude_probe", "failed to persist claude rate-limit cache");
+            state
+        }
+    }
+}
+
+pub(crate) fn live_is_fresh(fetched_at_unix: i64, now_unix: i64) -> bool {
+    now_unix.saturating_sub(fetched_at_unix) < i64::try_from(LIVE_TTL.as_secs()).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+#[path = "claude_probe_tests.rs"]
+mod tests;

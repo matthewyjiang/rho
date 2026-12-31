@@ -9,9 +9,7 @@
 #[path = "../../rho/src/pty.rs"]
 mod shared;
 
-#[cfg(test)]
-use shared::QueryWatch;
-pub use shared::{PtySize, QueryReply};
+pub use shared::{PtySize, QueryReply, QueryWatch};
 
 #[cfg(test)]
 #[path = "pty_tests.rs"]

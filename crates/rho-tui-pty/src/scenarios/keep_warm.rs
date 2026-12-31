@@ -60,7 +60,7 @@ const HELD_FIFO: &str = ".rho-fixture-keep-warm";
 #[cfg(unix)]
 const CACHE_LOST: &str = ".rho-fixture-cache-lost";
 /// Holds the seconds the daemon's keep-warm clock has been stepped by
-/// (`crates/rho/src/app/daemon_host/sessions/cache_warm/clock.rs`).
+/// (`cache_warm/clock.rs` in `crates/rho/internal/rho-daemon`).
 #[cfg(unix)]
 const CLOCK_FILE: &str = ".rho-fixture-cache-warm-clock";
 /// When a ping is due after the last read of the cache: a custom host's 5 min

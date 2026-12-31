@@ -40,7 +40,7 @@ use super::{
     host_features::{HostFeatures, Turns},
     AcpClientPort, Adapter,
 };
-use crate::app::login::{drive, relay_wire};
+use rho_daemon::app::login::{drive, relay_wire};
 use rho_daemon_link::daemon_client::{Daemon, LoginEvent};
 use rho_sessions::{
     agent::{AgentCatalog, DEFAULT_AGENT_ID},

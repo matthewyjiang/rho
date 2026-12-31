@@ -1,7 +1,7 @@
 use super::planning::{installation_with_evidence, removal};
 use super::*;
-use crate::installation::InstallationEvidence;
 use pretty_assertions::assert_eq;
+use rho_daemon::installation::InstallationEvidence;
 use std::io::{Cursor, Read};
 
 #[test]

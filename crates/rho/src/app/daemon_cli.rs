@@ -1,12 +1,17 @@
 //! CLI handler for `rho daemon`.
 //!
-//! `rho daemon run` wires the daemon host (`app::daemon_host`) to the generic
+//! `rho daemon run` wires the daemon host (`rho_daemon::app::daemon_host`) to the generic
 //! transport (`rho_daemon_link::daemon`). It reads the logging environment (`RHO_LOG`,
 //! `JOURNAL_STREAM`); [`DaemonPaths::of_this_process`] reads where the
 //! daemon's files go (`RHO_HOME`, `XDG_RUNTIME_DIR`). `start` is the clients' ensure
 //! running path ([`connect`]) as a command; `status` and `stop` never start a
 //! daemon. `restart` re-executes the running daemon in place (#1713), as a
 //! replaced executable does once the daemon is idle.
+
+mod http;
+mod push;
+pub(super) mod setup;
+mod status_text;
 
 use std::time::Duration;
 
@@ -17,11 +22,12 @@ use rho_protocol::{
 };
 use rho_sessions::credential_store;
 
-use super::{
-    daemon_foreground::run_foreground, daemon_host::UNLOAD_IDLE_AFTER, daemon_http,
-    daemon_start_report::StartReport,
-};
+use super::daemon_start_report::StartReport;
 use crate::cli::{Cli, Command, DaemonCommand};
+use rho_daemon::app::{
+    daemon_foreground::run_foreground, daemon_host::UNLOAD_IDLE_AFTER,
+    daemon_http::setup::kept_running_by,
+};
 use rho_daemon_link::daemon::{self, AfterStop, ConnectAs, DaemonPaths, DAEMON_RESTART_TIMEOUT};
 use rho_daemon_link::daemon_connect::connect;
 
@@ -43,7 +49,7 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         DaemonCommand::Status { json } => status(&paths, json).await,
         DaemonCommand::Stop => {
             daemon::stop(&paths, AfterStop::Nothing).await?;
-            if let Some(unit) = daemon_http::setup::kept_running_by() {
+            if let Some(unit) = kept_running_by() {
                 eprintln!(
                     "{unit} starts it again within a minute; `rho daemon service off` ends that"
                 );
@@ -52,19 +58,20 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         }
         DaemonCommand::Service { command } => {
             use crate::cli::DaemonServiceCommand;
-            use daemon_http::setup::Service;
-            daemon_http::setup::service(match command {
+            use setup::Service;
+            setup::service(match command {
                 DaemonServiceCommand::On => Service::On,
                 DaemonServiceCommand::Off => Service::Off,
             })
             .await
         }
         DaemonCommand::Restart => restart(&paths).await,
-        DaemonCommand::Serve(args) => daemon_http::cli::serve(&args, cli).await,
-        DaemonCommand::Token { command } => daemon_http::cli::token(&command, cli),
-        DaemonCommand::Bridge { command } => daemon_http::cli::bridge(&command, cli).await,
+        DaemonCommand::Serve(args) => http::serve(&args, cli).await,
+        DaemonCommand::Token { command } => http::token(&command, cli),
+        DaemonCommand::Bridge { command } => http::bridge(&command, cli).await,
         DaemonCommand::CliProxyApi { command } => {
-            use crate::{cli::ProxyMonitorCommand, usage_limits::cliproxyapi};
+            use crate::cli::ProxyMonitorCommand;
+            use rho_daemon::usage_limits::cliproxyapi;
             anyhow::ensure!(
                 cli.config.is_none(),
                 "monitoring uses the daemon's config, not --config"
@@ -113,7 +120,7 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
             }
             Ok(())
         }
-        DaemonCommand::Push { command } => crate::app::push::cli::push(&command).await,
+        DaemonCommand::Push { command } => push::push(&command).await,
     }
 }
 
@@ -244,7 +251,7 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
             format!("\n  upgrade      pending to {version} ({waiting_for} in progress)")
         }
     };
-    let network = crate::app::daemon_listen::status_text::rows(answer.network.as_ref());
+    let network = status_text::rows(answer.network.as_ref());
     let (store, chosen) = credential_store::wire::words(credential_store);
     let reach = match &credential_store.unreachable {
         None => String::new(),
@@ -413,3 +420,7 @@ async fn replace(paths: &DaemonPaths) -> anyhow::Result<daemon::Connection> {
     daemon::stop(paths, AfterStop::Replacement).await?;
     Ok(connect().await?)
 }
+
+#[cfg(test)]
+#[path = "daemon_foreground_tests.rs"]
+mod foreground_tests;

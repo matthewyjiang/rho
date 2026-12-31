@@ -38,12 +38,14 @@ use rho_providers::{
 };
 
 use super::{
-    drive,
-    relay_wire::{flow_to_wire, prompt_from_wire},
     store_choice::{self, StoreOffers},
     SignIn, Target,
 };
 use crate::app::secret_input;
+use rho_daemon::app::login::{
+    drive,
+    relay_wire::{flow_to_wire, prompt_from_wire},
+};
 use rho_daemon_link::daemon::Connection;
 use rho_daemon_link::daemon_connect;
 use rho_sessions::{

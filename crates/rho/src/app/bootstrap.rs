@@ -12,7 +12,7 @@ use {
     crate::cli::{Cli, Command, CredentialStoreCommand, OutputFormat},
     crate::herdr::HerdrReporter,
     crate::tui::SetupEntry,
-    crate::update,
+    rho_daemon::update,
     rho_providers::model::ModelError,
     rho_sessions::credential_store::AppCredentialStore,
     rho_sessions::diagnostics::RuntimeDiagnostics,
@@ -25,7 +25,8 @@ use super::acp;
 use super::browser_cli;
 use super::{
     automation, bot_cli, cli_config, daemon_cli, doctor_cli, forge_cli, interactive, login,
-    machines_cli, mcp_cli, plugins_cli, sessions_cli, triggers_cli, workflow_cli, worktrees_cli,
+    machines_cli, mcp_cli, plugins_cli, sessions_cli, triggers_cli, update_cli, workflow_cli,
+    worktrees_cli,
 };
 use rho_sessions::app::{
     agent_binding::{
@@ -62,7 +63,7 @@ pub fn runtime(cli: &Cli) -> io::Result<tokio::runtime::Runtime> {
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let daemon = daemon_cli::runs_daemon(cli.command.as_ref());
     if !daemon {
-        crate::logging::install_from_env(&cli);
+        super::cli_logging::install_from_env(&cli);
     }
     // `rho update` on Windows moves the rho it replaces aside; a later run
     // removes it once nothing runs it, and what a killed update staged.
@@ -172,7 +173,7 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
         config,
         diagnostics,
     } = settlement::settle_bound_config(
-        crate::usage::ledger(),
+        rho_daemon::usage::ledger(cfg!(test)),
         config,
         &bound_agent,
         Arc::new(rho_sessions::credential_store::AppCredentialStore),
@@ -322,13 +323,13 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
         let version = env!("CARGO_PKG_VERSION");
         let result = if *check {
             let format = if *json {
-                update::CheckFormat::Json
+                update_cli::CheckFormat::Json
             } else {
-                update::CheckFormat::Text
+                update_cli::CheckFormat::Text
             };
-            update::run_check(version, format).await
+            update_cli::run_check(version, format).await
         } else {
-            update::run_update(version).await
+            update_cli::run_update(version).await
         };
         return Ok(EarlyDispatch::Handled(result));
     }

@@ -3,21 +3,19 @@
 //! run with, the host name the server goes by, the rho home its record for
 //! the daemon and an HTTP server's watches use, the executable and arguments it upgrades with,
 //! the socket a server it replaced handed it) and the credential store, then hands resolved
-//! values to `app::mcp_server`.
+//! values to `rho_daemon::app::mcp_server`.
 
 use rho_protocol::ClientEnvironment;
 
 use super::remote;
-use crate::{
-    app::{
-        http_upgrade::{take_over, Upgrade},
-        mcp_server::{
-            self, token_store,
-            tokens::{MachineArgument, Rotation, TokenSet},
-            watch, DaemonControl, HttpOptions, Settings,
-        },
+use crate::cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope};
+use rho_daemon::app::{
+    http_upgrade::{take_over, Upgrade},
+    mcp_server::{
+        self, token_store,
+        tokens::{MachineArgument, Rotation, TokenSet},
+        watch, DaemonControl, HttpOptions, Settings,
     },
-    cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope},
 };
 use rho_daemon_link::daemon::Executable;
 use rho_other_agents::grant_limits::Workspaces;

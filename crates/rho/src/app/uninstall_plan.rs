@@ -1,7 +1,7 @@
 //! Conservative deletion policy and an ordered, identity-checked removal plan.
 use super::Paths;
-use crate::installation::{self, InstallHint, InstallationEvidence, ManagedInstallation};
 use anyhow::{bail, Context, Result};
+use rho_daemon::installation::{self, InstallHint, InstallationEvidence, ManagedInstallation};
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},

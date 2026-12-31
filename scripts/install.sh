@@ -192,7 +192,7 @@ first_complete_release() {
 
 # The tag of the release to install, which has $1 and its checksum. For the
 # latest, GitHub's website is asked first and the API only when that names no
-# complete rho release, as crates/rho/src/update_lookup.rs does.
+# complete rho release, as crates/rho/internal/rho-daemon-link/src/release_lookup.rs does.
 release_tag() {
   asset="$1"
   downloads="https://github.com/$REPO/releases/download"
