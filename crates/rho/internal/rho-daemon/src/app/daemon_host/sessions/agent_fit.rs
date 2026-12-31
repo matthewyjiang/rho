@@ -4,20 +4,22 @@
 //! directories; the rest only Rho's loop takes. An open on such an agent and
 //! a switch to one refuse the same things in the same words.
 
-use std::fmt;
+use std::{fmt, path::PathBuf};
 
 use super::setup::Setup;
 use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_sessions::{app::session_runtime::LeftOut, session::SessionPersistence};
 
 /// What a session holds that not every runtime takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RhoOnly {
     /// Rho's tools, subagents or system prompt the session leaves out,
     /// which a client that leaves them out must not get the agent's
     /// instead.
     pub(super) left_out: LeftOut,
-    pub(super) added_dirs: bool,
+    /// The directories added to it, of which one that is gone counts no
+    /// more: a reopen leaves it out.
+    pub(super) added_dirs: Vec<PathBuf>,
     /// MCP servers of the session's client.
     pub(super) client_mcp: bool,
     /// A system prompt of the session's client.
@@ -45,7 +47,7 @@ impl RhoOnly {
             subagents: false,
             system_prompt: false,
         },
-        added_dirs: false,
+        added_dirs: Vec::new(),
         client_mcp: false,
         client_prompt: false,
         persistence: SessionPersistence::Saved,
@@ -55,7 +57,7 @@ impl RhoOnly {
     pub(super) fn of(setup: &Setup) -> Self {
         Self {
             left_out: setup.left_out,
-            added_dirs: !setup.added_dirs.as_slice().is_empty(),
+            added_dirs: setup.added_dirs.as_slice().to_vec(),
             client_mcp: !setup.host_mcp.is_empty(),
             client_prompt: setup.host_prompt.is_some(),
             persistence: setup.persistence,
@@ -72,7 +74,7 @@ impl RhoOnly {
         };
         if self.left_out != LeftOut::default() {
             Some(Refused::LeftOut)
-        } else if self.added_dirs && !takes_added_dirs {
+        } else if !takes_added_dirs && self.added_dirs.iter().any(|dir| dir.is_dir()) {
             Some(Refused::AddedDirs)
         } else if self.client_mcp {
             Some(Refused::ClientMcp)
