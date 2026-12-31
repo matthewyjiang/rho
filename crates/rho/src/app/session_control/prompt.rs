@@ -93,7 +93,7 @@ impl SessionControl {
                     // The daemon saved it, whether or not a turn is under way.
                     .map(|queued| queued || link.is_some())
             };
-            let refused = match started.await {
+            let mut refused = match started.await {
                 Ok(true) => return Ok((PromptedTurn::Queued, News::None)),
                 Ok(false) => return Ok((PromptedTurn::Started, super::started_news(caller))),
                 Err(error) if own => return Err(error),
@@ -116,6 +116,10 @@ impl SessionControl {
                             {
                                 queues = true;
                                 continue;
+                            }
+                            // Why no turn takes it says more than busy does.
+                            if !capped {
+                                refused = error;
                             }
                         }
                         Err(error) => return Err(error),

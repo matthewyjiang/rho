@@ -26,7 +26,7 @@ use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::{
     v1::schema::{
         CancelNotification, CreateElicitationRequest, NewSessionRequest, PromptResponse,
-        RequestPermissionRequest, SessionNotification, SessionUpdate, ToolCallId,
+        RequestPermissionRequest, SessionNotification, SessionUpdate, StopReason, ToolCallId,
     },
     v1::{self, ActiveSession, SessionMessage, SessionSetup},
     Agent, Client, ConnectTo, Dispatch, Error, Handled, Protocol, Responder, UntypedMessage,
@@ -598,16 +598,6 @@ async fn turns<P: AcpAgentPolicy>(
                 }
                 continue;
             }
-            text = async { inbox.as_mut().expect("steering needs an inbox").recv().await }, if takes_message => {
-                steering = match text {
-                    // Only a steer that is a prompt carries images, so others
-                    // wait for the next turn's.
-                    Some(text) if text.has_images() && !(features.image && dialect == steering::Dialect::Prompt) => Steering::Declined(text),
-                    Some(text) => send_steer(dialect, &session, text)?,
-                    None => Steering::Off,
-                };
-                continue;
-            }
             message = session.read_update() => match message? {
                 SessionMessage::Message(dispatch) => {
                     // What a served call drew before the agent heard its
@@ -631,6 +621,17 @@ async fn turns<P: AcpAgentPolicy>(
                 SessionMessage::PromptResponse(response) => response,
                 _ => return Err(error("acp: unhandled session message")),
             },
+            // After the updates, so a turn whose end is already in takes none.
+            text = async { inbox.as_mut().expect("steering needs an inbox").recv().await }, if takes_message => {
+                steering = match text {
+                    // Only a steer that is a prompt carries images, so others
+                    // wait for the next turn's.
+                    Some(text) if text.has_images() && !(features.image && dialect == steering::Dialect::Prompt) => Steering::Declined(text),
+                    Some(text) => send_steer(dialect, &session, text)?,
+                    None => Steering::Off,
+                };
+                continue;
+            }
             answer = answer_of(joined.as_mut()) => {
                 joined = None;
                 answer.and_then(|answer| serde_json::from_value(answer).map_err(Error::into_internal_error))
@@ -659,27 +660,34 @@ async fn turns<P: AcpAgentPolicy>(
             after.prompt_taken();
         }
         let classification = classify_stop(&stop, cancelled_by_us);
-        // The turn goes on in the steer it took, whose answer ends it, unless
-        // the agent refused the steer before it ended the turn.
-        if classification == TurnClassification::Success && dialect == steering::Dialect::Prompt {
-            if let Some((text, mut reply)) = steering.take_in_flight() {
-                // An answer that is in takes two polls (see `send_steer`).
-                let answered = (&mut reply)
-                    .now_or_never()
-                    .or_else(|| (&mut reply).now_or_never());
-                match answered {
-                    Some(Err(refused)) => {
-                        steering = settle_steer(dialect, text, Err(refused), renderer, sink);
-                    }
-                    answered => {
-                        connection::delivered(sink, text, Delivered::Steered);
-                        joined = Some(match answered {
-                            Some(answer) => Box::pin(std::future::ready(answer)),
-                            None => reply,
-                        });
-                        continue;
-                    }
+        let steer_prompt = match dialect {
+            steering::Dialect::Prompt => steering.take_in_flight(),
+            steering::Dialect::Answered | steering::Dialect::Queued => None,
+        };
+        if let Some((text, mut reply)) = steer_prompt {
+            // An answer that is in takes two polls (see `send_steer`).
+            let answered = (&mut reply)
+                .now_or_never()
+                .or_else(|| (&mut reply).now_or_never());
+            match (answered, stop) {
+                (Some(Err(refused)), _) => {
+                    steering = settle_steer(dialect, text, Err(refused), renderer, sink);
                 }
+                // The turn goes on in the steer it took, whose answer ends
+                // it, also when the run was cancelled before this answer was
+                // read. A steer sent just as the agent ended its turn looks
+                // the same on the wire: it starts a turn of its own there,
+                // which this one then shows as its rest.
+                (answered @ Some(Ok(_)), _) | (answered @ None, StopReason::EndTurn) => {
+                    connection::delivered(sink, text, Delivered::Steered);
+                    joined = Some(match answered {
+                        Some(answer) => Box::pin(std::future::ready(answer)),
+                        None => reply,
+                    });
+                    continue;
+                }
+                // Cancelled or failed before the agent took it.
+                (None, _) => steering = Steering::Declined(text),
             }
         }
         // A steer racing the end of a successful turn is settled first, so a
