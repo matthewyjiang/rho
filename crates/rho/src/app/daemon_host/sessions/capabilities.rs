@@ -149,7 +149,9 @@ pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) 
             format!("{agent} runs its own MCP servers")
         }
         Can::McpReload => {
-            format!("a session on {agent} starts its MCP servers only as it opens")
+            format!(
+                "a session on {agent} starts its MCP servers only as it opens; to apply a change, leave the session for about two minutes, so that it unloads, then open it again"
+            )
         }
         Can::Hooks => format!("rho's hooks don't run inside {agent}"),
         Can::ContextReports => format!("{agent} keeps its own context, which rho can't report on"),
