@@ -1,4 +1,4 @@
-//! Takes the questions a session's subagents ask, whether or not a turn
+//! Takes the approvals and questions a session's subagents ask, whether or not a turn
 //! runs.
 //!
 //! A subagent outlives the turn that started it and may ask long after, so
@@ -15,17 +15,18 @@
 //! answer.
 
 use std::{
+    collections::BTreeMap,
     sync::{Arc, Mutex, PoisonError, Weak},
     time::SystemTime,
 };
 
 use rho_protocol as wire;
 use rho_sdk::{hooks::HookDispatcher, CancellationToken, SessionId};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use super::{acp_tools::ServedTools, inputs::Asker, LoadedSession, Sessions};
 use rho_sessions::app::{
-    session_runtime::{SessionEvent, SessionRuntime, TurnControl},
+    session_runtime::{ApprovalId, SessionEvent, SessionRuntime, TurnControl},
     subagent_host_input::{OpenChildQuestions, SubagentHostInputRequest},
 };
 
@@ -113,11 +114,26 @@ async fn take_questions(
     // questions, as a turn's go to the turn.
     let (control, mut answers) = mpsc::unbounded_channel();
     let mut open = OpenChildQuestions::default();
+    // The children each number approvals from zero. Give them distinct
+    // ids on this shared control channel, as a turn does for its tools.
+    let mut next = 0;
+    let mut approvals: BTreeMap<ApprovalId, oneshot::Sender<rho_sdk::ApprovalDecision>> =
+        BTreeMap::new();
     loop {
         tokio::select! {
             asked = asked.recv() => {
                 let (Some(asked), Some(session)) = (asked, session.upgrade()) else {
                     return;
+                };
+                let asked = match asked {
+                    SubagentHostInputRequest::Question(question) => question,
+                    SubagentHostInputRequest::Approval { asker, request, response } => {
+                        let id = ApprovalId::nth(next);
+                        next += 1;
+                        approvals.insert(id, response);
+                        session.change_inputs(|inputs| inputs.open_child_approval(&control, id, &asker, &request));
+                        continue;
+                    }
                 };
                 let asker = Asker::Subagent(asked.asker.wire());
                 let (notice, request) = open.open(asked);
@@ -142,16 +158,26 @@ async fn take_questions(
                             session.feed.publish([wire::SessionEvent::Notice { text: notice }]);
                         }
                     }
-                    // These requests are questions, and `control` is held
-                    // here, so the channel stays open.
+                    Some(TurnControl::RespondApproval { id, decision }) => {
+                        if let Some(reply) = approvals.remove(&id) { let _ = reply.send(decision); }
+                    }
                     Some(
-                        TurnControl::RespondApproval { .. }
-                        | TurnControl::AnswerPlan { .. }
+                        TurnControl::AnswerPlan { .. }
                         | TurnControl::AnswerSecret { .. }
                         | TurnControl::HostFailed { .. },
                     )
                     | None => {}
                 }
+            }
+            abandoned = std::future::poll_fn(|cx| {
+                for (id, reply) in &mut approvals {
+                    if reply.poll_closed(cx).is_ready() { return std::task::Poll::Ready(*id); }
+                }
+                std::task::Poll::Pending
+            }) => {
+                approvals.remove(&abandoned);
+                let Some(session) = session.upgrade() else { return; };
+                session.change_inputs(|inputs| inputs.withdraw_approval(&control, abandoned));
             }
             // Its subagent stopped waiting, as one the parent stopped does.
             abandoned = open.abandoned() => {

@@ -27,7 +27,7 @@ pub(super) fn secret(request: &SecretRequest) -> Ask {
 }
 
 /// The wire ask for a tool approval.
-pub(super) fn approval(request: &ApprovalRequest) -> Ask {
+pub(super) fn approval(request: &ApprovalRequest) -> ApprovalAsk {
     let capability = request.capability();
     let source = match capability.source() {
         CapabilitySource::BuiltInTool { name } => {
@@ -88,11 +88,11 @@ pub(super) fn approval(request: &ApprovalRequest) -> Ask {
         },
         _ => Operation::Unknown,
     };
-    Ask::Approval(ApprovalAsk {
+    ApprovalAsk {
         source,
         operation,
         reason: request.reason().to_owned(),
-    })
+    }
 }
 
 /// `path` as JSON can carry it: the wire's paths are for people to read,

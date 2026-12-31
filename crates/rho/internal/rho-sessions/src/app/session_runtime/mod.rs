@@ -525,9 +525,8 @@ impl SessionRuntime {
     ) -> Option<
         tokio::sync::mpsc::Receiver<crate::app::subagent_host_input::SubagentHostInputRequest>,
     > {
-        match self.build.host.questions {
-            QuestionSupport::Available => {}
-            QuestionSupport::Unavailable => return None,
+        if !matches!(self.build.host.approvals, ApprovalPolicy::Host(_)) {
+            return None;
         }
         let (sender, receiver) = crate::app::subagent_host_input::SubagentHostInputBridge::queue();
         self.child_questions = Some(sender);
@@ -538,9 +537,12 @@ impl SessionRuntime {
     /// Points the session's subagents, as its tools hold them now, at the
     /// host's question queue, when the host takes their questions.
     fn send_child_questions_to_host(&self) {
-        if let (Some(sender), Some(manager)) = (&self.child_questions, self.built.tools.subagents())
-        {
-            manager.bind_host_input_to(sender.clone());
+        if let (Some(sender), Some(manager), ApprovalPolicy::Host(away)) = (
+            &self.child_questions,
+            self.built.tools.subagents(),
+            &self.build.host.approvals,
+        ) {
+            manager.bind_host_input_to(sender.clone(), self.build.host.questions, away.clone());
         }
     }
 

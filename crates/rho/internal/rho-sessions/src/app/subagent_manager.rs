@@ -329,9 +329,16 @@ impl SubagentManager {
         self
     }
 
-    /// Sends the questionnaires of this manager's children to `sender`.
-    pub fn bind_host_input_to(&self, sender: tokio::sync::mpsc::Sender<SubagentHostInputRequest>) {
-        self.executor.host_input().bind_parent_to(sender);
+    /// Sends the requests of this manager's children to `sender`.
+    pub fn bind_host_input_to(
+        &self,
+        sender: tokio::sync::mpsc::Sender<SubagentHostInputRequest>,
+        questions: super::session_runtime::QuestionSupport,
+        away: crate::permission_policy::Away,
+    ) {
+        self.executor
+            .host_input()
+            .bind_parent_to(sender, questions, away);
     }
 
     /// Atomically replaces the notice binding, retaining in-flight channel notices.

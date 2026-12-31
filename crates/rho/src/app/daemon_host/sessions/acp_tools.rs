@@ -299,16 +299,12 @@ impl ToolsSetup<'_> {
             manager.bind_parent_session(id.to_string(), Some(file), SessionPersistence::Saved);
             manager.update_added_dirs(added_dirs.clone());
         }
-        // The session asks a person its subagents' questions, as a Rho
-        // session does, when its clients show questions.
-        let child_questions = match (questions, set.subagents()) {
-            (QuestionSupport::Available, Some(manager)) => {
-                let (sender, receiver) = SubagentHostInputBridge::queue();
-                manager.bind_host_input_to(sender);
-                Some(receiver)
-            }
-            (QuestionSupport::Unavailable, _) | (QuestionSupport::Available, None) => None,
-        };
+        // Permission prompts work even for a client without question forms.
+        let child_questions = set.subagents().map(|manager| {
+            let (sender, receiver) = SubagentHostInputBridge::queue();
+            manager.bind_host_input_to(sender, questions, Away::default());
+            receiver
+        });
         set.workflow_tracker().bind_parent_session(id.to_string());
         let served: Vec<Arc<dyn Tool>> = set.tools().to_vec();
         let listed: Arc<[rmcp::model::Tool]> = served.iter().map(listed).collect();

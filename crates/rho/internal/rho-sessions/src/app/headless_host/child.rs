@@ -21,7 +21,7 @@ use crate::{
         agent_binding::{narrower_permission_mode, BoundAgent},
         agent_concurrency::RunSlot,
         session_runtime::{
-            subagent_session, CurrentMcp, HostCapabilities, LeftOut, NodeSession, QuestionSupport,
+            subagent_session, ApprovalPolicy, CurrentMcp, HostCapabilities, LeftOut, NodeSession,
             RunShape, SessionBuild, SessionLaunch, SessionOpening, SessionRole, SessionRuntime,
             Turn, TurnStart, UnattendedApprovals,
         },
@@ -235,6 +235,14 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
     };
     let CurrentMcp { servers, notice } = CurrentMcp::read(&config_path);
     config.mcp = servers;
+    let mut host = HostCapabilities::unattended(session_host, approvals);
+    if let Some((support, away)) = questions
+        .as_ref()
+        .and_then(|parent| parent.bridge.support())
+    {
+        host.questions = support;
+        host.approvals = ApprovalPolicy::Parent(away);
+    }
     let build = SessionBuild {
         launch: SessionLaunch {
             config_path,
@@ -252,16 +260,12 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
             surfaces: None,
             pull_requests: None,
             browser: None,
-            questions: match &questions {
-                Some(_) => QuestionSupport::Available,
-                None => QuestionSupport::Unavailable,
-            },
             environment,
             parent_notices: notices,
             // The child takes its slot again before a request it makes
             // after giving it back for a question.
             model_requests: Some(slot),
-            ..HostCapabilities::unattended(session_host, approvals)
+            ..host
         },
         run: RunShape {
             role,

@@ -3,7 +3,7 @@
 //! A host that can ask a person (ACP) answers them as the turn's
 //! [`super::SessionEvent::ApprovalRequested`] and, leaving plan mode,
 //! [`super::SessionEvent::PlanApprovalRequested`]. A headless host (`rho
-//! run`, Rho subagents, workflow nodes) has nobody to ask, so its session
+//! run`, workflow nodes) has nobody to ask, so its session
 //! decides alone, as automation always has: Auto's classifier decides with
 //! no human to escalate to, other modes answer through what a workflow or
 //! parent passed down or deny, and the session gets no plan exit. Neither
@@ -28,6 +28,8 @@ pub enum ApprovalPolicy {
     /// The host answers every request a person would. Auto's classifier
     /// escalates to it, unless that person is away.
     Host(Away),
+    /// A delegated run asks through its parent, but cannot leave plan mode.
+    Parent(Away),
     /// Nobody answers: no request reaches the host.
     Unattended(UnattendedApprovals),
 }
@@ -53,7 +55,7 @@ impl ApprovalPolicy {
     /// (`daemon_host/sessions/acp_tools.rs`).
     pub fn wire(&self, inputs: ApprovalInputs) -> SessionApproval {
         match self {
-            Self::Host(away) => host_approval(inputs, away.clone()),
+            Self::Host(away) | Self::Parent(away) => host_approval(inputs, away.clone()),
             // Without a receiver the turn has no approval to show; without
             // a session the SDK denies every request.
             Self::Unattended(approvals) => SessionApproval {
@@ -68,7 +70,7 @@ impl ApprovalPolicy {
     pub(super) fn offers_plan_exit(&self) -> bool {
         match self {
             Self::Host(_) => true,
-            Self::Unattended(_) => false,
+            Self::Parent(_) | Self::Unattended(_) => false,
         }
     }
 }

@@ -248,7 +248,7 @@ impl Inputs {
         let (waiting, ask, tool_call) = match event {
             SessionEvent::ApprovalRequested { id, request } => (
                 Waiting::Approval(*id),
-                asks::approval(request),
+                wire::Ask::Approval(asks::approval(request)),
                 request.tool_call_id(),
             ),
             SessionEvent::PlanApprovalRequested { id, request } => (
@@ -287,10 +287,7 @@ impl Inputs {
                 );
             }
             SessionEvent::ApprovalWithdrawn { id } => {
-                return self.withdraw(
-                    control,
-                    |waiting| matches!(waiting, Waiting::Approval(open) if open == id),
-                );
+                return self.withdraw_approval(control, *id);
             }
             SessionEvent::PlanApprovalWithdrawn { id } => {
                 return self.withdraw(
@@ -338,6 +335,40 @@ impl Inputs {
             Asker::Session(question) => Some(question),
             Asker::Turn | Asker::Subagent(_) => None,
         }
+    }
+
+    pub(super) fn open_child_approval(
+        &mut self,
+        control: &mpsc::UnboundedSender<TurnControl>,
+        id: ApprovalId,
+        asker: &rho_sessions::app::subagent_host_input::ChildAsker,
+        request: &rho_sdk::ApprovalRequest,
+    ) {
+        let mut ask = asks::approval(request);
+        ask.reason = format!(
+            "Subagent {}: a session approval applies only to this run. {}",
+            asker.label(),
+            ask.reason
+        );
+        self.open(
+            Asker::Subagent(asker.wire()),
+            control,
+            Waiting::Approval(id),
+            wire::Ask::Approval(ask),
+            request.tool_call_id().map(wire_tool_call),
+            SystemTime::now(),
+        );
+    }
+
+    pub(super) fn withdraw_approval(
+        &mut self,
+        control: &mpsc::UnboundedSender<TurnControl>,
+        id: ApprovalId,
+    ) {
+        self.withdraw(
+            control,
+            |waiting| matches!(waiting, Waiting::Approval(open) if *open == id),
+        );
     }
 
     /// Opens the turn's approval `id` for a tool call of an agent on

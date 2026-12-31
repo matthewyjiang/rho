@@ -242,7 +242,7 @@ fn parent_of(bridge: &SubagentHostInputBridge) -> ParentQuestions {
 /// Answers every question the parent receives with "yes".
 fn answer_yes(mut requests: tokio::sync::mpsc::Receiver<SubagentHostInputRequest>) {
     tokio::spawn(async move {
-        while let Some(request) = requests.recv().await {
+        while let Some(SubagentHostInputRequest::Question(request)) = requests.recv().await {
             let _ = request
                 .response
                 .send(Ok(HostInputResponse::new().answer("answer", ["yes"])));
@@ -334,6 +334,9 @@ async fn a_question_waiting_on_the_parent_does_not_stall_the_run() {
             .await
             .expect("the question reaches the parent")
             .expect("the bridge stays bound");
+        let SubagentHostInputRequest::Question(request) = request else {
+            panic!("expected a question")
+        };
         tool.progress_gate.add_permits(2);
         timeout(TEST_BUDGET, async {
             while tool.progress_sent.load(Ordering::Acquire) < 2 {
