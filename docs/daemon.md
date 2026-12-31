@@ -228,6 +228,7 @@ So no more than `agent_concurrency` started sessions and subagents make those re
 - after an Antigravity or Kiro answer that had to go back before the slot came free, to stay within agy's 3-minute limit on an MCP call, which Rho keeps to for Kiro too. The daemon logs a warning naming `behavior.agent_concurrency` and its limit, and the turn's transcript says so, once until the turn has a slot again. Until then the turn's later answers wait in no line: each takes a slot only if one is free at once, which ends the overrun, and goes back without waiting otherwise;
 - while a tool call of the agent's own that it started after the turn gave its slot back runs;
 - while a call the agent reported completed goes on working: a Claude Code Bash or `Task` call run in the background may report completed while its work, model requests included, goes on;
+- after a Supervised Claude Code subagent drops its last open approval itself, until a slot comes free: it goes on without waiting for an answer;
 - should the budget ever end a wait without a slot, which the daemon logs as an error.
 
 In each case, the turn takes a slot again before the next answer goes back.
