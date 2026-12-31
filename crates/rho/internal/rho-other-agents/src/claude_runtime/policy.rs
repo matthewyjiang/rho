@@ -55,6 +55,12 @@ const MCP_TOOL_TIMEOUT_ENV: &str = "MCP_TOOL_TIMEOUT";
 /// largest JavaScript timer delay (2^31 - 1 ms, about 24.8 days); a larger
 /// one fires at once.
 const MCP_TOOL_TIMEOUT_MS: &str = "2147483647";
+/// Set to `0`, gives Claude Code `TodoWrite`, which it otherwise leaves out
+/// for its `TaskCreate` family. Receipt: Claude Code 2.1.333, bundled with
+/// claude-agent-acp 0.114.0, listed no `TodoWrite` to its model when
+/// `tools` named it, on Opus 5.5 and 5.6, Sonnet 5 and Haiku 4.5, and did on
+/// each with this at `0`. The adapter reports its checklist as the plan.
+const TASKS_ENV: &str = "CLAUDE_CODE_ENABLE_TASKS";
 
 /// What one Claude session is asked to be.
 #[derive(Clone, Debug)]
@@ -68,6 +74,19 @@ pub(crate) struct ClaudeSessionShape {
     pub(crate) max_turns: u64,
     /// Whether the conversation stays resumable in Claude's session store.
     pub(crate) persistence: SessionPersistence,
+}
+
+impl ClaudeSessionShape {
+    /// Whether its checklist is `TodoWrite`: listed, and none of the
+    /// `TaskCreate` family, which Claude Code offers only instead of it.
+    fn wants_todo_write(&self) -> bool {
+        let tools = fence::tool_base_names(&self.tools);
+        let lists = |name: &str| tools.iter().any(|tool| tool == name);
+        lists("TodoWrite")
+            && !["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]
+                .into_iter()
+                .any(lists)
+    }
 }
 
 pub(crate) struct ClaudeAcpPolicy {
@@ -204,6 +223,11 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
             .iter()
             .map(|model| (MODEL_ENV.into(), model.into()))
             .chain([(MCP_TOOL_TIMEOUT_ENV.into(), MCP_TOOL_TIMEOUT_MS.into())])
+            .chain(
+                self.shape
+                    .wants_todo_write()
+                    .then(|| (TASKS_ENV.into(), "0".into())),
+            )
             .collect();
         Ok(AcpSpawnPlan {
             argv: Vec::new(),
