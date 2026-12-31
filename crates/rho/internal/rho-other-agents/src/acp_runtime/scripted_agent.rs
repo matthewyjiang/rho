@@ -87,6 +87,11 @@ pub struct Script {
     /// before it read that answer hears the same.
     #[serde(default)]
     pub(crate) late_handoff: bool,
+    /// With [`Self::prompt_steers`] and [`Self::steer_error`], refuse the
+    /// new prompt only once the client read the earlier one's `end_turn`,
+    /// after these updates. The turn that waited for the steer is over.
+    #[serde(default)]
+    pub(crate) refuses_late_after: Option<Vec<SessionUpdate>>,
     /// Refuse this method (`session/new`, `session/resume` or
     /// `session/prompt`) with ACP's "Authentication required", on either
     /// protocol version, as a signed-out agent does.
@@ -380,6 +385,7 @@ impl ScriptedAgent {
         let prompt_steer_error = script.steer_error.clone();
         let open_prompt = OpenPrompt::default();
         let late_handoff = script.late_handoff;
+        let refuses_late_after = script.refuses_late_after;
         let handed_off = OpenPrompt::default();
         let cancelled_handoff = Arc::clone(&handed_off);
         let mcp_over_acp = script.mcp_over_acp;
@@ -571,6 +577,29 @@ impl ScriptedAgent {
                     if prompt_steers {
                         let mut open = open_prompt.lock().expect("open prompt");
                         if let Some(earlier) = open.take() {
+                            if let (Some(message), Some(updates)) =
+                                (&prompt_steer_error, &refuses_late_after)
+                            {
+                                earlier.respond(PromptResponse::new(StopReason::EndTurn))?;
+                                let (refusal, updates) = (fake_error(message), updates.clone());
+                                let session = request.session_id.clone();
+                                return cx.clone().spawn(async move {
+                                    for update in updates {
+                                        cx.send_notification(SessionNotification::new(
+                                            session.clone(),
+                                            update,
+                                        ))?;
+                                    }
+                                    // Answered once the client read all of
+                                    // the session's messages before it.
+                                    let ask = UntypedMessage::new(
+                                        "fake/ask",
+                                        json!({"sessionId": session}),
+                                    )?;
+                                    cx.send_request(ask).block_task().await?;
+                                    responder.respond_with_error(refusal)
+                                });
+                            }
                             if let Some(message) = &prompt_steer_error {
                                 *open = Some(earlier);
                                 responder.respond_with_error(fake_error(message))?;

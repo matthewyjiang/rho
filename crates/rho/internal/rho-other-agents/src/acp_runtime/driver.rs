@@ -19,7 +19,7 @@ use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
     parent_messages::{Delivered, ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
-    BackgroundWork, CliPrompt,
+    BackgroundWork, CliPrompt, PromptBlock,
 };
 use crate::runtime_options::RuntimeOptions;
 use agent_client_protocol::util::MatchDispatch;
@@ -360,6 +360,15 @@ fn send_steer(
     Ok(Steering::InFlight(message, Box::pin(reply)))
 }
 
+/// A steer that joined the turn as the prompt whose answer ends it
+/// ([`steering::Dialect::Prompt`]).
+struct Joined {
+    /// What it said, to send again should the agent refuse it before it did
+    /// any work after taking it.
+    content: Vec<PromptBlock>,
+    reply: SteerReply,
+}
+
 /// The answer in `reply`, if there is one to wait for.
 async fn answer_of(reply: Option<&mut SteerReply>) -> Result<Value, Error> {
     match reply {
@@ -563,9 +572,8 @@ async fn turns<P: AcpAgentPolicy>(
     } else {
         Steering::Off
     };
-    // The steer that joined the turn as the prompt whose answer ends it
-    // ([`steering::Dialect::Prompt`]); `None` while the turn's own does.
-    let mut joined: Option<SteerReply> = None;
+    // `None` while the answer to the turn's own prompt ends it.
+    let mut joined: Option<Joined> = None;
     loop {
         let takes_message =
             matches!(steering, Steering::Idle) && tracking.turn_live && !cancelled_by_us;
@@ -632,10 +640,20 @@ async fn turns<P: AcpAgentPolicy>(
                 };
                 continue;
             }
-            answer = answer_of(joined.as_mut()) => {
-                joined = None;
-                answer.and_then(|answer| serde_json::from_value(answer).map_err(Error::into_internal_error))
-            }
+            answer = answer_of(joined.as_mut().map(|steer| &mut steer.reply)) => match (answer, joined.take()) {
+                // The turn before had ended, and this one never began: the
+                // message, shown already, goes out once more as the next.
+                (Err(refused), Some(steer)) if !tracking.worked && !cancelled_by_us => {
+                    while let Ok(event) = events_rx.try_recv() { render(renderer, sink, event); }
+                    render(renderer, sink, declined_notice(dialect, &refused));
+                    render(renderer, sink, AgentEvent::TurnEnded(Some(StopReason::EndTurn)));
+                    sink.turn_replied(renderer.result_text());
+                    session.send_prompt_blocks(connection::v1_blocks(steer.content))?;
+                    tracking.turn_live = false;
+                    continue;
+                }
+                (answer, _) => answer.and_then(|answer| serde_json::from_value(answer).map_err(Error::into_internal_error)),
+            },
             // After the answers above: one that came before this one says that
             // the turn took the steer, below.
             reply = answer_of(steer_prompt) => {
@@ -679,11 +697,14 @@ async fn turns<P: AcpAgentPolicy>(
                 // the same on the wire: it starts a turn of its own there,
                 // which this one then shows as its rest.
                 (answered @ Some(Ok(_)), _) | (answered @ None, StopReason::EndTurn) => {
+                    let content = text.content();
                     connection::delivered(sink, text, Delivered::Steered);
-                    joined = Some(match answered {
+                    let reply = match answered {
                         Some(answer) => Box::pin(std::future::ready(answer)),
                         None => reply,
-                    });
+                    };
+                    joined = Some(Joined { content, reply });
+                    tracking.worked = false;
                     continue;
                 }
                 // Cancelled or failed before the agent took it.
@@ -756,17 +777,17 @@ fn settle_steer(
         Ok(steering::Delivery::NextTurn) => Steering::Held(text),
         Ok(steering::Delivery::Queued(id)) => Steering::Queued(text, Some(id)),
         Err(source) => {
-            render(
-                renderer,
-                sink,
-                AgentEvent::Notice(format!(
-                    "acp: {}: {source}; sending the message as the next turn",
-                    dialect.method()
-                )),
-            );
+            render(renderer, sink, declined_notice(dialect, source));
             Steering::Declined(text)
         }
     }
+}
+
+fn declined_notice(dialect: steering::Dialect, refused: &Error) -> AgentEvent {
+    AgentEvent::Notice(format!(
+        "acp: {}: {refused}; sending the message as the next turn",
+        dialect.method()
+    ))
 }
 
 /// What the driver keeps from one session's updates.
@@ -781,6 +802,9 @@ struct UpdateTracking {
     /// open task plan first), and declines a steer that arrives before with
     /// `promptRequired`; [`Steering::Held`] retries it.
     turn_live: bool,
+    /// The agent produced output, or asked something, since the last steer
+    /// joined the turn ([`Joined`]).
+    worked: bool,
 }
 
 /// Output only a running turn produces. Session-level updates (commands,
@@ -825,13 +849,16 @@ async fn dispatch_update<'a, P: AcpAgentPolicy>(
                 .expect("ACP policy")
                 .shows(&notification.update)
             {
-                tracking.turn_live |= is_turn_content(&notification.update);
+                let works = is_turn_content(&notification.update);
+                tracking.turn_live |= works;
+                tracking.worked |= works;
                 deciders.show(notification.update, &tracking.rejected, renderer, sink);
             }
             Ok(())
         })
         .await
         .if_request(async |request: RequestPermissionRequest, responder| {
+            tracking.worked = true;
             let reply = Reply::new(responder.cancellation(), move |response| {
                 responder.respond(response)
             });
@@ -841,6 +868,7 @@ async fn dispatch_update<'a, P: AcpAgentPolicy>(
         })
         .await
         .if_request(async |request: CreateElicitationRequest, responder| {
+            tracking.worked = true;
             let reply = Reply::new(responder.cancellation(), move |response| {
                 responder.respond(response)
             });

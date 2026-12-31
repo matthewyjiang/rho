@@ -723,6 +723,62 @@ async fn a_refused_steering_prompt_becomes_the_next_turn() {
     );
 }
 
+// Covers: a steer sent as the agent ended its turn, which the agent refuses
+// after that turn's `end_turn`. Refused before any work on it, it goes out
+// once more, as the next turn, and shows once; refused after some, or again
+// as that turn, it fails the run. Kills: a refused late steer that fails a
+// run whose turn had succeeded, and one resent without end.
+// Owner: ACP turn scheduling.
+#[tokio::test]
+async fn a_steer_refused_after_the_turn_ended_goes_out_once_more() {
+    let worked = SessionUpdate::AgentMessageChunk(ContentChunk::new(" on it".to_owned().into()));
+    let answered = vec![text("corrected"), stop()];
+    let cases = [
+        ("no work", vec![], vec![answered.clone()], 3, RunState::Ok),
+        (
+            "some work",
+            vec![worked],
+            vec![answered],
+            2,
+            RunState::Error,
+        ),
+        ("refused again", vec![], vec![], 3, RunState::Error),
+    ];
+    for (case, updates, next_turns, prompts, state) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mut turns = vec![vec![text("working"), Step::AwaitSteer]];
+        turns.extend(next_turns);
+        let record = run_steered_by_prompts(
+            dir.path(),
+            &["first"],
+            Script {
+                prompt_steers: true,
+                steer_error: Some("too late".into()),
+                refuses_late_after: Some(updates),
+                ..script(turns)
+            },
+        )
+        .await;
+        let (status, events) = read_artifacts(dir.path());
+        assert_eq!(
+            (
+                prompts_and_steers(&record).len(),
+                status.state,
+                parent_cards(events)
+            ),
+            (prompts, state, vec![steered_card("first")]),
+            "{case}"
+        );
+        if state == RunState::Ok {
+            assert_eq!(
+                (status.result, status.turns),
+                (Some("corrected".into()), 2),
+                "{case}"
+            );
+        }
+    }
+}
+
 // Covers: cancelling a turn a steer joined stops the run and keeps the steer
 // as delivered, whether the turn goes on in the steer already or Rho has yet
 // to read that the agent took it. Kills: a cancel that ends the run on the
