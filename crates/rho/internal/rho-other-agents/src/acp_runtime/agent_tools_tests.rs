@@ -15,8 +15,9 @@ use crate::acp_runtime::{
 use crate::run_artifacts::AttachmentEvent;
 use agent_client_protocol::{
     v1::schema::{
-        ContentChunk, PermissionOption, PermissionOptionKind, SessionUpdate, StopReason, ToolCall,
-        ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
+        ContentChunk, PermissionOption, PermissionOptionKind, SessionConfigOption,
+        SessionConfigSelectOption, SessionUpdate, StopReason, ToolCall, ToolCallStatus,
+        ToolCallUpdate, ToolCallUpdateFields, ToolKind,
     },
     v2::schema as v2,
     Channel,
@@ -25,7 +26,7 @@ use futures_util::future::BoxFuture;
 use pretty_assertions::assert_eq;
 use rmcp::model::{CallToolResult, ContentBlock, Tool};
 use serde_json::{json, Map, Value};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// One tool, `echo`, whose result is the call it heard.
 struct Echo;
@@ -255,6 +256,113 @@ async fn a_run_serves_its_tools_over_the_connection() {
         permission["result"]["outcome"],
         json!({"outcome": "selected", "optionId": "yes"})
     );
+}
+
+/// Tools that keep each model they hear, and whether the agent had its
+/// prompt by then.
+struct HearsModel {
+    agent: Arc<Mutex<Record>>,
+    heard: Mutex<Vec<(String, bool)>>,
+}
+
+impl AgentTools for HearsModel {
+    fn list(&self) -> Vec<Tool> {
+        Vec::new()
+    }
+
+    fn call(&self, _call: AgentToolCall) -> BoxFuture<'static, CallToolResult> {
+        unreachable!("the agent calls no tool")
+    }
+
+    fn runs_on(&self, model: &str) {
+        let agent = self.agent.lock().unwrap();
+        let prompted = agent
+            .requests
+            .iter()
+            .any(|request| request["method"] == "session/prompt");
+        self.heard
+            .lock()
+            .unwrap()
+            .push((model.to_owned(), prompted));
+    }
+}
+
+// Covers: the tools a run serves hear which model its agent runs on, before
+// the prompt that may start a subagent on it, on either protocol, and on v2
+// again when it changes during the turn. The run has no observer, as a
+// delegated one that nobody follows.
+// Owner: ACP driver.
+#[tokio::test]
+async fn the_served_tools_hear_the_model_before_the_prompt() {
+    let offers = ["opus", "haiku"];
+    let v2_model = |current: &str| {
+        let offered = offers.map(|id| v2::SessionConfigSelectOption::new(id, id));
+        v2::SessionConfigOption::select("model", "Model", current.to_owned(), offered.to_vec())
+            .category(v2::SessionConfigOptionCategory::Model)
+    };
+    let on_v1 = Script {
+        mcp_over_acp: true,
+        config_options: vec![SessionConfigOption::select(
+            "model",
+            "Model",
+            "opus",
+            offers
+                .map(|id| SessionConfigSelectOption::new(id, id))
+                .to_vec(),
+        )],
+        turns: vec![end()],
+        ..Script::default()
+    };
+    let on_v2 = Script {
+        v2: Some(V2Script {
+            mcp_over_acp: true,
+            config_options: vec![v2_model("opus")],
+            turns: vec![vec![
+                V2Step::Running,
+                V2Step::Update {
+                    session: None,
+                    update: Box::new(v2::SessionUpdate::ConfigOptionUpdate(
+                        v2::ConfigOptionUpdate::new(vec![v2_model("haiku")]),
+                    )),
+                },
+                V2Step::Idle {
+                    stop_reason: Some(v2::StopReason::EndTurn),
+                },
+            ]],
+            ..V2Script::default()
+        }),
+        ..Script::default()
+    };
+    let before_prompt = ("opus".to_owned(), false);
+    for (protocol, script, expected) in [
+        (AcpProtocol::V1, on_v1, vec![before_prompt.clone()]),
+        (
+            AcpProtocol::V2,
+            on_v2,
+            vec![before_prompt, ("haiku".to_owned(), true)],
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (client, agent) = Channel::duplex();
+        let (fake, record, _signals) = ScriptedAgent::new(script);
+        let tools = Arc::new(HearsModel {
+            agent: record,
+            heard: Mutex::default(),
+        });
+        let mut request = request(dir.path(), None);
+        request.overrides.agent_tools = Some(tools.clone());
+        let mut policy = TestPolicy::new(dir.path());
+        policy.protocol = protocol;
+        tokio::time::timeout(TEST_BUDGET, async {
+            let (client, agent) =
+                tokio::join!(run_on_channel(request, policy, client), fake.run(agent));
+            client.unwrap();
+            agent.unwrap();
+        })
+        .await
+        .expect("ACP runtime/agent finished");
+        assert_eq!(*tools.heard.lock().unwrap(), expected, "{protocol:?}");
+    }
 }
 
 // Covers: on ACP v2 too, the run approves the agent's permission ask for a

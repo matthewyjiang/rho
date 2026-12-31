@@ -38,7 +38,6 @@ use super::{
     handshake::{bounded, error},
     person::Attendance,
     policy::{AcpAgentPolicy, AcpProtocol, NestedAgents},
-    seen_options,
 };
 use agent_client_protocol::{
     v1::schema as v1,
@@ -251,8 +250,8 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                 fenced = setup::require_mode_and_config(&session, &offered, &policy, runtime_options, defaults, &mut updates) => fenced?,
             };
-            if let Some(model) = seen_options::current_model(&options) {
-                sink.runs_on(&model);
+            if let Some(served) = served {
+                served.heard_options(&options);
             }
             let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, after_compaction, served, person, background_work };
             let incoming = turns::Incoming { updates: &mut updates, asks: &mut asks_rx, events: &mut events_rx };
