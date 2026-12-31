@@ -38,8 +38,10 @@ pub(super) fn owns(name: &str) -> bool {
 pub(super) fn run(runner: &ScenarioRunner, scenario: &Scenario) -> Result<ScenarioOutcome> {
     let home = IsolatedHome::new()?;
     let mut config = fs::read_to_string(&home.config_path)?;
+    // 100k calibrated tokens must cross the wait bound (74.5%), not
+    // merely start a summary that could finish after this turn.
     config.push_str(
-        "\n[compaction]\nauto_compact = true\ncompact_threshold_percent = 75\ncompact_target_percent = 25\n",
+        "\n[compaction]\nauto_compact = true\ncompact_threshold_percent = 70\ncompact_target_percent = 25\n",
     );
     fs::write(&home.config_path, config)?;
     fs::write(
@@ -101,10 +103,10 @@ pub(super) fn run(runner: &ScenarioRunner, scenario: &Scenario) -> Result<Scenar
                     // Compaction rows sit below the overlay's first page.
                     // Close it before the next prompt, or the overlay swallows the keys.
                     harness.inject_key(&crate::keys::Key::End)?;
-                    harness.wait_for_text("98,304", SETTLE)?;
+                    harness.wait_for_text("91,751", SETTLE)?;
                     harness.wait_for_text("32,768", SETTLE)?;
                     harness.inject_key(&crate::keys::Key::Esc)?;
-                    harness.wait_for_text_gone("98,304", SETTLE)?;
+                    harness.wait_for_text_gone("91,751", SETTLE)?;
                 }
 
                 harness.set_phase(format!("{phase}_automatic_compact"));

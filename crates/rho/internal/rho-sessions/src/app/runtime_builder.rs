@@ -213,10 +213,18 @@ pub(crate) fn automatic_compaction_policy(
     compaction: &CompactionConfig,
     context_window: Option<u64>,
 ) -> Option<CompactionPolicy> {
-    context_window
-        .and_then(|window| compaction.threshold_tokens(window))
-        .and_then(NonZeroU64::new)
-        .map(CompactionPolicy::at_context_tokens)
+    let window = context_window?;
+    let threshold = NonZeroU64::new(compaction.threshold_tokens(window)?)?;
+    let gap = threshold
+        .get()
+        .saturating_sub(compaction.target_tokens(window));
+    let lead = (gap / 25).min(13_000);
+    Some(
+        CompactionPolicy::at_context_tokens(threshold).with_background_compaction(
+            /*start_tokens*/ threshold.get() - lead,
+            /*wait_tokens*/ threshold.get().saturating_add(gap / 10).min(window),
+        ),
+    )
 }
 
 pub(crate) fn configured_context_window(config: &Config) -> Option<u64> {

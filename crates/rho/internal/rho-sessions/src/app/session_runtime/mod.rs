@@ -359,6 +359,10 @@ impl SessionRuntime {
         self.built.session.id()
     }
 
+    pub fn has_background_compaction(&self) -> bool {
+        self.built.session.has_background_compaction()
+    }
+
     pub fn begin_delivery(&self) {
         if self.agent.builtin_lead() {
             if let Some(inbox) = self.peer_sessions() {

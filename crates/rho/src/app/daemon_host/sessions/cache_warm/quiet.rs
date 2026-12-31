@@ -230,6 +230,9 @@ impl LoadedSession {
         // `None`: the daemon's stop took it.
         let runtime = engine.as_mut().and_then(Engine::as_rho_mut)?;
         keep.warming().compaction_tried();
+        if runtime.has_background_compaction() {
+            return None;
+        }
         let config = self.config();
         // Refused only while an earlier compaction is not saved, which the
         // next prompt reports.

@@ -528,6 +528,10 @@ async fn in_line(line: &TurnLine, session: &Weak<LoadedSession>) -> Option<Runti
 }
 
 impl ModelRequestGate for ModelSlot {
+    fn can_share_turn(&self) -> bool {
+        self.lent().is_none()
+    }
+
     fn admit<'a>(&'a self, _session_id: &'a rho_sdk::SessionId) -> ModelRequestGateFuture<'a> {
         Box::pin(async move {
             // A request made while the turn holds its slot runs on it, even

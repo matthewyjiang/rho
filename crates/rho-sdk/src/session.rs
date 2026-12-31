@@ -186,6 +186,7 @@ struct SessionData {
     context: crate::context_estimate::ContextAccounting,
     working_context: Option<crate::context_estimate::ContextAccounting>,
     last_compaction_decision: Option<crate::CompactionDecision>,
+    preparation: Option<crate::orchestration::Preparation>,
 }
 
 impl SessionData {
@@ -264,6 +265,7 @@ impl SessionCore {
                 context,
                 working_context: None,
                 last_compaction_decision: None,
+                preparation: None,
             }),
             runtime: RwLock::new(Arc::new(runtime)),
             approvals,
@@ -299,6 +301,14 @@ impl SessionCore {
 
     pub(crate) fn revision(&self) -> Revision {
         self.lock_data().revision
+    }
+
+    pub(crate) fn take_preparation(&self) -> Option<crate::orchestration::Preparation> {
+        self.lock_data().preparation.take()
+    }
+
+    pub(crate) fn keep_preparation(&self, preparation: crate::orchestration::Preparation) {
+        self.lock_data().preparation = Some(preparation);
     }
 
     fn lock_data(&self) -> MutexGuard<'_, SessionData> {
@@ -471,7 +481,18 @@ impl SessionCore {
             return;
         }
         *active_run = None;
-        self.lock_data().working_context = None;
+        {
+            let mut data = self.lock_data();
+            data.working_context = None;
+            // An interrupted run may not have committed its prompt.
+            if data
+                .preparation
+                .as_ref()
+                .is_some_and(|pending| !pending.matches(&data.history))
+            {
+                data.preparation = None;
+            }
+        }
         *self
             .in_flight
             .write()
@@ -612,6 +633,12 @@ impl Session {
         Ok(())
     }
 
+    /// Whether automatic work is running or held for a later turn. Idle
+    /// maintenance should not compete with it.
+    pub fn has_background_compaction(&self) -> bool {
+        self.core.lock_data().preparation.is_some()
+    }
+
     /// Replaces the host-supplied compactor and automatic compaction policy while idle.
     pub fn set_compaction(
         &self,
@@ -631,6 +658,7 @@ impl Session {
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let runtime = Arc::make_mut(&mut runtime);
+        self.core.take_preparation();
         runtime.compactor = compactor;
         runtime.compaction_policy = policy;
         Ok(())
@@ -832,6 +860,7 @@ impl Session {
                 })?;
         let run_id = RunId::new();
         self.core.begin_run(&run_id)?;
+        self.core.take_preparation();
         let cancellation = crate::CancellationToken::new();
         let _guard = ActiveRunGuard::new(
             Arc::clone(&self.core),
@@ -896,12 +925,14 @@ impl Session {
     /// storage instead of remaining one message ahead of a failed snapshot.
     pub fn replace_history(&self, history: Vec<Message>) -> Result<Revision, Error> {
         let _inactive = self.core.lock_inactive()?;
+        self.core.take_preparation();
         self.core.invalidate_context();
         self.core.commit(history)
     }
 
     pub fn reset(&self) -> Result<(), Error> {
         let _inactive = self.core.lock_inactive()?;
+        self.core.take_preparation();
         let runtime = self.core.runtime();
         let tools = runtime.advertised_tool_specs();
         let system_prompt = match &runtime.system_prompt {
@@ -923,6 +954,7 @@ impl Session {
         provider: Arc<dyn ModelProvider>,
     ) -> Result<crate::model::handoff::HandoffReport, Error> {
         let _inactive = self.core.lock_inactive()?;
+        self.core.take_preparation();
         let report =
             crate::model::handoff::report_message_omissions(&self.history(), &provider.identity());
         {

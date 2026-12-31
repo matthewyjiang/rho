@@ -370,7 +370,8 @@ impl ModelCompactor {
                 reread: None,
             }
             .with_usage(&trace.usage);
-            self.diagnostics.record_compaction(record, removed);
+            let diagnostics = self.diagnostics.clone();
+            request.report_when_applied(move || diagnostics.record_compaction(record, removed));
             result
         })
     }
