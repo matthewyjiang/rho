@@ -538,8 +538,9 @@ pub struct ServedTools {
     /// (see [`delivery`]).
     held: Option<HeldNotices>,
     /// The agent's waits on the tools, whose activity counts the calls
-    /// running, whatever turn made them, and the agent's requests to them outstanding, which hold back the background
-    /// results a turn is sent and let a budgeted turn lend its slot.
+    /// running, whatever turn made them, and the agent's requests to them
+    /// outstanding, which hold back the background results a turn is sent and
+    /// let a budgeted turn lend its slot.
     waits: AgentWaits,
     /// The requests the session's subagents make, until the session takes
     /// them.
