@@ -12,7 +12,11 @@
 //! switch adds or drops the per-model reasoning levels and fast mode.
 
 use rho_protocol as wire;
-use rho_providers::{model::catalog, providers::fast_mode::supports_fast_mode};
+use rho_providers::{
+    model::catalog,
+    provider::{resolve_auth_mode, ProviderAuthKind},
+    providers::fast_mode::supports_fast_mode,
+};
 use rho_sdk::ReasoningLevel;
 
 use crate::{
@@ -133,6 +137,20 @@ pub fn permission_modes(
         })
         .map(Into::into)
         .collect()
+}
+
+/// Whether the daemon's sign-in to auth profile `auth` finishes only once
+/// the provider approved it, or a key it checked is saved. An Ollama Cloud
+/// device key is saved as soon as the user is asked to approve it at
+/// ollama.com, and nothing reports the approval, so an ACP host, which
+/// takes a finished sign-in as signed in, does not offer it, and a TUI
+/// following a daemon session asks for it only once the user says they
+/// approved (`tui/daemon_login.rs`).
+pub fn confirms_sign_in(auth: &str) -> bool {
+    !matches!(
+        resolve_auth_mode(auth).map(|(_, mode)| mode.auth_kind),
+        Some(ProviderAuthKind::OllamaDeviceKey { .. })
+    )
 }
 
 /// The auths `credentials` can use, whose models a session may switch to.

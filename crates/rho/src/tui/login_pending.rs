@@ -31,7 +31,7 @@ impl App {
         // A login its provider cannot confirm is shown from here instead,
         // so the daemon, which records one as soon as it runs, is asked
         // only on Enter (`record_daemon_login`).
-        if crate::app::confirms_sign_in(&target.auth) {
+        if rho_sessions::app::session_options::confirms_sign_in(&target.auth) {
             return self
                 .start_daemon_login(target, provider_label, mode, /*host*/ None, terminal)
                 .await;

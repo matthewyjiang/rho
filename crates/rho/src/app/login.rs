@@ -14,12 +14,12 @@ pub(super) mod store_choice;
 use rho_providers::{
     auth::login_dispatch::{AuthenticationError, AuthenticationMethod, ProviderAuthentication},
     model::catalog,
-    provider::{provider_descriptor, resolve_auth_mode, ProviderAuthKind},
+    provider::provider_descriptor,
 };
 
 use crate::cli::Command;
 use rho_sessions::{
-    app::config_repository::ConfigRepository,
+    app::{config_repository::ConfigRepository, session_options::confirms_sign_in},
     config::{Config, ProxySetup},
 };
 
@@ -86,20 +86,6 @@ pub(super) async fn run(
             daemon_client::run(target, /*device_auth*/ false).await
         }
     }
-}
-
-/// Whether the daemon's sign-in to auth profile `auth` finishes only once
-/// the provider approved it, or a key it checked is saved. An Ollama Cloud
-/// device key is saved as soon as the user is asked to approve it at
-/// ollama.com, and nothing reports the approval, so an ACP host, which
-/// takes a finished sign-in as signed in, does not offer it, and a TUI
-/// following a daemon session asks for it only once the user says they
-/// approved (`tui/daemon_login.rs`).
-pub(crate) fn confirms_sign_in(auth: &str) -> bool {
-    !matches!(
-        resolve_auth_mode(auth).map(|(_, mode)| mode.auth_kind),
-        Some(ProviderAuthKind::OllamaDeviceKey { .. })
-    )
 }
 
 /// An auth profile that takes a credential.
