@@ -70,7 +70,8 @@ impl AntigravityTool {
         }
     }
 
-    pub(crate) fn is_read_only(self) -> bool {
+    /// Whether agy keeps it in Plan.
+    pub fn is_read_only(self) -> bool {
         matches!(self.capability_kind(), CapabilityKind::Read)
     }
 

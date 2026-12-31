@@ -175,6 +175,35 @@ fn a_listed_shell_is_served_as_the_platforms_own() {
     );
 }
 
+// Covers: an agent of rho's on Antigravity is told to use agy's tools only
+// where its mode keeps them, and that it goes without the others. Kills: a
+// reviewer in Plan sent to `run_command`, which agy doesn't have there.
+// Owner: an agent's runtimes (served tools' names).
+#[test]
+fn a_plan_agent_is_named_only_the_tools_antigravity_keeps() {
+    let listed = RhoTools::Listed(ToolPolicy::Allow(BTreeSet::from([
+        ToolCapability::ReadFile,
+        ToolCapability::Shell,
+        ToolCapability::Grep,
+    ])));
+    let served = AgentCapabilities::new(BTreeSet::from([ToolCapability::Grep]));
+    let told = |mode| {
+        let own = listed.own_names(AgentRuntime::Antigravity, mode).unwrap();
+        (
+            own.into_values().collect::<Vec<_>>(),
+            listed.left_out(AgentRuntime::Antigravity, mode, &served),
+        )
+    };
+
+    assert_eq!(
+        [PermissionMode::Plan, PermissionMode::Bypass].map(told),
+        [
+            (vec!["read_file"], vec!["shell".to_owned()]),
+            (vec!["read_file", "run_command"], vec![]),
+        ]
+    );
+}
+
 // Covers: a session on Claude Code reopens after its agent was given a
 // model, or a reasoning level Claude lacks, taking neither.
 // Owner: an agent's runtimes (on_runtime).

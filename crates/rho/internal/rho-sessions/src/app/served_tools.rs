@@ -306,7 +306,7 @@ impl ToolsSetup {
         remove_tools_beyond(agent.role(), &mut available);
         let capabilities =
             served_capabilities(runtime, &available, questions, (&reach, &file_reads));
-        let left_out = rho_tools.left_out(runtime, &capabilities);
+        let left_out = rho_tools.left_out(runtime, config.permission_mode, &capabilities);
         if !left_out.is_empty() {
             tracing::info!(
                 agent = %agent.id(),
@@ -314,6 +314,7 @@ impl ToolsSetup {
                 "left out tools the agent lists but this session can't have"
             );
         }
+        let own_names = rho_tools.own_names(runtime, config.permission_mode);
         // What the `rho` tool reports the session running on.
         let diagnostics = RuntimeDiagnostics::new(&config, session_host.ledger);
         diagnostics.update_identity(
@@ -474,7 +475,7 @@ impl ToolsSetup {
             lost_work,
             report,
             client,
-            own_names: rho_tools.own_names(runtime),
+            own_names,
             file_reads,
             left_out,
         }))

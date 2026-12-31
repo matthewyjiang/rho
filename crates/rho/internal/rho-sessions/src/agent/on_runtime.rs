@@ -25,6 +25,7 @@ use super::{
     ToolCapability, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
 };
 use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::permission::PermissionMode;
 use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// How a runtime runs an agent.
@@ -89,6 +90,19 @@ fn own_tool(runtime: AgentRuntime, tool: &ToolCapability) -> Option<&'static str
         AgentRuntime::Antigravity => antigravity_tool(tool).map(AntigravityTool::as_name),
         AgentRuntime::Rho | AgentRuntime::Devin | AgentRuntime::Kiro => None,
     }
+}
+
+/// [`own_tool`], if an agent in `mode` has it: agy keeps only its tools that
+/// read files in Plan. Claude Code keeps its own, and asks or refuses.
+fn own_tool_in(
+    runtime: AgentRuntime,
+    mode: PermissionMode,
+    tool: &ToolCapability,
+) -> Option<&'static str> {
+    if runtime == AgentRuntime::Antigravity && mode == PermissionMode::Plan {
+        antigravity_tool(tool).filter(|own| own.is_read_only())?;
+    }
+    own_tool(runtime, tool)
 }
 
 /// agy's own tool that stands in for `tool`, if one does. It has none that
@@ -223,23 +237,29 @@ impl RhoTools {
         )
     }
 
-    /// The tools the agent lists that it goes without on `runtime`, `served`
-    /// being what its session serves it: nothing there stands in for them.
-    pub fn left_out(&self, runtime: AgentRuntime, served: &AgentCapabilities) -> Vec<String> {
+    /// The tools the agent lists that it goes without on `runtime` in
+    /// `mode`, `served` being what its session serves it: nothing there
+    /// stands in for them.
+    pub fn left_out(
+        &self,
+        runtime: AgentRuntime,
+        mode: PermissionMode,
+        served: &AgentCapabilities,
+    ) -> Vec<String> {
         match self {
             Self::Every | Self::Listed(ToolPolicy::All) => Vec::new(),
             Self::Listed(ToolPolicy::Allow(listed)) => listed
                 .iter()
-                .filter(|tool| own_tool(runtime, tool).is_none() && !served.contains(tool))
+                .filter(|tool| own_tool_in(runtime, mode, tool).is_none() && !served.contains(tool))
                 .map(ToString::to_string)
                 .collect(),
         }
     }
 
     /// `runtime`'s own tool in place of each of rho's the agent lists that
-    /// has one, for an agent whose instructions use rho's names; `None` for
+    /// has one in `mode`, for an agent whose instructions use rho's names; `None` for
     /// one written for `runtime`.
-    pub fn own_names(&self, runtime: AgentRuntime) -> Option<OwnNames> {
+    pub fn own_names(&self, runtime: AgentRuntime, mode: PermissionMode) -> Option<OwnNames> {
         let listed: Vec<&ToolCapability> = match self {
             Self::Every => return None,
             Self::Listed(ToolPolicy::All) => BUILTIN_TOOL_CAPABILITIES.iter().collect(),
@@ -248,7 +268,7 @@ impl RhoTools {
         Some(
             listed
                 .into_iter()
-                .filter_map(|tool| Some((tool.to_string(), own_tool(runtime, tool)?)))
+                .filter_map(|tool| Some((tool.to_string(), own_tool_in(runtime, mode, tool)?)))
                 .collect(),
         )
     }
