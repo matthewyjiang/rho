@@ -44,9 +44,9 @@ pub(super) const BACKGROUND_BUDGET: Duration = Duration::from_secs(600);
 /// 40 times the largest gap measured (0.75 s), for a slow first output.
 pub(super) const FOLLOW_UP_WAIT: Duration = Duration::from_secs(30);
 
-/// The root session's background work, as its states report it. The run
-/// keeps the agent from the first idle at which work may still report
-/// ([`Self::idle`]) until it prompts the agent again ([`Self::prompted`]).
+/// The root session's background work, as its states report it, from the
+/// end of a prompted turn ([`Self::idle`]) until the agent takes the run's
+/// next prompt ([`Self::prompted`]).
 #[derive(Default)]
 pub(super) struct Background {
     /// The latest list.
@@ -58,14 +58,9 @@ pub(super) struct Background {
     ended: Vec<Item>,
     /// Calls the running turn opened that have not finished.
     open: Vec<String>,
+    /// When the budget the last prompted turn's end started is spent.
     budget: Option<Instant>,
     follow_up: Option<Instant>,
-    /// The run keeps the agent for a message its host owes
-    /// ([`ParentMessageInbox::stay_while`]), which no budget ends: the
-    /// host knows when its work ends.
-    ///
-    /// [`ParentMessageInbox::stay_while`]: crate::cli_runtime::parent_messages::ParentMessageInbox::stay_while
-    host: bool,
 }
 
 /// One piece of listed work, by the entity the agent names it by. Its
@@ -145,66 +140,45 @@ impl Background {
     }
 
     /// The session is idle with no prompt of the run's outstanding: until
-    /// when the run keeps the agent, or `None` when it is done.
+    /// when its work may still report ([`Self::until`]).
     pub(super) fn idle(&mut self, now: Instant) -> Option<Instant> {
-        if self.listed.is_empty() && self.ended.is_empty() {
-            return None;
-        }
+        self.running = false;
         self.budget.get_or_insert(now + BACKGROUND_BUDGET);
-        if self.listed.is_empty() {
+        if self.listed.is_empty() && !self.ended.is_empty() {
             self.follow_up.get_or_insert(now + FOLLOW_UP_WAIT);
         } else {
             self.follow_up = None;
         }
-        self.deadline()
+        self.until()
     }
 
-    /// The run keeps the agent for work that may still report.
-    pub(super) fn keeping(&self) -> bool {
-        self.budget.is_some() || self.host
+    /// The prompted turn ended, and the agent took no prompt since.
+    pub(super) fn after_prompted(&self) -> bool {
+        self.budget.is_some()
     }
 
-    /// Whether the run keeps the agent at this idle for a message its host
-    /// `owes`.
-    pub(super) fn keep_for_host(&mut self, owes: bool) {
-        self.host = owes;
-    }
-
-    /// The run keeps the agent for a message its host owes.
-    pub(super) fn keeping_for_host(&self) -> bool {
-        self.host
-    }
-
-    /// Gives up on the agent's own work; whether the run still keeps the
-    /// agent, for its host.
-    pub(super) fn host_only(&mut self) -> bool {
-        if self.host {
-            self.listed.clear();
-            self.ended.clear();
-            self.budget = None;
-            self.follow_up = None;
+    /// Until when the agent may still report on its own, unless it goes on:
+    /// it runs a turn, or work is listed or ended unreported. `None` when
+    /// nothing of its own is left.
+    pub(super) fn until(&self) -> Option<Instant> {
+        let budget = self.budget?;
+        if !self.running && self.listed.is_empty() && self.ended.is_empty() {
+            return None;
         }
-        self.host
+        Some(self.follow_up.map_or(budget, |wait| wait.min(budget)))
     }
 
-    /// When the run stops keeping the agent, unless the agent goes on.
-    pub(super) fn deadline(&self) -> Option<Instant> {
-        match (self.budget, self.follow_up) {
-            (Some(budget), Some(follow_up)) => Some(budget.min(follow_up)),
-            (budget, follow_up) => budget.or(follow_up),
-        }
-    }
-
-    /// The notice that the run stops at `now`, its [`Self::deadline`],
-    /// because the budget is spent, naming what still ran; `None` when it
-    /// stops because no turn came to report the work that ended.
+    /// The notice that the run stops at `now` because the budget is spent,
+    /// naming what still ran; `None` when nothing of the agent's own was
+    /// left, or no turn came to report the work that ended.
     pub(super) fn expired(&self, now: Instant) -> Option<String> {
+        self.until()?;
         if self.budget.is_none_or(|budget| now < budget) {
             return None;
         }
-        // The host's message keeps the run, and with it such a turn.
-        let turn =
-            (self.running && !self.host).then(|| "a turn the agent started on its own".to_owned());
+        let turn = self
+            .running
+            .then(|| "a turn the agent started on its own".to_owned());
         let still: Vec<String> = turn
             .into_iter()
             .chain(self.listed.iter().map(Item::to_string))
@@ -213,21 +187,17 @@ impl Background {
             true => "the report of work that ended".to_owned(),
             false => still.join(", "),
         };
-        let gives_up = match self.host {
-            true => "no longer waiting for",
-            false => "stopping the agent with still running",
-        };
         Some(format!(
-            "acp: background work budget of {} min after the prompted turn is spent; {gives_up}: {still}",
+            "acp: background work budget of {} min after the prompted turn is spent; stopping the agent with still running: {still}",
             BACKGROUND_BUDGET.as_secs() / 60,
         ))
     }
 
-    /// The run prompted the agent: what it waited on starts over.
+    /// The agent took a prompt of the run's: the end of its turn starts a
+    /// new budget.
     pub(super) fn prompted(&mut self) {
         self.budget = None;
         self.follow_up = None;
-        self.host = false;
     }
 }
 

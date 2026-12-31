@@ -1085,10 +1085,11 @@ async fn v2_keeps_the_agent_while_its_background_work_may_report() {
 // message, however long that takes: the message goes as the next turn, whose
 // reply is the run's answer. A host whose work ends without a message lets
 // the run end on the reply it had. The budget of the agent's own work ending
-// in a turn the agent started on its own ends neither, unless the host's work
-// ended meanwhile; once that turn took a message, it has no budget. Kills: a run that ends
-// with its turn, so the result of work a served tool started is lost, and one
-// that never ends.
+// in a turn the agent started on its own ends neither while the host's work
+// goes on, and ends the run once that is over, in the middle of the turn too.
+// Once the turn took a message, it has no budget. Kills: a run that ends with
+// its turn, so the result of work a served tool started is lost, and one that
+// never ends.
 // Owner: ACP v2 run boundary (the host's work).
 #[tokio::test(start_paused = true)]
 async fn v2_stays_while_its_host_owes_a_message() {
@@ -1123,7 +1124,8 @@ async fn v2_stays_while_its_host_owes_a_message() {
         (turn("started"), Some("the result"), 3_000_000),
         (turn("started"), None, 3_000_000),
         (past_budget, Some("the result"), 3_000_000),
-        (stalled, None, 599_500),
+        (stalled.clone(), None, 599_500),
+        (stalled, None, 700_000),
         (steered, Some("the result"), 599_500),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -1166,6 +1168,7 @@ async fn v2_stays_while_its_host_owes_a_message() {
             (RunState::Ok, Some("started".to_owned()), 3_000),
             (RunState::Ok, Some("heard".to_owned()), 3_000),
             (RunState::Ok, Some("started".to_owned()), 600),
+            (RunState::Ok, Some("started".to_owned()), 700),
             // Once the build is off the list, 30 s for its report.
             (RunState::Ok, Some("built, with it".to_owned()), 639),
         ]

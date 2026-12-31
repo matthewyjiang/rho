@@ -271,11 +271,6 @@ impl ParentMessageInbox {
         self.owed = Some(owed);
     }
 
-    /// Whether the host still owes a message.
-    pub(crate) fn is_owed(&self) -> bool {
-        self.owed.as_ref().is_some_and(|owed| (owed.now)())
-    }
-
     /// Resolves once the host owes no message, borrowing nothing.
     pub(crate) fn settled(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
         let owed = self.owed.clone();
