@@ -100,8 +100,10 @@ fn settings_overview_covers_schema_and_rereads_file_changes() {
     let path = dir.path().join("config.toml");
     let schema = crate::config::agent_schema();
 
-    let overview: serde_json::Value =
-        serde_json::from_str(&settings::render_file(&path, None, None).unwrap()).unwrap();
+    let overview: serde_json::Value = serde_json::from_str(
+        &settings::render_file(&path, settings::SettingsFilter::default()).unwrap(),
+    )
+    .unwrap();
     let categories = overview["categories"].as_array().unwrap();
     assert_eq!(categories.len(), schema.schema.categories.len());
     assert_eq!(overview["set_in_file"], serde_json::json!([]));
@@ -148,8 +150,10 @@ fn settings_overview_covers_schema_and_rereads_file_changes() {
         "[compaction]\ncompact_threshold_percent = 75\ncompact_target_percent = 35\n",
     )
     .unwrap();
-    let updated_overview: serde_json::Value =
-        serde_json::from_str(&settings::render_file(&path, None, None).unwrap()).unwrap();
+    let updated_overview: serde_json::Value = serde_json::from_str(
+        &settings::render_file(&path, settings::SettingsFilter::default()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         updated_overview["set_in_file"],
         serde_json::json!([
@@ -158,9 +162,17 @@ fn settings_overview_covers_schema_and_rereads_file_changes() {
         ])
     );
 
-    let updated: serde_json::Value =
-        serde_json::from_str(&settings::render_file(&path, Some("context"), None).unwrap())
-            .unwrap();
+    let updated: serde_json::Value = serde_json::from_str(
+        &settings::render_file(
+            &path,
+            settings::SettingsFilter {
+                category: Some("context"),
+                query: None,
+            },
+        )
+        .unwrap(),
+    )
+    .unwrap();
     let threshold = updated["settings"]
         .as_array()
         .unwrap()
@@ -216,8 +228,10 @@ fn settings_filters_by_category_and_query() {
             None,
         ),
     ] {
-        let payload: serde_json::Value =
-            serde_json::from_str(&settings::render_file(&path, category, query).unwrap()).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(
+            &settings::render_file(&path, settings::SettingsFilter { category, query }).unwrap(),
+        )
+        .unwrap();
         if let Some(key) = expected_setting {
             let entry = payload["settings"]
                 .as_array()
@@ -243,7 +257,14 @@ fn settings_filters_by_category_and_query() {
         }
     }
 
-    let error = settings::render_file(&path, Some("bogus"), None).unwrap_err();
+    let error = settings::render_file(
+        &path,
+        settings::SettingsFilter {
+            category: Some("bogus"),
+            query: None,
+        },
+    )
+    .unwrap_err();
     assert!(error.contains("unknown settings category 'bogus'"));
     assert!(error.contains("models"));
 }
@@ -291,9 +312,19 @@ review = "secret-prompt-template-body"
     )
     .unwrap();
 
-    let mut payloads = vec![settings::render_file(&path, None, None).unwrap()];
+    let mut payloads =
+        vec![settings::render_file(&path, settings::SettingsFilter::default()).unwrap()];
     for category in crate::config::agent_schema().schema.categories {
-        payloads.push(settings::render_file(&path, Some(&category.id), None).unwrap());
+        payloads.push(
+            settings::render_file(
+                &path,
+                settings::SettingsFilter {
+                    category: Some(&category.id),
+                    query: None,
+                },
+            )
+            .unwrap(),
+        );
     }
 
     let secrets = [
@@ -334,7 +365,7 @@ fn settings_reports_load_and_parse_errors_without_quoting_secrets() {
         "[mcp.servers.demo]\nheaders = { Authorization = \"Bearer sk-secret-toml-line\" = broken }\n",
     )
     .unwrap();
-    let raw = settings::render_file(&path, None, None).unwrap();
+    let raw = settings::render_file(&path, settings::SettingsFilter::default()).unwrap();
     assert!(
         !raw.contains("sk-secret-toml-line"),
         "TOML error leaked secret: {raw}"
@@ -362,7 +393,7 @@ headers = { Authorization = "Bearer sk-secret-mcp" }
 "#,
     )
     .unwrap();
-    let raw = settings::render_file(&path, None, None).unwrap();
+    let raw = settings::render_file(&path, settings::SettingsFilter::default()).unwrap();
     for secret in [
         "sk-secret-bad-mode",
         "sk-secret-url",
@@ -402,8 +433,15 @@ headers = { Authorization = "Bearer sk-secret-bad-mcp" }
     )
     .unwrap();
     for raw in [
-        settings::render_file(&path, None, None).unwrap(),
-        settings::render_file(&path, None, Some("mcp")).unwrap(),
+        settings::render_file(&path, settings::SettingsFilter::default()).unwrap(),
+        settings::render_file(
+            &path,
+            settings::SettingsFilter {
+                category: None,
+                query: Some("mcp"),
+            },
+        )
+        .unwrap(),
     ] {
         assert!(
             !raw.contains("sk-secret-bad-mcp"),

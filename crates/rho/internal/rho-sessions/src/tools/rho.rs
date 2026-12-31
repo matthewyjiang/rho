@@ -139,8 +139,10 @@ fn respond(
         };
         return crate::diagnostics::settings::render_file(
             &path,
-            clean_filter(args.category.as_deref()),
-            clean_filter(args.query.as_deref()),
+            crate::diagnostics::settings::SettingsFilter {
+                category: clean_filter(args.category.as_deref()),
+                query: clean_filter(args.query.as_deref()),
+            },
         );
     }
     if args.action != crate::diagnostics::AGENTS_ACTION {

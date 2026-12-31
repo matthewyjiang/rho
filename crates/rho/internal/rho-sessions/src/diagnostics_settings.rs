@@ -10,6 +10,13 @@ use crate::config::{agent_schema, agent_values, resolve_document, ConfigDocument
 
 const DOCS_BASE_URL: &str = "https://matthewyjiang.github.io/rho";
 
+/// Optional category and search filters for [`render_file`].
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SettingsFilter<'a> {
+    pub(crate) category: Option<&'a str>,
+    pub(crate) query: Option<&'a str>,
+}
+
 /// Reads `path` from disk and renders saved agent settings from
 /// `config_wire::agent_schema()` and `config_wire::agent_values()`.
 ///
@@ -19,11 +26,8 @@ const DOCS_BASE_URL: &str = "https://matthewyjiang.github.io/rho";
 /// (description, allowed values, default, saved value, source, and when changes
 /// apply) for matching settings. If the file fails to parse or validate,
 /// returns its sanitized load errors instead.
-pub(crate) fn render_file(
-    path: &Path,
-    category: Option<&str>,
-    query: Option<&str>,
-) -> Result<String, String> {
+pub(crate) fn render_file(path: &Path, filter: SettingsFilter<'_>) -> Result<String, String> {
+    let SettingsFilter { category, query } = filter;
     let answer = agent_schema();
     let schema = &answer.schema;
 
