@@ -1,6 +1,8 @@
 //! What a launch asks of the daemon session it follows: how its sessions
 //! open, which one it starts in, and the settings its flags name.
 
+use rho_sessions::app::session_options::{CommandMenu, DAEMON_COMMANDS};
+
 /// What a launch opens its sessions with: the one it starts in, and each
 /// `/new` after it.
 #[derive(Clone)]
@@ -40,7 +42,7 @@ impl DaemonLaunch {
         let config = std::sync::Arc::clone(&self.config);
         // Discovery reads the disk.
         tokio::task::spawn_blocking(move || {
-            crate::app::new_session_commands(&cwd, capabilities.as_deref(), &config)
+            CommandMenu::new_session(&cwd, capabilities.as_deref(), DAEMON_COMMANDS).list(&config)
         })
         .await
         .map_err(|error| format!("could not list the commands: {error}"))

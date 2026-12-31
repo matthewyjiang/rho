@@ -28,7 +28,7 @@ use rho_sessions::{
         session_commands::CommandScope,
         session_events::{LiveEvents, SavedTurn},
         session_mcp::SessionMcp,
-        session_options::CommandMenu,
+        session_options::{CommandMenu, DAEMON_COMMANDS},
         session_runtime::{SavedHistory, SessionHandle, SessionRuntime},
     },
     config::Config,
@@ -220,6 +220,6 @@ pub(super) fn command_menu(runtime: &SessionRuntime, config: &Config) -> Command
     let home = rho_other_agents::paths::home_dir();
     CommandMenu::of(
         &CommandScope::of(runtime, home.as_deref(), config),
-        super::turn::DAEMON_COMMANDS,
+        DAEMON_COMMANDS,
     )
 }

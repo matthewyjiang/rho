@@ -29,7 +29,7 @@ mod draft;
 mod models;
 mod reasoning;
 
-pub use commands::{available_commands, CommandMenu};
+pub use commands::{available_commands, CommandMenu, DAEMON_COMMANDS};
 pub use draft::{
     config_for_new_session, read_config_file, DraftOptions, LaunchFlag, SettingOrigin,
     SettingOrigins,

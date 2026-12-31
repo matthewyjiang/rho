@@ -244,7 +244,6 @@ use self_questions::OwnQuestions;
 use start::Entered;
 pub(super) use stop::drain_timeout;
 use t3_wake::{T3Wake, WakeDir};
-pub(in crate::app) use turn::DAEMON_COMMANDS;
 use turn::{DaemonTurn, PromptStart, TurnLimit, TurnTask};
 use turn_slot::{TurnKind, TurnSlot};
 pub(super) use unattended::{OpenedFor, SavedOpening};

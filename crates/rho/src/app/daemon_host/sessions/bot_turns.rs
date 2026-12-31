@@ -34,7 +34,6 @@ use super::{
     queue::{busy, Message, Owner},
     reopen::parse_session,
     start::Entered,
-    turn::DAEMON_COMMANDS,
     unattended::cannot_open,
     LoadedSession, Sessions, TurnTask,
 };
@@ -44,6 +43,7 @@ use rho_sessions::{
     app::{
         prompt_content::Prompt,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
+        session_options::DAEMON_COMMANDS,
         unix_ms,
     },
     config::searches_x,

@@ -47,7 +47,6 @@ mod worktrees_cli;
 
 pub use automation::{AutomationExit, AutomationInterrupted};
 pub use bootstrap::{run, runtime};
-pub(crate) use daemon_host::new_session_commands;
 pub(crate) use login::confirms_sign_in;
 #[cfg(test)]
 mod bot_tests;

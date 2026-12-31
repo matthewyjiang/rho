@@ -12,7 +12,9 @@ use rho_protocol as wire;
 use crate::{
     agent::{AgentCapabilities, AgentRuntimeSpec, ToolCapability},
     app::{
-        session_commands::{command_args, CommandFiles, CommandScope, CommandSet, Hosting},
+        session_commands::{
+            command_args, BuiltInCommand, CommandFiles, CommandScope, CommandSet, Hosting,
+        },
         session_workflows as workflows,
     },
     commands::COMMANDS,
@@ -24,6 +26,21 @@ use crate::{
     },
     tools::workflow as workflow_tool,
     workspace::ProjectTrusts,
+};
+/// The commands a daemon session runs, which its menu lists too: every
+
+/// command a session host runs, so the TUI's own commands are the only ones
+/// it refuses.
+pub const DAEMON_COMMANDS: CommandSet = CommandSet {
+    built_ins: &[
+        BuiltInCommand::Compact,
+        BuiltInCommand::Handoff,
+        BuiltInCommand::Init,
+        BuiltInCommand::CreateAgent,
+    ],
+    workflows: Hosting::Runs,
+    agents: Hosting::Runs,
+    sessions_label: "daemon sessions",
 };
 
 /// Every command `scope`'s session can run that `commands` runs, in menu
