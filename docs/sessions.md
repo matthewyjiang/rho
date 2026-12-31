@@ -694,9 +694,11 @@ Manual and automatic compactions are durable tree states. A compaction node stor
 
 New session files use session format 5. Each tree node stores the model messages it adds and the transcript rows it shows. Most rows are the same messages, so format 5 stores a row as a reference to a message in the same node and keeps full content only for rows that differ, such as user input rewritten for the model. This avoids storing most messages twice. Resume, export, `/tree`, the session list, and session search show the same transcript as before.
 
-Rho reads formats 4, 5, and 6. A file keeps the format its header declares. Continuing a format 4 session appends format 4 records, so a Rho release that predates format 5 can still open it.
+Rho reads formats 4, 5, 6, and 7. A file keeps the format its header declares. Continuing a format 4 session appends format 4 records, so a Rho release that predates format 5 can still open it.
 
 Format 6 marks a session that a handoff moved to another runtime. It stores records the same way as format 5. When the first such handoff is saved, Rho rewrites the file's header to format 6, whatever format the file had, before it saves the handoff. A crash in between can leave a format 6 file without that handoff, which older releases then refuse even though they could read it. Rho never runs such a session's turns on a runtime other than the one the latest handoff on its active branch moved them to. A handoff that keeps the runtime and changes only the model keeps the file's format. The model a session reopens on comes from its saved settings, which the handoff records as it is saved. A session handed off from Rho to Claude Code, Antigravity, Devin or Kiro reopens on that runtime, as a session created on it does. It keeps the agent's files in its own folder, where the switch keeps the mode the agent runs in: the session's, or the closest stricter one the agent takes. Its transcript shows what Rho ran up to the handoff, then the agent's turns. The agent's first turn starts a new conversation, and its prompt carries the handoff's summary.
+
+Format 7 marks such a session that kept its own agent on the other runtime, such as a `lead` switched from Rho to Claude Code ([context handoffs](/protocol#context-handoffs)). Everything else is as in format 6.
 
 Rho 3 doesn't open format 1, 2, or 3 files. Rho 0.4.0 through 1.10.x wrote them, between June 21 and July 21, 2026. A file from then keeps its old format even if a later Rho continued it. Resuming, exporting, or opening one through the daemon fails with this error:
 
@@ -706,7 +708,7 @@ this session was created by rho before 1.11 (session format v2) and can't be ope
 
 Use Rho 2.x to open and continue these sessions. In Rho 3, `rho sessions list` shows them as untitled rows, the list of sessions in the TUI hides them, and session search skips them.
 
-Rho releases that predate format 5 refuse format 5 files rather than show an incomplete transcript. Resuming or exporting one fails with `unsupported session version 5`. Their session list may still show a row a newer Rho indexed, and their session search skips the file. Upgrade Rho to open these sessions. Releases that predate format 6 refuse format 6 files the same way, with `unsupported session version 6`, rather than reopen the session on the runtime it was created on.
+Rho releases that predate format 5 refuse format 5 files rather than show an incomplete transcript. Resuming or exporting one fails with `unsupported session version 5`. Their session list may still show a row a newer Rho indexed, and their session search skips the file. Upgrade Rho to open these sessions. Releases that predate format 6 refuse format 6 files the same way, with `unsupported session version 6`, rather than reopen the session on the runtime it was created on. Releases that predate format 7 refuse format 7 files too, rather than run the session as the other runtime's own agent.
 
 Auto compaction is not a privacy or deletion feature.
 

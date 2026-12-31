@@ -35,8 +35,9 @@ use super::{
 };
 use crate::app::daemon_host::{jobs::SessionJob, runtimes};
 use rho_other_agents::agent_runtime::AgentRuntime;
-use rho_other_agents::permission::PermissionMode;
+use rho_other_agents::{acp_runtime::person::Attendance, permission::PermissionMode};
 use rho_sessions::{
+    agent::StarterHears,
     app::{
         agent_binding::ExternalAgent, background_delivery::CountedWork,
         session_runtime::SessionRuntime,
@@ -50,6 +51,7 @@ use rho_sessions::{
 /// What a session an agent of another runtime can run brings to the
 /// switch, once [`Sessions::switchable`] found nothing refuses it.
 struct Switchable {
+    /// The session's file, which nothing may hold as the session reopens.
     stored: StoredSession,
     /// The session's folder, which keeps the agent's files.
     folder: PathBuf,
@@ -122,7 +124,11 @@ impl Sessions {
             Unswitchable::Refused(why) => could_not(ErrorCode::InvalidParams, &why),
             Unswitchable::Failed(error) => error,
         };
-        let switchable = self
+        let Switchable {
+            stored,
+            folder,
+            started,
+        } = self
             .switchable(session, runtime, to)
             .map_err(unswitchable)?;
         {
@@ -152,10 +158,10 @@ impl Sessions {
         } = self
             .agent_for(
                 session,
-                &switchable,
+                stored,
                 runtime.permission_mode(),
                 (to, model),
-                Opener::of(&grant),
+                |hears| acp_turns::attendance(StartedAs::of(started, hears), Opener::of(&grant)),
             )
             .await
             .map_err(unswitchable)?;
@@ -180,15 +186,15 @@ impl Sessions {
             None => planned,
         };
         let to_label = side_label(&planned.handoff().to);
-        let folder = switchable.folder.clone();
+        let agents = folder.clone();
         super::store::store_blocking("ready the agent's folder", move || {
-            settings::reset(&folder, &agent)
+            settings::reset(&agents, &agent)
         })
         .await?;
         // The other runtimes run none of rho's agents, which it may start.
         let moves_children = to == AgentRuntime::ClaudeCli;
         if moves_children {
-            self.move_choice(&session.id, (AgentRuntime::Rho, to), switchable.folder)
+            self.move_choice(&session.id, (AgentRuntime::Rho, to), folder)
                 .await?;
         }
         super::handoff::run_change(session, runtime, planned, &config).await?;
@@ -269,24 +275,24 @@ impl Sessions {
     }
 
     /// The agent that runs `session` on `to` (see [`bind_switched_agent`]),
-    /// bound and attended as the reopen will bind it for `opener`, set to
-    /// run `model`, never one its definition names, in `mode`, the
-    /// session's, or the closest mode at least as
-    /// strict that it takes, with that change of mode, if any. Refused with
-    /// the modes it takes when none is that strict.
+    /// read from its file `stored`, as the reopen will bind it, and attended
+    /// as `attended` says by what its starter hears. It is set to run
+    /// `model`, never one its definition names, in `mode`, the session's, or
+    /// the closest mode at least as strict that it takes, with that change
+    /// of mode, if any. Refused with the modes it takes when none is that
+    /// strict.
     async fn agent_for(
         &self,
         session: &LoadedSession,
-        switchable: &Switchable,
+        stored: StoredSession,
         mode: PermissionMode,
         (to, model): (AgentRuntime, &wire::ModelRef),
-        opener: Opener,
+        attended: impl FnOnce(StarterHears) -> Attendance,
     ) -> Result<Successor, Unswitchable> {
-        let (workspace, config, environment, stored) = (
+        let (workspace, config, environment) = (
             session.workspace.clone(),
             (*session.config()).clone(),
             session.environment.clone(),
-            switchable.stored.clone(),
         );
         let (agent, is) = super::store::store_blocking("bind the agent", move || {
             bind_switched_agent(&workspace, &config, &stored, to, &environment)
@@ -294,10 +300,8 @@ impl Sessions {
         .await
         .map_err(Unswitchable::Failed)?
         .map_err(Unswitchable::Refused)?;
-        // As the open says it of the bound agent (`open.rs`).
         let hears = agent.agent().definition().starter_hears;
-        let started = StartedAs::of(switchable.started, hears);
-        let mut agent = agent.attended_as(acp_turns::attendance(started, opener));
+        let mut agent = agent.attended_as(attended(hears));
         let admitted = agent.permission_modes();
         let Some(settled) = mode.closest_at_least_as_strict(admitted.iter().copied()) else {
             return Err(Unswitchable::Failed(switch_refused(
