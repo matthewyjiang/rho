@@ -160,6 +160,23 @@ fn claude_code_runs_the_agents_that_add_to_its_prompt() {
     }
 }
 
+// Covers: `shell` in the tools an agent of rho's lists is served as this
+// platform's own shell, as rho's loop binds it. Kills: the listed name
+// matched as is, which serves the agent's scripts no shell.
+// Owner: an agent's runtimes (served tools' names).
+#[test]
+fn a_listed_shell_is_served_as_the_platforms_own() {
+    let listed = RhoTools::Listed(ToolPolicy::Allow([ToolCapability::Shell].into()));
+    let own = match cfg!(windows) {
+        true => ToolCapability::Powershell,
+        false => ToolCapability::Bash,
+    };
+    assert_eq!(
+        listed.of(AgentCapabilities::all_host_tools()),
+        AgentCapabilities::new([own].into())
+    );
+}
+
 // Covers: a session on Claude Code reopens after its agent was given a
 // model, or a reasoning level Claude lacks, taking neither.
 // Owner: an agent's runtimes (on_runtime).

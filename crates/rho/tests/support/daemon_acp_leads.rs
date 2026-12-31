@@ -231,7 +231,7 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
 
     /// What Claude Code was given as turn `turn` set its session up by
     /// `method`: whether its instructions hold the lead's and the note on
-    /// tool names, Claude's tools and those it may not use, its effort, and
+    /// tool names, and name `workflow` for scripts, Claude's tools and those it may not use, its effort, and
     /// which of some of rho's tools rho serves it.
     fn given(&self, turn: usize, method: &str) -> Value {
         let journal = self.file(turn, "jsonl");
@@ -253,6 +253,7 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
                     "agent",
                     "agents",
                     "workflow",
+                    "codemode",
                 ]
                 .contains(name)
             })
@@ -260,6 +261,8 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
         json!({
             "lead": instructions.contains("You are a lead. Give each goal to an orchestrator"),
             "names": instructions.contains("- `shell`: `Bash`\n"),
+            // Not declared, but named as what a script calls.
+            "scripted": instructions.contains("\n- `workflow`: "),
             "tools": options["tools"],
             "refused": options["disallowedTools"],
             "effort": options["effort"],
@@ -305,7 +308,8 @@ async fn configure(
 
 // Covers: a session opened as `lead` on `claude-cli` runs Claude Code with
 // the lead's own instructions, effort and tools: Claude's in place of rho's,
-// rho's that the lead lists served beside them, and no subagents, which it
+// rho's that the lead lists served beside them, `workflow` to scripts alone,
+// and no subagents, which it
 // does not list. It stays a lead on Claude Code in the session list, in its
 // file, and when a daemon started after a crash reopens it. Its commands name
 // the session each time.
@@ -337,10 +341,11 @@ async fn a_lead_opens_and_reopens_on_claude_code() {
     let lead = json!({
         "lead": true,
         "names": true,
+        "scripted": true,
         "tools": ["Bash", "Edit", "Glob", "Grep", "Read", "TodoWrite", "WebFetch", "WebSearch", "Write"],
         "refused": ["Task", "Agent"],
         "effort": "high",
-        "served": ["process", "questionnaire", "sessions", "workflow"],
+        "served": ["codemode", "process", "questionnaire", "sessions"],
     });
     let mut given = [
         stage.given(1, "session/new"),

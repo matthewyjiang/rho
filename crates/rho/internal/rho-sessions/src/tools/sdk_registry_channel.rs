@@ -48,7 +48,10 @@ impl AppToolSet {
         self.add_bundle(channel_shell::bundle(channel.clone(), max_output_bytes));
         for bundle in web::sdk_bundles(
             config,
-            &AgentCapabilities::all_host_tools(),
+            (
+                &AgentCapabilities::all_host_tools(),
+                /*scripts_only*/ &AgentCapabilities::default(),
+            ),
             rho_sdk::ProcessEnvironment::Empty.into(),
             self.web_access.clone(),
             self.credentials(),

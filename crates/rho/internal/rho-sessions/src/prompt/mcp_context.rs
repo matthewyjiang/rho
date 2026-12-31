@@ -6,8 +6,27 @@
 /// system prompt names them: one line per bundle of them
 /// (`ToolBundle::script_only_summary`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ScriptOnlyTools {
+pub struct ScriptOnlyTools {
     pub(crate) summaries: Vec<String>,
+}
+
+impl ScriptOnlyTools {
+    /// The "More tools" section, for a model that calls rho's tool `<name>`
+    /// as `called(<name>)`; empty without such tools.
+    pub(super) fn section(&self, called: impl Fn(&str) -> String) -> String {
+        if self.summaries.is_empty() {
+            return String::new();
+        }
+        let mut text = format!(
+            "\n\n# More tools\n\nCall these through `{}` with `call_tool(name, args)`; `{}` gives their schemas:\n",
+            called("codemode"),
+            called("tool_search"),
+        );
+        for summary in &self.summaries {
+            text.push_str(&format!("- {summary}\n"));
+        }
+        text
+    }
 }
 
 /// Stable context for the tools a session reaches only through `codemode`,
@@ -18,14 +37,7 @@ pub(crate) fn tool_sources_context(
     openapi: &crate::tools::openapi::report::OpenApiReport,
     built_ins: &ScriptOnlyTools,
 ) -> String {
-    let mut text = String::new();
-    if !built_ins.summaries.is_empty() {
-        text.push_str("\n\n# More tools\n\nCall these through `codemode` with `call_tool(name, args)`; `tool_search` gives their schemas:\n");
-        for summary in &built_ins.summaries {
-            text.push_str(&format!("- {summary}\n"));
-        }
-    }
-    text + &mcp_context(mcp) + &openapi.prompt_context()
+    built_ins.section(str::to_owned) + &mcp_context(mcp) + &openapi.prompt_context()
 }
 
 /// Stable MCP prompt context.

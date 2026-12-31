@@ -420,7 +420,8 @@ impl AcpTurns {
     /// showed before a handoff moved it to the agent, if one did, what the
     /// agent showed in the turns before, from its attach journal, then how
     /// the job's last turn ended, which a new session has none of. The
-    /// surfaces the journal shows go to the served `ui` tool too.
+    /// checklist and the surfaces the journal shows go to the served `todo`
+    /// and `ui` tools too.
     pub(super) fn opening_feed(&mut self, job: &JobRecord) -> Feed {
         let last = job.moved();
         let feed = Feed::new(
@@ -442,7 +443,7 @@ impl AcpTurns {
                 Ok(events) => {
                     publish_journal(&feed, &events, last_turn::of_job(job).as_ref());
                     if let Some(tools) = self.served() {
-                        tools.restore_surfaces(&events);
+                        tools.restore(&events);
                     }
                 }
                 Err(error) => tracing::warn!(

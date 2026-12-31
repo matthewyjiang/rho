@@ -38,19 +38,28 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   which blocks on a FIFO the test writes once the turn ended), and replies
   `rho-claude-tools-done`.
 - `session_tools_plan.json`: `session_tools.json`'s setup, for a session a
-  person opened in Plan. Its one turn asks to leave plan mode (tool call
+  person opened in Plan. Its one turn lists rho's `bash`, `read_file` and
+  `workflow`, those a `codemode` script finds, before and after it asks to
+  leave plan mode (tool call
   `toolu_plan`, kind `switch_mode`, plan `Run the command`, with
   `allow_once` and `reject_once` options), then calls the served `process`
   to start `cat gate > served-planned` (tool call `toolu_rho_run`, gated as
   in `session_tools.json`), and replies `rho-claude-planned-done`.
+- `session_tools_script.json`: `session_tools.json`'s setup. Its one turn
+  calls the served `codemode` (tool call `toolu_rho_script`), whose script
+  runs `touch denied` and then `touch ran` with rho's `bash`, asks one `color`
+  question, waits on a `ui` surface `merge`, and returns whether each command
+  and the `ui` call failed, and the answer. It then
+  calls `bash` directly, which it is not declared, and replies
+  `rho-claude-script-done`.
 - `session_tools_ui.json`: `session_tools.json`'s setup. Its one turn
   announces a call of the served `ui` (tool call `toolu_rho_ui`, titled
   `mcp__rho__ui`, kind `other`, named in `_meta.claudeCode.toolName` as
   claude-agent-acp names an MCP tool), calls it to show a `Merge` button on
   surface `merge` and wait for the person's action, ends its own card of
   the call `completed` once the call returned, then announces and calls the
-  served `rho` (`action: info`, tool call `toolu_rho_rho`, titled and named
-  `mcp__rho__rho`), a call that returns at once, and ends its own card of it
+  served `tool_search` (tool call `toolu_rho_search`, titled and named
+  `mcp__rho__tool_search`), a call that returns at once, and ends its own card of it
   `completed`, with the text `the agent's own result`, as the next message
   after the call's reply. Last, it calls `ui` for the Express notation
   (`notation: true`, tool call `toolu_rho_notation`). It replies

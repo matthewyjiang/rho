@@ -13,13 +13,21 @@
 //! ([`ServedTools::turn`]), and rewired when the agent leaves plan mode
 //! mid-turn ([`TurnTools::leave_plan`]).
 //!
-//! The agent gets `questionnaire`, `process`, `agent` and `agents`,
-//! `sessions` without recall (it compacts its own context), `workflow`,
-//! `rho`, `skill`, the browser tools, the pull request links,
-//! `fetch_content` and `get_search_content`, and `ui` where the session's
-//! clients draw A2UI surfaces, as a Rho session gets it. It keeps its own
-//! files, shell, web search and plan. What needs rho's own loop (`codemode`,
-//! `tool_search`, plan exit, MCP reloads) stays out. What needs the daemon
+//! The agent has one tool per job. It is declared rho's `questionnaire`,
+//! `process`, `agent` and `agents`, `sessions` without recall (it compacts
+//! its own context), `skill`, and `ui` where the session's clients draw A2UI
+//! surfaces, beside `codemode` and `tool_search`, through which it finds and
+//! calls the rest, as a Rho session's model does ([`AppToolSet::declared`]):
+//! `workflow`, `rho`, the browser tools, the pull request links and
+//! `get_search_content`. It keeps its own files, shell, web search, page
+//! reader and checklist: rho's file and shell tools and `fetch_content` are
+//! for its scripts alone (`agent::scripts_only`), the former only in a mode
+//! that lets it run commands, and `todo` stays out. agy, which has no page
+//! reader or checklist, is declared rho's `fetch_content` and `todo`, whose
+//! checklist shows as the session's plan. A script's calls run on the
+//! session's tool host too, so they ask and are refused as the agent's own
+//! calls of the same tools. What needs rho's own loop (plan exit, MCP
+//! reloads) stays out. What needs the daemon
 //! to wake the idle session (`watch_pull_request`) is served only where its
 //! client takes the turns the daemon starts (`idle_wake: turn`), as for a
 //! Rho session: there the session also hears of the turns its `sessions`
@@ -31,9 +39,10 @@
 //! beyond the session is served only to a definition that gives the agent
 //! the same reach ([`Reach`], `agent/served.rs`). What runs any command or starts
 //! agents or sessions that do (`process`, `agent`, `agents`, `sessions`,
-//! `workflow`, the browser) needs commands: Claude's `Bash`, listed bare,
-//! or agy's `run_command`; `get_search_content`, which reads what the web
-//! gave, needs web reads: Claude's `WebFetch` or agy's `search_web`;
+//! `workflow`, the browser, rho's files and shell) needs commands: Claude's
+//! `Bash`, listed bare, or agy's `run_command`; `get_search_content`, which
+//! reads what the web gave, needs web reads: Claude's `WebFetch` or agy's
+//! `search_web`;
 //! `fetch_content`, which also reads GitHub signed in with the session's
 //! token and clones with `git`, needs both.
 //!
@@ -54,13 +63,19 @@
 //! its definition lists, and its `questionnaire` passes the form up and
 //! returns at once (see `self_questions.rs`), as on rho's loop.
 
-use std::{collections::HashMap, ffi::OsString, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use rho_protocol::ToolContent;
 use rho_sdk::{
     hooks::HookDispatcher,
     tool::{Tool, ToolInvocationSource},
-    ApprovalRequestReceiver, ApprovalSession, SessionId, ToolHost, Workspace,
+    ApprovalRequestReceiver, ApprovalSession, CapabilityKind, PolicyDecision, SessionId, ToolHost,
+    Workspace,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -71,6 +86,7 @@ use super::{
 };
 use rho_other_agents::{
     acp_runtime::agent_tools::{AgentTools, McpToolNaming},
+    agent_runtime::AgentRuntime,
     cli_runtime::PromptKind,
     permission::PermissionMode,
     run_artifacts::AttachmentEvent,
@@ -79,8 +95,8 @@ use rho_pull_requests::PullRequestInbox;
 use rho_sessions::{
     added_dirs::AddedDirs,
     agent::{
-        antigravity_reach, claude_reach, served_within, AgentCapabilities, ClaudeNames, Reach,
-        RhoTools, ToolCapability,
+        antigravity_reach, claude_reach, scripts_only, served_within, AgentCapabilities,
+        ClaudeNames, Reach, RhoTools, ToolCapability,
     },
     app::{
         agent_binding::{BoundRuntime, ExternalAgent},
@@ -119,16 +135,18 @@ pub(super) use calls::{ServedApproval, ServedAsk, ServedQuestion};
 use calls::{ToolsByName, TurnCalls, TurnHost};
 use cards::CardScope;
 
-/// What the agent of a definition that grants `reach` is served of
-/// `available`, the host tools the session's config leaves it, on clients
-/// that show `questions` or not: no wider grant than its definition's.
+/// What the agent on `runtime` of a definition that grants `reach` is
+/// served of `available`, the host tools the session's config leaves it, on
+/// clients that show `questions` or not: no wider grant than its
+/// definition's.
 fn served_capabilities(
+    runtime: AgentRuntime,
     available: &AgentCapabilities,
     questions: QuestionSupport,
     reach: &[Reach],
 ) -> AgentCapabilities {
     AgentCapabilities::new(
-        served_within(reach)
+        served_within(runtime, reach)
             .filter(|capability| available.contains(capability))
             .filter(|capability| match questions {
                 QuestionSupport::Available => true,
@@ -218,7 +236,7 @@ impl ToolsSetup<'_> {
         } = self;
         let cwd = file.cwd().to_path_buf();
         let available = rho_tools.of(available);
-        let capabilities = served_capabilities(&available, questions, &reach);
+        let capabilities = served_capabilities(agent.runtime(), &available, questions, &reach);
         let left_out = rho_tools.left_out(&capabilities);
         if !left_out.is_empty() {
             tracing::info!(
@@ -243,6 +261,7 @@ impl ToolsSetup<'_> {
         let tracker = WorkflowRunTracker::new();
         let inbox = services.pull_requests.inbox(id, &cwd);
         let options = ToolSetOptions::new(capabilities)
+            .scripts_only(scripts_only(agent.runtime()))
             .caller(ToolCaller::ExternalAgent(idle))
             .environment(environment.clone())
             .surfaces(surfaces)
@@ -306,7 +325,7 @@ impl ToolsSetup<'_> {
             receiver
         });
         set.workflow_tracker().bind_parent_session(id.to_string());
-        let served: Vec<Arc<dyn Tool>> = set.tools().to_vec();
+        let served = set.declared();
         let listed: Arc<[rmcp::model::Tool]> = served.iter().map(listed).collect();
         // A description past what the agent keeps reaches the model cut;
         // the `agent` tool's lists the user's agents, which can run past it.
@@ -336,6 +355,7 @@ impl ToolsSetup<'_> {
         let cards = CardScope {
             cwd: cwd.clone(),
             links: LinkSources::new(set.processes().cloned(), set.subagents().cloned()),
+            plan: Arc::new(Mutex::new(set.plan())),
         };
         Ok(Some(ServedTools {
             cards,
@@ -466,6 +486,7 @@ pub(super) type TurnBackground = (TurnDelivery, TurnMailbox);
 pub(super) struct ServedTools {
     /// Owns the tools and what they started.
     set: AppToolSet,
+    /// Those the agent is declared, which it may call.
     served: Vec<Arc<dyn Tool>>,
     listed: Arc<[rmcp::model::Tool]>,
     by_name: ToolsByName,
@@ -542,6 +563,7 @@ impl ServedTools {
         };
         ServedToolGuide {
             tools,
+            script_only: self.set.script_only_tools(),
             skills,
             questions: match self.report {
                 Some(_) => QuestionWait::PassedUp,
@@ -648,6 +670,10 @@ impl ServedTools {
         if let Some(manager) = self.set.subagents() {
             manager.update_permission_mode(mode);
         }
+        self.set.offer_files_and_shell(!matches!(
+            mode.decision_for(CapabilityKind::Process),
+            PolicyDecision::Deny { .. }
+        ));
         let permission = match self.wired.take() {
             Some(Wired { mut permission, .. }) => {
                 permission.take(moved);
@@ -701,9 +727,22 @@ impl ServedTools {
         &self.set
     }
 
-    /// Has `ui` hold the surfaces a journal's `events` showed, so that it
-    /// takes actions on them and updates to them.
-    pub(super) fn restore_surfaces(&self, events: &[AttachmentEvent]) {
+    /// Has the tools hold what a journal's `events` showed of them: `todo`
+    /// the checklist, so that a later call can change items of it, and `ui`
+    /// the surfaces, so that it takes actions on them and updates to them.
+    pub(super) fn restore(&self, events: &[AttachmentEvent]) {
+        let plan = events.iter().rev().find_map(|event| match event {
+            AttachmentEvent::Plan(entries) => Some(entries),
+            _ => None,
+        });
+        // Without `todo`, the plan is the agent's own.
+        if let (true, Some(entries)) = (self.by_name.contains_key("todo"), plan) {
+            self.cards
+                .plan
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .restore(entries.clone());
+        }
         let Some(surfaces) = self.set.surfaces() else {
             return;
         };

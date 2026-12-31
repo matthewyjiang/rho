@@ -1,18 +1,79 @@
-//! Whose loop calls a tool set's tools, and how results reach it.
+//! Whose loop calls a tool set's tools, how results reach it, and what a
+//! host that serves the tools to an agent on another runtime reads of them.
 
-/// Whose loop calls a tool set's tools, which decides the tools that only
-/// rho's own loop can use.
+use std::sync::Arc;
+
+use rho_sdk::tool::Tool;
+
+use crate::{
+    agent::{is_file_or_shell, AgentCapabilities, ToolCapability},
+    app::session_events::SentPlan,
+    config::{CodemodeMode, Config},
+};
+
+/// Whose loop calls a tool set's tools, which decides how they are declared
+/// and which only rho's own loop can use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ToolCaller {
-    /// Rho's own loop: it gets the orchestration tools (`codemode`,
-    /// `tool_search`) and recall of the tool results its compaction elided.
+    /// Rho's own loop: it gets recall of the tool results its compaction
+    /// elided.
     #[default]
     RhoLoop,
     /// An agent on another runtime that rho serves the tools to over MCP:
-    /// it orchestrates and compacts on its own, so it gets neither the
-    /// orchestration tools nor recall. The results of the background work
-    /// its tools start reach it as [`IdleDelivery::clause`] says.
+    /// it compacts on its own, so it gets no recall, and the tools it gets
+    /// beside `codemode` stay declared whatever the config's mode, which
+    /// is about rho's own loop. The results of the background work its
+    /// tools start reach it as [`IdleDelivery::clause`] says.
     ExternalAgent(IdleDelivery),
+}
+
+impl ToolCaller {
+    /// How `codemode` presents the other tools to it under `config`.
+    pub(super) fn codemode_mode(self, config: &Config) -> CodemodeMode {
+        match self {
+            Self::RhoLoop => config.codemode.mode,
+            Self::ExternalAgent(_) => CodemodeMode::On,
+        }
+    }
+}
+
+impl super::ToolSetOptions {
+    /// Those of the tools the model reaches only through `codemode`, as an
+    /// agent on another runtime does those it has its own of
+    /// ([`crate::agent::scripts_only`]): file, shell and web tools alone.
+    pub fn scripts_only(mut self, capabilities: AgentCapabilities) -> Self {
+        self.scripts_only = capabilities;
+        self
+    }
+}
+
+/// What a host that serves the tools to [`ToolCaller::ExternalAgent`] reads
+/// of them, as rho's runtime builder does for its own loop.
+impl super::AppToolSet {
+    /// The tools the agent is declared. The rest it reaches only through
+    /// `codemode`.
+    pub fn declared(&self) -> Vec<Arc<dyn Tool>> {
+        let visibility = self.tool_visibility();
+        self.inventory
+            .named_tools()
+            .filter(|(name, _)| visibility.is_advertised(name))
+            .map(|(_, tool)| Arc::clone(tool))
+            .collect()
+    }
+
+    /// Whether scripts may find and call rho's file and shell tools: only
+    /// where the agent's permission mode lets it run commands. Unlike
+    /// rho's own loop, the agent plans with its own.
+    pub fn offer_files_and_shell(&self, offered: bool) {
+        self.code_mode().limit_to(move |name| {
+            offered || !is_file_or_shell(&ToolCapability::parse(name.to_owned()))
+        });
+    }
+
+    /// The checklist its `todo` keeps, as the plan clients are sent.
+    pub fn plan(&self) -> SentPlan {
+        SentPlan::new(self.todo_state())
+    }
 }
 
 /// How the results of the background work a tool starts reach

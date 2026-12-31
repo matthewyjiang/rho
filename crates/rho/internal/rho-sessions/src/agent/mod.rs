@@ -53,7 +53,8 @@ pub(crate) use one_shot::*;
 pub use parser::{parse_definition, parse_tools_list_text};
 pub use rho_providers::reasoning::ReasoningLevel;
 pub(crate) use serializer::serialize_definition;
-pub use served::{antigravity_reach, claude_reach, served_within, Reach};
+pub(crate) use served::is_file_or_shell;
+pub use served::{antigravity_reach, claude_reach, scripts_only, served_within, Reach};
 
 #[cfg(test)]
 use internal::internal_definitions;

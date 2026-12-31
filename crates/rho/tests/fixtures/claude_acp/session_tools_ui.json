@@ -98,16 +98,16 @@
         "step": "update",
         "update": {
           "sessionUpdate": "tool_call",
-          "toolCallId": "toolu_rho_rho",
-          "title": "mcp__rho__rho",
+          "toolCallId": "toolu_rho_search",
+          "title": "mcp__rho__tool_search",
           "kind": "other",
           "status": "pending",
           "rawInput": {
-            "action": "info"
+            "query": "workflow"
           },
           "_meta": {
             "claudeCode": {
-              "toolName": "mcp__rho__rho"
+              "toolName": "mcp__rho__tool_search"
             }
           }
         }
@@ -117,13 +117,13 @@
         "envelope": {
           "serverId": "$server",
           "sessionId": "$session",
-          "toolCallId": "toolu_rho_rho",
-          "requestId": "rho",
+          "toolCallId": "toolu_rho_search",
+          "requestId": "search",
           "method": "tools/call",
           "params": {
-            "name": "rho",
+            "name": "tool_search",
             "arguments": {
-              "action": "info"
+              "query": "workflow"
             },
             "_meta": {
               "io.modelcontextprotocol/protocolVersion": "2026-07-28"
@@ -135,7 +135,7 @@
         "step": "update",
         "update": {
           "sessionUpdate": "tool_call_update",
-          "toolCallId": "toolu_rho_rho",
+          "toolCallId": "toolu_rho_search",
           "status": "completed",
           "content": [
             {
@@ -148,7 +148,7 @@
           ],
           "_meta": {
             "claudeCode": {
-              "toolName": "mcp__rho__rho"
+              "toolName": "mcp__rho__tool_search"
             }
           }
         }

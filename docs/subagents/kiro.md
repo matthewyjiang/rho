@@ -54,7 +54,7 @@ Each run sends Kiro an agent of Rho's, `rho-fenced-agent`, whose tools and permi
 | Bypass | all | everything | - | - |
 | Auto, Allow edits | - | - | - | the run |
 
-Supervised needs someone to ask, so it runs only in a session you open yourself. Rho answers each request once and never picks one of Kiro's "always" options. An approval for the session covers the same thing on the same file, the same command in the same folder, or the same MCP tool, and nothing else: allowing a write to a file doesn't allow deleting it. Sub-agents, and tools Rho doesn't know, ask every time. Rho's own tools follow Rho's policy for the mode.
+Supervised needs someone to ask, so it runs only in a session you open yourself. Rho answers each request once and never picks one of Kiro's "always" options. An approval for the session covers the same thing on the same file, the same command in the same folder, or the same MCP tool, and nothing else: allowing a write to a file doesn't allow deleting it. Sub-agents, and tools Rho doesn't know, ask every time. Rho's own tools follow Rho's policy for the mode, called directly or from a [`codemode`](/tools-workspace/codemode) script.
 
 Before the first prompt, Rho checks that Kiro runs Rho's agent. Kiro accepts an unknown agent and quietly falls back to its default one, so the run fails, with nothing sent to the model, unless Kiro reports Rho's agent as the current one. The run also fails if Kiro leaves that agent later, or if it offers tools that change files or run commands in Plan.
 

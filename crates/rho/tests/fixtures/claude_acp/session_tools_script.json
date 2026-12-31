@@ -1,0 +1,88 @@
+{
+  "modes": [
+    "default",
+    "acceptEdits",
+    "plan",
+    "auto",
+    "bypassPermissions"
+  ],
+  "mcp_over_acp": true,
+  "setup_mcp": [
+    {
+      "serverId": "$server",
+      "requestId": "discover",
+      "method": "server/discover",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+        }
+      }
+    },
+    {
+      "serverId": "$server",
+      "requestId": "list",
+      "method": "tools/list",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+        }
+      }
+    }
+  ],
+  "turns": [
+    [
+      {
+        "step": "mcp",
+        "envelope": {
+          "serverId": "$server",
+          "sessionId": "$session",
+          "toolCallId": "toolu_rho_script",
+          "requestId": "script",
+          "method": "tools/call",
+          "params": {
+            "name": "codemode",
+            "arguments": {
+              "script": "denied = call_tools([(\"bash\", {\"command\": \"touch denied\"})])[0]\nran = call_tools([(\"bash\", {\"command\": \"touch ran\"})])[0]\nasked = call_tool(\"questionnaire\", {\"questions\": [{\"id\": \"color\", \"question\": \"Which color?\", \"type\": \"choice\", \"choices\": [\"Red\", \"Blue\"]}]})\nshown = call_tool(\"ui\", {\"express\": 'root = Collapsible(\"Merge?\", Text(\"It is green.\"), actions=[Button(Text(\"Merge\"), action=Event(\"merge\", {branch: \"fix\"}))], waits=true)', \"surface\": \"merge\", \"wait\": True})\nresult = [denied[\"is_error\"], ran[\"is_error\"], shown[\"is_error\"], json.decode(asked[\"content\"])[\"answers\"]]"
+            },
+            "_meta": {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+            }
+          }
+        }
+      },
+      {
+        "step": "mcp",
+        "envelope": {
+          "serverId": "$server",
+          "sessionId": "$session",
+          "toolCallId": "toolu_rho_lazy",
+          "requestId": "lazy",
+          "method": "tools/call",
+          "params": {
+            "name": "bash",
+            "arguments": {
+              "command": "touch direct"
+            },
+            "_meta": {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-claude-script-done"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ]
+}

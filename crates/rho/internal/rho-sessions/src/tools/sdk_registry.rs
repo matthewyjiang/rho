@@ -63,6 +63,8 @@ impl DelegationConfig {
 #[derive(Clone)]
 pub struct ToolSetOptions {
     capabilities: AgentCapabilities,
+    /// Those of `capabilities` reached only through `codemode`.
+    scripts_only: AgentCapabilities,
     advisor: Option<AdvisorSessionStore>,
     delegation: Option<DelegationConfig>,
     workflow: Option<Arc<dyn super::workflow::WorkflowToolService>>,
@@ -88,6 +90,7 @@ impl ToolSetOptions {
     pub fn new(capabilities: AgentCapabilities) -> Self {
         Self {
             capabilities,
+            scripts_only: AgentCapabilities::default(),
             advisor: None,
             delegation: None,
             workflow: None,
@@ -342,6 +345,7 @@ impl AppToolSet {
     ) -> Self {
         let ToolSetOptions {
             capabilities,
+            scripts_only,
             advisor,
             delegation,
             workflow,
@@ -379,14 +383,16 @@ impl AppToolSet {
             )
         });
         tool_set.processes = processes.as_ref().map(|bundle| bundle.manager_handle());
-        tool_set.add_bundle(super::coding::sdk_bundle(
+        for bundle in super::coding::sdk_bundles(
             config,
-            &capabilities,
+            (&capabilities, &scripts_only),
             process_environment.clone(),
             tool_set.checkpoint_tracker.clone(),
             tool_set.seen_files.clone(),
             tool_set.processes.clone(),
-        ));
+        ) {
+            tool_set.add_bundle(bundle);
+        }
         if let Some(bundle) = processes {
             tool_set.add_bundle(bundle);
         }
@@ -506,7 +512,7 @@ impl AppToolSet {
         let web_access = tool_set.web_access.clone();
         for bundle in super::web::sdk_bundles(
             config,
-            &capabilities,
+            (&capabilities, &scripts_only),
             process_environment,
             web_access,
             tool_set.credentials(),
@@ -536,16 +542,11 @@ impl AppToolSet {
             tool_set.add_bundle(bundle);
         }
 
-        tool_set.code_mode().set_mode(config.codemode.mode);
-        match caller {
-            ToolCaller::RhoLoop => {
-                let orchestration = tool_set.code_mode().orchestration_tools();
-                tool_set
-                    .inventory
-                    .extend(&orchestration, ContextExposure::Direct);
-            }
-            ToolCaller::ExternalAgent(_) => {}
-        }
+        tool_set.code_mode().set_mode(caller.codemode_mode(config));
+        let orchestration = tool_set.code_mode().orchestration_tools();
+        tool_set
+            .inventory
+            .extend(&orchestration, ContextExposure::Direct);
 
         tool_set
     }
@@ -732,7 +733,7 @@ impl AppToolSet {
 
     /// The built-in tools the session reaches only through `codemode`, for
     /// its system prompt.
-    pub(crate) fn script_only_tools(&self) -> crate::prompt::ScriptOnlyTools {
+    pub fn script_only_tools(&self) -> crate::prompt::ScriptOnlyTools {
         crate::prompt::ScriptOnlyTools {
             summaries: self
                 .bundles

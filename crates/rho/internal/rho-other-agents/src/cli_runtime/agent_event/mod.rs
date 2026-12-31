@@ -7,7 +7,7 @@ mod tool_cards;
 use agent_client_protocol::v1::schema::{SessionUpdate, StopReason, ToolCall, ToolCallId};
 use rho_protocol::{
     display::{Presentation, ToolCard},
-    ToolContent,
+    PlanEntry, ToolContent,
 };
 
 /// Protocol-level vocabulary for external agents, rendered into artifact-level
@@ -37,6 +37,12 @@ pub enum AgentEvent {
     /// shows on another call's, as an `await` of the stdio bridge waits on
     /// a call that drew its own.
     ServedHidden(ToolCallId),
+    /// A call the agent made none of its own for, as one a script of a
+    /// served call made, drew `card`, under its id `call`.
+    ServedBeside { call: ToolCallId, card: ServedCard },
+    /// The checklist the served tools keep for the agent, whole, which is
+    /// the session's plan.
+    ServedPlan(Vec<PlanEntry>),
 }
 
 /// What one served call draws, as a Rho session draws its call of the same
