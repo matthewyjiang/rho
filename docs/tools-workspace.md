@@ -45,7 +45,7 @@ Additional tools:
 | `navigate` and the other [browser tools](#browser) | Load, read, and screenshot pages in a headless browser the daemon runs |
 | `workflow` | Validate, freeze, run, inspect, cancel, or resume a durable workflow |
 | `skill` | Load a skill into the session |
-| `rho` | Read-only harness diagnostics, including an agent definition check (`agents`) |
+| `rho` | Read-only harness diagnostics, including live settings (`settings`) and an agent definition check (`agents`) |
 | `todo` | Replace or change the session task checklist shown in the transcript and `/todo` |
 | `sessions` | Search and read prior session evidence without resuming it |
 | `ui` | Show the user a form, a choice, or a result card, in a client that draws [surfaces](#surfaces) |

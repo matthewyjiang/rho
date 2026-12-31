@@ -25,7 +25,7 @@ pub(super) fn sdk_bundle(
             max_output_bytes,
             project_trust,
         ))],
-        "`rho`: inspect the running harness: its identity, context use, compaction, prompt sources, tools, hooks, config and agent definitions",
+        "`rho`: inspect the running harness: its identity, context use, compaction, prompt sources, tools, hooks, config, settings, and agent definitions",
     )
 }
 
@@ -59,7 +59,7 @@ impl SdkRho {
     }
 
     fn execute(&self, args: Args, cwd: Option<&Path>) -> Result<ToolOutput, SdkToolError> {
-        respond(&self.diagnostics, &args.action, cwd, self.project_trust)
+        respond(&self.diagnostics, &args, cwd, self.project_trust)
             .map(|content| {
                 ToolOutput::text(rho_tools::tool::truncate(content, self.max_output_bytes))
             })
@@ -100,15 +100,23 @@ impl SdkTool for SdkRho {
 }
 
 /// Answers one action: `agents` from disk for `cwd`, project ones under
-/// `project_trust`, the rest from the diagnostics snapshot.
+/// `project_trust`, `settings` from `config_wire::agent_schema()` and live
+/// `agent_values`, and the rest from the diagnostics snapshot.
 fn respond(
     diagnostics: &RuntimeDiagnostics,
-    action: &str,
+    args: &Args,
     cwd: Option<&Path>,
     project_trust: ProjectTrusts,
 ) -> Result<String, String> {
-    if action != crate::diagnostics::AGENTS_ACTION {
-        return diagnostics.response(action);
+    validate_args(args)?;
+    if args.action == crate::diagnostics::SETTINGS_ACTION {
+        return diagnostics.settings_report(
+            clean_filter(args.category.as_deref()),
+            clean_filter(args.query.as_deref()),
+        );
+    }
+    if args.action != crate::diagnostics::AGENTS_ACTION {
+        return diagnostics.response(&args.action);
     }
     let cwd = cwd.ok_or("rho agents action requires a workspace")?;
     let home = rho_other_agents::paths::home_dir();
@@ -121,6 +129,22 @@ fn respond(
     serde_json::to_string_pretty(&report).map_err(|error| error.to_string())
 }
 
+fn clean_filter(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|text| !text.is_empty())
+}
+
+fn validate_args(args: &Args) -> Result<(), String> {
+    if !crate::diagnostics::supports_action(&args.action) {
+        return Err(crate::diagnostics::unsupported_action_error(&args.action));
+    }
+    if args.action != crate::diagnostics::SETTINGS_ACTION
+        && (args.category.is_some() || args.query.is_some())
+    {
+        return Err("category and query are only supported with action 'settings'".into());
+    }
+    Ok(())
+}
+
 fn metadata() -> ToolMetadata {
     ToolMetadata::new().operation(OperationKind::Read)
 }
@@ -128,14 +152,9 @@ fn metadata() -> ToolMetadata {
 fn parse_args(arguments: serde_json::Value) -> Result<Args, SdkToolError> {
     let args: Args = serde_json::from_value(arguments)
         .map_err(|error| SdkToolError::new(ToolErrorKind::InvalidArguments, error.to_string()))?;
-    if crate::diagnostics::supports_action(&args.action) {
-        Ok(args)
-    } else {
-        Err(SdkToolError::new(
-            ToolErrorKind::InvalidArguments,
-            crate::diagnostics::unsupported_action_error(&args.action),
-        ))
-    }
+    validate_args(&args)
+        .map_err(|message| SdkToolError::new(ToolErrorKind::InvalidArguments, message))?;
+    Ok(args)
 }
 
 pub struct Rho {
@@ -156,13 +175,17 @@ impl Rho {
 #[derive(Deserialize)]
 struct Args {
     action: String,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
 }
 
 impl Tool for Rho {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "rho".into(),
-            description: "Inspect the running Rho harness. Request only what you need: info returns runtime identity; context returns token usage; compaction returns context accounting, thresholds, and the last automatic-compaction decisions; prompt_sources returns source paths and byte contributions without contents; tools returns available tool names; hooks returns sanitized hook configuration and activity; config returns sanitized live configuration; agents rereads agent definition files and returns their save directories, each loaded agent's path, and any invalid file with its field and error."
+            description: "Inspect the running Rho harness. Request only what you need: info returns runtime identity; context returns token usage; compaction returns context accounting, thresholds, and the last automatic-compaction decisions; prompt_sources returns source paths and byte contributions without contents; tools returns available tool names; hooks returns sanitized hook configuration and activity; config returns sanitized live configuration; settings returns every agent setting from the schema with live values (omit filters for a short list of categories, keys, values, and file-only tables; pass category or query for descriptions, allowed values, defaults, and when changes apply); agents rereads agent definition files and returns their save directories, each loaded agent's path, and any invalid file with its field and error."
                 .into(),
             input_schema: serde_json::json!({
                 "type": "object",
@@ -171,6 +194,14 @@ impl Tool for Rho {
                         "type": "string",
                         "description": "Read-only diagnostics action",
                         "enum": crate::diagnostics::ACTIONS
+                    },
+                    "category": {
+                        "type": "string",
+                        "description": "For action 'settings': filter to one settings category id or label (e.g. models, agent, context, tools, git, notifications, providers)"
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "For action 'settings': case-insensitive search word matching setting keys, labels, descriptions, choices, or file-only tables"
                     }
                 },
                 "required": ["action"],
@@ -187,13 +218,8 @@ impl Tool for Rho {
     ) -> AppToolFuture<'a> {
         Box::pin(async move {
             let args: Args = serde_json::from_value(args)?;
-            let content = respond(
-                &self.diagnostics,
-                &args.action,
-                Some(&ctx.cwd),
-                self.project_trust,
-            )
-            .map_err(ToolError::Message)?;
+            let content = respond(&self.diagnostics, &args, Some(&ctx.cwd), self.project_trust)
+                .map_err(ToolError::Message)?;
             Ok(ToolResult::succeeded(id, content))
         })
     }

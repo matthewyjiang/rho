@@ -644,6 +644,62 @@ description: "a \"quoted\" description"
         }
     }
 
+    // Covers: every docs URL linked from built-in skills and `file_only`
+    // settings metadata resolves to an existing markdown page under `docs/`.
+    // Owner: embedded skill and settings doc links.
+    #[test]
+    fn builtin_skill_and_settings_doc_links_exist() {
+        const DOCS_PREFIX: &str = "https://matthewyjiang.github.io/rho/";
+        let docs_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../docs");
+        assert!(
+            docs_root.is_dir(),
+            "expected docs directory at {}",
+            docs_root.display()
+        );
+
+        let mut routes: Vec<(String, String)> = Vec::new();
+        for skill in builtin_skills() {
+            let mut rest = skill.contents.as_str();
+            while let Some(index) = rest.find(DOCS_PREFIX) {
+                let after = &rest[index + DOCS_PREFIX.len()..];
+                let end = after
+                    .find(|ch: char| {
+                        ch.is_whitespace() || matches!(ch, '`' | ')' | ']' | '"' | '\'' | ',' | ';')
+                    })
+                    .unwrap_or(after.len());
+                let raw = after[..end].trim_end_matches('.');
+                routes.push((format!("skill {}", skill.name), raw.to_owned()));
+                rest = &after[end..];
+            }
+        }
+        assert!(
+            !routes.is_empty(),
+            "expected at least one docs URL in embedded built-in skills"
+        );
+
+        for table in crate::config::agent_schema().schema.file_only {
+            let route = table
+                .docs
+                .strip_prefix(DOCS_PREFIX)
+                .or_else(|| table.docs.strip_prefix('/'))
+                .unwrap_or(&table.docs);
+            routes.push((format!("file_only {}", table.key), route.to_owned()));
+        }
+
+        for (source, raw_route) in routes {
+            let page = raw_route.split('#').next().unwrap_or("").trim_matches('/');
+            assert!(!page.is_empty(), "{source} links to empty docs route");
+            let md = docs_root.join(format!("{page}.md"));
+            let index_md = docs_root.join(page).join("index.md");
+            assert!(
+                md.is_file() || index_md.is_file(),
+                "{source} links to `{raw_route}`, but neither {} nor {} exists",
+                md.display(),
+                index_md.display()
+            );
+        }
+    }
+
     /// Asserts the discovered skills are exactly the built-ins, minus the one
     /// rejected skill. Derived from `builtin_skills()` so this stays correct
     /// as built-ins are added or removed without editing every rejection test.

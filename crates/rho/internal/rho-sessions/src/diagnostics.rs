@@ -1,13 +1,18 @@
 use std::{
+    collections::BTreeMap,
     num::NonZeroUsize,
     sync::{Arc, RwLock},
 };
 
+use rho_protocol::{SettingEntry, SettingKey};
 use serde::{Serialize, Serializer};
 
 #[path = "diagnostics_compaction.rs"]
 mod compaction;
 pub(crate) use compaction::{CompactionContext, CompactionDiagnostics};
+
+#[path = "diagnostics_settings.rs"]
+mod settings;
 
 use crate::compaction_metrics::{CompactionMetrics, CompactionRecord, ToolFingerprint};
 
@@ -26,8 +31,13 @@ pub(crate) const ACTIONS: &[&str] = &[
     "tools",
     "hooks",
     "config",
+    SETTINGS_ACTION,
     AGENTS_ACTION,
 ];
+
+/// Full agent settings schema paired with live values, optionally filtered by
+/// category or search query.
+pub(crate) const SETTINGS_ACTION: &str = "settings";
 
 /// Rediscovers agent definitions from disk for the session workspace, so the
 /// `rho` tool answers it with the workspace instead of the snapshot.
@@ -160,6 +170,9 @@ struct RuntimeState {
     prompt_sources: Vec<crate::prompt::PromptSource>,
     tools: Vec<String>,
     config: SanitizedConfig,
+    /// Live setting values from `config_wire::agent_values`.
+    #[serde(skip)]
+    settings: BTreeMap<SettingKey, SettingEntry>,
     /// Live hook state, absent until a session installs a hook runtime.
     #[serde(skip)]
     hooks: Option<crate::hooks::HookInspector>,
@@ -201,6 +214,7 @@ impl RuntimeDiagnostics {
                 prompt_sources: Vec::new(),
                 tools: Vec::new(),
                 config: config.into(),
+                settings: settings::snapshot(config),
                 hooks: None,
             })),
         }
@@ -303,6 +317,7 @@ impl RuntimeDiagnostics {
         let levels = config.levels.own();
         state.config.compact_threshold_percent = levels.map(|percents| percents.threshold);
         state.config.compact_target_percent = levels.map(|percents| percents.target);
+        settings::update_compaction(&mut state.settings, config);
     }
 
     pub fn update_prompt_sources(&self, sources: Vec<crate::prompt::PromptSource>) {
@@ -327,7 +342,19 @@ impl RuntimeDiagnostics {
         self.write().tools = tools;
     }
 
+    pub fn settings_report(
+        &self,
+        category: Option<&str>,
+        query: Option<&str>,
+    ) -> Result<String, String> {
+        let state = self.read();
+        settings::render(&state.settings, category, query)
+    }
+
     pub fn response(&self, action: &str) -> Result<String, String> {
+        if action == SETTINGS_ACTION {
+            return self.settings_report(None, None);
+        }
         let state = self.read();
         let value = match action {
             "info" => serde_json::to_value(&state.identity),
