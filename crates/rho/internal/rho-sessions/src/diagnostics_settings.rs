@@ -48,7 +48,7 @@ pub(crate) fn render_file(
         }
     };
 
-    let (config, _warnings) = match resolve_document(&doc) {
+    let (config, load_warnings) = match resolve_document(&doc) {
         Ok(loaded) => loaded,
         Err(errors) => {
             let errors = errors
@@ -61,6 +61,14 @@ pub(crate) fn render_file(
             });
         }
     };
+
+    let mut warnings: Vec<String> = load_warnings
+        .iter()
+        .map(crate::config::ConfigWarning::message)
+        .collect();
+    for server in &config.mcp.invalid_servers {
+        warnings.push(format!("mcp.servers.{}: {}", server.identity, server.error));
+    }
 
     let values = agent_values(&doc, &config);
 
@@ -103,6 +111,7 @@ pub(crate) fn render_file(
             categories,
             set_in_file,
             file_only,
+            warnings,
             hint: format!(
                 "Saved settings from config.toml (this session may still run on older values until each setting's applies moment; use action 'config' or 'info' for live session values). Pass category ({category_ids}) or query for descriptions, allowed values, defaults, source, and applies."
             ),
@@ -154,6 +163,7 @@ pub(crate) fn render_file(
         path: display_path,
         settings,
         file_only,
+        warnings,
     })
 }
 
@@ -232,6 +242,8 @@ struct OverviewReport<'a> {
     categories: Vec<OverviewCategory<'a>>,
     set_in_file: Vec<&'a str>,
     file_only: Vec<FileOnlyEntry<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<String>,
     hint: String,
 }
 
@@ -248,6 +260,8 @@ struct FilteredReport<'a> {
     settings: Vec<DetailedSetting<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     file_only: Vec<FileOnlyEntry<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<String>,
 }
 
 #[derive(Serialize)]

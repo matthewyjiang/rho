@@ -388,4 +388,34 @@ headers = { Authorization = "Bearer sk-secret-mcp" }
         keys.contains(&"web_search.openai.api_base_url"),
         "errors: {errors:?}"
     );
+
+    // 3. Nonfatal rejected MCP server (file loads, server rejected) surfaces
+    //    under `warnings` without leaking adjacent secret headers.
+    std::fs::write(
+        &path,
+        r#"
+[mcp.servers.demo]
+transport = "streamable-http"
+url = "https://mcp.example/rpc"
+headers = { Authorization = "Bearer sk-secret-bad-mcp" }
+"#,
+    )
+    .unwrap();
+    for raw in [
+        settings::render_file(&path, None, None).unwrap(),
+        settings::render_file(&path, None, Some("mcp")).unwrap(),
+    ] {
+        assert!(
+            !raw.contains("sk-secret-bad-mcp"),
+            "MCP warning leaked secret: {raw}"
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let warnings = parsed["warnings"].as_array().unwrap();
+        assert!(
+            warnings
+                .iter()
+                .any(|entry| entry.as_str().unwrap().contains("mcp.servers.demo")),
+            "expected rejected MCP server warning: {warnings:?}"
+        );
+    }
 }
