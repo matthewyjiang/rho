@@ -26,108 +26,113 @@
   ],
   "forbidden_package_dependencies": [
     {
+      "manifest": "crates/rho/internal/rho-acp/Cargo.toml",
+      "packages": ["rho-tui", "rho-daemon", "rho-coding-agent", "clap"],
+      "reason": "the ACP server runs without the application, its command-line parser, the terminal UI or the live daemon"
+    },
+    {
       "manifest": "crates/rho/internal/rho-tui/Cargo.toml",
-      "packages": ["rho-daemon", "rho-coding-agent", "clap", "agent-client-protocol"],
+      "packages": ["rho-acp", "rho-daemon", "rho-coding-agent", "clap", "agent-client-protocol"],
       "reason": "the terminal UI runs without the application, its command-line parser, the live daemon or the ACP server"
     },
     {
       "manifest": "crates/rho/internal/rho-herdr/Cargo.toml",
-      "packages": ["rho-tui", "rho-daemon", "rho-daemon-link", "rho-coding-agent", "rho-atomic-file", "rho-bot", "rho-daemon-records", "rho-gateways", "rho-git", "rho-host-process", "rho-local-ipc", "rho-other-agents", "rho-pull-requests", "rho-sessions", "rho-workflow", "rho-sdk", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-browser", "rho-tui-pty"],
+      "packages": ["rho-acp", "rho-tui", "rho-daemon", "rho-daemon-link", "rho-coding-agent", "rho-atomic-file", "rho-bot", "rho-daemon-records", "rho-gateways", "rho-git", "rho-host-process", "rho-local-ipc", "rho-other-agents", "rho-pull-requests", "rho-sessions", "rho-workflow", "rho-sdk", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-browser", "rho-tui-pty"],
       "reason": "reporting to Herdr needs no other part of rho"
     },
     {
       "manifest": "crates/rho/internal/rho-daemon/Cargo.toml",
-      "packages": ["rho-tui", "rho-coding-agent", "clap", "ratatui", "crossterm"],
+      "packages": ["rho-acp", "rho-tui", "rho-coding-agent", "clap", "ratatui", "crossterm"],
       "reason": "the live daemon runs without the application, its command-line parser or a terminal UI"
     },
     {
       "manifest": "crates/rho/internal/rho-daemon-link/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-herdr", "rho-coding-agent"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-herdr", "rho-coding-agent"],
       "reason": "daemon transport and shared clients run without the application"
     },
     {
       "manifest": "crates/rho/internal/rho-atomic-file/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link"],
       "reason": "lower layers do not connect to the application daemon"
     },
     {
       "manifest": "crates/rho/internal/rho-local-ipc/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link"],
       "reason": "lower layers do not connect to the application daemon"
     },
     {
       "manifest": "crates/rho/internal/rho-other-agents/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link"],
       "reason": "lower layers do not connect to the application daemon"
     },
     {
       "manifest": "crates/rho/internal/rho-bot/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link"],
       "reason": "lower layers do not connect to the application daemon"
     },
     {
       "manifest": "crates/rho/internal/rho-daemon-records/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link"],
       "reason": "lower layers do not connect to the application daemon"
     },
     {
       "manifest": "crates/rho/internal/rho-gateways/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link"],
       "reason": "lower layers do not connect to the application daemon"
     },
     {
       "manifest": "crates/rho/internal/rho-pull-requests/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link"],
       "reason": "lower layers do not connect to the application daemon"
     },
     {
       "manifest": "crates/rho/internal/rho-sessions/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link", "rho-coding-agent", "clap"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link", "rho-coding-agent", "clap"],
       "reason": "the session engine accepts live tools from its host without depending on the application or CLI parser"
     },
     {
       "manifest": "crates/rho/internal/rho-workflow/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link", "rho-coding-agent", "rho-git", "rho-host-process", "rho-providers", "rho-browser", "rho-a2ui"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link", "rho-coding-agent", "rho-git", "rho-host-process", "rho-providers", "rho-browser", "rho-a2ui"],
       "reason": "workflow planning and execution consume resolved data and host executors"
     },
     {
       "manifest": "crates/rho/internal/rho-git/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-host-process", "rho-coding-agent", "rho-providers", "rho-browser", "rho-a2ui"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-host-process", "rho-coding-agent", "rho-providers", "rho-browser", "rho-a2ui"],
       "reason": "git reads repositories without the application, providers or UI"
     },
     {
       "manifest": "crates/rho/internal/rho-host-process/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-coding-agent", "rho-providers", "rho-browser", "rho-a2ui"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-coding-agent", "rho-providers", "rho-browser", "rho-a2ui"],
       "reason": "host process mechanics take command and environment policy from callers"
     },
     {
       "manifest": "crates/rho-sdk/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-git", "rho-host-process", "rho-coding-agent"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-git", "rho-host-process", "rho-coding-agent"],
       "reason": "the application depends on the SDK, never the reverse"
     },
     {
       "manifest": "crates/rho-providers/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-git", "rho-host-process", "rho-coding-agent", "rho-agent-tools"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-git", "rho-host-process", "rho-coding-agent", "rho-agent-tools"],
       "reason": "provider infrastructure must not depend on the application or tools crate; use rho-sdk contracts"
     },
     {
       "manifest": "crates/rho-tools/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-git", "rho-host-process", "rho-coding-agent", "rho-providers"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-git", "rho-host-process", "rho-coding-agent", "rho-providers"],
       "reason": "tools remain below providers and independent from the application"
     },
     {
       "manifest": "crates/rho-protocol/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-git", "rho-host-process", "rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-a2ui", "rho-browser", "rho-tui-pty"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-git", "rho-host-process", "rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-a2ui", "rho-browser", "rho-tui-pty"],
       "reason": "frontends depend on the protocol, so an SDK or app major must never break their build"
     },
     {
       "manifest": "crates/rho-a2ui/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-git", "rho-host-process", "rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-browser", "rho-tui-pty"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-git", "rho-host-process", "rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-browser", "rho-tui-pty"],
       "reason": "clients such as rho-ui use the A2UI core without the rest of rho, so it depends on no other rho crate"
     },
     {
       "manifest": "crates/rho-browser/Cargo.toml",
-      "packages": ["rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-git", "rho-host-process", "rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-tui-pty"],
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link", "rho-workflow", "rho-git", "rho-host-process", "rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-tui-pty"],
       "reason": "the browser driver is generic infrastructure: tools, permissions and sessions build on it, never the reverse"
     }
   ],
@@ -139,7 +144,7 @@
     },
     { "roots": ["crates/rho/internal/rho-sessions/src/config*", "crates/rho/internal/rho-pull-requests/src/forges*", "crates/rho/internal/rho-sessions/src/credential_*", "crates/rho/internal/rho-sessions/src/provider_config*", "crates/rho/internal/rho-sessions/src/sdk_config*"], "sequences": [["session_environment"]], "reason": "settings and credentials exist before any session; read the variables they are given" },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src", "crates/rho-providers/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src", "crates/rho-providers/src"],
       "sequences": [
         ["reqwest", "::", "Client", "::", "new"],
         ["reqwest", "::", "Client", "::", "builder"],
@@ -166,7 +171,7 @@
       "reason": "the daemon is generic transport; reaching the crate root through super would bypass the forbidden-module rule above"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [
         ["ratatui", "::", "init"],
         ["ratatui", "::", "try_init"],
@@ -188,7 +193,7 @@
       "reason": "a daemon client's error names the protocol method and error code; ask with ask_on, ask, reach and reach_running in daemon_failure, whose DaemonFailure a person can read"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["Command", "::", "new", "\"git\""]],
       "allow": [
         "crates/rho/internal/rho-git/src/git/reading.rs",
@@ -202,7 +207,7 @@
       "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["as_the_persons"]],
       "allow": [
         "crates/rho/internal/rho-git/src/checkout.rs",
@@ -217,7 +222,7 @@
       "reason": "only worktree handling and checkout discovery construct git commands with the person's programs"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["host_command"]],
       "allow": [
         "crates/rho/internal/rho-git/src/git.rs",
@@ -228,7 +233,7 @@
       "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["stdin", "is_terminal"]],
       "allow": ["crates/rho/internal/rho-sessions/src/stdio.rs"],
       "reason": "on Windows a stdin probe waits behind the ACP transport's pending stdin read and hangs session startup; use crate::stdio::stdin_is_terminal"
@@ -236,7 +241,7 @@
     {
       "roots": ["crates/rho/internal/rho-daemon-link/src/daemon_client", "crates/rho/internal/rho-daemon-link/src/daemon_connect.rs", "crates/rho/internal/rho-daemon-link/src/daemon_spawner.rs", "crates/rho/internal/rho-daemon-link/src/machines_client", "crates/rho/internal/rho-daemon-link/src/machines_sync"],
       "sequences": [
-        ["agent_client_protocol"], ["acp"], ["attach"], ["herdr"], ["tui"],
+        ["agent_client_protocol"], ["rho_acp"], ["acp"], ["attach"], ["herdr"], ["tui"],
         ["cli"], ["daemon_cli"], ["machines_cli"], ["daemon_host"], ["daemon_foreground"]
       ],
       "reason": "shared daemon clients connect without a frontend or the live host"
@@ -248,7 +253,7 @@
     },
     {
       "roots": ["crates/rho/internal/rho-daemon/src"],
-      "sequences": [["rho_coding_agent"], ["clap"], ["crate", "::", "cli"], ["daemon_cli"], ["rho_tui"], ["tui"], ["ratatui"], ["crossterm"]],
+      "sequences": [["rho_coding_agent"], ["clap"], ["crate", "::", "cli"], ["daemon_cli"], ["rho_acp"], ["rho_tui"], ["tui"], ["ratatui"], ["crossterm"]],
       "reason": "the live daemon takes values from command handlers and runs without the application, its parser or a terminal"
     },
     {
@@ -258,8 +263,13 @@
     },
     {
       "roots": ["crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src"],
-      "sequences": [["rho_daemon"], ["rho_coding_agent"], ["clap"], ["agent_client_protocol"]],
+      "sequences": [["rho_daemon"], ["rho_coding_agent"], ["clap"], ["rho_acp"], ["agent_client_protocol"]],
       "reason": "the terminal takes values from command handlers and reaches the daemon as its clients do, through rho_daemon_link"
+    },
+    {
+      "roots": ["crates/rho/internal/rho-acp/src"],
+      "sequences": [["rho_daemon"], ["rho_coding_agent"], ["rho_tui"], ["clap"]],
+      "reason": "the ACP server takes values from its command handler and reaches the daemon as its other clients do, through rho_daemon_link"
     },
     {
       "roots": ["crates/rho/internal/rho-sessions/src/config*.rs"],
@@ -298,11 +308,11 @@
     },
     {
       "roots": ["crates/rho/internal/rho-sessions/src/app/session_runtime"],
-      "sequences": [["agent_client_protocol"], ["app", "::", "acp"]],
-      "reason": "the session runtime is UI- and protocol-free; ACP adapts it from app::acp, never the reverse"
+      "sequences": [["agent_client_protocol"], ["rho_acp"]],
+      "reason": "the session runtime is UI- and protocol-free; ACP adapts it from rho-acp, never the reverse"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [
         ["toml", "::", "from_str"],
         ["toml", "::", "de"],
@@ -368,7 +378,7 @@
       "reason": "application code also runs without a terminal; only the files that open the TUI, prompt or report in a terminal, or write what it shares may name it"
     },
     {
-      "roots": ["crates/rho/src/app", "crates/rho/internal/rho-daemon/src/app", "crates/rho/internal/rho-sessions/src/app", "crates/rho/internal/rho-daemon-link/src/daemon_client", "crates/rho/internal/rho-daemon-link/src/daemon_connect.rs", "crates/rho/internal/rho-daemon-link/src/daemon_spawner.rs", "crates/rho/internal/rho-daemon-link/src/machines_client", "crates/rho/internal/rho-daemon-link/src/machines_sync"],
+      "roots": ["crates/rho/src/app", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-daemon/src/app", "crates/rho/internal/rho-sessions/src/app", "crates/rho/internal/rho-daemon-link/src/daemon_client", "crates/rho/internal/rho-daemon-link/src/daemon_connect.rs", "crates/rho/internal/rho-daemon-link/src/daemon_spawner.rs", "crates/rho/internal/rho-daemon-link/src/machines_client", "crates/rho/internal/rho-daemon-link/src/machines_sync"],
       "sequences": [["mesh", "::", "state_file"], ["mesh", "::", "{", "state_file"]],
       "production_only": true,
       "reason": "the bot, mesh and shared setup use rho_atomic_file::state_file directly"

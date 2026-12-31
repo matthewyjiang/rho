@@ -5093,6 +5093,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "rho-acp"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "base64 0.23.1",
+ "blocking",
+ "chrono",
+ "futures-util",
+ "pretty_assertions",
+ "rho-daemon-link",
+ "rho-herdr",
+ "rho-other-agents",
+ "rho-protocol",
+ "rho-providers",
+ "rho-sdk",
+ "rho-sessions",
+ "serde",
+ "serde_json",
+ "similar",
+ "tokio",
+ "toml",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "rho-agent-tools"
 version = "2.39.0"
 dependencies = [
@@ -5199,7 +5226,6 @@ dependencies = [
  "agent-client-protocol",
  "anyhow",
  "base64 0.23.1",
- "blocking",
  "bytes",
  "chrono",
  "clap",
@@ -5216,12 +5242,12 @@ dependencies = [
  "hyper",
  "hyper-util",
  "libc",
- "portable-pty",
  "pretty_assertions",
  "qrcode",
  "regex",
  "reqwest",
  "rho-a2ui",
+ "rho-acp",
  "rho-agent-tools",
  "rho-bot",
  "rho-browser",
@@ -5248,7 +5274,6 @@ dependencies = [
  "serde_yaml_ng",
  "sha2 0.11.3",
  "shell-words",
- "similar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

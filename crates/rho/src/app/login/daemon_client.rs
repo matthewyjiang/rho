@@ -42,12 +42,9 @@ use super::{
     SignIn, Target,
 };
 use crate::app::secret_input;
-use rho_daemon::app::login::{
-    drive,
-    relay_wire::{flow_to_wire, prompt_from_wire},
-};
 use rho_daemon_link::daemon::Connection;
 use rho_daemon_link::daemon_connect;
+use rho_daemon_link::login_wire::{self, flow_to_wire, prompt_from_wire};
 use rho_sessions::{
     app::credential_writes, credential_store, login_prompt_print::eprint_login_prompt,
 };
@@ -115,7 +112,7 @@ async fn save_key(auth: String, entry_label: &str) -> anyhow::Result<()> {
 async fn log_in(auth: String, provider_label: &str, device_auth: bool) -> anyhow::Result<()> {
     // The browser opens here, so this process's display decides.
     let availability = BrowserAvailability::from_process();
-    let flow = flow_to_wire(drive::mode(&auth, device_auth, availability));
+    let flow = flow_to_wire(login_wire::mode(&auth, device_auth, availability));
     let Connection {
         client,
         mut notifications,

@@ -9,9 +9,10 @@ use anyhow::Context as _;
 use tracing::Instrument;
 
 use {
-    crate::cli::{Cli, Command, CredentialStoreCommand, OutputFormat},
+    crate::cli::{AcpArgs, Cli, Command, CredentialStoreCommand, OutputFormat},
     rho_daemon::update,
     rho_herdr::HerdrReporter,
+    rho_protocol::SessionPart,
     rho_providers::model::ModelError,
     rho_sessions::credential_store::AppCredentialStore,
     rho_sessions::diagnostics::RuntimeDiagnostics,
@@ -20,7 +21,6 @@ use {
     rho_tui::SetupEntry,
 };
 
-use super::acp;
 #[cfg(feature = "browser")]
 use super::browser_cli;
 use super::{
@@ -137,15 +137,39 @@ fn upgrade_2x_config(cli: &Cli) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What `rho acp`'s flags put in every session it opens.
+fn acp_launch(cli: &Cli, args: &AcpArgs) -> anyhow::Result<rho_acp::Launch> {
+    let cwd = std::env::current_dir()?;
+    let added_dirs = rho_sessions::added_dirs::launch_added_dirs(&cli.add_dirs, &cwd)?;
+    let without = [
+        (cli.no_tools, SessionPart::Tools),
+        (cli.no_system_prompt, SessionPart::SystemPrompt),
+        (cli.no_subagents, SessionPart::Subagents),
+    ]
+    .into_iter()
+    .filter_map(|(left_out, part)| left_out.then_some(part))
+    .collect();
+    Ok(rho_acp::Launch {
+        agent: cli.agent.clone(),
+        added_dirs: added_dirs.as_slice().to_vec(),
+        without,
+        host: if args.t3code {
+            rho_acp::LaunchHost::T3Code
+        } else {
+            rho_acp::LaunchHost::Other
+        },
+    })
+}
+
 async fn run_startup(cli: Cli) -> anyhow::Result<()> {
     cli_config::validate(&cli)?;
     upgrade_2x_config(&cli)?;
     if let EarlyDispatch::Handled(result) = dispatch_early_command(&cli).await? {
         return result;
     }
-    if matches!(cli.command, Some(Command::Acp(_))) {
+    if let Some(Command::Acp(args)) = &cli.command {
         // `rho acp` is a client of the rho daemon, which runs its sessions.
-        return acp::run(cli).await;
+        return rho_acp::run(acp_launch(&cli, args)?).await;
     }
 
     let keyring_notice = rho_sessions::credential_store::StartupKeyringNotice::begin(
@@ -783,7 +807,7 @@ fn run_credential_store_command(
     }
 }
 
-/// The parts a `rho run` or `rho acp` launch leaves out of its sessions.
+/// The parts a `rho run` launch leaves out of its session.
 fn launch_left_out(cli: &Cli) -> LeftOut {
     LeftOut {
         system_prompt: cli.no_system_prompt,

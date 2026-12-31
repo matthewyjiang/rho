@@ -19,7 +19,7 @@
 //! `rho run` alike.
 //!
 //! The ACP adapter maps these wire events to ACP updates
-//! (`acp/updates.rs`).
+//! (`rho_acp::updates`).
 
 use std::{collections::HashMap, path::Path};
 

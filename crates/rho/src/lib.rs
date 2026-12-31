@@ -5,9 +5,6 @@ mod app;
 mod cli;
 
 #[doc(hidden)]
-pub mod pty;
-
-#[doc(hidden)]
 pub use app::runtime;
 pub use app::{run, AutomationExit, AutomationInterrupted};
 pub use cli::Cli;

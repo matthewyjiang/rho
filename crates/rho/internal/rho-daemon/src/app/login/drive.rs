@@ -27,21 +27,6 @@ use rho_sessions::{
     config::LoginRecord,
 };
 
-/// The flow a login to `auth` runs: the device code when `device_auth`
-/// asks for it, else the one the provider prefers where a browser is
-/// `availability`.
-pub fn mode(
-    auth: &str,
-    device_auth: bool,
-    availability: BrowserAvailability,
-) -> InteractiveLoginMode {
-    if device_auth {
-        InteractiveLoginMode::Device
-    } else {
-        ProviderAuthentication::preferred_mode(auth, availability)
-    }
-}
-
 /// Starts `auth`'s login in `mode` for whoever `credentials` belong to,
 /// opening the browser only where `availability` allows, hands its prompt
 /// to `show`, and waits until the provider approves it. Dropping the future
