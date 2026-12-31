@@ -184,17 +184,26 @@ fn documented_workflow_examples_validate() {
         .unwrap_or_else(|error| panic!("read {}: {error}", docs_path.display()));
 
     let workspace = tempfile::tempdir().unwrap();
+    let bin_dir = tempfile::tempdir().unwrap();
+    let cargo_stub = bin_dir
+        .path()
+        .join(if cfg!(windows) { "cargo.exe" } else { "cargo" });
+    std::fs::write(&cargo_stub, b"stub").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cargo_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let store = MemoryCredentialStore::default();
     save_provider_api_key(&store, "aws-bedrock-api-key", "fixture-key").unwrap();
     let config = crate::config::Config::with_model("aws-bedrock", "m", "aws-login");
     let tools = crate::agent::AgentCapabilities::all_host_tools();
-    let search_path = std::env::var_os("PATH");
     let host = DiscoveringPlanHost {
         workspace: workspace.path(),
         config: &config,
         catalog: AgentCatalog::from_sources(AgentCatalogSources::default()).unwrap(),
         available_tools: &tools,
-        search_path: search_path.as_deref(),
+        search_path: Some(bin_dir.path().as_os_str()),
         credentials: &store,
     };
     let limits = planning_limits().unwrap();

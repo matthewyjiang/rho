@@ -155,7 +155,7 @@ Status values: `success`, `failure`, `denial`, `cancellation`, `skipped`, `block
 
 ## Operate a workflow
 
-- **Model tool:** call `workflow` through `codemode`. Its schema documents `validate`, `plan`, `run`, `start`, `status`, `cancel`, `resume`, and `recover_uncertain`. Tool `plan_id`/`run_id` require full UUIDs. `run`, `start`, and `resume` run in the background and deliver results automatically; do not poll. Read artifacts with file tools only when needed.
+- **Model tool:** call `workflow` through `codemode`. Its schema documents actions `validate`, `plan`, `run`, `start`, `status`, `cancel`, and `resume` (with optional `recover_uncertain: true`). Tool `plan_id`/`run_id` require full UUIDs. `run`, `start`, and `resume` run in the background and deliver results automatically; do not poll. Read artifacts with file tools only when needed.
 - **CLI:** see `rho workflow --help` (`list`, `validate`, `plan`, `run`, `status`, `cancel`, `resume`; accepts unique UUID prefixes; `--input 'key=json'`). Non-interactive `run` and `resume` need `--yes`. Foreground `run`/`resume` exit 0 on `success` or external `rho workflow cancel`, and exit 1 on `failure`, `denial`, `blocked`, or Ctrl+C/SIGTERM.
 - **Recovery (`needs_recovery`):** inspect uncertain attempts with `rho workflow resume <RUN_ID> --dry-run` before confirming with `--recover-uncertain` (or `recover_uncertain: true` in the tool).
 - **Slash command:** workflows under `.rho/workflows/` are runnable as `/workflow:<name>`.
