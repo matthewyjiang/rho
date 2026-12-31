@@ -88,7 +88,7 @@ pub fn sources(served: &ServedTools) -> BackgroundSources<'_> {
 /// and the inbox of the turns it starts in other sessions, `peers`. Pull
 /// request news and those notices only where the daemon wakes it: only a
 /// wake could deliver them, and only then is `watch_pull_request` served.
-pub fn sources_of<'a>(
+pub(super) fn sources_of<'a>(
     set: &'a AppToolSet,
     idle: IdleDelivery,
     peers: Option<&'a PeerInbox>,
@@ -123,7 +123,7 @@ pub fn has_work(session_id: &str, served: &ServedTools, counted: CountedWork) ->
 
 /// Binds the delivery of session `session_id`'s work, from the tools it is
 /// `served`, resuming the children's notices `held` the last turn kept.
-pub fn bind(
+pub(crate) fn bind(
     session_id: String,
     served: &ServedTools,
     held: Option<HeldNotices>,
@@ -309,7 +309,7 @@ impl TurnDelivery {
     /// The turn's run ended: a delivery it made is committed, one it did
     /// not is put back, and the children's notice binding is kept for the
     /// next turn.
-    pub fn finish(mut self) -> Option<HeldNotices> {
+    pub(crate) fn finish(mut self) -> Option<HeldNotices> {
         if let Some(mut in_flight) = self.in_flight.take() {
             if in_flight.delivered.try_recv().is_ok() {
                 self.commit(in_flight);

@@ -58,7 +58,7 @@ impl Activity {
     /// Whether the served tools have the agent's attention: a call runs, a
     /// parked one included, or a request's answer has yet to go back, as
     /// while it waits for the turn's slot.
-    pub fn served_tools_busy(&self) -> bool {
+    pub(crate) fn served_tools_busy(&self) -> bool {
         self.calls > 0 || self.answers > 0
     }
 }
@@ -120,7 +120,7 @@ impl AgentActivity {
     }
 
     /// Resolves once `done` holds of the activity: at once when it does.
-    pub async fn until(&self, done: impl FnMut(&Activity) -> bool) {
+    pub(crate) async fn until(&self, done: impl FnMut(&Activity) -> bool) {
         let mut activity = self.0.subscribe();
         // `self` holds the sender, so the wait ends only once `done` holds.
         let _ = activity.wait_for(done).await;

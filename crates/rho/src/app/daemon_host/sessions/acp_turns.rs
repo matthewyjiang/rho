@@ -162,8 +162,8 @@ pub(super) fn open(
         false => None,
     };
     tools.environment.name_session(turns.id.as_str());
-    let inboxes = services.session_inboxes(&turns.id, turns.file.cwd());
-    turns.tools = match tools.serve(&turns.id, &turns.file, &turns.agent, inboxes) {
+    let inboxes = || services.session_inboxes(&turns.id, turns.file.cwd());
+    turns.tools = match tools.serve(&turns.id, &turns.file, &turns.agent, &inboxes) {
         Ok(tools) => tools,
         Err(error) => {
             if fresh {

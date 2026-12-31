@@ -213,7 +213,7 @@ impl ToolsSetup {
         id: &SessionId,
         file: &StoredSession,
         agent: &ExternalAgent,
-        inboxes: SessionInboxes,
+        inboxes: &dyn Fn() -> SessionInboxes,
     ) -> Result<Option<ServedTools>, BlockingHookMissing> {
         let (reach, client, rho_tools) = match agent.agent().runtime() {
             BoundRuntime::ClaudeCli {
@@ -279,6 +279,8 @@ impl ToolsSetup {
             diagnostics.attach_hooks(hooks);
         }
         let tracker = WorkflowRunTracker::new();
+        // Only now: a session that can't open leaves none behind.
+        let inboxes = inboxes();
         let inbox = inboxes.pull_requests;
         let options = ToolSetOptions::new(capabilities)
             .scripts_only(scripts_only(agent.runtime()))
@@ -822,7 +824,7 @@ impl ServedTools {
     }
 
     /// The work an earlier daemon's end took from the session.
-    pub fn lost_work(&self) -> &LostInbox {
+    pub(crate) fn lost_work(&self) -> &LostInbox {
         &self.lost_work
     }
 
@@ -857,7 +859,7 @@ impl ServedTools {
 
     /// The children's notices the last turn left undelivered, held for the
     /// next.
-    pub fn held_notices(&self) -> Option<&HeldNotices> {
+    pub(crate) fn held_notices(&self) -> Option<&HeldNotices> {
         self.held.as_ref()
     }
 
