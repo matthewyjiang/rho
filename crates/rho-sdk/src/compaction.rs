@@ -178,7 +178,10 @@ impl CompactionPolicy {
     /// `start_tokens`. Switch at the policy threshold or, if still running,
     /// as soon as ready. Wait at `wait_tokens`. Only token policies opt in.
     /// The compactor must support concurrent use with the model provider;
-    /// preparation may span turns and its result may be discarded.
+    /// preparation may span turns and its result may be discarded. When
+    /// invalidated, its token is cancelled and the task aborted even for
+    /// cooperative compactors. Hosts with a request gate must explicitly
+    /// allow sharing a turn for preparation.
     #[must_use]
     pub fn with_background_compaction(mut self, start_tokens: u64, wait_tokens: u64) -> Self {
         if let CompactionThreshold::ContextTokens(threshold) = self.threshold {

@@ -47,7 +47,9 @@ impl Compactor for GatedCompactor {
                     returned,
                 })
                 .unwrap();
-            let _ = wait.await;
+            if wait.await.is_err() {
+                return Err(crate::Error::Cancelled);
+            }
             let _ = done.send(());
             CompactionOutput::new(vec![Message::user_text("summary")])
         })
@@ -171,7 +173,7 @@ async fn wait_bound_holds_the_next_request_until_the_summary_returns() {
     );
 }
 
-// Covers: replacing history or the model invalidates even a completed, unswitched summary.
+// Covers: replacing history or the model must stop an in-flight summary.
 // Owner: SDK orchestration.
 #[tokio::test(start_paused = true)]
 async fn rewind_and_model_switch_discard_pending_summaries() {
@@ -179,7 +181,7 @@ async fn rewind_and_model_switch_discard_pending_summaries() {
         let mut script = Script::new([reply(), reply()], /*wait_at*/ 4).await;
         let original = script.session.history();
         script.turn().await;
-        script.pending().await.finish().await;
+        let mut stale = script.pending().await;
         let provider = if rewind {
             script.session.replace_history(original).unwrap();
             script.provider.clone()
@@ -192,6 +194,8 @@ async fn rewind_and_model_switch_discard_pending_summaries() {
                 .unwrap();
             other
         };
+        assert!(stale.request.cancellation().is_cancelled());
+        timeout(LIMIT, stale.release.closed()).await.unwrap();
         let mut expected = script.session.history();
         expected.push(Message::user_text("go"));
         script.turn().await;
@@ -237,4 +241,44 @@ async fn tool_work_continues_on_the_shared_prefix_and_survives_the_switch() {
     pending.finish().await;
     script.turn().await;
     assert_eq!(script.provider.recorded_requests()[2].messages, expected);
+}
+
+// Covers: a discarded session must not leave its summary running.
+// Owner: SDK orchestration.
+#[tokio::test(start_paused = true)]
+async fn unloading_the_session_stops_its_summary() {
+    let mut script = Script::new([reply()], /*wait_at*/ 4).await;
+    script.turn().await;
+    let mut pending = script.pending().await;
+    drop(script);
+    timeout(LIMIT, pending.release.closed()).await.unwrap();
+    assert!(pending.request.cancellation().is_cancelled());
+}
+
+// Covers: failed preparation must not retry on each short turn before the limit.
+// Owner: SDK orchestration.
+#[tokio::test(start_paused = true)]
+async fn failed_preparation_waits_for_the_threshold_before_falling_back() {
+    let mut script = Script::new([reply(), reply(), reply()], /*wait_at*/ 4).await;
+    script.turn().await;
+    let failed = script.pending().await;
+    drop(failed.release);
+    assert!(timeout(LIMIT, failed.returned).await.unwrap().is_err());
+    script.turn().await;
+    let session = script.session.clone();
+    let turn = session.complete("go");
+    tokio::pin!(turn);
+    let fallback = tokio::select! {
+        pending = script.pending() => pending,
+        result = &mut turn => panic!("did not wait for fallback: {result:?}"),
+    };
+    let mut expected = session.history();
+    expected.push(Message::user_text("go"));
+    assert_eq!(fallback.request.messages(), expected.as_slice());
+    fallback.finish().await;
+    timeout(LIMIT, turn).await.unwrap().unwrap();
+    assert_eq!(
+        script.provider.recorded_requests()[2].messages,
+        vec![Message::user_text("summary")]
+    );
 }

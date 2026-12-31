@@ -330,10 +330,13 @@ pub enum RunEvent {
     HostInputRequested {
         request: crate::HostInputRequest,
     },
+    /// The run is waiting for compaction. Background work emits no start.
     CompactionStarted {
         trigger: crate::CompactionTrigger,
         message_count: usize,
     },
+    /// The replacement was committed. With background compaction this can
+    /// arrive without a preceding `CompactionStarted`.
     CompactionCompleted {
         trigger: crate::CompactionTrigger,
         outcome: crate::CompactionOutcome,

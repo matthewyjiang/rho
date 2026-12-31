@@ -23,7 +23,9 @@ The threshold is where Rho aims to switch to a shorter conversation. The target 
 | 100,000 to 449,999 | 60% | 15% |
 | under 100,000 | 85% | 50% |
 
-Switching models uses the new window's row at once.
+Rho starts writing a summary in the background up to 13,000 tokens before the threshold, or 4% of the gap between threshold and target if that is smaller. At the threshold, Rho switches between model steps, keeping everything added since the summary began verbatim. If the summary is late, the agent can keep working for another 10% of that gap, up to the window size, before it waits. For a million-token window, Rho starts at 387,000, aims to switch at 400,000 and waits at 434,000.
+
+A summary can finish between turns and no longer counts toward `agent_concurrency` once its turn ends. It stays in memory until used: unloading the session, restarting the daemon, replacing history, switching models or starting a manual compaction discards it. Switching models uses the new window's row at once.
 
 To use numbers of your own for every model, set them in percent of the window:
 

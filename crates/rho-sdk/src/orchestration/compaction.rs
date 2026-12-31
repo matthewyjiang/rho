@@ -86,40 +86,37 @@ pub(super) async fn maybe_compact(
         return Ok(Some(estimate));
     };
     core.record_compaction_decision(decision);
-    if let Some(background) = scope
+    let background = scope
         .runtime
         .compaction_policy
         .as_ref()
-        .and_then(|p| p.background.as_ref())
-    {
-        let tokens = estimate.tokens();
-        if tokens >= background.start && tokens < background.wait {
-            let pending = core.take_preparation().or_else(|| {
-                if scope
-                    .runtime
-                    .model_request_gate
-                    .as_ref()
-                    .is_some_and(|gate| !gate.can_share_turn())
-                {
-                    return None;
-                }
-                let input = request(
-                    core,
-                    scope,
-                    tool_specs,
-                    &history[..compact_end],
-                    prefix_estimate(core, history, compact_end, tool_specs, estimate),
-                    CompactionTrigger::Automatic,
-                    CancellationToken::new(),
-                );
-                Some(Preparation::start(scope, input))
-            });
-            if let Some(pending) = pending {
-                let running = !pending.task.is_finished();
-                core.keep_preparation(pending);
-                if running {
-                    return Ok(Some(estimate));
-                }
+        .and_then(|policy| policy.background.as_ref());
+    if background.is_some_and(|bounds| (bounds.start..bounds.wait).contains(&estimate.tokens())) {
+        let pending = core.take_preparation().or_else(|| {
+            if scope
+                .runtime
+                .model_request_gate
+                .as_ref()
+                .is_some_and(|gate| !gate.can_share_turn())
+            {
+                return None;
+            }
+            let input = request(
+                core,
+                scope,
+                tool_specs,
+                &history[..compact_end],
+                prefix_estimate(core, history, compact_end, tool_specs, estimate),
+                CompactionTrigger::Automatic,
+                CancellationToken::new(),
+            );
+            Some(Preparation::start(scope, input))
+        });
+        if let Some(pending) = pending {
+            let running = !pending.task.is_finished();
+            core.keep_preparation(pending);
+            if running {
+                return Ok(Some(estimate));
             }
         }
     }
@@ -270,10 +267,18 @@ async fn run_compaction(
         emit_accepting_commands(control, announce()).await?;
     }
     let prepared = match pending.as_mut() {
-        Some(pending) => serving_run(control, &mut pending.task)
-            .await?
-            .ok()
-            .and_then(Result::ok),
+        Some(pending) => match serving_run(control, &mut pending.task).await? {
+            Ok(Ok(output)) => Some(output),
+            // Permanent refusals include content filters. Don't send the
+            // same transcript again through foreground recovery.
+            Ok(Err(Error::Provider(error))) if !error.is_retryable() => {
+                if let Some(report) = &pending.request.deferred {
+                    report.committed();
+                }
+                return Err(Error::Provider(error));
+            }
+            Ok(Err(_)) | Err(_) => None,
+        },
         None => None,
     };
     let previous = HistoryMetrics::from_history(history);
