@@ -213,7 +213,7 @@ fn model_pin_outranks_claude_settings() {
 
 // Covers: a definition that lists `TodoWrite` gets it, which Claude Code
 // leaves out by default; one that lists the Task tools keeps those, and one
-// that lists neither changes nothing.
+// that lists neither changes nothing, a specifier or not.
 // Owner: Claude ACP policy (spawn contract).
 #[test]
 fn a_listed_todo_write_replaces_claudes_tasks() {
@@ -235,10 +235,12 @@ fn a_listed_todo_write_replaces_claudes_tasks() {
     assert_eq!(
         [
             tasks(&["Read", "TodoWrite"]),
+            tasks(&["TodoWrite(*)"]),
             tasks(&["TodoWrite", "TaskCreate"]),
+            tasks(&["TodoWrite", "TaskList(*)"]),
             tasks(&["Read"]),
         ],
-        [Some("0".into()), None, None]
+        [Some("0".into()), Some("0".into()), None, None, None]
     );
 }
 

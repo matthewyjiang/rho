@@ -80,7 +80,8 @@ impl ClaudeSessionShape {
     /// Whether its checklist is `TodoWrite`: listed, and none of the
     /// `TaskCreate` family, which Claude Code offers only instead of it.
     fn wants_todo_write(&self) -> bool {
-        let lists = |name: &str| self.tools.iter().any(|tool| tool == name);
+        let tools = fence::tool_base_names(&self.tools);
+        let lists = |name: &str| tools.iter().any(|tool| tool == name);
         lists("TodoWrite")
             && !["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]
                 .into_iter()
