@@ -122,6 +122,10 @@ impl ResponsesBody {
         &self.input
     }
 
+    pub(crate) fn insert_first_input(&mut self, item: Value) {
+        self.input.insert(0, item.into());
+    }
+
     pub(crate) fn push_input(&mut self, item: Value) {
         self.input.push(item.into());
     }

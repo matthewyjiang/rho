@@ -247,6 +247,28 @@ fn attach_prompt_cache_and_reasoning(
     }
 }
 
+/// Moves a GPT-6 body's `instructions` to the front of `input`, as a developer
+/// message.
+///
+/// OpenAI's GPT-6.2 and 6.3 models never read `instructions` from the prompt
+/// cache, so a system prompt there is billed in full on every step. As the
+/// first input item it is cached like the history after it. The member stays,
+/// empty, as Codex requires it.
+fn move_instructions_to_cached_input(profile: &ResponsesProfile, body: &mut ResponsesBody) {
+    // Custom hosts may name the vendor too, as in `openai/gpt-6.3-astra`.
+    let model = profile.model().rsplit('/').next().unwrap_or_default();
+    let instructions = match body.get("instructions").and_then(Value::as_str) {
+        Some(text) if !text.is_empty() && super::is_gpt6_family(model) => text.to_owned(),
+        _ => return,
+    };
+    body.set("instructions", "");
+    body.insert_first_input(json!({
+        "type": "message",
+        "role": "developer",
+        "content": [{"type": "input_text", "text": instructions}],
+    }));
+}
+
 /// Builds a streaming Responses create body for one model turn.
 pub(super) fn build_responses_create_body(
     profile: &ResponsesProfile,
@@ -314,8 +336,10 @@ pub(super) fn build_responses_create_body(
     }
     attach_prompt_cache_and_reasoning(&mut members, prompt_cache_key, reasoning);
     members.insert("include".into(), json!(["reasoning.encrypted_content"]));
+    let mut body = ResponsesBody::new(members, input);
+    move_instructions_to_cached_input(profile, &mut body);
     Ok(ResponsesCreateBody {
-        body: ResponsesBody::new(members, input),
+        body,
         in_force_effort,
     })
 }
@@ -368,6 +392,8 @@ pub(super) fn build_compaction_trigger_body(
     request: ModelRequest<'_>,
 ) -> Result<ResponsesBody, ModelError> {
     let mut body = build_responses_compact_body(profile, reasoning_profile, request)?;
+    // As in create bodies, so that compacting reads the history from the cache.
+    move_instructions_to_cached_input(profile, &mut body);
     body.set("stream", true);
     body.push_input(json!({"type": "compaction_trigger"}));
     Ok(body)

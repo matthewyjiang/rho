@@ -495,3 +495,46 @@ fn async_tools_are_advertised_only_when_supported_and_declared() {
         );
     }
 }
+
+// Covers: a GPT-6 system prompt outside `input`, which OpenAI bills in full on
+// every step, or placed differently when compacting, which misses the cache.
+// Owner: OpenAI Responses request lowering
+#[test]
+fn gpt6_system_prompt_leads_the_cached_input() {
+    let request = ModelRequest {
+        messages: &[
+            Message::System("be careful".into()),
+            Message::user_text("hello"),
+        ],
+        tools: &[],
+        cancellation: Default::default(),
+        reasoning_level: Default::default(),
+        prompt_cache_key: None,
+    };
+    let custom_host =
+        ResponsesProfile::from_optional_auth(None, "openai/gpt-6.3-astra", "my-proxy");
+    let codex = ResponsesProfile::from_auth(&codex_test_auth(), "gpt-6.3-astra");
+    for profile in [custom_host, codex] {
+        let reasoning = OpenAiReasoningProfile::unknown();
+        let created = build_responses_create_body(
+            &profile,
+            &reasoning,
+            request.clone(),
+            &ModelRequestOptions::default(),
+            /*hosted_web_search*/ false,
+            &BTreeSet::new(),
+        )
+        .unwrap()
+        .body
+        .json();
+        let compacted = build_compaction_trigger_body(&profile, &reasoning, request.clone())
+            .unwrap()
+            .json();
+        for body in [created, compacted] {
+            assert_eq!(body["instructions"], "");
+            assert_eq!(body["input"][0]["role"], "developer");
+            assert_eq!(body["input"][0]["content"][0]["text"], "be careful");
+            assert_eq!(body["input"][1]["role"], "user");
+        }
+    }
+}
