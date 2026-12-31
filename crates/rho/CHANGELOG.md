@@ -1,5 +1,34 @@
 # Changelog
 
+## [3.41.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.40.0...rho-coding-agent-v3.41.0) (2026-12-31)
+
+
+### Features
+
+* **claude-cli:** use Claude Code Auto in sessions ([a8b7d92](https://github.com/matthewyjiang/rho/commit/a8b7d92a16e4671582307d2d691867c8e3e352d4))
+
+
+### Bug Fixes
+
+* **bot:** count your Discord requests for work as your own ([6006ac5](https://github.com/matthewyjiang/rho/commit/6006ac515e3384f1928ce6859f0b9aa0dd5fc1c1))
+* **daemon:** don't wake finished sessions for commands that outlived it ([#3406](https://github.com/matthewyjiang/rho/issues/3406)) ([9fdcf6b](https://github.com/matthewyjiang/rho/commit/9fdcf6bc8977d00558effef9c2c318dc1dfe6ce4))
+* **daemon:** start after a crash while a child still holds the lock ([#3409](https://github.com/matthewyjiang/rho/issues/3409)) ([1c8222c](https://github.com/matthewyjiang/rho/commit/1c8222c66d95e5d7b31ce8fad9fab5a09b43bbd1))
+* **limits:** call the monitor CLIProxyAPI without the daemon suffix ([64f973a](https://github.com/matthewyjiang/rho/commit/64f973a08c61fbd55ac278f468396d321cacac52)), refs [#3224](https://github.com/matthewyjiang/rho/issues/3224)
+* **process:** keep background commands' disk calls off the async workers ([#3408](https://github.com/matthewyjiang/rho/issues/3408)) ([860b120](https://github.com/matthewyjiang/rho/commit/860b120fbf92da55dcd4f81678696a137e97e749))
+* **update:** build on Windows again ([b4777f7](https://github.com/matthewyjiang/rho/commit/b4777f7f398bdd8028a7bca15a36155ae9ed6da1))
+
+
+### Performance Improvements
+
+* **search:** keep words, not a second copy of all text ([#3411](https://github.com/matthewyjiang/rho/issues/3411)) ([2956269](https://github.com/matthewyjiang/rho/commit/2956269ba4652d926f2678784896db996aaffbcc)), refs [#3077](https://github.com/matthewyjiang/rho/issues/3077) [#3129](https://github.com/matthewyjiang/rho/issues/3129)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.23.1 to 3.23.2
+
 ## [3.40.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.39.0...rho-coding-agent-v3.40.0) (2026-12-30)
 
 
