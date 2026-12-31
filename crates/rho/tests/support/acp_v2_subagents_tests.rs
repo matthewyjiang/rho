@@ -958,3 +958,76 @@ fn v2_started_childs_unanswered_question_still_times_out() {
         "timed out question traffic: {log:#?}"
     );
 }
+
+// Covers: a Claude Code child's approval names the command and the grant's
+// scope on the child's own session, even when Claude asks before it
+// announced the call, so the host has no card to show it on.
+// Owner: ACP v2 child sessions, over the real stdio server and daemon
+#[test]
+fn v2_claude_child_approval_names_a_call_the_host_never_saw() {
+    let workspace = Workspace::new();
+    let agents = workspace.home.rho_home().join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        agents.join("helper.md"),
+        "---\nid: helper\ndescription: Run a command\nruntime: claude-cli\ntools: [Bash]\n---\nWork.\n",
+    )
+    .unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    // Claude starts once the test saw the host told of the child.
+    let go = workspace.project.join("go");
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/claude_acp/session_v2_asks.json"
+    );
+    rho_tui_pty::write_program(
+        &bin.path().join("claude-agent-acp"),
+        &format!(
+            "#!/bin/sh\nif [ \"${{1-}}\" = \"--cli\" ]; then printf '%s\\n' '{{\"loggedIn\":true}}'; exit 0; fi\nwhile [ ! -e '{}' ]; do sleep 0.05; done\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{script}' --journal '{}'\n",
+            go.display(),
+            env!("CARGO_BIN_EXE_rho"),
+            bin.path().join("journal.jsonl").display(),
+        ),
+    );
+    let mut command = AcpServer::command(&workspace.home, "tool-call", &workspace.project);
+    let path = std::env::var("PATH").unwrap();
+    command.env("PATH", format!("{}:{path}", bin.path().display()));
+    let (mut server, parent) = v2_session_from(&workspace, json!({}), command, "supervised");
+    let call = json!({
+        "id": "delegate",
+        "name": "agent",
+        "arguments": {"agent_id": "helper", "prompt": "Work."},
+    });
+    let (mut log, child) = start_child(&mut server, &parent, "delegate", &call, |log, child| {
+        states(log, child) == ["running"]
+    });
+    std::fs::write(&go, "").unwrap();
+    while !idle(&log, &parent, &child) {
+        let message = server.recv("the child's approvals and end");
+        answer(&mut server, &message);
+        log.push(message);
+    }
+    let mut asked: Vec<_> = log
+        .iter()
+        .filter(|message| message["method"] == "session/request_permission")
+        .map(|message| {
+            let title = message["params"]["title"].as_str().unwrap();
+            (
+                message["params"]["sessionId"].clone(),
+                message["params"]["subject"]["toolCall"]["toolCallId"].clone(),
+                ["touch first", "touch second"].map(|command| title.contains(command)),
+                title.contains("only to this run"),
+            )
+        })
+        .collect();
+    asked.sort_by_key(|(_, call, ..)| call.to_string());
+
+    assert_eq!(
+        asked,
+        [
+            (json!(child), json!("toolu_first"), [true, false], true),
+            (json!(child), json!("toolu_second"), [false, true], true),
+        ],
+        "traffic: {log:#?}"
+    );
+}

@@ -8,7 +8,6 @@ use {
     crate::config::mcp::McpConfig,
     crate::config::{AuthOrigin, Config, ConversationModel},
     crate::session::SessionPersistence,
-    rho_other_agents::claude_runtime::session::SessionPersistence as ClaudePersistence,
     rho_other_agents::subagent::{self, RunState, RunStatus},
     rho_tools::cancellation::RunCancellation,
 };
@@ -28,6 +27,8 @@ use super::{
     title_agent::{generate_title, TitleRequest},
 };
 
+#[path = "agent_executor_claude.rs"]
+mod claude;
 #[path = "agent_executor_frozen.rs"]
 mod frozen;
 use frozen::{apply_frozen, frozen_cli_launch, FrozenCliLaunch};
@@ -757,25 +758,29 @@ impl AgentExecutor {
                     if let Some(frozen) = frozen_cli {
                         apply_frozen(overrides, frozen, search_path);
                     }
-                    if let ExternalLaunch::ClaudeCli(session) = &mut launch {
-                        // The child of an unsaved run (`rho run --no-save`)
-                        // leaves no resumable Claude session either.
-                        session.persistence = match persistence {
-                            SessionPersistence::Saved => ClaudePersistence::Keep,
-                            SessionPersistence::Ephemeral => ClaudePersistence::Discard,
-                        };
-                        // Only a definition that declares Claude's subagent
-                        // tools has the subagents they start recorded, which
-                        // turns them on, as the fence allows.
-                        session.overrides.runtime_children = runtime_children
-                            .filter(|_| {
-                                rho_other_agents::claude_runtime::fence::declares_nested_agents(
-                                    &session.tools,
-                                )
-                            })
-                            .map(|children| {
-                                children.host(&session.identity, session.permission_mode)
-                            });
+                    if let ExternalLaunch::ClaudeCli(mut request) = launch {
+                        claude::configure(&mut request, persistence, runtime_children);
+                        if parent_takes_input
+                            && request.permission_mode
+                                == rho_other_agents::permission::PermissionMode::Supervised
+                        {
+                            let asker = ChildAsker {
+                                run_id,
+                                agent_id: request.identity.agent_id.clone(),
+                                session: Some(session.id().clone()),
+                            };
+                            return claude::supervised(
+                                request,
+                                asker,
+                                host_input,
+                                runtime_permits,
+                                task_concurrency,
+                                task_queue,
+                            )
+                            .await;
+                        }
+                        return rho_other_agents::claude_runtime::session::run_session(request)
+                            .await;
                     }
                     launch.run().await
                 }

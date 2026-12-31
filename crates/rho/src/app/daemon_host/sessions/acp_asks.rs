@@ -23,7 +23,6 @@
 //! served tools does.
 
 use std::{
-    collections::HashSet,
     future::poll_fn,
     sync::Arc,
     task::{Context, Poll},
@@ -52,12 +51,7 @@ use rho_sessions::{
     tools::plan_exit::PlanExitDecision,
 };
 
-/// What a person allowed for the session ([`AskedCall::covers`]).
-#[derive(Default)]
-pub(super) struct AllowedForSession(HashSet<String>);
-
-/// What an approval shows of a tool call the agent gave no title.
-const UNTITLED: &str = "a tool call";
+pub(super) use rho_other_agents::acp_runtime::person::ToolGrants as AllowedForSession;
 
 /// One turn's asks: what is open, and the answers on their way back.
 pub(super) struct TurnAsks {
@@ -281,14 +275,7 @@ impl TurnAsks {
         let Asked { ask, reply } = asked;
         let now = SystemTime::now();
         match ask {
-            PersonAsk::Tool {
-                asked:
-                    AskedCall {
-                        covers: Some(covers),
-                        ..
-                    },
-                ..
-            } if allowed.0.contains(&covers) => {
+            PersonAsk::Tool { ref asked, .. } if allowed.allows(asked) => {
                 let _ = reply.send(PersonAnswer::Allow);
             }
             PersonAsk::Tool {
@@ -297,16 +284,7 @@ impl TurnAsks {
             } => {
                 let id = ApprovalId::nth(self.approvals);
                 self.approvals += 1;
-                let ask = wire::ApprovalAsk {
-                    source: wire::ApprovalSource::ExternalAgent {
-                        runtime: self.runtime.clone(),
-                    },
-                    operation: wire::Operation::AgentTool {
-                        title: title.unwrap_or_else(|| UNTITLED.to_owned()),
-                    },
-                    // The agent gives none; the source and title say it all.
-                    reason: String::new(),
-                };
+                let ask = super::inputs::agent_approval(&self.runtime, title);
                 let control = &self.control;
                 session.change_inputs(|inputs| {
                     inputs.open_agent_approval(
@@ -427,15 +405,7 @@ impl TurnAsks {
         match answer {
             Answer::Approval(id, decision) => match take(&mut self.open.approvals, &id) {
                 Some(ApprovalWaiter::Agent { waiter, covers }) => {
-                    let (answer, keep) = match decision {
-                        ApprovalDecision::AllowOnce => (PersonAnswer::Allow, false),
-                        ApprovalDecision::AllowForSession => (PersonAnswer::Allow, true),
-                        // Deny, or a decision a newer SDK adds.
-                        _ => (PersonAnswer::Deny, false),
-                    };
-                    if let (true, Some(covers)) = (keep, covers) {
-                        allowed.0.insert(covers);
-                    }
+                    let answer = allowed.decide(decision, covers);
                     self.hand_back(waiter, answer);
                 }
                 Some(ApprovalWaiter::Served(served)) => served.answer(decision),

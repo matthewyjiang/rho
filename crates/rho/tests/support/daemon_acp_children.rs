@@ -208,3 +208,172 @@ async fn a_delegated_claude_runs_own_subagent_is_its_child_job() {
         );
     }
 }
+
+// Covers: a Supervised Claude child asks in its parent's session, with no
+// implicit grant from settings, declared tools or a previous child. Only
+// one-shot answers reach Claude, and the child cannot ask for a form.
+// Owner: daemon delegation to Claude Code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn supervised_claude_children_ask_in_the_parent_session() {
+    use super::{
+        acp_sessions::{answer, next_input},
+        sessions::Follower,
+    };
+    use rho_protocol::{ApprovalSource, Ask, InputAnswer, Operation};
+
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_asks.json");
+    let agents = sandbox.isolated.rho_home().join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        agents.join("helper.md"),
+        "---\nid: helper\ndescription: Run a command\nruntime: claude-cli\ntools: [Bash]\ninherit_claude_config: true\n---\nWork.\n",
+    )
+    .unwrap();
+    sandbox.set_config("supervised", "agent_concurrency = 1\n");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let call = |id| {
+        json!({
+            "id": id, "name": "agent",
+            "arguments": {"agent_id": "helper", "prompt": "Run the command."},
+        })
+    };
+    // Both requests must arrive before either is answered, despite the
+    // single global and Claude slot. Each adapter uses the same call id.
+    let pair = json!([call("first"), call("second")]);
+    sandbox
+        .prompt_tool_call_with_environment(&client, &session, &pair, environment.clone())
+        .await;
+    let first = next_input(&mut live).await;
+    let second = next_input(&mut live).await;
+    assert_ne!(first.subagent, second.subagent);
+    for (request, decision) in [
+        (second, InputAnswer::AllowForSession),
+        (first, InputAnswer::Deny { reason: None }),
+    ] {
+        let Ask::Approval(approval) = &request.ask else {
+            panic!("expected approval: {request:?}")
+        };
+        assert_eq!(
+            (&approval.source, &approval.operation),
+            (
+                &ApprovalSource::ExternalAgent {
+                    runtime: "claude-cli".into()
+                },
+                &Operation::AgentTool {
+                    title: "`touch go`".into()
+                }
+            )
+        );
+        let child = request.subagent.as_ref().unwrap();
+        answer(&client, &session, &request, decision).await;
+        let job = settled_job(&sandbox, &client, child.session.as_ref().unwrap()).await;
+        assert_eq!(job.run.as_ref(), Some(&child.run));
+    }
+    settled_job(&sandbox, &client, &session).await;
+    // A later run must still ask about that same command.
+    sandbox
+        .prompt_tool_call_with_environment(&client, &session, &call("third"), environment)
+        .await;
+    let third = next_input(&mut live).await;
+    answer(&client, &session, &third, InputAnswer::AllowOnce).await;
+    settled_job(&sandbox, &client, &session).await;
+    let journal = fake_claude_journal(&sandbox);
+    let replies = journaled(&journal, "session/request_permission", Part::Reply);
+    assert_eq!(
+        replies
+            .iter()
+            .map(|value| &value["outcome"]["optionId"])
+            .collect::<Vec<_>>(),
+        [&json!("allow-once"), &json!("reject"), &json!("allow-once")]
+    );
+    for meta in journaled(&journal, "session/new", Part::Param("_meta")) {
+        let options = &meta["claudeCode"]["options"];
+        assert_eq!(
+            (
+                &options["tools"],
+                &options["settingSources"],
+                options.get("allowedTools")
+            ),
+            (&json!(["Bash"]), &json!([]), None)
+        );
+    }
+    for capabilities in journaled(&journal, "initialize", Part::Param("clientCapabilities")) {
+        assert_eq!(capabilities.get("elicitation"), None);
+    }
+}
+
+// Covers: with one slot, a Claude child that asks about two calls at once
+// leaves the slot to other work until both are answered: Claude makes no
+// model request before its last call ends. Each answer still reaches Claude
+// at once, so the allowed call runs meanwhile.
+// Owner: daemon delegation to Claude Code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_child_keeps_lending_its_slot_until_its_last_answer() {
+    use super::{
+        acp_sessions::{answer, next_input},
+        sessions::Follower,
+    };
+    use rho_protocol::{IdleWake, InputAnswer, SessionSetup};
+
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_v2_asks.json");
+    let agents = sandbox.isolated.rho_home().join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        agents.join("helper.md"),
+        "---\nid: helper\ndescription: Run a command\nruntime: claude-cli\ntools: [Bash]\n---\nWork.\n",
+    )
+    .unwrap();
+    sandbox.set_config("supervised", "agent_concurrency = 1\n");
+    let client = sandbox.start_daemon("tool-call").await;
+    // The parent's turn ends while its children run on.
+    let setup = SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    };
+    let session = sandbox.new_session_with_setup(&client, setup).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let delegate = |agent: &str| {
+        json!({
+            "id": agent, "name": "agent",
+            "arguments": {"agent_id": agent, "prompt": "Work."},
+        })
+    };
+    sandbox
+        .prompt_tool_call_with_environment(
+            &client,
+            &session,
+            &delegate("helper"),
+            environment.clone(),
+        )
+        .await;
+    let first = next_input(&mut live).await;
+    let second = next_input(&mut live).await;
+    let claude = first.subagent.as_ref().unwrap().session.clone().unwrap();
+    settled_job(&sandbox, &client, &session).await;
+
+    answer(&client, &session, &first, InputAnswer::AllowOnce).await;
+    let journal = fake_claude_journal(&sandbox);
+    let replies = || journaled(&journal, "session/request_permission", Part::Reply).len();
+    sandbox
+        .poll_until("Claude to hear the first answer", async || {
+            (replies() == 1).then_some(())
+        })
+        .await;
+    sandbox
+        .prompt_tool_call_with_environment(&client, &session, &delegate("default"), environment)
+        .await;
+    let other = settled(&sandbox, &client, |job| {
+        job.child.as_ref().map(|child| child.role) == Some(ChildRole::Delegated)
+            && job.session.as_ref() != Some(&claude)
+    })
+    .await;
+    assert_eq!((other.state, replies()), (JobState::Completed, 1));
+
+    answer(&client, &session, &second, InputAnswer::AllowOnce).await;
+    let claude = settled_job(&sandbox, &client, &claude).await;
+    assert_eq!((claude.state, replies()), (JobState::Completed, 2));
+}

@@ -150,7 +150,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             let initialized = tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
-                initialized = setup::initialize(&cx, Attendance::of(person)) => initialized?,
+                initialized = setup::initialize(&cx, Attendance::for_forms(person)) => initialized?,
             };
             let (mcp_over_acp, image, takes_dirs) = match initialized {
                 Initialized::SpeaksV1 { version, image } => {

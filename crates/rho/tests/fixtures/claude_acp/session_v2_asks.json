@@ -1,0 +1,79 @@
+{
+  "turns": [],
+  "v2": {
+    "config_options": [
+      {
+        "configId": "mode",
+        "name": "mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "default"
+          },
+          {
+            "value": "plan",
+            "name": "plan"
+          },
+          {
+            "value": "bypassPermissions",
+            "name": "bypassPermissions"
+          }
+        ]
+      }
+    ],
+    "turns": [
+      [
+        {
+          "step": "running"
+        },
+        {
+          "step": "permissions",
+          "asks": [
+            {
+              "title": "touch first",
+              "call": {
+                "toolCallId": "toolu_first",
+                "title": "touch first",
+                "kind": "execute",
+                "rawInput": {
+                  "command": "touch first"
+                }
+              }
+            },
+            {
+              "title": "touch second",
+              "call": {
+                "toolCallId": "toolu_second",
+                "title": "touch second",
+                "kind": "execute",
+                "rawInput": {
+                  "command": "touch second"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "message",
+            "content": {
+              "type": "text",
+              "text": "rho-claude-v2-asked"
+            }
+          }
+        },
+        {
+          "step": "idle",
+          "stop_reason": {
+            "stopReason": "end_turn"
+          }
+        }
+      ]
+    ]
+  }
+}

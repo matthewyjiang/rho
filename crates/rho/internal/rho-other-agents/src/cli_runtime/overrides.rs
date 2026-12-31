@@ -32,7 +32,7 @@ pub struct CliSessionOverrides {
     /// host's own, as a turn a daemon starts on its own sends.
     pub prompt_record: crate::run_artifacts::PromptRecord,
     /// Who answers what an ACP agent asks a person: set for a run a person
-    /// attends, which then advertises forms and puts asks its policy
+    /// attends, which puts asks its policy
     /// leaves to a person to them ([`crate::acp_runtime::person`]).
     pub person: Option<crate::acp_runtime::person::Person>,
     /// Whether the run's first prompt is a command of the agent's, which

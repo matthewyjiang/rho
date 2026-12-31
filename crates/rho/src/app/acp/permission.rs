@@ -63,13 +63,13 @@ impl<'a> Card<'a> {
 }
 
 /// The prompt for one approval, drawn on `card`, titled with its reason, after
-/// the command it runs or the session it acts on, and before the text it sends
-/// there: the title takes the place of the card's own. The card of a call the
-/// host already saw keeps the kind it was announced with; only a placeholder,
-/// which has no kind yet, takes one from the operation. A policy may ask
-/// without a reason, as supervised mode does: the title is then left unset, so
-/// a v1 card keeps its own and a v2 host gets the default question, instead of
-/// a blank one.
+/// the command it runs, the agent's own tool call or the session it acts on,
+/// and before the text it sends there: the title takes the place of the card's
+/// own. The card of a call the host already saw keeps the kind it was
+/// announced with; only a placeholder, which has no kind yet, takes one from
+/// the operation. A policy may ask without a reason, as supervised mode does:
+/// the title is then left unset, so a v1 card keeps its own and a v2 host gets
+/// the default question, instead of a blank one.
 pub(super) fn permission_request(
     session_id: &SessionId,
     ask: &ApprovalAsk,
@@ -93,6 +93,9 @@ pub(super) fn permission_request(
                 operation if matches!(card, Card::Placeholder(_)) => {
                     format!("{} ({reason})", described_operation(operation))
                 }
+                // Its card may not name it: an agent may ask before it
+                // announces the call.
+                Operation::AgentTool { title } => format!("{title} ({reason})"),
                 Operation::RunProcess {
                     shell_command: Some(command),
                     ..

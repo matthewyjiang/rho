@@ -26,6 +26,19 @@ pub(super) fn secret(request: &SecretRequest) -> Ask {
     ))
 }
 
+/// A tool call run by the external agent, which describes it by title.
+pub(in super::super) fn agent_approval(runtime: &str, title: Option<String>) -> ApprovalAsk {
+    ApprovalAsk {
+        source: ApprovalSource::ExternalAgent {
+            runtime: runtime.to_owned(),
+        },
+        operation: Operation::AgentTool {
+            title: title.unwrap_or_else(|| "a tool call".to_owned()),
+        },
+        reason: String::new(),
+    }
+}
+
 /// The wire ask for a tool approval.
 pub(super) fn approval(request: &ApprovalRequest) -> ApprovalAsk {
     let capability = request.capability();

@@ -10,6 +10,7 @@ use agent_client_protocol::{
     v2::{schema as v2, ConnectionTo, Responder},
     Agent, Client, ConnectTo, Error,
 };
+use futures_util::future::try_join_all;
 use rho_tools::cancellation::RunCancellation;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -127,6 +128,10 @@ pub(crate) enum V2Step {
         #[serde(default)]
         call: Option<Box<v2::ToolCallUpdate>>,
     },
+    /// Ask every permission of `asks` at once, as an agent does for the
+    /// calls of one model reply, recording each answer as it comes, and play
+    /// on once all are answered.
+    Permissions { asks: Vec<V2Ask> },
     /// Ask permission as [`Self::Permission`] does, then stop waiting for
     /// the answer (`$/cancel_request`), as Claude does for a call it
     /// aborts, and play on.
@@ -144,6 +149,13 @@ pub(crate) enum V2Step {
     /// Send `mcp/message` with `envelope`, its placeholders filled as the
     /// v1 dialect's [`super::Step::Mcp`], recording the reply.
     Mcp { envelope: serde_json::Value },
+}
+
+/// One ask of [`V2Step::Permissions`].
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct V2Ask {
+    title: String,
+    call: Box<v2::ToolCallUpdate>,
 }
 
 /// Parse an update the way the wire does, as the v1 dialect does: inside
@@ -481,6 +493,20 @@ async fn play_turn(
                 record.lock().expect("script record").push_reply(
                     serde_json::json!({"method": "session/request_permission", "result": answer}),
                 );
+            }
+            V2Step::Permissions { asks } => {
+                try_join_all(asks.into_iter().map(|ask| {
+                    let asked = cx.send_request(permission_ask(ask.title, Some(ask.call)));
+                    let record = &record;
+                    async move {
+                        let answer = asked.block_task().await?;
+                        record.lock().expect("script record").push_reply(
+                            serde_json::json!({"method": "session/request_permission", "result": answer}),
+                        );
+                        Ok::<_, Error>(())
+                    }
+                }))
+                .await?;
             }
             V2Step::WithdrawnPermission { title, call } => {
                 let asked = cx.send_request(permission_ask(title, call));

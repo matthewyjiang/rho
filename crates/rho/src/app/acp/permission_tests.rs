@@ -75,7 +75,8 @@ fn permission_request_offers_three_options_on_the_asking_card() {
 // Covers: the policy's reason titles the prompt, but a policy that asks
 // without one (supervised mode) must not blank the host's card title (v1)
 // or its question (v2, which falls back to its default when unset); a reason
-// that hides the command or session it is for, or the bot's card on one line
+// that hides the command, agent's tool call or session it is for, or the bot's
+// card on one line
 // Owner: acp permission mapper
 #[test]
 fn approval_reason_titles_the_prompt_only_when_given() {
@@ -106,6 +107,9 @@ fn approval_reason_titles_the_prompt_only_when_given() {
         workspace: "/repo".into(),
         text: None,
     };
+    let tool = Operation::AgentTool {
+        title: "touch go".into(),
+    };
     let work = BotWork::new("~/shop", "Fix it", wire::PermissionMode::Bypass);
     let bot = Operation::Bot(BotApproval::new(
         BotAction::StartWork(work),
@@ -121,6 +125,7 @@ fn approval_reason_titles_the_prompt_only_when_given() {
             "new session in /repo (Every hour): say hello",
         ),
         (pause, "Pause it", "act on sessions in /repo (Pause it)"),
+        (tool, "This run only", "touch go (This run only)"),
         (bot, card, card),
     ] {
         let ask = ApprovalAsk {

@@ -6,7 +6,9 @@
 //! itself, and the driver advertises no elicitation, so the agent never asks
 //! a question nobody would answer.
 
-use rho_sdk::{HostInputRefusal, HostInputRequest, HostInputResponse};
+use std::collections::HashSet;
+
+use rho_sdk::{ApprovalDecision, HostInputRefusal, HostInputRequest, HostInputResponse};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::permission::PermissionMode;
@@ -22,6 +24,11 @@ pub enum Attendance {
 }
 
 impl Attendance {
+    /// A delegated tool approver does not attend forms.
+    pub(crate) fn for_forms(person: Option<&Person>) -> Self {
+        Self::of(person.filter(|person| !person.tools_only))
+    }
+
     /// A run's attendance: attended when it has a person to ask.
     pub(crate) fn of(person: Option<&Person>) -> Self {
         match person {
@@ -60,6 +67,31 @@ pub struct AskedCall {
     pub covers: Option<String>,
 }
 
+/// Grants kept by the owner of one ACP session (one run for a child).
+#[derive(Default)]
+pub struct ToolGrants(HashSet<String>);
+
+impl ToolGrants {
+    pub fn allows(&self, asked: &AskedCall) -> bool {
+        asked
+            .covers
+            .as_ref()
+            .is_some_and(|key| self.0.contains(key))
+    }
+
+    /// Only Rho remembers a grant. The adapter always hears a one-shot answer.
+    pub fn decide(&mut self, decision: ApprovalDecision, covers: Option<String>) -> PersonAnswer {
+        match decision {
+            ApprovalDecision::AllowOnce => PersonAnswer::Allow,
+            ApprovalDecision::AllowForSession => {
+                self.0.extend(covers);
+                PersonAnswer::Allow
+            }
+            _ => PersonAnswer::Deny,
+        }
+    }
+}
+
 /// The person's answer to a [`PersonAsk`].
 #[derive(Debug, PartialEq)]
 pub enum PersonAnswer {
@@ -90,13 +122,27 @@ pub struct Asked {
 #[derive(Clone)]
 pub struct Person {
     heard: mpsc::UnboundedSender<Heard>,
+    tools_only: bool,
 }
 
 impl Person {
     /// A person who hears the run on the receiver.
     pub fn channel() -> (Self, mpsc::UnboundedReceiver<Heard>) {
         let (heard, receiver) = mpsc::unbounded_channel();
-        (Self { heard }, receiver)
+        (
+            Self {
+                heard,
+                tools_only: false,
+            },
+            receiver,
+        )
+    }
+
+    /// A delegated run may ask for tool approval, not a form or plan exit.
+    pub fn tool_approvals() -> (Self, mpsc::UnboundedReceiver<Heard>) {
+        let (mut person, receiver) = Self::channel();
+        person.tools_only = true;
+        (person, receiver)
     }
 
     /// Tells the person the agent left plan mode for `mode`.
@@ -112,7 +158,8 @@ impl Person {
         ask: PersonAsk,
     ) -> impl std::future::Future<Output = Option<PersonAnswer>> + Send + 'static {
         let (reply, answer) = oneshot::channel();
-        let sent = self.heard.send(Heard::Asked(Asked { ask, reply })).is_ok();
+        let sent = (!self.tools_only || matches!(ask, PersonAsk::Tool { .. }))
+            && self.heard.send(Heard::Asked(Asked { ask, reply })).is_ok();
         async move {
             match sent {
                 true => answer.await.ok(),

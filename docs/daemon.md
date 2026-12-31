@@ -156,7 +156,7 @@ Forks don't show in `rho sessions` or the list of sessions, and deleting a sessi
 
 ### Subagents {#subagents}
 
-Subagents run in the daemon as jobs of their own. Follow one with `rho attach <job id>`. A Rho subagent asks questions and requests tool approvals in the session that started it. You can answer from any client, even after the parent turn ends. **Allow for session** applies only to that subagent's current run. Stopping the session withdraws pending subagent approvals.
+Subagents run in the daemon as jobs of their own. Follow one with `rho attach <job id>`. A Rho subagent asks questions and requests tool approvals in the session that started it. In Supervised, a Claude Code subagent asks for tool approvals there too. You can answer from any client, even after the parent turn ends. **Allow for session** applies only to that subagent's current run. Stopping the session withdraws pending subagent approvals.
 
 A [Claude Code](/subagents/claude-cli) or [Antigravity](/subagents/antigravity) subagent shows its run as a session too: its prompt, text, reasoning, tool calls and context use, so `rho attach` and clients follow it as they follow a Rho subagent. The agent keeps its own conversation, so the session's file holds only the run's prompt and reply, for listings and search, and names the run: attaching once the run ended, after a daemon restart too, replays what the run showed from the run's attach journal. That needs the session's file: a run whose parent session is not saved, as under `rho run --no-save`, saves none, so it shows only while it runs. Deleting the session that started the run deletes its session and journal with it. Nothing can prompt, fork or resume such a session, and a rho before 3.10 exports it but will not open it.
 
@@ -214,7 +214,7 @@ Closing a starter or restarting the daemon keeps the link. Deleting a starter le
 
 A [linked machine](/mesh#driving-another-machines-sessions) uses its own defaults, but the child opens in at most the mode chosen for child sessions when the starter sends the request. Later changes on the starter don't reach that child, even if it's still opening.
 
-The `sessions` tool doesn't refuse a session for the budget: a session started past it waits `queued` like a subagent run, and the tool's `list` and `wait` show its place in line. A turn that waits for a person, or for sessions or subagents it started, gives its slot back while it waits, so those can run, and its tools work on without one. A Rho subagent waiting for an approval or an answer to a question gives its slot back too. Before its next model request or compaction either takes a slot again, in line: meanwhile its job shows `queued` again with its place in line. Small side calls, such as a turn's title, aren't counted.
+The `sessions` tool doesn't refuse a session for the budget: a session started past it waits `queued` like a subagent run, and the tool's `list` and `wait` show its place in line. A turn that waits for a person, or for sessions or subagents it started, gives its slot back while it waits, so those can run, and its tools work on without one. A Rho subagent waiting for an approval or an answer to a question gives its slot back too. A Supervised Claude Code subagent gives both slots back while waiting for approval, unless it can start its own subagents: those may still be running. It takes the slots back before Claude gets its last open answer. Before its next model request or compaction either takes a slot again, in line: meanwhile its job shows `queued` again with its place in line. Small side calls, such as a turn's title, aren't counted.
 
 A Claude Code, Antigravity, or Kiro session's agent makes its own model requests, which Rho can't hold back. So its turn gives its slot back only while both hold:
 
@@ -228,6 +228,7 @@ So no more than `agent_concurrency` started sessions and subagents make those re
 - after an Antigravity or Kiro answer that had to go back before the slot came free, to stay within agy's 3-minute limit on an MCP call, which Rho keeps to for Kiro too. The daemon logs a warning naming `behavior.agent_concurrency` and its limit, and the turn's transcript says so, once until the turn has a slot again. Until then the turn's later answers wait in no line: each takes a slot only if one is free at once, which ends the overrun, and goes back without waiting otherwise;
 - while a tool call of the agent's own that it started after the turn gave its slot back runs;
 - while a call the agent reported completed goes on working: a Claude Code Bash or `Task` call run in the background may report completed while its work, model requests included, goes on;
+- after a Supervised Claude Code subagent drops its last open approval itself, until a slot comes free: it goes on without waiting for an answer;
 - should the budget ever end a wait without a slot, which the daemon logs as an error.
 
 In each case, the turn takes a slot again before the next answer goes back.
