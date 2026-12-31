@@ -1,6 +1,6 @@
 [package]
 name = "rho-agent-tools"
-version = "2.39.0"
+version = "2.39.1"
 edition = "2021"
 rust-version = "1.92"
 description = "Workspace coding tools and SDK tool adapters for Rho"
@@ -15,9 +15,9 @@ document-pdf = ["dep:flate2", "dep:lopdf", "dep:pdf-inspector"]
 document-spreadsheets = ["dep:calamine", "dep:zip"]
 
 [dependencies]
-rho-sdk = { version = "6.13.1", path = "../rho-sdk" }
+rho-sdk = { version = "6.14.0", path = "../rho-sdk" }
 # Tool cards are protocol types (`rho_protocol::display`); diff previews build them.
-rho-protocol = { version = "1.40.0", path = "../rho-protocol" }
+rho-protocol = { version = "1.41.0", path = "../rho-protocol" }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

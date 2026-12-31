@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.14.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.13.1...rho-sdk-v6.14.0) (2026-12-31)
+
+
+### Features
+
+* **compaction:** keep the agent working while the summary is written ([#3416](https://github.com/matthewyjiang/rho/issues/3416)) ([9f1a1f7](https://github.com/matthewyjiang/rho/commit/9f1a1f74b5a376a2778c8e595cf5be68152fb5b4))
+
 ## [6.13.1](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.13.0...rho-sdk-v6.13.1) (2026-12-28)
 
 
