@@ -233,7 +233,7 @@ impl Prompt {
 
 /// Whether `question` asks only for the user's own text: the questionnaire
 /// tool and MCP forms send a text field as one placeholder choice that
-/// allows another answer, as ACP reads it too (`acp::elicitation::field`).
+/// allows another answer, as ACP reads it too (`rho_acp::elicitation::field`).
 fn text_only(question: &Question) -> bool {
     question.allow_other && matches!(question.choices.as_slice(), [only] if only.value == "other")
 }
