@@ -90,7 +90,7 @@ use crate::{
         ClaudeNames, Reach, RhoTools, ToolCapability,
     },
     app::{
-        agent_binding::{remove_tools_beyond, BoundAgent, BoundRuntime, ClaudeModel},
+        agent_binding::{remove_tools_beyond, BoundAgent, BoundRuntime, RunningClaudeModel},
         background_delivery::HeldNotices,
         lost_work::LostInbox,
         peer_sessions::PeerInbox,
@@ -643,11 +643,10 @@ impl ServedTools {
         }
     }
 
-    /// Starts later subagents on `model`, what the agent's turn runs on.
-    pub fn start_children_on(&self, model: ClaudeModel) {
-        if let Some(manager) = self.set.subagents() {
-            manager.update_claude_model(model);
-        }
+    /// What the subagents of a session on Claude Code run on, if it can
+    /// start any: what the session does.
+    pub fn claude_model(&self) -> Option<RunningClaudeModel> {
+        Some(self.set.subagents()?.claude_model().clone())
     }
 
     /// Runs later calls in `mode` under `config`, read as a client sets the

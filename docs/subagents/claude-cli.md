@@ -229,7 +229,7 @@ Rho speaks ACP v2 to the adapter, and falls back to v1 for an adapter that answe
 
 ### Subagents of a Claude Code session
 
-An agent that a Claude Code session starts with `agent` runs on Claude Code too, through the same subscription and on the session's model and effort, with [Claude's tools in place of Rho's](#leads-and-workers), the session's added directories and your `AGENTS.md` files. It runs on Rho instead when:
+An agent that a Claude Code session starts with `agent` runs on Claude Code too, through the same subscription and on the model Claude says the session runs on and the effort set for the session, with [Claude's tools in place of Rho's](#leads-and-workers), the session's added directories and your `AGENTS.md` files. It runs on Rho instead when:
 
 - its definition or [`[internal_agents]`](/configuration) entry names a `model:`, or the `agent` call does
 - its definition replaces Rho's prompt, has no instructions, or sets a reasoning level Claude lacks

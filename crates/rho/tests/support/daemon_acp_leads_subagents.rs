@@ -3,7 +3,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{JobList, SessionNewQueried},
-    JobListParams, JobState, JobSummary, ModelRef, SetupModel,
+    JobListParams, JobState, JobSummary,
 };
 use serde_json::{json, Value};
 
@@ -19,7 +19,8 @@ fn runs(job: &JobSummary, id: &str) -> bool {
 }
 
 // Covers: an agent of rho's that a session on Claude Code starts, here from
-// a script, runs on Claude Code too, on the session's model: with Claude's tools and rho's in place
+// a script, runs on Claude Code too, on the model the session's
+// adapter reports, as nobody chose one: with Claude's tools and rho's in place
 // of those it lists, no subagents, the directories the session added and the
 // AGENTS.md files. One Claude Code can't run runs on Rho, which the call's answer says. The Claude run holds a place in
 // `agent_concurrency`: with one, the other waits for it, and both end.
@@ -45,10 +46,6 @@ result = [start("reviewer"), start("default")]
     std::fs::write(sandbox.isolated.rho_home().join("AGENTS.md"), "OWN-RULES").unwrap();
     let mut opening = on_claude_code(sandbox, stage.environment.clone(), /*parent*/ None);
     opening.params.setup.additional_directories = vec![added.clone()];
-    opening.params.setup.model = Some(SetupModel::new(ModelRef {
-        provider: "claude-code".to_owned(),
-        model: "opus".to_owned(),
-    }));
     let session = client
         .request::<SessionNewQueried>(&opening)
         .await
@@ -111,7 +108,7 @@ result = [start("reviewer"), start("default")]
                 "served": ["codemode", "process"],
             }),
             json!({"dirs": [[added]], "told": ["API-RULES", "OWN-RULES"]}),
-            "opus",
+            "haiku",
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

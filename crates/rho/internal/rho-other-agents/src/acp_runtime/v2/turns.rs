@@ -59,6 +59,7 @@ use crate::acp_runtime::{
     handshake::{error, refused},
     person::Person,
     policy::AcpAgentPolicy,
+    seen_options,
     turn::TurnClassification,
 };
 use crate::cli_runtime::{
@@ -389,7 +390,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     }
                     v2::SessionUpdate::ConfigOptionUpdate(update) => {
                         let required = policy.lock().expect("ACP policy").session_mode();
-                        setup::check_mode(&v1_options(&update.config_options), required.as_ref())?;
+                        let options = v1_options(&update.config_options);
+                        setup::check_mode(&options, required.as_ref())?;
+                        if let Some(model) = seen_options::current_model(&options) {
+                            sink.runs_on(&model);
+                        }
                         continue;
                     }
                     update => {

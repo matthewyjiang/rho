@@ -22,7 +22,7 @@ use acp::{bind_antigravity_runtime, bind_devin_runtime, bind_kiro_runtime};
 #[path = "agent_binding_claude.rs"]
 mod claude;
 use claude::bind_claude_runtime;
-pub use claude::ClaudeModel;
+pub use claude::{ClaudeModel, RunningClaudeModel};
 #[path = "agent_binding_frozen.rs"]
 mod frozen;
 pub(crate) use frozen::{narrower_permission_mode, retired_runtime_refusal};

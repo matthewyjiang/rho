@@ -65,11 +65,17 @@ impl AcpTurns {
         let cancellation = RunCancellation::new();
         let search_path = environment.path();
         let (news, mut heard) = mpsc::unbounded_channel();
+        let model = self.claude_model().and_then(|set| {
+            let running = self.tools.as_ref()?.claude_model()?;
+            running.starts_on(set);
+            Some(running)
+        });
         let observer: Box<dyn RunObserver> = Box::new(TurnObserver {
             news,
             mapped: ExternalEvents::default(),
             unsent: UnsentPrompt::in_folder(&self.artifacts),
             report: self.tools.as_ref().and_then(ServedTools::report).cloned(),
+            model,
         });
         let inputs = CliRunInputs {
             prompt,
@@ -119,9 +125,6 @@ impl AcpTurns {
         };
         let mode = self.agent.permission_mode();
         let runtime_children = children::for_turn(self, mode);
-        if let (Some(tools), Some(model)) = (&self.tools, self.claude_model()) {
-            tools.start_children_on(model);
-        }
         let mut served = match &mut self.tools {
             Some(tools) => Some(tools.turn(mode, search_path).await),
             None => None,

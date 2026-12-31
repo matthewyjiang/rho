@@ -1679,3 +1679,33 @@ fn a_child_runs_where_its_session_does_unless_it_cant() {
         }
     }
 }
+
+// Covers: the runs a Claude Code session starts take the model its adapter
+// says it runs on, `default` included, over the one it was set to, unless
+// the adapter only says `default` for a model it was set to; the effort is
+// the one set; and a new turn forgets what the last one's adapter said.
+// Owner: agent binding (what a Claude Code session runs on).
+#[test]
+fn a_claude_sessions_model_is_the_one_its_adapter_reports() {
+    let set_to = |model: Option<&str>| ClaudeModel {
+        model: model.map(str::to_owned),
+        effort: Some(ReasoningLevel::High),
+    };
+    for (set, reported, expected) in [
+        (None, None, None),
+        (None, Some("default"), Some("default")),
+        (None, Some("haiku"), Some("haiku")),
+        (Some("opus"), None, Some("opus")),
+        (Some("opus"), Some("sonnet"), Some("sonnet")),
+        (Some("claude-old"), Some("default"), Some("claude-old")),
+    ] {
+        let running = RunningClaudeModel::default();
+        running.starts_on(set_to(set));
+        if let Some(reported) = reported {
+            running.reported(reported);
+        }
+        assert_eq!(running.now(), set_to(expected), "{set:?} {reported:?}");
+        running.starts_on(set_to(set));
+        assert_eq!(running.now(), set_to(set), "the next turn");
+    }
+}

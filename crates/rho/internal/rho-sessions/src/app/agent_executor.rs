@@ -18,7 +18,8 @@ use {
 
 use super::{
     agent_binding::{
-        AgentBinder, AgentInvocation, AgentRole, ClaudeModel, ExternalLaunch, Launch, Starter,
+        AgentBinder, AgentInvocation, AgentRole, ExternalLaunch, Launch, RunningClaudeModel,
+        Starter,
     },
     agent_concurrency::{AgentConcurrency, QueueWatch, RunSlot},
     headless_host::{self, ChildRun, ChildSession, ParentInput},
@@ -56,7 +57,7 @@ pub(crate) struct AgentExecutor {
     /// names nothing else.
     session_runtime: AgentRuntime,
     /// What a session on Claude Code runs on now.
-    claude_model: Arc<std::sync::RwLock<ClaudeModel>>,
+    claude_model: RunningClaudeModel,
     /// What answers a Rho child's approvals besides the child itself.
     approvals: UnattendedApprovals,
     /// The parent session's added workspace directories, inherited by future
@@ -197,7 +198,7 @@ impl AgentExecutor {
             host_input,
             notices,
             session_runtime: AgentRuntime::Rho,
-            claude_model: Arc::default(),
+            claude_model: RunningClaudeModel::default(),
             approvals: UnattendedApprovals::Alone,
             added_dirs: Arc::default(),
             host_mcp: Arc::default(),
@@ -245,7 +246,7 @@ impl AgentExecutor {
     /// with an auth chosen for that one: renewed credentials choose nothing.
     ///
     /// Claude-cli agents never read this snapshot for spawn: theirs is
-    /// [`Self::update_claude_model`].
+    /// [`Self::claude_model`].
     pub(crate) fn update_selection(
         &self,
         running_on: ConversationModel,
@@ -276,10 +277,10 @@ impl AgentExecutor {
         *self.added_dirs.write().expect("delegated added dirs lock") = added_dirs;
     }
 
-    /// Updates what the session, on Claude Code, runs on, as future launches
-    /// there do too.
-    pub(crate) fn update_claude_model(&self, model: ClaudeModel) {
-        *self.claude_model.write().expect("delegated model lock") = model;
+    /// What the session, on Claude Code, runs on, as future launches there do
+    /// too.
+    pub(crate) fn claude_model(&self) -> &RunningClaudeModel {
+        &self.claude_model
     }
 
     /// Updates the host's MCP servers future launches connect.
@@ -339,7 +340,7 @@ impl AgentExecutor {
                     Starter {
                         runtime: self.session_runtime,
                         attendance,
-                        claude_model: &self.claude_model.read().expect("delegated model lock"),
+                        claude_model: &self.claude_model.now(),
                     },
                     &config,
                     credentials.as_ref(),

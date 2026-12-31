@@ -97,6 +97,16 @@ impl SelectOption {
     }
 }
 
+/// The model a session is on, which its select option of category `model`
+/// among `options` shows, if it offers one.
+pub(crate) fn current_model(options: &[SessionConfigOption]) -> Option<String> {
+    options
+        .iter()
+        .filter_map(SelectOption::read)
+        .find(|option| option.category == Some(SessionConfigOptionCategory::Model))
+        .map(|option| option.current)
+}
+
 impl SeenOptionsCache {
     /// Keeps `options` as the last seen, unless the agent offered none,
     /// which keeps the ones seen before. A failure is logged: the cache

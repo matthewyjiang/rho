@@ -159,6 +159,10 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
                 "configId": "mode", "name": "mode", "category": "mode", "type": "select",
                 "currentValue": "default",
                 "options": [mode("default"), mode("plan"), mode("bypassPermissions")],
+            }, {
+                "configId": "model", "name": "model", "category": "model", "type": "select",
+                "currentValue": "haiku",
+                "options": [mode("default"), mode("haiku")],
             }],
             "mcp_over_acp": true,
             "added_dirs": true,
