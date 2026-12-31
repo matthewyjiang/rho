@@ -47,7 +47,7 @@ pub enum SubagentHostInputRequest {
     Question(ChildQuestion),
     Approval {
         asker: ChildAsker,
-        request: ApprovalRequest,
+        request: Box<ApprovalRequest>,
         response: oneshot::Sender<ApprovalDecision>,
     },
 }
@@ -211,7 +211,7 @@ impl SubagentHostInputBridge {
         sender
             .send(SubagentHostInputRequest::Approval {
                 asker,
-                request,
+                request: Box::new(request),
                 response,
             })
             .await

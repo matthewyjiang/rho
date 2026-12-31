@@ -2156,18 +2156,12 @@ async fn subagent_approvals_wait_independently_after_the_turn() {
     let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     let calls = serde_json::json!([delegate_write("first.txt"), delegate_write("second.txt")]);
     sandbox.prompt_tool_call(&client, &session, &calls).await;
-    live.read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
-        .await;
-    while live
-        .events
-        .iter()
-        .filter(|(_, event)| matches!(event, SessionEvent::InputRequested { .. }))
-        .count()
-        < 2
-    {
+    for _ in 0..2 {
         live.read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
             .await;
     }
+    let parent = settled_job(&sandbox, &client, &session).await;
+    assert_eq!(parent.state, JobState::Completed);
     let (later, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     let [deny, allow] = &attached.inputs[..] else {
         panic!("expected two approvals: {:?}", attached.inputs)
@@ -2215,39 +2209,65 @@ async fn subagent_approvals_wait_independently_after_the_turn() {
 // Owner: daemon session cancellation.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn subagent_approvals_are_withdrawn_on_stop() {
-    let sandbox = Sandbox::new();
-    sandbox.set_permission_mode("supervised");
-    let client = sandbox.start_daemon("tool-call").await;
-    let session = sandbox
-        .new_session_with_setup(
-            &client,
-            SessionSetup {
-                without: [rho_protocol::SessionPart::Questions].into(),
-                ..SessionSetup::default()
-            },
+    enum Stop {
+        Child,
+        Session,
+    }
+    for stop in [Stop::Child, Stop::Session] {
+        let sandbox = Sandbox::new();
+        sandbox.set_permission_mode("supervised");
+        let client = sandbox.start_daemon("tool-call").await;
+        let session = sandbox
+            .new_session_with_setup(
+                &client,
+                SessionSetup {
+                    without: [rho_protocol::SessionPart::Questions].into(),
+                    ..SessionSetup::default()
+                },
+            )
+            .await;
+        let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+        sandbox
+            .prompt_tool_call(&client, &session, &delegate_write("note.txt"))
+            .await;
+        live.read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
+            .await;
+        let request = first_request(&live.events);
+        let child = request.subagent.unwrap();
+        match stop {
+            Stop::Child => {
+                client
+                    .request::<rho_protocol::methods::SessionBackgroundStop>(
+                        &rho_protocol::SessionBackgroundStopParams {
+                            session: session.clone(),
+                            work: BackgroundItem::Subagent {
+                                run: child.run,
+                                session: child.session,
+                            },
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+            Stop::Session => {
+                client
+                    .request::<SessionCancel>(&SessionCancelParams {
+                        session: session.clone(),
+                    })
+                    .await
+                    .unwrap();
+            }
+        }
+        live.read_until(
+            |event| matches!(event, SessionEvent::InputResolved { id, .. } if *id == request.id),
         )
         .await;
-    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    sandbox
-        .prompt_tool_call(&client, &session, &delegate_write("note.txt"))
-        .await;
-    live.read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
-        .await;
-    let Some((_, SessionEvent::InputRequested { request })) = live.events.last() else {
-        unreachable!()
-    };
-    let id = request.id;
-    client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
-        .await
-        .unwrap();
-    live.read_until(|event| matches!(event, SessionEvent::InputResolved { id: closed, resolution: Resolution::Withdrawn } if *closed == id)).await;
-    assert_eq!(
-        answer(&client, &session, id, InputAnswer::AllowOnce).await,
-        Err(Some(ErrorCode::InputNotOpen))
-    );
+        assert_eq!(resolutions(&live.events), [Resolution::Withdrawn]);
+        assert_eq!(
+            answer(&client, &session, request.id, InputAnswer::AllowOnce).await,
+            Err(Some(ErrorCode::InputNotOpen))
+        );
+    }
 }
 
 // Covers: a subagent's question names the subagent that asks, by the run
