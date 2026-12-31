@@ -221,8 +221,8 @@ pub(crate) fn automatic_compaction_policy(
     let lead = (gap / 25).min(13_000);
     Some(
         CompactionPolicy::at_context_tokens(threshold).with_background_compaction(
-            threshold.get() - lead,
-            threshold.get().saturating_add(gap / 10).min(window),
+            /*start_tokens*/ threshold.get() - lead,
+            /*wait_tokens*/ threshold.get().saturating_add(gap / 10).min(window),
         ),
     )
 }

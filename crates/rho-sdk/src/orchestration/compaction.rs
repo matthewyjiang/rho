@@ -34,6 +34,10 @@ impl Drop for Preparation {
 }
 
 impl Preparation {
+    pub(crate) fn matches(&self, history: &[Message]) -> bool {
+        history.starts_with(self.request.messages())
+    }
+
     fn start(scope: ProviderRequestScope<'_>, mut request: CompactionRequest) -> Self {
         request.deferred = Some(Arc::default());
         let compactor = scope
@@ -41,13 +45,20 @@ impl Preparation {
             .compactor
             .clone()
             .expect("automatic policy requires a compactor");
-        let mut retries = ProviderRetries::new(scope.runtime.provider_max_retries);
+        // Reserve the last retry for foreground recovery on the current history.
+        let max = scope.runtime.provider_max_retries;
+        let mut retries = ProviderRetries::new(max);
         let input = request.clone();
         let task = tokio::spawn(async move {
             loop {
                 match compactor.compact(input.clone()).await {
                     Err(Error::Provider(error)) => match retries.take_after(&error) {
-                        Some(delay) => tokio::time::sleep(delay).await,
+                        Some(delay) => {
+                            tokio::time::sleep(delay).await;
+                            if retries.exhausted() {
+                                return Err(Error::Provider(error));
+                            }
+                        }
                         None => return Err(Error::Provider(error)),
                     },
                     result => return result,
@@ -254,10 +265,9 @@ async fn run_compaction(
     trigger: CompactionTrigger,
     control: &mut RunControl<'_>,
 ) -> Result<crate::CompactionOutcome, Error> {
-    let mut pending = core.take_preparation().filter(|pending| {
-        let prefix = pending.request.messages();
-        prefix.len() <= compact_end && history.starts_with(prefix)
-    });
+    let mut pending = core
+        .take_preparation()
+        .filter(|pending| pending.matches(&history[..compact_end]));
     let started = pending.as_ref().is_none_or(|p| !p.task.is_finished());
     let announce = || RunEvent::CompactionStarted {
         trigger,
@@ -266,12 +276,17 @@ async fn run_compaction(
     if started {
         emit_accepting_commands(control, announce()).await?;
     }
+    let mut retries = ProviderRetries::new(scope.runtime.provider_max_retries);
     let prepared = match pending.as_mut() {
         Some(pending) => match serving_run(control, &mut pending.task).await? {
             Ok(Ok(output)) => Some(output),
-            // Permanent refusals include content filters. Don't send the
-            // same transcript again through foreground recovery.
-            Ok(Err(Error::Provider(error))) if !error.is_retryable() => {
+            Ok(Err(Error::Provider(error)))
+                if error.is_retryable() && scope.runtime.provider_max_retries > 0 =>
+            {
+                retries = ProviderRetries::new(0);
+                None
+            }
+            Ok(Err(Error::Provider(error))) => {
                 if let Some(report) = &pending.request.deferred {
                     report.committed();
                 }
@@ -305,7 +320,7 @@ async fn run_compaction(
             )
         };
         (
-            compact_with_retries(scope, input, control).await?,
+            compact_with_retries(scope, input, retries, control).await?,
             compact_end,
             None,
         )
@@ -343,6 +358,7 @@ async fn run_compaction(
 async fn compact_with_retries(
     scope: ProviderRequestScope<'_>,
     request: impl Fn() -> crate::CompactionRequest,
+    mut retries: ProviderRetries,
     control: &mut RunControl<'_>,
 ) -> Result<crate::CompactionOutput, Error> {
     let compactor = scope
@@ -351,7 +367,6 @@ async fn compact_with_retries(
         .as_ref()
         .expect("builder requires a compactor for automatic policy");
     let cancellation = control.cancellation;
-    let mut retries = ProviderRetries::new(scope.runtime.provider_max_retries);
     loop {
         // A compaction may call the model, so it waits on the gate as a
         // request does. The permit is held until the compactor is done and

@@ -481,7 +481,18 @@ impl SessionCore {
             return;
         }
         *active_run = None;
-        self.lock_data().working_context = None;
+        {
+            let mut data = self.lock_data();
+            data.working_context = None;
+            // An interrupted run may not have committed its prompt.
+            if data
+                .preparation
+                .as_ref()
+                .is_some_and(|pending| !pending.matches(&data.history))
+            {
+                data.preparation = None;
+            }
+        }
         *self
             .in_flight
             .write()

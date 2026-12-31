@@ -22,6 +22,10 @@ impl ProviderRetries {
         }
     }
 
+    pub(super) fn exhausted(&self) -> bool {
+        self.made == self.max
+    }
+
     /// Takes one retry, or returns `false` when none is left.
     pub(super) fn take(&mut self) -> bool {
         let left = self.made < self.max;
