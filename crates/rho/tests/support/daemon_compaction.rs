@@ -164,7 +164,9 @@ async fn a_turn_goes_on_past_the_checklist_a_compaction_restates() {
     let sandbox = Sandbox::new();
     sandbox.set_config(
         "bypass",
-        "[compaction]\ncompact_threshold_percent = 65\ncompact_target_percent = 45\n",
+        // The fourth read must cross the wait bound (64.8%) so the
+        // next step answers the restatement, not the original message.
+        "[compaction]\ncompact_threshold_percent = 63\ncompact_target_percent = 45\n",
     );
     std::fs::write(
         sandbox.isolated.rho_home().join("models.toml"),
