@@ -71,11 +71,7 @@ result = [start("reviewer"), start("default"), start("on-rho")]
     let reviewer = settled(sandbox, &client, |job| runs(job, "reviewer")).await;
     let other = settled(sandbox, &client, |job| runs(job, "on-rho")).await;
 
-    let mut given = stage.given(2, "session/new");
-    for list in ["tools", "served"] {
-        let names = given[list].as_array_mut().unwrap();
-        names.sort_by_key(ToString::to_string);
-    }
+    let given = stage.given(2, "session/new");
     let told: Value = answers
         .iter()
         .find_map(|reply| reply["result"]["content"][0]["text"].as_str())

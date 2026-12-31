@@ -57,8 +57,14 @@ pub(super) const SESSION_VERSION: u32 = 5;
 /// names, so it rejects the header.
 /// Rows are stored as in version 5.
 pub(super) const ENGINE_CHANGE_VERSION: u32 = 6;
+/// Version of a file a handoff moved to another runtime under its own agent
+/// (`HandoffAgent::Sessions`). A binary that knows only version 6 would
+/// reopen it as the runtime's own agent, without its instructions and with
+/// tools its agent does not list, so it rejects the header. Rows are stored
+/// as in version 5.
+pub(super) const KEPT_AGENT_VERSION: u32 = 7;
 /// Newest header version this binary opens.
-pub(super) const MAX_SESSION_VERSION: u32 = ENGINE_CHANGE_VERSION;
+pub(super) const MAX_SESSION_VERSION: u32 = KEPT_AGENT_VERSION;
 /// Header versions this binary opens, as the search index reads them.
 pub(super) const SUPPORTED_SESSION_VERSIONS: std::ops::RangeInclusive<u64> =
     MIN_SESSION_VERSION as u64..=MAX_SESSION_VERSION as u64;

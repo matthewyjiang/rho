@@ -11,7 +11,7 @@ use super::snapshot_delta::StoredSnapshotDelta;
 #[cfg(any(test, feature = "test-support"))]
 use super::tree::SessionTreeFacts;
 use super::tree::{
-    DisplayMarks, MessageKey, NodeId, SessionNode, SessionNodeKind, SessionTree,
+    DisplayMarks, HandoffAgent, MessageKey, NodeId, SessionNode, SessionNodeKind, SessionTree,
     StoredCompactionFacts, StoredStateTransition,
 };
 use super::{index, Session};
@@ -108,16 +108,18 @@ impl Session {
     }
 
     /// Saves `snapshot`, which `outcome` compacted, as a compaction node,
-    /// marked as a handoff when `handoff` names one, and as no activity of
-    /// the session when it is `quiet`.
+    /// marked as a handoff when `handoff` names one, with the agent that runs
+    /// the session after it, and as no activity of the session when it is
+    /// `quiet`.
     pub(crate) fn save_compaction_snapshot(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
         outcome: &rho_sdk::CompactionOutcome,
-        handoff: Option<rho_protocol::ContextHandoff>,
+        handoff: Option<(rho_protocol::ContextHandoff, HandoffAgent)>,
         quiet: bool,
     ) -> anyhow::Result<()> {
+        let (handoff, handoff_agent) = handoff.unzip();
         let marks = NodeMarks {
             compaction: Some(StoredCompactionFacts {
                 previous_messages: outcome.previous_messages(),
@@ -128,6 +130,7 @@ impl Session {
                 handoff,
                 instructions: None,
                 quiet,
+                handoff_agent: handoff_agent.unwrap_or_default(),
             }),
             ..NodeMarks::default()
         };
@@ -184,6 +187,7 @@ impl Session {
                 handoff: None,
                 instructions: None,
                 quiet: false,
+                handoff_agent: HandoffAgent::default(),
             })
         });
         // Whichever save writes the compaction: the snapshot says whether it
@@ -279,12 +283,14 @@ impl Session {
     }
 
     /// Saves `snapshot`, which must change its parent's compaction state,
-    /// as the node of `handoff`, as a host's handoff saves it.
+    /// as the node of `handoff`, after which `agent` runs it, as a host's
+    /// handoff saves it.
     #[cfg(any(test, feature = "test-support"))]
     pub fn save_handoff_for_tests(
         &self,
         snapshot: &SessionSnapshot,
         handoff: rho_protocol::ContextHandoff,
+        agent: HandoffAgent,
     ) -> anyhow::Result<NodeId> {
         let marks = NodeMarks {
             compaction: Some(StoredCompactionFacts {
@@ -296,6 +302,7 @@ impl Session {
                 handoff: Some(handoff),
                 instructions: None,
                 quiet: false,
+                handoff_agent: agent,
             }),
             ..NodeMarks::default()
         };

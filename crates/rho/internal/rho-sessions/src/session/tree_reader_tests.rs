@@ -189,6 +189,7 @@ fn a_session_another_runtime_runs_reads_as_no_tree_but_its_runtime() {
                 CompactionState::from_parts(1, 1, Some(Revision::from_u64(2))),
             ),
             ContextHandoff::new(side(AgentRuntime::Rho), side(AgentRuntime::ClaudeCli)),
+            crate::session::tree::HandoffAgent::Runtimes,
         )
         .unwrap();
 

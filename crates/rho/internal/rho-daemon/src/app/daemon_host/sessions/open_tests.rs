@@ -121,7 +121,11 @@ fn a_saved_session_reopens_as_the_agent_its_latest_handoff_moved_it_to() {
         stored.save_snapshot(&snapshot(0), &asked).unwrap();
         for (count, (from, to)) in (1..).zip(handoffs) {
             stored
-                .save_handoff_for_tests(&snapshot(count), ContextHandoff::new(from, to))
+                .save_handoff_for_tests(
+                    &snapshot(count),
+                    ContextHandoff::new(from, to),
+                    rho_sessions::session::tree::HandoffAgent::Runtimes,
+                )
                 .unwrap();
         }
 
@@ -190,5 +194,90 @@ fn a_saved_lead_is_the_built_in_one_by_its_agents_origin() {
         .unwrap();
 
         assert_eq!(bound.builtin_lead(), expected, "own file: {own_file}");
+    }
+}
+
+// Covers: which agent runs a session once it switches to another runtime:
+// its own where Claude Code runs it, the runtime's for one that adds nothing
+// to rho, and a refusal for any other, which the runtime would run without
+// its instructions or, as `default` with `tools:`, with more tools.
+// Owner: daemon session open (agent binding).
+#[test]
+fn a_switched_session_keeps_its_agent_or_is_refused() {
+    use rho_other_agents::agent_runtime::AgentRuntime::{self, Antigravity, ClaudeCli};
+    use rho_sessions::{
+        session::{
+            tree::HandoffAgent::{self, Runtimes, Sessions},
+            SavedAgent, Session, SessionOrigin,
+        },
+        session_environment::SessionEnvironment,
+        workspace::{ProjectTrust, ProjectTrusts},
+    };
+
+    let environment = SessionEnvironment::for_reading(ProjectTrusts {
+        agents: ProjectTrust::Trusted,
+        ..ProjectTrusts::UNTRUSTED
+    });
+    let runs = |id: &str, is: HandoffAgent| Some((id.to_owned(), is));
+    type Case<'a> = (
+        &'a str,
+        Option<&'a str>,
+        AgentRuntime,
+        Option<(String, HandoffAgent)>,
+    );
+    let cases: [Case<'_>; 9] = [
+        ("lead", None, ClaudeCli, runs("lead", Sessions)),
+        ("pr-worker", None, ClaudeCli, runs("pr-worker", Sessions)),
+        ("default", None, ClaudeCli, runs("claude-cli", Runtimes)),
+        ("default", None, Antigravity, runs("antigravity", Runtimes)),
+        (
+            "default",
+            Some("---\ndescription: mine\n---\nBe brief.\n"),
+            ClaudeCli,
+            runs("default", Sessions),
+        ),
+        ("lead", None, Antigravity, None),
+        (
+            "default",
+            Some("---\ndescription: mine\ntools: [read_file]\n---\n"),
+            ClaudeCli,
+            None,
+        ),
+        (
+            "default",
+            Some("---\ndescription: mine\ntools: [read_file]\n---\n"),
+            Antigravity,
+            None,
+        ),
+        (
+            "mine",
+            Some("---\ndescription: mine\nprompt: replace\n---\nOnly this.\n"),
+            ClaudeCli,
+            None,
+        ),
+    ];
+
+    for (id, file, runtime, expected) in cases {
+        let (root, cwd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        if let Some(file) = file {
+            let agents = cwd.path().join(".agents/agents");
+            std::fs::create_dir_all(&agents).unwrap();
+            std::fs::write(agents.join(format!("{id}.md")), file).unwrap();
+        }
+        let saved = SavedAgent::named(id, "fingerprint");
+        let stored =
+            Session::create_in_root_as(root.path(), cwd.path(), &saved, SessionOrigin::Daemon)
+                .unwrap();
+
+        let switched = super::super::open_agent::bind_switched_agent(
+            cwd.path(),
+            &rho_sessions::config::Config::default(),
+            &stored,
+            runtime,
+            &environment,
+        )
+        .unwrap();
+        let switched = switched.map(|(agent, is)| (agent.agent().id().to_string(), is));
+        assert_eq!(switched.ok(), expected, "{id} {file:?} on {runtime:?}");
     }
 }

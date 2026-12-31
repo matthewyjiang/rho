@@ -8,7 +8,7 @@ use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 use super::super::{
     append_cursor::CacheStamp,
     persistence::SessionEntry,
-    tree::{SessionNodeKind, SessionTree},
+    tree::{HandoffAgent, SessionNodeKind, SessionTree},
     RunArtifacts, Session, SessionEngine,
 };
 use super::engine_after;
@@ -64,15 +64,20 @@ fn header_version(session: &Session) -> u32 {
 // Covers: a handoff that moves a session's turns to another runtime raises
 // the header to version 6 before its node, which older releases refuse,
 // also for a version 4 file, whose rows still read; one that keeps the
-// runtime leaves the header, which older releases read as a compaction.
+// runtime leaves the header, which older releases read as a compaction. One
+// that keeps the session's agent raises it to version 7, also from 6, which
+// releases that would run the runtime's own agent refuse.
 // Saves after the rewrite append and reopen as before.
 // Owner: session engine change.
 #[test]
 fn a_handoff_to_another_runtime_raises_the_header() {
+    use HandoffAgent::{Runtimes, Sessions};
     let cases = [
-        ("another model keeps the header", 5, rho_on("incoming"), 5),
-        ("another runtime raises the header", 5, claude(), 6),
-        ("a version 4 file raised keeps its rows", 4, claude(), 6),
+        ("another model", 5, rho_on("incoming"), Runtimes, 5),
+        ("another runtime", 5, claude(), Runtimes, 6),
+        ("a version 4 file keeps its rows", 4, claude(), Runtimes, 6),
+        ("its agent kept", 5, claude(), Sessions, 7),
+        ("its agent kept after a switch", 6, claude(), Sessions, 7),
     ];
     let shown = vec![
         Message::user_text("do the task"),
@@ -80,7 +85,7 @@ fn a_handoff_to_another_runtime_raises_the_header() {
         Message::assistant_text("next"),
     ];
 
-    for (name, created_version, to, expected_version) in cases {
+    for (name, created_version, to, agent, expected_version) in cases {
         let (root, cwd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
         let mut created = header(&session);
@@ -108,6 +113,7 @@ fn a_handoff_to_another_runtime_raises_the_header() {
             .save_handoff_for_tests(
                 &snapshot(&session, 2, &summarized, compacted(1)),
                 ContextHandoff::new(rho_on("outgoing"), to),
+                agent,
             )
             .unwrap();
         let next = [summarized[0].clone(), shown[2].clone()];
@@ -135,8 +141,8 @@ fn a_handoff_to_another_runtime_raises_the_header() {
 }
 
 // Covers: the latest handoff on the active branch names the runtime that
-// runs the session's turns: none before any handoff, the newer of two, and
-// none again once the branch selected is one from before them.
+// runs the session's turns: its own before any handoff, the newer of two, and
+// its own again once the branch selected is one from before them.
 // Owner: session engine change.
 #[test]
 fn the_latest_handoff_on_the_active_branch_names_the_runtime() {
@@ -158,7 +164,7 @@ fn the_latest_handoff_on_the_active_branch_names_the_runtime() {
         .with_session_tree(|tree| Ok(tree.active_leaf_id().cloned()))
         .unwrap()
         .unwrap();
-    seen.push(session.handed_off_runtime().unwrap());
+    seen.push(session.runtime().unwrap());
     let summarized = [Message::user_text("summary")];
     for (count, (from, to)) in [(rho_on("outgoing"), claude()), (claude(), rho_on("back"))]
         .into_iter()
@@ -169,20 +175,21 @@ fn the_latest_handoff_on_the_active_branch_names_the_runtime() {
             .save_handoff_for_tests(
                 &snapshot(&session, count + 1, &summarized, compacted(count)),
                 ContextHandoff::new(from, to),
+                HandoffAgent::Runtimes,
             )
             .unwrap();
-        seen.push(session.handed_off_runtime().unwrap());
+        seen.push(session.runtime().unwrap());
     }
     session.set_leaf(&before).unwrap();
-    seen.push(session.handed_off_runtime().unwrap());
+    seen.push(session.runtime().unwrap());
 
     assert_eq!(
         seen,
         [
-            None,
-            Some(AgentRuntime::ClaudeCli),
-            Some(AgentRuntime::Rho),
-            None
+            AgentRuntime::Rho,
+            AgentRuntime::ClaudeCli,
+            AgentRuntime::Rho,
+            AgentRuntime::Rho
         ]
     );
 }
@@ -212,6 +219,7 @@ fn handed_off_to_claude(
         .save_handoff_for_tests(
             &snapshot(&session, 6, &[Message::user_text("summary")], compacted(2)),
             ContextHandoff::new(rho_on("outgoing"), claude()).with_summary("summary"),
+            HandoffAgent::Runtimes,
         )
         .unwrap();
     session
@@ -239,6 +247,7 @@ fn an_agents_saves_keep_what_the_session_records() {
             &snapshot(&session, 6, &[Message::user_text("summary")], compacted(2))
                 .with_metadata("kept", "chosen"),
             ContextHandoff::new(rho_on("outgoing"), claude()).with_summary("summary"),
+            HandoffAgent::Runtimes,
         )
         .unwrap();
     let mut history = session.handed_off().unwrap().unwrap().history;
@@ -440,9 +449,6 @@ fn the_rows_through_a_handoff_leave_out_the_agents_turns() {
     let handed_off = session.handed_off().unwrap().unwrap();
     assert_eq!(
         (handed_off.agent, conversation(handed_off.earlier)),
-        (
-            rho_other_agents::agent_runtime::AgentRuntime::ClaudeCli,
-            answered.to_vec()
-        )
+        ("claude-cli".to_owned(), answered.to_vec())
     );
 }

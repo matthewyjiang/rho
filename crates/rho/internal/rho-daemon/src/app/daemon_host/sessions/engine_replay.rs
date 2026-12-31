@@ -134,7 +134,7 @@ pub(super) async fn read(
                 (None, Some(handed_off)) => before_first_turn(
                     &handed_off.earlier,
                     folder.title,
-                    handed_off.agent.as_str(),
+                    &handed_off.agent,
                     workspace,
                     folder.mode,
                     folder.added_dirs,

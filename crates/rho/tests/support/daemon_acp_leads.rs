@@ -29,6 +29,8 @@ mod reports;
 mod runtimes;
 #[path = "daemon_acp_leads_subagents.rs"]
 mod subagents;
+#[path = "daemon_acp_leads_switch.rs"]
+mod switch;
 
 /// A sandbox whose clients find the scripted adapter on their `PATH`.
 struct Stage {
@@ -239,7 +241,7 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
     /// What Claude Code was given as turn `turn` set its session up by
     /// `method`: whether its instructions hold the lead's and the note on
     /// tool names, and name `workflow` for scripts, Claude's tools and those it may not use, its effort, and
-    /// which of some of rho's tools rho serves it.
+    /// which of some of rho's tools rho serves it, each list sorted.
     fn given(&self, turn: usize, method: &str) -> Value {
         let journal = self.file(turn, "jsonl");
         let meta = journaled(&journal, method, Part::Param("_meta"))
@@ -248,7 +250,7 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
         let options = &meta["claudeCode"]["options"];
         let instructions = meta["systemPrompt"]["append"].as_str().unwrap_or_default();
         let listed = journaled(&journal, "mcp/message", Part::Reply);
-        let served: Vec<&str> = listed
+        let mut served: Vec<&str> = listed
             .iter()
             .flat_map(|reply| reply["result"]["tools"].as_array().into_iter().flatten())
             .filter_map(|tool| tool["name"].as_str())
@@ -265,12 +267,17 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
                 .contains(name)
             })
             .collect();
+        served.sort_unstable();
+        let mut tools = options["tools"].clone();
+        if let Some(names) = tools.as_array_mut() {
+            names.sort_by_key(ToString::to_string);
+        }
         json!({
             "lead": instructions.contains("You are a lead. Give each goal to an orchestrator"),
             "names": instructions.contains("- `shell`: `Bash`\n"),
             // Not declared, but named as what a script calls.
             "scripted": instructions.contains("\n- `workflow`: "),
-            "tools": options["tools"],
+            "tools": tools,
             "refused": options["disallowedTools"],
             "effort": options["effort"],
             "served": served,
@@ -287,6 +294,20 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
         let row = self.row(client, session).await;
         json!([row["agent"], row["engine"]])
     }
+}
+
+/// What [`Stage::given`] says of a lead: its own instructions, effort and
+/// tools.
+fn leads() -> Value {
+    json!({
+        "lead": true,
+        "names": true,
+        "scripted": true,
+        "tools": ["Bash", "Edit", "Glob", "Grep", "Read", "TodoWrite", "WebFetch", "WebSearch", "Write"],
+        "refused": ["Task", "Agent"],
+        "effort": "high",
+        "served": ["codemode", "process", "questionnaire", "sessions"],
+    })
 }
 
 /// How a client that takes the daemon's turns opens or attaches.
@@ -345,26 +366,10 @@ async fn a_lead_opens_and_reopens_on_claude_code() {
     let relisted = stage.listed(&client, &session).await;
     let second = stage.turn(&client, &session).await;
 
-    let lead = json!({
-        "lead": true,
-        "names": true,
-        "scripted": true,
-        "tools": ["Bash", "Edit", "Glob", "Grep", "Read", "TodoWrite", "WebFetch", "WebSearch", "Write"],
-        "refused": ["Task", "Agent"],
-        "effort": "high",
-        "served": ["codemode", "process", "questionnaire", "sessions"],
-    });
-    let mut given = [
+    let given = [
         stage.given(1, "session/new"),
         stage.given(2, "session/resume"),
     ];
-    for given in &mut given {
-        for list in ["tools", "served"] {
-            if let Some(names) = given[list].as_array_mut() {
-                names.sort_by_key(ToString::to_string);
-            }
-        }
-    }
     let named = [1, 2].map(|turn| std::fs::read_to_string(stage.file(turn, "session")).unwrap());
     let header = &sandbox.session_records(&session)[0];
     assert_eq!(
@@ -382,7 +387,7 @@ async fn a_lead_opens_and_reopens_on_claude_code() {
         (
             (JobState::Completed, JobState::Completed),
             [session.as_str(); 2],
-            [lead.clone(), lead],
+            [leads(), leads()],
             [json!(["lead", "claude-cli"]), json!(["lead", "claude-cli"])],
             [&json!(6), &json!("agent_session"), &json!("claude-cli")],
         ),

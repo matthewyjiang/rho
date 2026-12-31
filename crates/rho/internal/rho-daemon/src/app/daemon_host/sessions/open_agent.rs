@@ -5,13 +5,16 @@ use std::{path::Path, sync::Arc};
 
 use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_sessions::{
-    agent::{session_agent_runtime, AgentCapabilities, AgentCatalog, SessionAge, DEFAULT_AGENT_ID},
+    agent::{
+        session_agent_runtime, AgentCapabilities, AgentCatalog, AgentDefinition, AgentOrigin,
+        CannotRunOn, SessionAge, DEFAULT_AGENT_ID,
+    },
     app::{
         agent_binding::{root_host_tools, AgentBinder, BoundAgent, ExternalAgent, LaunchTools},
         agent_reopen::{self, Instructions},
     },
     config::Config,
-    session::{SavedAgent, SavedRoot, Session as StoredSession},
+    session::{tree::HandoffAgent, SavedAgent, SavedRoot, Session as StoredSession},
     session_environment::SessionEnvironment,
 };
 
@@ -24,7 +27,7 @@ use rho_sessions::{
 /// the root it was rebound from; the runtime then binds the child again
 /// under that root's tools, with the child's own instructions. A runtime's
 /// session agent runs its current definition, as it does a session a
-/// handoff moved to its runtime.
+/// handoff moved to its runtime under it ([`HandoffAgent::Runtimes`]).
 pub(super) fn bind_saved_agent(
     cwd: &Path,
     config: &Config,
@@ -32,13 +35,13 @@ pub(super) fn bind_saved_agent(
     available_tools: AgentCapabilities,
     environment: &SessionEnvironment,
 ) -> anyhow::Result<BoundAgent> {
-    // A handoff moved its turns to another runtime, whose agent runs them.
-    if let Some((agent, runtime)) = stored
-        .handed_off_agent()?
-        .and_then(|runtime| Some((runtime.session_agent()?, runtime)))
-    {
-        let wanted = Wanted::Current(agent);
-        return bind_agent(cwd, config, wanted, runtime, available_tools, environment);
+    // A handoff moved its turns to another runtime, whose own agent runs
+    // them. One that kept the session's agent binds that below, or fails.
+    if let Some((runtime, HandoffAgent::Runtimes)) = stored.handed_off_agent()? {
+        if let Some(agent) = runtime.session_agent() {
+            let wanted = Wanted::Current(agent);
+            return bind_agent(cwd, config, wanted, runtime, available_tools, environment);
+        }
     }
     let runtime = AgentRuntime::try_from(stored.runtime()?)
         .map_err(|_| anyhow::anyhow!("the session runs on a runtime this rho does not know"))?;
@@ -73,10 +76,50 @@ pub(super) fn bind_saved_agent(
     bind_agent(cwd, config, wanted, runtime, available_tools, environment)
 }
 
+/// The agent that runs `stored`, a session of rho's loop, once it switches
+/// to `runtime`, bound as the reopen then binds it (see
+/// [`bind_saved_agent`]), and which one that is, for the handoff to record;
+/// or why `runtime` can't run the session's, for people. The runtime's own
+/// agent takes over only from one that adds nothing to rho
+/// ([`AgentDefinition::is_plain`]), so no session loses its role or gains a
+/// tool its agent doesn't list. Blocking.
+pub(super) fn bind_switched_agent(
+    cwd: &Path,
+    config: &Config,
+    stored: &StoredSession,
+    runtime: AgentRuntime,
+    environment: &SessionEnvironment,
+) -> anyhow::Result<Result<(ExternalAgent, HandoffAgent), String>> {
+    let to = runtime.display_name();
+    let Some(SavedRoot::Own(saved)) = stored.root_agent()? else {
+        return Ok(Err(format!(
+            "the session runs as an agent `/agent:` started, which only rho runs; start a new session on {to} instead"
+        )));
+    };
+    let read = || stored.stored_system_prompt();
+    let wanted = Wanted::Saved {
+        agent: &saved,
+        instructions: Instructions::Rendered(&read),
+    };
+    let found = FoundAgent::find(cwd, wanted, environment)?;
+    if found.definition.is_plain() {
+        let agent = bind_session_agent(cwd, config, runtime, environment)?;
+        return Ok(Ok((agent, HandoffAgent::Runtimes)));
+    }
+    let tools = root_host_tools(config, LaunchTools::All);
+    match found.bind(config, runtime, tools, environment) {
+        Ok(bound) => Ok(Ok((external(bound, runtime)?, HandoffAgent::Sessions))),
+        Err(error) => error.downcast::<CannotRunOn>().map(|refused| {
+            Err(format!(
+                "it can't run the session's agent '{}': {}; start a new session on {to} instead",
+                refused.agent, refused.why
+            ))
+        }),
+    }
+}
+
 /// The session agent of `runtime`, an agent's runtime, bound for a session
-/// in `cwd` under `config`, as a session it runs reopens as it (see
-/// [`bind_saved_agent`]): what a switch to `runtime` checks the session
-/// against. Blocking.
+/// in `cwd` under `config`. Blocking.
 pub(super) fn bind_session_agent(
     cwd: &Path,
     config: &Config,
@@ -99,16 +142,18 @@ pub(super) fn bind_external(
     environment: &SessionEnvironment,
 ) -> anyhow::Result<ExternalAgent> {
     let tools = root_host_tools(config, LaunchTools::All);
-    bind_agent(
-        cwd,
-        config,
-        Wanted::Current(id),
+    let wanted = Wanted::Current(id);
+    external(
+        bind_agent(cwd, config, wanted, runtime, tools, environment)?,
         runtime,
-        tools,
-        environment,
-    )?
-    .into_external()
-    .map_err(|_| anyhow::anyhow!("{} runs on rho's own loop", runtime.display_name()))
+    )
+}
+
+/// `bound`, which `runtime`, an agent's runtime, runs.
+fn external(bound: BoundAgent, runtime: AgentRuntime) -> anyhow::Result<ExternalAgent> {
+    bound
+        .into_external()
+        .map_err(|_| anyhow::anyhow!("{} runs on rho's own loop", runtime.display_name()))
 }
 
 /// Which definition of an agent a daemon session's root binds.
@@ -136,32 +181,62 @@ pub(super) fn bind_agent(
     available_tools: AgentCapabilities,
     environment: &SessionEnvironment,
 ) -> anyhow::Result<BoundAgent> {
-    let catalog = AgentCatalog::discover(cwd, environment.project_trust())?;
-    let (entry, definition, age) = match wanted {
-        Wanted::Current(id) => {
-            let entry = catalog.find(id)?;
-            (entry, entry.definition.clone(), SessionAge::New)
-        }
-        Wanted::Saved {
-            agent,
-            instructions,
-        } => {
-            let entry = catalog.find(&agent.id)?;
-            (
-                entry,
-                agent_reopen::reopened(agent, &entry.definition, instructions)?,
-                SessionAge::Saved,
-            )
-        }
-    };
-    let definition = Arc::new(definition);
-    let mut bound = AgentBinder::bind_session(
-        definition,
-        (runtime, age),
-        available_tools,
-        config,
-        environment.credentials().as_ref(),
-    )?;
-    bound.origin = Some(entry.metadata.origin);
-    Ok(bound)
+    FoundAgent::find(cwd, wanted, environment)?.bind(config, runtime, available_tools, environment)
+}
+
+/// A [`Wanted`] agent as its catalog has it.
+struct FoundAgent {
+    definition: AgentDefinition,
+    age: SessionAge,
+    origin: AgentOrigin,
+}
+
+impl FoundAgent {
+    fn find(
+        cwd: &Path,
+        wanted: Wanted<'_>,
+        environment: &SessionEnvironment,
+    ) -> anyhow::Result<Self> {
+        let catalog = AgentCatalog::discover(cwd, environment.project_trust())?;
+        let (entry, definition, age) = match wanted {
+            Wanted::Current(id) => {
+                let entry = catalog.find(id)?;
+                (entry, entry.definition.clone(), SessionAge::New)
+            }
+            Wanted::Saved {
+                agent,
+                instructions,
+            } => {
+                let entry = catalog.find(&agent.id)?;
+                (
+                    entry,
+                    agent_reopen::reopened(agent, &entry.definition, instructions)?,
+                    SessionAge::Saved,
+                )
+            }
+        };
+        Ok(Self {
+            definition,
+            age,
+            origin: entry.metadata.origin,
+        })
+    }
+
+    fn bind(
+        self,
+        config: &Config,
+        runtime: AgentRuntime,
+        available_tools: AgentCapabilities,
+        environment: &SessionEnvironment,
+    ) -> anyhow::Result<BoundAgent> {
+        let mut bound = AgentBinder::bind_session(
+            Arc::new(self.definition),
+            (runtime, self.age),
+            available_tools,
+            config,
+            environment.credentials().as_ref(),
+        )?;
+        bound.origin = Some(self.origin);
+        Ok(bound)
+    }
 }

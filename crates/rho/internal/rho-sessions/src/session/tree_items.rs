@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use super::{
-    DisplayRowOrigin, MessageKey, NodeId, RestoredNode, SessionNodeKind, SessionTree,
+    DisplayRowOrigin, HandoffAgent, MessageKey, NodeId, RestoredNode, SessionNodeKind, SessionTree,
     StoredCompactionFacts, StoredDisplayMessage,
 };
 use crate::session::settled_turn::TurnEnd;
@@ -138,6 +138,7 @@ impl SessionTree {
             handoff: None,
             instructions: None,
             quiet: false,
+            handoff_agent: HandoffAgent::default(),
         }
     }
 

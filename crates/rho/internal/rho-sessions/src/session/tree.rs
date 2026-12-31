@@ -129,6 +129,30 @@ pub struct StoredCompactionFacts {
     /// and counts it as one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) quiet: bool,
+    /// Which agent runs the session on the runtime `handoff` moved it to.
+    /// A file whose handoff kept the session's agent takes a header version
+    /// an older rho refuses ([`super::engine_change`]).
+    #[serde(default, skip_serializing_if = "HandoffAgent::is_runtimes")]
+    pub(crate) handoff_agent: HandoffAgent,
+}
+
+/// Which agent runs a session's turns once a handoff moved them from Rho's
+/// loop to another runtime.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoffAgent {
+    /// The runtime's own agent, as every handoff had before a session could
+    /// keep its agent.
+    #[default]
+    Runtimes,
+    /// The agent the session was saved as, with its instructions and tools.
+    Sessions,
+}
+
+impl HandoffAgent {
+    fn is_runtimes(&self) -> bool {
+        *self == Self::Runtimes
+    }
 }
 
 impl StoredCompactionFacts {
@@ -617,6 +641,11 @@ impl SessionTree {
     fn named_runtime(&self) -> anyhow::Result<Option<rho_protocol::AgentRuntime>> {
         let moved = self.latest_handoff()?.map(|handoff| handoff.to.runtime);
         Ok(moved.or(self.runtime))
+    }
+
+    /// The id of the agent the header names.
+    pub(super) fn agent(&self) -> Option<&str> {
+        self.agent.as_deref()
     }
 
     /// The runtime that runs the session's turns: the one its file names,

@@ -505,6 +505,22 @@ pub struct AgentDefinition {
 }
 
 impl AgentDefinition {
+    /// Whether it is rho itself: it gives no instructions, keeps every tool
+    /// and reports to nobody, as the built-in `default`, so another
+    /// runtime's own agent stands in for it. An agent named `default` that
+    /// lists tools is not.
+    pub fn is_plain(&self) -> bool {
+        matches!(&self.prompt, PromptPolicy::Extend(text) if text.trim().is_empty())
+            && matches!(
+                self.runtime,
+                AgentRuntimeSpec::Rho {
+                    tools: ToolPolicy::All,
+                    ..
+                }
+            )
+            && self.starter_hears == StarterHears::TurnEnds
+    }
+
     /// Model policy for display and fingerprinting.
     ///
     /// Taken from the Rho arm, or reconstructed from an external CLI
