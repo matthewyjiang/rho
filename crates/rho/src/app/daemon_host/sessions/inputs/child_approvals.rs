@@ -3,10 +3,9 @@
 use std::time::SystemTime;
 
 use rho_protocol::{self as wire, Resolution};
-use rho_sdk::ApprovalRequest;
 use rho_sessions::app::{
     session_runtime::{cancelled_approval, ApprovalId, TurnControl},
-    subagent_host_input::ChildAsker,
+    subagent_host_input::{ChildApproval, ChildAsker},
 };
 use tokio::sync::mpsc;
 
@@ -18,9 +17,22 @@ impl Inputs {
         control: &mpsc::UnboundedSender<TurnControl>,
         id: ApprovalId,
         asker: &ChildAsker,
-        request: &ApprovalRequest,
+        request: ChildApproval,
     ) {
-        let mut ask = asks::approval(request);
+        let (mut ask, call) = match request {
+            ChildApproval::Rho(request) => (
+                asks::approval(&request),
+                request.tool_call_id().map(wire_tool_call),
+            ),
+            ChildApproval::Agent {
+                runtime,
+                tool_call,
+                title,
+            } => (
+                asks::agent_approval(runtime.as_str(), title),
+                Some(wire::ToolCallId::new(tool_call)),
+            ),
+        };
         let scope = format!(
             "Subagent {}: a session approval applies only to this run.",
             asker.label()
@@ -34,7 +46,7 @@ impl Inputs {
             control,
             Waiting::Approval(id),
             wire::Ask::Approval(ask),
-            request.tool_call_id().map(wire_tool_call),
+            call,
             SystemTime::now(),
         );
     }

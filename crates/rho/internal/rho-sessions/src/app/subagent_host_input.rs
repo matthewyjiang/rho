@@ -43,11 +43,21 @@ impl ChildAsker {
 /// to absorb a burst of parallel children before back-pressuring.
 const HOST_INPUT_QUEUE_CAPACITY: usize = 32;
 
+/// A call checked by Rho's SDK, or one an external agent runs itself.
+pub enum ChildApproval {
+    Rho(Box<ApprovalRequest>),
+    Agent {
+        runtime: rho_other_agents::agent_runtime::AgentRuntime,
+        tool_call: String,
+        title: Option<String>,
+    },
+}
+
 pub enum SubagentHostInputRequest {
     Question(ChildQuestion),
     Approval {
         asker: ChildAsker,
-        request: Box<ApprovalRequest>,
+        request: ChildApproval,
         response: oneshot::Sender<ApprovalDecision>,
     },
 }
@@ -204,14 +214,14 @@ impl SubagentHostInputBridge {
     pub(crate) async fn approve(
         &self,
         asker: ChildAsker,
-        request: ApprovalRequest,
+        request: ChildApproval,
     ) -> Option<ApprovalDecision> {
         let sender = self.parent().as_ref()?.sender.clone();
         let (response, answer) = oneshot::channel();
         sender
             .send(SubagentHostInputRequest::Approval {
                 asker,
-                request: Box::new(request),
+                request,
                 response,
             })
             .await

@@ -61,6 +61,7 @@ mod asks;
 mod bot_approvals;
 mod child_approvals;
 
+pub(super) use asks::agent_approval;
 pub(super) use bot_approvals::Answered;
 
 /// The requests a session's turn has open, by the id clients know them by.

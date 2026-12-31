@@ -193,7 +193,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         adapter,
         runtime_options,
     } = context;
-    let attendance = Attendance::of(person);
+    let attendance = Attendance::for_forms(person);
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
     // The guard ends the server's calls however the run ends. Its calls
     // draw their cards through the run's events.

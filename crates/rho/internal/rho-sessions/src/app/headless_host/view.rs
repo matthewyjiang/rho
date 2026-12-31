@@ -29,7 +29,7 @@ use crate::{
             cancelled_approval, ApprovalId, PlanReport, SessionEvent, SessionRuntime, TurnControl,
             TurnIo, TurnView,
         },
-        subagent_host_input::{ChildAsker, SubagentHostInputBridge},
+        subagent_host_input::{ChildApproval, ChildAsker, SubagentHostInputBridge},
         subagent_pool::{ChildEvent, ChildEventSender},
     },
     config::Config,
@@ -471,7 +471,7 @@ impl ParentAsks {
         let asking = parent.slot.asking();
         self.pending.push(Box::pin(async move {
             let decision = tokio::select! {
-                decision = bridge.approve(asker, request) => {
+                decision = bridge.approve(asker, ChildApproval::Rho(Box::new(request))) => {
                     decision.unwrap_or_else(cancelled_approval)
                 }
                 () = token.cancelled() => cancelled_approval(),

@@ -130,7 +130,7 @@ async fn take_inputs(
                         next += 1;
                         approvals.insert(id, response);
                         session.change_inputs(|inputs| {
-                            inputs.open_child_approval(&control, id, &asker, &request);
+                            inputs.open_child_approval(&control, id, &asker, request);
                         });
                         continue;
                     }
