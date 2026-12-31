@@ -81,8 +81,11 @@ pub(super) async fn supervised(
                 });
             }
             Some((reply, covers, decision)) = pending.next() => {
-                // Retake capacity even after a withdrawal: the agent goes on.
-                if held.is_none() {
+                // Claude makes its next model request only once every call of
+                // its last reply ended, so an answered call may run without
+                // capacity while another still waits. The last one takes it
+                // back, even withdrawn: the agent goes on.
+                if held.is_none() && pending.is_empty() {
                     let waiting = concurrency.join_with_watch(CapacityClass::Claude, queue.clone());
                     held = tokio::select! {
                         result = &mut run => return result,
