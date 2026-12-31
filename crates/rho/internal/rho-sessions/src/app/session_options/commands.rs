@@ -27,8 +27,8 @@ use crate::{
     tools::workflow as workflow_tool,
     workspace::ProjectTrusts,
 };
-/// The commands a daemon session runs, which its menu lists too: every
 
+/// The commands a daemon session runs, which its menu lists too: every
 /// command a session host runs, so the TUI's own commands are the only ones
 /// it refuses.
 pub const DAEMON_COMMANDS: CommandSet = CommandSet {
