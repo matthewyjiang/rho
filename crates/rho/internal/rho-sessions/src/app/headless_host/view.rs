@@ -477,7 +477,10 @@ impl ParentAsks {
                 () = token.cancelled() => cancelled_approval(),
             };
             drop(asking);
-            (AskId::Approval(id), TurnControl::RespondApproval { id, decision })
+            (
+                AskId::Approval(id),
+                TurnControl::RespondApproval { id, decision },
+            )
         }));
     }
 
