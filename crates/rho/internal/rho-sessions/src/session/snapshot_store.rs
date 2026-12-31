@@ -138,6 +138,33 @@ impl Session {
         Ok(())
     }
 
+    /// Saves `snapshot` as the node of `handoff` to Rho's loop, which left
+    /// the context as `counts` say.
+    pub(super) fn save_handoff_snapshot(
+        &self,
+        snapshot: &SessionSnapshot,
+        counts: &rho_protocol::CompactionCounts,
+        handoff: rho_protocol::ContextHandoff,
+    ) -> anyhow::Result<()> {
+        let messages = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
+        let marks = NodeMarks {
+            compaction: Some(StoredCompactionFacts {
+                previous_messages: messages(counts.previous_messages),
+                current_messages: messages(counts.current_messages),
+                previous_tokens: counts.previous_tokens,
+                current_tokens: counts.current_tokens,
+                cost_usd_micros: counts.cost_usd_micros,
+                handoff: Some(handoff),
+                instructions: None,
+                quiet: false,
+                handoff_agent: HandoffAgent::default(),
+            }),
+            ..NodeMarks::default()
+        };
+        self.save_node(snapshot, /*display_tail*/ &[], marks)?;
+        Ok(())
+    }
+
     /// Saves `snapshot` as a node after the active leaf, with `marks` on it;
     /// returns the node and, when it could be built, its mirrored index
     /// record.

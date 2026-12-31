@@ -10,8 +10,12 @@ use rho_sdk::{model::ModelIdentity, ReasoningLevel};
 
 use super::{super::LoadedSession, unsent::UnsentPrompt};
 use rho_other_agents::{
-    agent_runtime::AgentRuntime, claude_runtime::models::EFFORT_CONFIG_ID, cli_runtime::CliPrompt,
-    permission::PermissionMode, runtime_options::RuntimeOptions, subagent,
+    agent_runtime::AgentRuntime,
+    claude_runtime::models::EFFORT_CONFIG_ID,
+    cli_runtime::CliPrompt,
+    permission::PermissionMode,
+    runtime_options::RuntimeOptions,
+    subagent::{self, ATTACHMENT_FILE_NAME},
 };
 use rho_sessions::app::{
     agent_binding::{ExternalAgent, ExternalModel},
@@ -44,19 +48,24 @@ struct AgentSettings {
 }
 
 /// Readies the session folder `artifacts` for `agent`, which a handoff
-/// moves the session to: what an agent it ran on before left there goes,
-/// its conversation (so the first run after the handoff starts one of its
-/// own, from the summary), journal and choices for the sessions it starts,
-/// and `agent`'s mode and model are kept in its place, with `unanswered`, the
-/// prompt the session's model has yet to answer. Run before the
-/// handoff's node is saved, and again by a switch run again after a
-/// restart, it leaves the same folder.
+/// moves the session to, with `agent`'s mode and model and `unanswered`, the
+/// prompt the session's model has yet to answer. What an agent that ran it
+/// before left there would have the first run resume that conversation
+/// instead of starting from the summary, so it moves to the first free
+/// `agent-<n>` beside it, which nothing else touches: its journal is the only
+/// record of all that agent showed. A folder without a journal is no such
+/// record, and goes. Run before the handoff's node is saved, and again by a
+/// switch run again after a restart, it leaves the same folder.
 pub(in crate::app::daemon_host::sessions) fn reset(
     artifacts: &Path,
     agent: &ExternalAgent,
     unanswered: Option<&CliPrompt>,
 ) -> anyhow::Result<()> {
-    match std::fs::remove_dir_all(artifacts) {
+    let cleared = match artifacts.join(ATTACHMENT_FILE_NAME).exists() {
+        true => set_aside(artifacts),
+        false => std::fs::remove_dir_all(artifacts),
+    };
+    match cleared {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => anyhow::bail!("could not clear {}: {error}", artifacts.display()),
@@ -66,6 +75,20 @@ pub(in crate::app::daemon_host::sessions) fn reset(
         UnsentPrompt::in_folder(artifacts).keep(prompt)?;
     }
     Ok(())
+}
+
+/// Renames `folder` to the first `<folder>-<n>` that is free.
+fn set_aside(folder: &Path) -> std::io::Result<()> {
+    let numbered = |number: u32| {
+        let mut name = folder.as_os_str().to_owned();
+        name.push(format!("-{number}"));
+        std::path::PathBuf::from(name)
+    };
+    let free = (1..)
+        .map(numbered)
+        .find(|path| !path.exists())
+        .expect("a folder holds fewer than u32::MAX others");
+    std::fs::rename(folder, free)
 }
 
 /// Saves `agent`'s mode, model, runtime options and its starter's effort in

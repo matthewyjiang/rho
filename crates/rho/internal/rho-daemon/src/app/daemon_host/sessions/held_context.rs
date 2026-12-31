@@ -10,7 +10,8 @@
 //!
 //! In a session another runtime's agent runs, a command of the agent's
 //! leaves its context too (see `acp_turns`). That session keeps it in its
-//! folder, so an unload or a restart loses none.
+//! folder, so an unload or a restart loses none, also once it moved to Rho's
+//! loop.
 
 use std::{
     path::{Path, PathBuf},
@@ -24,6 +25,36 @@ use rho_sessions::app::prompt_content::PromptContext;
 /// is kept.
 const HELD_CONTEXT_FILE: &str = "held-context.json";
 
+/// The context a session holds for its next model turn.
+#[derive(Default)]
+pub(super) struct HeldContext {
+    pub(super) context: PromptContext,
+    /// The file that keeps what an agent that ran the session left, and what
+    /// the session holds from then on.
+    file: Option<PathBuf>,
+}
+
+impl From<PromptContext> for HeldContext {
+    fn from(context: PromptContext) -> Self {
+        Self {
+            context,
+            file: None,
+        }
+    }
+}
+
+impl HeldContext {
+    /// What a session on Rho's loop holds, whose folder `artifacts` an agent
+    /// that ran it may have left context in.
+    pub(super) fn in_folder(artifacts: &Path) -> Self {
+        let file = artifacts.join(HELD_CONTEXT_FILE);
+        Self {
+            context: PromptContext::default(),
+            file: file.exists().then_some(file),
+        }
+    }
+}
+
 /// A prompt's context until a model turn sends it. Dropped unsent, it goes
 /// back to its session for the next prompt.
 pub(super) struct UnsentContext {
@@ -36,12 +67,8 @@ pub(super) struct UnsentContext {
 impl UnsentContext {
     /// `context` after the context `session` held, which it takes.
     pub(super) fn take(session: &Arc<LoadedSession>, context: PromptContext) -> Self {
-        let held = std::mem::take(&mut *session.lock_held_context());
-        Self {
-            session: Arc::clone(session),
-            file: None,
-            context: Some(context.after(held)),
-        }
+        let file = session.lock_held_context().file.clone();
+        Self::with_file(session, file, context)
     }
 
     /// [`Self::take`], for a session that keeps what it holds in its folder
@@ -53,16 +80,29 @@ impl UnsentContext {
         context: PromptContext,
     ) -> Self {
         let file = artifacts.join(HELD_CONTEXT_FILE);
-        let context = match read(&file) {
-            Ok(kept) => context.after(kept),
-            Err(error) => {
-                tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::held_context", path = %file.display(), %error, "could not read the context the session holds");
+        Self::with_file(session, Some(file), context)
+    }
+
+    /// `context` after what `file` keeps, after what `session` held in memory.
+    fn with_file(
+        session: &Arc<LoadedSession>,
+        file: Option<PathBuf>,
+        context: PromptContext,
+    ) -> Self {
+        let context = match file.as_deref().map(read) {
+            None => context,
+            Some(Ok(kept)) => context.after(kept),
+            Some(Err(error)) => {
+                tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::held_context", ?file, %error, "could not read the context the session holds");
                 context
             }
         };
-        let mut unsent = Self::take(session, context);
-        unsent.file = Some(file);
-        unsent
+        let held = std::mem::take(&mut session.lock_held_context().context);
+        Self {
+            session: Arc::clone(session),
+            file,
+            context: Some(context.after(held)),
+        }
     }
 
     /// The context, for the input of a run that says only later whether it
@@ -99,7 +139,7 @@ impl Drop for UnsentContext {
                     }
                 }
             }
-            *self.session.lock_held_context() = context;
+            self.session.lock_held_context().context = context;
         }
     }
 }
@@ -125,9 +165,13 @@ fn remove(file: &Path) -> std::io::Result<()> {
 }
 
 impl LoadedSession {
-    fn lock_held_context(&self) -> std::sync::MutexGuard<'_, PromptContext> {
+    fn lock_held_context(&self) -> std::sync::MutexGuard<'_, HeldContext> {
         self.held_context
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
 }
+
+#[cfg(test)]
+#[path = "held_context_tests.rs"]
+mod tests;

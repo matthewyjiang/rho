@@ -71,6 +71,7 @@ async fn one_shot_streams_the_answer_and_reports_cost() {
             converse(
                 client,
                 policy,
+                /*resume*/ None,
                 "review this",
                 dir.path(),
                 &cancellation,
@@ -134,6 +135,7 @@ async fn cancelled_one_shot_sends_session_cancel() {
             converse(
                 client,
                 TestPolicy::new(dir.path()),
+                /*resume*/ None,
                 "review this",
                 dir.path(),
                 &cancellation,

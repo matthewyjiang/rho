@@ -323,6 +323,37 @@ impl Sessions {
         .await
     }
 
+    /// What the sessions `session` starts open with once a switch moves it
+    /// from the runtime that runs it now to rho's loop, for its handoff to
+    /// record; [`Self::move_choice_from_rho`]'s rule, the other way. Call
+    /// with the `changes` lock held until it is recorded.
+    pub(super) async fn choice_on_rho(
+        &self,
+        session: &LoadedSession,
+    ) -> Result<ChildChoice, RpcError> {
+        let sessions = self.myself.upgrade().expect("daemon sessions");
+        let (id, local, from) = (
+            session.id.clone(),
+            Arc::clone(&session.choice),
+            session.runtime,
+        );
+        store_blocking("move child settings", move || {
+            let kept = local.read();
+            let Some(Resolved { value, .. }) = sessions.resolve(id, /*cwd*/ None)? else {
+                return Ok(kept);
+            };
+            Ok(match &value {
+                StartedSessions::Chosen(chosen)
+                    if chosen.runtime == from && chosen.model.is_none() =>
+                {
+                    ChildChoice::Own(value.with_runtime(AgentRuntime::Rho, /*model*/ None)?)
+                }
+                StartedSessions::Chosen(_) | StartedSessions::Unreadable(_) => kept,
+            })
+        })
+        .await
+    }
+
     pub(super) async fn seed_choice(
         &self,
         session: &LoadedSession,

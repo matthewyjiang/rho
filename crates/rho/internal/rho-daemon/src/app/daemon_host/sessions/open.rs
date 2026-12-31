@@ -47,6 +47,7 @@ use super::{
     budget::ModelSlot,
     engine::Engine,
     grant::OpenWith,
+    held_context::HeldContext,
     open_agent::{bind_agent, bind_saved_agent, Wanted},
     open_failed::open_failed,
     reopen::reading_trust,
@@ -63,8 +64,6 @@ use rho_sessions::{
     app::{
         agent_binding::settlement::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
         agent_binding::{root_host_tools, LaunchTools},
-        peer_sessions::PeerInbox,
-        prompt_content::PromptContext,
         session_address::Addressed,
         session_assembly::SignIn,
         session_runtime::{
@@ -302,7 +301,7 @@ pub(super) struct OpenedSession {
     /// Prompt context its next model turn sends (see `held_context.rs`):
     /// none from here; a new fork's opener sets its word to the model
     /// before adding it.
-    pub(super) held_context: PromptContext,
+    pub(super) held_context: HeldContext,
     /// The session's way to the daemon's browser, shared with its browser
     /// tools, when the daemon has a browser (see `browser.rs`).
     pub(super) browser: Option<SessionBrowser>,
@@ -671,7 +670,7 @@ async fn open_runtime(
                 },
                 rho_only,
                 owner: None,
-                held_context: PromptContext::default(),
+                held_context: HeldContext::default(),
                 browser: None,
                 // Its agent's own process calls the model, so no runtime
                 // waits on it: its turns lend and take back their slot
@@ -741,7 +740,11 @@ async fn open_runtime(
     // A session that answers in a channel has the channel's tools alone, one
     // of which reads pull requests.
     let inbox = services.map(|services| services.pull_requests.inbox(&id, cwd));
-    let mut peer_inbox = PeerInbox::default();
+    // The one it had, for a session a switch is loading again.
+    let mut peer_inbox = services
+        .and_then(|services| services.moving.links(&id))
+        .and_then(|links| links.inbox().cloned())
+        .unwrap_or_default();
     peer_inbox.bots = services.map(|services| services.bots.clone());
     let (pull_requests, triggers, peer_sessions) = match background_wait {
         _ if is_channel => (inbox, None, None),
@@ -818,6 +821,10 @@ async fn open_runtime(
         added_dirs,
     };
     let owner = Owner::of(&opening)?;
+    let agents_folder = match &opening {
+        Opening::Saved(stored) if session_use != SessionUse::Read => stored.agent_dir(),
+        Opening::Saved(_) | Opening::New { .. } | Opening::Fork(_) => None,
+    };
     // Opening a session builds a large future; keep it on the heap.
     let runtime = match opening {
         Opening::New {
@@ -861,6 +868,10 @@ async fn open_runtime(
             runtime
         }
     };
+    // What an agent that ran the session held for its next prompt.
+    let held_context = agents_folder
+        .map(|folder| HeldContext::in_folder(&folder))
+        .unwrap_or_default();
     Ok(OpenedSession {
         freshness,
         local_starter,
@@ -876,7 +887,7 @@ async fn open_runtime(
         },
         rho_only,
         owner,
-        held_context: PromptContext::default(),
+        held_context,
         browser,
         model_slot,
     })

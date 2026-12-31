@@ -30,6 +30,8 @@ mod outage;
 mod processes;
 #[path = "daemon_acp_leads_reports.rs"]
 mod reports;
+#[path = "daemon_acp_leads_return.rs"]
+mod returns;
 #[path = "daemon_acp_leads_runtimes.rs"]
 mod runtimes;
 #[path = "daemon_acp_leads_subagents.rs"]

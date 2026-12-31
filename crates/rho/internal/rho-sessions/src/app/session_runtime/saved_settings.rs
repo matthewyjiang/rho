@@ -96,6 +96,31 @@ pub(super) struct SavedSettings {
 }
 
 impl SavedSettings {
+    /// Those `config` names, in its mode, for a session no runtime runs yet.
+    pub(super) fn named_by(config: &Config, fast_mode: bool) -> anyhow::Result<Self> {
+        let CurrentModel {
+            provider,
+            model,
+            auth,
+        } = config.require_conversation_model()?.into();
+        Ok(Self {
+            provider,
+            model,
+            auth,
+            reasoning: config.reasoning,
+            fast_mode,
+            permission_mode: config.permission_mode.as_str().to_owned(),
+        })
+    }
+
+    pub(super) fn reasoning(&self) -> ReasoningLevel {
+        self.reasoning
+    }
+
+    pub(super) fn fast_mode(&self) -> bool {
+        self.fast_mode
+    }
+
     fn of(runtime: &SessionRuntime) -> Self {
         Self::on(runtime, runtime.current_model(), runtime.reasoning_level())
     }
@@ -281,7 +306,7 @@ pub fn kept_model(stored: &StoredSession) -> anyhow::Result<Option<CurrentModel>
 }
 
 /// The settings `stored`'s file keeps, or `None` when it keeps none.
-fn saved_settings(stored: &StoredSession) -> anyhow::Result<Option<SavedSettings>> {
+pub(super) fn saved_settings(stored: &StoredSession) -> anyhow::Result<Option<SavedSettings>> {
     let Some(encoded) = stored.session_metadata(SETTINGS_METADATA)? else {
         return Ok(None);
     };

@@ -8,8 +8,8 @@
 //! Rho's own loop does everything, a switch to another runtime's agent
 //! included (see `runtime_switch.rs`). An agent of another runtime keeps
 //! its own conversation, tools and context, so rho can do none of what
-//! needs them (see `acp_turns.rs`), nor yet hand its session to another
-//! runtime; on Claude Code, the one of them that runs rho's own agents, it
+//! needs them (see `acp_turns.rs`), and only Claude Code hands its session
+//! back to Rho's loop; on Claude Code, the one of them that runs rho's own agents, it
 //! takes what the sessions it starts open with, and any takes image
 //! attachments, unless its adapter said it takes no images, steers once its
 //! adapter answered ACP v2 (on Antigravity and Kiro, always), a model of its own runtime and a permission mode
@@ -109,9 +109,9 @@ pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) 
         (AgentRuntime::Rho, Can::RuntimeOptions) => {
             return Some("rho's own loop takes no runtime options".to_owned())
         }
-        // Rho's loop hands a session off to an agent of another runtime
-        // (`runtime_switch.rs`); no agent hands one back yet.
-        (AgentRuntime::Rho, _) => return None,
+        // Rho's loop hands a session off to an agent of another runtime, and
+        // Claude Code hands one back (`runtime_switch.rs`).
+        (AgentRuntime::Rho, _) | (AgentRuntime::ClaudeCli, Can::SwitchRuntime) => return None,
         // Kiro's own steering, and agy's second prompt, which every build
         // rho runs takes.
         (AgentRuntime::Kiro | AgentRuntime::Antigravity, Can::Steer) => return None,

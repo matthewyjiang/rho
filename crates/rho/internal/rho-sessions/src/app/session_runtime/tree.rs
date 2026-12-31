@@ -200,20 +200,13 @@ impl SessionRuntime {
             .ok_or(SelectNodeError::Unsaved)?;
         let read = |error: anyhow::Error| SelectNodeError::Change(SettingChangeError::Apply(error));
         // What runs the conversation at `node`: `None` when the tree has no
-        // such node. Without a handoff on its path it is the runtime the
-        // session was created on, which is rho's for a session this
-        // runtime opened.
+        // such node.
         let runtime = stored
             .with_session_tree(|tree| {
                 if tree.node(node).is_none() {
                     return Ok(None);
                 }
-                Ok(Some(
-                    tree.latest_handoff_at(node)?
-                        .map_or(rho_protocol::AgentRuntime::Rho, |handoff| {
-                            handoff.to.runtime
-                        }),
-                ))
+                tree.runtime_at(node).map(Some)
             })
             .map_err(read)?;
         match runtime {

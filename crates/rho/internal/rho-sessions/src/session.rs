@@ -85,6 +85,7 @@ use persistence::{
 pub use agent_identity::{SavedAgent, SavedRoot};
 pub use delete::{is_cross_project, DeleteOptions, DeleteOutcome};
 pub use delete::{BatchDeleteOutcome, CleanupOutcome, ExactDelete, RunNotFinished};
+pub(crate) use engine::EngineHandoff;
 pub use engine::{PromptRow, RunArtifacts, SessionEngine};
 pub use engine_change::{HandedOff, TurnEngine};
 pub use id_match::SavedInManyWorkspaces;

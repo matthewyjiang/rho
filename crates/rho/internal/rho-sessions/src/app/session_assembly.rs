@@ -371,15 +371,12 @@ where
     // Wrapped at once, so a failure below stops the load as it drops.
     let tool_sources = pending_tool_sources.map(super::tool_sources::PendingToolSources::Loading);
     let tool_set = extend_tools(tool_set);
-    // A host's instructions may differ from those the session saved with.
-    let resumed_prompt = match &prompt.system {
-        rho_sdk::SystemPrompt::Custom(text)
-            if prompt_template.is_some() || host_prompt.is_some() =>
-        {
-            Some(text.clone())
-        }
+    let instructions = match &prompt.system {
+        rho_sdk::SystemPrompt::Custom(text) => Some(text.clone()),
         _ => None,
     };
+    // A host's instructions may differ from those the session saved with.
+    let rendered_now = prompt_template.is_some() || host_prompt.is_some();
 
     let context_window = configured_context_window(config);
     let compaction = sdk_options.runtime.compaction.clone();
@@ -459,7 +456,13 @@ where
                 return Err(error.into());
             }
         };
-        if let Some(text) = resumed_prompt {
+        // One another runtime ran from its first turn on was saved without
+        // any: that runtime keeps its agent's instructions itself.
+        let leads = matches!(
+            session.history().first(),
+            Some(rho_sdk::model::Message::System(_))
+        );
+        if let Some(text) = instructions.filter(|_| rendered_now || !leads) {
             if let Err(error) = super::conversation_switch::replace_system_prompt(&session, &text) {
                 runtime.shutdown();
                 return Err(error.into());

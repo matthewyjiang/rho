@@ -275,12 +275,11 @@ fn an_agents_saves_keep_what_the_session_records() {
 // Covers: what runs a session's turns follows its latest handoff: the
 // header's engine with none, Rho's loop after one back to it, and after one
 // from Rho's loop the agent it moved to, with its artifacts in the
-// session's folder, in plan mode. No engine this rho knows runs a session
-// any other handoff moved to an agent: one saved before sessions had
-// folders (it has none of its own to keep the agent's files in), one an
-// agent created, whose folder holds the conversation the agent would
-// resume, one moved from one agent to another, or one handed to a runtime
-// this rho does not know.
+// session's folder, in plan mode, also when an agent created the session. No
+// engine this rho knows runs a session any other handoff moved to an agent:
+// one saved before sessions had folders (it has none of its own to keep the
+// agent's files in), one moved from one agent to another, or one handed to a
+// runtime this rho does not know.
 // Owner: session engine change.
 #[test]
 fn a_handoff_to_an_agent_moves_the_engine_to_it() {
@@ -290,6 +289,13 @@ fn a_handoff_to_an_agent_moves_the_engine_to_it() {
     let created_on_agent = SessionEngine::AcpSession {
         artifacts: RunArtifacts::try_from(std::path::PathBuf::from("sessions/w/kept")).unwrap(),
         permission_mode: rho_protocol::PermissionMode::Bypass,
+    };
+    let moved = SessionEngine::AcpSession {
+        artifacts: RunArtifacts::try_from(std::path::PathBuf::from(
+            "sessions/w/2026-12-08_abc/agent",
+        ))
+        .unwrap(),
+        permission_mode: rho_protocol::PermissionMode::Plan,
     };
     let antigravity = HandoffSide::new(AgentRuntime::Antigravity, None);
     let to = |from: HandoffSide, to: HandoffSide| Some(ContextHandoff::new(from, to));
@@ -313,20 +319,14 @@ fn a_handoff_to_an_agent_moves_the_engine_to_it() {
             &folder,
             None,
             to(rho_on("outgoing"), antigravity.clone()),
-            Some(SessionEngine::AcpSession {
-                artifacts: RunArtifacts::try_from(std::path::PathBuf::from(
-                    "sessions/w/2026-12-08_abc/agent",
-                ))
-                .unwrap(),
-                permission_mode: rho_protocol::PermissionMode::Plan,
-            }),
+            Some(moved.clone()),
         ),
         (
-            "of one an agent created runs nothing",
+            "of one an agent created runs the agent again",
             &folder,
             Some(created_on_agent.clone()),
             to(rho_on("outgoing"), claude()),
-            Some(SessionEngine::Unknown),
+            Some(moved.clone()),
         ),
         (
             "of a flat file runs nothing",

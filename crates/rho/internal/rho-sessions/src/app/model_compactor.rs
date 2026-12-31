@@ -64,6 +64,9 @@ pub(crate) struct ModelCompactor {
     pub(super) next_prompt: NextSystemPrompt,
     /// Built from `config.summarizer`; `None` summarizes with the session model.
     pub(super) summarizer: Option<Summarizer>,
+    /// The session whose usage a request that names none is recorded as, with
+    /// its workspace ([`Self::for_session`]).
+    pub(super) session: Option<(rho_sdk::SessionId, std::path::PathBuf)>,
 }
 
 /// The configured summarizer model. Its provider is built on first use and
@@ -350,7 +353,7 @@ impl ModelCompactor {
                 Err(_) => Default::default(),
             };
             let record = CompactionRecord {
-                identity: record_identity(&request, occurred_at_ms),
+                identity: self.record_identity(&request, occurred_at_ms),
                 outcome: CompactionRunOutcome::of(&result),
                 trigger: match goal {
                     Goal::Shrink => request.trigger().into(),
@@ -536,7 +539,7 @@ impl ModelCompactor {
                     messages,
                     request.service_tier(),
                     cancellation.clone(),
-                    usage_context(request, self.provider.identity()),
+                    self.usage_context(request, self.provider.identity()),
                     &mut next_attempt_index,
                     trace,
                 )
@@ -778,7 +781,7 @@ impl ModelCompactor {
                     prompt_cache_key: plan.prompt_cache_key,
                 },
                 options,
-                context: usage_context(request, identity.clone()),
+                context: self.usage_context(request, identity.clone()),
                 recording: self.usage_recording.clone(),
             },
             next_attempt_index,
@@ -914,44 +917,6 @@ impl ModelCompactor {
     }
 }
 
-/// Usage attribution for compaction requests sent by `identity`.
-fn usage_context(
-    request: &CompactionRequest,
-    identity: ModelIdentity,
-) -> ProviderRequestUsageContext {
-    let mut context = ProviderRequestUsageContext::for_purpose(identity, "compaction");
-    if let Some(session_id) = request.session_id() {
-        context = context.with_session_id(session_id.clone());
-    }
-    if let Some(parent_session_id) = request.parent_session_id() {
-        context = context.with_parent_session_id(parent_session_id.clone());
-    }
-    if let Some(run_id) = request.run_id() {
-        context = context.with_run_id(run_id.clone());
-    }
-    if let Some(step_index) = request.step_index() {
-        context = context.with_step_index(step_index);
-    }
-    if let Some(workspace_path) = request.workspace_path() {
-        context = context.with_workspace_path(workspace_path.to_path_buf());
-    }
-    context
-}
-
-/// Ledger identity for the record of `request`.
-fn record_identity(request: &CompactionRequest, occurred_at_ms: i64) -> RecordIdentity {
-    RecordIdentity {
-        event_id: uuid::Uuid::new_v4().to_string(),
-        occurred_at_ms,
-        session_id: request.session_id().map(ToString::to_string),
-        parent_session_id: request.parent_session_id().map(ToString::to_string),
-        run_id: request.run_id().map(ToString::to_string),
-        workspace_path: request
-            .workspace_path()
-            .map(|path| path.to_string_lossy().into_owned()),
-    }
-}
-
 /// Scales a local estimate by how much larger the provider measured the
 /// session's context than the local estimate. Never scales down.
 fn calibrated_tokens(local: u64, context: ContextEstimate) -> u64 {
@@ -963,6 +928,9 @@ fn calibrated_tokens(local: u64, context: ContextEstimate) -> u64 {
     let scaled = u128::from(local) * u128::from(measured) / u128::from(estimated);
     u64::try_from(scaled).unwrap_or(u64::MAX)
 }
+
+#[path = "model_compactor_usage.rs"]
+mod usage_of;
 
 #[cfg(test)]
 #[path = "model_compactor_tests.rs"]

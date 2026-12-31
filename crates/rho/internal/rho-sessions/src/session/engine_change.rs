@@ -245,15 +245,13 @@ fn handed_off_in(tree: &SessionTree) -> anyhow::Result<Option<HandedOff>> {
 /// under `rho_home`, whose header records `header`, once `latest`, the
 /// latest handoff on its active branch, if any, moved them.
 ///
-/// A session Rho's loop created that a handoff moved to an agent keeps the
-/// agent's artifacts in its folder, as one created on the agent does, and
-/// runs in plan mode until the agent's own settings there say otherwise.
-/// That is the one move to an agent rho makes: no engine this rho knows
-/// runs a session another handoff moved to one, such as one saved before
-/// sessions had folders, which has nowhere of its own to keep the agent's
-/// artifacts, or one an agent created, whose folder still holds the
-/// conversation the agent would resume instead of starting from the
-/// summary.
+/// A session a handoff moved from Rho's loop to an agent keeps the agent's
+/// artifacts in its folder, as one created on the agent does, whichever it
+/// was, and runs in plan mode until the agent's own settings there say
+/// otherwise. That is the one move to an agent rho makes: no engine this rho
+/// knows runs a session another handoff moved to one, such as one saved
+/// before sessions had folders, which has nowhere of its own to keep the
+/// agent's artifacts, or a single run's.
 pub(super) fn engine_after(
     path: &Path,
     header: Option<SessionEngine>,
@@ -270,7 +268,12 @@ pub(super) fn engine_after(
     let agent_dir = SessionUnit::from_path(path).and_then(|unit| unit.agent_dir());
     Ok(Some(
         match (handoff.from.runtime, agent, header, agent_dir) {
-            (AgentRuntime::Rho, Some(_), None, Some(agent_dir)) => SessionEngine::AcpSession {
+            (
+                AgentRuntime::Rho,
+                Some(_),
+                None | Some(SessionEngine::AcpSession { .. } | SessionEngine::AgentSession { .. }),
+                Some(agent_dir),
+            ) => SessionEngine::AcpSession {
                 artifacts: RunArtifacts::of(&agent_dir, rho_home)?,
                 permission_mode: PermissionMode::Plan,
             },

@@ -199,7 +199,7 @@ async fn the_stop_waits_for_the_end_of_a_turn_cancelled_in_line() {
         // The cancelled turn gives its context back before it waits for the
         // turn lock.
         let given_back = async {
-            while *waiting.held_context.lock().unwrap() == PromptContext::default() {
+            while waiting.held_context.lock().unwrap().context == PromptContext::default() {
                 tokio::task::yield_now().await;
             }
         };

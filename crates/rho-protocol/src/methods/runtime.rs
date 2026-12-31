@@ -556,9 +556,9 @@ pub enum SessionCapability {
     /// [`super::SESSION_UNSTEER`]).
     Steer,
     /// Switch to a model of another runtime ([`super::SessionChange::Model`]
-    /// naming one), which hands the session off to that runtime's agent in
-    /// place: same id, file and clients. A session Rho's own loop runs can;
-    /// one an agent of another runtime runs cannot yet.
+    /// naming one), which hands the session off to that runtime in place:
+    /// same id, file and clients. A session Rho's own loop runs can move to an
+    /// agent of another runtime, and one Claude Code runs to Rho's loop.
     SwitchRuntime,
     /// Change the options its runtime's agent opens the session with
     /// ([`super::SessionChange::RuntimeOptions`]): a session of another

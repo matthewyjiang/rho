@@ -9,17 +9,22 @@
 
 use std::path::Path;
 
-use rho_other_agents::cli_runtime::{CliPrompt, PromptBlock};
-use rho_protocol::ContextHandoff;
+use rho_other_agents::{
+    cli_runtime::{CliPrompt, PromptBlock},
+    permission::PermissionMode,
+};
+use rho_protocol::{ContextHandoff, HandoffSide, ModelRef};
 use rho_sdk::UserInput;
 
 use super::Feed;
 use rho_sessions::{
     app::{
         session_events::{unanswered_prompts, LiveEvents},
-        session_runtime::NoTools,
+        session_runtime::{AgentsSession, NoTools},
     },
     session::tree::ProjectedMessage,
+    session_environment::SessionEnvironment,
+    usage::Ledger,
 };
 
 /// Publishes `rows`, what a handed-off session saved in `workspace` showed
@@ -34,6 +39,39 @@ pub(in crate::app::daemon_host::sessions) fn publish_earlier(
     let tools = NoTools::new();
     if let Some(turn) = LiveEvents::without_tools(workspace).replay(rows, workspace, tools.view()) {
         feed.end_turn(turn);
+    }
+}
+
+/// The session as it leaves its agent for Rho's loop.
+impl super::AcpTurns {
+    /// What it hands over, `environment` being the session's.
+    pub(in crate::app::daemon_host::sessions) fn leaving<'a>(
+        &'a self,
+        environment: &'a SessionEnvironment,
+        ledger: Ledger,
+    ) -> AgentsSession<'a> {
+        AgentsSession {
+            stored: &self.file,
+            history: &self.history,
+            conversation: self.agent_session.clone(),
+            model: self.agent.agent().artifact_identity().model,
+            environment,
+            ledger,
+        }
+    }
+
+    /// The mode its turns run in.
+    pub(in crate::app::daemon_host::sessions) fn permission_mode(&self) -> PermissionMode {
+        self.agent.permission_mode()
+    }
+
+    /// What runs it, as a handoff names the side it leaves.
+    pub(in crate::app::daemon_host::sessions) fn side(&self) -> HandoffSide {
+        let model = ModelRef {
+            provider: self.model.provider.clone(),
+            model: self.model.model.clone(),
+        };
+        HandoffSide::new(self.runtime().into(), Some(model))
     }
 }
 

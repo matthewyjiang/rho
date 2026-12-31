@@ -316,6 +316,58 @@ impl Session {
         self.save_snapshot(&self.engine_snapshot(&history, model)?, shown)
     }
 
+    /// Saves the handoff that moves the session, which an agent of another
+    /// runtime ran, to Rho's loop, as one node: from it on the session opens
+    /// there, on the history `taken` left, with what `decorate` records.
+    pub(crate) fn save_engine_handoff(
+        &self,
+        taken: EngineHandoff<'_>,
+        decorate: impl FnOnce(SessionSnapshot) -> SessionSnapshot,
+    ) -> anyhow::Result<()> {
+        let EngineHandoff {
+            history,
+            model,
+            counts,
+            handoff,
+        } = taken;
+        let snapshot = self.engine_snapshot(history, model)?;
+        // Moved on, or it doesn't save as a compaction, which records the
+        // handoff.
+        let before = snapshot.compaction();
+        let compaction = CompactionState::from_parts(
+            before.completed_compactions().saturating_add(1),
+            before.removed_messages().saturating_add(
+                counts
+                    .previous_messages
+                    .saturating_sub(counts.current_messages),
+            ),
+            Some(snapshot.revision()),
+        )
+        .with_removed_tokens(
+            before
+                .removed_tokens()
+                .saturating_add(counts.previous_tokens.saturating_sub(counts.current_tokens)),
+        )
+        .with_removed_cost_usd_micros(
+            before
+                .removed_cost_usd_micros()
+                .saturating_add(counts.cost_usd_micros.unwrap_or_default()),
+        )
+        .with_last_compaction_tokens(counts.previous_tokens, counts.current_tokens);
+        let metadata = snapshot.metadata().clone();
+        let snapshot = metadata.into_iter().fold(
+            SessionSnapshot::new(
+                snapshot.session_id().clone(),
+                snapshot.revision(),
+                history.to_vec(),
+                snapshot.provider().clone(),
+                compaction,
+            ),
+            |snapshot, (key, value)| snapshot.with_metadata(key, value),
+        );
+        self.save_handoff_snapshot(&decorate(snapshot), counts, handoff.clone())
+    }
+
     fn engine_snapshot(
         &self,
         history: &[Message],
@@ -353,6 +405,15 @@ impl Session {
                 }))
         })
     }
+}
+
+/// What [`Session::save_engine_handoff`] saves.
+pub(crate) struct EngineHandoff<'a> {
+    /// What the next model starts from.
+    pub(crate) history: &'a [Message],
+    pub(crate) model: ModelIdentity,
+    pub(crate) counts: &'a rho_protocol::CompactionCounts,
+    pub(crate) handoff: &'a rho_protocol::ContextHandoff,
 }
 
 /// Whether an engine session's prompt row was saved as its run started.

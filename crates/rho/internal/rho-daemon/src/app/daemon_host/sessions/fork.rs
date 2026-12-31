@@ -124,7 +124,7 @@ impl Sessions {
             runtime.restore_child_choice(choice);
         }
         let opened = OpenedSession {
-            held_context: PromptContext::of(MODEL_CONTEXT),
+            held_context: PromptContext::of(MODEL_CONTEXT).into(),
             ..opened
         };
         let session = opened.engine.session_id().clone();

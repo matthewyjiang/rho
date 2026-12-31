@@ -1,8 +1,9 @@
-//! A `model` change that moves a loaded Rho session to an agent of another
-//! runtime in place: same id, file, job and clients (design §3.1). The
-//! session's model hands the conversation off,
+//! A `model` change that moves a loaded session between Rho's loop and an
+//! agent of another runtime in place: same id, file, job and clients (design
+//! §3.1). The way from Claude Code to Rho's loop is `runtime_return.rs`'s.
+//! The model that ran the session hands the conversation off,
 //! as for a model switch (`configure_handoff.rs`), into a handoff node whose
-//! side moves the session's turns to the agent's runtime
+//! side moves the session's turns to the other runtime
 //! (`session/engine_change.rs`); the daemon then reopens the session, which
 //! now opens on that runtime, and its clients attach again to the reopened
 //! one. The session keeps its agent there, with its instructions and tools,
@@ -33,7 +34,6 @@ use tokio::sync::OwnedMutexGuard;
 use super::{
     acp_turns::{self, settings, Opener, StartedAs},
     agent_fit::RhoOnly,
-    capabilities,
     engine::Engine,
     grant::OpenWith,
     kept_loaded::KeptBy,
@@ -79,6 +79,14 @@ struct Successor {
     mode_change: Option<PermissionModeChange>,
 }
 
+/// A handoff to another runtime, saved: the session reopens there.
+pub(super) struct HandedOver {
+    /// Where to, for people.
+    pub(super) to: String,
+    /// Whether what the sessions it starts open with moved too.
+    pub(super) moves_children: bool,
+}
+
 /// Why [`Sessions::switchable`] found the session cannot move.
 enum Unswitchable {
     /// Something about the session refuses the switch, for people.
@@ -89,35 +97,81 @@ enum Unswitchable {
 
 impl Sessions {
     /// Moves `session`, whose engine `engine` holds and on which `held`
-    /// counts this change, to the agent of the runtime that runs `model`,
-    /// and answers with the reopened session's options. Refused, leaving
-    /// the session as it was, when the runtime's program is not on the
-    /// session's `PATH`, when the agent could not run it (see
-    /// [`Self::switchable`]), or run it in a mode at least as strict as its
-    /// own, or the session has no reply to hand off.
+    /// counts this change, to the runtime that runs `model`, and answers with
+    /// the reopened session's options. Refused, leaving the session as it was,
+    /// for what [`Self::may_switch`] and the side it leaves say.
     pub(super) async fn switch_runtime(
         &self,
         session: &Arc<LoadedSession>,
         mut engine: OwnedMutexGuard<Option<Engine>>,
         held: Held,
-        model: &wire::ModelRef,
+        (model, auth): (&wire::ModelRef, Option<&str>),
     ) -> Result<wire::SessionOptions, RpcError> {
         let to = runtimes::model_runtime(model);
-        let runtime = match engine.as_mut() {
-            Some(Engine::Rho(runtime)) => runtime,
-            // What the capability table refuses was refused before the
-            // change queued; this backs it up.
-            Some(Engine::Acp(_)) => {
-                return Err(capabilities::rho_only(
-                    session.runtime,
-                    wire::SessionCapability::SwitchRuntime,
-                ))
+        self.may_switch(session, to)?;
+        // The hold the change was counted with starts no turn behind it, and
+        // those before it are done.
+        if matches!(self.jobs.session_job(&session.id), SessionJob::Busy(_)) {
+            return Err(could_not_switch(
+                to,
+                ErrorCode::InvalidParams,
+                "a run of it is under way; switch once it has ended",
+            ));
+        }
+        // The grant the reopen opens it under.
+        let grant = self
+            .jobs
+            .grant_of(&session.job)
+            .ok_or_else(|| RpcError::new(ErrorCode::InternalError, "the session's job is gone"))?;
+        let HandedOver {
+            to: to_label,
+            moves_children,
+        } = match engine.as_mut() {
+            Some(Engine::Rho(runtime)) => {
+                self.hand_off_to_agent(session, runtime, (to, model), &grant)
+                    .await?
             }
+            Some(Engine::Acp(turns)) => self.hand_off_to_rho(session, turns, (model, auth)).await?,
             // Only the daemon's stop takes the runtime of a session in use.
             None => return Err(stopping()),
         };
+        let options = self
+            .reopen_switched(session, engine, held, grant)
+            .await
+            .map_err(|error| RpcError {
+                message: format!(
+                    "handed off to {to_label}, but could not open the session on it: {}",
+                    error.message
+                ),
+                ..error
+            })?;
+        if moves_children {
+            // Loaded sessions that follow its choice hear of it.
+            let _change = self.choices.changes.lock().await;
+            if let Err(error) = self.republish_choices().await {
+                tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::runtime_switch",
+                    session = %session.id,
+                    error = error.message,
+                    "could not refresh the child settings of the sessions a switched one started"
+                );
+            }
+        }
+        Ok(options)
+    }
+
+    /// Hands `session`'s conversation off from `runtime`, Rho's loop, to the
+    /// agent of runtime `to` that runs `model`, for the session to reopen
+    /// there under `grant`. Refused, changing nothing, when the agent could
+    /// not run it (see [`Self::switchable`]), or run it in a mode at least as
+    /// strict as its own, or the session has no reply to hand off.
+    async fn hand_off_to_agent(
+        &self,
+        session: &Arc<LoadedSession>,
+        runtime: &mut SessionRuntime,
+        (to, model): (AgentRuntime, &wire::ModelRef),
+        grant: &CallerContext,
+    ) -> Result<HandedOver, RpcError> {
         let could_not = |code, why: &str| could_not_switch(to, code, why);
-        self.may_switch(session, to)?;
         let unswitchable = |why| match why {
             Unswitchable::Refused(why) => could_not(ErrorCode::InvalidParams, &why),
             Unswitchable::Failed(error) => error,
@@ -129,19 +183,6 @@ impl Sessions {
         } = self
             .switchable(session, runtime, to)
             .map_err(unswitchable)?;
-        // The hold the change was counted with starts no turn behind it, and
-        // those before it are done.
-        if matches!(self.jobs.session_job(&session.id), SessionJob::Busy(_)) {
-            return Err(could_not(
-                ErrorCode::InvalidParams,
-                "a run of it is under way; switch once it has ended",
-            ));
-        }
-        // The grant the reopen opens it under.
-        let grant = self
-            .jobs
-            .grant_of(&session.job)
-            .ok_or_else(|| RpcError::new(ErrorCode::InternalError, "the session's job is gone"))?;
         let Successor {
             agent,
             is,
@@ -152,7 +193,7 @@ impl Sessions {
                 stored,
                 runtime.permission_mode(),
                 (to, model),
-                |hears| acp_turns::attendance(StartedAs::of(started, hears), Opener::of(&grant)),
+                |hears| acp_turns::attendance(StartedAs::of(started, hears), Opener::of(grant)),
             )
             .await
             .map_err(unswitchable)?;
@@ -190,28 +231,10 @@ impl Sessions {
             self.move_choice_from_rho(&session.id, to, folder).await?;
         }
         super::handoff::run_change(session, runtime, planned, &config).await?;
-        let options = self
-            .reopen_switched(session, engine, held, grant)
-            .await
-            .map_err(|error| RpcError {
-                message: format!(
-                    "handed off to {to_label}, but could not open the session on it: {}",
-                    error.message
-                ),
-                ..error
-            })?;
-        if moves_children {
-            // Loaded sessions that follow its choice hear of it.
-            let _change = self.choices.changes.lock().await;
-            if let Err(error) = self.republish_choices().await {
-                tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::runtime_switch",
-                    session = %session.id,
-                    error = error.message,
-                    "could not refresh the child settings of the sessions a switched one started"
-                );
-            }
-        }
-        Ok(options)
+        Ok(HandedOver {
+            to: to_label,
+            moves_children,
+        })
     }
 
     /// Refuses to move `session` to an agent of runtime `to` for what the
@@ -222,6 +245,12 @@ impl Sessions {
         to: AgentRuntime,
     ) -> Result<(), RpcError> {
         let refused = |why: &str| Err(could_not_switch(to, ErrorCode::InvalidParams, why));
+        if session.runtime != AgentRuntime::Rho && to != AgentRuntime::Rho {
+            return refused(&format!(
+                "a session on {} moves to rho alone; switch to a model of rho's first",
+                session.runtime.display_name()
+            ));
+        }
         if session.bot.is_some() {
             // Its own tools would come with it.
             return refused("the session is the machine's bot's, which runs on rho alone");
@@ -454,7 +483,7 @@ impl Sessions {
 }
 
 /// The answer to a switch to `runtime` that did not happen, for `why`.
-fn could_not_switch(runtime: AgentRuntime, code: ErrorCode, why: &str) -> RpcError {
+pub(super) fn could_not_switch(runtime: AgentRuntime, code: ErrorCode, why: &str) -> RpcError {
     let to = runtime.display_name();
     RpcError::new(code, format!("could not switch to {to}: {why}"))
 }

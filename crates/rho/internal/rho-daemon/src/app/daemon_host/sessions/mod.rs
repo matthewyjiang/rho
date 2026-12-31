@@ -169,6 +169,7 @@ mod restart_notice;
 mod restart_resume;
 mod run_services;
 mod runtime_modes;
+mod runtime_return;
 mod runtime_switch;
 mod search;
 mod secret_answer;
@@ -470,7 +471,7 @@ struct LoadedSession {
     /// [`cache_warm`]).
     cache_warm: Option<KeepWarm>,
     /// Prompt context no model turn has sent yet (see [`held_context`]).
-    held_context: Mutex<rho_sessions::app::prompt_content::PromptContext>,
+    held_context: Mutex<held_context::HeldContext>,
     /// The notices of the turns this session starts in other sessions, and
     /// what its turn under way owes the session that started it (see
     /// [`peer_wake`]).
