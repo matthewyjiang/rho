@@ -54,6 +54,7 @@ pub mod subagent_manager;
 pub(crate) mod subagent_messaging;
 pub mod subagent_pool;
 pub mod title_agent;
+pub mod tool_sources;
 pub mod tools_prompt;
 pub mod triggers;
 pub mod workspace_rewind;

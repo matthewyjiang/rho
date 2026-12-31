@@ -99,7 +99,7 @@ agy falls back to its default agent, with every built-in, when it does not take 
 
 agy's `default` mode also honors your agy `toolPermission` setting, which can approve every tool without asking Rho. So Rho runs `agy acp --cli_dir_name rho`, which reads settings from `~/.gemini/antigravity-cli/rho/` instead of your `~/.gemini/antigravity-cli/settings.json`, while keeping your sign-in. Project and shared Antigravity configuration under `~/.gemini/config/` still applies: hooks run, and a command a project permission already allows never reaches Rho as a request, even in Plan.
 
-Your own MCP servers are not available to these runs: the agent Rho writes sets `inheritMcp: false`. agy still starts the servers of your agy config and plugins, but the agent can't use their tools or resources.
+The MCP servers of your agy config and plugins are not available to these runs: the agent Rho writes sets `inheritMcp: false`. agy still starts them, but the agent can't use their tools or resources. The servers in Rho's config reach a daemon session through [the tools Rho serves it](/integrations/mcp#runtime-differences), and no delegated run.
 
 ## Quick checklist for delegated runs
 

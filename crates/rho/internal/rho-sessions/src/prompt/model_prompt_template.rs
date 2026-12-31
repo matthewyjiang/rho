@@ -37,7 +37,7 @@ pub(crate) struct ModelPromptTemplate {
     before_model: String,
     parts: Vec<PromptPart>,
     /// The tools reached only through `codemode`; see
-    /// [`super::tool_sources_context`].
+    /// [`super::ScriptOnlyTools::context`].
     tool_sources: String,
     /// The host's instructions, if it gave any.
     host: Option<HostPrompt>,
@@ -170,13 +170,8 @@ impl ModelPromptTemplate {
 
     /// Replace startup external tool context rather than retaining stale
     /// connect status.
-    pub(crate) fn replace_tool_sources(
-        &mut self,
-        mcp: &crate::tools::mcp::McpSessionReport,
-        openapi: &crate::tools::openapi::report::OpenApiReport,
-        built_ins: &super::ScriptOnlyTools,
-    ) {
-        self.tool_sources = super::tool_sources_context(mcp, openapi, built_ins);
+    pub(crate) fn replace_tool_sources(&mut self, tools: &super::ScriptOnlyTools) {
+        self.tool_sources = tools.context(str::to_owned);
     }
 
     /// A model switch preserves instruction files cached for the current session.

@@ -2234,5 +2234,8 @@ mod instructions;
 #[path = "daemon_acp_tools.rs"]
 mod tools;
 
+#[path = "daemon_acp_mcp.rs"]
+mod mcp;
+
 #[path = "daemon_acp_budget.rs"]
 mod budget;

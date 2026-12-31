@@ -52,6 +52,10 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   and the `ui` call failed, and the answer. It then
   calls `bash` directly, which it is not declared, and replies
   `rho-claude-script-done`.
+- `session_tools_mcp.json`: `session_tools.json`'s setup. Its one turn
+  calls the served `codemode` (tool call `toolu_rho_mcp`), whose script
+  returns what the `search` tool of the user's MCP server `probe` answers,
+  and replies `rho-claude-mcp-done`.
 - `session_tools_ui.json`: `session_tools.json`'s setup. Its one turn
   announces a call of the served `ui` (tool call `toolu_rho_ui`, titled
   `mcp__rho__ui`, kind `other`, named in `_meta.claudeCode.toolName` as

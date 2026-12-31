@@ -174,7 +174,7 @@ pub(super) struct BuiltSession {
     pub next_prompt: NextSystemPrompt,
     pub diagnostics: RuntimeDiagnostics,
     /// The tool sources still loading, when the session defers them.
-    pub tool_sources: Option<super::tools_prompt::PendingToolSources>,
+    pub tool_sources: Option<super::tool_sources::PendingToolSources>,
     /// Whether `provider` was built from the model's credentials.
     pub provider_credentials: ProviderCredentials,
 }
@@ -369,11 +369,7 @@ where
     })
     .await?;
     // Wrapped at once, so a failure below stops the load as it drops.
-    let tool_sources = pending_tool_sources.map(|load| {
-        super::tools_prompt::PendingToolSources::Loading(
-            super::tools_prompt::DeferredToolSources::follow(load),
-        )
-    });
+    let tool_sources = pending_tool_sources.map(super::tool_sources::PendingToolSources::Loading);
     let tool_set = extend_tools(tool_set);
     // A host's instructions may differ from those the session saved with.
     let resumed_prompt = match &prompt.system {

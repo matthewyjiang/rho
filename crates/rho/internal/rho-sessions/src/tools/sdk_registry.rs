@@ -731,16 +731,18 @@ impl AppToolSet {
         self.triggers.as_ref()
     }
 
-    /// The built-in tools the session reaches only through `codemode`, for
-    /// its system prompt.
+    /// The tools the session reaches only through `codemode`, for its
+    /// system prompt.
     pub fn script_only_tools(&self) -> crate::prompt::ScriptOnlyTools {
         crate::prompt::ScriptOnlyTools {
-            summaries: self
+            built_ins: self
                 .bundles
                 .iter()
                 .filter_map(|bundle| bundle.script_only_summary())
                 .map(str::to_owned)
                 .collect(),
+            mcp: self.mcp_report.clone(),
+            openapi: self.openapi_report.clone(),
         }
     }
 

@@ -77,8 +77,8 @@ fn retained_suffix_and_mcp_rerender_match_the_built_prompt() {
     use crate::tools::mcp::report::{
         ConnectedServerReport, McpServerReport, McpSessionReport, McpTransportSummary,
     };
-    template.replace_tool_sources(
-        &McpSessionReport {
+    template.replace_tool_sources(&crate::prompt::ScriptOnlyTools {
+        mcp: McpSessionReport {
             servers: vec![McpServerReport::connected(ConnectedServerReport {
                 identity: "docs".into(),
                 transport: McpTransportSummary::Stdio {
@@ -93,9 +93,8 @@ fn retained_suffix_and_mcp_rerender_match_the_built_prompt() {
             })],
             ..Default::default()
         },
-        &Default::default(),
-        &Default::default(),
-    );
+        ..Default::default()
+    });
     let mut built = template.build(&running).unwrap();
     let suffix = "\n\n# Agent instructions\n\nsession suffix";
     built.text.push_str(suffix);

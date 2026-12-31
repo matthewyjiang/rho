@@ -65,7 +65,7 @@ A Kiro hook can approve a tool call before Rho hears of it. So in Plan and Super
 - the workspace's steering files, skills, and MCP servers
 - the MCP servers you configured in Kiro
 
-Rho sends the project's `AGENTS.md` files and skills itself. A `kiro-cli` older than 3.9.0 refuses the flag, and the run fails and says to update it. Bypass keeps Kiro's default, a trusted workspace, hooks included.
+Rho sends the project's `AGENTS.md` files and skills itself, and serves a daemon session the [MCP servers in Rho's config](/integrations/mcp#runtime-differences) in every mode. In Bypass, a server configured both in Kiro and in Rho runs twice. A `kiro-cli` older than 3.9.0 refuses the flag, and the run fails and says to update it. Bypass keeps Kiro's default, a trusted workspace, hooks included.
 
 ## Models and options
 

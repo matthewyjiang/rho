@@ -13,8 +13,8 @@
 //! records, mapped as an external subagent run's is ([`run`]).
 //!
 //! The agent runs as it was bound, with its own tools, model and context:
-//! Rho's tree, compaction, steering, MCP servers and hooks do not reach it
-//! (see `engine.rs`). Its permission mode and model change from the next
+//! Rho's tree, compaction, steering and hooks do not reach it (see
+//! `engine.rs`). Its permission mode and model change from the next
 //! turn on; the session's folder keeps them
 //! (see `acp_turns/settings.rs`). A person who attends the session answers what
 //! the agent asks them (see `acp_asks.rs`). The session serves the agent

@@ -25,7 +25,7 @@ use rho_other_agents::acp_runtime::elicitation_form::ElicitationForm;
 /// inventory, an automation run started without a host input responder) would
 /// have to decline every request it invited.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum McpElicitationSupport {
+pub enum McpElicitationSupport {
     Available,
     Unavailable,
 }

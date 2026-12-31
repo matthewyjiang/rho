@@ -10,6 +10,7 @@
 
 use std::path::Path;
 
+use futures_util::{future::BoxFuture, FutureExt};
 use rho_protocol::{RpcError, SessionCapability};
 use rho_sdk::SessionId;
 
@@ -141,6 +142,16 @@ impl Engine {
         match self {
             Self::Rho(runtime) => Some(runtime),
             Self::Acp(_) => None,
+        }
+    }
+
+    /// Resolves once the session's MCP servers and OpenAPI sources finished
+    /// loading; `None` when none are. It borrows nothing, so it can be
+    /// waited for without holding the session.
+    pub(super) fn tool_sources_loaded(&self) -> Option<BoxFuture<'static, ()>> {
+        match self {
+            Self::Rho(runtime) => runtime.tool_sources_loaded().map(FutureExt::boxed),
+            Self::Acp(turns) => turns.served()?.sources_loaded().map(FutureExt::boxed),
         }
     }
 

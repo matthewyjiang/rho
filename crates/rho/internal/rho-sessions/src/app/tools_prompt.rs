@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use rho_sdk::SystemPrompt;
-use tracing::Instrument;
 
 use rho_other_agents::prompt_policy::PromptPolicy;
 use {
@@ -15,7 +14,11 @@ use {
     },
 };
 
-use super::{active_prompt::ActivePrompt, agent_binding::BoundAgent};
+use super::{
+    active_prompt::ActivePrompt,
+    agent_binding::BoundAgent,
+    tool_sources::{DeferredToolSources, ToolSourcePlan, ToolSourceScope, ToolSourcesOutcome},
+};
 
 /// When the model a session opens on is the one it runs on, which decides
 /// when a broken prompt file of that model's refuses the session.
@@ -105,101 +108,9 @@ pub enum ToolSourceLoad {
     /// Before the session opens.
     Inline,
     /// After it opens, so a slow server cannot hold the opening up. The
-    /// session's prompts wait for them (see [`DeferredToolSources`]).
+    /// session's prompts wait for them (see
+    /// `super::tool_sources`).
     Deferred,
-}
-
-/// External tools loaded at session start, together so one deferred job
-/// settles them and the prompt and tool list are rebuilt once.
-pub(crate) struct ToolSourcesOutcome {
-    pub(crate) mcp: crate::tools::mcp::McpConnectOutcome,
-    pub(crate) openapi: crate::tools::openapi::bundle::OpenApiLoadOutcome,
-}
-
-impl ToolSourcesOutcome {
-    /// Connect MCP servers and load OpenAPI sources concurrently.
-    async fn load(
-        mcp_plan: crate::tools::mcp::McpSessionPlan,
-        mcp_config: &crate::config::mcp::McpConfig,
-        mcp_options: crate::tools::mcp::McpSessionOptions,
-        openapi: crate::tools::openapi::config::SourcePlans,
-        openapi_options: crate::tools::openapi::bundle::LoadOptions,
-    ) -> Self {
-        let (mcp, openapi) = tokio::join!(
-            crate::tools::mcp::McpConnectOutcome::run(mcp_plan, mcp_config, mcp_options),
-            crate::tools::openapi::bundle::load(openapi, openapi_options),
-        );
-        Self { mcp, openapi }
-    }
-}
-
-/// Tool sources a session loads after it opens, as the daemon's sessions
-/// do. [`Self::loaded`] says when they finished without a borrow of the
-/// session, so its host can wait for them while a turn holds the session.
-/// Dropping it stops the load.
-pub(crate) struct DeferredToolSources {
-    relay: tokio::task::JoinHandle<Result<ToolSourcesOutcome, tokio::task::JoinError>>,
-    load: tokio::task::AbortHandle,
-    loaded: tokio::sync::watch::Receiver<bool>,
-}
-
-impl DeferredToolSources {
-    pub(crate) fn follow(load: tokio::task::JoinHandle<ToolSourcesOutcome>) -> Self {
-        let (finished, loaded) = tokio::sync::watch::channel(false);
-        let abort = load.abort_handle();
-        let relay = tokio::spawn(async move {
-            let outcome = load.await;
-            finished.send_replace(true);
-            outcome
-        });
-        Self {
-            relay,
-            load: abort,
-            loaded,
-        }
-    }
-
-    /// Resolves once the load finished, or was stopped.
-    pub(crate) fn loaded(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
-        let mut loaded = self.loaded.clone();
-        async move {
-            // An error means the relay is gone, so the load is over too.
-            let _ = loaded.wait_for(|loaded| *loaded).await;
-        }
-    }
-
-    pub(crate) fn is_loaded(&self) -> bool {
-        *self.loaded.borrow()
-    }
-
-    /// Reads `true` once the load finished, without a borrow of the session.
-    pub(crate) fn progress(&self) -> tokio::sync::watch::Receiver<bool> {
-        self.loaded.clone()
-    }
-
-    /// What the load produced. Call once [`Self::is_loaded`].
-    pub(crate) async fn outcome(mut self) -> Result<ToolSourcesOutcome, tokio::task::JoinError> {
-        match (&mut self.relay).await {
-            Ok(outcome) => outcome,
-            Err(error) => Err(error),
-        }
-    }
-}
-
-impl Drop for DeferredToolSources {
-    fn drop(&mut self) {
-        self.load.abort();
-        self.relay.abort();
-    }
-}
-
-/// A session's deferred tool sources, until its runtime runs with them.
-pub(crate) enum PendingToolSources {
-    /// Still loading, or loaded and not yet attached.
-    Loading(DeferredToolSources),
-    /// Attached to the session's tool set, but the runtime still runs on
-    /// the list it had, since rebuilding it failed. The next attach retries.
-    Unbound,
 }
 
 pub(crate) struct ToolsAndPrompt {
@@ -210,7 +121,7 @@ pub(crate) struct ToolsAndPrompt {
     /// In-flight MCP connect and OpenAPI loading when the interactive host
     /// deferred them off the first frame. `None` when they were awaited or
     /// skipped.
-    pub(crate) pending_tool_sources: Option<tokio::task::JoinHandle<ToolSourcesOutcome>>,
+    pub(crate) pending_tool_sources: Option<DeferredToolSources>,
 }
 
 /// Capability resolution plus system prompt assembly for root interactive and
@@ -267,84 +178,29 @@ pub(crate) async fn assemble_tools_and_prompt(
     } else {
         crate::tools::mcp::McpSessionPlan::Inventory(crate::tools::mcp::McpLoadMode::ToolsDisabled)
     };
-    // MCP servers and OpenAPI sources take the session's environment as it is
-    // when they load (#1659); MCP tool calls send the caller context current
-    // when they run (#1765).
-    let ambient = options.environment.current();
-    let mcp_options = crate::tools::mcp::McpSessionOptions::new(
-        options.config.max_output_bytes,
-        crate::tools::mcp::McpRoots::for_workspace(options.cwd),
-        options.mcp_authorization,
-        options.environment.clone(),
-    )
-    .with_elicitation(options.mcp_elicitation);
+    let plan = ToolSourcePlan::new(
+        &ToolSourceScope {
+            config: options.config,
+            config_path: &options.config_path,
+            cwd: options.cwd,
+            environment: &options.environment,
+            authorization: options.mcp_authorization,
+            elicitation: options.mcp_elicitation,
+        },
+        mcp_plan,
+        mcp_config,
+    );
     // A session that connects servers can reconcile them again later.
-    let reload_options = attach_tool_sources.then(|| mcp_options.clone());
-    let openapi_plans = if attach_tool_sources {
-        crate::tools::openapi::config::OpenApiSources::discover(
-            &options.config.openapi,
-            &options.config_path,
-            options.cwd,
-            project_trust.openapi,
-        )
-        .plan(&|name| ambient.read(name))
-    } else {
-        crate::tools::openapi::config::SourcePlans::default()
-    };
-    let openapi_options =
-        crate::tools::openapi::bundle::LoadOptions::new(options.config.max_output_bytes);
-    // A source that failed planning still defers, so its error reaches the
-    // transcript through the same path as a failed download.
-    let defer = options.defer_tool_sources
-        && attach_tool_sources
-        && (mcp_config.has_enabled_servers() || !openapi_plans.is_empty());
+    let reload_options = attach_tool_sources.then(|| plan.mcp_options().clone());
+    let defer = options.defer_tool_sources && attach_tool_sources && !plan.is_empty();
     let (sources, pending_tool_sources) = if defer {
-        let pending_report =
-            crate::tools::mcp::McpSessionReport::from_config_connecting(&mcp_config);
-        let connect_config = mcp_config.clone();
-        let connect_options = mcp_options.clone();
-        let handle = tokio::spawn(
-            async move {
-                ToolSourcesOutcome::load(
-                    crate::tools::mcp::McpSessionPlan::Connect,
-                    &connect_config,
-                    connect_options,
-                    openapi_plans,
-                    openapi_options,
-                )
-                .await
-            }
-            .instrument(tracing::info_span!(target: "rho_coding_agent::app::tools_prompt", "startup.tool_sources")),
-        );
-        let pending = ToolSourcesOutcome {
-            mcp: crate::tools::mcp::McpConnectOutcome {
-                report: pending_report,
-                bundle: None,
-                catalog: crate::tools::mcp::McpCatalog::default(),
-            },
-            openapi: crate::tools::openapi::bundle::OpenApiLoadOutcome::default(),
-        };
-        (pending, Some(handle))
+        let (pending, load) = plan.defer();
+        (pending, Some(load))
     } else {
-        let loaded = ToolSourcesOutcome::load(
-            mcp_plan,
-            &mcp_config,
-            mcp_options,
-            openapi_plans,
-            openapi_options,
-        )
-        .await;
+        let loaded = plan.load().await;
         // Hosts that load inline have no transcript yet, so problems go to
         // the log, as MCP connect failures do. Deferred loads show them.
-        for problem in loaded
-            .openapi
-            .report
-            .errors
-            .iter()
-            .chain(&loaded.openapi.report.warnings)
-        {
-            tracing::warn!(target: "rho_coding_agent::app::tools_prompt", "{problem}");
-        }
+        loaded.openapi.report.log_problems();
         (loaded, None)
     };
     let ToolSourcesOutcome { mcp, openapi } = sources;
@@ -409,8 +265,6 @@ pub(crate) async fn assemble_tools_and_prompt(
     if let Some(manager) = tools.subagents() {
         manager.update_added_dirs(options.added_dirs.clone());
     }
-    let mcp_report = tools.mcp_report().clone();
-    let openapi_report = tools.openapi_report().clone();
     let specs = tools.specs();
     let suffix = options.system_prompt_suffix;
     let (prompt, prompt_template) = match prompt_base(options.agent, options.no_system_prompt) {
@@ -438,7 +292,7 @@ pub(crate) async fn assemble_tools_and_prompt(
                 advisor.as_ref(),
                 plugin_skills,
             );
-            template.replace_tool_sources(&mcp_report, &openapi_report, &tools.script_only_tools());
+            template.replace_tool_sources(&tools.script_only_tools());
             template.set_added_dirs(options.added_dirs);
             let mut retained = String::new();
             if !launch_delegation_enabled {
@@ -463,9 +317,7 @@ pub(crate) async fn assemble_tools_and_prompt(
             let prompt = match built {
                 Ok(prompt) => prompt,
                 Err(error) => {
-                    if let Some(pending) = pending_tool_sources {
-                        pending.abort();
-                    }
+                    drop(pending_tool_sources);
                     tools.shutdown().await;
                     return Err(error);
                 }
