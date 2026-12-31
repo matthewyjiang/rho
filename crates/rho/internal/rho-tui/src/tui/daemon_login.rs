@@ -34,7 +34,6 @@ use rho_providers::{
     auth::{
         browser::{self, BrowserAvailability},
         login_dispatch::{InteractiveLoginMode, ProviderAuthentication},
-        login_prompt::LoginPrompt,
     },
     model::{
         catalog::{self, LoginTarget},
@@ -53,6 +52,7 @@ use super::{
     App, ComposerMode, DaemonSession, DefaultTerminal, Entry, PendingLoginComposer,
     PendingLoginFinish, PendingLoginStage,
 };
+use rho_daemon_link::login_wire;
 use rho_sessions::{
     app::endpoint_login::{HostLogin, SavedHost},
     credential_store::AppCredentialStore,
@@ -255,12 +255,7 @@ impl App {
         host: Option<HostLogin>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        // The daemon's end maps them back (`app/login/relay_wire.rs`,
-        // which only a platform with a daemon builds).
-        let flow = match mode {
-            InteractiveLoginMode::Browser => rho_protocol::LoginFlow::Browser,
-            InteractiveLoginMode::Device => rho_protocol::LoginFlow::DeviceCode,
-        };
+        let flow = login_wire::flow_to_wire(mode);
         let auth = target.auth.clone();
         self.begin_daemon_login(
             LoginSubject::Provider(target),
@@ -567,12 +562,7 @@ impl App {
         if login.cancelling {
             return;
         }
-        let prompt = match prompt.user_code {
-            Some(code) => {
-                LoginPrompt::device_code(prompt.url, code, prompt.url_with_code, prompt.instruction)
-            }
-            None => LoginPrompt::browser_flow(prompt.url, prompt.instruction),
-        };
+        let prompt = login_wire::prompt_from_wire(prompt);
         // The browser opens here, so this process's display decides.
         let opened = browser::try_open(prompt.copyable_url(), BrowserAvailability::from_process());
         let prompt = prompt.with_browser(opened);

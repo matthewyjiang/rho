@@ -27,18 +27,18 @@ use rho_other_agents::context_fence::fence_context;
 /// What `rho acp`'s own flags put in every session it opens or reopens:
 /// `--agent`, `--add-dir`, the `--no-*` flags, and `--t3code`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Launch {
-    pub(super) agent: Option<String>,
+pub struct Launch {
+    pub agent: Option<String>,
     /// `--add-dir` directories, resolved against the process cwd.
-    pub(super) added_dirs: Vec<PathBuf>,
+    pub added_dirs: Vec<PathBuf>,
     /// What the `--no-*` flags leave out.
-    pub(super) without: BTreeSet<SessionPart>,
-    pub(super) host: LaunchHost,
+    pub without: BTreeSet<SessionPart>,
+    pub host: LaunchHost,
 }
 
 /// The host `rho acp` was launched for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum LaunchHost {
+pub enum LaunchHost {
     /// `--t3code`: child agents run as T3 threads, and T3's wrapping of
     /// each prompt reaches the model as context, not the user message.
     T3Code,

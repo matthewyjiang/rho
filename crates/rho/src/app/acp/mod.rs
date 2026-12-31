@@ -25,7 +25,7 @@ mod transport;
 mod updates;
 mod v2;
 
-use std::{collections::BTreeSet, future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin, sync::Arc};
 
 use agent_client_protocol::{
     schema::ProtocolVersion,
@@ -47,13 +47,12 @@ use agent_client_protocol::{
 };
 use rho_protocol::{
     methods::{SessionList, SessionListDetailed},
-    SessionListParams, SessionPart, SubagentRef,
+    SessionListParams, SubagentRef,
 };
 
-use crate::cli::Cli;
 use auth::LoginFlight;
 use host_features::{NegotiatedFeatures, Turns};
-use requests::{Launch, LaunchHost};
+pub(super) use requests::{Launch, LaunchHost};
 use rho_daemon_link::daemon_client::Daemon;
 use rho_herdr::{HerdrReporter, HerdrSource};
 use rho_sessions::app::shutdown_signal::{ShutdownSignals, TerminalClosed};
@@ -261,36 +260,18 @@ pub(super) struct Adapter {
 }
 
 impl Adapter {
-    fn new(cli: &Cli) -> anyhow::Result<Self> {
-        let cwd = std::env::current_dir()?;
-        let added_dirs = rho_sessions::added_dirs::launch_added_dirs(&cli.add_dirs, &cwd)?;
-        let without = [
-            (cli.no_tools, SessionPart::Tools),
-            (cli.no_system_prompt, SessionPart::SystemPrompt),
-            (cli.no_subagents, SessionPart::Subagents),
-        ]
-        .into_iter()
-        .filter_map(|(left_out, part)| left_out.then_some(part))
-        .collect::<BTreeSet<_>>();
-        Ok(Self {
+    fn new(launch: Launch) -> Self {
+        Self {
             // An editor's host answers its sessions' approvals.
             daemon: Arc::new(Daemon::for_frontend()),
-            launch: Launch {
-                agent: cli.agent.clone(),
-                added_dirs: added_dirs.as_slice().to_vec(),
-                without,
-                host: match &cli.command {
-                    Some(crate::cli::Command::Acp(args)) if args.t3code => LaunchHost::T3Code,
-                    _ => LaunchHost::Other,
-                },
-            },
+            launch,
             negotiated: NegotiatedFeatures::default(),
             sessions: Sessions::default(),
             // Headless, so Herdr does not treat the pane as an interactive
             // Rho.
             herdr: HerdrReporter::from_env().with_source(HerdrSource::Headless),
             logins: LoginFlight::default(),
-        })
+        }
     }
 
     /// The v1 handshake. The v2 adapter translates the response.
@@ -384,7 +365,9 @@ impl Started {
     }
 }
 
-pub(super) async fn run(cli: Cli) -> anyhow::Result<()> {
+/// Serves ACP over this process's stdio until the host hangs up or the
+/// process is told to stop.
+pub(super) async fn run(launch: Launch) -> anyhow::Result<()> {
     // Probe stdin before the transport starts reading it. See
     // `stdin_is_terminal`.
     let _ = rho_sessions::stdio::stdin_is_terminal();
@@ -392,7 +375,7 @@ pub(super) async fn run(cli: Cli) -> anyhow::Result<()> {
     // always detaches its sessions.
     let mut stops = ShutdownSignals::install()?;
     let mut hangup = TerminalClosed::install()?;
-    let adapter = Arc::new(Adapter::new(&cli)?);
+    let adapter = Arc::new(Adapter::new(launch));
     // Host integrations do not change protocol negotiation: each connection
     // uses the highest version both sides support.
     const VERSIONS: &[ProtocolVersion] = &[ProtocolVersion::V1, ProtocolVersion::V2];

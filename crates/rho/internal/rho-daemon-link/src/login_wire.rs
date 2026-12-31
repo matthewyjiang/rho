@@ -1,6 +1,7 @@
 //! A relayed login's flow and prompt as `rho/auth/login` carries them
-//! (#1662): the daemon's end (`daemon_host/logins.rs`) and `rho login`'s
-//! (`daemon_client.rs`) map them here, so the two stay inverses.
+//! (#1662): the daemon's end (`daemon_host/logins.rs`) and its clients'
+//! (`rho login`, `rho acp` and the terminal) map them here, so the two stay
+//! inverses.
 //!
 //! The prompt's mapping is lossy twice. The provider's prompt records
 //! whether the process that started the login opened a browser
@@ -11,7 +12,26 @@
 //! [`LoginPrompt::device_code`] sets one, alongside its code.
 
 use rho_protocol::LoginFlow;
-use rho_providers::auth::{login_dispatch::InteractiveLoginMode, login_prompt::LoginPrompt};
+use rho_providers::auth::{
+    browser::BrowserAvailability,
+    login_dispatch::{InteractiveLoginMode, ProviderAuthentication},
+    login_prompt::LoginPrompt,
+};
+
+/// The flow a login to `auth` runs: the device code when `device_auth`
+/// asks for it, else the one the provider prefers where a browser is
+/// `availability`.
+pub fn mode(
+    auth: &str,
+    device_auth: bool,
+    availability: BrowserAvailability,
+) -> InteractiveLoginMode {
+    if device_auth {
+        InteractiveLoginMode::Device
+    } else {
+        ProviderAuthentication::preferred_mode(auth, availability)
+    }
+}
 
 /// `mode` as the client asks for it.
 pub fn flow_to_wire(mode: InteractiveLoginMode) -> LoginFlow {
@@ -22,7 +42,7 @@ pub fn flow_to_wire(mode: InteractiveLoginMode) -> LoginFlow {
 }
 
 /// The mode the daemon runs for `flow`.
-pub(in crate::app) fn flow_from_wire(flow: LoginFlow) -> InteractiveLoginMode {
+pub fn flow_from_wire(flow: LoginFlow) -> InteractiveLoginMode {
     match flow {
         LoginFlow::Browser => InteractiveLoginMode::Browser,
         LoginFlow::DeviceCode => InteractiveLoginMode::Device,
@@ -30,7 +50,7 @@ pub(in crate::app) fn flow_from_wire(flow: LoginFlow) -> InteractiveLoginMode {
 }
 
 /// `prompt` as the daemon sends it, without its browser note.
-pub(in crate::app) fn prompt_to_wire(prompt: LoginPrompt) -> rho_protocol::LoginPrompt {
+pub fn prompt_to_wire(prompt: LoginPrompt) -> rho_protocol::LoginPrompt {
     let LoginPrompt {
         url,
         user_code,

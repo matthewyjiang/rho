@@ -40,8 +40,8 @@ use super::{
     host_features::{HostFeatures, Turns},
     AcpClientPort, Adapter,
 };
-use rho_daemon::app::login::{drive, relay_wire};
 use rho_daemon_link::daemon_client::{Daemon, LoginEvent};
+use rho_daemon_link::login_wire;
 use rho_sessions::{
     agent::{AgentCatalog, DEFAULT_AGENT_ID},
     app::{
@@ -213,14 +213,14 @@ impl Adapter {
             events,
             login: None,
         };
-        let mode = drive::mode(
+        let mode = login_wire::mode(
             auth,
             /*device_auth*/ false,
             BrowserAvailability::from_process(),
         );
         let params = AuthLoginParams {
             auth: auth.to_owned(),
-            flow: Some(relay_wire::flow_to_wire(mode)),
+            flow: Some(login_wire::flow_to_wire(mode)),
             environment: ClientEnvironment::of_this_process(),
         };
         let started = link
@@ -229,7 +229,7 @@ impl Adapter {
             .map_err(|error| daemon::daemon_error(&error))?;
         running.login = Some(started.login);
         let prompt = match running.next(Some(cancellation)).await? {
-            Step::Prompt(prompt) => relay_wire::prompt_from_wire(prompt),
+            Step::Prompt(prompt) => login_wire::prompt_from_wire(prompt),
             Step::Finished(outcome) => return finished(outcome),
             Step::Cancelled => return Err(running.cancel().await),
         };

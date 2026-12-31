@@ -10,7 +10,7 @@ pub mod http_guard;
 mod http_newcomers;
 mod http_refusal_log;
 pub mod http_upgrade;
-pub mod login;
+mod login;
 pub mod mcp_server;
 mod mesh;
 mod overlay;
