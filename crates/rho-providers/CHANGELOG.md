@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.23.3](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.23.2...rho-providers-v3.23.3) (2026-12-31)
+
+
+### Bug Fixes
+
+* **limits:** load Antigravity's unused limits and price proxied models ([#3428](https://github.com/matthewyjiang/rho/issues/3428)) ([4ebaa8f](https://github.com/matthewyjiang/rho/commit/4ebaa8f0fd2409a0874bcb8399f23d36e854d937))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.13.1 to 6.14.0
+
 ## [3.23.2](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.23.1...rho-providers-v3.23.2) (2026-12-31)
 
 

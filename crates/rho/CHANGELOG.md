@@ -1,5 +1,39 @@
 # Changelog
 
+## [3.42.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.41.0...rho-coding-agent-v3.42.0) (2026-12-31)
+
+
+### Features
+
+* **agents:** ask for Claude Code subagent approvals in the parent session ([#3420](https://github.com/matthewyjiang/rho/issues/3420)) ([349ea60](https://github.com/matthewyjiang/rho/commit/349ea6061395a643160627ca497742395597035f))
+* **agents:** ask for subagent approvals in the parent session ([#3419](https://github.com/matthewyjiang/rho/issues/3419)) ([020499b](https://github.com/matthewyjiang/rho/commit/020499bea00990f1625c65beff9a55b5368f3967))
+* **agents:** run an Antigravity session's subagents on Antigravity ([#3433](https://github.com/matthewyjiang/rho/issues/3433)) ([4bc31da](https://github.com/matthewyjiang/rho/commit/4bc31dadf89b713f78def0f27f41b5fb44a01fbd))
+* **agents:** serve rho's tools to Antigravity and Kiro subagents ([#3431](https://github.com/matthewyjiang/rho/issues/3431)) ([bab30b5](https://github.com/matthewyjiang/rho/commit/bab30b52bc46c33a1a52bdeea22c3b6c973d0e8f))
+* **agents:** serve rho's tools to Claude Code subagents ([#3425](https://github.com/matthewyjiang/rho/issues/3425)) ([c80710b](https://github.com/matthewyjiang/rho/commit/c80710b7877426936a7ad57341eaf5dd57d59883))
+* **agents:** start subagents on the session's own runtime ([#3426](https://github.com/matthewyjiang/rho/issues/3426)) ([e3b167f](https://github.com/matthewyjiang/rho/commit/e3b167fb713a6921bea28f3b5ee40ce7991f7648))
+* **antigravity:** take messages into the running turn ([#3429](https://github.com/matthewyjiang/rho/issues/3429)) ([a3ed3b1](https://github.com/matthewyjiang/rho/commit/a3ed3b153702300ba1eb7e34992759e294b1748f))
+* **compaction:** keep the agent working while the summary is written ([#3416](https://github.com/matthewyjiang/rho/issues/3416)) ([9f1a1f7](https://github.com/matthewyjiang/rho/commit/9f1a1f74b5a376a2778c8e595cf5be68152fb5b4))
+* **daemon:** give agents on other runtimes one tool per job ([#3421](https://github.com/matthewyjiang/rho/issues/3421)) ([be845e8](https://github.com/matthewyjiang/rho/commit/be845e82109e2dc8713e11f3159706be4247b11f))
+* **daemon:** serve the user's MCP servers to agents on other runtimes ([#3422](https://github.com/matthewyjiang/rho/issues/3422)) ([5436d1c](https://github.com/matthewyjiang/rho/commit/5436d1c8fec01c3d3d922dba3664705056f4a43d))
+* **tools:** add live settings action to rho tool and slim rho-config skill ([#3430](https://github.com/matthewyjiang/rho/issues/3430)) ([e018468](https://github.com/matthewyjiang/rho/commit/e0184686c1c2c546317524009f7833a90cac6275))
+
+
+### Bug Fixes
+
+* **claude:** give Claude Code its todo list again ([#3423](https://github.com/matthewyjiang/rho/issues/3423)) ([9cc7340](https://github.com/matthewyjiang/rho/commit/9cc7340c07d4314e43411b1fefc3d61420a5f340))
+* **daemon:** end the commands of a deleted session nobody opened ([#3407](https://github.com/matthewyjiang/rho/issues/3407)) ([55e59e4](https://github.com/matthewyjiang/rho/commit/55e59e4f2a77ebf07a5ea5ab9b63f107cd212d90))
+* **limits:** load Antigravity's unused limits and price proxied models ([#3428](https://github.com/matthewyjiang/rho/issues/3428)) ([4ebaa8f](https://github.com/matthewyjiang/rho/commit/4ebaa8f0fd2409a0874bcb8399f23d36e854d937))
+* **workflow:** make condition.not_ usable and correct the workflow skill ([#3427](https://github.com/matthewyjiang/rho/issues/3427)) ([5b935b5](https://github.com/matthewyjiang/rho/commit/5b935b57ad78e885277a0396645c036ad84b688e))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.13.1 to 6.14.0
+    * rho-providers bumped from 3.23.2 to 3.23.3
+    * rho-protocol bumped from 1.40.0 to 1.41.0
+
 ## [3.41.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.40.0...rho-coding-agent-v3.41.0) (2026-12-31)
 
 

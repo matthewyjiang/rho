@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.41.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.40.0...rho-protocol-v1.41.0) (2026-12-31)
+
+
+### Features
+
+* **agents:** ask for subagent approvals in the parent session ([#3419](https://github.com/matthewyjiang/rho/issues/3419)) ([020499b](https://github.com/matthewyjiang/rho/commit/020499bea00990f1625c65beff9a55b5368f3967))
+
 ## [1.40.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.39.0...rho-protocol-v1.40.0) (2026-12-30)
 
 
