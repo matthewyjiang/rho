@@ -1,9 +1,6 @@
 //! Foreground workflow presentation and terminal lifetime.
 
-use super::{
-    runtime_present::{drive_with_stream, ForegroundEnd, RuntimePresentation},
-    runtime_tui::RunnerTuiAdapter,
-};
+use super::runtime_present::{drive_with_stream, ForegroundEnd, RuntimePresentation};
 use crate::cli::WorkflowRunFormat;
 use rho_sessions::{
     app::{
@@ -13,6 +10,7 @@ use rho_sessions::{
     },
     session_environment::SessionEnvironment,
 };
+use rho_tui::RunnerTuiAdapter;
 use rho_workflow::{driver::RecoveryDecision, StoredRun};
 use std::{
     io::{self, IsTerminal},

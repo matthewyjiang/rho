@@ -62,6 +62,27 @@ fn parse_auth_profile(value: &str) -> Result<String, String> {
     ))
 }
 
+/// The formats `rho sessions export --format` takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ExportFormat {
+    /// Self-contained HTML transcript with rendered Markdown.
+    Html,
+    /// Plain Markdown transcript.
+    Markdown,
+    /// Structured JSON document of the active transcript path.
+    Json,
+}
+
+impl From<ExportFormat> for rho_tui::ExportFormat {
+    fn from(format: ExportFormat) -> Self {
+        match format {
+            ExportFormat::Html => Self::Html,
+            ExportFormat::Markdown => Self::Markdown,
+            ExportFormat::Json => Self::Json,
+        }
+    }
+}
+
 /// Output contract used by a non-interactive `rho run` invocation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub enum OutputFormat {
@@ -678,7 +699,7 @@ pub enum SessionsCommand {
         output: Option<PathBuf>,
         /// Explicit format. When omitted, the path extension selects html, md, or json.
         #[arg(long, value_enum)]
-        format: Option<crate::export::ExportFormat>,
+        format: Option<ExportFormat>,
         /// Overwrite an existing file.
         #[arg(long)]
         force: bool,

@@ -3,7 +3,7 @@
 
 use rho_protocol::{JobState, SessionId};
 
-use crate::herdr::{HerdrReporter, HerdrSession, HerdrState};
+use rho_herdr::{HerdrReporter, HerdrSession, HerdrState};
 
 /// Reports a session's job state to Herdr when it changes.
 pub(super) struct HerdrStatus {

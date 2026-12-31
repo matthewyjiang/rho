@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use crate::{cli::Cli, tui};
+use crate::cli::Cli;
 use rho_sessions::{added_dirs::AddedDirs, config::Config};
 
 use super::StartupSession;
@@ -30,16 +30,16 @@ pub(super) async fn open(
     startup: &StartupSession<'_>,
     cwd: &Path,
     added_dirs: &AddedDirs,
-) -> anyhow::Result<tui::DaemonSession> {
+) -> anyhow::Result<rho_tui::DaemonSession> {
     use rho_protocol::{
         ChildThreads, IdleWake, ModelRef, SessionChange, SessionPart, SessionSetup, SignIn,
     };
 
-    use crate::tui::LaunchChange;
     use rho_sessions::{
         app::{session_options::reasoning_to_wire, LaunchFlag, SettingOrigins},
         session::Session,
     };
+    use rho_tui::LaunchChange;
 
     let Cli {
         provider,
@@ -118,7 +118,7 @@ pub(super) async fn open(
     .collect();
     // Startup read it a moment ago; it loads unless edited since.
     let config_file = std::sync::Arc::new(rho_sessions::app::read_config_file()?);
-    let launch = tui::DaemonLaunch {
+    let launch = rho_tui::DaemonLaunch {
         cwd: cwd.to_path_buf(),
         agent: agent.clone(),
         setup: SessionSetup {
@@ -190,7 +190,7 @@ pub(super) async fn open(
         StartupSession::Fresh | StartupSession::List => {
             let mut options = new_options(&launch).await;
             options.set_launch_flags(launch.flags.clone());
-            return tui::DaemonSession::draft(launch, options).await;
+            return rho_tui::DaemonSession::draft(launch, options).await;
         }
         // Resolve the id, but never take the writer lease from the daemon
         // that may still be running this session's turn.
@@ -200,14 +200,14 @@ pub(super) async fn open(
         StartupSession::BotChat(id) => super::super::bot_cli::open_chat(*id).await?,
         StartupSession::Latest(target) => resumed(target.clone(), agent, bound)?,
     };
-    tui::DaemonSession::open(launch, id, tui::InitialSettings::Required(changes)).await
+    rho_tui::DaemonSession::open(launch, id, rho_tui::InitialSettings::Required(changes)).await
 }
 
 /// The options a new session of `launch` starts with, as its config and
 /// its agent give them: the commands it lists before its MCP servers
 /// connect, as the daemon's would.
 async fn new_options(
-    launch: &tui::DaemonLaunch,
+    launch: &rho_tui::DaemonLaunch,
 ) -> rho_sessions::app::session_options::DraftOptions {
     use rho_sessions::app::session_options::{available_auths, DraftOptions};
 

@@ -4,11 +4,9 @@ use std::{env, io::IsTerminal, process::Stdio};
 
 use anyhow::{ensure, Context};
 
-use crate::{
-    cli::{Cli, ModelPromptCommand},
-    external_editor::{editor_command, resolve_editor},
-};
+use crate::cli::{Cli, ModelPromptCommand};
 use rho_sessions::prompt::model_prompt_edit::{EditOutcome, ModelPromptEdit};
+use rho_tui::{editor_command, resolve_editor};
 
 pub(super) async fn run(command: &ModelPromptCommand, cli: &Cli) -> anyhow::Result<()> {
     let ModelPromptCommand::Edit { provider, model } = command;
@@ -54,7 +52,7 @@ pub(super) async fn run(command: &ModelPromptCommand, cli: &Cli) -> anyhow::Resu
         );
         (provider.to_owned(), resolved.model)
     } else {
-        let Some(selected) = crate::tui::model_prompt_picker::select(
+        let Some(selected) = rho_tui::model_prompt_picker::select(
             &config,
             explicit_provider.map(canonical_provider),
         )
@@ -75,12 +73,13 @@ pub(super) async fn run(command: &ModelPromptCommand, cli: &Cli) -> anyhow::Resu
     eprintln!("editing model prompt for {provider}/{model}");
     let result: anyhow::Result<()> = async {
         #[cfg(unix)]
-        let _signals = crate::external_editor::unix_suspended_child_signals::SuspendedChildSignalGuard::install(&mut command)
+        let _signals = rho_tui::SuspendedChildSignalGuard::install(&mut command)
             .context("could not prepare editor signal handling")?;
         let status = command.status().await.context("could not start editor")?;
         ensure!(status.success(), "editor exited with {status}");
         Ok(())
-    }.await;
+    }
+    .await;
     if let Err(error) = result {
         let path = edit
             .recover()

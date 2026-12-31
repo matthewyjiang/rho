@@ -1,24 +1,11 @@
 // Nested startup futures have exceeded rustc's default 128-query layout limit.
 #![recursion_limit = "256"]
 
-use rho_git::git;
-
 mod app;
-mod changelog;
 mod cli;
-mod clipboard;
-
-mod doctor;
-mod export;
-mod external_editor;
-
-mod herdr;
 
 #[doc(hidden)]
 pub mod pty;
-
-mod terminal_input;
-mod tui;
 
 #[doc(hidden)]
 pub use app::runtime;
@@ -28,7 +15,6 @@ pub use rho_providers as providers_lib;
 pub use rho_sdk as sdk;
 #[doc(hidden)]
 pub use rho_sessions::credential_store::renewals::shutdown_runtime;
-pub(crate) use rho_sessions::tls::reqwest_client_builder;
 pub use rho_tools as tools_lib;
 #[cfg(unix)]
 #[doc(hidden)]

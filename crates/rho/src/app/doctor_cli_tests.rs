@@ -3,11 +3,11 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
-use crate::doctor::{DoctorCheck, DoctorCheckId, DoctorStatus};
 use rho_providers::{
     credentials::{CredentialResult, CredentialStore, MemoryCredentialStore},
     model::provider_models::with_provider_models_cache_dir_for_tests,
 };
+use rho_tui::{DoctorCheck, DoctorCheckId, DoctorStatus};
 
 /// A store with no secrets and no environment, so no credential the
 /// machine's environment holds picks an auth.

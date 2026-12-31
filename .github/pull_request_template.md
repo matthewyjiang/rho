@@ -19,7 +19,7 @@
 <!-- Delete this section if the diff adds no tests. Rules: `.agents/skills/rho-test-selection/SKILL.md`. -->
 
 - [ ] Each new test names one failure mode, has one owner layer, and is not already covered.
-- [ ] Interactive TUI behavior is a PTY scenario. A new `crates/rho/src/tui` unit test is pure logic, or the exception below says why PTY is the wrong layer.
+- [ ] Interactive TUI behavior is a PTY scenario. A new `crates/rho/internal/rho-tui/src/tui` unit test is pure logic, or the exception below says why PTY is the wrong layer.
 - [ ] One table-driven test per rule. Structured asserts. No copy locks, sleep synchronization, or known flakes.
 - [ ] Weaker or duplicate nearby tests were removed or merged when practical.
 
