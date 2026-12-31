@@ -91,7 +91,13 @@ pub(super) fn bind_switched_agent(
     environment: &SessionEnvironment,
 ) -> anyhow::Result<Result<(ExternalAgent, HandoffAgent), String>> {
     let to = runtime.display_name();
-    let Some(SavedRoot::Own(saved)) = stored.root_agent()? else {
+    // One it was saved as that is gone since, or that its file doesn't name.
+    let unfound = |error: anyhow::Error| format!("could not find the session's agent: {error:#}");
+    let root = match stored.root_agent() {
+        Ok(root) => root,
+        Err(error) => return Ok(Err(unfound(error))),
+    };
+    let Some(SavedRoot::Own(saved)) = root else {
         return Ok(Err(format!(
             "the session runs as an agent `/agent:` started, which only rho runs; start a new session on {to} instead"
         )));
@@ -101,7 +107,10 @@ pub(super) fn bind_switched_agent(
         agent: &saved,
         instructions: Instructions::Rendered(&read),
     };
-    let found = FoundAgent::find(cwd, wanted, environment)?;
+    let found = match FoundAgent::find(cwd, wanted, environment) {
+        Ok(found) => found,
+        Err(error) => return Ok(Err(unfound(error))),
+    };
     if found.definition.is_plain() {
         let agent = bind_session_agent(cwd, config, runtime, environment)?;
         return Ok(Ok((agent, HandoffAgent::Runtimes)));

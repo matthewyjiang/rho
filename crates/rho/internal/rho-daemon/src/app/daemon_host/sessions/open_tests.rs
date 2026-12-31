@@ -225,7 +225,7 @@ fn a_switched_session_keeps_its_agent_or_is_refused() {
         AgentRuntime,
         Option<(String, HandoffAgent)>,
     );
-    let cases: [Case<'_>; 9] = [
+    let cases: [Case<'_>; 10] = [
         ("lead", None, ClaudeCli, runs("lead", Sessions)),
         ("pr-worker", None, ClaudeCli, runs("pr-worker", Sessions)),
         ("default", None, ClaudeCli, runs("claude-cli", Runtimes)),
@@ -237,6 +237,7 @@ fn a_switched_session_keeps_its_agent_or_is_refused() {
             runs("default", Sessions),
         ),
         ("lead", None, Antigravity, None),
+        ("since-deleted", None, ClaudeCli, None),
         (
             "default",
             Some("---\ndescription: mine\ntools: [read_file]\n---\n"),
