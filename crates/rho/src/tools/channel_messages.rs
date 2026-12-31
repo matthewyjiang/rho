@@ -147,7 +147,7 @@ impl Tool for StartWork {
                 "properties": {
                     "folder": {"type": "string", "description": "The top folder of a Git project you can read"},
                     "target": {"type": "string", "enum": ["lead"], "description": "The designated lead for this channel"},
-                    "task": {"type": "string", "description": "All the session is told: what to do, and what it needs to know from here"}
+                    "task": {"type": "string", "description": "What to do, and what the session needs to know from here. It sees at most this and the message that asked for it"}
                 },
                 "required": ["task"],
                 "oneOf": [{"required": ["folder"]}, {"required": ["target"]}],

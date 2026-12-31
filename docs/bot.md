@@ -303,7 +303,7 @@ With `work` access, mention the bot directly in a new message in the channel: â€
 
 Each bot has its own designation and approvals, even in the same Discord channel. With a single bot you can omit `--id`. As with other Rho approvals, Rho trusts the frontend and operating system account. The approval blocks agent answers, but it does not verify a human at the keyboard.
 
-When approval is required, check the bot's Rho chat for the bot ID, Discord account, channel, local lead ID, original request and full proposed task. Allow once to send just the proposed task, or deny it. Forwarding doesn't approve any further action. The lead keeps its existing permissions.
+When approval is required, check the bot's Rho chat for the bot ID, Discord account, channel, local lead ID, original request and full proposed task. Allow once to send it, or deny it. The lead gets the original message and the proposed task, and keeps its existing permissions.
 
 **The lead can send one reply to each message.** It does so on purpose, with a `reply` action that only the lead has, and the bot then posts about it in the channel in its own words. Nothing else the lead writes goes there, whoever it writes to. It can reply after work it handed to other sessions is done, and after Rho restarted. Rho tells the lead that other people read it, so that it leaves out anything private, but nothing checks that: designate only a lead you trust with this.
 
@@ -320,7 +320,7 @@ A person or bot with **Can start work** can mention the bot directly in a new me
 
 **Require approval for work requests** is on by default for each bot and channel, including existing and newly linked channels. The bot asks in its Rho chat before starting a session or sending the task to the lead. `rho bot approval agents work off` turns that off, and `rho bot approval agents` shows it. In the terminal, press `Tab` in `rho bot chat` to review a request. Check the original message, sender, channel, destination and complete task. Approve just that request or refuse it.
 
-Rho captures the original message when you send it. **Editing or deleting the Discord message does not withdraw the request.** The original is shown for comparison. The proposed task is the text sent to the worker or lead, not the original message.
+Rho captures the original message when you send it. **Editing or deleting the Discord message does not withdraw the request.** The original is shown for comparison. The worker or lead gets both, but a worker on a linked machine gets only the proposed task.
 
 **Work on a linked machine always asks for approval**, even when the setting is off. Turn it off only if everyone with **Can start work** in that channel may start local work or message the designated lead without that first question. Someone taking over their Discord account can do the same. Changing the setting doesn't grant anyone work access, share folders, choose a lead or approve a Discord post. It cancels pending requests rather than granting them retroactively.
 
@@ -357,7 +357,9 @@ A change counts for new requests. Work you were already asked about or approved 
 
 ### What work can do and tell
 
-Project safeguards and linked machine restrictions still apply. Rho won't start work where it can't enforce the mode. A linked machine must allow the worktree, which lies outside the project. An existing lead keeps its own mode and receives untrusted context, not an authorization to act.
+Project safeguards and linked machine restrictions still apply. Rho won't start work where it can't enforce the mode. A linked machine must allow the worktree, which lies outside the project. An existing lead keeps its own mode.
+
+Rho tells the session or lead whether the bot's owner asked, going by the Discord account that wrote the message, never by its name. A request from you counts like a message you write in that session, approvals included. Anyone else's never counts as your approval, and neither does any request for work on a linked machine, which can't check who owns the bot. On this machine, the session also gets the original message, which wins if the bot's task says something else.
 
 Other people in the channel can read a new worker's outcome. Private information can get out with it. If the worker ends without an answer, the bot is told only what kind of end it was, such as cancelled, a time limit, or a provider that needs a new sign-in. It isn't given the error message or anything the worker wrote. You can see those in the worker session. If you write in that session yourself, the bot announces that you took over and hears no more of it.
 
