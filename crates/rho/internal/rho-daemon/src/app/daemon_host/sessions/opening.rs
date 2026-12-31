@@ -15,6 +15,7 @@ use super::{
     feed::Feed,
     idle_wake::IdleWatch,
     options,
+    peer_links::PeerLinks,
     peer_wake::PeerWake,
     prompt_keys::PromptKeys,
     self_questions::OwnQuestions,
@@ -164,7 +165,7 @@ impl EngineParts {
             wake: T3Wake::of(&runtime, wakes).map(tokio::sync::Mutex::new),
             idle_wake: IdleWatch::of(&runtime),
             cache_warm: KeepWarm::of(&runtime),
-            peer_wake: PeerWake::of(runtime.session_id(), &runtime),
+            peer_wake: PeerWake::of(runtime.session_id(), &job.id, &runtime),
             child_inputs: ChildInputs::of(&mut runtime),
             own_questions: OwnQuestions::of(&runtime),
             handle: runtime.handle(),
@@ -188,6 +189,7 @@ impl EngineParts {
     pub(super) fn acp(mut turns: Box<AcpTurns>, job: &JobRecord, config_path: &Path) -> Self {
         let background = acp_background::background(turns.session_id().to_string(), turns.served());
         let peers = turns.served().and_then(ServedTools::peers).cloned();
+        let links = PeerLinks::new(turns.session_id(), &job.id, peers);
         let report = turns.served().and_then(ServedTools::report).cloned();
         // What Rho's loop saved before a handoff moved the session to the
         // agent keeps its keys.
@@ -198,7 +200,7 @@ impl EngineParts {
             wake: None,
             idle_wake: IdleWatch::for_wait(background.wait()),
             cache_warm: None,
-            peer_wake: PeerWake::new(turns.session_id(), peers, report),
+            peer_wake: PeerWake::new(links, report),
             child_inputs: turns.served_mut().and_then(ChildInputs::served),
             own_questions: turns.served().and_then(OwnQuestions::served),
             handle: SessionHandle::without_runtime(),

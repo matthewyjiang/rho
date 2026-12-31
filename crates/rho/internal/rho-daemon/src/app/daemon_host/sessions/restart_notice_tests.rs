@@ -141,7 +141,7 @@ async fn a_loading_starter_hears_once_of_a_reported_session_waiting_on_its_pull_
         // As the daemon starts, then as its `add` does once the starter
         // loaded, twice.
         sessions.note_restart_notices();
-        let inbox = starter.peer_wake.inbox().expect("the starter hears");
+        let inbox = starter.peer_wake.links.inbox().expect("the starter hears");
         sessions.tell_untold_ends(&starter);
         let mut first = inbox.take();
         let told = first.notices.clone();

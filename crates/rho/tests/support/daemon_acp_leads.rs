@@ -33,6 +33,8 @@ mod runtimes;
 mod subagents;
 #[path = "daemon_acp_leads_switch.rs"]
 mod switch;
+#[path = "daemon_acp_leads_workers.rs"]
+mod workers;
 
 /// A sandbox whose clients find the scripted adapter on their `PATH`.
 struct Stage {
@@ -203,11 +205,17 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
     /// Opens a `lead` on Claude Code in the sandbox's workspace, which takes
     /// the daemon's turns, as a person's client opens one.
     async fn open_lead(&self, client: &Client) -> SessionId {
+        self.open_lead_in(client, &self.sandbox.workspace).await
+    }
+
+    /// [`Self::open_lead`] in `folder`.
+    async fn open_lead_in(&self, client: &Client, folder: &Path) -> SessionId {
         let mut opening = on_claude_code(
             &self.sandbox,
             self.environment.clone(),
             /*parent*/ None,
         );
+        opening.params.cwd = folder.to_path_buf();
         opening.params.agent = Some("lead".to_owned());
         opening.params.setup = taking_turns();
         client

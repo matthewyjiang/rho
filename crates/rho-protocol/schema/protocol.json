@@ -6886,6 +6886,11 @@
           "type": "string"
         },
         {
+          "const": "switch_keeps_agent",
+          "description": "A `model` change that moves a session of Rho's loop to Claude Code\n([`super::SessionChange::Model`]) keeps the session's agent, such as a\n`lead`, and applies while the sessions it started still work. An\nearlier daemon runs Claude Code's own agent from then on, or refuses\nthe change while they work.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SwitchKeepsAgent feature gate.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true

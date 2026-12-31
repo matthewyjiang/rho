@@ -287,7 +287,7 @@ async fn only_a_result_that_waits_holds_a_quiet_compaction_back() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let sessions = sessions_in(&home);
     let (session, _provider) = quiet_session(&sessions, &root, used(None, None), []).await;
-    let inbox = session.peer_wake.inbox().expect("a waking session");
+    let inbox = session.peer_wake.links.inbox().expect("a waking session");
     // Held throughout, so no turn takes the notice.
     let turn = session.turn();
 

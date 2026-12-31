@@ -20,13 +20,8 @@ impl super::Sessions {
     /// the queue is held. Acquire before locking the loaded map for a save.
     pub(super) fn pending(&self, id: &SessionId, message: &Message) -> Option<super::Expectation> {
         let sender = message.prompter().filter(|_| message.owed)?;
-        let loaded = self.loaded_at(sender)?;
-        Some(
-            loaded
-                .peer_wake
-                .inbox()?
-                .expect(Addressed::Here(id.clone())),
-        )
+        let links = self.links_at(sender)?;
+        Some(links.inbox()?.expect(Addressed::Here(id.clone())))
     }
 }
 

@@ -622,10 +622,8 @@ impl Sessions {
         }
         match &job.reports_to {
             Some(starter @ Addressed::Here(_)) => {
-                let loaded = self.loaded_at(starter);
-                let inbox = loaded
-                    .as_ref()
-                    .and_then(|starter| starter.peer_wake.inbox());
+                let links = self.links_at(starter);
+                let inbox = links.as_ref().and_then(|starter| starter.inbox());
                 // One not loaded is told as it loads.
                 if let (Some(inbox), Some(end)) = (inbox, self.jobs.untold_end(&job.id, starter)) {
                     self.tell_untold(inbox, starter, end);

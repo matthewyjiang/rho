@@ -57,8 +57,7 @@ use owner::Owner;
 use rho_daemon_records::in_place;
 use rho_pull_requests::ForgeRegistry;
 use rho_sessions::app::{
-    session_address::Addressed, session_events::LiveEvents, session_runtime::SessionHandle,
-    triggers::Triggers,
+    session_events::LiveEvents, session_runtime::SessionHandle, triggers::Triggers,
 };
 use rho_sessions::keyed_locks::{self, KeyedLocks};
 
@@ -151,6 +150,7 @@ mod opening;
 mod options;
 mod owner;
 mod peer_hops;
+mod peer_links;
 mod peer_wake;
 #[cfg(test)]
 mod persistent_tests;
@@ -299,6 +299,8 @@ pub(super) struct Sessions {
     /// The sessions whose turn the restart that ran this daemon interrupted,
     /// which continue once a client attaches (see [`restart_resume`]).
     restart_resumes: RestartResumes,
+    /// The links of the sessions a switch is loading again.
+    moving: peer_links::Moving,
     /// The sessions that reported and wait on unmerged pull requests, as
     /// the daemon started, whose starters are yet to hear of them (see
     /// `restart_notice`).
@@ -787,6 +789,7 @@ impl Sessions {
             wakes: WakeDir::in_home(rho_home),
             worktrees: worktree::Folders::new(rho_home),
             restart_resumes: RestartResumes::default(),
+            moving: Default::default(),
             restart_notices: RestartNotices::default(),
             model_lists: tokio::sync::watch::Sender::new(()),
             login,
@@ -912,6 +915,8 @@ impl Sessions {
                 .and_then(|job| job.claim(&self.jobs, &session, opening))
             {
                 Ok(()) => {
+                    let mut entry = entry;
+                    let moved = self.moving.take_over(&session, &mut entry.peer_wake);
                     let entry = Arc::new(entry);
                     entry.decline_questions_while_away(self.run_services().bots);
                     self.apply_settings_left(&entry);
@@ -942,8 +947,10 @@ impl Sessions {
                     // Once `loaded` is free: it reads the loaded sessions.
                     self.watch_self_questions(&entry, reopening);
                     // Once `loaded` is free: it takes other sessions' turn
-                    // locks.
-                    self.tell_untold_ends(&entry);
+                    // locks. One a switch moved missed nothing.
+                    if !moved {
+                        self.tell_untold_ends(&entry);
+                    }
                     entry.show_queue();
                     entry.look_at_queue();
                     drop(choices);
@@ -971,13 +978,6 @@ impl Sessions {
         // The map is only inserted into, removed from, and drained, so a
         // panic cannot leave it half-changed.
         self.loaded.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The session `session` names, if it is one of this daemon's and
-    /// loaded. Takes `loaded`, so not for a caller holding it.
-    fn loaded_at(&self, session: &Addressed) -> Option<Arc<LoadedSession>> {
-        let session = session.local()?;
-        self.loaded().get(session).cloned()
     }
 }
 

@@ -335,7 +335,7 @@ impl Chatting {
 
 /// Tells `session` that another session's turn ended, which starts a turn.
 fn notify(session: &LoadedSession) {
-    let inbox = session.peer_wake.inbox().unwrap();
+    let inbox = session.peer_wake.links.inbox().unwrap();
     let child = inbox.expect_for_tests("child");
     child.tell_ended(None, PeerTurnEnd::Cancelled, Receipt::new(|| {}));
 }

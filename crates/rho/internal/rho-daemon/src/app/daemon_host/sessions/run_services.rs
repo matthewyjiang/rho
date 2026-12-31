@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 use rho_sdk::SessionId;
 
 use super::{
-    super::wire::session_to_wire, background_history::BackgroundHistory,
+    super::wire::session_to_wire, background_history::BackgroundHistory, peer_links::Moving,
     pull_request_wake::PullRequestWake, Sessions,
 };
 use rho_bot::BotRegistry;
@@ -25,6 +25,7 @@ pub(super) struct RunServices<'a> {
     pub(super) triggers: &'a Triggers,
     pub(super) bots: &'a BotRegistry,
     pub(super) background_history: &'a BackgroundHistory,
+    pub(super) moving: &'a Moving,
     /// `None` in a build without the browser.
     pub(super) browsers: Option<&'a Arc<Browsers>>,
 }
@@ -37,6 +38,12 @@ impl RunServices<'_> {
             triggers: self.trigger_inbox(id),
             browser: Browsers::session(self.browsers, id),
             lost_work: self.lost_inbox(id),
+            // The one it had, for a session a switch is loading again.
+            peers: self
+                .moving
+                .links(id)
+                .and_then(|links| links.inbox().cloned())
+                .unwrap_or_default(),
         }
     }
 
@@ -60,6 +67,7 @@ impl Sessions {
             triggers: &self.triggers,
             bots: &self.bots,
             background_history: &self.background_history,
+            moving: &self.moving,
             browsers: self.browsers.as_ref(),
         }
     }

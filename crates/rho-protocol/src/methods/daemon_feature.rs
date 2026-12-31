@@ -685,6 +685,16 @@ pub enum DaemonFeature {
     ///
     /// NEXT_MAJOR(rho-protocol): drop the PromptAbout gate and move about onto SessionPromptParams and SessionEvent::UserMessage.
     PromptAbout,
+    /// A `model` change that moves a session of Rho's loop to Claude Code
+    /// ([`super::SessionChange::Model`]) keeps the session's agent, such as a
+    /// `lead`, and applies while the sessions it started still work. An
+    /// earlier daemon runs Claude Code's own agent from then on, or refuses
+    /// the change while they work.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SwitchKeepsAgent feature gate.
+    SwitchKeepsAgent,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

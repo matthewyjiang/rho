@@ -17,6 +17,8 @@ use super::super::{
     grant::OpenWith,
     inputs::Asker,
     job_record::SessionJobRecord,
+    peer_links::PeerLinks,
+    peer_wake::PeerWake,
     pull_request_wake::watch_for_tests,
     reopen::FirstTurn,
     test_events::{approval, elicitation, plan, question},
@@ -284,6 +286,7 @@ async fn load_starter(sessions: &Sessions, root: &TempDir) -> Arc<LoadedSession>
 fn inbox(session: &LoadedSession) -> &PeerInbox {
     session
         .peer_wake
+        .links
         .inbox()
         .expect("a session that takes daemon turns has an inbox")
 }
@@ -671,7 +674,10 @@ async fn a_linked_starters_message_asks_a_reporting_session_for_more() {
     ));
     let report = StarterReport::to(starter.clone());
     let opened = opened_waking(&fixture.sessions, &fixture.root).await;
-    let peer_wake = super::PeerWake::new(&opened.id, /*inbox*/ None, Some(report.clone()));
+    let peer_wake = super::PeerWake::new(
+        PeerLinks::new(&opened.id, &opened.job, /*inbox*/ None),
+        Some(report.clone()),
+    );
     let worker = insert(
         &fixture.sessions,
         LoadedSession {
@@ -1028,12 +1034,86 @@ async fn a_starter_loaded_while_its_owed_turn_runs_hears_its_end_until_delivered
     }
 }
 
+/// `starter` as it loads again, with links of its own.
+async fn loaded_again(fixture: &Fixture) -> LoadedSession {
+    let (id, job) = (&fixture.starter.id, &fixture.starter.job);
+    let links = PeerLinks::new(id, job, Some(PeerInbox::default()));
+    LoadedSession {
+        id: id.clone(),
+        job: job.clone(),
+        peer_wake: PeerWake::new(links, /*report*/ None),
+        ..opened_waking(&fixture.sessions, &fixture.root).await
+    }
+}
+
+// Covers: a session whose turn starts, asks and ends while a switch has its
+// starter unloaded tells the starter's next load, which holds the question.
+// Kills: a question that goes to the person, and an end nobody is told, as
+// the starter is not loaded at that moment.
+// Owner: daemon runtime switch (peer_links.rs).
+#[tokio::test]
+async fn a_starter_a_switch_loads_again_hears_what_came_in_between() {
+    let mut fixture = Fixture::unwatched().await;
+    let child = fixture.session().await;
+    let (id, inbox_before) = (fixture.starter.id.clone(), fixture.inbox().clone());
+    let mut again = loaded_again(&fixture).await;
+    let sessions = Arc::clone(&fixture.sessions);
+    let moving = sessions.moving.begin(&fixture.starter.peer_wake.links);
+    sessions.loaded().remove(&id);
+
+    prompt_from(&sessions, &inbox_before, &child)
+        .await
+        .expect("the prompt starts a turn");
+    let (control, _answers) = mpsc::unbounded_channel();
+    child.change_inputs(|inputs| {
+        inputs.note(Asker::Turn, &control, &question("pick"), SystemTime::now());
+    });
+    let moved = sessions.moving.take_over(&id, &mut again.peer_wake);
+    fixture.starter = insert(&sessions, again);
+    drop(moving);
+    let asked = fixture.inbox().take().notices;
+    let held_by = child.feed.holder_of(InputRequestId(0));
+    cancel(&sessions, &child).await;
+    let at_end = fixture.inbox().take().notices;
+
+    assert_eq!(
+        (moved, asked, held_by, at_end),
+        (
+            true,
+            vec![asking(&child, 0)],
+            Some(session_to_wire(id)),
+            vec![ended(&child)],
+        )
+    );
+}
+
+// Covers: a starter that a switch could not open again hears, once a client
+// opens it, the end of a turn that ran all along.
+// Kills: an end told to the load the switch ended.
+// Owner: daemon wake for started sessions, across a failed switch.
+#[tokio::test]
+async fn a_starter_opened_after_a_failed_switch_hears_of_the_turns_it_started() {
+    let mut fixture = Fixture::unwatched().await;
+    let child = fixture.session().await;
+    prompt_from(&fixture.sessions, fixture.inbox(), &child)
+        .await
+        .expect("the prompt starts a turn");
+    let again = loaded_again(&fixture).await;
+
+    fixture.starter = insert(&fixture.sessions, again);
+    fixture.sessions.tell_untold_ends(&fixture.starter);
+    cancel(&fixture.sessions, &child).await;
+
+    assert_eq!(fixture.inbox().take().notices, vec![ended(&child)]);
+}
+
 // Covers: a starter that loads, as a lead does after a restart, is told
 // once that a session that reports to it and is not loaded stopped without
 // the report it owes, quoting its last answer, and hears nothing of it
 // again once that notice was delivered, though it watches a pull request;
 // but nothing of one the idle unload took, which waits on its pull request
-// alone and may still report. A miss leaves a lead
+// alone and may still report, or of one a switch is loading again, which
+// goes on owing it. A miss leaves a lead
 // waiting on a stopped workstream for good, tells it twice, or tells it a
 // session that watches its pull request stopped.
 // Owner: daemon wake for started sessions, across a restart.
@@ -1046,8 +1126,15 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
         /// A daemon's end unloaded it, with what else it waited for; the
         /// daemon opens it should its pull request have news.
         UnloadedWatching,
+        /// A switch to another runtime is loading it again.
+        Moving,
     }
-    for child in [Child::Unloaded, Child::KeptForNews, Child::UnloadedWatching] {
+    for child in [
+        Child::Unloaded,
+        Child::KeptForNews,
+        Child::UnloadedWatching,
+        Child::Moving,
+    ] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let forge = ScriptedForge::new();
         let sessions = Sessions::new(
@@ -1081,8 +1168,10 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
                 WorkLeft::Nothing,
             )
             .unwrap();
+        let links = PeerLinks::new(&session, &id, /*inbox*/ None);
+        let _moving = matches!(child, Child::Moving).then(|| sessions.moving.begin(&links));
         match child {
-            Child::Unloaded => {}
+            Child::Unloaded | Child::Moving => {}
             Child::KeptForNews => {
                 let opening = OpenWith::of_open(&starter, CallerContext::ROOT);
                 sessions
@@ -1114,9 +1203,11 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
         };
         let expected = match child {
             Child::Unloaded | Child::UnloadedWatching => vec![stopped],
-            Child::KeptForNews => Vec::new(),
+            Child::KeptForNews | Child::Moving => Vec::new(),
         };
         assert_eq!((told, again), (expected, Vec::new()), "{child:?}");
+        // It tells the starter itself, once it is loaded.
+        assert_eq!(links.owes_word(), matches!(child, Child::Moving));
     }
 }
 
@@ -1438,8 +1529,11 @@ fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
         let starter_id = Addressed::Here(rho_sdk::SessionId::new());
         let report = reporting.then(|| StarterReport::to(starter_id.clone()));
         let wake = super::PeerWake::new(
-            &rho_sdk::SessionId::new(),
-            /*inbox*/ None,
+            PeerLinks::new(
+                &rho_sdk::SessionId::new(),
+                &JobId::generate(),
+                /*inbox*/ None,
+            ),
             report.clone(),
         );
         let word = owing.then(|| OwedWord {

@@ -39,18 +39,18 @@ fn daemon_turn(sessions: &Sessions, session: &LoadedSession) -> Result<bool, i64
         .map_err(|error| error.code)
 }
 
-// Covers: once a switch to another runtime has the session's runtime, no
-// turn starts, the daemon's included, so none is left behind when the
-// switch unloads the session; one that lets go of the session, refused or
-// failed, lets turns start again.
+// Covers: from the request of a switch to another runtime on, no turn
+// starts, the daemon's included, so none is left behind when the switch
+// unloads the session, and a lead whose workers keep telling it things still
+// gets to switch; one that lets go of the session, refused or failed, lets
+// turns start again.
 // Owner: daemon session hold.
 #[tokio::test]
-async fn a_switch_under_way_starts_no_turn_until_it_lets_go() {
+async fn a_switch_starts_no_turn_until_it_lets_go() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let sessions = new_sessions(&home);
     let session = load(&sessions, &root, Load::Saved).await;
     let switch = Held::switch(&session, &mut session.turn()).unwrap();
-    switch.switch_under_way(&mut session.turn());
 
     let under_way = daemon_turn(&sessions, &session);
     drop(switch);
@@ -62,26 +62,24 @@ async fn a_switch_under_way_starts_no_turn_until_it_lets_go() {
     );
 }
 
-// Covers: a switch under way that lets go of the session, which stays on
-// Rho's loop, has its results looked for again, since it refused the turns
-// that deliver them meanwhile; one that never got under way refused none.
+// Covers: a switch that lets go of the session, which stays on Rho's loop,
+// has its results looked for again, since it refused the turns that deliver
+// them meanwhile; another change refused none.
 // A miss leaves a result that came during a failed handoff undelivered
 // until the next prompt.
 // Owner: daemon session hold.
 #[tokio::test]
-async fn a_switch_that_lets_go_under_way_has_results_looked_for_again() {
-    for (name, under_way, looks) in [("queued", false, 0), ("under way", true, 1)] {
+async fn a_switch_that_lets_go_has_results_looked_for_again() {
+    for (name, switches, looks) in [("a change", false, 0), ("a switch", true, 1)] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let sessions = new_sessions(&home);
         let session = load(&sessions, &root, Load::Waking).await;
         let wake = session.idle_wake.as_ref().unwrap();
         let before = wake.looks();
-        let switch = Held::switch(&session, &mut session.turn()).unwrap();
-        if under_way {
-            switch.switch_under_way(&mut session.turn());
-        }
+        let hold = if switches { Held::switch } else { Held::change };
+        let held = hold(&session, &mut session.turn()).unwrap();
 
-        drop(switch);
+        drop(held);
 
         assert_eq!(wake.looks() - before, looks, "{name}");
     }

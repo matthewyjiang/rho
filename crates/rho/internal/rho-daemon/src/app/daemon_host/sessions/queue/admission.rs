@@ -17,7 +17,7 @@ use crate::app::daemon_host::jobs::{JobId, JobRecord, Keeping, SessionJob};
 use crate::app::daemon_host::sessions::{
     reopen::{not_found, parse_session, saved_workspace},
     start::queued,
-    Entered, FirstTurn, Hold, OpenWith, Sessions, TurnKind,
+    Entered, FirstTurn, OpenWith, Sessions, TurnKind,
 };
 use rho_sessions::{app::session_commands::may_be_command, session::SessionPersistence};
 
@@ -52,7 +52,6 @@ impl Sessions {
                     };
                     return Ok(queued(turn, /*sent_again*/ true));
                 }
-                Hold::admits_prompt(turn.hold)?;
                 if self.work_waits_to_begin(&session) {
                     return Err(busy());
                 }

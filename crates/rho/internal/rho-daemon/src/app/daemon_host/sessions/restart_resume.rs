@@ -286,8 +286,8 @@ impl Sessions {
     pub(super) fn tell_starter_it_stays(&self, job: &JobId) {
         self.hand_over_end(job);
         for (_, to) in self.jobs.owed_of(job) {
-            let loaded = self.loaded_at(&to);
-            let inbox = loaded.as_ref().and_then(|to| to.peer_wake.inbox());
+            let links = self.links_at(&to);
+            let inbox = links.as_ref().and_then(|to| to.inbox());
             if let Some(inbox) = inbox {
                 if let Some(untold) = self.jobs.untold_end(job, &to) {
                     self.tell_untold(inbox, &to, untold);

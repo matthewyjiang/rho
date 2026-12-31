@@ -9,18 +9,17 @@
 //!
 //! The turn ends interrupted, and its job says in the same write that it
 //! goes on, so a daemon that ends before it did leaves it to the next one.
-//! What it owes other sessions passes to the turn that continues it. No turn
-//! starts from the cut until the switch is done. One the daemon could not
-//! continue, as a client's that takes no turns of the daemon's or one with a
-//! time limit, is waited for. A client that stops the session during the
-//! switch stops the turn for good.
+//! What it owes other sessions passes to the turn that continues it. One the
+//! daemon could not continue, as a client's that takes no turns of the
+//! daemon's or one with a time limit, is waited for. A client that stops the
+//! session during the switch stops the turn for good.
 
 use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use rho_protocol::{ModelRef, TurnId, TurnOutcome};
 use tokio::{sync::watch, time::Instant};
 
-use super::{peer_wake::Ended, turn_slot::TurnKind, Held, LoadedSession, Sessions};
+use super::{peer_wake::Ended, turn_slot::TurnKind, LoadedSession, Sessions};
 use crate::app::daemon_host::{
     jobs::{StarterNotice, TurnEnd, WordChange},
     runtimes,
@@ -73,8 +72,8 @@ impl LoadedSession {
             let notice = told.notice();
             return (told, notice);
         }
-        wake.owed().take();
-        wake.prompter().take();
+        wake.links.owed().take();
+        wake.links.prompter().take();
         let reports = wake
             .report
             .as_ref()
@@ -107,20 +106,17 @@ impl<'a> MakesWay<'a> {
         }
     }
 
-    /// Ends the turn under way once it only waits to retry, for `held`, the
-    /// hold of a change that switches to `model`; nothing for one that does
-    /// not switch. Poll it while the change waits for the session's runtime.
-    pub(super) async fn ends_retry_waits(
-        &mut self,
-        held: &Held,
-        model: Option<&ModelRef>,
-    ) -> Infallible {
+    /// Ends the turn under way once it only waits to retry, for a change
+    /// that switches to `model`, whose hold keeps other turns from starting;
+    /// nothing for one that does not switch. Poll it while the change waits
+    /// for the session's runtime.
+    pub(super) async fn ends_retry_waits(&mut self, model: Option<&ModelRef>) -> Infallible {
         let mut waits = self.session.retry_wait.0.subscribe();
         if let Some(to) = model.map(runtimes::model_runtime) {
             loop {
                 waits.borrow_and_update();
                 // The session holds the sender, so the wait never fails.
-                if self.end_retry_wait(held, to) || waits.changed().await.is_err() {
+                if self.end_retry_wait(to) || waits.changed().await.is_err() {
                     break;
                 }
             }
@@ -130,7 +126,7 @@ impl<'a> MakesWay<'a> {
 
     /// Ends the turn under way if it only waits to retry and can go on, and
     /// nothing known by now refuses the switch to `to`.
-    fn end_retry_wait(&mut self, held: &Held, to: AgentRuntime) -> bool {
+    fn end_retry_wait(&mut self, to: AgentRuntime) -> bool {
         let session = self.session;
         if !session.retry_wait.waits() || self.sessions.may_switch(session, to).is_err() {
             return false;
@@ -150,7 +146,6 @@ impl<'a> MakesWay<'a> {
         // Before the turn ends, so nothing takes it for one that stays so.
         self.sessions.restart_resumes.cut_by_switch(&session.id);
         turn.makes_way = Some(active.clone());
-        held.switch_under_way(&mut turn);
         session.cancel_turn_for(&turn, CancelCause::Stopped);
         self.ended = Some(active);
         true
@@ -162,9 +157,14 @@ impl Drop for MakesWay<'_> {
         let Self {
             sessions,
             session,
-            ended: Some(ended),
-        } = self
-        else {
+            ended,
+        } = self;
+        let Some(ended) = ended else {
+            // One a restart cut short that came to go on meanwhile waited.
+            let waits = sessions.restart_resumes.waits(&session.id);
+            if waits && session.feed.followed() && !sessions.stopping.is_cancelled() {
+                sessions.go_on_interrupted(session);
+            }
             return;
         };
         // The next daemon continues it, if this one restarts; and the

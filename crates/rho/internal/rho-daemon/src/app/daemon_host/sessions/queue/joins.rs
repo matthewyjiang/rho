@@ -276,7 +276,7 @@ impl LoadedSession {
                 .prompter()
                 .filter(|_| slot.active.as_ref() == Some(by))
             {
-                self.peer_wake.heard_message_from(sender.clone());
+                self.peer_wake.links.heard_message_from(sender.clone());
                 if message.owed {
                     sessions.owe_for_joined(self, by, sender, /*key*/ None);
                 }

@@ -23,7 +23,7 @@ use crate::{
 mod tree;
 
 /// What a started session's notice says of one that reported `done`.
-const REPORTED: &str = "completed, reporting done";
+pub(super) const REPORTED: &str = "completed, reporting done";
 
 /// The step that reports `done` to the session's starter.
 fn report_done() -> Value {
@@ -31,7 +31,7 @@ fn report_done() -> Value {
 }
 
 /// What a turn does that reports `done` and ends.
-fn reports_done() -> Vec<Value> {
+pub(super) fn reports_done() -> Vec<Value> {
     vec![report_done(), say("the change is ready"), end()]
 }
 
@@ -45,7 +45,7 @@ fn start(agent: &str, folder: &Path) -> Value {
 }
 
 /// The step that prompts `session` with `text`.
-fn prompts(session: &SessionId, text: &str) -> Value {
+pub(super) fn prompts(session: &SessionId, text: &str) -> Value {
     call(
         "again",
         "sessions",
@@ -54,7 +54,7 @@ fn prompts(session: &SessionId, text: &str) -> Value {
 }
 
 /// Each session the notices in `prompt` tell of, with the state they name.
-fn told(prompt: &str) -> Vec<(String, String)> {
+pub(super) fn told(prompt: &str) -> Vec<(String, String)> {
     prompt
         .lines()
         .filter_map(|line| {
