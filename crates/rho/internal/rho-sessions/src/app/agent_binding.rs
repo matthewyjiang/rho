@@ -22,6 +22,7 @@ use acp::{bind_antigravity_runtime, bind_devin_runtime, bind_kiro_runtime};
 #[path = "agent_binding_claude.rs"]
 mod claude;
 use claude::bind_claude_runtime;
+pub use claude::ClaudeModel;
 #[path = "agent_binding_frozen.rs"]
 mod frozen;
 pub(crate) use frozen::{narrower_permission_mode, retired_runtime_refusal};
@@ -49,6 +50,16 @@ pub enum AgentRole {
     AutomationRoot,
     Delegated,
     Workflow,
+}
+
+/// The session that starts a delegated run, as [`AgentBinder::bind_child`]
+/// reads it.
+pub(super) struct Starter<'a> {
+    pub(super) runtime: AgentRuntime,
+    /// Whether it can ask a person.
+    pub(super) attendance: Attendance,
+    /// What it runs on, on Claude Code.
+    pub(super) claude_model: &'a ClaudeModel,
 }
 
 #[derive(Clone, Debug)]
@@ -438,13 +449,12 @@ impl AgentBinder {
         Self::bind_on(on, definition, invocation, host_config, store)
     }
 
-    /// Binds `definition` for a run the `agent` tool starts from a session
-    /// on `runtime`: on that runtime too where it can run the definition in
-    /// `host_config`'s permission mode, `attendance` saying whether the
-    /// session can ask a person, and as defined elsewhere.
+    /// Binds `definition` for a run the `agent` tool starts from `starter`:
+    /// on its runtime and model too where that can run the definition in
+    /// `host_config`'s permission mode, and as defined elsewhere.
     pub(super) fn bind_child(
         definition: Arc<AgentDefinition>,
-        (runtime, attendance): (AgentRuntime, Attendance),
+        starter: Starter<'_>,
         host_config: &Config,
         store: &dyn CredentialStore,
     ) -> anyhow::Result<BoundAgent> {
@@ -454,12 +464,12 @@ impl AgentBinder {
                 host_config.permission_mode,
                 config.tools.as_slice(),
                 config.inherit_claude_config,
-                attendance,
+                starter.attendance,
             )
             .is_ok(),
         };
         let entries = &host_config.internal_agents;
-        let on = on_runtime(&definition, runtime, entries, SessionAge::New)
+        let on = on_runtime(&definition, starter.runtime, entries, SessionAge::New)
             .ok()
             .filter(holds)
             .unwrap_or(OnRuntime::AsDefined);
@@ -468,7 +478,11 @@ impl AgentBinder {
             // `web_search` is gated after bind against the agent's model.
             available_tools: AgentCapabilities::all_host_tools(),
         };
-        Self::bind_on(on, definition, invocation, host_config, store)
+        let mut bound = Self::bind_on(on, definition, invocation, host_config, store)?;
+        if starter.runtime == AgentRuntime::ClaudeCli {
+            starter.claude_model.lend_to(&mut bound.runtime);
+        }
+        Ok(bound)
     }
 
     fn bind_on(

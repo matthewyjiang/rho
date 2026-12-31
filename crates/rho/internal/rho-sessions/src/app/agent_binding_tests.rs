@@ -1576,8 +1576,18 @@ fn a_child_runs_where_its_session_does_unless_it_cant() {
         }),
     );
     let claudes = claude_definition(ModelPolicy::Inherit);
+    let on_haiku = claude_definition(ModelPolicy::Select(ModelSelection {
+        provider: None,
+        model: "haiku".into(),
+        auth: None,
+        fast: false,
+    }));
+    let sessions_model = ClaudeModel {
+        model: Some("opus".into()),
+        effort: Some(ReasoningLevel::High),
+    };
     let (rho, claude) = (AgentRuntime::Rho, AgentRuntime::ClaudeCli);
-    let cases: [(&str, &Arc<AgentDefinition>, _, PermissionMode, _, _); 9] = [
+    let cases: [(&str, &Arc<AgentDefinition>, _, PermissionMode, _, _); 10] = [
         ("a Rho session's", &shell, rho, Auto, Attended, rho),
         (
             "a Rho session's of Claude's",
@@ -1615,6 +1625,14 @@ fn a_child_runs_where_its_session_does_unless_it_cant() {
             claude,
         ),
         (
+            "Claude's own on a model of its own",
+            &on_haiku,
+            claude,
+            PermissionMode::Plan,
+            Attended,
+            claude,
+        ),
+        (
             "a Kiro session's",
             &shell,
             AgentRuntime::Kiro,
@@ -1632,11 +1650,32 @@ fn a_child_runs_where_its_session_does_unless_it_cant() {
         config.run_conversation_on("openai".into(), "gpt-5.5".into(), "api-key".into());
         let bound = AgentBinder::bind_child(
             Arc::clone(definition),
-            (session, attendance),
+            Starter {
+                runtime: session,
+                attendance,
+                claude_model: &sessions_model,
+            },
             &config,
             &store,
         )
         .unwrap_or_else(|error| panic!("{name}: {error:#}"));
         assert_eq!(bound.runtime().runtime(), expected, "{name}");
+        if let BoundRuntime::ClaudeCli {
+            model, reasoning, ..
+        } = bound.runtime()
+        {
+            let runs_on = ClaudeModel {
+                model: model.clone(),
+                effort: *reasoning,
+            };
+            let expected = match (session == claude, Arc::ptr_eq(definition, &on_haiku)) {
+                (true, false) => sessions_model.clone(),
+                (_, own) => ClaudeModel {
+                    model: own.then(|| "haiku".into()),
+                    effort: None,
+                },
+            };
+            assert_eq!(runs_on, expected, "{name}");
+        }
     }
 }

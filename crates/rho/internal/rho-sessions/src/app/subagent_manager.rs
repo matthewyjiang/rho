@@ -405,6 +405,12 @@ impl SubagentManager {
         self.executor.update_permission_mode(mode);
     }
 
+    /// Updates what the session, on Claude Code, runs on, as future launches
+    /// there do too.
+    pub(crate) fn update_claude_model(&self, model: super::agent_binding::ClaudeModel) {
+        self.executor.update_claude_model(model);
+    }
+
     /// Updates the added workspace directories future launches inherit.
     pub fn update_added_dirs(&self, added_dirs: crate::added_dirs::AddedDirs) {
         self.executor.update_added_dirs(added_dirs);

@@ -3,7 +3,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{JobList, SessionNewQueried},
-    JobListParams, JobState, JobSummary,
+    JobListParams, JobState, JobSummary, ModelRef, SetupModel,
 };
 use serde_json::{json, Value};
 
@@ -19,10 +19,9 @@ fn runs(job: &JobSummary, id: &str) -> bool {
 }
 
 // Covers: an agent of rho's that a session on Claude Code starts, here from
-// a script, runs on Claude Code too: with Claude's tools and rho's in place
+// a script, runs on Claude Code too, on the session's model: with Claude's tools and rho's in place
 // of those it lists, no subagents, the directories the session added and the
-// AGENTS.md files. One Claude Code can't run runs on
-// Rho, which the call's answer says. The Claude run holds a place in
+// AGENTS.md files. One Claude Code can't run runs on Rho, which the call's answer says. The Claude run holds a place in
 // `agent_concurrency`: with one, the other waits for it, and both end.
 // Owner: daemon delegation from Claude Code.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -46,6 +45,10 @@ result = [start("reviewer"), start("default")]
     std::fs::write(sandbox.isolated.rho_home().join("AGENTS.md"), "OWN-RULES").unwrap();
     let mut opening = on_claude_code(sandbox, stage.environment.clone(), /*parent*/ None);
     opening.params.setup.additional_directories = vec![added.clone()];
+    opening.params.setup.model = Some(SetupModel::new(ModelRef {
+        provider: "claude-code".to_owned(),
+        model: "opus".to_owned(),
+    }));
     let session = client
         .request::<SessionNewQueried>(&opening)
         .await
@@ -79,6 +82,7 @@ result = [start("reviewer"), start("default")]
         .find_map(|reply| reply["result"]["content"][0]["text"].as_str())
         .and_then(|text| serde_json::from_str(text).ok())
         .unwrap_or_else(|| panic!("the script answered {answers:#?}"));
+    let model = std::fs::read_to_string(stage.file(2, "model")).unwrap();
     let shared = dirs::given(&stage, 2, "session/new", &["API-RULES", "OWN-RULES"]);
     assert_eq!(
         (
@@ -89,6 +93,7 @@ result = [start("reviewer"), start("default")]
             told,
             given,
             shared,
+            model.as_str(),
         ),
         (
             JobState::Completed,
@@ -106,6 +111,7 @@ result = [start("reviewer"), start("default")]
                 "served": ["codemode", "process"],
             }),
             json!({"dirs": [[added]], "told": ["API-RULES", "OWN-RULES"]}),
+            "opus",
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

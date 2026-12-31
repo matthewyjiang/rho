@@ -119,6 +119,9 @@ impl AcpTurns {
         };
         let mode = self.agent.permission_mode();
         let runtime_children = children::for_turn(self, mode);
+        if let (Some(tools), Some(model)) = (&self.tools, self.claude_model()) {
+            tools.start_children_on(model);
+        }
         let mut served = match &mut self.tools {
             Some(tools) => Some(tools.turn(mode, search_path).await),
             None => None,

@@ -90,7 +90,7 @@ use crate::{
         ClaudeNames, Reach, RhoTools, ToolCapability,
     },
     app::{
-        agent_binding::{remove_tools_beyond, BoundAgent, BoundRuntime},
+        agent_binding::{remove_tools_beyond, BoundAgent, BoundRuntime, ClaudeModel},
         background_delivery::HeldNotices,
         lost_work::LostInbox,
         peer_sessions::PeerInbox,
@@ -640,6 +640,13 @@ impl ServedTools {
             calls: Arc::new(calls),
             asked,
             search_path,
+        }
+    }
+
+    /// Starts later subagents on `model`, what the agent's turn runs on.
+    pub fn start_children_on(&self, model: ClaudeModel) {
+        if let Some(manager) = self.set.subagents() {
+            manager.update_claude_model(model);
         }
     }
 

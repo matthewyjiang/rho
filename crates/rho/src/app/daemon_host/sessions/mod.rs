@@ -446,7 +446,7 @@ struct LoadedSession {
     bot: Option<rho_bot::BotSession>,
     /// What a session on Claude Code runs on, for one its agent starts on
     /// the same; `None` on another runtime.
-    claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
+    claude_model: std::sync::Mutex<Option<rho_sessions::app::agent_binding::ClaudeModel>>,
     /// Whether a turn of a session an agent runs started its agent's work,
     /// which opened the agent's session on its runtime options
     /// (`AcpTurns::turn_started`), as its clients are told

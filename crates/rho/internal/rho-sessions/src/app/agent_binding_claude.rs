@@ -9,7 +9,32 @@ use crate::{
     config::Config,
 };
 
-use super::{AgentInvocation, AgentRole, BoundRuntime};
+use super::{AgentInvocation, AgentRole, BoundRuntime, ReasoningLevel};
+
+/// The model and effort a Claude Code session runs on, each Claude's own
+/// default when `None`. The agents it starts run on them too, unless they
+/// name their own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClaudeModel {
+    pub model: Option<String>,
+    pub effort: Option<ReasoningLevel>,
+}
+
+impl ClaudeModel {
+    /// Runs `child` on this model, unless it names one, and at this effort,
+    /// unless it names one of those.
+    pub(super) fn lend_to(&self, child: &mut BoundRuntime) {
+        if let BoundRuntime::ClaudeCli {
+            model: model @ None,
+            reasoning,
+            ..
+        } = child
+        {
+            model.clone_from(&self.model);
+            *reasoning = reasoning.or(self.effort);
+        }
+    }
+}
 
 /// Binds `definition` with `config`, its own or what stands in for it, and
 /// `rho_tools`.

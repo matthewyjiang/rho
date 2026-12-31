@@ -8,13 +8,13 @@ use std::path::Path;
 use rho_protocol as wire;
 use rho_sdk::{model::ModelIdentity, ReasoningLevel};
 
-use super::super::{started_agent::ClaudeModel, LoadedSession};
+use super::super::LoadedSession;
 use rho_other_agents::{
     agent_runtime::AgentRuntime, claude_runtime::models::EFFORT_CONFIG_ID,
     permission::PermissionMode, runtime_options::RuntimeOptions, subagent,
 };
 use rho_sessions::app::{
-    agent_binding::ExternalAgent,
+    agent_binding::{ClaudeModel, ExternalAgent},
     session_events::{external_options, runtime_model},
 };
 

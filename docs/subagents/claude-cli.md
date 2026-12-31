@@ -229,13 +229,13 @@ Rho speaks ACP v2 to the adapter, and falls back to v1 for an adapter that answe
 
 ### Subagents of a Claude Code session
 
-An agent that a Claude Code session starts with `agent` runs on Claude Code too, through the same subscription, with [Claude's tools in place of Rho's](#leads-and-workers), the session's added directories and your `AGENTS.md` files. It runs on Rho instead when:
+An agent that a Claude Code session starts with `agent` runs on Claude Code too, through the same subscription and on the session's model and effort, with [Claude's tools in place of Rho's](#leads-and-workers), the session's added directories and your `AGENTS.md` files. It runs on Rho instead when:
 
 - its definition or [`[internal_agents]`](/configuration) entry names a `model:`, or the `agent` call does
 - its definition replaces Rho's prompt, has no instructions, or sets a reasoning level Claude lacks
 - Claude Code can't keep to the session's permission mode with its tools, such as `Bash` in Allow edits
 
-To keep an agent on Rho, name a `model:`. The line `runtime: rho` doesn't, since `/agents` writes it into every Rho agent it saves. A definition with another `runtime:` runs there. The `agent` tool's answer names the runtime when it isn't the session's.
+To keep an agent on Rho, name a `model:`. The line `runtime: rho` doesn't, since `/agents` writes it into every Rho agent it saves. A definition with another `runtime:` runs there. A `runtime: claude-cli` definition that names a model keeps it, and one that names an effort keeps that. The `agent` tool's answer names the runtime when it isn't the session's.
 
 ### Background work
 
