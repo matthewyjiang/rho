@@ -32,6 +32,25 @@
   "turns": [
     [
       {
+        "step": "mcp",
+        "envelope": {
+          "serverId": "$server",
+          "sessionId": "$session",
+          "toolCallId": "toolu_rho_planning",
+          "requestId": "planning",
+          "method": "tools/call",
+          "params": {
+            "name": "codemode",
+            "arguments": {
+              "script": "result = [tool[\"name\"] for tool in list_tools() if tool[\"name\"] in [\"bash\", \"read_file\", \"workflow\"]]"
+            },
+            "_meta": {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+            }
+          }
+        }
+      },
+      {
         "step": "update",
         "update": {
           "sessionUpdate": "tool_call",
@@ -66,6 +85,25 @@
             "kind": "reject_once"
           }
         ]
+      },
+      {
+        "step": "mcp",
+        "envelope": {
+          "serverId": "$server",
+          "sessionId": "$session",
+          "toolCallId": "toolu_rho_planned",
+          "requestId": "planned",
+          "method": "tools/call",
+          "params": {
+            "name": "codemode",
+            "arguments": {
+              "script": "result = [tool[\"name\"] for tool in list_tools() if tool[\"name\"] in [\"bash\", \"read_file\", \"workflow\"]]"
+            },
+            "_meta": {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+            }
+          }
+        }
       },
       {
         "step": "mcp",

@@ -8,8 +8,8 @@ use std::{
 
 use rho_protocol::{
     display::Presentation, CompactionId, CompactionTrigger, ContentBlock, Location, MessageId,
-    MessageOrigin, PlanEntry, RetryReason, SessionEvent as WireEvent, ToolCallId, ToolCallUpdate,
-    ToolContent, ToolKind, ToolStatus,
+    MessageOrigin, RetryReason, SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolContent,
+    ToolKind, ToolStatus,
 };
 use rho_sdk::{
     model, tool::ToolMetadata, ContextEstimate, RunEvent, SteeringId, ToolCompletion,
@@ -20,10 +20,11 @@ use super::{
     call_content::{finished_content, finished_status, progress_content, progress_surface},
     card, cards,
     message_ids::{fresh_message_id, user_message_id, ChunkKind, MessageStream},
-    named_call, opened_call, plan_entries,
+    named_call, opened_call,
+    plan::SentPlan,
     provider_retry::provider_retry,
     replay::{saved_message_id, SavedTurn},
-    script_surfaces::ScriptSurfaces,
+    script_surfaces::{ScriptSurface, ScriptSurfaces},
     status_update, steer_to_wire, text_content, tools, user_content, CallIds, FeedEvent,
     UNNAMED_TOOL_TITLE,
 };
@@ -100,10 +101,9 @@ pub struct LiveEvents {
     /// which a compaction's usage reports again: a replaced history has no
     /// provider's report of one.
     window: Option<u64>,
-    /// The session's checklist, shared with its `todo` tool.
-    todo: TodoState,
-    /// The plan clients last got.
-    sent_plan: Vec<PlanEntry>,
+    /// The checklist of the session's `todo` tool, and what clients last got
+    /// of it.
+    plan: SentPlan,
     /// The prompt the next [`SessionEvent::MessageInserted`] saved.
     prompt: Option<Noted>,
     proposed: HashMap<String, model::ToolCall>,
@@ -240,8 +240,7 @@ impl LiveEvents {
             mcp_tools,
             configured_window,
             window: configured_window,
-            sent_plan: plan_entries(&todo),
-            todo,
+            plan: SentPlan::new(todo),
             prompt: None,
             proposed: HashMap::new(),
             announced: BTreeMap::new(),
@@ -600,7 +599,8 @@ impl LiveEvents {
                 let update = self.tool_update(call_id, CallState::Open, shown);
                 let of_script = self
                     .script_surfaces
-                    .reported(call_id.as_str(), progress.metadata());
+                    .reported(call_id.as_str(), progress.metadata())
+                    .map(|surface| surface.event());
                 update.into_iter().chain(of_script).collect()
             }
             RunEvent::ToolFinished { call_id, result } => {
@@ -617,7 +617,8 @@ impl LiveEvents {
                 // directly or inside code mode.
                 self.script_surfaces
                     .finished(call_id.as_str())
-                    .into_iter()
+                    .iter()
+                    .map(ScriptSurface::event)
                     .chain(finished)
                     .chain(self.plan_change())
                     .collect()
@@ -768,6 +769,7 @@ impl LiveEvents {
         self.steers.run_ended();
         self.surfaces.clear();
         let of_scripts = self.script_surfaces.clear();
+        let of_scripts = of_scripts.iter().map(ScriptSurface::event);
         self.call_links.clear();
         // Never the run's own error: it is not redacted, and may echo a
         // credential; the turn's end carries the redacted outcome (#1670).
@@ -903,11 +905,7 @@ impl LiveEvents {
 
     /// A plan when the checklist changed since clients last got one.
     fn plan_change(&mut self) -> Option<WireEvent> {
-        let entries = plan_entries(&self.todo);
-        if entries == self.sent_plan {
-            return None;
-        }
-        self.sent_plan.clone_from(&entries);
+        let entries = self.plan.change()?;
         Some(WireEvent::Plan { entries })
     }
 

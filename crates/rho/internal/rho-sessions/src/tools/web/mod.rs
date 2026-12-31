@@ -102,10 +102,14 @@ pub(crate) fn access_tools_with_store(
 }
 
 /// The web tools `capabilities` name. `get_search_content`, which few sessions
-/// need, is reached through `codemode`.
+/// need, is reached through `codemode`, as is `fetch_content` when
+/// `scripts_only` names it.
 pub(super) fn sdk_bundles(
     config: &crate::config::Config,
-    capabilities: &crate::agent::AgentCapabilities,
+    (capabilities, scripts_only): (
+        &crate::agent::AgentCapabilities,
+        &crate::agent::AgentCapabilities,
+    ),
     process_environment: rho_tools::SharedProcessEnvironment,
     store: WebAccessStore,
     credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
@@ -126,16 +130,25 @@ pub(super) fn sdk_bundles(
             tools.push(Arc::new(tool));
         }
     }
+    let mut bundles = Vec::new();
     if capabilities.contains(&ToolCapability::FetchContent) {
-        tools.push(Arc::new(SdkFetchContent::new(
+        let tool: Arc<dyn SdkTool> = Arc::new(SdkFetchContent::new(
             config.max_output_bytes,
             process_environment,
             store.clone(),
             credentials,
             audience,
-        )));
+        ));
+        if scripts_only.contains(&ToolCapability::FetchContent) {
+            bundles.push(StaticToolBundle::script_only(
+                vec![tool],
+                "`fetch_content`: read a GitHub repository or file, or a video; read web pages with your own tool",
+            ));
+        } else {
+            tools.push(tool);
+        }
     }
-    let mut bundles = vec![StaticToolBundle::new(tools)];
+    bundles.push(StaticToolBundle::new(tools));
     if capabilities.contains(&ToolCapability::GetSearchContent) {
         bundles.push(StaticToolBundle::script_only(
             vec![Arc::new(sdk_get_search_content::SdkGetSearchContent::new(

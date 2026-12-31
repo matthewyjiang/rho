@@ -20,8 +20,8 @@ use super::{
         agent_instruction_paths, agents_md_header, push_added_dirs, InstructionFiles,
         UnreadInstructions,
     },
-    push_context_file, push_delegation_guidance, skill_listing, AGENT_OR_SESSION_GUIDANCE,
-    RENDERING_GUIDANCE,
+    push_context_file, push_delegation_guidance, skill_listing, ScriptOnlyTools,
+    AGENT_OR_SESSION_GUIDANCE, RENDERING_GUIDANCE,
 };
 use crate::{
     agent::ClaudeNames,
@@ -69,8 +69,10 @@ pub enum QuestionWait {
 /// them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServedToolGuide {
-    /// The tools, by rho's names for them.
+    /// The tools the agent is declared, by rho's names for them.
     pub tools: Vec<String>,
+    /// Those it reaches only through `codemode`.
+    pub script_only: ScriptOnlyTools,
     /// The skills rho finds for the session, which the `skill` tool loads.
     pub skills: Vec<Skill>,
     /// Whether a question the agent asks holds its call.
@@ -151,6 +153,9 @@ fn tool_names(claude: &ClaudeNames, served: &ServedToolGuide) -> String {
     for (rho, here) in names {
         text.push_str(&format!("- `{rho}`: {}\n", here.join(" or ")));
     }
+    if !served.script_only.summaries.is_empty() {
+        text.push_str("\nThose under \"More tools\" below keep rho's names, inside a script.\n");
+    }
     if served.serves("sessions") {
         text.push_str(&format!(
             "\n`{}` has no `quiet_handoff` action in this session: use `prompt`, then end your turn in one line.\n",
@@ -212,6 +217,8 @@ pub(crate) fn agent_session_instructions(
                 text.push_str(AGENT_OR_SESSION_GUIDANCE);
             }
         }
+        let naming = served.naming;
+        text.push_str(&served.script_only.section(|tool| naming.name_of(tool)));
     }
     let paths = match project {
         ProjectInstructionFiles::FromRho => agent_instruction_paths(cwd, added_dirs, home),

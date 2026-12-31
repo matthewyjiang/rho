@@ -148,8 +148,7 @@ impl RhoTools {
             Self::Listed(ToolPolicy::Allow(listed)) => AgentCapabilities::new(
                 listed
                     .iter()
-                    .filter(|tool| available.contains(tool))
-                    .cloned()
+                    .filter_map(|tool| available.granted(tool))
                     .collect(),
             ),
         }

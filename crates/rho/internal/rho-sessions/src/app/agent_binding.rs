@@ -527,13 +527,7 @@ fn bind_rho_capabilities(
             let mut resolved = crate::agent::ToolCapabilitySet::new();
             let mut left_out = Vec::new();
             for tool in requested {
-                let granted = match tool {
-                    ToolCapability::Shell => [ToolCapability::Bash, ToolCapability::Powershell]
-                        .into_iter()
-                        .find(|shell| capabilities.contains(shell)),
-                    tool => capabilities.contains(tool).then(|| tool.clone()),
-                };
-                match granted {
+                match capabilities.granted(tool) {
                     Some(tool) => {
                         resolved.insert(tool);
                     }

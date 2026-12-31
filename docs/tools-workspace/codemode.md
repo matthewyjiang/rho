@@ -12,7 +12,9 @@ script reduces the results and returns only what the model needs, so large
 intermediate output stays out of the context.
 
 `codemode` and its companion `tool_search` are available in every session that
-has tools enabled.
+has tools enabled. An agent on Claude Code, Antigravity or Kiro gets them too in
+[its daemon session](/daemon#external-agent-sessions), where Rho's file and shell
+tools exist only inside scripts and the mode below doesn't apply.
 
 ```mermaid
 flowchart TD

@@ -133,6 +133,17 @@ impl AgentCapabilities {
         self.tools.contains(capability)
     }
 
+    /// The capability `listed` in a definition names here, if it is one of
+    /// these: for `shell`, the platform's own.
+    pub(crate) fn granted(&self, listed: &ToolCapability) -> Option<ToolCapability> {
+        match listed {
+            ToolCapability::Shell => [ToolCapability::Bash, ToolCapability::Powershell]
+                .into_iter()
+                .find(|shell| self.contains(shell)),
+            listed => self.contains(listed).then(|| listed.clone()),
+        }
+    }
+
     /// Debug matrix fixture injects the TUI extension tool. Release builds
     /// never mutate a resolved set after [`Self::new`].
     #[cfg(debug_assertions)]

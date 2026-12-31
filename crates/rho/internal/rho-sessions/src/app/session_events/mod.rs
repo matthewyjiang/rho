@@ -25,8 +25,8 @@ use std::{collections::HashMap, path::Path};
 
 use rho_protocol::display::{NotificationInfo, ToolHeader};
 use rho_protocol::{
-    CardTone, ContentBlock, Location, PlanEntry, PlanStatus, SessionEvent as WireEvent, SteerId,
-    ToolCallId, ToolCallUpdate, ToolContent, ToolStatus,
+    CardTone, ContentBlock, Location, SessionEvent as WireEvent, SteerId, ToolCallId,
+    ToolCallUpdate, ToolContent, ToolStatus,
 };
 use rho_sdk::{
     model,
@@ -37,10 +37,7 @@ use serde_json::Value;
 use crate::{
     app::interactive_presenter::{call_header, sessions_title_target},
     display_transcript::{DisplayRow, DisplayTranscript},
-    tools::{
-        mcp::exported_name::McpToolNames,
-        todo::{TodoState, TodoStatus},
-    },
+    tools::mcp::exported_name::McpToolNames,
 };
 use rho_protocol::display::NotificationTone;
 
@@ -51,6 +48,7 @@ mod live;
 mod message_ids;
 mod origins;
 pub mod outcome;
+mod plan;
 mod provider_retry;
 mod replay;
 #[cfg(feature = "test-support")]
@@ -67,11 +65,13 @@ pub use external::{external_options, runtime_model, ExternalEvents};
 pub use live::{CompactionEnd, LiveEvents};
 pub use message_ids::user_message_id;
 pub use origins::{RESUME_NOTE, RESUME_NOTICE};
+pub use plan::SentPlan;
 pub use replay::row_locations;
 pub use replay::{
     newest_fitting, past_turn_end, row_user_message_id, Boundary, NewestTurns, OwedSurfaces,
     SavedSurfaces, SavedTranscript, SavedTurn, WholeSurfaces,
 };
+pub use script_surfaces::{ScriptSurface, ScriptSurfaceState, ScriptSurfaces};
 pub use tools::{Link, LinkSources};
 
 /// A wire event, with what a client is sent beside it
@@ -448,24 +448,6 @@ fn card_tone(row: &DisplayRow) -> CardTone {
         | DisplayRow::Handoff { .. }
         | DisplayRow::InstructionsUpdated => CardTone::Neutral,
     }
-}
-
-/// The session's todo checklist as a plan; empty while there is none.
-fn plan_entries(todo: &TodoState) -> Vec<PlanEntry> {
-    let Some(list) = todo.list() else {
-        return Vec::new();
-    };
-    list.todos
-        .iter()
-        .map(|item| PlanEntry {
-            content: item.content.clone(),
-            status: match item.status {
-                TodoStatus::Pending => PlanStatus::Pending,
-                TodoStatus::InProgress => PlanStatus::InProgress,
-                TodoStatus::Completed => PlanStatus::Completed,
-            },
-        })
-        .collect()
 }
 
 /// `locations`, or `None` when there are none, so the wire leaves the

@@ -46,6 +46,7 @@ use agent_client_protocol::{
     Agent, ConnectionTo, Error, Protocol, Responder, UntypedMessage,
 };
 use futures_util::future::BoxFuture;
+use rho_protocol::PlanEntry;
 use rho_tools::cancellation::RunCancellation;
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, DiscoverResult, ErrorCode, Implementation,
@@ -250,6 +251,27 @@ impl CallCards {
             call: self.key.clone(),
             card,
         });
+    }
+
+    /// Draws `card` for call `call`, which this one made and the agent
+    /// knows nothing of, on a card of its own.
+    pub fn draw_beside(&self, call: &str, card: ServedCard) {
+        let _ = self.events.send(AgentEvent::ServedBeside {
+            call: ToolCallId::new(call.to_owned()),
+            card,
+        });
+    }
+
+    /// The call draws no card, its agent's own included, as one whose
+    /// outcome shows elsewhere ([`Self::show_plan`]).
+    pub fn hide(&self) {
+        let _ = self.events.send(AgentEvent::ServedHidden(self.key.clone()));
+    }
+
+    /// Shows `entries`, the checklist the tools keep for the agent as the
+    /// call left it, as the session's plan.
+    pub fn show_plan(&self, entries: Vec<PlanEntry>) {
+        let _ = self.events.send(AgentEvent::ServedPlan(entries));
     }
 
     /// The cards of the agent's tool call `key`, drawn into `events`, for

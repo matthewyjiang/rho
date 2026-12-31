@@ -3,8 +3,9 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::{
-    super::acp_background, antigravity_reach, claude_reach, inbox_for, listed, served_capabilities,
-    served_within, McpClient, Reach, CLAUDE_MCP_DESCRIPTION_LIMIT,
+    super::acp_background, antigravity_reach, claude_reach, inbox_for, listed, scripts_only,
+    served_capabilities, served_within, AgentRuntime, McpClient, Reach,
+    CLAUDE_MCP_DESCRIPTION_LIMIT,
 };
 use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
 use rho_pull_requests::{PullRequests, ScriptedForge};
@@ -24,9 +25,9 @@ use rho_sessions::{
     },
 };
 
-/// Every capability rho may serve an agent.
-fn every_served() -> AgentCapabilities {
-    AgentCapabilities::new(served_within(&[Reach::Commands, Reach::WebReads]).collect())
+/// Every capability rho may serve an agent on `runtime`.
+fn every_served(runtime: AgentRuntime) -> AgentCapabilities {
+    AgentCapabilities::new(served_within(runtime, &[Reach::Commands, Reach::WebReads]).collect())
 }
 
 /// The reach of a Claude definition with `tools`.
@@ -37,20 +38,22 @@ fn claude(tools: &[&str]) -> Vec<Reach> {
 
 // Covers: a definition's `tools:` bound what rho serves its agent: a bare
 // `Bash`, or agy's `run_command`, brings the tools that run commands or
-// start agents and sessions, a bare `WebFetch`, or agy's `search_web`, the
+// start agents and sessions, and rho's file and shell tools, a bare `WebFetch`, or agy's `search_web`, the
 // one that reads stored web content, and both together the web fetch that
 // also reads GitHub signed in; a scoped `Bash(git *)`, or agy's file tools
 // alone, bring none of them; clients that show no questions get no
-// questionnaire; the rest are served either way.
+// questionnaire; the rest are served either way, agy's checklist too.
 // Owner: daemon sessions on an external runtime (served tools' grant).
 #[test]
 fn a_definitions_tools_bound_what_its_agent_is_served() {
-    use AntigravityTool::{EditFile, ReadFile, RunCommand, SearchWeb};
+    use AntigravityTool::{EditFile, RunCommand, SearchWeb};
     use ToolCapability::*;
 
-    let available = every_served();
     let always = [Questionnaire, Ui, Rho, Skill, PullRequests, Triggers];
-    let commands = [Process, Agent, Agents, Sessions, Workflow, Browser];
+    let commands = [
+        Process, Agent, Agents, Sessions, Workflow, Browser, ReadFile, Glob, Grep, ListDir, Edit,
+        WriteFile, Bash, Powershell,
+    ];
     let shown = QuestionSupport::Available;
     let cases: [(&str, Vec<Reach>, _, Vec<ToolCapability>); 10] = [
         (
@@ -86,7 +89,7 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
         ),
         (
             "agy run_command search_web",
-            antigravity_reach(&[ReadFile, RunCommand, SearchWeb]),
+            antigravity_reach(&[AntigravityTool::ReadFile, RunCommand, SearchWeb]),
             shown,
             [&always[..], &commands, &[GetSearchContent, FetchContent]].concat(),
         ),
@@ -104,28 +107,36 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
         ),
         (
             "agy read_file edit_file",
-            antigravity_reach(&[ReadFile, EditFile]),
+            antigravity_reach(&[AntigravityTool::ReadFile, EditFile]),
             shown,
             always.to_vec(),
         ),
     ];
-    for (case, reach, questions, expected) in cases {
+    for (case, reach, questions, mut expected) in cases {
+        let runtime = match case.starts_with("agy") {
+            true => AgentRuntime::Antigravity,
+            false => AgentRuntime::ClaudeCli,
+        };
+        if runtime == AgentRuntime::Antigravity {
+            expected.push(Todo);
+        }
         assert_eq!(
-            served_capabilities(&available, questions, &reach),
+            served_capabilities(runtime, &every_served(runtime), questions, &reach),
             AgentCapabilities::new(expected.into_iter().collect()),
             "{case}"
         );
     }
 }
 
-/// The tools a session serves an agent granted `Bash` and `WebFetch`, on
+/// The tools a session serves an agent on `runtime` granted `Bash` and `WebFetch`, on
 /// clients that show questions and draw surfaces, woken as `idle` says,
 /// with the built-in agents alone.
-fn served_set(root: &std::path::Path, idle: IdleDelivery) -> AppToolSet {
+fn served_set(root: &std::path::Path, runtime: AgentRuntime, idle: IdleDelivery) -> AppToolSet {
     let config = Config::default();
     let session = rho_sdk::SessionId::new();
     let capabilities = served_capabilities(
-        &every_served(),
+        runtime,
+        &every_served(runtime),
         QuestionSupport::Available,
         &[Reach::Commands, Reach::WebReads],
     );
@@ -133,6 +144,7 @@ fn served_set(root: &std::path::Path, idle: IdleDelivery) -> AppToolSet {
     let inbox = pull_requests.inbox(&session, root);
     let tracker = WorkflowRunTracker::new();
     let options = ToolSetOptions::new(capabilities)
+        .scripts_only(scripts_only(runtime))
         .caller(ToolCaller::ExternalAgent(idle))
         .surfaces(Some(SurfaceHost::default()))
         .pull_requests(Some(inbox_for(idle, inbox)))
@@ -169,6 +181,43 @@ fn served_set(root: &std::path::Path, idle: IdleDelivery) -> AppToolSet {
     )
 }
 
+// Covers: the tools each runtime's agent is declared are few, one per job:
+// rho's file and shell tools are left to scripts everywhere, as are the
+// rarely used ones, and rho's page reader and checklist are declared to agy
+// alone, which has none of its own. Declared tools cost every session
+// context, so a new one here is a choice.
+// Owner: daemon sessions on an external runtime (served tools' listing).
+#[test]
+fn each_runtime_is_declared_one_tool_per_job() {
+    let shared = [
+        "agent",
+        "agents",
+        "codemode",
+        "process",
+        "questionnaire",
+        "sessions",
+        "skill",
+        "tool_search",
+        "ui",
+        "unwatch_pull_request",
+        "watch_pull_request",
+    ];
+    for (runtime, own) in [
+        (AgentRuntime::ClaudeCli, &[][..]),
+        (AgentRuntime::Kiro, &[]),
+        (AgentRuntime::Antigravity, &["fetch_content", "todo"]),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let set = served_set(root.path(), runtime, IdleDelivery::WakeTurn);
+        let mut declared: Vec<String> =
+            set.declared().iter().map(|tool| tool.spec().name).collect();
+        declared.sort();
+        let mut expected = [&shared[..], own].concat();
+        expected.sort_unstable();
+        assert_eq!(declared, expected, "{runtime:?}");
+    }
+}
+
 // Covers: every tool rho serves an agent, as listed to it, fits the
 // description Claude Code keeps whole, so none reaches the agent cut short,
 // whether or not the daemon wakes the session (each says how results reach
@@ -181,7 +230,7 @@ fn every_served_tool_fits_the_description_claude_code_keeps() {
     let mut seen = Vec::new();
     for idle in [IdleDelivery::WakeTurn, IdleDelivery::NextPrompt] {
         let root = tempfile::tempdir().unwrap();
-        let set = served_set(root.path(), idle);
+        let set = served_set(root.path(), AgentRuntime::Antigravity, idle);
         let too_long: Vec<(String, usize)> = set
             .tools()
             .iter()
@@ -268,7 +317,7 @@ fn watch_pull_request_is_served_only_where_the_daemon_wakes_the_session() {
     let mut seen = Vec::new();
     for idle in [IdleDelivery::WakeTurn, IdleDelivery::NextPrompt] {
         let root = tempfile::tempdir().unwrap();
-        let set = served_set(root.path(), idle);
+        let set = served_set(root.path(), AgentRuntime::Antigravity, idle);
         let mut pull_request_tools: Vec<String> = set
             .tools()
             .iter()
@@ -309,7 +358,7 @@ fn only_a_woken_session_delivers_pull_request_news_and_peer_notices() {
     let mut seen = Vec::new();
     for idle in [IdleDelivery::WakeTurn, IdleDelivery::NextPrompt] {
         let root = tempfile::tempdir().unwrap();
-        let set = served_set(root.path(), idle);
+        let set = served_set(root.path(), AgentRuntime::Antigravity, idle);
         let peers = PeerInbox::default();
         let sources = acp_background::sources_of(&set, idle, Some(&peers));
         seen.push((

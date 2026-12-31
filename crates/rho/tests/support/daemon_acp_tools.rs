@@ -16,11 +16,11 @@ use rho_protocol::{
         SessionAttach, SessionDelete, SessionNewQueried, SessionSurfaceAction, TriggersSave,
     },
     AnswerStop, ApprovalSource, Ask, BackgroundStatus, BuildId, Client, ClientEnvironment,
-    DeleteWork, IdleWake, InputAnswer, JobState, Operation, PermissionMode, ProtocolVersion,
-    SessionAttachParams, SessionDeleteParams, SessionEvent, SessionId, SessionSetup,
-    SessionSurfaceActionParams, SubagentRef, Surfaces, ToolCallId, ToolCallUpdate, ToolContent,
-    ToolStatus, Trigger, TriggerTarget, TriggersSaveParams, TurnOutcome, VersionMismatch,
-    PROTOCOL_VERSION,
+    DeleteWork, IdleWake, InputAnswer, JobState, Operation, PermissionMode, PlanEntry, PlanStatus,
+    ProtocolVersion, SessionAttachParams, SessionDeleteParams, SessionEvent, SessionId,
+    SessionSetup, SessionSurfaceActionParams, SubagentRef, Surfaces, ToolCallId, ToolCallUpdate,
+    ToolContent, ToolStatus, Trigger, TriggerTarget, TriggersSaveParams, TurnOutcome,
+    VersionMismatch, PROTOCOL_VERSION,
 };
 
 use super::{
@@ -29,28 +29,29 @@ use super::{
     prompt, settled_job, Follower, Part, Sandbox,
 };
 
-/// Tools the session serves Claude Code, and tools it must not: rho's own
-/// loop's, those whose news needs a wake, and those the agent has its own
-/// of.
+/// Tools the session declares to Claude Code, and tools it must not: those
+/// left to scripts, those whose news needs a wake, and those the agent has
+/// its own of.
 const SERVED: [&str; 8] = [
     "questionnaire",
     "process",
     "agent",
     "agents",
     "sessions",
-    "workflow",
-    "rho",
-    "skill",
-];
-const WITHHELD: [&str; 7] = [
     "codemode",
     "tool_search",
+    "skill",
+];
+const WITHHELD: [&str; 6] = [
+    "workflow",
+    "rho",
     "watch_pull_request",
-    "todo",
     "web_search",
-    "read",
+    "read_file",
     "bash",
 ];
+/// Tools only agy is declared, which has none of its own for them.
+const AGY_ALONE: [&str; 2] = ["fetch_content", "todo"];
 
 /// The text of an MCP `tools/call` reply the agent heard, and whether it
 /// is an error.
@@ -80,7 +81,8 @@ fn gate(sandbox: &Sandbox) -> std::path::PathBuf {
 }
 
 // Covers: a Claude Code session a person opened in Supervised serves the
-// agent rho's tools over the connection, without rho's own loop's tools.
+// agent rho's tools over the connection, the rare ones and those it has its
+// own of left to `codemode`.
 // A served `questionnaire` call reaches the person as the session's
 // question, named by the agent's tool call, and their answer goes back as
 // the call's result. A served `process` start needs approval in
@@ -147,7 +149,10 @@ async fn a_claude_session_serves_rhos_tools_as_its_own_calls() {
     assert_eq!(
         (
             SERVED.map(|name| listed.iter().any(|listed| listed == name)),
-            WITHHELD.map(|name| listed.iter().any(|listed| listed == name)),
+            (
+                WITHHELD.map(|name| listed.iter().any(|listed| listed == name)),
+                AGY_ALONE.map(|name| listed.iter().any(|listed| listed == name)),
+            ),
             (question.tool_call, questions),
             answered["answers"].clone(),
             (approval.tool_call, approved),
@@ -156,7 +161,7 @@ async fn a_claude_session_serves_rhos_tools_as_its_own_calls() {
         ),
         (
             [true; 8],
-            [false; 7],
+            ([false; 6], [false; 2]),
             (
                 Some(ToolCallId::new("toolu_rho_ask")),
                 vec!["color".to_owned()]
@@ -261,7 +266,10 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
         (
             offers_agys_revision,
             listed.iter().any(|listed| listed == "questionnaire"),
-            WITHHELD.map(|name| listed.iter().any(|listed| listed == name)),
+            (
+                WITHHELD.map(|name| listed.iter().any(|listed| listed == name)),
+                AGY_ALONE.map(|name| listed.iter().any(|listed| listed == name)),
+            ),
             question.tool_call,
             (answered["answers"].clone(), failed),
             (offers_parts, notation),
@@ -270,7 +278,7 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
         (
             true,
             true,
-            [false; 7],
+            ([false; 6], [true; 2]),
             Some(ToolCallId::new("call_rho_ask")),
             (json!([{"id": "color", "answer": "Blue"}]), false),
             (true, (true, false, false)),
@@ -285,7 +293,8 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
 // in the mode the agent leaves plan mode for, from the moment the person
 // approves its plan: in the same turn, a served `process` start asks for
 // approval, as Supervised does, rather than being denied as in Plan, and
-// starts once approved, and a trigger the agent adds keeps Supervised, not
+// starts once approved, scripts find rho's file and shell tools, which Plan
+// keeps from them, and a trigger the agent adds keeps Supervised, not
 // Plan. A start that is no error spawned the command; the
 // turn does not wait for it to finish.
 // Owner: daemon sessions on an external runtime (served tools' mode).
@@ -332,7 +341,9 @@ async fn served_tools_follow_an_approved_plan_exit_within_the_turn() {
     // The process ends after the turn, so its exit waits for a next turn.
     std::fs::write(&gate, "go\n").expect("the served process reads the gate");
     let replies = journaled(&journal, "mcp/message", Part::Reply);
-    let (_, run_failed) = call_result(&replies[2]);
+    // What a script found in Plan, and then in Supervised.
+    let found = [&replies[2], &replies[3]].map(|reply| call_result(reply).0);
+    let (_, run_failed) = call_result(&replies[4]);
     let approved = match &approval.ask {
         Ask::Approval(ask) => match &ask.operation {
             Operation::RunProcess { shell_command, .. } => {
@@ -348,6 +359,7 @@ async fn served_tools_follow_an_approved_plan_exit_within_the_turn() {
             (plan.tool_call, leaves_for),
             (approval.tool_call, approved),
             kept,
+            found,
             (run_failed, state),
         ),
         (
@@ -365,7 +377,186 @@ async fn served_tools_follow_an_approved_plan_exit_within_the_turn() {
                 ),
             ),
             json!("supervised"),
+            [
+                r#"["workflow"]"#.to_owned(),
+                r#"["bash","read_file","workflow"]"#.to_owned(),
+            ],
             (false, JobState::Completed),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: what a script of the agent's calls through the served `codemode`
+// runs as its direct calls do. In Supervised each `bash` call asks the
+// person: denied, the call fails in the script and its command never runs;
+// allowed, it runs. A question a script asks reaches the person under the
+// script's call, and the answer goes back into the script. A surface a
+// script shows reaches the person on a card of its own, and takes their
+// action. A tool left to
+// scripts is refused when called directly. Kills: nested calls run without
+// the session's policy or approvals, a script's surface shown nowhere (its
+// wait never ends), and lazy tools callable around the list.
+// Owner: daemon sessions on an external runtime (scripts' calls).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scripts_calls_ask_the_person_as_direct_ones_do() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_tools_script.json");
+    sandbox.set_permission_mode("supervised");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = new_drawn_claude_session(&sandbox, &client, environment.clone()).await;
+    let (mut follower, _) =
+        Follower::attach_with_setup(&sandbox, &session, Vec::new(), None, drawing()).await;
+    let journal = fake_claude_journal(&sandbox);
+
+    prompt(&client, &session, "Go.", &environment).await;
+    let mut asked = Vec::new();
+    for decision in [InputAnswer::Deny { reason: None }, InputAnswer::AllowOnce] {
+        let approval = next_input(&mut follower).await;
+        asked.push(match &approval.ask {
+            Ask::Approval(ask) => match &ask.operation {
+                Operation::RunProcess { shell_command, .. } => shell_command.clone(),
+                other => panic!("expected a command to run, saw {other:?}"),
+            },
+            other => panic!("expected an approval, saw {other:?}"),
+        });
+        answer(&client, &session, &approval, decision).await;
+    }
+    let question = next_input(&mut follower).await;
+    let picked = [("color".to_owned(), vec!["Blue".to_owned()])].into();
+    answer(
+        &client,
+        &session,
+        &question,
+        InputAnswer::Answers { answers: picked },
+    )
+    .await;
+    let showed = |event: &SessionEvent| match event {
+        SessionEvent::ToolCall(update) => {
+            surface_of(update).map(|shown| (update.id.clone(), shown.clone()))
+        }
+        _ => None,
+    };
+    follower.read_until(|event| showed(event).is_some()).await;
+    let (surface_call, surface) = follower
+        .events
+        .iter()
+        .find_map(|(_, event)| showed(event))
+        .expect("the script's `ui` call showed its surface");
+    client
+        .request::<SessionSurfaceAction>(&SessionSurfaceActionParams {
+            session: session.clone(),
+            surface: "merge".to_owned(),
+            action: pressed(&surface),
+            data_model: None,
+        })
+        .await
+        .expect("the waiting call takes the action");
+    let state = settled_job(&sandbox, &client, &session).await.state;
+    // Discovery and the listing, then the script and the direct call.
+    let replies = journaled(&journal, "mcp/message", Part::Reply);
+    let (returned, failed) = call_result(&replies[2]);
+
+    assert_eq!(
+        (
+            asked,
+            question.tool_call,
+            surface_call == ToolCallId::new("toolu_rho_script"),
+            (serde_json::from_str::<Value>(&returned).ok(), failed),
+            ["denied", "ran", "direct"].map(|file| sandbox.workspace.join(file).exists()),
+            replies[3]["error"]["message"].clone(),
+            state,
+        ),
+        (
+            vec![
+                Some("touch denied".to_owned()),
+                Some("touch ran".to_owned())
+            ],
+            Some(ToolCallId::new("toolu_rho_script")),
+            false,
+            (
+                Some(json!([true, false, false, [{"id": "color", "answer": "Blue"}]])),
+                false
+            ),
+            [false, true, false],
+            json!("Unknown tool: bash"),
+            JobState::Completed,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// The plans among `events`, in order, and whether a card shows a `todo`
+/// call of agy's.
+fn plans(events: &[(rho_protocol::Seq, SessionEvent)]) -> (Vec<Vec<PlanEntry>>, bool) {
+    let plans = events
+        .iter()
+        .filter_map(|(_, event)| match event {
+            SessionEvent::Plan { entries } => Some(entries.clone()),
+            _ => None,
+        })
+        .collect();
+    (plans, !updates_of("call_rho_todo", events).is_empty())
+}
+
+// Covers: the checklist agy keeps with the served `todo` is the session's
+// plan, and draws no card of its own; once a daemon restart reopened the
+// session, a call in a script still changes single items of it, and the
+// plan shows the change. Kills: agy's checklist shown nowhere or twice, a
+// script's change missed, and the checklist lost with the daemon (the
+// update names an item no list holds).
+// Owner: daemon sessions on an external runtime (served checklist).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_antigravity_checklist_is_the_sessions_plan_across_a_restart() {
+    let sandbox = Sandbox::new();
+    let environment = fake_antigravity_playing(&sandbox, "session_tools_todo.json");
+    sandbox.set_permission_mode("bypass");
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let opening = on_antigravity(&sandbox, environment.clone(), /*parent*/ None);
+    let session = client
+        .request::<SessionNewQueried>(&opening)
+        .await
+        .expect("the agent's session opens")
+        .session;
+    let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    prompt(&client, &session, "Go.", &environment).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let first = plans(&follower.leave().await);
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let client = sandbox.start_daemon("tool-call").await;
+    let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        follower.read_until(|_| true).await;
+    }
+    prompt(&client, &session, "Go on.", &environment).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let (reopened, _) = plans(&follower.leave().await);
+
+    let plan = |read| {
+        vec![
+            PlanEntry {
+                content: "Read".to_owned(),
+                status: read,
+            },
+            PlanEntry {
+                content: "Write".to_owned(),
+                status: PlanStatus::Pending,
+            },
+        ]
+    };
+    assert_eq!(
+        (first, reopened.last()),
+        (
+            (vec![plan(PlanStatus::InProgress)], false),
+            Some(&plan(PlanStatus::Completed)),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -530,7 +721,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
     let acted_on = settled_job(&sandbox, &client, &session).await.waiting;
     let events = live.leave().await;
     let shown_live = updates_of("toolu_rho_ui", &events);
-    let fast = updates_of("toolu_rho_rho", &events);
+    let fast = updates_of("toolu_rho_search", &events);
     let texts = |updates: &[ToolCallUpdate]| -> Vec<String> {
         updates
             .iter()
@@ -613,7 +804,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
             after_reopen.map(|_| ()).map_err(|error| error.to_string()),
             (
                 fast.iter()
-                    .any(|update| update.title.as_deref() == Some("mcp__rho__rho")),
+                    .any(|update| update.title.as_deref() == Some("mcp__rho__tool_search")),
                 fast.first()
                     .map(|update| (update.status, update.display.is_some())),
                 fast.iter().filter_map(|update| update.status).next_back(),

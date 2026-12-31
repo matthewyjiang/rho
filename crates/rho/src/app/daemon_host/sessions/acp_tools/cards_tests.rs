@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex};
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{SubagentRef, ToolContent};
 use rho_sdk::{
@@ -18,6 +20,7 @@ use rho_sessions::{
         session_events::LinkSources, subagent_manager::SubagentManager, subagent_pool::SubagentPool,
     },
     session::SessionPersistence,
+    tools::sdk_registry::AppToolSet,
 };
 
 // Covers: a served `agent` call's finished card links the subagent the call
@@ -51,6 +54,7 @@ async fn a_finished_served_agent_call_links_its_subagent() {
     let scope = CardScope {
         cwd: root.path().to_path_buf(),
         links: LinkSources::new(/*processes*/ None, Some(subagents.clone())),
+        plan: Arc::new(Mutex::new(AppToolSet::disabled().plan())),
     };
     // What the card of served call `call` shows besides itself once it
     // ended with `output`, the run having been started under its id.

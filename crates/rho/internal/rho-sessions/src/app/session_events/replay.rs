@@ -30,7 +30,8 @@ use super::{
     message_ids::KeyedPart,
     opened_call,
     origins::replayed_origin,
-    plan_entries, result_content,
+    plan::plan_entries,
+    result_content,
     script_surfaces::{script_surface, ScriptSurfaceState},
     status_update, tools, user_content, CallIds, FeedEvent, UNNAMED_TOOL_TITLE,
 };

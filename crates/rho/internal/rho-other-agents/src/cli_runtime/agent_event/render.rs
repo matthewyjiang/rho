@@ -144,6 +144,14 @@ impl EventRenderer {
             AgentEvent::ServedToolCall(call) => self.render_served_call(*call),
             AgentEvent::ServedHidden(call) => self.render_hidden(call),
             AgentEvent::Served { call, card } => self.render_served(call, card),
+            AgentEvent::ServedBeside { call, card } => {
+                let effects = self.draw_served(&call, card);
+                self.with_step_started(effects)
+            }
+            AgentEvent::ServedPlan(entries) => {
+                let plan = StreamEffect::Attachment(AttachmentEvent::Plan(entries));
+                self.with_step_started(vec![plan])
+            }
         }
     }
 
@@ -249,11 +257,17 @@ impl EventRenderer {
                 }
             }
         }
+        effects.extend(self.draw_served(&call, card));
+        self.with_step_started(effects)
+    }
+
+    /// Records `card`, under `call`.
+    fn draw_served(&mut self, call: &ToolCallId, card: ServedCard) -> Vec<StreamEffect> {
         let key = call.to_string();
         let (event, content) = match card {
             ServedCard::Started(card) => {
                 self.result_segment_closed = true;
-                self.open_cards.drew(&call, &card);
+                self.open_cards.drew(call, &card);
                 let event = AttachmentEvent::ToolStarted {
                     key: Some(key.clone()),
                     card,
@@ -261,7 +275,7 @@ impl EventRenderer {
                 (event, Vec::new())
             }
             ServedCard::Updated { card, content } => {
-                self.open_cards.drew(&call, &card);
+                self.open_cards.drew(call, &card);
                 let event = AttachmentEvent::ToolUpdated {
                     key: Some(key.clone()),
                     card,
@@ -272,7 +286,7 @@ impl EventRenderer {
                 presentation,
                 content,
             } => {
-                self.open_cards.ended(&call);
+                self.open_cards.ended(call);
                 let event = AttachmentEvent::ToolFinished {
                     key: Some(key.clone()),
                     presentation,
@@ -280,14 +294,14 @@ impl EventRenderer {
                 (event, content)
             }
         };
-        effects.push(StreamEffect::Attachment(event));
+        let mut effects = vec![StreamEffect::Attachment(event)];
         if !content.is_empty() {
             effects.push(StreamEffect::Attachment(AttachmentEvent::ToolContent {
                 key,
                 content,
             }));
         }
-        self.with_step_started(effects)
+        effects
     }
 
     /// The agent ended its card of drawn call `id`: forgotten, unless the
