@@ -38,6 +38,7 @@ async fn delegated_agent_list_omits_combined_data_over_configured_budget() {
             catalog: None,
             environment: Default::default(),
             pool: crate::app::subagent_pool::SubagentPool::Own,
+            session_runtime: rho_other_agents::agent_runtime::AgentRuntime::Rho,
             caller: Default::default(),
         },
         Arc::new(()),

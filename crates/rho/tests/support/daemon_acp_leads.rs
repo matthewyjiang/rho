@@ -27,6 +27,8 @@ mod dirs;
 mod reports;
 #[path = "daemon_acp_leads_runtimes.rs"]
 mod runtimes;
+#[path = "daemon_acp_leads_subagents.rs"]
+mod subagents;
 
 /// A sandbox whose clients find the scripted adapter on their `PATH`.
 struct Stage {
@@ -84,6 +86,7 @@ turn="$(basename "$PWD")"
 n=1
 while ! mkdir "ROOT/$turn.turn$n" 2>/dev/null; do n=$((n+1)); done
 printf '%s' "${RHO_SESSION_ID-unset}" > "ROOT/$turn.$n.session"
+printf '%s' "${ANTHROPIC_MODEL-unset}" > "ROOT/$turn.$n.model"
 i=0
 while [ ! -e "ROOT/$turn.$n.json" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done
 RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.json" --journal "ROOT/$turn.$n.jsonl"
@@ -156,6 +159,10 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
                 "configId": "mode", "name": "mode", "category": "mode", "type": "select",
                 "currentValue": "default",
                 "options": [mode("default"), mode("plan"), mode("bypassPermissions")],
+            }, {
+                "configId": "model", "name": "model", "category": "model", "type": "select",
+                "currentValue": "haiku",
+                "options": [mode("default"), mode("haiku")],
             }],
             "mcp_over_acp": true,
             "added_dirs": true,

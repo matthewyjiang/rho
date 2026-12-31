@@ -32,7 +32,7 @@ use crate::{
     added_dirs::AddedDirs,
     agent::AgentCapabilities,
     app::{
-        agent_binding::{BoundAgent, CapacityClass},
+        agent_binding::{BoundAgent, CapacityClass, ExternalLaunch},
         agent_concurrency::RuntimePermits,
         served_tools::{
             activity::AgentActivity,
@@ -160,6 +160,7 @@ impl Child {
         } = self;
         let cwd = session.cwd.clone();
         let mode = session.permission_mode;
+        let added_dirs = setup.added_dirs.as_slice().to_vec();
         let to = ServedTo::Child {
             cwd: cwd.clone(),
             notices,
@@ -175,10 +176,29 @@ impl Child {
         }
         tools.attach_loaded_sources().await;
         let guide = tools.guide().await;
-        let (PromptPolicy::Extend(prompt) | PromptPolicy::Replace(prompt)) =
-            &mut session.system_prompt;
-        prompt.push('\n');
-        prompt.push_str(&delegated_tool_instructions(&guide, &cwd));
+        // An agent of rho's works with what rho's loop would give it: the
+        // directories the session added and the AGENTS.md files. One written
+        // for Claude Code keeps to its own definition.
+        if guide.claude_names.is_some() {
+            session.overrides.added_dirs = added_dirs;
+            let mut launch = ExternalLaunch::ClaudeCli(session);
+            let home = rho_other_agents::paths::home_dir();
+            let given = launch.give_session_instructions(home.as_deref(), Some(&guide));
+            for file in &given.unread {
+                tracing::warn!("{file}");
+            }
+            session = match launch {
+                ExternalLaunch::ClaudeCli(session) => session,
+                ExternalLaunch::Antigravity(_)
+                | ExternalLaunch::Devin { .. }
+                | ExternalLaunch::Kiro(_) => unreachable!("wrapped above"),
+            };
+        } else {
+            let (PromptPolicy::Extend(prompt) | PromptPolicy::Replace(prompt)) =
+                &mut session.system_prompt;
+            prompt.push('\n');
+            prompt.push_str(&delegated_tool_instructions(&guide, &cwd));
+        }
         let delivery = session.parent_messages.as_mut().map(|inbox| {
             TurnDelivery::into_run(
                 delivery::bind(id.to_string(), &tools, /*held*/ None),

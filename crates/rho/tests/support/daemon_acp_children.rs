@@ -1,16 +1,13 @@
-//! The subagents Claude Code starts on its own over ACP v2, in a daemon
-//! session or in a run the `agent` tool delegated to it, as child jobs of
-//! the session's or the run's, through the real binary and a scripted
-//! `claude-agent-acp`.
+//! The runs the `agent` tool delegates to Claude Code, and the subagents
+//! Claude starts on its own in one, as child jobs of the run's, through the
+//! real binary and a scripted `claude-agent-acp` (ACP v2).
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{methods::JobList, ChildRole, JobListParams, JobState, JobSummary, SessionId};
 use serde_json::json;
 
 use super::{
-    acp_sessions::{
-        fake_claude_journal, fake_claude_playing, journaled, new_claude_session, prompt, Part,
-    },
+    acp_sessions::{fake_claude_journal, fake_claude_playing, journaled, Part},
     sessions::{settled, settled_job, Sandbox},
 };
 
@@ -72,62 +69,12 @@ fn nested_tools(sandbox: &Sandbox) -> Vec<(Vec<serde_json::Value>, Option<serde_
     .collect()
 }
 
-// Covers: a Claude Code session on an ACP v2 adapter turns Claude's own
-// subagent tools on, and a subagent Claude starts in a turn is a child job of
-// the session's job, of role `runtime`, shown as its title, that ends as the
-// subagent goes idle, with a run of its own beside the session's subagents
-// holding its reply; the subagent that subagent starts is a child job of its
-// job in turn.
-// Owner: daemon runtime children (acp_turns/children.rs, subagents.rs,
-// runtime_child_host.rs).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_claude_sessions_own_subagent_is_a_child_job() {
-    let sandbox = Sandbox::new();
-    let environment = fake_claude_playing(&sandbox, "session_v2_subagent.json");
-    sandbox.set_permission_mode("bypass");
-    let client = sandbox.start_daemon("tool-call").await;
-    let session = new_claude_session(&sandbox, &client, environment.clone()).await;
-    prompt(&client, &session, "Ask a subagent for pong.", &environment).await;
-    let parent = settled_job(&sandbox, &client, &session).await;
-    let child = settled(&sandbox, &client, the_child).await;
-    let grandchild = settled(&sandbox, &client, the_grandchild).await;
-
-    assert_eq!(
-        (
-            parent.state,
-            [&child, &grandchild].map(|job| (
-                job.parent.clone(),
-                job.state,
-                reply_beside(&sandbox, &session, job)
-            )),
-            nested_tools(&sandbox),
-        ),
-        (
-            JobState::Completed,
-            [
-                (
-                    Some(parent.id.clone()),
-                    JobState::Completed,
-                    Some(json!("pong"))
-                ),
-                (
-                    Some(child.id.clone()),
-                    JobState::Completed,
-                    Some(json!("ping"))
-                ),
-            ],
-            vec![(vec![json!("Task"), json!("Agent")], None)],
-        ),
-        "log:\n{}",
-        sandbox.isolated.daemon_log()
-    );
-}
-
 // Covers: a run the `agent` tool delegates to a Claude Code agent whose
 // definition declares `Task` turns Claude's subagent tools on, and a
 // subagent Claude starts in it is a child job of the run's job, of role
 // `runtime`, with a run of its own beside the session's subagents holding
-// its reply; an agent that does not declare it keeps them off, and the
+// its reply, and the subagent that one starts is its child in turn; an agent
+// that does not declare it keeps them off, and the
 // subagent its agent starts anyway (the script starts one) is not recorded.
 // Owner: delegated runtime children (subagent_manager.rs, agent_executor.rs,
 // runtime_child_host.rs, daemon subagents.rs).
@@ -138,16 +85,16 @@ async fn a_delegated_claude_runs_own_subagent_is_its_child_job() {
             "declares Task",
             "[Read, Task]",
             (vec![json!("Task"), json!("Agent")], None),
-            Some(json!("pong")),
+            &["pong", "ping"][..],
         ),
         (
             "declares no Task",
             "[Read]",
             (Vec::new(), Some(json!(["Task", "Agent"]))),
-            None,
+            &[],
         ),
     ];
-    for (name, tools, nested, reply) in cases {
+    for (name, tools, nested, expected) in cases {
         let sandbox = Sandbox::new();
         let environment = fake_claude_playing(&sandbox, "session_v2_subagent.json");
         std::fs::create_dir_all(sandbox.isolated.rho_home().join("agents")).unwrap();
@@ -181,27 +128,33 @@ async fn a_delegated_claude_runs_own_subagent_is_its_child_job() {
             .await
             .unwrap()
             .jobs;
-        let child = match listed.iter().any(started_by_runtime) {
-            true => Some(settled(&sandbox, &client, the_child).await),
-            false => None,
+        let children = match listed.iter().any(started_by_runtime) {
+            true => vec![
+                settled(&sandbox, &client, the_child).await,
+                settled(&sandbox, &client, the_grandchild).await,
+            ],
+            false => Vec::new(),
         };
+        let parents = std::iter::once(&delegated).chain(&children);
+        let nesting = children
+            .iter()
+            .zip(parents)
+            .all(|(child, parent)| child.parent.as_ref() == Some(&parent.id));
+        let replies: Vec<_> = children
+            .iter()
+            .map(|child| (child.state, reply_beside(&sandbox, &session, child)))
+            .collect();
 
         assert_eq!(
-            (
-                delegated.state,
-                nested_tools(&sandbox),
-                child
-                    .as_ref()
-                    .map(|child| (child.parent.clone(), child.state)),
-                child.and_then(|child| reply_beside(&sandbox, &session, &child)),
-            ),
+            (delegated.state, nested_tools(&sandbox), nesting, replies,),
             (
                 JobState::Completed,
                 vec![nested],
-                reply
-                    .is_some()
-                    .then(|| (Some(delegated.id.clone()), JobState::Completed)),
-                reply,
+                true,
+                expected
+                    .iter()
+                    .map(|reply| (JobState::Completed, Some(json!(reply))))
+                    .collect(),
             ),
             "{name}; log:\n{}",
             sandbox.isolated.daemon_log()

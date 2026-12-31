@@ -33,15 +33,16 @@ fn count(value: usize) -> NonZeroUsize {
     NonZeroUsize::new(value).expect("a count above 0")
 }
 
-fn limits(total: usize, claude_requested: usize) -> ConcurrencyLimits {
+fn limits(total: usize, claude: usize) -> ConcurrencyLimits {
     ConcurrencyLimits {
         total: Some(count(total)),
-        claude_requested: count(claude_requested),
+        claude: Some(count(claude)),
     }
 }
 
-// Covers: the global cap comes from config, never the Claude env; invalid
-// Claude env keeps the default nested cap, and both clamp to the named max.
+// Covers: the global cap comes from config, never the Claude env; an invalid
+// or absent Claude env sets no cap of Claude's own, and both clamp to the
+// named max.
 // Owner: delegated agent concurrency
 #[test]
 fn concurrency_limits_take_total_from_config_and_nested_cap_from_claude_env() {
@@ -51,23 +52,20 @@ fn concurrency_limits_take_total_from_config_and_nested_cap_from_claude_env() {
     let past_max = max.saturating_add(1);
     let past_max_env = past_max.to_string();
     let cases = [
-        (None, Some(count(1)), Some(count(1)), count(2)),
-        (Some("0"), default, default, count(2)),
-        (Some("-1"), default, default, count(2)),
-        (Some(""), default, default, count(2)),
-        (Some(huge.as_str()), Some(past_max), Some(max), count(2)),
-        (Some("3"), default, default, count(3)),
-        (Some("5"), Some(count(8)), Some(count(8)), count(5)),
-        (Some(past_max_env.as_str()), default, default, max),
-        (Some("3"), None, None, count(3)),
+        (None, Some(count(1)), Some(count(1)), None),
+        (Some("0"), default, default, None),
+        (Some("-1"), default, default, None),
+        (Some(""), default, default, None),
+        (Some(huge.as_str()), Some(past_max), Some(max), None),
+        (Some("3"), default, default, Some(count(3))),
+        (Some("5"), Some(count(8)), Some(count(8)), Some(count(5))),
+        (Some(past_max_env.as_str()), default, default, Some(max)),
+        (Some("3"), None, None, Some(count(3))),
     ];
-    for (claude_env, configured, total, claude_requested) in cases {
+    for (claude_env, configured, total, claude) in cases {
         assert_eq!(
             concurrency_limits_from_claude_env(claude_env, configured),
-            ConcurrencyLimits {
-                total,
-                claude_requested
-            },
+            ConcurrencyLimits { total, claude },
             "{claude_env:?} with configured {configured:?}"
         );
     }

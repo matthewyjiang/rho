@@ -12,13 +12,13 @@ use super::super::{
     capabilities,
     new::{apply_started_mode, choice_refused, UNREADABLE_CHOICE},
     options::available_auths,
-    started_agent::ClaudeModel,
 };
 use super::{invalid, setting_error, Change};
 use crate::app::daemon_host::runtimes;
 use rho_other_agents::{agent_runtime::AgentRuntime, permission::PermissionMode};
 use rho_sessions::{
     app::{
+        agent_binding::ClaudeModel,
         session_options::reasoning_from_wire,
         session_runtime::{ChildChoice, SessionRuntime, StartedMode, StartedSessionDefaults},
     },

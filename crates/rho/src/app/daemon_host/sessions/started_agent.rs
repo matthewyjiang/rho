@@ -34,6 +34,7 @@ use rho_sessions::{
         on_runtime, AgentCatalog, AgentDefinition, SessionAge, SessionModel, StarterHears,
         DEFAULT_AGENT_ID,
     },
+    app::agent_binding::ClaudeModel,
     config::{AuthOrigin, Config, InternalAgentModelConfig},
     workspace::ProjectTrusts,
 };
@@ -196,14 +197,6 @@ pub(super) struct RhoModel {
     model: wire::ModelRef,
     auth: String,
     reasoning: Option<ReasoningLevel>,
-}
-
-/// The model and effort a Claude Code session runs on, each Claude's own
-/// default when `None`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ClaudeModel {
-    pub(super) model: Option<String>,
-    pub(super) effort: Option<ReasoningLevel>,
 }
 
 impl RhoModel {

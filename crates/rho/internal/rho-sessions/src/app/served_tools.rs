@@ -90,7 +90,7 @@ use crate::{
         ClaudeNames, Reach, RhoTools, ToolCapability,
     },
     app::{
-        agent_binding::{remove_tools_beyond, BoundAgent, BoundRuntime},
+        agent_binding::{remove_tools_beyond, BoundAgent, BoundRuntime, RunningClaudeModel},
         background_delivery::HeldNotices,
         lost_work::LostInbox,
         peer_sessions::PeerInbox,
@@ -336,12 +336,15 @@ impl ToolsSetup {
             })
             .browser(browser)
             .workflow_tracker(tracker.clone())
-            .delegation(DelegationConfig::new(
-                cwd.clone(),
-                config_path.clone(),
-                /*catalog*/ None,
-                subagent_pool.clone(),
-            ))
+            .delegation(
+                DelegationConfig::new(
+                    cwd.clone(),
+                    config_path.clone(),
+                    /*catalog*/ None,
+                    subagent_pool.clone(),
+                )
+                .from_session_on(runtime),
+            )
             .workflow(workflow_tool_service(
                 session_host,
                 cwd.clone(),
@@ -638,6 +641,12 @@ impl ServedTools {
             asked,
             search_path,
         }
+    }
+
+    /// What the subagents of a session on Claude Code run on, if it can
+    /// start any: what the session does.
+    pub fn claude_model(&self) -> Option<RunningClaudeModel> {
+        Some(self.set.subagents()?.claude_model().clone())
     }
 
     /// Runs later calls in `mode` under `config`, read as a client sets the

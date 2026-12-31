@@ -6,7 +6,10 @@ use {
         notification_format::{bounded_notification, Excerpt, RESULT_EXCERPT_BYTES},
         worktree::Hook,
     },
-    rho_other_agents::subagent::{self, RunState},
+    rho_other_agents::{
+        agent_runtime::AgentRuntime,
+        subagent::{self, RunState},
+    },
 };
 
 const DETAIL_BYTES: usize = 160;
@@ -32,14 +35,19 @@ pub(super) struct StartedWorktree<'a> {
     pub(super) removal: crate::worktree::Removal,
 }
 
-/// The start receipt for run `id` of `agent_id`, naming the worktree it
-/// works in when it has one.
+/// The start receipt for run `id` of `agent_id`, naming what it runs on when
+/// that is `elsewhere` than its session, and the worktree it works in when
+/// it has one.
 pub(super) fn format_background_start(
     id: &str,
     agent_id: &str,
+    elsewhere: Option<AgentRuntime>,
     worktree: Option<StartedWorktree<'_>>,
 ) -> String {
-    let started = format!("agent {id} ({agent_id}) started in background");
+    let on = elsewhere.map_or(String::new(), |runtime| {
+        format!(" on {}", runtime.display_name())
+    });
+    let started = format!("agent {id} ({agent_id}) started in background{on}");
     match worktree {
         None => started,
         Some(StartedWorktree {

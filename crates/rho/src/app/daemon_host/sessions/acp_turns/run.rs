@@ -21,6 +21,7 @@ use super::{
 use rho_other_agents::{
     acp_runtime::person::{Attendance, Heard, Person},
     ambient::Ambient,
+    claude_runtime::models::MODEL_ENV,
     cli_runtime::{status_sink::RunObserver, CliPrompt, PromptKind},
     permission::PermissionMode,
     run_artifacts::{JournalStart, PromptRecord},
@@ -65,11 +66,19 @@ impl AcpTurns {
         let cancellation = RunCancellation::new();
         let search_path = environment.path();
         let (news, mut heard) = mpsc::unbounded_channel();
+        let model = self.claude_model().and_then(|mut set| {
+            let running = self.tools.as_ref()?.claude_model()?;
+            // The person's environment sets one as well.
+            set.model = set.model.or_else(|| environment.read(MODEL_ENV));
+            running.starts_on(set);
+            Some(running)
+        });
         let observer: Box<dyn RunObserver> = Box::new(TurnObserver {
             news,
             mapped: ExternalEvents::default(),
             unsent: UnsentPrompt::in_folder(&self.artifacts),
             report: self.tools.as_ref().and_then(ServedTools::report).cloned(),
+            model,
         });
         let inputs = CliRunInputs {
             prompt,

@@ -223,7 +223,7 @@ fn fence(mode: PermissionMode) -> Value {
             {"capability": "fs_read", "match": ["**"], "exclude": workspace, "effect": effect},
             {"capability": "fs_write", "effect": effect},
             {"capability": "shell", "effect": effect},
-            {"capability": "subagent", "effect": effect},
+            {"capability": "subagent", "effect": "deny"},
             {"capability": "mcp", "match": ["*"], "exclude": ["rho/*"], "effect": effect},
         ])
     };
@@ -232,7 +232,10 @@ fn fence(mode: PermissionMode) -> Value {
         PermissionMode::Supervised => (json!(["*"]), beyond("ask"), true),
         _ => (
             json!(["*"]),
-            json!([{"capability": "all", "effect": "allow"}]),
+            json!([
+                {"capability": "all", "effect": "allow"},
+                {"capability": "subagent", "effect": "deny"},
+            ]),
             true,
         ),
     };
@@ -242,6 +245,7 @@ fn fence(mode: PermissionMode) -> Value {
             "name": AGENT,
             "description": "The agent rho runs this session as.",
             "tools": tools,
+            "excludedTools": ["subagent"],
             "permissions": {"rules": rules},
             "includeMcpJson": persons_mcp,
         }],

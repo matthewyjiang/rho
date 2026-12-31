@@ -173,7 +173,7 @@ impl Drop for InLine<'_> {
 pub(crate) fn holding_the_only_slot() -> (AgentConcurrency, Arc<RunSlot>, QueueWatch) {
     let pool = AgentConcurrency::new(super::ConcurrencyLimits {
         total: Some(NonZeroUsize::MIN),
-        claude_requested: NonZeroUsize::MIN,
+        claude: None,
     });
     let permits = pool
         .join(super::CapacityClass::Rho)

@@ -202,14 +202,11 @@ fn push_served_tools(text: &mut String, served: &ServedToolGuide) {
     text.push_str(&served.script_only.context(|tool| naming.name_of(tool)));
 }
 
-/// What a delegated run's agent in `cwd` is told of `served`, after its
-/// definition: which tool each of rho's names means, for a definition that
-/// uses them, how to use the tools, and the skills one of them loads.
+/// What the agent of a delegated run in `cwd`, written for its runtime, is
+/// told of `served` after its definition: how to use the tools, and the
+/// skills one of them loads.
 pub(crate) fn delegated_tool_instructions(served: &ServedToolGuide, cwd: &Path) -> String {
     let mut text = String::new();
-    if let Some(claude) = &served.claude_names {
-        text.push_str(&tool_names(claude, served));
-    }
     push_served_tools(&mut text, served);
     if served.serves("skill") {
         let listed = listed_skills(&served.skills, SkillFiles::FromRho, cwd);
