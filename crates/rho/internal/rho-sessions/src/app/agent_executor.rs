@@ -16,7 +16,7 @@ use {
 use super::{
     agent_binding::{AgentBinder, AgentInvocation, AgentRole, ExternalLaunch, Launch},
     agent_concurrency::{AgentConcurrency, QueueWatch, RunSlot},
-    headless_host::{self, ChildRun, ChildSession, ParentQuestions},
+    headless_host::{self, ChildRun, ChildSession, ParentInput},
     runtime_child_host::RecordedChildren,
     session_runtime::{SessionRole, UnattendedApprovals},
     subagent_host_input::{ChildAsker, SubagentHostInputBridge},
@@ -783,7 +783,7 @@ impl AgentExecutor {
                     let agent_id = bound.id().to_string();
                     let slot =
                         Arc::new(RunSlot::new(runtime_permits, &task_concurrency, task_queue));
-                    let questions = parent_takes_input.then(|| ParentQuestions {
+                    let parent_input = parent_takes_input.then(|| ParentInput {
                         bridge: host_input,
                         asker: ChildAsker {
                             run_id: run_id.clone(),
@@ -809,7 +809,7 @@ impl AgentExecutor {
                         output_file,
                         role,
                         persistence,
-                        questions,
+                        parent_input,
                         slot: Arc::clone(&slot),
                         notices,
                         steering_slot: task_steering_slot,

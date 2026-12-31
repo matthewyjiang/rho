@@ -76,13 +76,11 @@ impl OpenChildQuestions {
     /// questionnaire to put to the person.
     pub fn open(&mut self, asked: ChildQuestion) -> (String, HostInputRequest) {
         let ChildQuestion {
-            asker: ChildAsker {
-                run_id, agent_id, ..
-            },
+            asker,
             request,
             response,
         } = asked;
-        let asker = format!("{run_id} ({agent_id})");
+        let asker = asker.label();
         let notice = format!("agent {asker} asks: {}", request.title());
         self.0.insert(
             request.id().clone(),

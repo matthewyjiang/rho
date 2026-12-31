@@ -54,8 +54,8 @@ pub struct HeadlessView<'a> {
     /// Whether the session's notices and long waits to retry the provider
     /// also go to stderr, for a run whose output shows only its answer.
     notices_on_stderr: bool,
-    /// The parent that answers a delegated child's questions.
-    parent: Option<ParentQuestions>,
+    /// The parent that answers a delegated child's requests.
+    parent: Option<ParentInput>,
 }
 
 impl Default for HeadlessView<'_> {
@@ -100,8 +100,8 @@ impl<'a> HeadlessView<'a> {
         self
     }
 
-    /// Forwards the session's questions to `parent`.
-    pub(crate) fn with_parent_questions(mut self, parent: Option<ParentQuestions>) -> Self {
+    /// Forwards the session's questions and approvals to `parent`.
+    pub(crate) fn with_parent_input(mut self, parent: Option<ParentInput>) -> Self {
         self.parent = parent;
         self
     }
@@ -195,7 +195,7 @@ impl<'a> HeadlessView<'a> {
                 }
             }
         }
-        // The turn withdrew or answered every question before it ended;
+        // The turn withdrew or answered every request before it ended;
         // stop any parent request still in flight.
         for token in asked.tokens.into_values() {
             token.cancel();
@@ -431,13 +431,12 @@ async fn next_change(watched: &mut Option<watch::Receiver<SlotWait>>) -> Option<
     }
 }
 
-/// The parent session a delegated child's questions go to, through the
-/// bridge its TUI listens on.
-pub struct ParentQuestions {
+/// Where a delegated child asks its parent for input.
+pub struct ParentInput {
     pub(crate) bridge: SubagentHostInputBridge,
     /// The child, as the parent names who asks.
     pub(crate) asker: ChildAsker,
-    /// The child's slot, given back while its questions are open.
+    /// The child's slot, given back while its requests are open.
     pub(crate) slot: Arc<RunSlot>,
 }
 
@@ -448,7 +447,7 @@ enum AskId {
 }
 type AskFuture = Pin<Box<dyn Future<Output = (AskId, TurnControl)> + Send>>;
 
-/// The questions waiting on the parent, each with the token that stops its
+/// The requests waiting on the parent, each with the token that stops its
 /// request once the turn withdraws it.
 #[derive(Default)]
 struct ParentAsks {
@@ -463,12 +462,7 @@ impl ParentAsks {
         }
     }
 
-    fn approve(
-        &mut self,
-        parent: &ParentQuestions,
-        id: ApprovalId,
-        request: rho_sdk::ApprovalRequest,
-    ) {
+    fn approve(&mut self, parent: &ParentInput, id: ApprovalId, request: rho_sdk::ApprovalRequest) {
         let token = CancellationToken::new();
         self.tokens.insert(AskId::Approval(id), token.clone());
         let bridge = parent.bridge.clone();
@@ -484,7 +478,7 @@ impl ParentAsks {
         }));
     }
 
-    fn ask(&mut self, parent: &ParentQuestions, id: HostInputId, request: HostInputRequest) {
+    fn ask(&mut self, parent: &ParentInput, id: HostInputId, request: HostInputRequest) {
         let token = CancellationToken::new();
         self.tokens
             .insert(AskId::Question(id.clone()), token.clone());

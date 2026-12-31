@@ -33,7 +33,7 @@ mod view;
 
 pub(super) use child::{run_child, ChildRun, ChildSession};
 pub use reporter::RunReporter;
-pub use view::{HeadlessView, ParentQuestions};
+pub use view::{HeadlessView, ParentInput};
 
 /// What stops a headless prompt before it ends on its own. Signals are
 /// installed before the run is observable; see `shutdown_signal.rs`. The

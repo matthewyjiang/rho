@@ -1,10 +1,9 @@
-//! Takes the approvals and questions a session's subagents ask, whether or not a turn
-//! runs.
+//! Takes a session's subagent approvals and questions, with or without a turn.
 //!
 //! A subagent outlives the turn that started it and may ask long after, so
-//! the session, not the turn, owns its subagents' question queue. One
+//! the session, not the turn, owns its subagents' input queue. One
 //! watcher per loaded session, started as the session is added, opens each
-//! question as an input request of the session (`inputs`, [`Asker::Subagent`],
+//! ask as an input request of the session (`inputs`, [`Asker::Subagent`],
 //! naming the subagent)
 //! and gives the subagent whatever answer a client sends. No turn starts
 //! and the model is not called: the subagent goes on with the answer, and
@@ -31,8 +30,8 @@ use rho_sessions::app::{
 };
 
 /// A session's side of its watcher.
-pub(super) struct ChildQuestions {
-    /// The queue the session's subagents ask on, until the watcher takes it.
+pub(super) struct ChildInputs {
+    /// The queue the session's subagents use, until the watcher takes it.
     asked: Mutex<Option<mpsc::Receiver<SubagentHostInputRequest>>>,
     /// Tells the session's hooks a question waits (#1721).
     hooks: HookDispatcher,
@@ -40,11 +39,11 @@ pub(super) struct ChildQuestions {
     dropped: CancellationToken,
 }
 
-impl ChildQuestions {
-    /// Takes over the questions of the subagents of the session `runtime`
+impl ChildInputs {
+    /// Takes over the requests of the subagents of the session `runtime`
     /// runs, now and after any rebind, when a person can be asked.
     pub(super) fn of(runtime: &mut SessionRuntime) -> Option<Self> {
-        let asked = runtime.host_takes_child_questions()?;
+        let asked = runtime.host_takes_child_inputs()?;
         Some(Self {
             asked: Mutex::new(Some(asked)),
             hooks: runtime.hooks(),
@@ -52,11 +51,10 @@ impl ChildQuestions {
         })
     }
 
-    /// Takes over the questions of the subagents of the tools a session
-    /// serves the agent of another runtime that runs it, `served`, when its
-    /// clients show questions.
+    /// Takes over the requests of the subagents of the tools a session
+    /// serves the agent of another runtime that runs it, `served`.
     pub(super) fn served(served: &mut ServedTools) -> Option<Self> {
-        let asked = served.take_child_questions()?;
+        let asked = served.take_child_inputs()?;
         Some(Self {
             asked: Mutex::new(Some(asked)),
             hooks: served.hook_dispatcher(),
@@ -65,20 +63,20 @@ impl ChildQuestions {
     }
 }
 
-impl Drop for ChildQuestions {
+impl Drop for ChildInputs {
     fn drop(&mut self) {
         self.dropped.cancel();
     }
 }
 
 impl Sessions {
-    /// Starts `session`'s watcher, if it takes its subagents' questions.
+    /// Starts `session`'s watcher, if it takes its subagents' requests.
     /// Call once, as the session is added.
-    pub(super) fn watch_child_questions(&self, session: &Arc<LoadedSession>) {
-        let Some(questions) = &session.child_questions else {
+    pub(super) fn watch_child_inputs(&self, session: &Arc<LoadedSession>) {
+        let Some(inputs) = &session.child_inputs else {
             return;
         };
-        let Some(asked) = questions
+        let Some(asked) = inputs
             .asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -86,13 +84,13 @@ impl Sessions {
         else {
             return;
         };
-        let watcher = take_questions(
+        let watcher = take_inputs(
             Arc::downgrade(session),
             session.id.clone(),
             asked,
-            questions.hooks.clone(),
+            inputs.hooks.clone(),
         );
-        let dropped = questions.dropped.clone();
+        let dropped = inputs.dropped.clone();
         tokio::spawn(async move {
             tokio::select! {
                 () = dropped.cancelled() => {}
@@ -102,16 +100,16 @@ impl Sessions {
     }
 }
 
-/// Opens each question arriving on `asked` as an input request of
+/// Opens each request arriving on `asked` as an input request of
 /// `session`, and gives its subagent the answer, until the session is gone.
-async fn take_questions(
+async fn take_inputs(
     session: Weak<LoadedSession>,
     id: SessionId,
     mut asked: mpsc::Receiver<SubagentHostInputRequest>,
     hooks: HookDispatcher,
 ) {
     // Where the session's input requests send the answers to these
-    // questions, as a turn's go to the turn.
+    // requests, as a turn's go to the turn.
     let (control, mut answers) = mpsc::unbounded_channel();
     let mut open = OpenChildQuestions::default();
     // The children each number approvals from zero. Give them distinct

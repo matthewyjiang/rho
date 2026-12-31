@@ -145,8 +145,8 @@ pub enum InputAsker {
     /// request.
     #[default]
     Turn,
-    /// A subagent, which outlives the turn that started it: only the
-    /// subagent withdraws the request, and cancelling the turn does not.
+    /// A subagent, which outlives the turn that started it. Cancelling the
+    /// turn withdraws pending approvals but leaves questions open.
     Subagent,
     /// The session itself, asking without waiting: a session that reports
     /// to the session that started it asks, ends its turn, and takes the
@@ -760,7 +760,8 @@ impl From<SessionAnswerParams> for SessionAnswerQuery {
 pub enum InputAnswer {
     /// Approve this one use of the capability.
     AllowOnce,
-    /// Approve this exact use for the rest of the session.
+    /// Approve this exact use for the rest of the session. For a subagent,
+    /// only the asking run remembers the approval.
     AllowForSession,
     /// Refuse it; the tool learns `reason`, or that the user denied it.
     Deny {

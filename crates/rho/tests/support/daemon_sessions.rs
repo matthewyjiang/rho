@@ -2218,7 +2218,15 @@ async fn subagent_approvals_are_withdrawn_on_stop() {
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("supervised");
     let client = sandbox.start_daemon("tool-call").await;
-    let session = sandbox.new_session(&client).await;
+    let session = sandbox
+        .new_session_with_setup(
+            &client,
+            SessionSetup {
+                without: [rho_protocol::SessionPart::Questions].into(),
+                ..SessionSetup::default()
+            },
+        )
+        .await;
     let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     sandbox
         .prompt_tool_call(&client, &session, &delegate_write("note.txt"))

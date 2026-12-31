@@ -680,20 +680,17 @@ fn linked_subagent<'a>(events: impl IntoIterator<Item = &'a SessionEvent>) -> Op
 async fn a_served_agent_call_links_its_subagent_live_and_on_replay() {
     let sandbox = Sandbox::new();
     let environment = fake_claude_playing(&sandbox, "session_tools_agent.json");
-    sandbox.set_permission_mode("bypass");
-    // The subagent's `cat gate` blocks reading it until the test writes it.
-    let gate = gate(&sandbox);
+    sandbox.set_permission_mode("supervised");
+    std::fs::write(sandbox.workspace.join("gate"), "go\n").unwrap();
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
     let session = new_claude_session(&sandbox, &client, environment.clone()).await;
     let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
 
     prompt(&client, &session, "Delegate.", &environment).await;
-    live.read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
-        .await;
+    // The Rho child waits on Claude's session for permission to run `cat gate`.
+    let approval = next_input(&mut live).await;
     let state = settled_job(&sandbox, &client, &session).await.state;
-    // The subagent ends once the gate is written, after the turn, so the
-    // daemon's kill leaves nothing of it reading the gate.
-    std::fs::write(&gate, "go\n").expect("the subagent reads the gate");
+    answer(&client, &session, &approval, InputAnswer::AllowOnce).await;
     live.read_until(|event| match event {
         SessionEvent::Background { work } => work
             .iter()
@@ -702,6 +699,11 @@ async fn a_served_agent_call_links_its_subagent_live_and_on_replay() {
     })
     .await;
     let shown = linked_subagent(live.leave().await.iter().map(|(_, event)| event));
+    assert!(matches!(approval.ask, Ask::Approval(_)));
+    assert_eq!(
+        approval.subagent.as_ref().map(|child| &child.run),
+        shown.as_ref().map(|child| &child.run)
+    );
     // Killed, as a crash would: the next daemon reopens the session from
     // its file and its journal.
     drop(client);
