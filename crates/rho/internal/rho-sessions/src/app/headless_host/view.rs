@@ -169,7 +169,8 @@ impl<'a> HeadlessView<'a> {
                 biased;
                 Some((key, answer)) = asked.pending.next() => {
                     asked.tokens.remove(&key);
-                    if let (AskId::Question(id), Some(reporter)) = (key, self.reporter.as_deref_mut()) {
+                    if let (AskId::Question(id), Some(reporter)) = (key, self.reporter.as_deref_mut())
+                    {
                         reporter.question_closed(&id);
                     }
                     let _ = control.send(answer);
@@ -470,7 +471,9 @@ impl ParentAsks {
         let asking = parent.slot.asking();
         self.pending.push(Box::pin(async move {
             let decision = tokio::select! {
-                decision = bridge.approve(asker, request) => decision.unwrap_or_else(cancelled_approval),
+                decision = bridge.approve(asker, request) => {
+                    decision.unwrap_or_else(cancelled_approval)
+                }
                 () = token.cancelled() => cancelled_approval(),
             };
             drop(asking);

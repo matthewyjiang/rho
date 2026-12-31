@@ -241,13 +241,13 @@ impl SubagentHostInputBridge {
                 source: None,
             })?;
         let (response_tx, response_rx) = oneshot::channel();
-        let pending = ChildQuestion {
+        let pending = SubagentHostInputRequest::Question(ChildQuestion {
             asker,
             request,
             response: response_tx,
-        };
+        });
         tokio::select! {
-            result = sender.send(SubagentHostInputRequest::Question(pending)) => result.map_err(|_| Error::Interrupted {
+            result = sender.send(pending) => result.map_err(|_| Error::Interrupted {
                 message: "parent session stopped accepting delegated questionnaires".into(),
                 source: None,
             })?,

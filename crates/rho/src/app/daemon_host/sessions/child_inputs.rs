@@ -129,7 +129,9 @@ async fn take_inputs(
                         let id = ApprovalId::nth(next);
                         next += 1;
                         approvals.insert(id, response);
-                        session.change_inputs(|inputs| inputs.open_child_approval(&control, id, &asker, &request));
+                        session.change_inputs(|inputs| {
+                            inputs.open_child_approval(&control, id, &asker, &request);
+                        });
                         continue;
                     }
                 };
@@ -157,7 +159,9 @@ async fn take_inputs(
                         }
                     }
                     Some(TurnControl::RespondApproval { id, decision }) => {
-                        if let Some(reply) = approvals.remove(&id) { let _ = reply.send(decision); }
+                        if let Some(reply) = approvals.remove(&id) {
+                            let _ = reply.send(decision);
+                        }
                     }
                     Some(
                         TurnControl::AnswerPlan { .. }
@@ -169,12 +173,16 @@ async fn take_inputs(
             }
             abandoned = std::future::poll_fn(|cx| {
                 for (id, reply) in &mut approvals {
-                    if reply.poll_closed(cx).is_ready() { return std::task::Poll::Ready(*id); }
+                    if reply.poll_closed(cx).is_ready() {
+                        return std::task::Poll::Ready(*id);
+                    }
                 }
                 std::task::Poll::Pending
             }) => {
                 approvals.remove(&abandoned);
-                let Some(session) = session.upgrade() else { return; };
+                let Some(session) = session.upgrade() else {
+                    return;
+                };
                 session.change_inputs(|inputs| inputs.withdraw_approval(&control, abandoned));
             }
             // Its subagent stopped waiting, as one the parent stopped does.
