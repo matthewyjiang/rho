@@ -35,9 +35,7 @@ use rho_bot::{Asker, BotSession};
 use rho_sessions::{
     app::{
         prompt_content::{Prompt, PromptContext},
-        session_commands::{
-            self, BuiltInCommand, CommandScope, CommandSet, Hosting, PromptCommand,
-        },
+        session_commands::{self, CommandScope, PromptCommand},
         session_events::outcome,
         session_runtime::{
             model_scoped_config, turn_error, CancelCause, SessionRuntime, Turn, TurnOutcome,
@@ -65,21 +63,6 @@ pub(super) enum PromptStart {
     /// or failed.
     Ended(wire::TurnOutcome),
 }
-
-/// The commands a daemon session runs, which its menu lists too: every
-/// command a session host runs, so the TUI's own commands are the only ones
-/// it refuses.
-pub(in crate::app) const DAEMON_COMMANDS: CommandSet = CommandSet {
-    built_ins: &[
-        BuiltInCommand::Compact,
-        BuiltInCommand::Handoff,
-        BuiltInCommand::Init,
-        BuiltInCommand::CreateAgent,
-    ],
-    workflows: Hosting::Runs,
-    agents: Hosting::Runs,
-    sessions_label: "daemon sessions",
-};
 
 /// How a prompt's turn ran, before the daemon records its end: a model
 /// turn and a command that ran to its end both complete with an outcome.

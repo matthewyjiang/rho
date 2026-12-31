@@ -108,8 +108,8 @@ use jobs::JobRegistry;
 use logins::Logins;
 use machine_update::Daemon;
 use runtime_installs::RuntimeInstalls;
+pub(super) use sessions::UNLOAD_IDLE_AFTER;
 use sessions::{Pass, Prune, Sessions};
-pub(super) use sessions::{DAEMON_COMMANDS, UNLOAD_IDLE_AFTER};
 use upgrade::Upgrades;
 use work::Work;
 
@@ -332,19 +332,6 @@ impl DaemonHost {
     pub(super) async fn prune_worktrees_daily(&self) {
         self.sessions.prune_worktrees_daily().await;
     }
-}
-
-/// The commands a new daemon session in `cwd`, on the process config
-/// `config`, lists as it opens, before its MCP servers connect: with the
-/// tools `capabilities` grants its agent, none for an agent on another
-/// runtime. Reads the files, so not for a runtime thread.
-pub(crate) fn new_session_commands(
-    cwd: &Path,
-    capabilities: Option<&rho_sessions::agent::AgentCapabilities>,
-    config: &rho_sessions::config::Config,
-) -> Vec<rho_protocol::SessionCommand> {
-    rho_sessions::app::session_options::CommandMenu::new_session(cwd, capabilities, DAEMON_COMMANDS)
-        .list(config)
 }
 
 impl Service for DaemonHost {

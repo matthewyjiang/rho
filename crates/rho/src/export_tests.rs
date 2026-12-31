@@ -14,7 +14,7 @@ fn rendered(export: &SessionExport, options: TranscriptOptions) -> String {
 }
 
 const FULL: TranscriptOptions = TranscriptOptions {
-    format: ExportFormat::Html,
+    format: RenderFormat::Html,
     images: true,
     tools: true,
     timestamps: true,
@@ -249,7 +249,7 @@ fn markdown_and_json_export_and_overwrite_guard() {
     let markdown = rendered(
         &export,
         TranscriptOptions {
-            format: ExportFormat::Markdown,
+            format: RenderFormat::Markdown,
             ..FULL
         },
     );
@@ -263,7 +263,7 @@ fn markdown_and_json_export_and_overwrite_guard() {
     let markdown = rendered(
         &export_with_messages(vec![message(Message::user_text(eve))]),
         TranscriptOptions {
-            format: ExportFormat::Markdown,
+            format: RenderFormat::Markdown,
             ..FULL
         },
     );
@@ -426,9 +426,9 @@ fn shareable_transcripts_apply_independent_filters_before_rendering() {
         message(tool_result("orphan", "orphan-marker")),
     ]);
     for format in [
-        ExportFormat::Html,
-        ExportFormat::Markdown,
-        ExportFormat::Json,
+        RenderFormat::Html,
+        RenderFormat::Markdown,
+        RenderFormat::Json,
     ] {
         for flags in 0..8 {
             let (images, tools, timestamps) = (flags & 1 != 0, flags & 2 != 0, flags & 4 != 0);
@@ -441,13 +441,17 @@ fn shareable_transcripts_apply_independent_filters_before_rendering() {
                     timestamps,
                 },
             );
-            if format == ExportFormat::Html {
+            if format == RenderFormat::Html {
                 assert_eq!(doc.matches("<section id=").count(), 2);
             }
             let marker = match format {
-                ExportFormat::Html => "<time",
-                ExportFormat::Markdown => &format_datetime(1_700_000_050),
-                ExportFormat::Json => "1700000050",
+                RenderFormat::Html => "<time",
+                RenderFormat::Markdown => &chrono::DateTime::from_timestamp(1_700_000_050, 0)
+                    .unwrap()
+                    .with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string(),
+                RenderFormat::Json => "1700000050",
             };
             for (needle, present) in [
                 ("visible-prompt", true),
@@ -486,9 +490,9 @@ fn shareable_transcripts_apply_independent_filters_before_rendering() {
 fn bounded_sink_failure_propagates_in_every_format() {
     let export = export_with_messages(vec![message(Message::user_text("a complete sentence"))]);
     for format in [
-        ExportFormat::Html,
-        ExportFormat::Markdown,
-        ExportFormat::Json,
+        RenderFormat::Html,
+        RenderFormat::Markdown,
+        RenderFormat::Json,
     ] {
         let options = TranscriptOptions { format, ..FULL };
         let mut short = vec![0; rendered(&export, options).len() - 1];

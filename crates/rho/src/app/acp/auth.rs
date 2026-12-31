@@ -29,6 +29,7 @@ use rho_protocol::{
     AuthSummary, ClientEnvironment, LoginId, LoginOutcome,
 };
 use rho_providers::auth::{browser::BrowserAvailability, login_prompt::LoginPrompt};
+use rho_sessions::app::session_options::confirms_sign_in;
 use tokio::{
     sync::{mpsc, watch},
     task::JoinHandle,
@@ -39,7 +40,7 @@ use super::{
     host_features::{HostFeatures, Turns},
     AcpClientPort, Adapter,
 };
-use crate::app::login::{self, drive, relay_wire};
+use crate::app::login::{drive, relay_wire};
 use rho_daemon_link::daemon_client::{Daemon, LoginEvent};
 use rho_sessions::{
     agent::{AgentCatalog, DEFAULT_AGENT_ID},
@@ -59,7 +60,7 @@ use rho_sessions::{
 pub(super) fn methods(auths: &[AuthSummary], features: HostFeatures) -> Vec<AuthMethod> {
     auths
         .iter()
-        .filter(|summary| login::confirms_sign_in(&summary.auth))
+        .filter(|summary| confirms_sign_in(&summary.auth))
         .filter_map(|summary| {
             let id = summary.auth.clone();
             let label = summary.label.clone();
