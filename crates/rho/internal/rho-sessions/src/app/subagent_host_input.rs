@@ -183,11 +183,11 @@ impl SubagentHostInputBridge {
         });
     }
 
-    /// How many questionnaires a parent's queue holds before a child's
+    /// How many requests a parent's queue holds before a child's
     /// request waits for room.
     const QUEUE_CAPACITY: usize = HOST_INPUT_QUEUE_CAPACITY;
 
-    /// A parent's queue of the questionnaires: the side a manager sends
+    /// A parent's queue of the requests: the side a manager sends
     /// them to (`SubagentManager::bind_host_input_to`), and the side its
     /// host takes them from.
     pub fn queue() -> (
@@ -235,7 +235,8 @@ impl SubagentHostInputBridge {
     ) -> Result<HostInputResponse, Error> {
         let sender = self
             .parent()
-            .clone()
+            .as_ref()
+            .map(|parent| parent.sender.clone())
             .ok_or_else(|| Error::InvalidConfiguration {
                 message: "delegated agent questionnaires require an interactive parent session"
                     .into(),
@@ -248,7 +249,7 @@ impl SubagentHostInputBridge {
             response: response_tx,
         };
         tokio::select! {
-            result = sender.sender.send(SubagentHostInputRequest::Question(pending)) => result.map_err(|_| Error::Interrupted {
+            result = sender.send(SubagentHostInputRequest::Question(pending)) => result.map_err(|_| Error::Interrupted {
                 message: "parent session stopped accepting delegated questionnaires".into(),
                 source: None,
             })?,

@@ -123,6 +123,16 @@ async fn approvals_reach_the_host_only_when_it_answers_them() {
             },
         ),
         (
+            "delegated to a listening parent",
+            ApprovalPolicy::Parent(Away::default()),
+            Outcome {
+                host_asked: true,
+                allowed: Some(true),
+                takes_network_path: Some(cfg!(unix)),
+                plan_exit: false,
+            },
+        ),
+        (
             "unattended alone",
             ApprovalPolicy::Unattended(UnattendedApprovals::Alone),
             Outcome {

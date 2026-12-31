@@ -2125,6 +2125,16 @@ async fn deleting_a_session_deletes_its_external_runs_sessions() {
     );
 }
 
+fn delegate_write(path: &str) -> serde_json::Value {
+    let write = serde_json::json!({
+        "id": "edit", "name": "write", "arguments": {"path": path, "content": "approved"},
+    });
+    serde_json::json!({
+        "id": path, "name": "agent",
+        "arguments": {"agent_id": "default", "prompt": write.to_string()},
+    })
+}
+
 // Covers: two children sharing one slot can both ask, outlive their parent's
 // turn and receive different decisions in reverse order from another client.
 // Owner: daemon subagent inputs.
@@ -2133,52 +2143,49 @@ async fn subagent_approvals_wait_independently_after_the_turn() {
     let sandbox = Sandbox::new();
     sandbox.set_config("supervised", "agent_concurrency = 1\n");
     let client = sandbox.start_daemon("tool-call").await;
-    let session = sandbox.new_session(&client).await;
-    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    let delegate = |path: &str| {
-        let write = serde_json::json!({
-            "id": "edit", "name": "write", "arguments": {"path": path, "content": "approved"},
-        });
-        serde_json::json!({
-            "id": path, "name": "agent",
-            "arguments": {"agent_id": "default", "prompt": write.to_string()},
-        })
-    };
-    let calls = serde_json::json!([delegate("first.txt"), delegate("second.txt")]);
+    // As in the TUI, the parent can end its turn before the children finish.
+    let session = sandbox
+        .new_session_with_setup(
+            &client,
+            SessionSetup {
+                idle_wake: rho_protocol::IdleWake::Turn,
+                ..SessionSetup::default()
+            },
+        )
+        .await;
+    let calls = serde_json::json!([delegate_write("first.txt"), delegate_write("second.txt")]);
     sandbox.prompt_tool_call(&client, &session, &calls).await;
-    let mut requests = Vec::new();
-    let mut ended = false;
-    while !ended || requests.len() < 2 {
-        live.read_until(|_| true).await;
-        match &live.events.last().unwrap().1 {
-            SessionEvent::TurnEnded { .. } => ended = true,
-            SessionEvent::InputRequested { request } => {
-                let Ask::Approval(ApprovalAsk {
-                    operation: Operation::WritePath { path, .. },
-                    ..
-                }) = &request.ask
-                else {
-                    panic!("expected a write approval: {request:?}");
-                };
-                requests.push((
-                    request.id,
-                    request.subagent.as_ref().unwrap().run.clone(),
-                    path.clone(),
-                ));
-            }
-            _ => {}
-        }
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    live.read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    while live
+        .events
+        .iter()
+        .filter(|(_, event)| matches!(event, SessionEvent::InputRequested { .. }))
+        .count()
+        < 2
+    {
+        live.read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
+            .await;
     }
     let (later, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    assert_eq!(attached.inputs.len(), 2);
-    let [(deny, first, denied), (allow, second, allowed)] = &requests[..] else {
-        unreachable!()
+    let [deny, allow] = &attached.inputs[..] else {
+        panic!("expected two approvals: {:?}", attached.inputs)
     };
-    assert_ne!(first, second);
+    let path = |request: &InputRequest| match &request.ask {
+        Ask::Approval(ApprovalAsk {
+            operation: Operation::WritePath { path, .. },
+            ..
+        }) => path.clone(),
+        ask => panic!("expected a write approval: {ask:?}"),
+    };
+    let first = deny.subagent.as_ref().unwrap();
+    let second = allow.subagent.as_ref().unwrap();
+    assert_ne!(first.run, second.run);
     answer(
         &later.client,
         &session,
-        *allow,
+        allow.id,
         InputAnswer::AllowForSession,
     )
     .await
@@ -2186,26 +2193,52 @@ async fn subagent_approvals_wait_independently_after_the_turn() {
     answer(
         &later.client,
         &session,
-        *deny,
+        deny.id,
         InputAnswer::Deny { reason: None },
     )
     .await
     .unwrap();
-    sandbox
-        .poll_until("both children to finish", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
-            (jobs
-                .jobs
-                .iter()
-                .filter(|job| job.kind == JobKind::Subagent && job.state == JobState::Completed)
-                .count()
-                == 2)
-                .then_some(())
-        })
-        .await;
+    for child in [first, second] {
+        settled_job(&sandbox, &client, child.session.as_ref().unwrap()).await;
+    }
     assert_eq!(
-        (std::fs::read_to_string(allowed).ok(), denied.exists()),
+        (
+            std::fs::read_to_string(path(allow)).ok(),
+            path(deny).exists()
+        ),
         (Some("approved".into()), false)
+    );
+}
+
+// Covers: a stop while the parent waits for a child must invalidate the
+// child's pending write, including an answer from a stale client.
+// Owner: daemon session cancellation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subagent_approvals_are_withdrawn_on_stop() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("supervised");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    sandbox
+        .prompt_tool_call(&client, &session, &delegate_write("note.txt"))
+        .await;
+    live.read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
+        .await;
+    let Some((_, SessionEvent::InputRequested { request })) = live.events.last() else {
+        unreachable!()
+    };
+    let id = request.id;
+    client
+        .request::<SessionCancel>(&SessionCancelParams {
+            session: session.clone(),
+        })
+        .await
+        .unwrap();
+    live.read_until(|event| matches!(event, SessionEvent::InputResolved { id: closed, resolution: Resolution::Withdrawn } if *closed == id)).await;
+    assert_eq!(
+        answer(&client, &session, id, InputAnswer::AllowOnce).await,
+        Err(Some(ErrorCode::InputNotOpen))
     );
 }
 

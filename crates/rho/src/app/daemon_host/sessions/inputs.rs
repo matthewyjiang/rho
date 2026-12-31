@@ -1,6 +1,6 @@
 //! A session's open input requests (#1660): the approvals, plan approvals,
-//! secret asks, and questions its turn waits on a person for, the questions its
-//! subagents ask (see `child_questions`), and those it asks without waiting
+//! secret asks, and questions its turn waits on a person for, the requests its
+//! subagents make (see `child_questions`), and those it asks without waiting
 //! (see `self_questions`), in the daemon rather than in any client.
 //!
 //! Whoever asks opens and withdraws requests through its events; any client
@@ -59,6 +59,7 @@ use super::{
 
 mod asks;
 mod bot_approvals;
+mod child_approvals;
 
 pub(super) use bot_approvals::Answered;
 
@@ -335,40 +336,6 @@ impl Inputs {
             Asker::Session(question) => Some(question),
             Asker::Turn | Asker::Subagent(_) => None,
         }
-    }
-
-    pub(super) fn open_child_approval(
-        &mut self,
-        control: &mpsc::UnboundedSender<TurnControl>,
-        id: ApprovalId,
-        asker: &rho_sessions::app::subagent_host_input::ChildAsker,
-        request: &rho_sdk::ApprovalRequest,
-    ) {
-        let mut ask = asks::approval(request);
-        ask.reason = format!(
-            "Subagent {}: a session approval applies only to this run. {}",
-            asker.label(),
-            ask.reason
-        );
-        self.open(
-            Asker::Subagent(asker.wire()),
-            control,
-            Waiting::Approval(id),
-            wire::Ask::Approval(ask),
-            request.tool_call_id().map(wire_tool_call),
-            SystemTime::now(),
-        );
-    }
-
-    pub(super) fn withdraw_approval(
-        &mut self,
-        control: &mpsc::UnboundedSender<TurnControl>,
-        id: ApprovalId,
-    ) {
-        self.withdraw(
-            control,
-            |waiting| matches!(waiting, Waiting::Approval(open) if *open == id),
-        );
     }
 
     /// Opens the turn's approval `id` for a tool call of an agent on

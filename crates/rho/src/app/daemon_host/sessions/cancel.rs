@@ -11,6 +11,7 @@ use super::{
     super::jobs::TurnEnd,
     engine::Engine,
     held_context::UnsentContext,
+    inputs::Inputs,
     queued::Queued,
     reopen::parse_session,
     turn::{DaemonView, TurnInput},
@@ -86,12 +87,13 @@ impl LoadedSession {
     /// the turn lock, so a message sent from here on is one sent after the
     /// stop. Does nothing when `only` names a turn that is not the one under
     /// way.
-    fn stop(&self, only: Option<&TurnId>) {
+    fn stop(self: &Arc<Self>, only: Option<&TurnId>) {
         let mut turn = self.turn();
         if only.is_some() && turn.active.as_ref() != only {
             return;
         }
         self.stop_under(&mut turn);
+        self.change_inputs(Inputs::cancel_child_approvals);
     }
 
     /// Stops the session as a client does, and has the results of its work
