@@ -1,8 +1,8 @@
-#[cfg(not(windows))]
 use rho_daemon_link::{
     scoop::ScoopInstallScope,
     version::{parse_version, version_is_newer},
 };
+#[cfg(not(windows))]
 use std::process::Stdio;
 use std::{
     path::{Path, PathBuf},
