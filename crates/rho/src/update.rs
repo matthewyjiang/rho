@@ -1,6 +1,7 @@
 use rho_daemon_link::{
+    release_lookup::{latest_release_tag, release_tag_to_version, ARCHIVE, CRATE_NAME},
     scoop::ScoopInstallScope,
-    version::{parse_version, version_is_newer},
+    version::version_is_newer,
 };
 use std::{
     path::{Path, PathBuf},
@@ -24,8 +25,6 @@ use tokio::process::Command;
 mod check;
 #[path = "update_in_place.rs"]
 mod in_place;
-#[path = "update_lookup.rs"]
-mod lookup;
 #[path = "update_scoop.rs"]
 mod scoop;
 pub(crate) use scoop::ScoopFolder;
@@ -35,13 +34,10 @@ pub(crate) use check::UpdateCheck;
 #[cfg(windows)]
 pub(crate) use in_place::remove_update_leftovers;
 pub(crate) use in_place::{hold_swaps, process_runs, verify_checksum};
-pub(crate) use lookup::{latest_release_tag, redirected_tag, LookupError};
 pub(crate) use unattended::{
     check_unattended, is_copy, scoop_rho_of_copy, update_unattended, Lands, Unattended,
 };
 
-const CRATE_NAME: &str = "rho-coding-agent";
-const RELEASE_TAG_PREFIX: &str = "rho-coding-agent-v";
 const PACMAN_PACKAGE_TARGET: &str = "mjiang-extras/rho-coding-agent";
 const DNF_PACKAGE: &str = "rho-coding-agent";
 const SCOOP_PACKAGE: &str = "rho";
@@ -168,7 +164,7 @@ impl InstallMethod {
     /// update is a switch to the installer. Elsewhere, as on an Intel Mac,
     /// Cargo builds the release from its tag.
     fn leaves_cargo(self) -> bool {
-        self == Self::Cargo && lookup::ARCHIVE.is_some()
+        self == Self::Cargo && ARCHIVE.is_some()
     }
 
     /// Where this method's update puts the new rho, which decides whether
@@ -371,7 +367,7 @@ impl Lookups {
             })?,
         };
         if tool == MISE_CRATES_IO_TOOL {
-            let instead = if lookup::ARCHIVE.is_some() {
+            let instead = if ARCHIVE.is_some() {
                 format!("Switch to rho's GitHub releases: mise use -g 'github:matthewyjiang/rho[version_prefix=rho-coding-agent-v]' && mise unuse -g {tool}")
             } else {
                 "Build it from source: https://matthewyjiang.github.io/rho/installation#build-from-source".to_owned()
@@ -809,13 +805,6 @@ fn powershell_quote(value: &str) -> String {
 #[cfg(windows)]
 fn powershell_quote_path(path: &Path) -> String {
     powershell_quote(&path.to_string_lossy())
-}
-
-pub(crate) fn release_tag_to_version(tag: &str) -> Option<String> {
-    let version = tag.strip_prefix(RELEASE_TAG_PREFIX)?.trim();
-    parse_version(version)
-        .is_some()
-        .then(|| version.to_string())
 }
 
 #[cfg(test)]

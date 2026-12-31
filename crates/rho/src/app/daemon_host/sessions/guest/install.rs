@@ -19,6 +19,7 @@ use std::{
 };
 
 use reqwest::{redirect, StatusCode};
+use rho_daemon_link::release_lookup::{redirected_tag, LookupError};
 use rho_protocol::{ErrorCode, RpcError};
 use rho_sdk::CancellationToken;
 use tokio::sync::Mutex;
@@ -29,7 +30,7 @@ use crate::{
         installs::{Install, Installs},
         machine::failed,
     },
-    update::{redirected_tag, verify_checksum, LookupError},
+    update::verify_checksum,
 };
 
 /// Where every pack comes from: a call names no address.

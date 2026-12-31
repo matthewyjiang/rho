@@ -25,12 +25,10 @@ use bytes::Bytes;
 use sha2::{Digest, Sha256};
 
 use super::{Report, UpdateInfo};
-use rho_daemon_link::daemon;
+use rho_daemon_link::{daemon, release_lookup::WINDOWS_ARCHIVE};
 
 const RELEASE_DOWNLOAD_URL: &str = "https://github.com/matthewyjiang/rho/releases/download";
-/// The archive each release publishes for Windows, as `install.ps1` names it.
-pub(super) const ARCHIVE: &str = "rho-x86_64-pc-windows-msvc.zip";
-/// The executable in [`ARCHIVE`].
+/// The executable in [`WINDOWS_ARCHIVE`].
 const ARCHIVE_EXECUTABLE: &str = "rho.exe";
 
 /// How long connecting to GitHub may take: as long as the release
@@ -57,7 +55,7 @@ pub(super) async fn update(
 
 /// The verified `rho.exe` of release `tag`.
 async fn fetch(tag: &str, report: &mut impl Report) -> anyhow::Result<Vec<u8>> {
-    let url = format!("{RELEASE_DOWNLOAD_URL}/{tag}/{ARCHIVE}");
+    let url = format!("{RELEASE_DOWNLOAD_URL}/{tag}/{WINDOWS_ARCHIVE}");
     report.say(&format!("downloading {url}"));
     let client = crate::reqwest_client_builder()
         .user_agent("rho-coding-agent")

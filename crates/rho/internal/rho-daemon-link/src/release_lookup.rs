@@ -18,12 +18,18 @@ use reqwest::{
 };
 use serde::Deserialize;
 
-use super::{release_tag_to_version, CRATE_NAME};
+use crate::version::parse_version;
+
+pub const CRATE_NAME: &str = "rho-coding-agent";
+const RELEASE_TAG_PREFIX: &str = "rho-coding-agent-v";
+
+/// The archive each release publishes for Windows, as `install.ps1` names it.
+pub const WINDOWS_ARCHIVE: &str = "rho-x86_64-pc-windows-msvc.zip";
 
 /// The archive of a release that runs on this machine, as `release-please.yml`
 /// uploads it, next to its `.sha256`. `None` where rho publishes none and is
 /// built from source.
-pub(super) const ARCHIVE: Option<&str> = if cfg!(all(
+pub const ARCHIVE: Option<&str> = if cfg!(all(
     target_os = "linux",
     target_arch = "x86_64",
     target_env = "gnu"
@@ -32,7 +38,7 @@ pub(super) const ARCHIVE: Option<&str> = if cfg!(all(
 } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     Some("rho-aarch64-apple-darwin.tar.gz")
 } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-    Some(super::in_place::ARCHIVE)
+    Some(WINDOWS_ARCHIVE)
 } else {
     None
 };
@@ -50,7 +56,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Why no release could be found, as a sentence for the person who asked:
 /// what is wrong, and what to do. rho-ui shows it as it is.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum LookupError {
+pub enum LookupError {
     #[error("Can't reach GitHub ({0}). Check this machine's internet connection, proxy or firewall, then try again")]
     Unreachable(String),
     /// `until` is when GitHub answers again, in Unix seconds, if it said so.
@@ -72,7 +78,7 @@ impl From<reqwest::Error> for LookupError {
 
 /// The tag of the release that a repository's "latest release" page
 /// redirects to, as `answer` to a request that follows no redirect names it.
-pub(crate) fn redirected_tag(answer: &Response) -> Option<&str> {
+pub fn redirected_tag(answer: &Response) -> Option<&str> {
     let location = answer.headers().get(LOCATION)?.to_str().ok()?;
     location.rsplit('/').next()
 }
@@ -80,7 +86,7 @@ pub(crate) fn redirected_tag(answer: &Response) -> Option<&str> {
 impl LookupError {
     /// Why a request failed with `error`, where `limit` is the time it had
     /// for what it was doing.
-    pub(crate) fn of(error: &reqwest::Error, limit: Duration) -> Self {
+    pub fn of(error: &reqwest::Error, limit: Duration) -> Self {
         if error.is_timeout() {
             return Self::Unreachable(format!("no answer within {} s", limit.as_secs()));
         }
@@ -99,7 +105,7 @@ impl LookupError {
     }
 
     /// Why `answer`, whose status says it is none, gives nothing.
-    pub(crate) fn answered_by(answer: &Response) -> Self {
+    pub fn answered_by(answer: &Response) -> Self {
         Self::answered(
             answer.status(),
             answer.headers(),
@@ -155,8 +161,16 @@ struct Repository {
     archive: Option<&'static str>,
 }
 
+/// The version of the rho release tagged `tag`, if it is one's.
+pub fn release_tag_to_version(tag: &str) -> Option<String> {
+    let version = tag.strip_prefix(RELEASE_TAG_PREFIX)?.trim();
+    parse_version(version)
+        .is_some()
+        .then(|| version.to_string())
+}
+
 /// The tag of the newest complete rho release.
-pub(crate) async fn latest_release_tag() -> Result<String, LookupError> {
+pub async fn latest_release_tag() -> Result<String, LookupError> {
     Repository {
         website: "https://github.com/matthewyjiang/rho".to_owned(),
         api: "https://api.github.com/repos/matthewyjiang/rho".to_owned(),
@@ -170,9 +184,15 @@ impl Repository {
     async fn latest_tag(&self) -> Result<String, LookupError> {
         match tokio::time::timeout(REQUEST_TIMEOUT, self.tag_from_website()).await {
             Ok(Ok(Some(tag))) => return Ok(tag),
-            Ok(Ok(None)) => tracing::debug!("GitHub's website named no complete rho release"),
-            Ok(Err(error)) => tracing::debug!(%error, "GitHub's website did not answer"),
-            Err(_) => tracing::debug!("GitHub's website did not answer in time"),
+            Ok(Ok(None)) => {
+                tracing::debug!(target: "rho_coding_agent::update::lookup", "GitHub's website named no complete rho release")
+            }
+            Ok(Err(error)) => {
+                tracing::debug!(target: "rho_coding_agent::update::lookup", %error, "GitHub's website did not answer")
+            }
+            Err(_) => {
+                tracing::debug!(target: "rho_coding_agent::update::lookup", "GitHub's website did not answer in time")
+            }
         }
         self.tag_from_api().await
     }
@@ -236,7 +256,7 @@ impl Repository {
 }
 
 fn client(redirects: redirect::Policy) -> reqwest::Result<Client> {
-    crate::reqwest_client_builder()
+    rho_sessions::tls::reqwest_client_builder()
         .user_agent(CRATE_NAME)
         .redirect(redirects)
         .timeout(REQUEST_TIMEOUT)
@@ -270,5 +290,5 @@ impl Release {
 }
 
 #[cfg(test)]
-#[path = "update_lookup_tests.rs"]
+#[path = "release_lookup_tests.rs"]
 mod tests;

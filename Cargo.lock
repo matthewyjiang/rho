@@ -5301,6 +5301,7 @@ dependencies = [
  "humantime",
  "libc",
  "pretty_assertions",
+ "reqwest",
  "rho-agent-tools",
  "rho-atomic-file",
  "rho-host-process",

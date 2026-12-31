@@ -91,7 +91,7 @@ fn who_can_update_each_method_unattended() {
         (Script, in_place, in_place, in_place),
     ];
     let runs = |method| match method {
-        Cargo if super::lookup::ARCHIVE.is_some() => leaves,
+        Cargo if super::ARCHIVE.is_some() => leaves,
         method => (Updater::Command, matches!(method, Pacman | Dnf)),
     };
     let elsewhere = windows.map(|(method, ..)| (method, runs(method), runs(method), runs(method)));
