@@ -407,6 +407,9 @@ impl TurnTask {
                 Some(wire::TurnOutcome::TimedOut { timeout_ms }),
                 TurnEnd::TimedOut { timeout_ms },
             ),
+            (Ok(Ran::Cancelled), None) if session.makes_way() => {
+                (Some(wire::TurnOutcome::Cancelled), TurnEnd::Interrupted)
+            }
             (Ok(Ran::Cancelled), None) => (Some(wire::TurnOutcome::Cancelled), TurnEnd::Cancelled),
             (Err(error), _) => {
                 let (outcome, end) = failed(error);

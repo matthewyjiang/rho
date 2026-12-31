@@ -40,7 +40,8 @@ impl AcpTurns {
             .filter(|status| status.has_changed().is_ok())
     }
 
-    /// Runs the agent once on `prompt`, which its journal records as
+    /// Runs the agent once on `prompt`, after what goes `ahead` of it, which
+    /// its journal records as
     /// `record` says, delivering `background` into the run, showing what it
     /// records and putting what it asks to the person who attends the
     /// session. Its starting status is written already (see
@@ -48,7 +49,7 @@ impl AcpTurns {
     pub(super) async fn run(
         &mut self,
         view: &mut DaemonView,
-        (prompt, kind): (CliPrompt, PromptKind),
+        (prompt, kind, ahead): (CliPrompt, PromptKind, Option<String>),
         record: PromptRecord,
         background: Option<TurnBackground>,
         environment: Ambient,
@@ -90,8 +91,6 @@ impl AcpTurns {
             environment,
         };
         let resume = self.agent_session.clone();
-        // Only the run that starts the agent's conversation gets it.
-        let handoff_summary = self.handoff_summary.clone().filter(|_| resume.is_none());
         let (person, mut heard_by_person) = match self.agent.attendance() {
             Attendance::Attended => {
                 let (person, heard) = Person::channel();
@@ -156,8 +155,8 @@ impl AcpTurns {
         view.session
             .feed
             .publish(unread.map(|text| wire::SessionEvent::Notice { text }));
-        if let Some(summary) = handoff_summary {
-            launch.overrides_mut().append_preamble(summary);
+        if let Some(ahead) = ahead {
+            launch.overrides_mut().append_preamble(ahead);
         }
         mailbox.install(&mut launch);
         let run = delivery::alongside(turn_delivery, launch.run());

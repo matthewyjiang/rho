@@ -213,7 +213,8 @@ fn a_closed_registry_interrupts_its_turns_and_takes_no_new_jobs() {
 // overrode, a turn cancelled during a restart, and a subagent run are
 // never marked either. The next start takes a mark and clears it on disk,
 // so the start after that, as of a daemon that died continuing the turn,
-// continues nothing.
+// continues nothing. A turn a switch cut short is marked as it ends, for a
+// daemon that dies before it goes on; a stop clears that too.
 // Owner: daemon job registry stop and startup.
 #[test]
 fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
@@ -229,6 +230,9 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
         Closed,
         /// It closes, then a stop is asked for.
         ClosedThenStop,
+        /// A switch cut it short to go on, then the daemon died, or a stop
+        /// was asked for.
+        GoesOn { stopped: bool },
     }
     // A session job running a turn that `began`, or has yet to save its
     // prompt, and `continues` after a restart, as its record says.
@@ -265,7 +269,7 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
     type Job<'a> = &'a dyn Fn(&rho_sdk::SessionId) -> JobRecord;
     // Name, job, the endings asked for in order, how the turn ends, and
     // whether the next start continues it.
-    let cases: [(&str, Job<'_>, &[Ending], Ends, bool); 11] = [
+    let cases: [(&str, Job<'_>, &[Ending], Ends, bool); 13] = [
         (
             "dead daemon",
             &running_session,
@@ -325,6 +329,20 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
             false,
         ),
         (
+            "a switch, then a dead daemon",
+            &running_session,
+            &[],
+            Ends::GoesOn { stopped: false },
+            true,
+        ),
+        (
+            "a switch, then a stop",
+            &running_session,
+            &[],
+            Ends::GoesOn { stopped: true },
+            false,
+        ),
+        (
             "restart, subagent run",
             &running_subagent,
             &[Restart],
@@ -350,20 +368,22 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
         let session = rho_sdk::SessionId::new();
         let job = job(&session);
         let id = job.id.clone();
+        let end_turn = |job, end, notice| {
+            let registry = stopping(&store, job, endings);
+            let (word, left) = (WordChange::Keep, WorkLeft::Nothing);
+            registry
+                .end_turn(&id, end, None, notice, word, left)
+                .unwrap();
+            registry
+        };
         match ends {
             Ends::SweptAtStart => store.write(&job).unwrap(),
-            Ends::Turn(end) => {
-                let registry = stopping(&store, job, endings);
-                registry
-                    .end_turn(
-                        &id,
-                        end,
-                        None,
-                        StarterNotice::Owed,
-                        WordChange::Keep,
-                        WorkLeft::Nothing,
-                    )
-                    .unwrap();
+            Ends::Turn(end) => drop(end_turn(job, end, StarterNotice::Owed)),
+            Ends::GoesOn { stopped } => {
+                let registry = end_turn(job, TurnEnd::Interrupted, StarterNotice::GoesOn);
+                if stopped {
+                    registry.stopping_for(Stop);
+                }
             }
             Ends::Closed => stopping(&store, job, endings).close(),
             Ends::ClosedThenStop => {

@@ -47,7 +47,7 @@
 //! that starts first, such as a prompt's, takes the continuing turn's place.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -55,22 +55,31 @@ use rho_protocol::{MessageOrigin, RhoNotice};
 use rho_sdk::{SessionId, UserInput};
 
 use super::{
+    hold::Hold,
     queue::CutOff,
     start::{Entered, StartedTurn},
     DaemonTurn, LoadedSession, OpenWith, Sessions, TurnSlot, TurnTask,
 };
-use crate::app::daemon_host::jobs::{JobId, RestartWork};
+use crate::app::daemon_host::jobs::{JobId, RestartWork, SessionJob};
 use rho_sessions::app::{
-    session_events::{RESUME_NOTE, RESUME_NOTICE},
+    session_events::{RESUME_NOTE, RESUME_NOTICE, SWITCH_NOTE, SWITCH_NOTICE},
     session_runtime::{Turn, TurnStart},
 };
 
-/// The sessions whose turn the restart that ran this daemon interrupted, and
-/// that wait for a client to attach to continue it.
+/// The sessions whose interrupted turn waits to go on, and what cut it short:
+/// the restart that ran this daemon, whose sessions wait for a client to
+/// attach, or a switch to another runtime (see [`super::make_way`]).
 #[derive(Default)]
 pub(super) struct RestartResumes {
-    sessions: Mutex<HashSet<SessionId>>,
+    sessions: Mutex<HashMap<SessionId, CutBy>>,
     starters: Mutex<HashMap<SessionId, Vec<JobId>>>,
+}
+
+/// What cut a turn that goes on short.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CutBy {
+    Restart,
+    Switch,
 }
 
 impl RestartResumes {
@@ -78,18 +87,24 @@ impl RestartResumes {
         std::mem::take(&mut *self.starters.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// Whether `session`'s interrupted turn waited to continue; it waits no
-    /// more.
-    pub(super) fn take(&self, session: &SessionId) -> bool {
+    /// What cut `session`'s turn short, if it waited to continue; it waits
+    /// no more.
+    pub(super) fn take(&self, session: &SessionId) -> Option<CutBy> {
         self.lock().remove(session)
+    }
+
+    /// `session`'s turn, which a switch is about to cut short, waits to
+    /// continue.
+    pub(super) fn cut_by_switch(&self, session: &SessionId) {
+        self.lock().insert(session.clone(), CutBy::Switch);
     }
 
     /// Whether `session`'s interrupted turn still waits to continue.
     pub(super) fn waits(&self, session: &SessionId) -> bool {
-        self.lock().contains(session)
+        self.lock().contains_key(session)
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashSet<SessionId>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<SessionId, CutBy>> {
         // Only inserted into and removed from whole.
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -122,35 +137,52 @@ impl Sessions {
             sessions = sessions.len(),
             "the restart interrupted turns; each continues once a client attaches to its session"
         );
-        self.restart_resumes.lock().extend(sessions);
+        let cut = sessions.into_iter().map(|id| (id, CutBy::Restart));
+        self.restart_resumes.lock().extend(cut);
     }
 
     /// Starts the turn that continues `session`'s interrupted one, if it
     /// waits to and the session's client takes turns the daemon starts, in
     /// the environment and under the grant the attach that reopened the
     /// session brought. `turn` is the session's turn lock, held. The caller
-    /// runs the turn it returns, a [`resume_turn`], in a
+    /// runs the turn it returns, as what comes with it, in a
     /// [`super::TurnTask`], at once.
     pub(super) fn resume_interrupted(
         &self,
         session: &LoadedSession,
         turn: &mut TurnSlot,
-    ) -> Option<StartedTurn> {
-        // It waits on, in the bot's chat (see `bot_hooks`).
-        if session.chat_misses().is_some() {
+    ) -> Option<(StartedTurn, DaemonTurn)> {
+        // It waits on, in the bot's chat (see `bot_hooks`), or for the
+        // switch under way that cut it short.
+        if session.chat_misses().is_some() || Hold::admits_turn(turn.hold).is_err() {
+            return None;
+        }
+        // Stopped since it was cut short, as during the switch that did it.
+        if turn.stopped {
+            self.stays_cut(&session.id);
             return None;
         }
         // The first attach decides: the session's settings do not change
         // while it stays loaded, so a later one would decide the same.
-        if !self.restart_resumes.take(&session.id) {
-            return None;
-        }
+        let cut_by = self.restart_resumes.take(&session.id)?;
         let started = self.continue_interrupted(session, turn);
         if started.is_none() {
             session.hand_over_remote();
             self.tell_starter_it_stays(&session.job);
         }
-        started
+        Some((started?, resume_turn(cut_by)))
+    }
+
+    /// Has the interrupted turn of session `id`, which a client stopped,
+    /// stay so, if it waits to go on.
+    pub(super) fn stays_cut(&self, id: &SessionId) {
+        if self.restart_resumes.take(id).is_none() {
+            return;
+        }
+        if let SessionJob::Last(job) = self.jobs.session_job(id) {
+            self.jobs.stays_interrupted(&job.id);
+            self.tell_starter_it_stays(&job.id);
+        }
     }
 
     /// Has `session`'s interrupted turn go on now, if one waits to.
@@ -158,14 +190,14 @@ impl Sessions {
         let resumed = session
             .enter()
             .and_then(|mut turn| self.resume_interrupted(session, &mut turn));
-        if let Some(turn) = resumed {
+        if let Some((turn, resume)) = resumed {
             TurnTask {
                 session: Arc::clone(session),
                 turn,
                 stopping: self.stopping.clone(),
                 pull_requests: self.pull_requests.at_turn_end(),
             }
-            .spawn_daemon(resume_turn());
+            .spawn_daemon(resume);
         } else {
             // It waited while that turn might continue.
             session.look_at_queue();
@@ -265,19 +297,22 @@ impl Sessions {
     }
 }
 
-/// The daemon turn that continues an interrupted one: [`RESUME_NOTE`] for
-/// the model, saved as rho's ([`RhoNotice::Restart`]), and
-/// [`RESUME_NOTICE`] for clients.
-pub(super) fn resume_turn() -> DaemonTurn {
-    let note = UserInput::text(RESUME_NOTE);
+/// The daemon turn that continues one `cut_by` interrupted: a note for the
+/// model, saved as rho's, and a notice for clients.
+fn resume_turn(cut_by: CutBy) -> DaemonTurn {
+    let (note, notice, origin) = match cut_by {
+        CutBy::Restart => (RESUME_NOTE, RESUME_NOTICE, RhoNotice::Restart),
+        CutBy::Switch => (SWITCH_NOTE, SWITCH_NOTICE, RhoNotice::Notification),
+    };
+    let note = UserInput::text(note);
     DaemonTurn {
         start: TurnStart::Prompt(Turn {
             display: note.clone(),
             model: note,
             calls: Vec::new(),
-            origin: Some(MessageOrigin::rho(RhoNotice::Restart)),
+            origin: Some(MessageOrigin::rho(origin)),
             about: None,
         }),
-        notice: Some(RESUME_NOTICE.to_owned()),
+        notice: Some(notice.to_owned()),
     }
 }

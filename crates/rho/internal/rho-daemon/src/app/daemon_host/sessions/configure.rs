@@ -40,6 +40,7 @@ use rho_sdk::{model::Message, ReasoningLevel};
 
 use super::engine::Engine;
 use super::{
+    make_way::MakesWay,
     options::available_auths,
     queue::{self, SettingWaits},
     queued::Queued,
@@ -253,6 +254,9 @@ impl Sessions {
         session: &Arc<LoadedSession>,
         counted: Counted,
     ) -> Result<Changed, RpcError> {
+        // Dropped after what the change holds, which the turn that goes on
+        // needs.
+        let mut makes_way = MakesWay::of(self, session);
         let Counted {
             change,
             switch,
@@ -267,6 +271,7 @@ impl Sessions {
             biased;
             () = self.stopping.cancelled() => return Err(stopping()),
             runtime = queued.acquire() => runtime,
+            never = makes_way.ends_retry_waits(&held, switch.as_ref()) => match never {},
         };
         // Answered for the reopened session, unless superseded, which the
         // session, still on Rho's loop, answers below.

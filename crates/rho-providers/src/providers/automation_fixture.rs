@@ -23,6 +23,10 @@ const COST_ENV: &str = "RHO_AUTOMATION_TEST_COST_USD_MICROS";
 /// its request's index (0 for the first), so a recorded size names the
 /// request it came from.
 const PROMPT_TOKENS_ENV: &str = "RHO_AUTOMATION_TEST_PROMPT_TOKENS";
+/// Names a file that, while it exists, has every request refused, whatever
+/// the mode: `usage` in it for a plan out of usage for an hour, anything
+/// else for a provider that can't be reached.
+const OUTAGE_ENV: &str = "RHO_AUTOMATION_TEST_OUTAGE";
 
 pub(super) fn from_env(
     provider: &str,
@@ -40,6 +44,7 @@ pub(super) fn from_env(
         mode,
         cost_usd_micros: whole_number_env(COST_ENV, "USD micros")?,
         prompt_tokens: whole_number_env(PROMPT_TOKENS_ENV, "tokens")?,
+        outage: std::env::var_os(OUTAGE_ENV).map(Into::into),
         turn: AtomicUsize::new(0),
     })))
 }
@@ -120,10 +125,31 @@ struct AutomationFixtureProvider {
     cost_usd_micros: Option<u64>,
     /// The first request's reported prompt size; see [`PROMPT_TOKENS_ENV`].
     prompt_tokens: Option<u64>,
+    /// See [`OUTAGE_ENV`].
+    outage: Option<std::path::PathBuf>,
     turn: AtomicUsize,
 }
 
 impl AutomationFixtureProvider {
+    /// Refuses a request while the outage's file exists.
+    fn refuse_in_outage(&self) -> Result<(), ProviderError> {
+        let outage = self.outage.as_ref().map(std::fs::read_to_string);
+        match outage {
+            Some(Ok(kind)) if kind == "usage" => Err(ProviderError::new(
+                ProviderErrorKind::RateLimit,
+                "fixture plan is out of usage",
+                Retryability::Retryable,
+            )
+            .with_retry_after(Duration::from_secs(60 * 60))),
+            Some(Ok(_)) => Err(ProviderError::new(
+                ProviderErrorKind::Unavailable,
+                "fixture provider can't be reached",
+                Retryability::Retryable,
+            )),
+            Some(Err(_)) | None => Ok(()),
+        }
+    }
+
     /// The usage reported for request `turn`, when a cost or prompt size is
     /// set.
     fn usage(&self, turn: usize) -> Option<ModelUsage> {
@@ -140,6 +166,7 @@ impl AutomationFixtureProvider {
     /// The response to request `turn`.
     fn respond<'a>(&'a self, request: ModelRequest<'a>, turn: usize) -> ProviderFuture<'a> {
         Box::pin(async move {
+            self.refuse_in_outage()?;
             let messages = super::fixture_message_stamps::without_stamps(request.messages);
             let request = ModelRequest {
                 messages: &messages,

@@ -404,7 +404,7 @@ async fn consult_advisor_with_claude_cli(
         watch::channel(OneShotUpdate::new(OneShotPhase::WaitingForProvider, ""));
     let started = rho_other_agents::claude_runtime::one_shot::run_one_shot(
         rho_other_agents::claude_runtime::one_shot::ClaudeOneShotRequest {
-            system_prompt: crate::agent::ADVISOR_PROMPT,
+            system_prompt: crate::agent::ADVISOR_PROMPT.to_owned(),
             input: transcript,
             model,
             reasoning: Some(reasoning),

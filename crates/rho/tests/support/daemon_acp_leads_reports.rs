@@ -68,7 +68,7 @@ fn told(prompt: &str) -> Vec<(String, String)> {
 
 /// The one session a notice in `prompt` tells of, and the kind of news: its
 /// state up to the first detail.
-fn told_kind(prompt: &str) -> Vec<(String, String)> {
+pub(super) fn told_kind(prompt: &str) -> Vec<(String, String)> {
     told(prompt)
         .into_iter()
         .map(|(session, state)| {
@@ -618,7 +618,7 @@ async fn a_claude_leads_workstream_runs_on_claude_code() {
 }
 
 /// The session notifications a session on rho's loop saved, in order.
-fn saved_notices(sandbox: &Sandbox, session: &SessionId) -> Vec<String> {
+pub(super) fn saved_notices(sandbox: &Sandbox, session: &SessionId) -> Vec<String> {
     sandbox
         .session_records(session)
         .iter()

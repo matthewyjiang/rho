@@ -9,6 +9,9 @@
 //! or is refused; the runtime's own agent takes over only from rho's plain
 //! one (`open_agent::bind_switched_agent`).
 //!
+//! A turn that only waits to send a request again makes way for the switch,
+//! and goes on where that leaves the session (`make_way.rs`).
+//!
 //! Everything that refuses the switch is checked before anything changes.
 //! Commit order, so a restart at any point converges (§3.4): the agent's
 //! folder is readied first, then the handoff's node saved, then the session
@@ -35,7 +38,9 @@ use super::{
 };
 use crate::app::daemon_host::{jobs::SessionJob, runtimes};
 use rho_other_agents::agent_runtime::AgentRuntime;
-use rho_other_agents::{acp_runtime::person::Attendance, permission::PermissionMode};
+use rho_other_agents::{
+    acp_runtime::person::Attendance, cli_runtime::CliPrompt, permission::PermissionMode,
+};
 use rho_sessions::{
     agent::StarterHears,
     app::{
@@ -47,6 +52,11 @@ use rho_sessions::{
     hooks::Presence,
     session::{tree::HandoffAgent, Session as StoredSession},
 };
+
+const WORK_NOT_DONE: &str =
+    "wait for or stop the sessions, subagents and background work it started";
+const WAITS_ON_WORD: &str =
+    "it waits on notices, its questions, or word it owes its starter; let it finish first";
 
 /// What a session an agent of another runtime can run brings to the
 /// switch, once [`Sessions::switchable`] found nothing refuses it.
@@ -110,16 +120,8 @@ impl Sessions {
                 format!("could not switch to {}: {why}", to.display_name()),
             )
         };
-        if session.bot.is_some() {
-            // Its own tools would come with it.
-            let why = "the session is the machine's bot's, which runs on rho alone";
-            return Err(could_not(ErrorCode::InvalidParams, why));
-        }
-        // As `rho/session/new` refuses an agent session, from the
-        // environment the reopen opens it in.
-        if let Some(why) = runtimes::unavailable(to, &session.environment.current()) {
-            return Err(could_not(ErrorCode::InvalidParams, &why));
-        }
+        self.may_switch(session, to)
+            .map_err(|why| could_not(ErrorCode::InvalidParams, &why))?;
         let unswitchable = |why| match why {
             Unswitchable::Refused(why) => could_not(ErrorCode::InvalidParams, &why),
             Unswitchable::Failed(error) => error,
@@ -167,18 +169,17 @@ impl Sessions {
             .map_err(unswitchable)?;
         let config = session.config();
         let planned = runtime
-            .runtime_handoff(HandoffSide::new(to.into(), Some(model.clone())), is, &config)
+            .runtime_handoff(
+                HandoffSide::new(to.into(), Some(model.clone())),
+                is,
+                &config,
+            )
             .await
-            .map_err(|_| {
-                could_not(
-                    ErrorCode::HandoffFailed,
-                    super::turn::UNSAVED_COMPACTION,
-                )
-            })?
+            .map_err(|_| could_not(ErrorCode::HandoffFailed, super::turn::UNSAVED_COMPACTION))?
             .ok_or_else(|| {
                 could_not(
                     ErrorCode::InvalidParams,
-                    "no reply to hand off yet; prompt the session first, or start a new session on it",
+                    "the session has no reply to hand off yet; start a new session on it instead",
                 )
             })?;
         let planned = match mode_change {
@@ -187,8 +188,11 @@ impl Sessions {
         };
         let to_label = side_label(&planned.handoff().to);
         let agents = folder.clone();
+        let unanswered = runtime
+            .unanswered_prompt()
+            .and_then(|prompt| CliPrompt::from_user_input(&prompt).ok());
         super::store::store_blocking("ready the agent's folder", move || {
-            settings::reset(&agents, &agent)
+            settings::reset(&agents, &agent, unanswered.as_ref())
         })
         .await?;
         // The other runtimes run none of rho's agents, which it may start.
@@ -221,6 +225,31 @@ impl Sessions {
         Ok(options)
     }
 
+    /// Why `session` can't move to an agent of runtime `to`, as far as it
+    /// shows without the session's runtime, which a turn holds.
+    pub(super) fn may_switch(
+        &self,
+        session: &LoadedSession,
+        to: AgentRuntime,
+    ) -> Result<(), String> {
+        if session.bot.is_some() {
+            // Its own tools would come with it.
+            return Err("the session is the machine's bot's, which runs on rho alone".to_owned());
+        }
+        // As `rho/session/new` refuses an agent session, from the
+        // environment the reopen opens it in.
+        if let Some(why) = runtimes::unavailable(to, &session.environment.current()) {
+            return Err(why);
+        }
+        if self.jobs.session_started_in_progress(&session.id) {
+            return Err(WORK_NOT_DONE.to_owned());
+        }
+        if session.waits_on_others() {
+            return Err(WAITS_ON_WORD.to_owned());
+        }
+        Ok(())
+    }
+
     /// What `session`, which `runtime` runs, brings to a switch to the agent
     /// of runtime `to`, or why it cannot move: it is not saved in a
     /// folder of its own, it holds what that agent does not take, as an open
@@ -244,17 +273,11 @@ impl Sessions {
         if let Some(why) = RhoOnly::of(&setup).refusal(to) {
             return refused(&why.to_string());
         }
-        if self.jobs.session_started_in_progress(&session.id)
-            || runtime.has_background_work(CountedWork::Results)
-        {
-            return refused(
-                "wait for or stop the sessions, subagents and background work it started",
-            );
+        if runtime.has_background_work(CountedWork::Results) {
+            return refused(WORK_NOT_DONE);
         }
         if session.waits_on_word() {
-            return refused(
-                "it waits on notices, its questions, or word it owes its starter; let it finish first",
-            );
+            return refused(WAITS_ON_WORD);
         }
         let Some(folder) = StoredSession::agent_dir(stored) else {
             return refused("the session was saved before sessions had folders, so it has nowhere to keep the agent's files");

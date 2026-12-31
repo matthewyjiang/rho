@@ -19,6 +19,10 @@ pub(super) struct TurnSlot {
     /// Whether a client stopped the session's current or last turn, which
     /// held the queue as it was then (see [`super::queue`]).
     pub(super) stopped: bool,
+    /// The turn a switch to another runtime ended as it only waited to
+    /// retry, which goes on where the switch leaves the session (see
+    /// [`super::make_way`]).
+    pub(super) makes_way: Option<rho_protocol::TurnId>,
     /// What the session's current or last turn runs, which decides what a
     /// prompt sent while it runs does. A prompt sets it as its turn starts.
     pub(super) kind: TurnKind,
@@ -44,6 +48,27 @@ pub(super) struct TurnSlot {
     /// reduced the conversation, which a
     /// [`rho_protocol::SessionChange::ModelAfterCompaction`] waits for.
     pub(super) compacted_prompt: Option<u64>,
+}
+
+impl TurnSlot {
+    /// Of a session just opened, whose prompts sent before named `keys`.
+    pub(super) fn new(keys: PromptKeys) -> Self {
+        Self {
+            guest: None,
+            active: None,
+            cancel: CancellationToken::new(),
+            stopped: false,
+            makes_way: None,
+            kind: TurnKind::Prompt,
+            keys,
+            residency: Residency::InUse,
+            kept: kept_loaded::KeptLoaded::default(),
+            hold: None,
+            plan_switches: 0,
+            prompts: 0,
+            compacted_prompt: None,
+        }
+    }
 }
 
 /// What a session's turn runs, as far as a prompt sent meanwhile goes.

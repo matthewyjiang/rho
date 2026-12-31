@@ -25,7 +25,7 @@ use super::{
 /// A single Claude question with no tools and no follow-up turn.
 pub struct ClaudeOneShotRequest {
     /// Replaces Claude's system prompt.
-    pub system_prompt: &'static str,
+    pub system_prompt: String,
     /// The user turn.
     pub input: String,
     /// Pass-through Claude model; `None` inherits Claude's.
@@ -59,7 +59,7 @@ pub async fn run_one_shot(
     publish(OneShotPhase::WaitingForProvider, "");
     let policy = ClaudeAcpPolicy::headless(
         ClaudeSessionShape {
-            system_prompt: PromptPolicy::Replace(request.system_prompt.to_owned()),
+            system_prompt: PromptPolicy::Replace(request.system_prompt),
             model: request.model,
             reasoning: request.reasoning,
             // Parity with the Rho one-shot path, which exposes no tools.

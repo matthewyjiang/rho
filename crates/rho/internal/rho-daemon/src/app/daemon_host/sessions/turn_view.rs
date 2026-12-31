@@ -176,6 +176,7 @@ impl DaemonView {
         };
         // A turn that ended waits for nothing, and inserts nothing more.
         self.session.change_inputs(Inputs::withdraw_turn);
+        self.session.retry_wait.over();
         self.message.settle();
         {
             // See `prompt`: the next turn's `running` cannot come before this.
@@ -454,6 +455,9 @@ impl DaemonView {
             }
             if inserted {
                 self.began();
+            }
+            if let SessionEvent::Run(RunEvent::ProviderRetryScheduled { wait, .. }) = &event {
+                self.session.retry_wait.began(*wait);
             }
             self.session.change_inputs(|inputs| {
                 inputs.note(Asker::Turn, &control, &event, SystemTime::now())

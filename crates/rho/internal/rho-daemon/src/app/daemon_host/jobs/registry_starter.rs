@@ -533,6 +533,9 @@ pub(in crate::app::daemon_host) enum StarterNotice {
     /// The notice of its end, if the turn owes one, kept until the notice
     /// is delivered.
     Owed,
+    /// The same, but the turn goes on in one the daemon starts, the next
+    /// daemon if this one ends first, which tells its own end instead.
+    GoesOn,
 }
 
 impl StarterNotice {
@@ -540,7 +543,7 @@ impl StarterNotice {
     pub(super) fn record(self, turn: &mut TurnRecord) {
         match self {
             Self::Nothing => turn.starter = None,
-            Self::Owed => {}
+            Self::Owed | Self::GoesOn => {}
         }
     }
 }

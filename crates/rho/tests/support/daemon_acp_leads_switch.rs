@@ -1,6 +1,8 @@
 //! A session on rho's loop that switches to Claude Code in place and keeps
 //! its agent there: its instructions, its tools and its rights.
 
+use std::path::Path;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionConfigure, SessionNewQueried},
@@ -41,9 +43,21 @@ pub(super) async fn switch(
 /// Opens `agent` on rho's loop, taking the daemon's turns, and runs its
 /// first turn there, which leaves it a reply to hand off.
 pub(super) async fn on_rho(stage: &Stage, client: &Client, agent: &str) -> SessionId {
+    let session = opened_on_rho(stage, client, agent, &stage.sandbox.workspace).await;
+    stage.turn(client, &session).await;
+    session
+}
+
+/// Opens `agent` on rho's loop in `folder`, taking the daemon's turns.
+pub(super) async fn opened_on_rho(
+    stage: &Stage,
+    client: &Client,
+    agent: &str,
+    folder: &Path,
+) -> SessionId {
     let query = SessionNewQuery::new(
         SessionNewParams {
-            cwd: stage.sandbox.workspace.clone(),
+            cwd: folder.to_path_buf(),
             environment: stage.environment.clone(),
             agent: Some(agent.to_owned()),
             setup: taking_turns(),
@@ -53,13 +67,11 @@ pub(super) async fn on_rho(stage: &Stage, client: &Client, agent: &str) -> Sessi
         },
         /*runtime*/ None,
     );
-    let session = client
+    client
         .request::<SessionNewQueried>(&query)
         .await
         .expect("the agent opens on rho's loop")
-        .session;
-    stage.turn(client, &session).await;
-    session
+        .session
 }
 
 // Covers: a lead switched from rho's loop stays a lead on Claude Code: it
