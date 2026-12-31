@@ -230,22 +230,29 @@ async fn supervised_claude_children_ask_in_the_parent_session() {
         "---\nid: helper\ndescription: Run a command\nruntime: claude-cli\ntools: [Bash]\ninherit_claude_config: true\n---\nWork.\n",
     )
     .unwrap();
-    sandbox.set_permission_mode("supervised");
+    sandbox.set_config("supervised", "agent_concurrency = 1\n");
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
     let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    let call = json!({
-        "id": "delegate", "name": "agent",
-        "arguments": {"agent_id": "helper", "prompt": "Run the command."},
-    });
-    for decision in [
-        InputAnswer::AllowForSession,
-        InputAnswer::Deny { reason: None },
+    let call = |id| {
+        json!({
+            "id": id, "name": "agent",
+            "arguments": {"agent_id": "helper", "prompt": "Run the command."},
+        })
+    };
+    // Both requests must arrive before either is answered, despite the
+    // single global and Claude slot. Each adapter uses the same call id.
+    let pair = json!([call("first"), call("second")]);
+    sandbox
+        .prompt_tool_call_with_environment(&client, &session, &pair, environment.clone())
+        .await;
+    let first = next_input(&mut live).await;
+    let second = next_input(&mut live).await;
+    assert_ne!(first.subagent, second.subagent);
+    for (request, decision) in [
+        (second, InputAnswer::AllowForSession),
+        (first, InputAnswer::Deny { reason: None }),
     ] {
-        sandbox
-            .prompt_tool_call_with_environment(&client, &session, &call, environment.clone())
-            .await;
-        let request = next_input(&mut live).await;
         let Ask::Approval(approval) = &request.ask else {
             panic!("expected approval: {request:?}")
         };
@@ -264,8 +271,15 @@ async fn supervised_claude_children_ask_in_the_parent_session() {
         answer(&client, &session, &request, decision).await;
         let job = settled_job(&sandbox, &client, child.session.as_ref().unwrap()).await;
         assert_eq!(job.run.as_ref(), Some(&child.run));
-        settled_job(&sandbox, &client, &session).await;
     }
+    settled_job(&sandbox, &client, &session).await;
+    // A later run must still ask about that same command.
+    sandbox
+        .prompt_tool_call_with_environment(&client, &session, &call("third"), environment)
+        .await;
+    let third = next_input(&mut live).await;
+    answer(&client, &session, &third, InputAnswer::AllowOnce).await;
+    settled_job(&sandbox, &client, &session).await;
     let journal = fake_claude_journal(&sandbox);
     let replies = journaled(&journal, "session/request_permission", Part::Reply);
     assert_eq!(
@@ -273,7 +287,7 @@ async fn supervised_claude_children_ask_in_the_parent_session() {
             .iter()
             .map(|value| &value["outcome"]["optionId"])
             .collect::<Vec<_>>(),
-        [&json!("allow-once"), &json!("reject")]
+        [&json!("allow-once"), &json!("reject"), &json!("allow-once")]
     );
     for meta in journaled(&journal, "session/new", Part::Param("_meta")) {
         let options = &meta["claudeCode"]["options"];
