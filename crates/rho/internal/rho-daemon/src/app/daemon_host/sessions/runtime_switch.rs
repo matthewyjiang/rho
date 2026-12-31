@@ -226,8 +226,13 @@ impl Sessions {
             // Its own tools would come with it.
             return refused("the session is the machine's bot's, which runs on rho alone");
         }
-        // What it opened with; `switchable` adds what came since.
-        if let Some(why) = session.rho_only.refusal(to) {
+        // What it opened with, but the directories added to it, which come
+        // and go: `switchable` reads those, and what came since.
+        let for_good = RhoOnly {
+            added_dirs: false,
+            ..session.rho_only
+        };
+        if let Some(why) = for_good.refusal(to) {
             return refused(&why.to_string());
         }
         // As `rho/session/new` refuses an agent session, from the
