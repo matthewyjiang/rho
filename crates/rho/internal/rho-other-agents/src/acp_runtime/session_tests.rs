@@ -3,6 +3,7 @@ use super::{
     policy::SessionConfigChoice,
     scripted_agent::{Record, Script, ScriptedAgent, Signal, Step},
     session::run_on_channel,
+    steering::Dialect,
     test_support::*,
     AcpSessionRequest,
 };
@@ -559,6 +560,261 @@ async fn message_waiting_at_prompt_time_is_steered_once_the_turn_runs() {
         (status.state, status.result),
         (RunState::Ok, Some("working steered".into()))
     );
+}
+
+/// `text` from the parent, as the prompt an agent takes it in
+/// ([`Dialect::Prompt`]).
+fn parent_prompt(text: &str) -> serde_json::Value {
+    json!({"method":"session/prompt", "params":{"sessionId":"scripted-session", "prompt":[{"type":"text", "text":frame_parent_message(text)}]}})
+}
+
+/// Runs `script`, whose agent is steered by prompts, and sends one of
+/// `messages` each time the fake waits; the run is cancelled at a wait
+/// after the last.
+async fn run_steered_by_prompts(
+    dir: &std::path::Path,
+    messages: &[&str],
+    script: Script,
+) -> Arc<Mutex<Record>> {
+    let (handle, inbox) = message_channel();
+    let request = request(dir, Some(inbox));
+    let cancellation = request.cancellation.clone();
+    let policy = TestPolicy {
+        steering: Dialect::Prompt,
+        ..TestPolicy::new(dir)
+    };
+    let (client, agent) = Channel::duplex();
+    let (fake, record, mut signals) = ScriptedAgent::new(script);
+    tokio::time::timeout(TEST_BUDGET, async {
+        let send = async {
+            let mut messages = messages.iter();
+            while let Some(signal) = signals.recv().await {
+                if signal != Signal::Waiting {
+                    continue;
+                }
+                match messages.next() {
+                    Some(message) => handle.send((*message).to_owned()).unwrap(),
+                    None => cancellation.cancel(),
+                }
+            }
+        };
+        let (client, agent, ()) = tokio::join!(
+            run_on_channel(request, policy, client),
+            fake.run(agent),
+            send
+        );
+        client.unwrap();
+        agent.unwrap();
+    })
+    .await
+    .expect("run steered by prompts finished");
+    record
+}
+
+fn steered_card(text: &str) -> AttachmentEvent {
+    AttachmentEvent::Message(Box::new(crate::presentation::parent_message_card(
+        text.into(),
+        rho_protocol::display::NotificationDelivery::Received,
+        "steered into the running turn".into(),
+    )))
+}
+
+// Covers: an agent that takes a second `session/prompt` into its running
+// turn, answering the one before it at once: the turn goes on through two
+// steers and the permission it asks between them, and ends once, with
+// everything the agent said, when the last prompt is answered. Kills: a run
+// that ends, or loses later text, at the first prompt's answer.
+// Owner: ACP turn scheduling.
+#[tokio::test]
+async fn a_turn_steered_by_prompts_ends_with_the_last_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = run_steered_by_prompts(
+        dir.path(),
+        &["first", "second"],
+        Script {
+            prompt_steers: true,
+            ..script(vec![vec![
+                text("working"),
+                Step::AwaitSteer,
+                text(" one"),
+                Step::Permission {
+                    call: Box::new(ToolCallUpdate::new(
+                        "call-1",
+                        ToolCallUpdateFields::new().kind(ToolKind::Execute),
+                    )),
+                    options: vec![PermissionOption::new(
+                        "allow",
+                        "Allow",
+                        PermissionOptionKind::AllowOnce,
+                    )],
+                },
+                Step::AwaitSteer,
+                text(" two"),
+                text(" done"),
+                stop(),
+            ]])
+        },
+    )
+    .await;
+    assert_eq!(
+        prompts_and_steers(&record),
+        vec![
+            task_prompt(),
+            parent_prompt("first"),
+            parent_prompt("second")
+        ]
+    );
+    assert_eq!(
+        record.lock().unwrap().replies,
+        vec![
+            json!({"method":"session/request_permission", "result":{"outcome":{"outcome":"selected", "optionId":"allow"}}})
+        ]
+    );
+    let (status, events) = read_artifacts(dir.path());
+    assert_eq!(
+        (
+            status.state,
+            status.result,
+            status.turns,
+            terminal_events(&events),
+            parent_cards(events)
+        ),
+        (
+            RunState::Ok,
+            Some("working one two done".into()),
+            1,
+            vec![AttachmentEvent::Completed],
+            vec![steered_card("first"), steered_card("second")]
+        )
+    );
+}
+
+// Covers: a prompt the agent refuses mid-turn fails neither the turn nor the
+// message, which goes out again as the next turn.
+// Owner: ACP turn scheduling.
+#[tokio::test]
+async fn a_refused_steering_prompt_becomes_the_next_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = run_steered_by_prompts(
+        dir.path(),
+        &["first"],
+        Script {
+            prompt_steers: true,
+            steer_error: Some("steering exploded".into()),
+            ..script(vec![
+                vec![text("working"), Step::AwaitSteer, stop()],
+                vec![text("corrected"), stop()],
+            ])
+        },
+    )
+    .await;
+    assert_eq!(
+        prompts_and_steers(&record),
+        vec![
+            task_prompt(),
+            parent_prompt("first"),
+            parent_prompt("first")
+        ]
+    );
+    let (status, _) = read_artifacts(dir.path());
+    assert_eq!(
+        (status.state, status.result, status.turns),
+        (RunState::Ok, Some("corrected".into()), 2)
+    );
+}
+
+// Covers: a steer sent as the agent ended its turn, which the agent refuses
+// after that turn's `end_turn`. Refused before any work on it, it goes out
+// once more, as the next turn, and shows once; refused after some, or again
+// as that turn, it fails the run. Kills: a refused late steer that fails a
+// run whose turn had succeeded, and one resent without end.
+// Owner: ACP turn scheduling.
+#[tokio::test]
+async fn a_steer_refused_after_the_turn_ended_goes_out_once_more() {
+    let worked = SessionUpdate::AgentMessageChunk(ContentChunk::new(" on it".to_owned().into()));
+    let answered = vec![text("corrected"), stop()];
+    let cases = [
+        ("no work", vec![], vec![answered.clone()], 3, RunState::Ok),
+        (
+            "some work",
+            vec![worked],
+            vec![answered],
+            2,
+            RunState::Error,
+        ),
+        ("refused again", vec![], vec![], 3, RunState::Error),
+    ];
+    for (case, updates, next_turns, prompts, state) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mut turns = vec![vec![text("working"), Step::AwaitSteer]];
+        turns.extend(next_turns);
+        let record = run_steered_by_prompts(
+            dir.path(),
+            &["first"],
+            Script {
+                prompt_steers: true,
+                steer_error: Some("too late".into()),
+                refuses_late_after: Some(updates),
+                ..script(turns)
+            },
+        )
+        .await;
+        let (status, events) = read_artifacts(dir.path());
+        assert_eq!(
+            (
+                prompts_and_steers(&record).len(),
+                status.state,
+                parent_cards(events)
+            ),
+            (prompts, state, vec![steered_card("first")]),
+            "{case}"
+        );
+        if state == RunState::Ok {
+            assert_eq!(
+                (status.result, status.turns),
+                (Some("corrected".into()), 2),
+                "{case}"
+            );
+        }
+    }
+}
+
+// Covers: cancelling a turn a steer joined stops the run and keeps the steer
+// as delivered, whether the turn goes on in the steer already or Rho has yet
+// to read that the agent took it. Kills: a cancel that ends the run on the
+// earlier prompt's answer and loses a message the agent read.
+// Owner: ACP lifecycle.
+#[tokio::test]
+async fn a_turn_steered_by_a_prompt_is_cancelled() {
+    for late_handoff in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        run_steered_by_prompts(
+            dir.path(),
+            &["first"],
+            Script {
+                prompt_steers: true,
+                late_handoff,
+                ..script(vec![vec![text("working"), Step::AwaitSteer, Step::Hang]])
+            },
+        )
+        .await;
+        let (status, events) = read_artifacts(dir.path());
+        assert_eq!(
+            (
+                status.state,
+                status.result,
+                terminal_events(&events),
+                parent_cards(events)
+            ),
+            (
+                RunState::Stopped,
+                Some("working".into()),
+                vec![AttachmentEvent::Cancelled],
+                vec![steered_card("first")]
+            ),
+            "late_handoff: {late_handoff}"
+        );
+    }
 }
 
 // Covers: a steer the agent declines (no running turn) or fails is not lost:

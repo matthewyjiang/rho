@@ -23,7 +23,7 @@ use crate::{
     acp_runtime::{
         agent_tools::{McpToolNaming, SERVER_NAME},
         permission::PermissionDecision,
-        AcpAgentPolicy, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, NestedAgents,
+        steering, AcpAgentPolicy, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, NestedAgents,
         SessionConfigChoice,
     },
     antigravity_runtime::tools::AntigravityTool,
@@ -122,6 +122,10 @@ impl AntigravityAcpPolicy {
 }
 
 impl AcpAgentPolicy for AntigravityAcpPolicy {
+    fn steering(&self) -> steering::Dialect {
+        steering::Dialect::Prompt
+    }
+
     fn label(&self) -> RuntimeLabel {
         ANTIGRAVITY_LABEL
     }

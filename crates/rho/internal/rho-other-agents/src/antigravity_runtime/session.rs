@@ -35,7 +35,8 @@ pub struct AntigravitySessionRequest {
     pub status_tx: Option<watch::Sender<RunStatus>>,
     /// Starting status the launcher already wrote to `result.json`.
     pub started_status: Option<RunStatus>,
-    /// Parent messages become the next `session/prompt` after a turn ends.
+    /// Each parent message goes out as another `session/prompt`, into the
+    /// turn under way while one runs.
     pub parent_messages: Option<ParentMessageInbox>,
     pub overrides: CliSessionOverrides,
     /// The environment the agent runs in: its session's when the run

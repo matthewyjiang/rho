@@ -76,6 +76,22 @@ pub struct Script {
     pub(crate) steer_reply: Option<Value>,
     #[serde(default)]
     pub(crate) steer_error: Option<String>,
+    /// Take a `session/prompt` sent while a turn plays into that turn, as
+    /// agy does: the prompt before it is answered `end_turn` at once, and
+    /// the turn's end answers this one. With `steer_error` the new prompt
+    /// alone is refused.
+    #[serde(default)]
+    pub(crate) prompt_steers: bool,
+    /// With [`Self::prompt_steers`], answer the earlier prompt only as
+    /// `session/cancel` comes, before the turn stops: a client that cancels
+    /// before it read that answer hears the same.
+    #[serde(default)]
+    pub(crate) late_handoff: bool,
+    /// With [`Self::prompt_steers`] and [`Self::steer_error`], refuse the
+    /// new prompt only once the client read the earlier one's `end_turn`,
+    /// after these updates. The turn that waited for the steer is over.
+    #[serde(default)]
+    pub(crate) refuses_late_after: Option<Vec<SessionUpdate>>,
     /// Refuse this method (`session/new`, `session/resume` or
     /// `session/prompt`) with ACP's "Authentication required", on either
     /// protocol version, as a signed-out agent does.
@@ -188,7 +204,8 @@ pub(crate) enum Step {
     /// Signal readiness, await session/cancel, then close the transport
     /// instead of answering the prompt.
     DisconnectOnCancel,
-    /// Signal readiness, then await a `_session/steering` request.
+    /// Signal readiness, then await a `_session/steering` request, or a
+    /// prompt that joins the turn ([`Script::prompt_steers`]).
     AwaitSteer,
     /// Send an update before the turn is queued, as claude-agent-acp does
     /// with an open task plan, then wait for the steer it declines.
@@ -364,6 +381,13 @@ impl ScriptedAgent {
         let prompt_turn_live = Arc::clone(&turn_live);
         let steer_record = Arc::clone(&record);
         let advertise_steering = script.steering;
+        let prompt_steers = script.prompt_steers;
+        let prompt_steer_error = script.steer_error.clone();
+        let open_prompt = OpenPrompt::default();
+        let late_handoff = script.late_handoff;
+        let refuses_late_after = script.refuses_late_after;
+        let handed_off = OpenPrompt::default();
+        let cancelled_handoff = Arc::clone(&handed_off);
         let mcp_over_acp = script.mcp_over_acp;
         let image_prompts = script.image_prompts;
         let added_dirs = script.added_dirs;
@@ -550,6 +574,47 @@ impl ScriptedAgent {
                         return responder.respond_with_error(Error::auth_required());
                     }
                     let _ = prompt_signals.send(Signal::Prompt);
+                    if prompt_steers {
+                        let mut open = open_prompt.lock().expect("open prompt");
+                        if let Some(earlier) = open.take() {
+                            if let (Some(message), Some(updates)) =
+                                (&prompt_steer_error, &refuses_late_after)
+                            {
+                                earlier.respond(PromptResponse::new(StopReason::EndTurn))?;
+                                let (refusal, updates) = (fake_error(message), updates.clone());
+                                let session = request.session_id.clone();
+                                return cx.clone().spawn(async move {
+                                    for update in updates {
+                                        cx.send_notification(SessionNotification::new(
+                                            session.clone(),
+                                            update,
+                                        ))?;
+                                    }
+                                    // Answered once the client read all of
+                                    // the session's messages before it.
+                                    let ask = UntypedMessage::new(
+                                        "fake/ask",
+                                        json!({"sessionId": session}),
+                                    )?;
+                                    cx.send_request(ask).block_task().await?;
+                                    responder.respond_with_error(refusal)
+                                });
+                            }
+                            if let Some(message) = &prompt_steer_error {
+                                *open = Some(earlier);
+                                responder.respond_with_error(fake_error(message))?;
+                            } else {
+                                *open = Some(responder);
+                                if late_handoff {
+                                    *handed_off.lock().expect("handed off") = Some(earlier);
+                                } else {
+                                    earlier.respond(PromptResponse::new(StopReason::EndTurn))?;
+                                }
+                            }
+                            prompt_steered.notify_one();
+                            return Ok(());
+                        }
+                    }
                     let steps = turns
                         .lock()
                         .expect("script turns")
@@ -563,11 +628,13 @@ impl ScriptedAgent {
                     let turn_live = Arc::clone(&prompt_turn_live);
                     let declined = Arc::clone(&prompt_declined);
                     let stdio = Arc::clone(&prompt_stdio);
+                    let open = Arc::clone(&open_prompt);
+                    *open.lock().expect("open prompt") = Some(responder);
                     cx.clone().spawn(async move {
                         play_turn(
                             cx,
                             request,
-                            responder,
+                            open,
                             steps,
                             TurnControls {
                                 record,
@@ -589,6 +656,10 @@ impl ScriptedAgent {
                 async move |request: CancelNotification, _cx| {
                     record_request(&record, "session/cancel", &request);
                     let _ = signals.send(Signal::Cancel);
+                    let earlier = cancelled_handoff.lock().expect("handed off").take();
+                    if let Some(earlier) = earlier {
+                        earlier.respond(PromptResponse::new(StopReason::EndTurn))?;
+                    }
                     cancelled.cancel();
                     Ok(())
                 },
@@ -768,6 +839,9 @@ fn fake_error(message: &str) -> Error {
     error
 }
 
+/// The prompt a turn's end answers: the last one the turn took.
+type OpenPrompt = Arc<Mutex<Option<Responder<PromptResponse>>>>;
+
 struct TurnControls {
     record: Arc<Mutex<Record>>,
     signals: mpsc::UnboundedSender<Signal>,
@@ -782,7 +856,7 @@ struct TurnControls {
 async fn play_turn(
     cx: ConnectionTo<Client>,
     request: PromptRequest,
-    responder: Responder<PromptResponse>,
+    open: OpenPrompt,
     steps: Vec<Step>,
     controls: TurnControls,
 ) -> Result<(), Error> {
@@ -796,6 +870,11 @@ async fn play_turn(
         declined,
         stdio,
     } = controls;
+    let end = |reason| {
+        let prompt = open.lock().expect("open prompt").take();
+        let prompt = prompt.expect("a turn has an open prompt");
+        prompt.respond(PromptResponse::new(reason))
+    };
     for step in steps {
         match step {
             Step::Update { update } => {
@@ -836,18 +915,18 @@ async fn play_turn(
             Step::StdioMcp { message } => stdio_mcp::send(&stdio, &record, vec![message]).await,
             Step::Stop { reason } => {
                 turn_live.store(false, Ordering::SeqCst);
-                return responder.respond(PromptResponse::new(reason));
+                return end(reason);
             }
             Step::Hang => {
                 let _ = signals.send(Signal::Waiting);
                 cancelled.cancelled().await;
-                return responder.respond(PromptResponse::new(StopReason::Cancelled));
+                return end(StopReason::Cancelled);
             }
             Step::HangOnce { marker } => {
                 if first_to_mark(&marker) {
                     let _ = signals.send(Signal::Waiting);
                     cancelled.cancelled().await;
-                    return responder.respond(PromptResponse::new(StopReason::Cancelled));
+                    return end(StopReason::Cancelled);
                 }
             }
             Step::Disconnect => {

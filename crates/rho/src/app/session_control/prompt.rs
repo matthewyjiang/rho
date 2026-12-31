@@ -14,7 +14,7 @@ use super::{
     prompt_content, remote_hop,
     router::{Reached, Routed, Sender},
     Caller, ControlError, News, PromptParams, PromptedTurn, Refusal, SessionControl, SteerParams,
-    SteerResult,
+    SteerResult, WhenBusy,
 };
 use rho_daemon_link::daemon_client::Link;
 use rho_sessions::app::{peer_sessions::Registration, session_commands::may_be_command};
@@ -53,6 +53,10 @@ impl SessionControl {
     /// A session's own turn is the one it runs, so a prompt of itself is
     /// refused as busy, not joined. A command, such as `/compact`, joins none
     /// either: a turn under way reads any message as text.
+    ///
+    /// A message whose session's agent takes none mid-turn waits in the
+    /// session's queue, on a daemon that keeps one. Not at the cap, which
+    /// counts the turn it would start.
     pub(super) async fn prompt(
         &self,
         caller: &Caller,
@@ -63,12 +67,13 @@ impl SessionControl {
         let own = at.address().is_none() && caller.session.as_ref() == Some(&at.session);
         let joins = !may_be_command(&params.prompt);
         let mut pauses = PAUSES.into_iter();
+        let mut queues = false;
         loop {
             let started = async {
                 // Held for this try alone, never through the pauses.
                 let admitted = self.admit(caller, &at.target, Some(at)).await?;
                 let reached = self.reached(&at.target)?;
-                let queue = match &reached {
+                let link = match &reached {
                     Reached::Local(daemon) if !own => {
                         let link = daemon.link().await?;
                         (link.names(DaemonFeature::AgentPromptSteers)
@@ -77,19 +82,18 @@ impl SessionControl {
                     }
                     _ => None,
                 };
+                let when_busy = match &link {
+                    Some(link) => WhenBusy::JoinOrQueue(link),
+                    None if queues => WhenBusy::Queue,
+                    None => WhenBusy::Refuse,
+                };
                 let caller = at.target.caller(caller);
-                self.send_prompt(
-                    &caller,
-                    at,
-                    &reached,
-                    content.clone(),
-                    admitted,
-                    queue.as_deref(),
-                )
-                .await?;
-                Ok(queue.is_some())
+                self.send_prompt(&caller, at, &reached, content.clone(), admitted, when_busy)
+                    .await
+                    // The daemon saved it, whether or not a turn is under way.
+                    .map(|queued| queued || link.is_some())
             };
-            let refused = match started.await {
+            let mut refused = match started.await {
                 Ok(true) => return Ok((PromptedTurn::Queued, News::None)),
                 Ok(false) => return Ok((PromptedTurn::Started, super::started_news(caller))),
                 Err(error) if own => return Err(error),
@@ -104,6 +108,20 @@ impl SessionControl {
                     Ok(route) => match route.join(caller, at, &params.prompt).await {
                         Ok(news) => return Ok((PromptedTurn::Joined, news)),
                         Err(ControlError::NotSteerable(_)) => {}
+                        Err(error) if error_code(&error) == Some(ErrorCode::EngineUnsupported) => {
+                            let reached = self.reached(&at.target)?;
+                            if !capped
+                                && !queues
+                                && reached.names(DaemonFeature::PromptQueue).await?
+                            {
+                                queues = true;
+                                continue;
+                            }
+                            // Why no turn takes it says more than busy does.
+                            if !capped {
+                                refused = error;
+                            }
+                        }
                         Err(error) => return Err(error),
                     },
                     // Refused for the cap below: the session may be idle,

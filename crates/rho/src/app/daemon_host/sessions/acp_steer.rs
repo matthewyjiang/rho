@@ -1,14 +1,15 @@
 //! Steering the running turn of a session an agent of another runtime runs.
 //!
-//! On ACP v2 a steer goes into the turn as another `session/prompt`, which
-//! the agent inserts into the work it is busy with (see
-//! `acp_runtime::v2::turns`). The session's turn opens a port into its run's
+//! On ACP v2, and to Antigravity on v1, a steer goes into the turn as
+//! another `session/prompt`, which the agent inserts into the work it is busy
+//! with (see `acp_runtime::v2::turns` and `acp_runtime::steering`). The session's turn opens a port into its run's
 //! message inbox, the one background deliveries go through, and closes it
 //! as the run ends; a steer outside a turn finds none. The steer shows as a
 //! user message carrying its id once the agent took it, as a Rho session's
 //! shows once it applies, and its person may withdraw it until the run sends
 //! it. Whether the session steers at all is its capability table's say
-//! ([`super::capabilities`]): its adapter must have answered ACP v2.
+//! ([`super::capabilities`]): its adapter must have answered ACP v2, unless its
+//! agent steers on v1.
 
 use std::{collections::HashMap, sync::Mutex};
 

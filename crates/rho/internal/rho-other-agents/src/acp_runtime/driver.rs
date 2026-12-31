@@ -19,19 +19,19 @@ use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
     parent_messages::{Delivered, ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
-    BackgroundWork, CliPrompt,
+    BackgroundWork, CliPrompt, PromptBlock,
 };
 use crate::runtime_options::RuntimeOptions;
 use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::{
     v1::schema::{
-        CancelNotification, CreateElicitationRequest, NewSessionRequest, RequestPermissionRequest,
-        SessionNotification, SessionUpdate, ToolCallId,
+        CancelNotification, CreateElicitationRequest, NewSessionRequest, PromptResponse,
+        RequestPermissionRequest, SessionNotification, SessionUpdate, StopReason, ToolCallId,
     },
     v1::{self, ActiveSession, SessionMessage, SessionSetup},
     Agent, Client, ConnectTo, Dispatch, Error, Handled, Protocol, Responder, UntypedMessage,
 };
-use futures_util::{stream::FuturesUnordered, StreamExt};
+use futures_util::{stream::FuturesUnordered, FutureExt, StreamExt};
 use rho_tools::cancellation::RunCancellation;
 use serde_json::Value;
 use std::{
@@ -339,6 +339,44 @@ impl<P: AcpAgentPolicy> Fenced<'_, P> {
 
 type SteerReply = Pin<Box<dyn Future<Output = Result<Value, Error>> + Send>>;
 
+/// Steers `session`'s running turn with `message`. The answer to a steer
+/// that is a prompt may end the turn, so it resolves a poll after it
+/// arrived: a loop that polls the session's updates first has then read all
+/// that the agent sent before it.
+fn send_steer(
+    dialect: steering::Dialect,
+    session: &ActiveSession<'_, Agent>,
+    message: ParentMessage,
+) -> Result<Steering, Error> {
+    let request = dialect.request(session.session_id(), &message)?;
+    let answer = session.connection().send_request(request).block_task();
+    let reply = async move {
+        let answer = answer.await;
+        if dialect == steering::Dialect::Prompt {
+            tokio::task::yield_now().await;
+        }
+        answer
+    };
+    Ok(Steering::InFlight(message, Box::pin(reply)))
+}
+
+/// A steer that joined the turn as the prompt whose answer ends it
+/// ([`steering::Dialect::Prompt`]).
+struct Joined {
+    /// What it said, to send again should the agent refuse it before it did
+    /// any work after taking it.
+    content: Vec<PromptBlock>,
+    reply: SteerReply,
+}
+
+/// The answer in `reply`, if there is one to wait for.
+async fn answer_of(reply: Option<&mut SteerReply>) -> Result<Value, Error> {
+    match reply {
+        Some(reply) => reply.await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Steering for one session. It takes one parent message at a time from the
 /// inbox while a turn runs. A message the agent does not inject waits for the
 /// next turn, ahead of anything still queued, and pauses steering to keep the
@@ -362,6 +400,13 @@ enum Steering {
 }
 
 impl Steering {
+    fn reply(&mut self) -> Option<&mut SteerReply> {
+        match self {
+            Self::InFlight(_, reply) => Some(reply),
+            _ => None,
+        }
+    }
+
     fn take_in_flight(&mut self) -> Option<(ParentMessage, SteerReply)> {
         match std::mem::replace(self, Self::Idle) {
             Self::InFlight(text, reply) => Some((text, reply)),
@@ -421,7 +466,7 @@ impl Steering {
                 (Ok(reply), _) => settle_steer(dialect, text, reply, renderer, sink),
                 // Taken back below.
                 (Err(_), steering::Dialect::Queued) => Self::Queued(text, /*id*/ None),
-                (Err(_), steering::Dialect::Answered) => {
+                (Err(_), steering::Dialect::Answered | steering::Dialect::Prompt) => {
                     let late = error(format!(
                         "{} reply exceeded budget {budget} s",
                         dialect.method()
@@ -527,20 +572,30 @@ async fn turns<P: AcpAgentPolicy>(
     } else {
         Steering::Off
     };
+    // `None` while the answer to the turn's own prompt ends it.
+    let mut joined: Option<Joined> = None;
     loop {
-        tokio::select! {
+        let takes_message =
+            matches!(steering, Steering::Idle) && tracking.turn_live && !cancelled_by_us;
+        // The answer to a steer that is a prompt is read after the turn's.
+        let (steer_reply, steer_prompt) = match dialect {
+            steering::Dialect::Answered | steering::Dialect::Queued => (steering.reply(), None),
+            steering::Dialect::Prompt => (None, steering.reply()),
+        };
+        let response: Result<PromptResponse, Error> = tokio::select! {
             biased;
             _ = cancellation.cancelled(), if !cancelled_by_us => {
                 connection.send_notification(CancelNotification::new(session.session_id().clone()))?;
                 cancelled_by_us = true;
                 cancel_deadline = Some(tokio::time::Instant::now() + CANCEL_DRAIN_BUDGET);
                 if let Some(inbox) = inbox.as_ref() { inbox.seal(); }
+                continue;
             }
             _ = async { match cancel_deadline { Some(deadline) => tokio::time::sleep_until(deadline).await, None => std::future::pending().await } } => {
                 render(renderer, sink, AgentEvent::Notice("acp: session/cancel response exceeded shutdown grace budget 200 ms; terminating agent".into()));
                 return Ok(DriverOutcome::stopped(renderer, Some(session_id)));
             }
-            reply = async { match &mut steering { Steering::InFlight(_, reply) => reply.as_mut().await, _ => std::future::pending().await } }, if matches!(steering, Steering::InFlight(..)) => {
+            reply = answer_of(steer_reply) => {
                 if let Some((text, _)) = steering.take_in_flight() {
                     steering = settle_steer(dialect, text, reply, renderer, sink);
                     steering.settle_queued(policy, sink);
@@ -549,17 +604,8 @@ async fn turns<P: AcpAgentPolicy>(
                         tracking.turn_live = false;
                     }
                 }
+                continue;
             }
-            text = async { inbox.as_mut().expect("steering needs an inbox").recv().await }, if matches!(steering, Steering::Idle) && tracking.turn_live && !cancelled_by_us => match text {
-                // A v1 steer carries text alone, so images wait for the next
-                // turn's prompt.
-                Some(text) if text.has_images() => steering = Steering::Declined(text),
-                Some(text) => {
-                    let request = dialect.request(session.session_id(), &text.framed())?;
-                    steering = Steering::InFlight(text, Box::pin(connection.send_request(request).block_task()));
-                }
-                None => steering = Steering::Off,
-            },
             message = session.read_update() => match message? {
                 SessionMessage::Message(dispatch) => {
                     // What a served call drew before the agent heard its
@@ -575,53 +621,143 @@ async fn turns<P: AcpAgentPolicy>(
                     steering.settle_queued(policy, sink);
                     if tracking.turn_live && !cancelled_by_us {
                         if let Some(text) = steering.take_held() {
-                            let request = dialect.request(session.session_id(), &text.framed())?;
-                            steering = Steering::InFlight(text, Box::pin(connection.send_request(request).block_task()));
+                            steering = send_steer(dialect, &session, text)?;
                         }
                     }
+                    continue;
                 }
-                SessionMessage::PromptResponse(response) => {
-                    let response = response.map_err(|refused| connection::classified(policy, refused))?;
-                    let stop = response.stop_reason;
-                    if let Some(after) = after_compaction.as_mut() { after.prompt_taken(); }
-                    let classification = classify_stop(&stop, cancelled_by_us);
-                    // A steer racing the end of a successful turn is settled
-                    // first, so a declined message still becomes the next
-                    // turn. Any other ending sends no next turn, so it does not
-                    // wait. A cancel during the wait stops the run instead.
-                    let cancelled_while_settling = classification == TurnClassification::Success
-                        && steering.settle_ended(dialect, &session, policy, cancellation, renderer, sink).await?;
-                    while let Ok(event) = events_rx.try_recv() { render(renderer, sink, event); }
-                    render(renderer, sink, AgentEvent::TurnEnded(Some(stop)));
-                    if cancelled_while_settling {
-                        if let Some(inbox) = inbox.as_ref() { inbox.seal(); }
-                        return Ok(DriverOutcome::stopped(renderer, Some(session_id)));
-                    }
-                    // classify_stop already reports Stopped once we cancelled.
-                    if classification == TurnClassification::Success {
-                        // Atomic with sends: a racing message either becomes
-                        // the next turn (port stays open) or is rejected.
-                        if let Some(text) = steering.take_declined().or_else(|| inbox.as_mut().and_then(ParentMessageInbox::take_next_or_close)) {
-                            // The run's answer is the last turn's reply; the host keeps this one too.
-                            sink.turn_replied(renderer.result_text());
-                            session.send_prompt_blocks(connection::v1_blocks(text.content()))?;
-                            tracking.turn_live = false;
-                            connection::delivered(sink, text, Delivered::NextTurn);
-                            continue;
-                        }
-                    } else if let Some(text) = steering.take_declined() {
-                        // It was waiting for a next turn that will not come.
-                        render(renderer, sink, AgentEvent::Notice(text.undelivered_notice().into()));
-                    }
-                    if let Some(inbox) = inbox.as_ref() { inbox.seal(); }
-                    return Ok(DriverOutcome::ended(classification, renderer, session_id));
-                }
+                SessionMessage::PromptResponse(response) => response,
                 _ => return Err(error("acp: unhandled session message")),
             },
-            Some(settled) = asks.next() => asks::settle(settled, policy, &mut tracking.rejected)?,
-            Some(event) = events_rx.recv() => render(renderer, sink, event),
+            // After the updates, so a turn whose end is already in takes none.
+            text = async { inbox.as_mut().expect("steering needs an inbox").recv().await }, if takes_message => {
+                steering = match text {
+                    // Only a steer that is a prompt carries images, so others
+                    // wait for the next turn's.
+                    Some(text) if text.has_images() && !(features.image && dialect == steering::Dialect::Prompt) => Steering::Declined(text),
+                    Some(text) => send_steer(dialect, &session, text)?,
+                    None => Steering::Off,
+                };
+                continue;
+            }
+            answer = answer_of(joined.as_mut().map(|steer| &mut steer.reply)) => match (answer, joined.take()) {
+                // The turn before had ended, and this one never began: the
+                // message, shown already, goes out once more as the next.
+                (Err(refused), Some(steer)) if !tracking.worked && !cancelled_by_us => {
+                    while let Ok(event) = events_rx.try_recv() { render(renderer, sink, event); }
+                    render(renderer, sink, declined_notice(dialect, &refused));
+                    render(renderer, sink, AgentEvent::TurnEnded(Some(StopReason::EndTurn)));
+                    sink.turn_replied(renderer.result_text());
+                    session.send_prompt_blocks(connection::v1_blocks(steer.content))?;
+                    tracking.turn_live = false;
+                    continue;
+                }
+                (answer, _) => answer.and_then(|answer| serde_json::from_value(answer).map_err(Error::into_internal_error)),
+            },
+            // After the answers above: one that came before this one says that
+            // the turn took the steer, below.
+            reply = answer_of(steer_prompt) => {
+                if let Some((text, _)) = steering.take_in_flight() {
+                    steering = settle_steer(dialect, text, reply, renderer, sink);
+                }
+                continue;
+            }
+            Some(settled) = asks.next() => {
+                asks::settle(settled, policy, &mut tracking.rejected)?;
+                continue;
+            }
+            Some(event) = events_rx.recv() => {
+                render(renderer, sink, event);
+                continue;
+            }
             _ = connection.incoming_closed() => return Err(error("acp: connection closed before session/prompt response")),
+        };
+        let response = response.map_err(|refused| connection::classified(policy, refused))?;
+        let stop = response.stop_reason;
+        if let Some(after) = after_compaction.as_mut() {
+            after.prompt_taken();
         }
+        let classification = classify_stop(&stop, cancelled_by_us);
+        let steer_prompt = match dialect {
+            steering::Dialect::Prompt => steering.take_in_flight(),
+            steering::Dialect::Answered | steering::Dialect::Queued => None,
+        };
+        if let Some((text, mut reply)) = steer_prompt {
+            // An answer that is in takes two polls (see `send_steer`).
+            let answered = (&mut reply)
+                .now_or_never()
+                .or_else(|| (&mut reply).now_or_never());
+            match (answered, stop) {
+                (Some(Err(refused)), _) => {
+                    steering = settle_steer(dialect, text, Err(refused), renderer, sink);
+                }
+                // The turn goes on in the steer it took, whose answer ends
+                // it, also when the run was cancelled before this answer was
+                // read. A steer sent just as the agent ended its turn looks
+                // the same on the wire: it starts a turn of its own there,
+                // which this one then shows as its rest.
+                (answered @ Some(Ok(_)), _) | (answered @ None, StopReason::EndTurn) => {
+                    let content = text.content();
+                    connection::delivered(sink, text, Delivered::Steered);
+                    let reply = match answered {
+                        Some(answer) => Box::pin(std::future::ready(answer)),
+                        None => reply,
+                    };
+                    joined = Some(Joined { content, reply });
+                    tracking.worked = false;
+                    continue;
+                }
+                // Cancelled or failed before the agent took it.
+                (None, _) => steering = Steering::Declined(text),
+            }
+        }
+        // A steer racing the end of a successful turn is settled first, so a
+        // declined message still becomes the next turn. Any other ending
+        // sends no next turn, so it does not wait. A cancel during the wait
+        // stops the run instead.
+        let cancelled_while_settling = classification == TurnClassification::Success
+            && steering
+                .settle_ended(dialect, &session, policy, cancellation, renderer, sink)
+                .await?;
+        while let Ok(event) = events_rx.try_recv() {
+            render(renderer, sink, event);
+        }
+        render(renderer, sink, AgentEvent::TurnEnded(Some(stop)));
+        if cancelled_while_settling {
+            if let Some(inbox) = inbox.as_ref() {
+                inbox.seal();
+            }
+            return Ok(DriverOutcome::stopped(renderer, Some(session_id)));
+        }
+        // classify_stop already reports Stopped once we cancelled.
+        if classification == TurnClassification::Success {
+            // Atomic with sends: a racing message either becomes the next
+            // turn (port stays open) or is rejected.
+            if let Some(text) = steering.take_declined().or_else(|| {
+                inbox
+                    .as_mut()
+                    .and_then(ParentMessageInbox::take_next_or_close)
+            }) {
+                // The run's answer is the last turn's reply; the host keeps
+                // this one too.
+                sink.turn_replied(renderer.result_text());
+                session.send_prompt_blocks(connection::v1_blocks(text.content()))?;
+                tracking.turn_live = false;
+                connection::delivered(sink, text, Delivered::NextTurn);
+                continue;
+            }
+        } else if let Some(text) = steering.take_declined() {
+            // It was waiting for a next turn that will not come.
+            render(
+                renderer,
+                sink,
+                AgentEvent::Notice(text.undelivered_notice().into()),
+            );
+        }
+        if let Some(inbox) = inbox.as_ref() {
+            inbox.seal();
+        }
+        return Ok(DriverOutcome::ended(classification, renderer, session_id));
     }
 }
 
@@ -641,17 +777,17 @@ fn settle_steer(
         Ok(steering::Delivery::NextTurn) => Steering::Held(text),
         Ok(steering::Delivery::Queued(id)) => Steering::Queued(text, Some(id)),
         Err(source) => {
-            render(
-                renderer,
-                sink,
-                AgentEvent::Notice(format!(
-                    "acp: {}: {source}; sending the message as the next turn",
-                    dialect.method()
-                )),
-            );
+            render(renderer, sink, declined_notice(dialect, source));
             Steering::Declined(text)
         }
     }
+}
+
+fn declined_notice(dialect: steering::Dialect, refused: &Error) -> AgentEvent {
+    AgentEvent::Notice(format!(
+        "acp: {}: {refused}; sending the message as the next turn",
+        dialect.method()
+    ))
 }
 
 /// What the driver keeps from one session's updates.
@@ -666,6 +802,9 @@ struct UpdateTracking {
     /// open task plan first), and declines a steer that arrives before with
     /// `promptRequired`; [`Steering::Held`] retries it.
     turn_live: bool,
+    /// The agent produced output, or asked something, since the last steer
+    /// joined the turn ([`Joined`]).
+    worked: bool,
 }
 
 /// Output only a running turn produces. Session-level updates (commands,
@@ -710,13 +849,16 @@ async fn dispatch_update<'a, P: AcpAgentPolicy>(
                 .expect("ACP policy")
                 .shows(&notification.update)
             {
-                tracking.turn_live |= is_turn_content(&notification.update);
+                let works = is_turn_content(&notification.update);
+                tracking.turn_live |= works;
+                tracking.worked |= works;
                 deciders.show(notification.update, &tracking.rejected, renderer, sink);
             }
             Ok(())
         })
         .await
         .if_request(async |request: RequestPermissionRequest, responder| {
+            tracking.worked = true;
             let reply = Reply::new(responder.cancellation(), move |response| {
                 responder.respond(response)
             });
@@ -726,6 +868,7 @@ async fn dispatch_update<'a, P: AcpAgentPolicy>(
         })
         .await
         .if_request(async |request: CreateElicitationRequest, responder| {
+            tracking.worked = true;
             let reply = Reply::new(responder.cancellation(), move |response| {
                 responder.respond(response)
             });

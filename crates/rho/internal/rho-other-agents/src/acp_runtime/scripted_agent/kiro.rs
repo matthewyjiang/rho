@@ -432,8 +432,16 @@ pub(super) async fn run(
                     declined: Arc::new(Notify::new()),
                     stdio: Arc::clone(&prompt_kiro.stdio),
                 };
-                cx.clone()
-                    .spawn(async move { play_turn(cx, request, responder, steps, controls).await })
+                cx.clone().spawn(async move {
+                    play_turn(
+                        cx,
+                        request,
+                        Arc::new(Mutex::new(Some(responder))),
+                        steps,
+                        controls,
+                    )
+                    .await
+                })
             },
             agent_client_protocol::on_receive_request!(),
         )

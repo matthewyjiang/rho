@@ -384,6 +384,8 @@ agent prompts wait until the person writes there again. Otherwise the next
 agent prompt resumes the queue, and the older messages run first.
 
 A prompt to a linked machine still waits for the turn to start or joins its running turn.
+If the agent there can't take a message mid-turn, such as Claude Code over ACP v1,
+the message waits in the session's queue and `prompt` returns `queued`.
 An older local daemon also returns `started` or `joined`. At the running-session limit,
 Rho can only try to join a turn if starting one would exceed the limit. A
 `joined` message isn't saved for another turn if the current one ends before

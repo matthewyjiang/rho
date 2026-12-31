@@ -28,7 +28,7 @@ use super::{
     params::{NewParams, NewResult, WorktreeAsk},
     place_of, prompt_content,
     router::{MachineError, Reached, Routed, Sender, Target},
-    Caller, ControlError, DaemonError, SessionControl,
+    Caller, ControlError, DaemonError, SessionControl, WhenBusy,
 };
 use crate::app::mesh::{
     children::{ChildStarter, RemoteChild},
@@ -223,10 +223,8 @@ impl SessionControl {
         // conversation hops count as one it started.
         self.record_child(&at, &workspace, started_by.as_ref())
             .await;
-        self.send_prompt(
-            caller, &at, &reached, content, admitted, /*queue*/ None,
-        )
-        .await?;
+        self.send_prompt(caller, &at, &reached, content, admitted, WhenBusy::Refuse)
+            .await?;
         Ok(NewResult {
             session: at.shown(),
             workspace,
@@ -379,16 +377,13 @@ pub(super) async fn requires(
     feature: DaemonFeature,
     opens: &str,
 ) -> Result<(), ControlError> {
-    let (named, machine) = match reached {
-        Reached::Local(daemon) => (daemon.link().await?.names(feature), "this machine"),
-        Reached::Peer { machine, link, .. } => (
-            link.client.daemon_features().contains(&feature),
-            machine.name.as_str(),
-        ),
-    };
-    if named {
+    if reached.names(feature).await? {
         return Ok(());
     }
+    let machine = match reached {
+        Reached::Local(_) => "this machine",
+        Reached::Peer { machine, .. } => machine.name.as_str(),
+    };
     Err(update_first(machine, opens))
 }
 

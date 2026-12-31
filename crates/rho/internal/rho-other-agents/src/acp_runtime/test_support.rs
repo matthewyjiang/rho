@@ -3,6 +3,7 @@
 use super::{
     permission::PermissionDecision,
     policy::{AcpAgentPolicy, AcpProtocol, AcpSpawnPlan, ExtensionAnswer, SessionConfigChoice},
+    steering::Dialect,
     AcpSessionRequest,
 };
 use crate::{
@@ -55,6 +56,8 @@ pub(super) struct TestPolicy {
     /// Why the policy lets no session be used, opened or reopened
     /// ([`AcpAgentPolicy::opened`], [`AcpAgentPolicy::may_reopen`]).
     pub(super) refuses: Option<&'static str>,
+    /// [`AcpAgentPolicy::steering`].
+    pub(super) steering: Dialect,
 }
 
 impl TestPolicy {
@@ -75,11 +78,15 @@ impl TestPolicy {
             question_meta: None,
             sign_in: None,
             refuses: None,
+            steering: Dialect::Answered,
         }
     }
 }
 
 impl AcpAgentPolicy for TestPolicy {
+    fn steering(&self) -> Dialect {
+        self.steering
+    }
     fn sign_in(&self) -> Option<SignIn> {
         self.sign_in
     }

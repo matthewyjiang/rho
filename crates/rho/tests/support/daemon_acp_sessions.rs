@@ -577,7 +577,6 @@ async fn what_a_session_advertises_off_is_refused_typed() {
                     Can::McpReload,
                     Can::Hooks,
                     Can::ContextReports,
-                    Can::Steer,
                     Can::SwitchRuntime,
                     Can::RuntimeOptions,
                 ],
