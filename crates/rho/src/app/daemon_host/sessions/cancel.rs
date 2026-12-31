@@ -93,13 +93,12 @@ impl LoadedSession {
             return;
         }
         self.stop_under(&mut turn);
-        self.change_inputs(Inputs::cancel_child_approvals);
     }
 
     /// Stops the session as a client does, and has the results of its work
     /// wait for its next turn ([`Self::hold_wake`]): in one step, as a turn
     /// that started in between would end that hold.
-    pub(super) fn stop_and_hold_wake(&self) {
+    pub(super) fn stop_and_hold_wake(self: &Arc<Self>) {
         let mut turn = self.turn();
         self.hold_wake_under(&turn);
         self.stop_under(&mut turn);
@@ -109,10 +108,11 @@ impl LoadedSession {
 
     /// Holds what waits and cancels the turn under way, with `turn`, the
     /// session's turn lock, held.
-    fn stop_under(&self, turn: &mut TurnSlot) {
+    fn stop_under(self: &Arc<Self>, turn: &mut TurnSlot) {
         turn.stopped = true;
         self.hold_queue();
         self.cancel_turn_for(turn, CancelCause::Stopped);
+        self.change_inputs(Inputs::cancel_child_approvals);
     }
 
     /// Cancels the turn under way, if any, even one that has not begun its
