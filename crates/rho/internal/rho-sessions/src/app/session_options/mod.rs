@@ -5,7 +5,7 @@
 //!
 //! The daemon sends them as they are, and the TUI client reads them (#1667).
 //! The ACP adapter renders them as config options and
-//! `available_commands_update` (`acp/options.rs`). Each host parses its own
+//! `available_commands_update` (`rho_acp::options`). Each host parses its own
 //! change requests and applies them through the [`SessionRuntime`]'s
 //! settings cores (`set_permission_mode`, `switch_model`,
 //! `set_reasoning_level`, `set_fast_mode`), then rebuilds these: a model

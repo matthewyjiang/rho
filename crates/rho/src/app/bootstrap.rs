@@ -807,7 +807,7 @@ fn run_credential_store_command(
     }
 }
 
-/// The parts a `rho run` or `rho acp` launch leaves out of its sessions.
+/// The parts a `rho run` launch leaves out of its session.
 fn launch_left_out(cli: &Cli) -> LeftOut {
     LeftOut {
         system_prompt: cli.no_system_prompt,

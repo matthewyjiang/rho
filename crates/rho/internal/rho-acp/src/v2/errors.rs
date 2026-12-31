@@ -9,7 +9,7 @@ use agent_client_protocol::{
 /// missing session's `-32002` with a `uri`, or with the daemon's text. v2
 /// requires `data.sessionId` naming the requested session, so this
 /// responder rewrites each `-32002` it answers with. That holds because the
-/// adapter sends `-32002` only for sessions (`acp::resource_not_found`).
+/// adapter sends `-32002` only for sessions (`crate::resource_not_found`).
 pub(super) fn session_scoped<T: JsonRpcResponse>(
     responder: Responder<T>,
     session_id: &v2::SessionId,
