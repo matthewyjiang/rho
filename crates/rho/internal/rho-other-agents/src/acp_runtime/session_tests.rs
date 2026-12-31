@@ -569,12 +569,11 @@ fn parent_prompt(text: &str) -> serde_json::Value {
 }
 
 /// Runs `script`, whose agent is steered by prompts, and sends one of
-/// `messages` each time the fake waits; the run is cancelled at the first
-/// `cancel_at` after the last.
+/// `messages` each time the fake waits; the run is cancelled at a wait
+/// after the last.
 async fn run_steered_by_prompts(
     dir: &std::path::Path,
     messages: &[&str],
-    cancel_at: Signal,
     script: Script,
 ) -> Arc<Mutex<Record>> {
     let (handle, inbox) = message_channel();
@@ -590,13 +589,12 @@ async fn run_steered_by_prompts(
         let send = async {
             let mut messages = messages.iter();
             while let Some(signal) = signals.recv().await {
-                if messages.len() == 0 {
-                    if signal == cancel_at {
-                        cancellation.cancel();
-                    }
-                } else if signal == Signal::Waiting {
-                    let message = messages.next().expect("a message is left");
-                    handle.send((*message).to_owned()).unwrap();
+                if signal != Signal::Waiting {
+                    continue;
+                }
+                match messages.next() {
+                    Some(message) => handle.send((*message).to_owned()).unwrap(),
+                    None => cancellation.cancel(),
                 }
             }
         };
@@ -633,7 +631,6 @@ async fn a_turn_steered_by_prompts_ends_with_the_last_answer() {
     let record = run_steered_by_prompts(
         dir.path(),
         &["first", "second"],
-        Signal::Waiting,
         Script {
             prompt_steers: true,
             ..script(vec![vec![
@@ -701,7 +698,6 @@ async fn a_refused_steering_prompt_becomes_the_next_turn() {
     let record = run_steered_by_prompts(
         dir.path(),
         &["first"],
-        Signal::Waiting,
         Script {
             prompt_steers: true,
             steer_error: Some("steering exploded".into()),
@@ -734,15 +730,14 @@ async fn a_refused_steering_prompt_becomes_the_next_turn() {
 // Owner: ACP lifecycle.
 #[tokio::test]
 async fn a_turn_steered_by_a_prompt_is_cancelled() {
-    for cancel_at in [Signal::Waiting, Signal::Prompt] {
-        let case = format!("{cancel_at:?}");
+    for late_handoff in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         run_steered_by_prompts(
             dir.path(),
             &["first"],
-            cancel_at,
             Script {
                 prompt_steers: true,
+                late_handoff,
                 ..script(vec![vec![text("working"), Step::AwaitSteer, Step::Hang]])
             },
         )
@@ -761,7 +756,7 @@ async fn a_turn_steered_by_a_prompt_is_cancelled() {
                 vec![AttachmentEvent::Cancelled],
                 vec![steered_card("first")]
             ),
-            "{case}"
+            "late_handoff: {late_handoff}"
         );
     }
 }

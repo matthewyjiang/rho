@@ -82,6 +82,11 @@ pub struct Script {
     /// alone is refused.
     #[serde(default)]
     pub(crate) prompt_steers: bool,
+    /// With [`Self::prompt_steers`], answer the earlier prompt only as
+    /// `session/cancel` comes, before the turn stops: a client that cancels
+    /// before it read that answer hears the same.
+    #[serde(default)]
+    pub(crate) late_handoff: bool,
     /// Refuse this method (`session/new`, `session/resume` or
     /// `session/prompt`) with ACP's "Authentication required", on either
     /// protocol version, as a signed-out agent does.
@@ -374,6 +379,9 @@ impl ScriptedAgent {
         let prompt_steers = script.prompt_steers;
         let prompt_steer_error = script.steer_error.clone();
         let open_prompt = OpenPrompt::default();
+        let late_handoff = script.late_handoff;
+        let handed_off = OpenPrompt::default();
+        let cancelled_handoff = Arc::clone(&handed_off);
         let mcp_over_acp = script.mcp_over_acp;
         let image_prompts = script.image_prompts;
         let added_dirs = script.added_dirs;
@@ -568,7 +576,11 @@ impl ScriptedAgent {
                                 responder.respond_with_error(fake_error(message))?;
                             } else {
                                 *open = Some(responder);
-                                earlier.respond(PromptResponse::new(StopReason::EndTurn))?;
+                                if late_handoff {
+                                    *handed_off.lock().expect("handed off") = Some(earlier);
+                                } else {
+                                    earlier.respond(PromptResponse::new(StopReason::EndTurn))?;
+                                }
                             }
                             prompt_steered.notify_one();
                             return Ok(());
@@ -615,6 +627,10 @@ impl ScriptedAgent {
                 async move |request: CancelNotification, _cx| {
                     record_request(&record, "session/cancel", &request);
                     let _ = signals.send(Signal::Cancel);
+                    let earlier = cancelled_handoff.lock().expect("handed off").take();
+                    if let Some(earlier) = earlier {
+                        earlier.respond(PromptResponse::new(StopReason::EndTurn))?;
+                    }
                     cancelled.cancel();
                     Ok(())
                 },
