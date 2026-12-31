@@ -13,10 +13,7 @@ use rho_protocol::{
 };
 use serde::Serialize;
 
-use crate::{
-    cli::{ExportFormat, SessionsCommand},
-    export::{self, ExportWriteOptions},
-};
+use crate::cli::{ExportFormat, SessionsCommand};
 use rho_daemon_link::daemon::ConnectAs;
 use rho_daemon_link::daemon_connect::{self, Reach};
 use rho_other_agents::presentation::format_updated_ago;
@@ -24,6 +21,7 @@ use rho_sessions::{
     presentation::label::short_id,
     session::{is_cross_project, DeleteOptions, Session, SessionSummary},
 };
+use rho_tui::{write_session_export, ExportWriteOptions};
 
 pub(super) async fn run(command: &SessionsCommand) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
@@ -74,7 +72,7 @@ fn export_one(
     let path_arg = output
         .map(|path| path.display().to_string())
         .unwrap_or_default();
-    let path = export::write_session_export(
+    let path = write_session_export(
         cwd,
         id_prefix,
         &ExportWriteOptions {

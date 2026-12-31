@@ -16,13 +16,11 @@ path = "src/main.rs"
 rho-daemon = { path = "internal/rho-daemon", default-features = false }
 rho-daemon-link = { path = "internal/rho-daemon-link" }
 rho-sessions = { path = "internal/rho-sessions", default-features = false }
+rho-tui = { path = "internal/rho-tui", default-features = false }
 rho-bot = { path = "internal/rho-bot" }
-rho-gateways = { path = "internal/rho-gateways" }
 rho-other-agents = { path = "internal/rho-other-agents" }
 rho-pull-requests = { path = "internal/rho-pull-requests" }
-rho-atomic-file = { path = "internal/rho-atomic-file" }
 rho-daemon-records = { path = "internal/rho-daemon-records" }
-rho-git = { path = "internal/rho-git" }
 rho-herdr = { path = "internal/rho-herdr" }
 rho-host-process = { path = "internal/rho-host-process" }
 rho-local-ipc = { path = "internal/rho-local-ipc" }
@@ -31,22 +29,15 @@ rho-sdk = { version = "6.13.1", path = "../rho-sdk" }
 rho-providers = { version = "3.23.2", path = "../rho-providers", default-features = false }
 rho-tools = { version = "2.39.0", path = "../rho-tools", package = "rho-agent-tools" }
 rho-protocol = { version = "1.40.0", path = "../rho-protocol" }
-rho-a2ui = { version = "0.3.0", path = "../rho-a2ui" }
 rho-browser = { version = "0.8.0", path = "../rho-browser", optional = true }
 tokio = { version = "1", features = ["full"] }
-reqwest = { workspace = true }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 clap = { version = "4", features = ["derive"] }
 humantime = "2"
 anyhow = "1"
 thiserror = "2"
-toml = "1.1"
 uuid = { version = "1", features = ["v4"] }
-ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
-txm = { version = "0.1.6", default-features = false, features = ["ratatui"] }
-ratatui-image = { version = "12.0.0", default-features = false, features = ["crossterm"] }
-image = { version = "0.25.6", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # `use-dev-tty` swaps crossterm's Unix event source from edge-triggered mio to
 # level-triggered poll. The mio source drops the rest of a readiness batch after
 # returning Resize, stranding already-buffered keys until more input arrives
@@ -54,10 +45,7 @@ image = { version = "0.25.6", default-features = false, features = ["png", "jpeg
 crossterm = { version = "0.29.0", features = ["event-stream", "osc52", "use-dev-tty"] }
 futures-util = { version = "0.3", features = ["io", "sink"] }
 regex = "1"
-sha2 = "0.11"
 hmac = "0.13"
-hex = "0.4"
-zeroize = { version = "1", features = ["derive"] }
 base64 = "0.23"
 url = "2"
 libc = "0.2"
@@ -66,17 +54,11 @@ unicode-width = "0.2"
 similar = "3"
 same-file = "1"
 shell-words = "1"
-tempfile = "3"
 portable-pty = "0.9"
-# `rho mcp serve --http` names itself in webhook news by the host name by default.
-gethostname = "1"
 # `rho machines pair` draws a device's pairing string as a QR code.
 qrcode = { version = "0.15", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tracing = "0.1"
-syntect = { version = "5", default-features = false, features = ["regex-fancy", "parsing", "dump-load"] }
-mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
-arboard = { version = "3.6.1", default-features = false, features = ["wayland-data-control"] }
 http = "1"
 # `rho acp` reads and writes stdio through it, as the ACP SDK's `Stdio` does
 # (app/acp/transport.rs).
@@ -85,52 +67,34 @@ blocking = "1.6"
 # connection itself (acp_runtime/agent_tools.rs).
 agent-client-protocol = { version = "=5.9.0", features = ["stdio", "unstable_mcp_over_acp", "unstable_protocol_v2"] }
 
-[target.'cfg(windows)'.dependencies]
-termwiz = "0.23.3"
-windows-sys = { version = "0.61", features = [
-    "Wdk_Foundation",
-    "Wdk_Storage_FileSystem",
-    "Win32_Foundation",
-    "Win32_Networking_WinSock",
-    "Win32_Security",
-    "Win32_Security_Authorization",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Console",
-    "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_IO",
-    "Win32_System_JobObjects",
-    "Win32_System_Registry",
-    "Win32_System_Threading",
-    "Win32_UI_Shell",
-] }
-
 [features]
 default = ["bundled-sqlite", "browser"]
 # The daemon's browser and `rho browser install`. Without it, rho still reads
 # `[browser]` config but has no browser.
 browser = ["rho-daemon/browser", "rho-sessions/browser", "dep:rho-browser"]
-bundled-sqlite = ["rho-daemon/bundled-sqlite", "rho-sessions/bundled-sqlite", "rho-providers/bundled-sqlite"]
+bundled-sqlite = ["rho-daemon/bundled-sqlite", "rho-tui/bundled-sqlite", "rho-sessions/bundled-sqlite", "rho-providers/bundled-sqlite"]
 
 [dev-dependencies]
 rho-daemon-link = { path = "internal/rho-daemon-link", features = ["test-support"] }
 rho-sessions = { path = "internal/rho-sessions", default-features = false, features = ["test-support"] }
 rho-bot = { path = "internal/rho-bot", features = ["test-support"] }
-rho-gateways = { path = "internal/rho-gateways", features = ["test-support"] }
 rho-other-agents = { path = "internal/rho-other-agents", features = ["test-support"] }
 rho-pull-requests = { path = "internal/rho-pull-requests", features = ["test-support"] }
 rho-workflow = { path = "internal/rho-workflow", features = ["test-support"] }
-rho-atomic-file = { path = "internal/rho-atomic-file", features = ["test-support"] }
 rho-daemon-records = { path = "internal/rho-daemon-records", features = ["test-support"] }
-rho-git = { path = "internal/rho-git", features = ["test-support"] }
 rho-host-process = { path = "internal/rho-host-process", features = ["test-support"] }
 rho-local-ipc = { path = "internal/rho-local-ipc", features = ["test-support"] }
+rho-tui = { path = "internal/rho-tui", default-features = false, features = ["test-support"] }
 pretty_assertions = "1"
 bytes = "1"
 flate2 = "1"
 fs2 = "0.4.3"
+gethostname = "1"
+hex = "0.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+reqwest = { workspace = true }
 rmcp = { version = "3.11", default-features = false, features = [
     "auth",
     "client",
@@ -143,29 +107,22 @@ rmcp = { version = "3.11", default-features = false, features = [
 ] }
 rusqlite = { version = "0.44", features = ["fallible_uint", "hooks"] }
 serde_yaml_ng = "0.10"
+sha2 = "0.11"
+tempfile = "3"
+toml = "1.1"
 toml_edit = { version = "0.25", features = ["serde"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 which = "8"
 zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
-termwiz = "0.23.3"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
-    "Win32_System_Console",
     "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
+rho-a2ui = { version = "0.3.0", path = "../rho-a2ui" }
 rho-tui-pty = { path = "../rho-tui-pty" }
 tokio = { version = "1", features = ["full", "test-util"] }
 
 [build-dependencies]
 winresource = "0.1.31"
-syntect = { version = "5", default-features = false, features = [
-    "regex-fancy",
-    "parsing",
-    "dump-load",
-    "dump-create",
-    "yaml-load",
-] }
-# Bat/syntect extra syntax dump (TypeScript, TOML, Dockerfile, ...). Matches fancy regex.
-two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }

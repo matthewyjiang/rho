@@ -2,19 +2,10 @@
 #![recursion_limit = "256"]
 
 mod app;
-mod changelog;
 mod cli;
-mod clipboard;
-
-mod doctor;
-mod export;
-mod external_editor;
 
 #[doc(hidden)]
 pub mod pty;
-
-mod terminal_input;
-mod tui;
 
 #[doc(hidden)]
 pub use app::runtime;

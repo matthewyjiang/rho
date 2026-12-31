@@ -3,8 +3,8 @@ use pretty_assertions::assert_eq;
 use rho_providers::model::{ReasoningCapabilities, ReasoningLevelSet};
 use rho_providers::reasoning::ReasoningLevel;
 
-use crate::tui::{resume_argv, ResumeLaunchOptions, ResumeSelection};
 use rho_other_agents::permission::PermissionMode;
+use rho_tui::{resume_argv, ResumeLaunchOptions, ResumeSelection};
 
 fn selection(
     (provider, model, auth): (&str, &str, &str),

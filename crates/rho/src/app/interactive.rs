@@ -1,9 +1,6 @@
 use std::path::PathBuf;
 
-use crate::{
-    cli::Cli,
-    tui::{self, ApplicationServices, RuntimeModelView, SessionBootstrap, TuiBootstrap},
-};
+use crate::cli::Cli;
 use rho_herdr::HerdrReporter;
 use rho_sessions::{
     config::Config,
@@ -11,16 +8,17 @@ use rho_sessions::{
 };
 
 use rho_sessions::app::config_repository::ConfigRepository;
+use rho_tui::{ApplicationServices, RuntimeModelView, SessionBootstrap, TuiBootstrap};
 
 pub(super) struct Startup<'a> {
     pub(super) keyring_notice: rho_sessions::credential_store::StartupKeyringNotice,
     pub(super) cli: &'a Cli,
     pub(super) config: Config,
     /// The `tui` client settings, theme, and chords.
-    pub(super) settings: tui::TuiSettings,
+    pub(super) settings: rho_tui::TuiSettings,
     pub(super) config_repository: ConfigRepository,
     pub(super) cwd: PathBuf,
-    pub(super) first_run: Option<crate::tui::SetupEntry>,
+    pub(super) first_run: Option<rho_tui::SetupEntry>,
     pub(super) missing_auth_error: Option<String>,
     pub(super) pending_update_notice: Option<tokio::task::JoinHandle<Option<String>>>,
     pub(super) pending_custom_models: Option<tokio::task::JoinHandle<()>>,
@@ -112,10 +110,10 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
     let startup_session = StartupSession::from_cli(cli, &cwd)?;
     // Before the daemon builds the session's options from the cache.
     #[cfg(debug_assertions)]
-    crate::tui::seed_matrix_model_cache();
+    rho_tui::seed_matrix_model_cache();
     let daemon = daemon::open(cli, &config, &agent, &startup_session, &cwd, &added_dirs).await?;
     let cwd = daemon.workspace().to_path_buf();
-    let resume_launch = tui::ResumeLaunchOptions {
+    let resume_launch = rho_tui::ResumeLaunchOptions {
         agent: cli.agent.clone(),
         // Only `--agent` is replayed, so only its binding is part of the baseline.
         definition: cli
@@ -143,7 +141,7 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
         .map_or_else(Default::default, |chosen| {
             (chosen.provider, chosen.model, chosen.auth)
         });
-    let result = tui::run(TuiBootstrap {
+    let result = rho_tui::run(TuiBootstrap {
         runtime: RuntimeModelView {
             cwd,
             provider,
@@ -168,8 +166,8 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
             favorite_models: config.favorite_models,
             max_tool_output_lines: settings.max_tool_output_lines,
             icons: settings.icons,
-            // The startup probe in `tui::run` sets it.
-            icon_screen: crate::tui::IconScreen::FontDependent,
+            // The startup probe in `rho_tui::run` sets it.
+            icon_screen: rho_tui::IconScreen::FontDependent,
             keybindings: settings.keybindings.clone(),
             config_prompt_templates: config.prompt_templates,
             prompt_template_home: rho_other_agents::paths::home_dir(),
@@ -185,9 +183,9 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
         services: ApplicationServices {
             config_repository,
             screen: if cli.minimal || settings.minimal_mode {
-                tui::TerminalScreen::Main
+                rho_tui::TerminalScreen::Main
             } else {
-                tui::TerminalScreen::Alternate
+                rho_tui::TerminalScreen::Alternate
             },
             settings,
             first_run,
@@ -196,14 +194,14 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
             config_upgrade_note,
             pending_update_notice,
             pending_custom_models,
-            pending_syntax_warmup: Some(tui::spawn_syntax_warmup(&[])),
+            pending_syntax_warmup: Some(rho_tui::spawn_syntax_warmup(&[])),
             pending_prompt_history,
             diagnostics,
             herdr,
         },
     })
     .await;
-    tui::print_exit_report(&result?)?;
+    rho_tui::print_exit_report(&result?)?;
     Ok(())
 }
 

@@ -11,20 +11,18 @@ use std::{sync::Arc, time::Duration};
 use rho_providers::credentials::{available_auth_modes, CredentialStore};
 use serde::Serialize;
 
-use crate::{
-    cli::Cli,
-    doctor::{
-        build_report, plan_probes, probe_checks, run_probe, text_report, DoctorInputs, DoctorMcp,
-        DoctorProbeGate, DoctorProbeId, DoctorProbeOutcome, DoctorReport, DoctorSection,
-        DoctorSummary, HerdrProbe,
-    },
-};
+use crate::cli::Cli;
 use rho_herdr::HerdrReporter;
 use rho_sessions::app::config_repository::ConfigRepository;
 use rho_sessions::{
     credential_store::AppCredentialStore,
     plugins,
     tools::mcp::{McpLoadMode, McpSessionReport},
+};
+use rho_tui::{
+    build_report, plan_probes, probe_checks, run_probe, text_report, DoctorInputs, DoctorMcp,
+    DoctorProbeGate, DoctorProbeId, DoctorProbeOutcome, DoctorReport, DoctorSection, DoctorSummary,
+    HerdrProbe,
 };
 
 /// Wall-clock budget for every probe together. Longer than the Claude probe
@@ -81,7 +79,7 @@ pub(super) async fn run(json: bool, cli: &Cli) -> anyhow::Result<()> {
     let mcp_report = McpSessionReport::from_config_unloaded(&mcp_config, McpLoadMode::Native);
 
     let available_auths = available_auth_modes(store.as_ref());
-    let clipboard = crate::clipboard::doctor_report();
+    let clipboard = rho_tui::clipboard_doctor_report();
     let probes = plan_probes(&config, provider, DoctorProbeGate::Live);
     let mut report = build_report(DoctorInputs {
         provider,
@@ -112,7 +110,7 @@ pub(super) async fn run(json: bool, cli: &Cli) -> anyhow::Result<()> {
         report.replace_checks(probe_checks(&outcome, provider));
     }
     if config.conversation_model.is_none() {
-        report.replace_checks(vec![crate::doctor::model_not_set_up_check()]);
+        report.replace_checks(vec![rho_tui::model_not_set_up_check()]);
     }
 
     if json {

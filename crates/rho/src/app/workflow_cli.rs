@@ -13,10 +13,10 @@ use std::{
 };
 
 use crate::cli::{Cli, WorkflowCommand, WorkflowDocumentFormat, WorkflowRunFormat};
-#[cfg(debug_assertions)]
-use crate::tui::workflow::{show_workflow_matrix, MatrixWorkflowStart};
 use rho_sessions::presentation::label::short_id;
 use rho_sessions::session_environment::SessionEnvironment;
+#[cfg(debug_assertions)]
+use rho_tui::{show_workflow_matrix, MatrixWorkflowStart};
 use rho_workflow::{
     planning_limits, Diagnostic, InputName, PlanInventory, PlanInventoryItem, PreparedPlan,
     RunInventory, RunInventoryItem, SourceManifest, WorkflowError, WorkflowService, WorkflowStore,

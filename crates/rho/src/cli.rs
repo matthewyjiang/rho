@@ -73,7 +73,7 @@ pub enum ExportFormat {
     Json,
 }
 
-impl From<ExportFormat> for crate::export::ExportFormat {
+impl From<ExportFormat> for rho_tui::ExportFormat {
     fn from(format: ExportFormat) -> Self {
         match format {
             ExportFormat::Html => Self::Html,

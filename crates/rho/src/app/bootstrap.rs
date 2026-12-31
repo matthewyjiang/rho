@@ -10,7 +10,6 @@ use tracing::Instrument;
 
 use {
     crate::cli::{Cli, Command, CredentialStoreCommand, OutputFormat},
-    crate::tui::SetupEntry,
     rho_daemon::update,
     rho_herdr::HerdrReporter,
     rho_providers::model::ModelError,
@@ -18,6 +17,7 @@ use {
     rho_sessions::diagnostics::RuntimeDiagnostics,
     rho_sessions::sdk_config::SdkBootstrapOptions,
     rho_sessions::session::SessionPersistence,
+    rho_tui::SetupEntry,
 };
 
 use super::acp;
@@ -653,7 +653,7 @@ struct InteractiveStartup<'a> {
 }
 
 async fn run_interactive_startup(startup: InteractiveStartup<'_>) -> anyhow::Result<()> {
-    let settings = crate::tui::TuiSettings::load(&rho_other_agents::paths::rho_dir()?)?;
+    let settings = rho_tui::TuiSettings::load(&rho_other_agents::paths::rho_dir()?)?;
     let pending_update_notice = settings
         .check_for_updates
         .then(|| tokio::spawn(update::update_notice(env!("CARGO_PKG_VERSION"))));
