@@ -349,6 +349,41 @@ async fn a_turn_stopped_before_it_accepts_leaves_no_message() {
     );
 }
 
+// Covers: a stop after a switch cut the turn short, before the turn goes on,
+// ends it for good, whether the session has reopened or is still closed.
+// Kills: a turn that goes on on the new runtime though the person stopped it.
+// Owner: daemon runtime switch (restart_resume.rs).
+#[tokio::test]
+async fn a_turn_a_switch_cut_short_does_not_go_on_once_stopped() {
+    let mut went_on = Vec::new();
+    for (stopped, loaded) in [(false, true), (true, true), (true, false)] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let (sessions, _) = answered(&root, &home).await;
+        let session = load(&sessions, &root, Load::Waking).await;
+        let cut = message("cut", Owner::Person);
+        let Entered::Started(started) = take(&sessions, &session, &cut) else {
+            panic!("an idle session starts the turn");
+        };
+        let mut view = view_of(&session, started, cut);
+        assert!(view.accept().is_ok());
+        view.end(/*outcome*/ None, TurnEnd::Interrupted);
+        sessions.restart_resumes.cut_by_switch(&session.id);
+
+        if stopped && loaded {
+            stop(&sessions, &session).await;
+        } else if stopped {
+            sessions.stop_closed(&session.id);
+        }
+        sessions.go_on_interrupted(&session);
+
+        went_on.push((
+            session.turn().active.is_some(),
+            sessions.restart_resumes.waits(&session.id),
+        ));
+    }
+    assert_eq!(went_on, [(true, false), (false, false), (false, false)]);
+}
+
 // Covers: a prompt goes behind the messages that are about to run, but not
 // behind those that wait for the turn a restart interrupted, which waits for
 // its client: it takes that turn's place, and they keep no upgrade waiting.

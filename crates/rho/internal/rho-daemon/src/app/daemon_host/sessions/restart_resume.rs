@@ -60,7 +60,7 @@ use super::{
     start::{Entered, StartedTurn},
     DaemonTurn, LoadedSession, OpenWith, Sessions, TurnSlot, TurnTask,
 };
-use crate::app::daemon_host::jobs::{JobId, RestartWork};
+use crate::app::daemon_host::jobs::{JobId, RestartWork, SessionJob};
 use rho_sessions::app::{
     session_events::{RESUME_NOTE, RESUME_NOTICE, SWITCH_NOTE, SWITCH_NOTICE},
     session_runtime::{Turn, TurnStart},
@@ -157,6 +157,11 @@ impl Sessions {
         if session.chat_misses().is_some() || Hold::admits_turn(turn.hold).is_err() {
             return None;
         }
+        // Stopped since it was cut short, as during the switch that did it.
+        if turn.stopped {
+            self.stays_cut(&session.id);
+            return None;
+        }
         // The first attach decides: the session's settings do not change
         // while it stays loaded, so a later one would decide the same.
         let cut_by = self.restart_resumes.take(&session.id)?;
@@ -166,6 +171,18 @@ impl Sessions {
             self.tell_starter_it_stays(&session.job);
         }
         Some((started?, resume_turn(cut_by)))
+    }
+
+    /// Has the interrupted turn of session `id`, which a client stopped,
+    /// stay so, if it waits to go on.
+    pub(super) fn stays_cut(&self, id: &SessionId) {
+        if self.restart_resumes.take(id).is_none() {
+            return;
+        }
+        if let SessionJob::Last(job) = self.jobs.session_job(id) {
+            self.jobs.stays_interrupted(&job.id);
+            self.tell_starter_it_stays(&job.id);
+        }
     }
 
     /// Has `session`'s interrupted turn go on now, if one waits to.

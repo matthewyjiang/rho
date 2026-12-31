@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use rho_protocol::{RpcError, SessionCancelQuery, SessionCancelResponse, TurnId, TurnOutcome};
-use rho_sdk::CancellationToken;
+use rho_sdk::{CancellationToken, SessionId};
 use tokio::sync::OwnedMutexGuard;
 
 use super::{
@@ -71,7 +71,7 @@ impl Sessions {
         let mut session = self.loaded_session(&params.session).await?;
         if session.is_none() && turn.is_none() {
             let id = parse_session(&params.session)?;
-            self.hold_queue_of(&id, /*problem*/ None);
+            self.stop_closed(&id);
             // A load meanwhile may have started its first message.
             session = self.loaded().get(&id).cloned();
         }
@@ -79,6 +79,14 @@ impl Sessions {
             session.stop(turn.as_ref());
         }
         Ok(SessionCancelResponse {})
+    }
+
+    /// Stops session `id`, which is not loaded: holds the messages that wait,
+    /// and has a turn that waits to go on stay as it is, as while a switch
+    /// that cut it short reopens the session.
+    pub(super) fn stop_closed(&self, id: &SessionId) {
+        self.hold_queue_of(id, /*problem*/ None);
+        self.stays_cut(id);
     }
 }
 

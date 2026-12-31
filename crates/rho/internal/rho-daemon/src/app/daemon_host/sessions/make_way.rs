@@ -75,7 +75,10 @@ impl LoadedSession {
         }
         wake.owed().take();
         wake.prompter().take();
-        let reports = wake.report.as_ref().map(|report| report.take(None));
+        let reports = wake
+            .report
+            .as_ref()
+            .map(|report| report.take(/*answer*/ None));
         let told = Ended {
             reports: reports.unwrap_or_default(),
             end: None,
