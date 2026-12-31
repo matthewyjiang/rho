@@ -360,7 +360,7 @@ use turn_prompt::TurnPrompt;
 use workflow_panel::WorkflowPanel;
 
 use {
-    crate::herdr::{HerdrReporter, HerdrState},
+    rho_herdr::{HerdrReporter, HerdrState},
     rho_other_agents::permission::PermissionMode,
     rho_providers::credentials::CredentialStore,
     rho_providers::model::{

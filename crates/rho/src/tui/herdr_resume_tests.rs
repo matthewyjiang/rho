@@ -5,7 +5,7 @@ use rho_providers::reasoning::ReasoningLevel;
 use super::{
     resume_argv, HerdrResumeKey, HerdrSync, HerdrSyncStep, ResumeLaunchOptions, ResumeSelection,
 };
-use crate::herdr::HerdrSession;
+use rho_herdr::HerdrSession;
 use rho_other_agents::permission::PermissionMode;
 
 fn selection(

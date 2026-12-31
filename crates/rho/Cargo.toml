@@ -23,6 +23,7 @@ rho-pull-requests = { path = "internal/rho-pull-requests" }
 rho-atomic-file = { path = "internal/rho-atomic-file" }
 rho-daemon-records = { path = "internal/rho-daemon-records" }
 rho-git = { path = "internal/rho-git" }
+rho-herdr = { path = "internal/rho-herdr" }
 rho-host-process = { path = "internal/rho-host-process" }
 rho-local-ipc = { path = "internal/rho-local-ipc" }
 rho-workflow = { path = "internal/rho-workflow" }

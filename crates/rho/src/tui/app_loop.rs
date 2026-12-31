@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crate::tui::DefaultTerminal;
 use crossterm::event::{Event, KeyEventKind};
 
-use crate::herdr::{HerdrDelivery, HerdrSession};
+use rho_herdr::{HerdrDelivery, HerdrSession};
 
 use super::herdr_resume::HerdrSyncStep;
 use super::notifications::Notification;

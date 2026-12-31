@@ -247,7 +247,7 @@
       "reason": "the terminal does not depend on command dispatch or daemon host internals"
     },
     {
-      "roots": ["crates/rho/src/tui.rs", "crates/rho/src/tui", "crates/rho/src/changelog*", "crates/rho/src/clipboard", "crates/rho/src/doctor", "crates/rho/src/export*", "crates/rho/src/external_editor*", "crates/rho/src/herdr*", "crates/rho/src/terminal_input*"],
+      "roots": ["crates/rho/src/tui.rs", "crates/rho/src/tui", "crates/rho/src/changelog*", "crates/rho/src/clipboard", "crates/rho/src/doctor", "crates/rho/src/export*", "crates/rho/src/external_editor*", "crates/rho/internal/rho-herdr/src", "crates/rho/src/terminal_input*"],
       "sequences": [["rho_daemon"]],
       "reason": "the terminal and the modules it is built on reach the daemon as its clients do, through rho_daemon_link"
     },

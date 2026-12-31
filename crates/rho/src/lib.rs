@@ -10,8 +10,6 @@ mod doctor;
 mod export;
 mod external_editor;
 
-mod herdr;
-
 #[doc(hidden)]
 pub mod pty;
 

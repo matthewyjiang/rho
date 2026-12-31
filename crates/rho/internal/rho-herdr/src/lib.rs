@@ -1,3 +1,6 @@
+//! Tells Herdr, the terminal multiplexer a session may run in, what the session
+//! is doing.
+
 use serde_json::json;
 use std::{
     env,
@@ -262,7 +265,7 @@ fn add_session_params(params: &mut serde_json::Value, session: &HerdrSession) {
     match session.resume_argv.as_deref() {
         Some(argv) if resume_argv_is_valid(argv) => params["resume_argv"] = json!(argv),
         Some(argv) => {
-            tracing::debug!(?argv, "herdr resume command dropped: outside herdr limits");
+            tracing::debug!(target: "rho_coding_agent::herdr", ?argv, "herdr resume command dropped: outside herdr limits");
         }
         None => {}
     }
@@ -270,7 +273,7 @@ fn add_session_params(params: &mut serde_json::Value, session: &HerdrSession) {
 
 /// Mirrors Herdr's `resume_argv` rules: a bare command name first, no
 /// apostrophes or control characters, and bounded size.
-pub(crate) fn resume_argv_is_valid(argv: &[String]) -> bool {
+pub fn resume_argv_is_valid(argv: &[String]) -> bool {
     let Some(command) = argv.first() else {
         return false;
     };
@@ -422,5 +425,4 @@ pub(crate) mod test_support {
 }
 
 #[cfg(test)]
-#[path = "herdr_tests.rs"]
 mod tests;

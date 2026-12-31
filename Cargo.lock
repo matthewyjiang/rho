@@ -5236,6 +5236,7 @@ dependencies = [
  "rho-daemon-records",
  "rho-gateways",
  "rho-git",
+ "rho-herdr",
  "rho-host-process",
  "rho-local-ipc",
  "rho-other-agents",
@@ -5439,6 +5440,17 @@ dependencies = [
  "rho-agent-tools",
  "rho-protocol",
  "rho-tui-pty",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "rho-herdr"
+version = "0.1.0"
+dependencies = [
+ "pretty_assertions",
+ "serde_json",
  "tempfile",
  "tokio",
  "tracing",

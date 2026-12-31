@@ -12,7 +12,7 @@ use rho_providers::model::ReasoningCapabilities;
 use rho_providers::reasoning::ReasoningLevel;
 
 use super::{App, RuntimeModelView};
-use crate::herdr::HerdrSession;
+use rho_herdr::HerdrSession;
 use rho_other_agents::permission::PermissionMode;
 
 /// Launch-only CLI options a resumed session must repeat to behave the same.
@@ -196,16 +196,14 @@ impl App {
         &mut self,
         key: HerdrResumeKey,
         session: Option<&HerdrSession>,
-        delivery: crate::herdr::HerdrDelivery,
+        delivery: rho_herdr::HerdrDelivery,
     ) {
         let session_id = session.map(|session| session.id.as_str());
         match delivery {
-            crate::herdr::HerdrDelivery::Accepted
-                if self.herdr_sync.held.as_deref() == session_id =>
-            {
+            rho_herdr::HerdrDelivery::Accepted if self.herdr_sync.held.as_deref() == session_id => {
                 self.accept_herdr_key(key);
             }
-            crate::herdr::HerdrDelivery::Accepted | crate::herdr::HerdrDelivery::Failed => {}
+            rho_herdr::HerdrDelivery::Accepted | rho_herdr::HerdrDelivery::Failed => {}
         }
     }
 

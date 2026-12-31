@@ -21,7 +21,8 @@ use super::{
     report::{DoctorCheck, DoctorCheckId, DoctorStatus},
     DoctorMcp,
 };
-use crate::{clipboard::ClipboardDoctorReport, herdr::HerdrReporter};
+use crate::clipboard::ClipboardDoctorReport;
+use rho_herdr::HerdrReporter;
 use rho_other_agents::{
     antigravity_runtime::auth::{AntigravityProbeError, AntigravityStatus},
     claude_runtime::auth::ClaudeProbeSnapshot,

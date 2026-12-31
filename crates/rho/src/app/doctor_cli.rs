@@ -18,8 +18,8 @@ use crate::{
         DoctorProbeGate, DoctorProbeId, DoctorProbeOutcome, DoctorReport, DoctorSection,
         DoctorSummary, HerdrProbe,
     },
-    herdr::HerdrReporter,
 };
+use rho_herdr::HerdrReporter;
 use rho_sessions::app::config_repository::ConfigRepository;
 use rho_sessions::{
     credential_store::AppCredentialStore,

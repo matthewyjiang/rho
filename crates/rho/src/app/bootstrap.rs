@@ -10,9 +10,9 @@ use tracing::Instrument;
 
 use {
     crate::cli::{Cli, Command, CredentialStoreCommand, OutputFormat},
-    crate::herdr::HerdrReporter,
     crate::tui::SetupEntry,
     rho_daemon::update,
+    rho_herdr::HerdrReporter,
     rho_providers::model::ModelError,
     rho_sessions::credential_store::AppCredentialStore,
     rho_sessions::diagnostics::RuntimeDiagnostics,
@@ -182,11 +182,7 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
     )
     .await?;
     let herdr = HerdrReporter::from_env();
-    let headless_herdr = || {
-        herdr
-            .clone()
-            .with_source(crate::herdr::HerdrSource::Headless)
-    };
+    let headless_herdr = || herdr.clone().with_source(rho_herdr::HerdrSource::Headless);
     if let Some(prompt) = automation_prompt {
         return run_automation_startup(AutomationStartup {
             prompt,

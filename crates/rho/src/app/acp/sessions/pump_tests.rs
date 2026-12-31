@@ -25,20 +25,18 @@ use rho_protocol::{
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::spawn;
-use crate::{
-    app::acp::{
-        daemon,
-        host_features::{HostFeatures, Turns},
-        inputs::{Asking, InputContext, QuestionTimeouts},
-        sessions::{
-            Accept, Attacher, Attachment, Control, Inbound, Opening, ReplayFrom, Resync, Shared,
-            Show, Waiter,
-        },
-        AcpClientPort, BackgroundChanged, Foreground, TurnEnd,
+use crate::app::acp::{
+    daemon,
+    host_features::{HostFeatures, Turns},
+    inputs::{Asking, InputContext, QuestionTimeouts},
+    sessions::{
+        Accept, Attacher, Attachment, Control, Inbound, Opening, ReplayFrom, Resync, Shared, Show,
+        Waiter,
     },
-    herdr::HerdrReporter,
+    AcpClientPort, BackgroundChanged, Foreground, TurnEnd,
 };
 use rho_daemon_link::daemon_client::{test_support::attach_response, Daemon, Routed};
+use rho_herdr::HerdrReporter;
 
 const SESSION: &str = "s1";
 
@@ -294,7 +292,7 @@ impl Pump {
             (inbound.downgrade(), receiver),
             Arc::clone(&shared),
             SessionSetup::default(),
-            &HerdrReporter::from_env_vars(|_| None),
+            &HerdrReporter::default(),
             Opening {
                 response,
                 show: Show::Skip,

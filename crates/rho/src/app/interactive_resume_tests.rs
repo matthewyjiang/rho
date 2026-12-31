@@ -145,7 +145,7 @@ fn resume_argv_pins_only_drift_from_config() {
         );
 
         assert_eq!(argv, expected, "{name}");
-        assert!(crate::herdr::resume_argv_is_valid(&argv), "{name}");
+        assert!(rho_herdr::resume_argv_is_valid(&argv), "{name}");
         let command = argv.iter().position(|arg| arg == "rho").unwrap();
         let cli = crate::cli::Cli::try_parse_from(&argv[command..])
             .unwrap_or_else(|error| panic!("{name}: {error}"));

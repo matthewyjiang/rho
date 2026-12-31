@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use crate::{
     cli::Cli,
-    herdr::HerdrReporter,
     tui::{self, ApplicationServices, RuntimeModelView, SessionBootstrap, TuiBootstrap},
 };
+use rho_herdr::HerdrReporter;
 use rho_sessions::{
     config::Config,
     session::{Session, SessionSummary, SessionTarget},

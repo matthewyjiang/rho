@@ -18,10 +18,8 @@ use std::{
 use rho_protocol::{TurnError, TurnOutcome as WireOutcome};
 use rho_sdk::UserInput;
 
-use crate::{
-    cli::{Command, OutputFormat},
-    herdr::{HerdrReporter, HerdrState},
-};
+use crate::cli::{Command, OutputFormat};
+use rho_herdr::{HerdrReporter, HerdrState};
 use rho_sessions::app::{
     agent_binding::BoundAgent,
     headless_host::{self, HeadlessView, PromptEnd, RunReporter, StopCause, Stops},

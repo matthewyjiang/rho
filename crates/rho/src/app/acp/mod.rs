@@ -50,14 +50,12 @@ use rho_protocol::{
     SessionListParams, SessionPart, SubagentRef,
 };
 
-use crate::{
-    cli::Cli,
-    herdr::{HerdrReporter, HerdrSource},
-};
+use crate::cli::Cli;
 use auth::LoginFlight;
 use host_features::{NegotiatedFeatures, Turns};
 use requests::{Launch, LaunchHost};
 use rho_daemon_link::daemon_client::Daemon;
+use rho_herdr::{HerdrReporter, HerdrSource};
 use rho_sessions::app::shutdown_signal::{ShutdownSignals, TerminalClosed};
 use sessions::{Close, IfOpen, Sessions, Started};
 
