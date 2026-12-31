@@ -280,9 +280,9 @@ async fn run_compaction(
     let prepared = match pending.as_mut() {
         Some(pending) => match serving_run(control, &mut pending.task).await? {
             Ok(Ok(output)) => Some(output),
-            Ok(Err(Error::Provider(error)))
-                if error.is_retryable() && scope.runtime.provider_max_retries > 0 =>
-            {
+            Ok(Err(Error::Provider(error))) if error.is_retryable() => {
+                // Even with retries disabled, give required compaction one
+                // attempt on the current history after speculative failure.
                 retries = ProviderRetries::new(0);
                 None
             }

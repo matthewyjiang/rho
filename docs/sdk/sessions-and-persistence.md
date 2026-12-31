@@ -37,7 +37,7 @@ Compaction transport and policy are host supplied:
 - `CompactionPolicy::after_messages` triggers at or above a nonzero message count.
 - `CompactionPolicy::at_context_tokens` triggers when the session's calibrated context estimate reaches a nonzero token threshold. Before a successful provider usage report, it falls back to the local estimate of message and tool-schema context.
 - A builder with automatic policy but no compactor is invalid.
-- Automatic compaction is checked before each provider step, emits started/completed events, commits the replacement immediately, updates compaction counters, and then continues.
+- The SDK checks automatic compaction before each provider step. It emits `CompactionStarted` when the run has to wait and `CompactionCompleted` after committing the replacement and updating counters. With `CompactionPolicy::with_background_compaction`, a ready summary can switch without a start event, even in a later run. Hosts should handle completion independently.
 - Compaction accounting accumulates completed operations, removed messages, estimated removed context tokens, optional cost, and the latest before/after token estimates.
 - `Session::compact` is an exclusive manual operation and returns a typed `CompactionOutcome` with message counts, token estimates, optional cost, the new revision, and `context_estimate()`, the whole context's size once compacted. Its token estimates count history alone, without tool schemas or request-only context. It does not create a streaming `Run` event sequence.
 - A failed or cancelled compactor does not install its replacement history.

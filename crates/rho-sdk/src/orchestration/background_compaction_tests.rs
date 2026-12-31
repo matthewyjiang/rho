@@ -48,7 +48,12 @@ impl Compactor for GatedCompactor {
                 })
                 .unwrap();
             if wait.await.is_err() {
-                return Err(crate::Error::Cancelled);
+                return Err(crate::ProviderError::new(
+                    crate::ProviderErrorKind::Unavailable,
+                    "temporarily unavailable",
+                    crate::Retryability::Retryable,
+                )
+                .into());
             }
             let _ = done.send(());
             CompactionOutput::new(vec![Message::user_text("summary")])
@@ -92,6 +97,7 @@ impl Script {
         let (tx, summaries) = mpsc::unbounded_channel();
         let session = Rho::builder()
             .provider(provider.clone())
+            .provider_max_retries(/*provider_max_retries*/ 0)
             .tool(ScriptedTool::new(
                 spec,
                 ScriptedToolOutcome::Success(ToolOutput::text("contents")),
