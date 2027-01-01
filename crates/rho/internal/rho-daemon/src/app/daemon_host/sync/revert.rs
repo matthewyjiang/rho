@@ -43,7 +43,7 @@ impl SecretSync {
         let _held = self.journal.lock().await;
         // Read whether or not a server is journaled, but only a server's
         // state fails on a file that does not parse.
-        let doc = settings.agent_document();
+        let doc = settings.agent_document().await;
         self.offload(move |stores, now| {
             let journal = keys::journal_of(stores, &sync, now)?;
             let items = journal

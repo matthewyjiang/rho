@@ -14,13 +14,14 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Instant,
 };
 
 use rho_protocol::{
     ClientName, ConfigError as WireError, ConfigGetResponse, ConfigRegisterParams, ConfigRevision,
     ConfigSetResponse, ConfigWatch, ConfigWriter, ErrorCode, RpcError, SettingChange, SettingSpec,
 };
-use tokio::sync::watch;
+use tokio::sync::{watch, Mutex};
 
 use super::{
     file::{self, Contents, Edit, ReadError},
@@ -32,7 +33,7 @@ use rho_sessions::config::{client_specs_problem, spec_values, write_changes, Con
 /// Every registered client's namespace.
 pub(super) struct Clients {
     dir: PathBuf,
-    registered: tokio::sync::Mutex<HashMap<ClientName, Client>>,
+    registered: Mutex<HashMap<ClientName, Arc<Mutex<Client>>>>,
 }
 
 /// One registered client's schema and published state.
@@ -44,13 +45,31 @@ struct Client {
     good: ConfigDocument,
     state: watch::Sender<Arc<ConfigGetResponse>>,
     run: WriterRun,
+    saving_at: Option<Instant>,
+}
+
+impl Default for Client {
+    fn default() -> Self {
+        Self {
+            specs: Vec::new(),
+            seen: None,
+            good: ConfigDocument::default(),
+            state: watch::Sender::new(Arc::new(ConfigGetResponse {
+                revision: ConfigRevision::new(""),
+                values: Default::default(),
+                errors: Vec::new(),
+            })),
+            run: WriterRun::default(),
+            saving_at: None,
+        }
+    }
 }
 
 impl Clients {
     pub(super) fn new(dir: PathBuf) -> Self {
         Self {
             dir,
-            registered: tokio::sync::Mutex::default(),
+            registered: Mutex::default(),
         }
     }
 
@@ -62,29 +81,28 @@ impl Clients {
             return Err(RpcError::new(ErrorCode::InvalidParams, problem));
         }
         let path = self.path(&client);
-        let mut registered = self.registered.lock().await;
-        let entry = registered.entry(client).or_insert_with(|| Client {
-            specs: Vec::new(),
-            seen: None,
-            good: ConfigDocument::default(),
-            state: watch::Sender::new(Arc::new(ConfigGetResponse {
-                revision: ConfigRevision::new(""),
-                values: Default::default(),
-                errors: Vec::new(),
-            })),
-            run: WriterRun::default(),
-        });
+        let asked = Instant::now();
+        let entry = self
+            .registered
+            .lock()
+            .await
+            .entry(client)
+            .or_default()
+            .clone();
+        let mut entry = entry.lock().await;
         entry.specs = settings;
         entry.seen = None;
-        entry.refresh(&path);
+        let now = entry.read(&path, asked).await;
+        entry.take_read(now, &path);
         Ok(())
     }
 
     pub(super) async fn get(&self, name: &ClientName) -> Result<ConfigWatch, RpcError> {
         let path = self.path(name);
-        let mut registered = self.registered.lock().await;
-        let client = registered.get_mut(name).ok_or_else(|| unregistered(name))?;
-        client.refresh(&path);
+        let asked = Instant::now();
+        let mut client = self.client(name).await?;
+        let now = client.read(&path, asked).await;
+        client.take_read(now, &path);
         Ok(ConfigWatch::new(client.state.subscribe()))
     }
 
@@ -96,8 +114,9 @@ impl Clients {
         changes: &[SettingChange],
     ) -> Result<ConfigSetResponse, RpcError> {
         let path = self.path(name);
-        let mut registered = self.registered.lock().await;
-        let client = registered.get_mut(name).ok_or_else(|| unregistered(name))?;
+        let asked = Instant::now();
+        let mut client = self.client(name).await?;
+        client.read(&path, asked).await.for_request(&path)?;
         // Locked before the revision check, so the file the client read is
         // the one changed.
         let mut edit = Edit::open(&path)?;
@@ -115,16 +134,35 @@ impl Clients {
         Ok(ConfigSetResponse { revision })
     }
 
+    async fn client(
+        &self,
+        name: &ClientName,
+    ) -> Result<tokio::sync::OwnedMutexGuard<Client>, RpcError> {
+        let client = self
+            .registered
+            .lock()
+            .await
+            .get(name)
+            .cloned()
+            .ok_or_else(|| unregistered(name))?;
+        Ok(client.lock_owned().await)
+    }
+
     fn path(&self, name: &ClientName) -> PathBuf {
         self.dir.join(format!("{name}.toml"))
     }
 }
 
 impl Client {
-    /// Reads the client's file, and publishes its values if it changed since
-    /// the last read. Returns the revision now in force.
-    fn refresh(&mut self, path: &Path) -> ConfigRevision {
-        self.take_read(Contents::read_client(path), path)
+    /// Like `ConfigStore::lock_agent`, share a timed-out wait with requests
+    /// already queued for this file. A new request gets a fresh look.
+    async fn read(&mut self, path: &Path, asked: Instant) -> Contents {
+        if self.saving_at.is_some_and(|at| at >= asked) {
+            return Contents::Saving;
+        }
+        let now = Contents::read_client(path).await;
+        self.saving_at = (now == Contents::Saving).then(Instant::now);
+        now
     }
 
     fn take_read(&mut self, now: Contents, path: &Path) -> ConfigRevision {

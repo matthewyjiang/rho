@@ -599,7 +599,20 @@ impl Config {
     /// [`Self::load`] of `path`, returning its warnings rather than
     /// printing them, for a process that owns the terminal.
     pub fn load_with_warnings(path: &Path) -> anyhow::Result<(Self, Vec<ConfigWarning>)> {
-        let doc = ConfigDocument::read(path)?;
+        Self::resolve_file(path, ConfigDocument::read(path)?)
+    }
+
+    /// Like [`Self::load_with_warnings`], refusing a recent save instead of
+    /// waiting through a sequence of interactive key presses.
+    pub fn load_unless_saving(path: &Path) -> anyhow::Result<(Self, Vec<ConfigWarning>)> {
+        let doc = ConfigDocument::settled(path, crate::settled_file::read_unless_saving(path))?;
+        Self::resolve_file(path, doc)
+    }
+
+    fn resolve_file(
+        path: &Path,
+        doc: ConfigDocument,
+    ) -> anyhow::Result<(Self, Vec<ConfigWarning>)> {
         load::resolve(&doc).map_err(|errors| {
             load::errors_error(&errors).context(format!("invalid config file {}", path.display()))
         })

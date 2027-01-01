@@ -77,28 +77,39 @@ async fn a_session_opened_during_a_save_keeps_its_permission_mode() {
     }
 }
 
-// Covers: turns and opens that arrive together while the file keeps changing
+fn keep_changing(path: PathBuf) -> Rc<Cell<usize>> {
+    fs::write(&path, CUT).unwrap();
+    let pauses = Rc::new(Cell::new(0));
+    let count = Rc::clone(&pauses);
+    clock::on_pause(move |_| {
+        count.set(count.get() + 1);
+        fs::write(&path, format!("{CUT}# {}\n", count.get())).unwrap();
+    });
+    pauses
+}
+
+// Covers: turns, opens and settings pages that arrive while the file changes
 // share one wait, not one each behind the store's lock.
 // Owner: daemon settings store
 #[tokio::test]
 async fn waiting_together_takes_as_long_as_waiting_alone() {
     let home = Home::holding(SUPERVISED);
     let store = home.start_daemon();
-    fs::write(&home.config, CUT).unwrap();
-    let pauses = Rc::new(Cell::new(0));
-    let (config, count) = (home.config.clone(), Rc::clone(&pauses));
-    clock::on_pause(move |_| {
-        count.set(count.get() + 1);
-        fs::write(&config, format!("{CUT}# {}\n", count.get())).unwrap();
-    });
-
+    let pauses = keep_changing(home.config.clone());
     store.config_to_open().await.unwrap_err();
     let alone = pauses.replace(0);
-    let (turn, first, second) = tokio::join!(
+    let table = store.get_table(rho_protocol::ConfigTableGetParams::new(
+        rho_protocol::ConfigTable::Providers,
+    ));
+    let (turn, first, second, table, mcp) = tokio::join!(
         store.agent_config(),
         store.config_to_open(),
         store.config_to_open(),
+        table,
+        store.mcp_config(),
     );
+    table.unwrap_err();
+    mcp.unwrap_err();
     assert_eq!(
         (turn.is_ok(), first.is_err(), second.is_err(), pauses.get()),
         (true, true, true, alone)
@@ -148,4 +159,40 @@ async fn nothing_opens_on_a_file_that_keeps_changing() {
         store.config_to_open().await.unwrap().permission_mode,
         PermissionMode::Plan
     );
+}
+
+// Covers: clients asking during the same unfinished save share one wait,
+// without tying up the executor or delaying a different client's settings.
+// Owner: daemon settings store
+#[tokio::test]
+async fn a_save_waits_only_once_and_only_for_the_client_being_saved() {
+    use rho_protocol::{ClientName, ConfigRegisterParams};
+    let home = Home::holding(SUPERVISED);
+    let store = home.start_daemon();
+    let editor = ClientName::new("editor").unwrap();
+    let other = ClientName::new("other").unwrap();
+    let clients = home.directory.path().join("clients");
+    fs::create_dir_all(&clients).unwrap();
+    for name in [&editor, &other] {
+        store
+            .register(ConfigRegisterParams {
+                client: name.clone(),
+                settings: Vec::new(),
+            })
+            .await
+            .unwrap();
+    }
+    let pauses = keep_changing(clients.join("editor.toml"));
+    store.clients.get(&editor).await.unwrap();
+    let alone = pauses.replace(0);
+    let mut first = std::pin::pin!(store.clients.get(&editor));
+    assert!(futures_util::poll!(&mut first).is_pending());
+    assert!(matches!(
+        futures_util::poll!(std::pin::pin!(store.clients.get(&other))),
+        std::task::Poll::Ready(Ok(_))
+    ));
+    let (one, two) = tokio::join!(first, store.clients.get(&editor));
+    one.unwrap();
+    two.unwrap();
+    assert_eq!(pauses.get(), alone);
 }

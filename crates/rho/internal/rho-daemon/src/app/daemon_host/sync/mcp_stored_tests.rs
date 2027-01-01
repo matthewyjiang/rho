@@ -140,7 +140,7 @@ impl Target {
         sealed: Option<SealedSecrets>,
         sync: Option<&SyncId>,
     ) -> Result<McpConfigSetResponse, RpcError> {
-        let revision = self.settings.mcp_config()?.revision;
+        let revision = self.settings.mcp_config().await?.revision;
         let mut params = McpConfigSetParams::new(revision, changes);
         if let Some(sealed) = sealed {
             params = params.with_sealed(sealed);

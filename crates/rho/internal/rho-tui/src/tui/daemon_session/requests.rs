@@ -283,9 +283,10 @@ impl DaemonSession {
     pub(in crate::tui) fn configure(
         &mut self,
         change: rho_protocol::SessionChange,
+        made_on: Option<std::sync::Arc<rho_sessions::config::Config>>,
     ) -> anyhow::Result<()> {
         if self.is_draft() {
-            self.configure_draft(change);
+            self.configure_draft(change, made_on);
             return Ok(());
         }
         self.ensure_not_ended()?;
@@ -293,7 +294,6 @@ impl DaemonSession {
             rho_protocol::SessionChange::PersistentReasoning { .. } => Some(self.live_link()?),
             _ => None,
         };
-        let made_on = self.launch.made_on(&change);
         self.requests
             .as_ref()
             .expect("attached session has requests")

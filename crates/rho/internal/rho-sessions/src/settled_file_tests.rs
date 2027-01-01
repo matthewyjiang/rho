@@ -9,7 +9,7 @@ use std::{
 use pretty_assertions::assert_eq;
 
 use super::{
-    clock, is_being_saved, last_change, read, read_client, replace, Times, PATIENCE, QUIET,
+    clock, last_change, read, read_client, read_unless_saving, replace, Times, PATIENCE, QUIET,
     QUIET_WITHOUT_MODE, STEP,
 };
 use rho_atomic_file::Replacement;
@@ -398,23 +398,28 @@ fn a_files_age_trusts_no_time_too_far() {
     }
 }
 
-// Covers: asking whether a file is being saved never waits, and a file
-// someone made shorter long ago is not; the read after it still waits, as
-// the file's times can be wrong.
+// Covers: a recent save refuses a keypress without waiting. A file made
+// shorter long ago gets the short check, as the file's times can be wrong.
 // Owner: settled file reads
 #[test]
-fn asking_for_a_file_being_saved_gets_an_answer_without_a_wait() {
+fn a_keypress_does_not_wait_for_a_recent_save() {
     let file = File::holding(SUPERVISED);
     file.read_alone().0.unwrap();
     fs::write(&file.path, "").unwrap();
     let saved = written(&file.path);
     clock::on_pause(|_| panic!("it waits"));
-    let asked = [Duration::ZERO, QUIET, QUIET_WITHOUT_MODE].map(|age| {
+    for age in [Duration::ZERO, QUIET] {
         clock::set_now(saved + age);
-        is_being_saved(&file.path)
-    });
-    assert_eq!(asked, [true, true, false]);
-    assert_eq!(file.read_alone(), (Ok(Some(String::new())), QUIET));
+        assert_eq!(
+            read_unless_saving(&file.path).unwrap_err().kind(),
+            std::io::ErrorKind::ResourceBusy
+        );
+    }
+    clock::set_now(saved + QUIET_WITHOUT_MODE);
+    clock::on_pause(|_| {});
+    let start = clock::monotonic();
+    assert_eq!(read_unless_saving(&file.path).unwrap(), Some(String::new()));
+    assert_eq!(clock::monotonic() - start, QUIET);
 }
 
 // Covers: with no config, other files that come and go in its folder are not
@@ -433,7 +438,11 @@ fn a_config_that_was_never_there_is_not_being_saved() {
             fs::remove_file(&file.path).unwrap();
         }
         clock::set_now(written(file.path.parent().unwrap()));
-        assert_eq!(is_being_saved(&file.path), asked, "read before: {known:?}");
+        assert_eq!(
+            read_unless_saving(&file.path).is_err(),
+            asked,
+            "read before: {known:?}"
+        );
     }
 }
 

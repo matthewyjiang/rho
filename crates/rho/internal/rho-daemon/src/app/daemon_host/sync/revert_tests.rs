@@ -97,7 +97,7 @@ async fn a_revert_answers_each_item_in_order() {
         value: json!({"transport": "stdio", "command": "plain"}),
         secrets: Vec::new(),
     };
-    let revision = settings.mcp_config().unwrap().revision;
+    let revision = settings.mcp_config().await.unwrap().revision;
     secret_sync
         .set_mcp(
             McpConfigSetParams::new(revision, vec![put]).with_sync(sync.clone()),
@@ -131,5 +131,5 @@ async fn a_revert_answers_each_item_in_order() {
             RevertedItem::new(key, RevertOutcome::Restored),
         ]
     );
-    assert_eq!(settings.mcp_config().unwrap().servers, vec![]);
+    assert_eq!(settings.mcp_config().await.unwrap().servers, vec![]);
 }

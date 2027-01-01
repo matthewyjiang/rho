@@ -578,7 +578,9 @@ fn cycling_the_mode_never_skips_auto_for_a_config_not_read() {
             std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
         );
         assert_eq!(
-            app.next_permission_mode().map_err(|_| ()),
+            app.next_permission_mode()
+                .map(|choice| choice.map(|choice| choice.mode))
+                .map_err(|_| ()),
             next,
             "from {current:?}"
         );
@@ -595,13 +597,13 @@ fn cycling_the_mode_never_skips_auto_for_a_config_not_read() {
     }
 }
 
-// Covers: presses while `config.toml` is being saved neither wait, so none
+// Covers: presses that need the classifier during a save never wait, so none
 // queue up to move several modes at once, nor move a mode; each says why.
 // Once the save is done, a press goes to Auto, whose classifier the file
-// names.
+// names. Leaving Auto needs no classifier and records the finished save.
 // Owner: tui daemon session options
 #[test]
-fn pressing_for_the_next_mode_during_a_save_moves_none() {
+fn only_a_press_that_needs_the_classifier_is_refused_during_a_save() {
     use rho_sessions::settled_file::clock;
     const SAVED: &str = "[internal_agents.permission-classifier]\nprovider = \"xai\"\nmodel = \"judge\"\nauth = \"xai-oauth\"\n";
     let (mut app, path) = app_in(rho_protocol::PermissionMode::AllowEdits);
@@ -618,10 +620,49 @@ fn pressing_for_the_next_mode_during_a_save_moves_none() {
         assert!(app.daemon_option_requests.iter().next().is_none());
     }
 
+    app.daemon_options.as_mut().unwrap().permission_mode.current =
+        rho_protocol::PermissionMode::Auto;
+    let saving = path.clone();
+    let mut finished = false;
+    clock::on_pause(move |_| {
+        if !std::mem::replace(&mut finished, true) {
+            std::fs::write(&saving, "[behavior]\npermission_mode = \"plan\"\n").unwrap();
+        }
+    });
+    let choice = app.next_permission_mode().unwrap().unwrap();
+    assert_eq!(
+        (choice.mode, choice.made_on.permission_mode),
+        (PermissionMode::Bypass, PermissionMode::Plan)
+    );
+    app.daemon_options.as_mut().unwrap().permission_mode.current =
+        rho_protocol::PermissionMode::AllowEdits;
     std::fs::write(&path, SAVED).unwrap();
     clock::set_now(std::time::SystemTime::now() + std::time::Duration::from_secs(3600));
     assert_eq!(
-        app.next_permission_mode().unwrap(),
+        app.next_permission_mode()
+            .unwrap()
+            .map(|choice| choice.mode),
         Some(PermissionMode::Auto)
     );
+}
+
+// Covers: a refresh waits for one save, even if the file never settles.
+// Owner: permission picker refresh under the controlled settings clock
+#[test]
+fn refreshing_the_permission_page_waits_only_once() {
+    use rho_sessions::settled_file::clock;
+    use std::{cell::Cell, rc::Rc};
+    let (mut app, path) = app_in(rho_protocol::PermissionMode::AllowEdits);
+    app.open_daemon_permission_picker();
+    let pauses = Rc::new(Cell::new(0));
+    let count = Rc::clone(&pauses);
+    std::fs::write(&path, "").unwrap();
+    clock::on_pause(move |_| {
+        count.set(count.get() + 1);
+        std::fs::write(&path, format!("# {}\n", count.get())).unwrap();
+    });
+    app.daemon_permission_picker().unwrap();
+    let alone = pauses.replace(0);
+    app.refresh_open_config_page();
+    assert_eq!(pauses.get(), alone);
 }

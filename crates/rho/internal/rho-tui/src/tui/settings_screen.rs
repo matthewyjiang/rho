@@ -225,13 +225,17 @@ impl App {
     /// that a page whose first row changes nothing selects that one where the
     /// row is gone. Pickers without a [`ConfigPage`], or whose page is gone,
     /// return unchanged.
-    pub(super) fn refreshed_config_page(&mut self, mut stale: UiPicker) -> UiPicker {
-        let Some(mut fresh) = stale
+    pub(super) fn refreshed_config_page(&mut self, stale: UiPicker) -> UiPicker {
+        let Some(fresh) = stale
             .config_page()
             .and_then(|page| self.config_page_picker(&page))
         else {
             return stale;
         };
+        Self::carry_config_selection(stale, fresh)
+    }
+
+    fn carry_config_selection(mut stale: UiPicker, mut fresh: UiPicker) -> UiPicker {
         let hidden = stale.selected_row().is_some() && stale.selected_item().is_none();
         // One that had no rows, as while syncing starts, opens like a new page.
         if !stale.items.is_empty() {
@@ -304,7 +308,7 @@ impl App {
             return;
         };
         let has_parent = picker.has_parent();
-        if self.config_page_picker(&page).is_none() {
+        let Some(fresh) = self.config_page_picker(&page) else {
             match page {
                 page if page.is_about_machines() => {
                     self.close_value_page();
@@ -323,11 +327,11 @@ impl App {
                 _ => self.reopen_config_root(""),
             }
             return;
-        }
+        };
         let ComposerMode::Picker(stale) = self.input_ui.take_composer() else {
             unreachable!("checked above");
         };
-        let fresh = self.refreshed_config_page(stale);
+        let fresh = Self::carry_config_selection(stale, fresh);
         self.input_ui.set_composer(ComposerMode::Picker(fresh));
     }
 

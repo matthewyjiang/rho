@@ -317,12 +317,27 @@ impl ConfigStore {
         self.lock_touched().await.map(drop)
     }
 
+    /// The raw document for settings pages, even when the config won't load.
+    pub(in crate::app::daemon_host) async fn agent_document(
+        &self,
+    ) -> Result<ConfigDocument, RpcError> {
+        let mut file = self.lock_agent().await.map_err(being_saved)?;
+        self.read_agent(&mut file)
+            .await
+            .for_request(&self.agent_path)
+    }
+
+    async fn read_agent(&self, file: &mut AgentFile) -> Contents {
+        let now = Contents::read_async(&self.agent_path).await;
+        file.saving_at = (now == Contents::Saving).then(Instant::now);
+        now
+    }
+
     /// The agent lock, once `config.toml` was read again if it changed.
     async fn lock_touched(&self) -> Result<tokio::sync::MutexGuard<'_, AgentFile>, ConfigUnloaded> {
         let mut file = self.lock_agent().await?;
-        let read = self.take_read(Contents::read_async(&self.agent_path).await);
-        file.saving_at = read.is_err().then(Instant::now);
-        read.map(|()| file)
+        self.take_read(self.read_agent(&mut file).await)?;
+        Ok(file)
     }
 
     /// [`Self::lock_touched`], for an edit, which then finds the file settled.
