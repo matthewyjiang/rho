@@ -2,7 +2,10 @@
 
 use std::time::Duration;
 
-use ratatui::text::{Line, Span};
+use ratatui::{
+    style::Style,
+    text::{Line, Span},
+};
 
 use super::{Said, Speaker, Transcript};
 use crate::tui::{
@@ -158,6 +161,16 @@ enum Side {
     Bot,
 }
 
+/// In a terminal without RGB samples, muted text and panel fill can both
+/// be ANSI bright black. Use the panel's muted ink for those spans.
+fn on_panel(fill: Style, ink: Style) -> Style {
+    let mut style = fill.patch(ink);
+    if style.bg.is_some() && style.fg == style.bg {
+        style.fg = Theme::activity_rail_dim().fg;
+    }
+    style
+}
+
 fn bubble(content: &mut RenderedEntry, side: Side, pane: usize) {
     let width = widest(&content.lines);
     let (offset, fill) = match side {
@@ -173,7 +186,7 @@ fn bubble(content: &mut RenderedEntry, side: Side, pane: usize) {
         for span in &mut line.spans {
             span.style = match side {
                 Side::Person => span.style.patch(fill),
-                Side::Bot => fill.patch(span.style),
+                Side::Bot => on_panel(fill, span.style),
             };
         }
         line.spans.insert(0, Span::styled(pad_spaces(INSET), fill));
@@ -215,7 +228,7 @@ fn card(view: &SurfaceView, width: usize, height: u16) -> Block {
             for line in &mut block.lines {
                 let pad = width.saturating_sub(spans_display_width(&line.spans));
                 for span in &mut line.spans {
-                    span.style = fill.patch(span.style);
+                    span.style = on_panel(fill, span.style);
                 }
                 line.spans.push(Span::styled(pad_spaces(pad), fill));
             }
