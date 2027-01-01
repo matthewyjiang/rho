@@ -19,6 +19,7 @@ fn the_methods_that_need_answer_are_in_name_order() {
 // Covers: only a person's frontend may inspect or commit inference setup, vouch for a device,
 // read a pull request, its changes or artifacts with the person's sign-in, manage guest links or change
 // plugins, triggers or the bot, while an agent may still read those.
+// Runtime account labels and sign-out require an answering frontend.
 // A linked machine cannot check, store or delete MCP secrets.
 // Owner: daemon protocol admission, before params are decoded.
 #[test]
@@ -86,6 +87,8 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             PLUGINS_REMOVE,
             PLUGINS_SET_ENABLED,
             PLUGINS_UPDATE,
+            RUNTIME_SIGN_IN_STATUS,
+            RUNTIME_LOGOUT,
             TRIGGERS_PAUSE,
             TRIGGERS_REMOVE,
             TRIGGERS_RUN,
