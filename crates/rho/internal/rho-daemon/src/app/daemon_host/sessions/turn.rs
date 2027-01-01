@@ -387,7 +387,13 @@ impl TurnTask {
                 // The turn may have left new skills, prompts, or MCP prompts
                 // behind; clients see them before they see the turn end.
                 session.refresh_options(runtime, &available_auths(runtime.credentials()).await);
-                if !session.wake_held() {
+                if rejected_exchange(&ended) {
+                    // Unlike a client closing the session, don't let idle
+                    // unload stop work that hasn't finished yet.
+                    session.turn().rejected = true;
+                    session.background.set_held(true);
+                    session.mark_wake_given_up();
+                } else if !session.wake_held() {
                     wake::prompt_ended(&session, runtime, &stopping).await;
                 }
                 (

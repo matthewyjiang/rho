@@ -599,6 +599,7 @@ impl Sessions {
                     .then(|| Box::new(self.subagents.queue_turn(&session.job)));
                 // A turn takes the session's results, so whatever gave up
                 // waking it for them looks again once this turn ends.
+                turn.rejected = false;
                 session.rearm_wake();
                 // What the turn owes, and whom (see `peer_wake`), and that
                 // it heard from nobody yet (see `peer_hops`).

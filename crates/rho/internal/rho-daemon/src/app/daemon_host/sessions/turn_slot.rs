@@ -19,6 +19,9 @@ pub(super) struct TurnSlot {
     /// Whether a client stopped the session's current or last turn, which
     /// held the queue as it was then (see [`super::queue`]).
     pub(super) stopped: bool,
+    /// The last turn's exchange was rejected. Results wait for a prompt,
+    /// but live work still keeps the session loaded.
+    pub(super) rejected: bool,
     /// The turn a switch to another runtime ended as it only waited to
     /// retry, which goes on where the switch leaves the session (see
     /// [`super::make_way`]).
@@ -58,6 +61,7 @@ impl TurnSlot {
             active: None,
             cancel: CancellationToken::new(),
             stopped: false,
+            rejected: false,
             makes_way: None,
             kind: TurnKind::Prompt,
             keys,

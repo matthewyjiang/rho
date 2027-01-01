@@ -64,7 +64,7 @@ async fn a_late_result_waits_only_after_a_rejected_exchange() {
         } else {
             prompt(&sessions, &session, "next").await;
         }
-        assert!(!work.has_result());
+        assert!(!work.has_result(), "{stopped:?}");
     }
 }
 
