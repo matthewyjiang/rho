@@ -49,7 +49,7 @@ impl ProcessManager {
         inner.helpers = None;
         for record in inner.records.values() {
             let mut record = record.lock().unwrap();
-            if record.helper {
+            if record.is_helper_backed() {
                 record.stop = None;
                 record.notify.notify_waiters();
             }
@@ -70,7 +70,7 @@ impl ProcessManager {
                 } else {
                     record.got != Got::NotYet
                 };
-                (record.helper && !record.told && saved).then(|| record.id.clone())
+                (record.is_helper_backed() && !record.told && saved).then(|| record.id.clone())
             })
             .collect()
     }

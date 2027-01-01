@@ -324,14 +324,14 @@ impl ProcessManager {
     /// The conversation was saved with every answer the agent got so far:
     /// it is told of the ends among them, whatever becomes of the daemon.
     pub(crate) fn conversation_saved(&self) {
-        self.settle(|record| !record.helper && record.got != Got::NotYet);
+        self.settle(|record| !record.is_helper_backed() && record.got != Got::NotYet);
     }
 
     /// The conversation was saved with the notices it took, but maybe not
     /// with every answer its calls got: a turn that is cut off loses those of
     /// a script.
     pub(crate) fn notices_saved(&self) {
-        self.settle(|record| !record.helper && record.got == Got::AsNotice);
+        self.settle(|record| !record.is_helper_backed() && record.got == Got::AsNotice);
     }
 
     /// Only the helper claims included in the successful append, never
@@ -339,7 +339,7 @@ impl ProcessManager {
     #[cfg(unix)]
     pub(crate) fn helper_results_saved(&self, ids: &[String]) {
         if !ids.is_empty() {
-            self.settle(|record| record.helper && ids.contains(&record.id));
+            self.settle(|record| record.is_helper_backed() && ids.contains(&record.id));
         }
     }
 
@@ -418,7 +418,7 @@ impl ProcessManager {
     /// the session's could not connect to.
     pub(crate) fn has_unmovable(&self) -> bool {
         self.any_record(|record| {
-            !record.helper
+            !record.is_helper_backed()
                 && (!terminal(record.state) || record.role.is_task() && record.news_pending())
         })
     }
@@ -520,7 +520,8 @@ impl ProcessManager {
             let inner = self.inner.lock().unwrap();
             let records = inner.records.values();
             #[cfg(unix)]
-            let records = records.filter(|r| !inner.detached || !r.lock().unwrap().helper);
+            let records =
+                records.filter(|r| !inner.detached || !r.lock().unwrap().is_helper_backed());
             records.cloned().collect::<Vec<_>>()
         };
         let requests = records
@@ -587,8 +588,8 @@ impl ProcessManager {
                     title: record.title.clone(),
                     started: record.started,
                     role: record.role,
-                    told: record.told && (record.released || !record.helper),
-                    helper: record.helper,
+                    told: record.told && !record.needs_helper_release(),
+                    helper: record.is_helper_backed(),
                     stop_asked: record.stop_asked,
                     summary: super::LiveProcessSummary {
                         process_id: record.id.clone(),
@@ -788,7 +789,7 @@ pub(super) async fn ended(record: &SharedRecord) {
         // after the look isn't missed.
         let changed = {
             let record = record.lock().unwrap();
-            if terminal(record.state) || (record.helper && record.stop.is_none()) {
+            if terminal(record.state) || (record.is_helper_backed() && record.stop.is_none()) {
                 return;
             }
             record.notify.clone().notified_owned()

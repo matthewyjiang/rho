@@ -19,9 +19,19 @@ pub(super) struct RetainedChunk {
     pub(super) byte_cost: usize,
 }
 
+/// Independent of `told`: a helper can disappear before a save, or still
+/// hold the result when a saved conversation is reopened.
+enum ResultCustody {
+    Local,
+    #[cfg(unix)]
+    HelperHeld,
+    #[cfg(unix)]
+    HelperReleasedOrGone,
+}
+
 pub(super) struct Record {
     pub(super) id: String,
-    pub(super) helper: bool,
+    custody: ResultCustody,
     pub(super) command: String,
     pub(super) title: Option<String>,
     pub(super) state: State,
@@ -48,8 +58,6 @@ pub(super) struct Record {
     /// The saved conversation has the exit: a daemon that ends now owes the
     /// agent nothing of it.
     pub(super) told: bool,
-    /// Its helper has let go of the result, or is gone.
-    pub(super) released: bool,
     /// Agent stops waiting to answer with the exit, which holds it back from
     /// every other delivery.
     pub(super) exit_claims: usize,
@@ -69,7 +77,7 @@ impl Record {
     pub(super) fn new(id: String, command: String, role: ProcessRole) -> Self {
         Self {
             id,
-            helper: false,
+            custody: ResultCustody::Local,
             command,
             title: None,
             state: State::Starting,
@@ -90,7 +98,6 @@ impl Record {
             observed: false,
             got: Got::NotYet,
             told: false,
-            released: false,
             exit_claims: 0,
             read_to: 0,
             role,
@@ -100,10 +107,35 @@ impl Record {
         }
     }
 
+    #[cfg(unix)]
+    pub(super) fn bind_helper(&mut self) {
+        self.custody = ResultCustody::HelperHeld;
+    }
+
+    #[cfg(unix)]
+    pub(super) fn helper_released_or_gone(&mut self) {
+        self.custody = ResultCustody::HelperReleasedOrGone;
+        self.notify.notify_waiters();
+    }
+
+    pub(super) fn is_helper_backed(&self) -> bool {
+        !matches!(self.custody, ResultCustody::Local)
+    }
+
+    pub(super) fn needs_helper_release(&self) -> bool {
+        match self.custody {
+            ResultCustody::Local => false,
+            #[cfg(unix)]
+            ResultCustody::HelperHeld => true,
+            #[cfg(unix)]
+            ResultCustody::HelperReleasedOrGone => false,
+        }
+    }
+
     /// An unsaved helper exit must outlive its output. Keeping `next`
     /// lets polls report the gap even after all chunks have expired.
     pub(super) fn evict(&mut self) -> bool {
-        if self.helper && !self.told {
+        if self.is_helper_backed() && !self.told {
             self.chunks = VecDeque::new();
             self.bytes = 0;
             return false;

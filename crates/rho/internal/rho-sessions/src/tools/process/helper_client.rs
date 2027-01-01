@@ -93,7 +93,7 @@ impl Binding {
         let (tx, stop) = mpsc::unbounded_channel();
         let id = {
             let mut r = record.lock().unwrap();
-            r.helper = true;
+            r.bind_helper();
             r.stop = Some(tx);
             r.id.clone()
         };
@@ -492,9 +492,7 @@ impl Client {
     }
 
     fn release(&self) {
-        let mut record = self.record.lock().unwrap();
-        record.released = true;
-        record.notify.notify_waiters();
+        self.record.lock().unwrap().helper_released_or_gone();
     }
 
     fn finish(&self, state: State, detail: String) {
@@ -537,7 +535,7 @@ async fn released(record: &SharedRecord) {
     loop {
         let changed = {
             let record = record.lock().unwrap();
-            if record.released || !record.told {
+            if !record.needs_helper_release() || !record.told {
                 return;
             }
             record.notify.clone().notified_owned()
