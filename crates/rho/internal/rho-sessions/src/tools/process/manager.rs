@@ -444,6 +444,7 @@ impl ProcessManager {
                     let notice = super::ProcessNotification::silent(
                         record.id.clone(),
                         record.command.clone(),
+                        record.title.clone(),
                         record.state,
                         record.run_time(),
                     );
@@ -458,6 +459,7 @@ impl ProcessManager {
                     super::ProcessNotification {
                         process_id: record.id.clone(),
                         command: record.command.clone(),
+                        title: record.title.clone(),
                         state: record.state,
                         exit_code: record.exit_code,
                         // Masked whole, so a secret two reads split is

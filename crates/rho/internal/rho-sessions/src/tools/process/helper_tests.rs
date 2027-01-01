@@ -27,10 +27,9 @@ impl Run {
         self.helper.await.unwrap().unwrap();
         let saved = fs::read(self.socket.with_extension("json")).unwrap();
         assert!(!String::from_utf8_lossy(&saved).contains("secret"));
-        serde_json::from_slice::<Receipt>(&saved)
-            .unwrap()
-            .end
-            .unwrap()
+        let receipt: Receipt = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(receipt.command, "fixture");
+        receipt.end.unwrap()
     }
 }
 
@@ -87,6 +86,7 @@ async fn commands_on_a_stuck_disk_hold_up_no_other_session() {
                 session: session.to_string(),
                 id: Uuid::new_v4().to_string(),
                 service: true,
+                command: "fixture".into(),
                 title: None,
                 started: SystemTime::now(),
                 end: None,
@@ -127,6 +127,7 @@ async fn a_peer_with_the_wrong_uid_is_rejected_before_the_handshake() {
         "session".into(),
         Uuid::new_v4(),
         /*service*/ false,
+        /*command*/ "fixture".into(),
         /*title*/ None,
     )
     .unwrap();

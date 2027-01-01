@@ -68,7 +68,7 @@ impl Binding {
                     keep_warm: KeepWarm::Off,
                 }
             };
-            let mut record = Record::new(receipt.id.clone(), "background process".into(), role);
+            let mut record = Record::new(receipt.id.clone(), receipt.command, role);
             record.title = receipt.title;
             record.started = instant(receipt.started);
             // The conversation committed before history or receipt cleanup.

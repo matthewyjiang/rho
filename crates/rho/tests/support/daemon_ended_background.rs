@@ -160,7 +160,7 @@ async fn ended_background_work_is_listed_to_a_client_that_came_later() {
         (ended(&listed), listed.dropped, listed.limit),
         (
             vec![
-                done("process", Some("background process"), Some(3), false),
+                done("process", Some("exit 3"), Some(3), false),
                 done("subagent", None, None, true),
                 done("workflow", Some("daemon-run"), None, false),
             ],
@@ -215,7 +215,7 @@ async fn ended_background_work_is_listed_to_a_client_that_came_later() {
             &BackgroundItem::Process {
                 id: "older-1".to_owned()
             },
-            Some("background process"),
+            Some("exit 0"),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

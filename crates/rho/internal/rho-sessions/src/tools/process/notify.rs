@@ -24,6 +24,7 @@ const NOTIFICATION_FOOTER: &str = "\n\nAny omitted details remain available thro
 pub struct ProcessNotification {
     pub(crate) process_id: String,
     pub(crate) command: String,
+    pub(crate) title: Option<String>,
     pub(crate) state: State,
     pub(crate) exit_code: Option<i32>,
     pub(crate) output: String,
@@ -38,12 +39,14 @@ impl ProcessNotification {
     pub(super) fn silent(
         process_id: String,
         command: String,
+        title: Option<String>,
         state: State,
         elapsed: Duration,
     ) -> Self {
         Self {
             process_id,
             command,
+            title,
             state,
             exit_code: None,
             output: String::new(),
@@ -57,7 +60,7 @@ impl ProcessNotification {
         self.state.is_live()
     }
 
-    /// Transcript card for one finished process: outcome and command up front,
+    /// Transcript card for one finished process: outcome and name up front,
     /// run time beneath, any terminal detail as the body with the output after
     /// it, identity in the expandable details. Typed as one item, the
     /// process's end or silence, about the process.
@@ -96,7 +99,8 @@ impl ProcessNotification {
                 ("Silent".into(), NotificationTone::Warning, Outcome::Running)
             }
         };
-        let title = format!("{label} · {}", self.command);
+        let name = self.title.as_deref().unwrap_or(&self.command);
+        let title = format!("{label} · {name}");
         let subject = NotificationSubject::Process {
             id: self.process_id.clone(),
         };

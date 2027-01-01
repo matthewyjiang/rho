@@ -331,11 +331,10 @@ impl SessionBackground {
                 }
                 true
             })
-            .map(|mut kept| {
+            .map(|kept| {
+                #[cfg(unix)]
                 if kept.helper {
-                    #[cfg(unix)]
                     receipts.push(kept.summary.process_id.clone());
-                    kept.summary.command = "background process".into();
                 }
                 let sighting = Sighting::new(process_work(kept.summary), kept.started)
                     .process_title(kept.title)
