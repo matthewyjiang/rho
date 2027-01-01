@@ -222,7 +222,11 @@ pub(super) enum Previous<'a> {
     None,
 }
 
-fn review(previous: Previous<'_>, definition: &ExtensionDefinition) -> [Permission; 2] {
+fn review(previous: Previous<'_>, definition: &ExtensionDefinition) -> Vec<Permission> {
+    let old_guard = match previous {
+        Previous::Installed(old) => Some(old.guard),
+        _ => None,
+    };
     let (runs, writes) = match previous {
         Previous::Approval(Status::PermissionsChanged { runs, writes })
         | Previous::Installed(ExtensionDefinition { runs, writes, .. }) => {
@@ -237,10 +241,21 @@ fn review(previous: Previous<'_>, definition: &ExtensionDefinition) -> [Permissi
             .filter(|old| *old != values)
             .map(|old| format!("(was: {})", permission_list(old))),
     };
-    [
+    let mut rows = vec![
         row("Can run", &definition.runs, runs),
         row("Can write to", &definition.writes, writes),
-    ]
+    ];
+    if definition.guard || old_guard == Some(true) {
+        let answer = |yes| if yes { "yes" } else { "no" };
+        rows.push(Permission {
+            label: "Command guard",
+            value: answer(definition.guard).into(),
+            previous: old_guard
+                .filter(|v| *v != definition.guard)
+                .map(|v| format!("(was: {})", answer(v))),
+        });
+    }
+    rows
 }
 
 pub(super) fn confirmation(
@@ -264,6 +279,9 @@ pub(super) fn confirmation(
     }
     if !definition.runs.is_empty() {
         lines.push(WARNING.into());
+    }
+    if definition.guard {
+        lines.push(rho_sessions::extensions::GUARD_SCOPE.into());
     }
     let (title, options) = if matches!(status, Status::Disabled) {
         (

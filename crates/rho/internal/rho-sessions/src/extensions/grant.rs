@@ -61,6 +61,9 @@ impl Grant {
             return Status::Enabled;
         }
         let (runs, writes) = if let Ok(grant) = serde_json::from_slice::<Self>(bytes) {
+            if definition.guard != grant.guard.is_some() {
+                return Status::Changed;
+            }
             (grant.runs, grant.writes)
         } else if let Ok((_, runs, writes)) =
             serde_json::from_slice::<(String, Vec<String>, Vec<String>)>(bytes)

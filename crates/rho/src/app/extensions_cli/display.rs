@@ -60,6 +60,13 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
         if !script.description.is_empty() {
             writeln!(out, "  Description: {}", script.description.escape_debug())?;
         }
+        if script.guard {
+            writeln!(
+                out,
+                "  Command guard: yes\n  {}",
+                rho_sessions::extensions::GUARD_SCOPE
+            )?;
+        }
         writeln!(out, "  Can run: {}", permission_list(&script.runs))?;
         if !script.runs.is_empty() {
             writeln!(out, "  {PROGRAM_WARNING}")?;
@@ -132,8 +139,24 @@ pub(super) fn review(
         current.version.escape_debug(),
         scope(&preview.id)
     )?;
-    if old.is_some_and(|old| old.runs == current.runs && old.writes == current.writes) {
+    if old.is_some_and(|old| {
+        old.guard == current.guard && old.runs == current.runs && old.writes == current.writes
+    }) {
         writeln!(out, "  Permissions unchanged")?;
+    }
+    if current.guard {
+        let before = if old.is_some_and(|d| !d.guard) {
+            " (was: no)"
+        } else {
+            ""
+        };
+        writeln!(
+            out,
+            "  Command guard: yes{before}\n  {}",
+            rho_sessions::extensions::GUARD_SCOPE
+        )?;
+    } else if old.is_some_and(|d| d.guard) {
+        writeln!(out, "  Command guard: no (was: yes)")?;
     }
     for (label, values, previous) in [
         ("Can run", &current.runs, old.map(|d| &d.runs)),

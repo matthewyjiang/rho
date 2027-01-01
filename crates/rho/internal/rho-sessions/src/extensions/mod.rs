@@ -34,6 +34,8 @@ use std::{
     time::Instant,
 };
 
+pub const GUARD_SCOPE: &str = "Guards Rho's bash, PowerShell, and `process start` commands on this machine before launch (including codemode, `rho run`, and Rho subagents). Doesn't cover running jobs, inline `!`, channel sandboxes, workflow commands, extension helpers, other tools, or other runtimes' tools. Matches command text only, not shell semantics, aliases, or child processes. If this guard fails, changes, or is missing, affected commands won't run until you review or disable it.";
+
 pub(crate) static AUTHORING_SKILL: LazyLock<String> = LazyLock::new(|| {
     let (_, reference) = include_str!("../../../../../../docs/integrations/extensions.md")
         .split_once("<!-- extension-authoring -->")

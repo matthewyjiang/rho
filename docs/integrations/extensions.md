@@ -2,7 +2,7 @@
 title: Experimental extensions
 ---
 
-A Rho extension can change an agent's shell command before approval and add a line to the result the model reads. The format is experimental and may change. Extensions are separate from [Agent Plugins](/integrations/plugins).
+A Rho extension can rewrite a shell command before approval, ask you to approve or stop a command, and add a line to the result the model reads. The format is experimental and may change. Extensions are separate from [Agent Plugins](/integrations/plugins).
 
 ## Add and remove extensions
 
@@ -96,9 +96,36 @@ def after_command(cmd, result):
 
 Return nothing to leave the command or result alone. `cmd` has `text`, `shell` (`bash` or `powershell`), `cwd`, `env`, `settings` and `changed`. `result` has `id`, `output_bytes` (result text before notes), `failed` and `finished`. Notes appear above the model's result, not in the card or structured stdout. If a command [moves to the background](/tools-workspace/background-processes), `finished` is false and its note travels with it. The callback runs once, not again at completion. For a success-only note, check `result.finished and not result.failed`: a command handed to the background has not failed, but has not succeeded yet.
 
-These callbacks apply to `bash` and `powershell`, including calls from [codemode](/tools-workspace/codemode). They do not apply to `process start` or commands you type in inline shell mode. See the [RTK extension](/integrations/rtk) for a working example.
+`before_command` and `after_command` apply to `bash` and `powershell`, including calls from [codemode](/tools-workspace/codemode). They do not apply to `process start` or commands you type in inline shell mode. `guard_command` covers `bash`, `powershell`, and `process start` (see **Guard commands** below). See the [RTK extension](/integrations/rtk) for a working example.
 
-Rho calls `before_command` in extension ID order (`project/` before `user/`). Each sees the previous one's result. `after_command` runs in reverse order with the final command. `changed` says whether this extension changed it. Calls share no mutable script state. An error, invalid reply or timeout skips that callback, not the command. Rho reports the problem once per session.
+Rho calls `before_command` in extension ID order (`project/` before `user/`). Each sees the previous one's result. `after_command` runs in reverse order with the final command. `changed` says whether this extension changed it. Calls share no mutable script state. For `before_command` and `after_command`, an error, invalid reply, or timeout skips that callback, not the command. Rho reports the problem once per session.
+
+## Guard commands
+
+Define `guard_command(cmd)` to ask for approval or stop a command before it runs. Return nothing to leave the decision to Rho, `ask(reason)` to require human approval, or `stop(reason)` to deny the command outright.
+
+```python
+extension(
+    name = "Lab GPU",
+    version = "0.1.0",
+    api = "experimental-1",
+    description = "Ask before starting CUDA training jobs",
+)
+
+def guard_command(cmd):
+    if cmd.text.startswith("python train.py ") and "--device cuda" in cmd.text:
+        return ask("Training takes the lab GPU. Is it free?")
+```
+
+Use `stop(reason)` when a command shouldn't run at all, such as `return stop("This workspace is for simulation. Use sim:=true.")`.
+
+`guard_command` runs after all `before_command` rewrites in extension ID order (`project/` before `user/`). Every guard sees the same final `cmd.text`, `shell`, `cwd`, filtered `env`, and `settings`. It cannot rewrite commands or override a policy denial, Plan mode, or a deny hook.
+
+- **Ask:** Rho collects every guard's reason and shows one approval prompt with the final command. Guard asks go straight to a person, even in Auto or Bypass mode. Approving for the session covers the same command and asking guards; guards still run each time, so a `stop` always wins. If no one is available to approve (such as an unattended `rho run`), Rho denies the command instead of running it.
+- **Stop:** Returns a denied tool result immediately with the guard's reason and no approval prompt.
+- **Scope:** Applies to Rho's `bash`, `powershell`, and `process start` commands on the executing machine before launch, including codemode, `rho run`, and Rho subagents. Already-running jobs, inline `!`, channel sandboxes, workflow commands, extension helpers, other tools, and other runtimes' own tools are not checked.
+- **Text check, not containment:** Guards inspect the command text, not shell semantics, aliases, or child processes. Use them to catch direct invocations, not to contain untrusted code.
+- **Fails closed:** Unlike `before_command` and `after_command`, an enabled guard blocks affected commands if the file is missing, edited, unreadable, has invalid settings, errors, times out, or returns an invalid reply. Review it in `/extensions` or disable it with `rho extensions disable <id>`, then retry.
 
 ## Extension settings
 
@@ -126,7 +153,7 @@ rho extensions check demo.star --command 'git status --short'
 rho extensions check demo.star --command 'git status' --failed
 ```
 
-`check` loads just this file, installed or not. It gives `before_command` the sample, the current directory and an empty environment. Then `after_command` sees the effective command and a finished result with zero output bytes, successful unless you pass `--failed`. The JSON reports `command`, `effective` and `note`. The sample never runs. A call to `run` stops the simulation at `skipped_helper` with its argument list; later results are unknown, not tested. `skipped_log` names a requested log folder. No helpers run, no logs are written and no approval changes.
+`check` loads just this file, installed or not. It gives `before_command` the sample, the current directory and an empty environment. Then `after_command` sees the effective command and a finished result with zero output bytes, successful unless you pass `--failed`. The JSON reports `command`, `effective` and `note`. The sample never runs. A call to `run` stops the simulation at `skipped_helper` with its argument list; later results are unknown, not tested. `skipped_log` names a requested log folder. No helpers run, no logs are written and no approval changes. If the file defines `guard_command`, `check` evaluates it against the effective command and reports its decision (`ask` or `stop` and its reason) without running the command.
 
 ## When a file changes
 
