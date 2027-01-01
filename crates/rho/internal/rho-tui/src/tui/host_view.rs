@@ -40,14 +40,14 @@ impl Window<View> {
     pub(super) fn panel(&self) -> Option<&PanelOverlay> {
         match self.popup()? {
             View::Panel(panel) => Some(panel),
-            _ => None,
+            View::Session | View::Setup(_) | View::Attach { .. } | View::Peek { .. } => None,
         }
     }
 
     pub(super) fn panel_mut(&mut self) -> Option<&mut PanelOverlay> {
         match self.popup_mut()? {
             View::Panel(panel) => Some(panel),
-            _ => None,
+            View::Session | View::Setup(_) | View::Attach { .. } | View::Peek { .. } => None,
         }
     }
 }
@@ -148,8 +148,11 @@ impl App {
     }
 
     pub(super) fn take_panel(&mut self) -> Option<PanelOverlay> {
-        let View::Panel(panel) = self.window.take_popup()? else {
-            unreachable!("only panels open as popups")
+        let panel = match self.window.take_popup()? {
+            View::Panel(panel) => panel,
+            View::Session | View::Setup(_) | View::Attach { .. } | View::Peek { .. } => {
+                unreachable!("only panels open as popups")
+            }
         };
         self.input_ui.clear_pointer_map();
         Some(*panel)
