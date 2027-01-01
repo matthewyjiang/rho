@@ -3,7 +3,7 @@ use crate::{
     auth::{
         aws_cli::{register_aws_cli, AwsCliOutput, AwsCliRun, ScriptedCli},
         ollama_device::OllamaDeviceKey,
-        provider_credentials::ApplicationCredentialSource,
+        provider_credentials::{load_api_key_for_mode, ApplicationCredentialSource},
     },
     credentials::{self, CredentialStore, MemoryCredentialStore},
     model::models_dev::{
@@ -11,7 +11,7 @@ use crate::{
     },
     provider::{builtin_providers, AuthMode, ProviderAuthKind},
     providers::{build_sdk_provider_with_source, ProviderBuildOptions},
-    system_one::SystemOneModel,
+    system_one::{SystemOneLimits, SystemOneModel},
 };
 use rho_sdk::{
     decision::{DecisionModel, DecisionRequest, Question},
@@ -30,7 +30,6 @@ mod replies;
 mod server;
 use replies::{Format, Reply};
 use server::Server;
-pub(super) use server::PROXY;
 
 // Covers: the whole contract across provider construction, credential selection,
 // wire adapters and SDK interpretation, including each physical request.
@@ -44,7 +43,11 @@ async fn provider_wire() {
             .env("RHO_WIRE_CHILD", dir.path())
             .env("RHO_HOME", dir.path())
             .env("OLLAMA_DEVICE_KEY_DIR", dir.path())
-            .args(["--exact", "tls::wire_tests::provider_wire", "--nocapture"]);
+            .args([
+                "--exact",
+                "providers::builder::wire_tests::provider_wire",
+                "--nocapture",
+            ]);
         if std::env::var("RHO_RECORD_WIRE").as_deref() == Ok("1") {
             cmd.env("RHO_RECORD_WIRE", "1");
         }
@@ -56,7 +59,7 @@ async fn provider_wire() {
         return;
     };
     crate::set_rho_version("0.0.0").unwrap();
-    super::ensure_rustls_ring_provider();
+    crate::tls::ensure_rustls_ring_provider();
     let _cache = ModelsDevCacheDirGuard::new(child_dir.clone().into());
     crate::model::provider_models::set_provider_models_cache_dir_for_tests(Some(
         child_dir.clone().into(),
@@ -89,12 +92,12 @@ async fn provider_wire() {
         let name = provider.name;
         let mut transcript = String::new();
         for (index, auth) in provider.auth_modes().enumerate() {
-            let source = credentials(auth);
+            let store = credentials(auth);
             for (model, format, case) in cases(name, index) {
                 let label = format!("{name}/{} {model} {case:?}", auth.id);
                 let reply = Reply::new(format, case);
                 let (requests, result) = server
-                    .record(&reply, turn(&server, &source, name, auth, model, case))
+                    .record(&reply, turn(&server, &store, name, auth, model, case))
                     .await;
                 let Some(result) = result else {
                     assert!(requests.is_empty());
@@ -137,7 +140,7 @@ async fn provider_wire() {
     fs::write(Path::new(&child_dir).join("checked"), "").unwrap();
 }
 
-fn credentials(auth: AuthMode) -> ApplicationCredentialSource {
+fn credentials(auth: AuthMode) -> Arc<MemoryCredentialStore> {
     let store = Arc::new(MemoryCredentialStore::default());
     let token = format!("<{}>", auth.id);
     use ProviderAuthKind as Kind;
@@ -165,7 +168,7 @@ fn credentials(auth: AuthMode) -> ApplicationCredentialSource {
             .set_secret(auth.auth_kind.account().unwrap(), &saved)
             .unwrap();
     }
-    ApplicationCredentialSource::new(store)
+    store
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,7 +210,7 @@ fn cases(name: &str, index: usize) -> Vec<(&'static str, Format, Case)> {
         "opencode" | "opencode-go" => ("kimi-k2.7-code", Format::Chat),
         "minimax" => ("MiniMax-M3", Format::Messages),
         "mistral" => ("mistral-medium-latest", Format::Chat),
-        "typesafe" => ("jev", Format::Decision),
+        "typesafe" => ("jev-latest", Format::Decision),
         "xai" => ("grok-4.7", Format::Responses),
         _ => panic!("missing provider fixture: {name}"),
     };
@@ -257,19 +260,21 @@ fn cases(name: &str, index: usize) -> Vec<(&'static str, Format, Case)> {
 
 async fn turn(
     server: &Server,
-    source: &ApplicationCredentialSource,
+    store: &Arc<MemoryCredentialStore>,
     name: &str,
     auth: AuthMode,
     model: &str,
     case: Case,
 ) -> Option<String> {
     if name == "typesafe" {
+        let key = load_api_key_for_mode(auth.auth_kind, store.as_ref()).unwrap();
         let model = SystemOneModel::new(
             &crate::provider::TYPESAFE_API_BASE.parse().unwrap(),
             model,
-            Some(SecretString::new(format!("<{}>", auth.id))),
+            Some(SecretString::new(key)),
         )
-        .unwrap();
+        .unwrap()
+        .with_limits(SystemOneLimits::TYPESAFE);
         let questions = [Question::noul("done", "Done?", /*criteria*/ None)];
         let result = model
             .decide(
@@ -293,15 +298,13 @@ async fn turn(
     }
     // Tungstenite connects directly, not through the HTTP client.
     if name == "openai-codex" {
-        opts = opts
-            .endpoint(
-                format!("http://{}/backend-api/codex", server.addr)
-                    .parse()
-                    .unwrap(),
-            )
-            .unwrap();
+        let base = url::Url::parse(super::OPENAI_CODEX_API_BASE).unwrap();
+        assert_eq!(base.origin().ascii_serialization(), "https://chatgpt.com");
+        let url = format!("http://{}{}", server.addr, base.path());
+        opts = opts.endpoint(url.parse().unwrap()).unwrap();
     }
-    let provider = build_sdk_provider_with_source(opts, source).unwrap();
+    let source = ApplicationCredentialSource::new(store.clone());
+    let provider = build_sdk_provider_with_source(opts, &source).unwrap();
     let messages = history(case);
     let tools = [ToolSpec {
         name: "read".into(),

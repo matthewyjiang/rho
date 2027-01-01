@@ -41,8 +41,7 @@ pub(crate) fn reqwest_client() -> reqwest::Client {
 }
 
 #[cfg(test)]
-#[path = "wire_tests.rs"]
-mod wire_tests;
+pub(crate) static TEST_PROXY: OnceLock<(reqwest::Proxy, reqwest::Certificate)> = OnceLock::new();
 
 /// `crates/rho/src/tls.rs` keeps a copy of what follows; change both.
 ///
@@ -53,11 +52,11 @@ pub(crate) fn reqwest_client_builder() -> reqwest::ClientBuilder {
     ensure_rustls_ring_provider();
     let builder = reqwest::Client::builder();
     #[cfg(test)]
-    if let Some(proxy) = wire_tests::PROXY.get() {
+    if let Some((proxy, cert)) = TEST_PROXY.get() {
         return builder
             .no_proxy()
-            .proxy(proxy.0.clone())
-            .tls_certs_only([proxy.1.clone()]);
+            .proxy(proxy.clone())
+            .tls_certs_only([cert.clone()]);
     }
     let provider = CryptoProvider::get_default().expect("ring was installed above");
     if has_ca_certificates(provider) {

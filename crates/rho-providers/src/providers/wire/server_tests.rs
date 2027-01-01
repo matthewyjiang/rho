@@ -1,19 +1,13 @@
 use super::replies::Reply;
 use futures_util::{SinkExt, StreamExt};
 use rustls::pki_types::PrivatePkcs8KeyDer;
-use std::{
-    future::Future,
-    net::SocketAddr,
-    sync::{Arc, OnceLock},
-};
+use std::{future::Future, net::SocketAddr, sync::Arc};
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
 };
 use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::tungstenite::{handshake::server::Request, Message};
-
-pub(in crate::tls) static PROXY: OnceLock<(reqwest::Proxy, reqwest::Certificate)> = OnceLock::new();
 
 // This proxy terminates CONNECT itself. It never resolves or forwards a destination.
 const HOSTS: &[&str] = &[
@@ -62,7 +56,7 @@ impl Server {
         .with_no_client_auth()
         .with_single_cert(vec![der.clone()], key.into())
         .unwrap();
-        PROXY
+        crate::tls::TEST_PROXY
             .set((
                 reqwest::Proxy::all(format!("http://{addr}")).unwrap(),
                 reqwest::Certificate::from_der(der).unwrap(),
@@ -201,7 +195,11 @@ impl Server {
         mut headers: Vec<(&str, &str)>,
         body: String,
     ) -> String {
-        let mut url = url.to_owned();
+        // Codex alone needs an endpoint override for its direct WebSocket. Restore
+        // the production authority checked at construction for both transports.
+        let mut url = url
+            .replace(&format!("ws://{}/", self.addr), "wss://chatgpt.com/")
+            .replace(&format!("http://{}/", self.addr), "https://chatgpt.com/");
         // Keep duplicate values in wire order and the exact serialized body. Only
         // the header-name order varies with the HTTP implementation.
         let mut rows = Vec::new();
@@ -209,6 +207,7 @@ impl Server {
         for (name, value) in headers {
             let mut value = value.to_owned();
             match name {
+                "host" if value == self.addr.to_string() => value = "chatgpt.com".into(),
                 "sec-websocket-key" => {
                     assert_eq!(value.len(), 24);
                     value = "<nonce>".into();
@@ -245,7 +244,6 @@ impl Server {
             rows.push(format!("{name}: {value}"));
         }
         format!("{method} {url}\n{}\n{body}", rows.join("\n"))
-            .replace(&self.addr.to_string(), "<codex>")
     }
 }
 

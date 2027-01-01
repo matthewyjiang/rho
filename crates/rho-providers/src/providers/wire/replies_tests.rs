@@ -53,7 +53,7 @@ impl Reply {
             Format::Decision => {
                 reply.body = Some(
                     json!({
-                        "model":"jev", "answers":{"done":{"type":"noul","noul":0.8}},
+                        "model":"jev-latest", "answers":{"done":{"type":"noul","noul":0.8}},
                         "usage":{"input_tokens":10,"output_tokens":0}
                     })
                     .to_string(),
