@@ -136,10 +136,6 @@ impl Declared {
     /// A plain runtime list only looks up programs. Running one on the
     /// client's behalf needs a person's frontend, as a host call does.
     pub(crate) fn permit_runtime_list(&self, params: &RuntimeListParams) -> Result<(), RpcError> {
-        if params.refresh_path && matches!(self.opener, Opener::Device) {
-            return Err(RpcError::new(ErrorCode::LocalOnly,
-                format!("{RUNTIME_LIST} with `refresh_path` is served on the daemon's own socket only, not through its bridge")));
-        }
         if (params.probe_sign_in || params.refresh_path)
             && !self.capabilities.contains(&ClientCapability::Answer)
         {

@@ -85,10 +85,10 @@ impl Lookup {
                 Update::Title(id, result.and_then(|(_, answer)| answer.ok()).flatten())
             }
             Self::OpenRuntimes | Self::Runtimes => {
-                let mut opening = matches!(self, Self::OpenRuntimes);
+                let opening = matches!(self, Self::OpenRuntimes);
                 let result = on_attachment(target, |link, _| {
                     let mut params = RuntimeListParams::new(ClientEnvironment::of_this_process());
-                    params.refresh_path = std::mem::take(&mut opening);
+                    params.refresh_path = opening;
                     async move { ask_on::<RuntimeList>(&link, &params).await }
                 })
                 .await;
