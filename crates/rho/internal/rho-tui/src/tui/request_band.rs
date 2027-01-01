@@ -68,7 +68,7 @@ impl App {
         height: usize,
         message_rows: usize,
     ) -> Option<ComposerFrame> {
-        if self.window.panel().is_some() {
+        if !self.lets_request_wait() {
             return None;
         }
         let request = self.input_ui.request_above_message()?;

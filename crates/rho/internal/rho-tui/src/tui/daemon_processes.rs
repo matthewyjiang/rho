@@ -68,7 +68,7 @@ impl App {
         // The person may have left the view, or opened another, since.
         if let Some(view) = self
             .window
-            .focused()
+            .focused_mut()
             .peek_view_mut()
             .filter(|view| view.daemon_cursor() == (asked.process.as_str(), asked.from))
         {

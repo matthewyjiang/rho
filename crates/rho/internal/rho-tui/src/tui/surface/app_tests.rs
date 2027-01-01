@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::tui::tests::test_app;
+use crate::tui::{tests::test_app, ComposerMode};
 
 // Covers: a date field must keep text that is not ISO 8601 out of the data
 // model the agent reads, and must not refuse a real date.

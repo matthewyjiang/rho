@@ -6,6 +6,7 @@ use crate::tui::{
     history_cache::HistoryLineCache,
     markdown_image,
     older_rows::{Anchor, Wanted},
+    pointer_map::HistoryHits,
     scrollbar::{HistoryScrollChrome, HistoryScrollbarDrag},
     text_selection::{CopyNotice, TextSelection},
     tool_card_hover::ToolCardTarget,
@@ -29,6 +30,7 @@ pub(in crate::tui) struct HistoryUi {
     hovered_code_block_copy: Option<usize>,
     text_selection: Option<TextSelection>,
     pressed_card: Option<ToolCardTarget>,
+    painted: Option<HistoryHits>,
     copy_notice: Option<CopyNotice>,
     session_header_cache: Option<SessionHeaderCache>,
     /// The last frame left older rows to measure.
@@ -64,7 +66,7 @@ impl HistoryUi {
             self.removed_from
                 .map_or(first, |earlier| earlier.min(first)),
         );
-        self.pressed_card = None;
+        self.retire_targets();
         self.invalidate_from(first);
         true
     }
@@ -87,7 +89,7 @@ impl HistoryUi {
     }
 
     pub(in crate::tui) fn set_entries(&mut self, entries: Vec<Entry>) {
-        self.pressed_card = None;
+        self.retire_targets();
         self.transcript = entries;
         self.removed_from = None;
         self.lines.mark_unmeasured(self.transcript.len());
@@ -225,6 +227,22 @@ impl HistoryUi {
 
     pub(in crate::tui) fn text_selection_mut(&mut self) -> &mut Option<TextSelection> {
         &mut self.text_selection
+    }
+
+    /// Rows and transcript indices can both name different content after a
+    /// rewind. Retire even a press that hasn't reached the event loop yet.
+    fn retire_targets(&mut self) {
+        self.painted = None;
+        self.hovered_code_block_copy = None;
+        self.clear_text_selection();
+    }
+
+    pub(in crate::tui) fn record_hits(&mut self, hits: HistoryHits) {
+        self.painted = Some(hits);
+    }
+
+    pub(in crate::tui) fn painted_hits(&self) -> Option<&HistoryHits> {
+        self.painted.as_ref()
     }
 
     pub(in crate::tui) fn press(&mut self, selection: TextSelection, card: Option<ToolCardTarget>) {

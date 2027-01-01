@@ -328,7 +328,7 @@ impl App {
         if matches!(self.input_ui.composer(), ComposerMode::ProxyMonitor(_)) {
             return;
         }
-        let composer_free = self.input_ui.composer().lets_request_wait();
+        let composer_free = self.lets_request_wait();
         let of_turn = |request: &InputRequest| asked_by_bot(&request.ask).is_none();
         let turn_waits = self.daemon_turn_runs() && self.daemon_answers.waiting.iter().any(of_turn);
         if !turn_waits && !composer_free {

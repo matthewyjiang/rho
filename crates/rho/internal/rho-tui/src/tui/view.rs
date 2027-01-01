@@ -173,6 +173,7 @@ impl App {
         }
         self.draw_composer(frame, surface, &mut ctx.composer, &mut ctx.palette);
         let map = self.draw_cursor(frame, surface).unwrap_or_else(|| {
+            self.history.record_hits(history);
             PointerMap::Session(
                 SessionHits {
                     area,
@@ -180,7 +181,6 @@ impl App {
                     settings: ctx.settings,
                     history_start,
                     scrollbar_visible: self.should_render_history_scrollbar(now),
-                    history,
                     rails,
                     palette: ctx.palette.hits,
                     request_above: ctx.request.is_some(),

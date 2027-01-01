@@ -119,12 +119,16 @@ impl App {
             && matches!(self.input_ui.composer(), ComposerMode::Input)
     }
 
+    pub(super) fn lets_request_wait(&self) -> bool {
+        self.window.panel().is_none() && self.input_ui.composer().lets_request_wait()
+    }
+
     /// Shared by idle and running input. Full-window screens have already
     /// taken their events, and Ctrl+C may still pass through a popup.
     pub(super) async fn handle_window_key(
         &mut self,
         key: crossterm::event::KeyEvent,
-        terminal: &super::DefaultTerminal,
+        terminal: &mut super::DefaultTerminal,
     ) -> bool {
         if self.handle_sessions_key(key) || self.handle_paste_burst_key(key) {
             return true;

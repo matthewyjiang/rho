@@ -14,7 +14,7 @@ use ratatui::{backend::TestBackend, Terminal};
 use crate::tui::media_attach;
 
 use super::{
-    super::{tests::test_app, ComposerAttachment},
+    super::{tests::test_app, ComposerAttachment, ComposerMode},
     ChatMedia, ChatTextDocument, Clipboard, CopyOutcome, ImageContent, MediaAttachId,
     PendingAttachmentSource,
 };
@@ -53,9 +53,9 @@ async fn insert_external_paste_and_finish(app: &mut super::App, text: &str) {
 // Owner: tui clipboard routing
 #[test]
 fn right_click_pastes_clipboard_text_into_composer() {
-    for composer in [super::ComposerMode::Input, super::ComposerMode::Side] {
+    for composer in [ComposerMode::Input, ComposerMode::Side] {
         let mut app = test_app();
-        if matches!(composer, super::ComposerMode::Side) {
+        if matches!(composer, ComposerMode::Side) {
             app.open_side_chat();
         }
         let paste_calls = Arc::new(AtomicUsize::new(0));
@@ -73,7 +73,7 @@ fn right_click_pastes_clipboard_text_into_composer() {
         ] {
             app.handle_mouse_event(kind, 10, 10, &mut terminal).unwrap();
             assert_eq!(paste_calls.load(Ordering::Relaxed), 1, "{composer:?}");
-            let expected_parent = if matches!(composer, super::ComposerMode::Side) {
+            let expected_parent = if matches!(composer, ComposerMode::Side) {
                 assert!(!app.side_composer_is_empty());
                 ""
             } else {
