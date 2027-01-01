@@ -167,12 +167,13 @@ fn the_kept_row_stays_when_its_ask_is_answered() {
 }
 
 #[test]
-fn filtering_for_one_channel_keeps_the_bot_but_not_unrelated_channels() {
+fn filtering_channels_keeps_the_bot_and_pending_asks() {
     use super::super::nodes::Talk;
     let mut nodes = joined(&[
         job("bot", None, JobState::Completed, 1),
         job("support", Some("bot"), JobState::Completed, 2),
         job("general", Some("bot"), JobState::Completed, 3),
+        job("deploy", Some("bot"), JobState::WaitingForInput, 4),
     ]);
     for node in &mut nodes {
         node.talk = Some(if node.parent.is_some() {
@@ -181,9 +182,14 @@ fn filtering_for_one_channel_keeps_the_bot_but_not_unrelated_channels() {
             Talk::Chat
         });
     }
-    let shown = rows(&nodes, &HashSet::new(), "support", /*kept*/ None)
-        .into_iter()
-        .map(|row| nodes[row.node].title.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(shown, ["bot", "support"]);
+    for (filter, expected) in [
+        ("bot", &["bot", "deploy"][..]),
+        ("support", &["bot", "deploy", "support"][..]),
+    ] {
+        let shown = rows(&nodes, &HashSet::new(), filter, /*kept*/ None)
+            .into_iter()
+            .map(|row| nodes[row.node].title.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(shown, expected, "{filter}");
+    }
 }

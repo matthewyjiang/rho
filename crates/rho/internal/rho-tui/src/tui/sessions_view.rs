@@ -666,7 +666,7 @@ impl App {
                 view.order();
             }
             view.letters = Letters::Filter;
-            view.mark_ask(false, Instant::now());
+            view.mark_ask(/*on_screen*/ false, Instant::now());
         }
         self.window.focus = super::window::Focus::Main;
         self.resume_after_sessions();

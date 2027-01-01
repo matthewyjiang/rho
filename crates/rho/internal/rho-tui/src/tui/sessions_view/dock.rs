@@ -255,7 +255,7 @@ impl SessionsView {
         }
         let (viewport, detail) = self.list_frame(pane.body, now);
         if !focused {
-            self.mark_ask(false, now);
+            self.mark_ask(/*on_screen*/ false, now);
         }
         let selected = self.selected_row();
         for at in viewport.items.clone() {
