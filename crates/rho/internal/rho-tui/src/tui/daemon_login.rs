@@ -60,12 +60,13 @@ pub(super) enum LoginModelLists {
     /// The daemon saved the credential, then fetched them; how each fetch
     /// went.
     Fetched(Vec<ModelListRefresh>),
+    Unchecked(Vec<ModelListRefresh>),
     /// This process saved what the login needs, so the daemon does not
     /// know to fetch them yet.
     Unfetched,
 }
 
-mod selection;
+pub(super) mod selection;
 pub(super) use selection::LoginModel;
 
 /// The interactive login the daemon runs for this TUI.
@@ -234,12 +235,13 @@ impl App {
     ) -> anyhow::Result<LoginModelLists> {
         let saved = self.daemon_session().save_key(&target.auth, key).await?;
         if let Some(unchecked) = saved.unchecked {
-            let notice = format!(
-                "saved the {} key without checking it: {}",
-                target.provider, unchecked.message
-            );
-            self.note_in_setup(NoticeTone::Info, notice.clone());
-            self.insert_entry(&Entry::Notice(notice));
+            if self.setup_step().is_none() {
+                self.insert_entry(&Entry::Notice(format!(
+                    "saved the {} key without checking it: {}",
+                    target.provider, unchecked.message
+                )));
+            }
+            return Ok(LoginModelLists::Unchecked(saved.refreshed));
         }
         Ok(LoginModelLists::Fetched(saved.refreshed))
     }
@@ -781,11 +783,16 @@ impl App {
         AppCredentialStore::reread_external_logins();
         self.persist_default_login_auth(target);
         self.refresh_available_auths();
+        if let super::host_view::View::Setup(screen) = self.window.focused_mut() {
+            screen.record_login(matches!(lists, LoginModelLists::Unchecked(_)).then_some(target));
+        }
         let refreshed = match lists {
-            LoginModelLists::Fetched(refreshed) => refreshed,
+            LoginModelLists::Fetched(refreshed) | LoginModelLists::Unchecked(refreshed) => {
+                refreshed
+            }
             LoginModelLists::Unfetched => self.fetch_login_model_lists(target, terminal).await?,
         };
-        self.show_model_list_refreshes(&refreshed);
+        self.login_refreshes(&refreshed);
         self.model_lists_refreshed();
         Ok(selection::after_login(
             target,
@@ -815,23 +822,10 @@ impl App {
         let changed_endpoint = !in_use
             && self.info.runtime.provider == target.provider
             && self.is_proxy_profile(&target.provider);
-        let switched_to = if changed_endpoint {
+        let switched_to = if changed_endpoint && !self.info.runtime.model.is_empty() {
             Some(LoginModel::Listed(self.info.runtime.model.clone()))
         } else if self.setup_step().is_some() {
-            // A failed login must not advance setup onto the previous account's list.
-            let notice = match login_model {
-                LoginModel::Empty => Some(format!(
-                    "{} lists no models for this account.",
-                    target.provider
-                )),
-                LoginModel::Missing => Some("Couldn't load the list of models.".to_owned()),
-                LoginModel::Listed(_) | LoginModel::Choose => None,
-            };
-            if let Some(notice) = notice {
-                self.retry_setup_login(notice);
-            } else {
-                self.advance_setup_screen_after_login(terminal);
-            }
+            self.setup_login_models(target, login_model);
             self.report_resting_herdr_state().await;
             return Ok(());
         } else if in_use || (self.setup_state().signed_in && !self.info.runtime.model.is_empty()) {
@@ -861,19 +855,28 @@ impl App {
                     ),
                 }
             }
-            Some(LoginModel::Choose) => {
-                self.show_setup_model_picker();
+            Some(
+                reason @ (LoginModel::Choose
+                | LoginModel::Ambiguous
+                | LoginModel::Empty
+                | LoginModel::Missing),
+            ) => {
+                if !matches!(reason, LoginModel::Choose | LoginModel::Ambiguous)
+                    || !self.pick_login_models(&target)
+                {
+                    let provider = super::setup_screen::provider_name(&target);
+                    let text = if reason == LoginModel::Empty {
+                        format!("{provider} lists no models. Use /login to try another provider.")
+                    } else {
+                        format!("Couldn't load models for {provider}. Try /refresh-models, then /model.")
+                    };
+                    self.insert_entry(&Entry::Notice(text));
+                    self.set_status_quiet("select model");
+                    self.announce_held_prompt_after_login();
+                }
                 self.report_resting_herdr_state().await;
                 return Ok(());
             }
-            Some(LoginModel::Missing) => format!(
-                "Signed in to {}, but couldn't load its models. Type /refresh-models, then /model.",
-                target.provider
-            ),
-            Some(LoginModel::Empty) => format!(
-                "Signed in to {}, but it lists no models. Type /login to use another provider.",
-                target.provider
-            ),
             None if target.auth == rho_providers::provider::KEYLESS_AUTH => format!(
                 "{} is ready. Switch models with /model when you want to use it.",
                 target.provider

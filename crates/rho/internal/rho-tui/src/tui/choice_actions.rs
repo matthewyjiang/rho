@@ -28,6 +28,7 @@ impl App {
                     unreachable!("inline choice checked above");
                 };
                 match modal.pending {
+                    InlineChoicePending::SetupModel => self.choose_model_recovery("skip"),
                     InlineChoicePending::ProxyApi(_)
                     | InlineChoicePending::RefreshSetupSettings(_)
                     | InlineChoicePending::CredentialStore { .. } => {
@@ -148,6 +149,7 @@ impl App {
             unreachable!("inline choice checked above");
         };
         match modal.pending {
+            InlineChoicePending::SetupModel => self.choose_model_recovery(&value),
             InlineChoicePending::ProxyApi(setup) => self.select_proxy_api(*setup, &value),
             InlineChoicePending::CredentialStore { next } => {
                 // Resume login with its navigation context, so a subsequent

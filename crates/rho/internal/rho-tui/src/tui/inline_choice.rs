@@ -72,6 +72,7 @@ pub(super) struct InlineChoice {
     pub(super) options: Vec<InlineChoiceOption>,
     active: usize,
     pub(super) layout: ChoiceLayout,
+    pub(super) escape_verb: Option<&'static str>,
 }
 
 /// How an [`InlineChoice`] shows and takes keys.
@@ -117,6 +118,7 @@ pub(super) enum InlineChoicePending {
         next: super::login::StoreChoiceNext,
     },
     RefreshSetupSettings(super::login::StoreChoiceNext),
+    SetupModel,
     ClaudeCodeLogin,
     ClaudeCodeRelogin,
     ClaudeCodeLogout,
@@ -178,7 +180,8 @@ impl InlineChoicePending {
             | Self::SyncShareKept(_)
             | Self::SyncStop(_)
             | Self::TrustHooks { .. } => true,
-            Self::ProxyApi(_)
+            Self::SetupModel
+            | Self::ProxyApi(_)
             | Self::CredentialStore { .. }
             | Self::RefreshSetupSettings(_)
             | Self::ClaudeCodeLogin
@@ -208,6 +211,7 @@ impl InlineChoice {
             description: description.into(),
             options,
             active,
+            escape_verb: None,
             layout: ChoiceLayout::Options,
         })
     }
@@ -224,6 +228,7 @@ impl InlineChoice {
             description: description.into(),
             options: Vec::new(),
             active: 0,
+            escape_verb: None,
             layout: ChoiceLayout::Confirm {
                 verb,
                 hints,
@@ -239,6 +244,7 @@ impl InlineChoice {
             description: description.into(),
             options: Vec::new(),
             active: 0,
+            escape_verb: None,
             layout: ChoiceLayout::Notice,
         }
     }

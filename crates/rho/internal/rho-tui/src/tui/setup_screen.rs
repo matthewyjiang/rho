@@ -10,6 +10,11 @@
 //! model selection keep their own flows; this module owns only where the user
 //! is in the sequence and how the screen is laid out.
 
+mod recovery;
+pub(super) use recovery::provider_name;
+use rho_protocol::{ModelListKind, ModelListRefresh, ModelRefreshOutcome};
+use rho_providers::model::catalog::LoginTarget;
+
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind};
 use ratatui::{
     layout::Rect,
@@ -49,8 +54,18 @@ pub(super) const SETUP_ESCAPE_VERB: &str = "skip setup";
 pub(super) struct SetupScreen {
     step: SetupStep,
     notice: Option<SetupNotice>,
+    initial_model: Option<rho_protocol::ModelRef>,
+    login: Option<Box<LoginTarget>>,
+    progress: LoginProgress,
     /// Esc cancels a login, not the store edit the next login needs to see.
     pub(super) store_needs_read: bool,
+}
+
+/// Keep an unresolved sign-in through Back, until another login replaces it.
+#[derive(Default)]
+struct LoginProgress {
+    unchecked: Option<String>,
+    refresh: Option<ModelListRefresh>,
 }
 
 impl SetupScreen {
@@ -58,8 +73,19 @@ impl SetupScreen {
         Self {
             step,
             notice: None,
+            initial_model: None,
+            login: None,
+            progress: LoginProgress::default(),
             store_needs_read: false,
         }
+    }
+
+    pub(super) fn record_login(&mut self, unchecked: Option<&LoginTarget>) {
+        self.progress = LoginProgress {
+            unchecked: unchecked
+                .map(|target| format!("Saved key for {}, not checked.", provider_name(target))),
+            refresh: None,
+        };
     }
 
     pub(super) fn step(&self) -> SetupStep {
@@ -69,6 +95,9 @@ impl SetupScreen {
     /// Drops the notice once the person moves on from it: with Enter or
     /// Esc, the keys that leave the picker or form it was shown over.
     pub(super) fn observe(&mut self, event: &Event) {
+        if self.login.is_some() && matches!(event, Event::Key(_) | Event::Paste(_)) {
+            self.notice = None;
+        }
         if let Event::Key(KeyEvent {
             code: KeyCode::Enter | KeyCode::Esc,
             kind: KeyEventKind::Press,
@@ -152,11 +181,37 @@ impl App {
     }
 
     fn enter_setup(&mut self, step: SetupStep) {
-        self.window.show(View::Setup(SetupScreen::at(step)));
+        let mut screen = SetupScreen::at(step);
+        screen.initial_model = self
+            .daemon_options
+            .as_ref()
+            .map(|o| o.model.current.clone());
+        self.window.show(View::Setup(screen));
+    }
+
+    pub(super) fn login_refreshes(&mut self, lists: &[ModelListRefresh]) {
+        let View::Setup(screen) = self.window.focused_mut() else {
+            self.show_model_list_refreshes(lists);
+            return;
+        };
+        // A retry without a chat response cannot confirm the old list was
+        // empty. Keep only a real failure to explain the problem on Skip.
+        let previous = screen.progress.refresh.take();
+        screen.progress.refresh = lists
+            .iter()
+            .find(|list| list.list == ModelListKind::Chat)
+            .cloned()
+            .or_else(|| {
+                previous.filter(|list| matches!(list.outcome, ModelRefreshOutcome::Failed { .. }))
+            });
+        for list in lists.iter().filter(|list| list.list != ModelListKind::Chat) {
+            self.show_model_list_refreshes(std::slice::from_ref(list));
+        }
     }
 
     fn leave_setup(&mut self) {
         if matches!(self.window.focused(), View::Setup(_)) {
+            self.cancel_setup_retry();
             self.window.close_whole();
         }
     }
@@ -248,6 +303,10 @@ impl App {
         if !matches!(self.input_ui.composer(), ComposerMode::Input) {
             return false;
         }
+        if screen.login.is_some() {
+            self.show_model_recovery();
+            return true;
+        }
         let (step, silent) = (screen.step, screen.notice.is_none());
         if self.show_hidden_daemon_login() {
             return true;
@@ -301,7 +360,20 @@ impl App {
     /// picker leaves setup, Esc on a pending login stays here and reopens
     /// this step's picker.
     pub(super) fn dismiss_setup_screen(&mut self) {
+        let View::Setup(screen) = self.window.focused_mut() else {
+            return;
+        };
+        let progress = std::mem::take(&mut screen.progress);
+        let unchanged =
+            screen.initial_model.as_ref() == self.daemon_options.as_ref().map(|o| &o.model.current);
         self.leave_setup();
+        let missing = !self.daemon_session_names_model();
+        if let Some(note) = progress.unchecked.filter(|_| missing || unchanged) {
+            self.insert_entry(&super::Entry::Notice(note));
+        }
+        if missing {
+            self.show_model_list_refreshes(progress.refresh.as_slice());
+        }
     }
 
     /// Reopen the current setup step after a login overlay is cancelled.
@@ -443,7 +515,23 @@ impl App {
         let column = content_column(area, if roomy { TOP_PADDING } else { 0 });
         let width = column.width as usize;
         let mut header = title_lines(roomy, width);
-        header.extend(step_lines(screen.step, width));
+        if let (Some(target), ComposerMode::Picker(_)) = (&screen.login, self.input_ui.composer()) {
+            if !roomy {
+                header.clear();
+            }
+            let provider = provider_name(target);
+            header.extend(wrap_text_lines(
+                &format!("▸ Choose a model from {provider}"),
+                width,
+                Theme::accent(),
+            ));
+        } else {
+            let mut steps = step_lines(screen.step, width);
+            if let (Some(_), Some(unchecked)) = (&screen.login, &screen.progress.unchecked) {
+                steps.splice(..1, wrap_text_lines(unchecked, width, Theme::text()));
+            }
+            header.extend(steps);
+        }
         header.push(Line::raw(""));
         if let Some(notice) = &screen.notice {
             header.extend(notice_lines(notice, width, usize::from(column.height / 3)));

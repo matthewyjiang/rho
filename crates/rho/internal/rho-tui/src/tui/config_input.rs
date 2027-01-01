@@ -161,6 +161,7 @@ impl App {
         let target = input.target.clone();
         let value = input.editor.value.clone();
         match target {
+            TextInputTarget::SetupModel(_) => self.submit_setup_name(value),
             TextInputTarget::Setting {
                 namespace,
                 key,
@@ -186,6 +187,7 @@ impl App {
             return Ok(true);
         };
         match input.target.clone() {
+            TextInputTarget::SetupModel(_) => self.show_model_recovery(),
             TextInputTarget::Setting { .. }
             | TextInputTarget::Extension { .. }
             | TextInputTarget::Machines { .. } => {

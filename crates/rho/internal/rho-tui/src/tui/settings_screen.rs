@@ -643,7 +643,11 @@ impl App {
     /// Saves `model`, chosen on setup's model step, as the conversation
     /// model while none is set up, so new sessions and the next launch run
     /// on it; one setup opened over on demand (`RHO_FIRST_RUN`) stays.
-    pub(super) fn save_setup_model(&mut self, model: &rho_protocol::ModelRef) {
+    pub(super) fn save_setup_model(
+        &mut self,
+        model: &rho_protocol::ModelRef,
+        saved: Option<String>,
+    ) {
         let key = SettingKey::new(rho_protocol::methods::CONVERSATION_MODEL);
         let Some(settings) = &self.daemon_settings else {
             self.insert_entry(&Entry::Error(
@@ -667,7 +671,7 @@ impl App {
             vec![change],
             SettingsWords {
                 label: "the model".into(),
-                saved: None,
+                saved,
             },
         );
     }

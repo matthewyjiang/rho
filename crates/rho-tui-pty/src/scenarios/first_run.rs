@@ -201,6 +201,13 @@ pub(super) const FIRST_RUN_SETUP_STEPS: &[Step] = &[
     // in for a fresh login. Recover with a static catalog and pick explicitly.
     Step::Phase("choose_another_provider_after_failed_discovery"),
     Step::WaitText {
+        text: "Use another provider",
+        timeout: SETTLE,
+    },
+    Step::AssertText("Choose a model"),
+    Step::Key(Key::Down),
+    Step::Key(Key::Enter),
+    Step::WaitText {
         text: "Select provider to login",
         timeout: SETTLE,
     },
@@ -220,7 +227,7 @@ pub(super) const FIRST_RUN_SETUP_STEPS: &[Step] = &[
     Step::Key(Key::Enter),
     Step::Phase("choose_model"),
     Step::WaitText {
-        text: "select model",
+        text: "Choose a model from",
         timeout: SETTLE,
     },
     Step::TypeIntoField("xai"),

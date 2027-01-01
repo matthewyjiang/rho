@@ -282,7 +282,7 @@ impl App {
             // as an error row in the session.
             SwitchTrigger::Picker | SwitchTrigger::Command if sent => {
                 if self.setup_step() == Some(super::setup_screen::SetupStep::ChooseModel) {
-                    self.save_setup_model(&model);
+                    self.save_setup_model(&model, /*saved*/ None);
                 }
                 self.finish_setup_screen();
             }

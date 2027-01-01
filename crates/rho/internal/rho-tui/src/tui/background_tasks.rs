@@ -32,6 +32,7 @@ pub(super) enum TaskId {
     CustomModels,
     SyntaxWarmup,
     InteractiveLogin,
+    SetupModels,
     /// Whether the CLI a login handed the terminal to is signed in.
     ExternalLoginCheck(super::external_login::ExternalLogin),
     /// An ask for the session's pull requests.
@@ -88,6 +89,7 @@ pub(super) enum SessionOutput {
     CustomModels,
     SyntaxWarmup,
     InteractiveLogin(Box<super::login_pending::FinishedInteractiveLogin>),
+    SetupModels(Vec<rho_protocol::ModelListRefresh>),
     ExternalLoginCheck(super::external_login::CheckedLogin),
 }
 
@@ -359,6 +361,10 @@ impl App {
                 // Rebuild history once the dump is ready so a plain first
                 // paint gets roles.
                 self.chat.invalidate_from(0);
+                Ok(true)
+            }
+            SessionOutput::SetupModels(lists) => {
+                self.finish_setup_retry(lists);
                 Ok(true)
             }
             SessionOutput::InteractiveLogin(finished) => {

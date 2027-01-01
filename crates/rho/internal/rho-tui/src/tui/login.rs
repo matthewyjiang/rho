@@ -212,7 +212,7 @@ impl App {
         self.set_status("select provider to login");
     }
 
-    fn show_login_choice(&mut self, choice: InlineChoice, pending: InlineChoicePending) {
+    pub(super) fn show_login_choice(&mut self, choice: InlineChoice, pending: InlineChoicePending) {
         let parent_picker = match self.input_ui.take_composer() {
             ComposerMode::Picker(picker) => Some(Box::new(picker)),
             _ => None,
@@ -272,6 +272,7 @@ impl App {
             }
         };
         match rho_sessions::credential_store::set_backend(backend, config_path) {
+            Ok(_) if self.setup_step().is_some() => {}
             Ok(path) => {
                 self.insert_entry(&Entry::Notice(format!(
                     "credential store set to {} in {}",

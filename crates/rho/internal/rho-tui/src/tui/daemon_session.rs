@@ -681,11 +681,16 @@ impl DaemonSession {
     /// The connection requests about the daemon rather than the session
     /// go on: the attached one, or before the session opened, the
     /// daemon's, connecting again when it closed.
-    pub(super) async fn connected_link(&self) -> anyhow::Result<Arc<Link>> {
+    pub(super) fn connected_link(
+        &self,
+    ) -> impl std::future::Future<Output = anyhow::Result<Arc<Link>>> + use<> {
+        use futures_util::future::{ready, Either};
         if matches!(*self.target.borrow(), Target::Unopened) {
-            return Ok(reach(&self.daemon).await?);
+            let daemon = Arc::clone(&self.daemon);
+            Either::Left(async move { Ok(reach(&daemon).await?) })
+        } else {
+            Either::Right(ready(self.live_link()))
         }
-        self.live_link()
     }
 
     /// The session's id, saved or not, once the daemon opened it.

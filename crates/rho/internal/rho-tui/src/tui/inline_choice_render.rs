@@ -40,11 +40,12 @@ pub(in crate::tui) fn inline_choice_frame(
         indented_wrapped_lines(line, indent, width, Theme::dim())
     }));
     lines.push(Line::default());
-    let esc = if return_to_parent {
+    let hint = choice.escape_verb.map(|verb| format!("Esc {verb}"));
+    let esc = hint.as_deref().unwrap_or(if return_to_parent {
         "Esc back"
     } else {
         "Esc cancel"
-    };
+    });
     match &choice.layout {
         ChoiceLayout::Options => {}
         ChoiceLayout::Confirm { verb, hints, page } => {

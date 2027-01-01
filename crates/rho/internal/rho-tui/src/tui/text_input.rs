@@ -34,6 +34,7 @@ pub(super) enum TextInputTarget {
         description: String,
         hint: Option<String>,
     },
+    SetupModel(String),
     AgentField(AgentField),
     /// One step of the `/login` endpoint wizard, which owns its own state.
     CustomHost(super::custom_provider_login::CustomHostStep),
@@ -163,7 +164,8 @@ impl TextInput {
     fn presentation(&self) -> EditorPresentation {
         match self.target {
             TextInputTarget::Extension { .. } => EditorPresentation::VisibleControls,
-            TextInputTarget::Setting { .. }
+            TextInputTarget::SetupModel(_)
+            | TextInputTarget::Setting { .. }
             | TextInputTarget::AgentField(_)
             | TextInputTarget::CustomHost(_)
             | TextInputTarget::Machines { .. } => EditorPresentation::Plain,
@@ -172,7 +174,8 @@ impl TextInput {
 
     pub(super) fn label(&self) -> &str {
         match &self.target {
-            TextInputTarget::Setting { label, .. }
+            TextInputTarget::SetupModel(label)
+            | TextInputTarget::Setting { label, .. }
             | TextInputTarget::Extension { label, .. }
             | TextInputTarget::Machines { label, .. } => label,
             TextInputTarget::AgentField(field) => field.label(),
@@ -189,7 +192,8 @@ impl TextInput {
                 edit: super::extensions::Input::Source { .. },
                 ..
             } => "Enter continue",
-            TextInputTarget::Setting { .. }
+            TextInputTarget::SetupModel(_)
+            | TextInputTarget::Setting { .. }
             | TextInputTarget::Extension { .. }
             | TextInputTarget::AgentField(_) => "Enter save",
         }
@@ -199,6 +203,36 @@ impl TextInput {
 pub(super) fn text_input_frame(input: &TextInput, width: usize) -> ComposerFrame {
     // Nothing is there to edit yet on a `/machines` page.
     let (prefix, separator) = match input.target {
+        TextInputTarget::SetupModel(ref label) => {
+            use super::{
+                composer_layout::{content_width, prompt_width, PROMPT_PREFIX},
+                render::wrap_text_lines,
+            };
+            use ratatui::{
+                layout::Position,
+                text::{Line, Span},
+            };
+            let viewport = input
+                .editor
+                .viewport(input.presentation(), content_width(width));
+            let mut lines = wrap_text_lines(label, width, Theme::text_strong());
+            let column = prompt_width() + viewport.cursor_column;
+            let cursor = Position::new(column as u16, lines.len() as u16);
+            lines.push(Line::from(vec![
+                Span::styled(PROMPT_PREFIX, Theme::accent()),
+                Span::styled(viewport.value, Theme::text()),
+            ]));
+            for hint in [
+                "Rho can't check whether this name is right.",
+                "Enter save · Esc cancel",
+            ] {
+                lines.push(Line::default());
+                lines.extend(wrap_text_lines(hint, width, Theme::dim()));
+            }
+            let mut frame = ComposerFrame::new(lines, cursor);
+            frame.editor_window = Some(viewport.window);
+            return frame;
+        }
         TextInputTarget::Machines { .. } => ("enter ", "  "),
         TextInputTarget::Extension {
             edit: super::extensions::Input::Source { .. },
