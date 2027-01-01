@@ -38,12 +38,11 @@ async fn execute(
     // Helpers start before approval. Filter the child's PATH as well: an
     // `env` shebang or a shim can do a second executable lookup.
     let cwd = cwd.canonicalize()?;
-    let path = std::env::join_paths(std::env::split_paths(&path).filter(|dir| {
-        dir.is_absolute()
-            && dir
-                .canonicalize()
-                .is_ok_and(|resolved| !resolved.starts_with(&cwd))
-    }))?;
+    let directories = std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .filter_map(|dir| dir.canonicalize().ok())
+        .filter(|resolved| !resolved.starts_with(&cwd));
+    let path = std::env::join_paths(directories)?;
     ensure!(
         !path.is_empty(),
         "no absolute directory in PATH outside the command directory; add one to run helpers"

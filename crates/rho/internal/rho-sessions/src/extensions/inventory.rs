@@ -171,23 +171,16 @@ fn candidates(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
             let kind = file.file_type()?;
             let single = path.extension().is_some_and(|e| e == "star");
             let link = kind.is_symlink();
-            let project = matches!(scope, Scope::Project);
-            let folder = kind.is_dir() || (link && (!single || !project && path.is_dir()));
-            let script = if folder {
-                path.join("extension.star")
+            let (name, script, folder) = if kind.is_dir() || (link && path.is_dir()) {
+                let script = path.join("extension.star");
+                if !script.is_symlink() && !script.is_file() {
+                    continue;
+                }
+                (path.file_name(), script, true)
+            } else if single && (link || kind.is_file()) {
+                (path.file_stem(), path.clone(), false)
             } else {
-                path.clone()
-            };
-            if !(link
-                || (folder && (script.is_symlink() || script.is_file()))
-                || (kind.is_file() && single))
-            {
                 continue;
-            }
-            let name = if folder {
-                path.file_name()
-            } else {
-                path.file_stem()
             };
             let (script, error) = match scope {
                 Scope::Project if link || script.is_symlink() => {

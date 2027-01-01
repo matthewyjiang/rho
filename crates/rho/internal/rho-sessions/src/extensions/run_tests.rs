@@ -24,7 +24,7 @@ fn helper(script: &str) -> (TempDir, ProcessEnvironment) {
 // Owner: extension helper process boundary.
 #[tokio::test]
 async fn runs_literal_arguments_on_the_session_path() {
-    let (dir, environment) = helper(
+    let (dir, _) = helper(
         r#"read -r ignored && exit 1
         echo diagnostic >&2
         printf '%s:%s:%s' "$PATH" "${CARGO_PKG_NAME-unset}" "$1"
@@ -33,6 +33,13 @@ async fn runs_literal_arguments_on_the_session_path() {
     let argument = "a b; $(echo expanded)";
     let token = CancellationToken::new();
     let cwd = dir.path().join("work");
+    let link = cwd.join("external");
+    std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+    let environment = ProcessEnvironment::Explicit {
+        variables: [("PATH".to_owned(), link.display().to_string())]
+            .into_iter()
+            .collect(),
+    };
     let run_helper = |environment| {
         run(
             vec!["true".into(), argument.into()],
@@ -45,7 +52,13 @@ async fn runs_literal_arguments_on_the_session_path() {
     let output = run_helper(&environment).await.unwrap();
     assert_eq!(
         output,
-        (7, format!("{}:unset:{argument}", dir.path().display()))
+        (
+            7,
+            format!(
+                "{}:unset:{argument}",
+                dir.path().canonicalize().unwrap().display()
+            )
+        )
     );
     assert!(run_helper(&ProcessEnvironment::Empty).await.is_err());
 }

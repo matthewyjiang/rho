@@ -263,6 +263,7 @@ fn links_are_resolved_for_the_user_and_reported_for_the_project() {
     fs::write(&script, HEADER).unwrap();
     symlink(root.join("home"), &home).unwrap();
     for extensions in [home.join("extensions"), project.join(".rho/extensions")] {
+        symlink(&script, extensions.join("notes")).unwrap();
         symlink(&script, extensions.join("single.star")).unwrap();
         symlink(&package, extensions.join("folder")).unwrap();
     }
