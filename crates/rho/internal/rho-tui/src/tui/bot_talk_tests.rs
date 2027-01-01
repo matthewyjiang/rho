@@ -321,13 +321,12 @@ fn copy_keeps_block_art_but_not_the_padding() {
     use crate::tui::text_selection::{SelectionPosition, TextSelection};
     let mut app = test_app();
     app.show_bot_talk(Some(chat_with("Pip")));
-    app.history.set_entries(vec![
-        Entry::User("▄▀".into()),
-        Entry::Said(said("Pip", "▀▀", Speaker::Bot)),
-    ]);
+    app.insert_entry(&Entry::User("▄▀".into()));
+    app.insert_entry(&Entry::Said(said("Pip", "▀▀", Speaker::Bot)));
     let settings = app.info.runtime.history_render_settings(40, 0);
     let start = app.visible_session_header_len(settings.width);
     let rows = app.visible_history_lines_with_live(settings.width, settings, start, 40, &[]);
+    assert!(!rows.is_empty());
     let mut selection = TextSelection::new(SelectionPosition {
         line: start,
         column: 0,
