@@ -76,36 +76,38 @@ impl super::RestoredNode {
             } => (*inline_len, checkpoint.as_deref()),
         }
     }
+
+    fn retire(&mut self, span: Span) {
+        let (inline_len, checkpoint) = self.inline_sources();
+        self.record.transition = NodeBody::Stored {
+            span,
+            inline_len,
+            checkpoint: checkpoint.map(Arc::from),
+        };
+    }
 }
 
 impl SessionTree {
     pub(in crate::session) fn note_record(&mut self, span: Span) {
         let id = self.order.last().expect("just inserted");
-        self.nodes.get_mut(id).expect("just inserted").span = Some(span);
+        let node = self.nodes.get_mut(id).expect("just inserted");
         if self.source.is_some() {
-            self.retire_history();
+            self.off_branch_metadata = None;
+            node.retire(span);
+        } else {
+            node.span = Some(span);
         }
     }
 
     pub(in crate::session) fn index_records(&mut self, path: &Path) {
+        if self.order.last() != self.active_leaf_id.as_ref() {
+            self.off_branch_metadata = self.newest_metadata().cloned();
+        }
         self.source = Some(path.into());
-        self.retire_history();
-    }
-
-    // The last record supplies session-wide metadata even after a set_leaf.
-    fn retire_history(&mut self) {
-        while self.retired + 1 < self.order.len() {
-            let id = &self.order[self.retired];
-            let node = self.nodes.get_mut(id).expect("stored node");
+        for node in self.nodes.values_mut() {
             if let Some(span) = node.span.take() {
-                let (inline_len, checkpoint) = node.inline_sources();
-                node.record.transition = NodeBody::Stored {
-                    span,
-                    inline_len,
-                    checkpoint: checkpoint.map(Arc::from),
-                };
+                node.retire(span);
             }
-            self.retired += 1;
         }
     }
 

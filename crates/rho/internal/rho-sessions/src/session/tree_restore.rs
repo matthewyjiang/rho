@@ -112,9 +112,8 @@ impl super::SessionTree {
                 StoredStateTransition::SnapshotDelta { delta },
                 Some(StoredStateTransition::SnapshotDelta { delta: earlier }),
             ) => delta.share_metadata(earlier),
-            (StoredStateTransition::SnapshotDelta { delta }, None) => {
-                delta.inherit_snapshot(self.parent_snapshot(parent_id)?.as_ref());
-            }
+            // Appends to an indexed tree inherit from the active replay in `apply`.
+            (StoredStateTransition::SnapshotDelta { .. }, None) => {}
             (StoredStateTransition::SnapshotDelta { delta }, Some(earlier)) => {
                 delta.inherit_snapshot(earlier.restored_snapshot()?)
             }

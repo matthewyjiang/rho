@@ -378,7 +378,8 @@ pub struct SessionTreeFacts {
 pub struct SessionTree {
     nodes: HashMap<NodeId, RestoredNode>,
     source: Option<Arc<Path>>,
-    retired: usize,
+    /// Session settings follow the newest save, not the selected branch.
+    off_branch_metadata: Option<BTreeMap<String, String>>,
     children: HashMap<NodeId, Vec<NodeId>>,
     order: Vec<NodeId>,
     active_leaf_id: Option<NodeId>,
@@ -521,6 +522,17 @@ impl SessionTree {
     /// Every key [`Self::newest_node_metadata`] reads, as the newest node
     /// saved them; `None` for a file with no node.
     pub(super) fn newest_metadata(&self) -> Option<&BTreeMap<String, String>> {
+        if self.source.is_some() {
+            if let Some(metadata) = &self.off_branch_metadata {
+                return Some(metadata);
+            }
+            return self
+                .active_replay
+                .as_ref()
+                .map(|replay| &replay.header)
+                .or_else(|| self.active_state.as_ref()?.snapshot.as_ref())
+                .map(SessionSnapshot::metadata);
+        }
         let node = self.order.last().and_then(|id| self.nodes.get(id))?;
         Some(match node.record.transition.resident()? {
             StoredStateTransition::Snapshot { snapshot } => snapshot.metadata(),
@@ -675,6 +687,7 @@ impl SessionTree {
         snapshot: SessionSnapshot,
     ) -> anyhow::Result<()> {
         let state = self.state_from_snapshot(snapshot)?;
+        self.off_branch_metadata = self.newest_metadata().cloned();
         self.set_active_leaf(id)?;
         self.active_state = Some(state);
         self.active_replay = None;
