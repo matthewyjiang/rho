@@ -11,8 +11,10 @@ use rho_sessions::{
     credential_store::{self, StoreSelection, ENV_BACKEND},
 };
 use std::sync::Arc;
+pub(super) mod draft;
 mod fields;
 mod offers;
+mod submit;
 use rho_protocol::{
     AuthKind, ErrorCode, ProviderEntry, ProviderListParams, ProviderListResponse, RpcError,
     SignInMethod,
@@ -21,6 +23,7 @@ use rho_providers::{
     model::catalog::{self, LoginGroup},
     provider::{self, AuthMode, ProviderAuthKind, ProviderDescriptor, KEYLESS_AUTH},
 };
+pub(super) use submit::setup;
 
 use super::auth::{self, off_workers, repository};
 

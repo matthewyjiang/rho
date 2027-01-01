@@ -192,7 +192,7 @@ impl ProviderConfigs {
 
     /// Validates and stores the complete endpoint selection made by custom
     /// provider onboarding. Existing metadata and edit preferences survive.
-    pub(crate) fn set_custom_endpoint(
+    pub fn set_custom_endpoint(
         &mut self,
         provider: &str,
         base_url: &str,
