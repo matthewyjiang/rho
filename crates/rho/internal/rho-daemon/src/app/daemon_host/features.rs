@@ -51,6 +51,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::Mesh,
         DaemonFeature::MessageOrigins,
         DaemonFeature::NewSessionPermissionMode,
+        DaemonFeature::RuntimeDefaults,
         DaemonFeature::PersonRuntimeOptions,
         DaemonFeature::PromptQueue,
         DaemonFeature::PromptRetries,

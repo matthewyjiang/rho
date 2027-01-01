@@ -225,6 +225,14 @@ impl RuntimeListResponse {
 #[non_exhaustive]
 pub struct RuntimeInfo {
     pub runtime: AgentRuntime,
+    /// Display labels; use `runtime` for identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub company: Option<String>,
+    /// Accepts entries in [`super::ConfigTable::RuntimeDefaults`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub defaults: bool,
     /// Why this machine cannot run a session on it now, for a person, such
     /// as a program that is not installed on the client's `PATH`. Absent
     /// when it can. A [`super::SESSION_NEW`] on a runtime with a reason is
@@ -294,6 +302,9 @@ impl RuntimeInfo {
     pub fn new(runtime: AgentRuntime, unavailable: Option<String>, models: RuntimeModels) -> Self {
         Self {
             runtime,
+            name: None,
+            company: None,
+            defaults: false,
             unavailable,
             install: None,
             signed_out: None,

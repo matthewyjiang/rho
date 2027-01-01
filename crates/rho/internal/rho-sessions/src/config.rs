@@ -78,6 +78,10 @@ pub use mcp_servers::{
     mcp_servers_revision, restore_mcp_servers, SealedValues,
 };
 
+#[path = "config_runtime_defaults.rs"]
+mod runtime_defaults;
+pub use runtime_defaults::{RuntimeChoices, RuntimeDefaults};
+
 #[path = "config_tables.rs"]
 mod tables;
 pub use entries::ChangeError;
@@ -294,6 +298,7 @@ pub struct Config {
     pub mcp: McpConfig,
     pub openapi: crate::config::openapi::OpenApiConfig,
     pub browser: crate::browser::config::BrowserConfig,
+    pub runtime_defaults: BTreeMap<String, RuntimeDefaults>,
     pub forges: ForgesConfig,
 }
 
@@ -341,6 +346,7 @@ impl Default for Config {
             mcp: McpConfig::default(),
             openapi: Default::default(),
             browser: Default::default(),
+            runtime_defaults: BTreeMap::new(),
             forges: ForgesConfig::default(),
         }
     }

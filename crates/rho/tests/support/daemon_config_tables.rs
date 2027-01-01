@@ -30,7 +30,7 @@ mode = "off"
 permission_mode = "bypass"
 "#;
 
-async fn get(client: &Client, table: ConfigTable) -> ConfigTableGetResponse {
+pub(super) async fn get(client: &Client, table: ConfigTable) -> ConfigTableGetResponse {
     client
         .request::<ConfigTableGet>(&ConfigTableGetParams::new(table))
         .await
@@ -39,7 +39,7 @@ async fn get(client: &Client, table: ConfigTable) -> ConfigTableGetResponse {
 
 /// Sends `changes` to `table` against `revision`: the new revision, or the
 /// code of the error that refused them.
-async fn set(
+pub(super) async fn set(
     client: &Client,
     table: ConfigTable,
     revision: &ConfigRevision,
@@ -55,7 +55,7 @@ async fn set(
         })
 }
 
-fn put(key: &str, value: serde_json::Value) -> TableChange {
+pub(super) fn put(key: &str, value: serde_json::Value) -> TableChange {
     TableChange::Put {
         key: key.into(),
         value,

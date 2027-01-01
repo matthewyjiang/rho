@@ -244,6 +244,61 @@ impl super::AcpTurns {
         self.agent.set_permission_mode(mode)
     }
 
+    /// The agent already carries its definition and any choice from its starter.
+    /// Resolve only the fields still unset, then persist the result as one edit.
+    pub(in crate::app::daemon_host::sessions) fn open_with(
+        &mut self,
+        model: Option<&wire::ModelRef>,
+        options: RuntimeOptions,
+        asked: Option<PermissionMode>,
+        defaults: Option<&rho_sessions::config::RuntimeDefaults>,
+        notices: &mut Vec<wire::SessionEvent>,
+    ) -> Result<(), wire::RpcError> {
+        if model.is_none() && options.is_empty() && asked.is_none() && defaults.is_none() {
+            return Ok(());
+        }
+        let mut next = self.agent.clone();
+        if let Some(model) = model {
+            next.set_model(model.model.clone());
+        }
+        let mut chosen: std::collections::BTreeMap<_, _> = next.runtime_options().clone().into();
+        chosen.extend(std::collections::BTreeMap::from(options));
+        if let Some(defaults) = defaults {
+            let runtime = next.runtime();
+            let name = runtime.display_name();
+            let choices = rho_sessions::config::RuntimeChoices::listed(runtime);
+            if let Some(model) = defaults
+                .model
+                .as_ref()
+                .filter(|_| next.agent().artifact_identity().model.is_none())
+            {
+                if choices.offers_model(model) == Some(false) {
+                    notices.push(wire::SessionEvent::Notice{text:format!("Saved {name} default model {} is no longer available; using {name}'s default.",model.model)});
+                } else {
+                    next.set_model(model.model.clone());
+                }
+            }
+            for (id, value) in &defaults.options {
+                if chosen.contains_key(id) || (id == EFFORT_CONFIG_ID && next.reasoning().is_some())
+                {
+                    continue;
+                }
+                if choices.accepts_saved_option(id, value) {
+                    chosen.insert(id.clone(), value.clone());
+                } else {
+                    notices.push(wire::SessionEvent::Notice{text:format!("Saved {name} option {id} ({value}) is no longer available; using {name}'s default.")});
+                }
+            }
+        }
+        next.set_runtime_options(chosen.into());
+        self.keep(next).map_err(|error| {
+            wire::RpcError::new(
+                wire::ErrorCode::InternalError,
+                format!("could not keep the session's settings: {error:#}"),
+            )
+        })
+    }
+
     /// Runs later turns on `model`, kept with the session; one the session
     /// could not keep is refused. The agent refuses a model it does not
     /// offer as the next turn starts.
@@ -343,13 +398,6 @@ impl super::AcpTurns {
             model: identity.model,
             effort,
         })
-    }
-
-    /// Keeps the settings the session runs with now in its folder, as a
-    /// new session that opened in a mode its client asked for does, so a
-    /// reopen runs in it.
-    pub(in crate::app::daemon_host::sessions) fn keep_settings(&mut self) -> anyhow::Result<()> {
-        self.keep(self.agent.clone())
     }
 
     /// Saves `agent`'s mode, model and runtime options in the session's

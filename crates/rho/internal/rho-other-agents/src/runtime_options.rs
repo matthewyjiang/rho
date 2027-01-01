@@ -110,16 +110,20 @@ pub fn person_options(
     runtime: AgentRuntime,
     offered: &[SessionConfigOption],
 ) -> impl Iterator<Item = SelectOption> + '_ {
-    settable(runtime, offered).filter(move |option| match runtime {
+    settable(runtime, offered).filter(move |option| person_option(runtime, &option.id))
+}
+
+/// Also applies before a runtime has advertised any choices on this host.
+pub fn person_option(runtime: AgentRuntime, id: &str) -> bool {
+    if reserved(runtime, id, None).is_err() {
+        return false;
+    }
+    match runtime {
         AgentRuntime::Rho => false,
         AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => true,
-        AgentRuntime::Devin => {
-            crate::devin_runtime::models::PERSON_OPTIONS.contains(&option.id.as_str())
-        }
-        AgentRuntime::Kiro => {
-            crate::kiro_runtime::models::PERSON_OPTIONS.contains(&option.id.as_str())
-        }
-    })
+        AgentRuntime::Devin => crate::devin_runtime::models::PERSON_OPTIONS.contains(&id),
+        AgentRuntime::Kiro => crate::kiro_runtime::models::PERSON_OPTIONS.contains(&id),
+    }
 }
 
 /// Why options are refused for a session on a runtime. Its message names

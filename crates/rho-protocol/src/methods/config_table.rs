@@ -41,6 +41,9 @@ pub enum ConfigTable {
     /// [`super::DaemonFeature::Forges`] knows it.
     #[serde(rename = "forges")]
     Forges,
+    /// This machine's model and option defaults by external runtime id.
+    #[serde(rename = "runtime_defaults")]
+    RuntimeDefaults,
     /// A value a newer peer sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

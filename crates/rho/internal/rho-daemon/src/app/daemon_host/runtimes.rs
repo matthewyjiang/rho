@@ -20,7 +20,7 @@
 //! ([`rho_other_agents::devin_runtime::auth::signed_out`]), and Kiro's the last
 //! `kiro-cli whoami`'s ([`rho_other_agents::kiro_runtime::auth::signed_out`]).
 
-use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListParams};
+use rho_protocol::{self as wire, ModelRef, RpcError, RuntimeListParams};
 
 use super::{
     runtime_installs::install_command,
@@ -30,15 +30,15 @@ use super::{
 use rho_other_agents::{
     acp_runtime::{
         adapters::{AdapterFacts, ADAPTERS},
-        seen_options::{SeenOptions, SeenOptionsCache},
+        seen_options::SeenOptions,
     },
     agent_runtime::AgentRuntime,
     ambient::Ambient,
-    claude_runtime::{auth::ClaudeAuthError, models::offered_models},
+    claude_runtime::auth::ClaudeAuthError,
     cli_runtime::CliExecutable,
     runtime_options::RuntimeOptions,
 };
-use rho_sessions::app::session_events::runtime_model;
+use rho_sessions::config::RuntimeChoices;
 
 /// Answers `rho/runtime/list` for the client whose environment `params`
 /// carries: every runtime, rho's first.
@@ -71,15 +71,24 @@ pub(super) async fn list(
                 Some(Missing { why, install }) => (Some(why), install),
                 None => (None, None),
             };
-            let info = wire::RuntimeInfo::new(runtime.into(), unavailable, models(runtime))
+            let choices = RuntimeChoices::listed(runtime);
+            let mut info = wire::RuntimeInfo::new(runtime.into(), unavailable, choices.models)
                 .with_install(install)
                 .with_preview(runtime.is_preview())
                 .with_signed_out(signed_out)
                 .with_permission_modes(permission_modes);
-            match options(runtime) {
-                Some(options) => info.with_options(options),
-                None => info,
+            info.name = Some(runtime.display_name().to_owned());
+            info.company = match runtime {
+                AgentRuntime::Rho => None,
+                AgentRuntime::ClaudeCli => Some("Anthropic"),
+                AgentRuntime::Antigravity => Some("Google"),
+                AgentRuntime::Devin => Some("Cognition"),
+                AgentRuntime::Kiro => Some("AWS"),
             }
+            .map(str::to_owned);
+            info.defaults = runtime.is_external_cli();
+            info.options = choices.options;
+            info
         })
         .collect();
     Ok(wire::RuntimeListResponse::new(runtimes))
@@ -156,100 +165,6 @@ fn executable(runtime: AgentRuntime, ambient: &Ambient) -> Option<Result<CliExec
     Some(found)
 }
 
-/// The models a session on `runtime` may run, as the daemon knows them
-/// before one runs.
-fn models(runtime: AgentRuntime) -> wire::RuntimeModels {
-    match runtime {
-        AgentRuntime::Rho => wire::RuntimeModels::ModelList,
-        AgentRuntime::ClaudeCli => {
-            // Named as the session's options name them, the CLI's default
-            // included.
-            let models = offered_models()
-                .map(|(model, _)| {
-                    let model = runtime_model(model);
-                    ModelChoice {
-                        model: runtime_ref(runtime, model),
-                        label: model.to_owned(),
-                        reasoning: None,
-                    }
-                })
-                .collect();
-            wire::RuntimeModels::Static {
-                models,
-                default: runtime_ref(runtime, runtime_model(None)),
-            }
-        }
-        AgentRuntime::Antigravity => last_seen_models(
-            runtime,
-            &rho_other_agents::antigravity_runtime::models::CACHE,
-            rho_other_agents::antigravity_runtime::models::MODEL_CONFIG_ID,
-        ),
-        AgentRuntime::Devin => last_seen_models(
-            runtime,
-            &rho_other_agents::devin_runtime::models::CACHE,
-            rho_other_agents::devin_runtime::models::MODEL_CONFIG_ID,
-        ),
-        AgentRuntime::Kiro => last_seen_models(
-            runtime,
-            &rho_other_agents::kiro_runtime::models::CACHE,
-            rho_other_agents::kiro_runtime::models::MODEL_CONFIG_ID,
-        ),
-    }
-}
-
-/// The models `runtime`'s agent offered the last new session in its select
-/// `option`, kept in `cache`, or unlisted before one did.
-fn last_seen_models(
-    runtime: AgentRuntime,
-    cache: &SeenOptionsCache,
-    option: &str,
-) -> wire::RuntimeModels {
-    match cache.last_seen().and_then(|seen| seen.models(option)) {
-        Some(seen) => wire::RuntimeModels::LastSeen {
-            models: seen
-                .models
-                .into_iter()
-                .map(|model| ModelChoice {
-                    model: runtime_ref(runtime, &model.model),
-                    label: model.name,
-                    reasoning: None,
-                })
-                .collect(),
-            default: runtime_ref(runtime, &seen.default),
-            seen_at: seen.seen_at,
-        },
-        None => wire::RuntimeModels::Unlisted,
-    }
-}
-
-/// The options a person chooses for a session on `runtime`, as its agent
-/// offered them the last new session; `None` for rho's own loop, and
-/// before any session showed them.
-fn options(runtime: AgentRuntime) -> Option<wire::SeenRuntimeOptions> {
-    let seen = last_seen_options(runtime)?;
-    let options = rho_other_agents::runtime_options::person_options(runtime, &seen.options)
-        .map(|option| {
-            let values = option
-                .values
-                .into_iter()
-                .map(|value| {
-                    let wire = wire::RuntimeOptionValue::new(value.value, value.name);
-                    match value.description {
-                        Some(description) => wire.with_description(description),
-                        None => wire,
-                    }
-                })
-                .collect();
-            let wire = wire::RuntimeOption::new(option.id, option.name, values, option.current);
-            match option.description {
-                Some(description) => wire.with_description(description),
-                None => wire,
-            }
-        })
-        .collect();
-    Some(wire::SeenRuntimeOptions::new(options, seen.seen_at))
-}
-
 fn last_seen_options(runtime: AgentRuntime) -> Option<SeenOptions> {
     rho_other_agents::runtime_options::seen(runtime)?.last_seen()
 }
@@ -316,7 +231,7 @@ pub(super) fn check_listed_model(runtime: AgentRuntime, model: &ModelRef) -> Res
             runtime.display_name()
         ));
     }
-    let listed = match models(runtime) {
+    let listed = match RuntimeChoices::listed(runtime).models {
         wire::RuntimeModels::Static { models, .. }
         | wire::RuntimeModels::LastSeen { models, .. } => models,
         // Nothing to check against before a run lists them: the turn that
@@ -336,17 +251,6 @@ pub(super) fn check_listed_model(runtime: AgentRuntime, model: &ModelRef) -> Res
         model.provider,
         model.model
     ))
-}
-
-/// `model` of `runtime` as a session on it names it.
-fn runtime_ref(runtime: AgentRuntime, model: &str) -> ModelRef {
-    ModelRef {
-        provider: runtime
-            .model_provider()
-            .expect("only an agent's runtime lists its models here")
-            .to_owned(),
-        model: model.to_owned(),
-    }
 }
 
 /// The runtime that runs `model` (see [`AgentRuntime::of_model_provider`]).

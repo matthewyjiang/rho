@@ -68,8 +68,8 @@ pub struct SessionNewQuery {
     pub started_by_machine: Option<super::MachineStarter>,
     /// Options the runtime's agent opens the session with, by the id of
     /// one of its ACP select config options, such as Devin's `platform`:
-    /// one of [`super::RuntimeInfo::options`]. An option left out keeps the
-    /// agent's own default. The session keeps them and sets them as each
+    /// one of [`super::RuntimeInfo::options`]. An omitted option inherits the
+    /// agent definition, then the machine’s runtime default, then the program’s. The session keeps them and sets them as each
     /// turn starts its agent; [`super::SessionChange::RuntimeOptions`]
     /// replaces them until a turn's prompt first reaches its agent.
     ///
