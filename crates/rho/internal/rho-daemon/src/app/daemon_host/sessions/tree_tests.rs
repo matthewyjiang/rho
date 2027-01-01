@@ -475,6 +475,7 @@ fn a_rewind_answers_what_became_of_each_file_and_the_conversation() {
 // Owner: daemon session tree.
 #[tokio::test]
 async fn full_tree_prompts_keep_their_authors_and_only_their_display_text() {
+    use rho_sessions::app::session_runtime::IMPLEMENT_PLAN;
     use wire::{MessageOrigin, TreePromptSource as Source};
 
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
@@ -505,10 +506,18 @@ async fn full_tree_prompts_keep_their_authors_and_only_their_display_text() {
             ],
             false,
         );
+        let bot = MessageOrigin::discord(
+            "id",
+            "asker",
+            "room",
+            vec![wire::DiscordMessage::new("worker", "check release", true)],
+            false,
+        );
         for (text, origin) in [
             (long.as_str(), sender),
             ("notice", notice),
             ("private model context", discord),
+            ("private task context", bot),
         ] {
             runtime
                 .keep_prompt(
@@ -530,6 +539,7 @@ async fn full_tree_prompts_keep_their_authors_and_only_their_display_text() {
         .await
         .unwrap();
     prompt(&session, "branch", None).await;
+    prompt(&session, IMPLEMENT_PLAN, None).await;
     let prompts = |tree: wire::SessionTreeResponse| {
         tree.rows
             .into_iter()
@@ -555,7 +565,9 @@ async fn full_tree_prompts_keep_their_authors_and_only_their_display_text() {
             (Some(Source::Agent), long),
             (Some(Source::Automatic), "notice".into()),
             (Some(Source::Person), "question".into()),
+            (Some(Source::Agent), "check release".into()),
             (Some(Source::Person), "branch".into()),
+            (Some(Source::Automatic), IMPLEMENT_PLAN.into()),
         ]
     );
 }
