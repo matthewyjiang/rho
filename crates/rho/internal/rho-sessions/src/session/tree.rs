@@ -471,6 +471,15 @@ impl SessionTree {
         self.active_state.as_ref()
     }
 
+    /// Model history at a particular save, including checkpoint references.
+    #[cfg(feature = "test-support")]
+    pub fn history_at_for_tests(
+        &self,
+        id: &NodeId,
+    ) -> anyhow::Result<Vec<rho_providers::model::Message>> {
+        Ok(self.state_for(id)?.model)
+    }
+
     pub(crate) fn node(&self, id: &NodeId) -> Option<&RestoredNode> {
         self.nodes.get(id)
     }

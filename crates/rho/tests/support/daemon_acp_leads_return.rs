@@ -67,7 +67,7 @@ async fn back(
 /// The records `session`'s file gained from its latest handoff to rho's loop
 /// on.
 fn since_back(stage: &Stage, session: &SessionId) -> Vec<Value> {
-    let records = stage.sandbox.session_records(session);
+    let mut records = stage.sandbox.session_records(session);
     let to_rho = |record: &Value| {
         record["compaction_facts"]["handoff"]["to"]["runtime"] == json!("rho")
             && record["compaction_facts"]["handoff"]["from"]["runtime"] != json!("rho")
@@ -76,7 +76,18 @@ fn since_back(stage: &Stage, session: &SessionId) -> Vec<Value> {
         .iter()
         .rposition(to_rho)
         .unwrap_or_else(|| panic!("no handoff to rho in {records:#?}"));
-    records[at..].to_vec()
+    let path = stage
+        .sandbox
+        .session_dir(session)
+        .unwrap()
+        .join("session.jsonl");
+    let tree = rho_sessions::session::read_saved_tree(&stage.sandbox.isolated.rho_home(), &path)
+        .unwrap()
+        .unwrap();
+    let id = serde_json::from_value(records[at]["id"].clone()).unwrap();
+    let history = tree.history_at_for_tests(&id).unwrap();
+    records[at]["transition"]["snapshot"]["history"] = json!(history);
+    records.split_off(at)
 }
 
 /// Whether any of `records` holds `text`.

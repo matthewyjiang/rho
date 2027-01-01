@@ -26,10 +26,11 @@ use rho_providers::model::Message;
 
 use super::{
     agent_identity::{self, HeaderEngine},
+    index,
     layout::SessionUnit,
     loaded_history::{display_through, history_from_tree},
     persistence::ENGINE_CHANGE_VERSION,
-    resolve_saved,
+    resolve_saved, session_root,
     tree::{HandoffAgent, ProjectedMessage, RestoredNode, SessionTree},
     RunArtifacts, Session, SessionEngine,
 };
@@ -112,12 +113,15 @@ impl Session {
     /// What runs the turns of the session saved under exactly `id` in
     /// `cwd`'s workspace, and how a handoff to that engine left it, read
     /// without opening it, which another process may hold; an error when
-    /// nothing is saved under `id` there. Only a version 6 or later file may hold a
-    /// handoff that moves them, so another file's header is all it reads.
+    /// nothing is saved under `id` there. Avoid loading the whole tree before
+    /// opening it when the index already rules out a runtime handoff.
     pub fn turn_engine_by_id(cwd: &Path, id: &str) -> anyhow::Result<TurnEngine> {
         let path = resolve_saved(cwd, id)?.path;
         let HeaderEngine { version, engine } = agent_identity::read_header_engine(&path)?;
-        if version < ENGINE_CHANGE_VERSION {
+        if version < ENGINE_CHANGE_VERSION
+            || index::header_names_engine(&session_root()?, cwd, id, &path, engine.as_ref())
+                .unwrap_or(false)
+        {
             return Ok(TurnEngine {
                 engine,
                 handed_off: None,
