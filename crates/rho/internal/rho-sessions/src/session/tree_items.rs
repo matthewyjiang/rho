@@ -91,11 +91,13 @@ impl StoredDisplayMessage {
         match &self.message_origin {
             Some(MessageOrigin::Session { .. }) => TreePromptSource::Agent,
             Some(MessageOrigin::Rho { .. }) => TreePromptSource::Automatic,
-            Some(MessageOrigin::Discord { messages, .. }) => match messages.last() {
-                Some(asked) if asked.bot => TreePromptSource::Agent,
-                Some(_) => TreePromptSource::Person,
-                None => TreePromptSource::Unknown,
-            },
+            Some(MessageOrigin::Discord { messages, .. }) => {
+                if messages.last().is_some_and(|asked| asked.bot) {
+                    TreePromptSource::Agent
+                } else {
+                    TreePromptSource::Person
+                }
+            }
             Some(_) => TreePromptSource::Unknown,
             None => {
                 let message = self.message.semantic();
