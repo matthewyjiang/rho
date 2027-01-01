@@ -340,6 +340,8 @@ const NEEDS_ANSWER: &[&str] = &[
     // not choose what it says.
     PROMPT_TEMPLATES_FILE_DELETE,
     PROMPT_TEMPLATES_FILE_SET,
+    // Chooses a destination for credentials and conversations.
+    PROVIDER_SETUP,
     // The sign-in of a runtime's agent on this machine acts for the person
     // whose browser approves it, and runs a program for them.
     RUNTIME_LOGIN,

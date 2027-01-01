@@ -5,7 +5,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::AuthKind;
+use super::{AuthKind, ClientEnvironment, ProviderOffer};
 
 /// List the providers a setup screen's provider step offers, in the order
 /// it shows them. A daemon before rho 3.10 answers
@@ -16,11 +16,24 @@ pub const PROVIDER_LIST: &str = "rho/provider/list";
 /// Params of [`PROVIDER_LIST`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct ProviderListParams {}
+pub struct ProviderListParams {
+    /// Include setup offers and public credential state. Requires `answer`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub setup: bool,
+    #[serde(default, skip_serializing_if = "ClientEnvironment::is_empty")]
+    pub environment: ClientEnvironment,
+}
 
 impl ProviderListParams {
     pub fn new() -> Self {
-        Self {}
+        Self::default()
+    }
+
+    pub fn for_setup(environment: ClientEnvironment) -> Self {
+        Self {
+            setup: true,
+            environment,
+        }
     }
 }
 
@@ -61,6 +74,9 @@ pub struct ProviderEntry {
     /// its `provider` and `auth` together: every keyless method's `auth`
     /// is `none`.
     pub methods: Vec<SignInMethod>,
+    /// Present only on an opted-in list. Creation offers have no legacy methods.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<ProviderOffer>,
 }
 
 impl ProviderEntry {
@@ -69,6 +85,7 @@ impl ProviderEntry {
         Self {
             id: id.into(),
             name: name.into(),
+            setup: None,
             popular: false,
             methods,
         }

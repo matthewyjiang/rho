@@ -396,6 +396,7 @@ impl StreamRequest {
             Self::Watch(WatchRequest::Shared(_)) => Effect::Changes,
             // An observe restores a worktree as `rho/session/history` does.
             Self::Attach(AttachRequest::Attach(_) | AttachRequest::Observe(_), _)
+            | Self::ProviderSetup(_)
             | Self::Login(_)
             | Self::McpLogin(_)
             | Self::RuntimeLogin(..)

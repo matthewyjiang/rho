@@ -75,6 +75,7 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
         for method in [
             AUTH_CLIPROXYAPI_GET,
             AUTH_CLIPROXYAPI_SET,
+            PROVIDER_SETUP,
             DEVICE_VOUCH,
             FORGE_ARTIFACTS,
             FORGE_DIFF,

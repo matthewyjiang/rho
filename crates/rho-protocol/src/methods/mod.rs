@@ -146,6 +146,7 @@
 //! | [`LIMITS_READ`] | [`LimitsReadParams`] | [`LimitsReadResponse`] |
 //! | [`USAGE_HISTORY_READ`] | [`UsageHistoryReadParams`] | [`UsageHistoryReadResponse`] |
 //! | [`PROVIDER_LIST`] | [`ProviderListParams`] | [`ProviderListResponse`] |
+//! | [`PROVIDER_SETUP`] | [`ProviderSetupParams`] | [`ProviderSetupResponse`] |
 //! | [`AUTH_LIST`] | [`AuthListParams`] | [`AuthListResponse`] |
 //! | [`AUTH_CLIPROXYAPI_GET`] | [`CliProxyApiGetParams`] | [`CliProxyApiGetResponse`] |
 //! | [`AUTH_CLIPROXYAPI_SET`] | [`CliProxyApiSetParams`] | [`CliProxyApiSetResponse`] |
@@ -338,6 +339,7 @@ pub(crate) mod place;
 mod plugins;
 mod process;
 mod prompt_templates;
+pub(crate) mod provider_setup;
 mod providers;
 mod pull_request;
 mod pull_request_custom;
@@ -443,6 +445,7 @@ pub use place::*;
 pub use plugins::*;
 pub use process::*;
 pub use prompt_templates::*;
+pub use provider_setup::*;
 pub use providers::*;
 pub use pull_request::*;
 pub use pull_request_custom::*;
@@ -749,6 +752,7 @@ protocol! {
         LimitsRead = LIMITS_READ: LimitsReadParams => LimitsReadResponse,
         UsageHistoryRead = USAGE_HISTORY_READ: UsageHistoryReadParams => UsageHistoryReadResponse,
         ProviderList = PROVIDER_LIST: ProviderListParams => ProviderListResponse,
+        ProviderSetup = PROVIDER_SETUP: ProviderSetupParams => ProviderSetupResponse,
         AuthList = AUTH_LIST: AuthListParams => AuthListResponse,
         CliProxyApiGet = AUTH_CLIPROXYAPI_GET: CliProxyApiGetParams => CliProxyApiGetResponse,
         CliProxyApiSet = AUTH_CLIPROXYAPI_SET: CliProxyApiSetParams => CliProxyApiSetResponse,

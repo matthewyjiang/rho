@@ -1,5 +1,5 @@
 //! Opting in to CLIProxyAPI inference on the daemon's machine. An offer is
-//! not a sign-in method: only a saved profile appears in `rho/provider/list`.
+//! not a sign-in method: only a saved profile appears in the legacy `rho/provider/list`.
 
 use std::fmt;
 

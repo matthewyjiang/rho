@@ -13,6 +13,7 @@ pub use crate::methods::bot_picture::*;
 pub use crate::methods::extensions::*;
 pub use crate::methods::forge::*;
 pub use crate::methods::place::*;
+pub use crate::methods::provider_setup::*;
 pub use crate::methods::transcript::*;
 pub use crate::methods::AboutAct;
 pub use crate::methods::AboutAuthor;

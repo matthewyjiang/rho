@@ -13,9 +13,10 @@ use crate::{
     login_relay::LoginStream,
     methods::{
         AuthLogin, AuthLoginParams, BotGet, BotGetParams, BrowserWatch, BrowserWatchParams,
-        DaemonFeature, JobList, JobListQuery, LoginId, McpLogin, McpLoginParams, RuntimeLogin,
-        RuntimeLoginParams, SessionAttachQueried, SessionAttachQuery, SessionId,
-        SessionObserveQuery, TriggersList, TriggersListParams,
+        DaemonFeature, JobList, JobListQuery, LoginId, McpLogin, McpLoginParams, ProviderSetup,
+        ProviderSetupParams, ProviderSetupResponse, RuntimeLogin, RuntimeLoginParams,
+        SessionAttachQueried, SessionAttachQuery, SessionId, SessionObserveQuery, TriggersList,
+        TriggersListParams,
     },
     server::Service,
     server_bot::BotService as _,
@@ -36,6 +37,7 @@ pub(crate) enum StreamRequest {
     Attach(AttachRequest, Caller),
     /// `rho/auth/login`: then the login's prompt and end.
     Login(AuthLoginParams),
+    ProviderSetup(Box<ProviderSetupParams>),
     /// `rho/mcp/login`: then the login's prompt and end, as a provider's.
     McpLogin(McpLoginParams),
     /// `rho/runtime/login`, from this caller: then the login's prompts and
@@ -72,6 +74,23 @@ pub(crate) async fn serve<Svc: Service + 'static>(
             attach(service, request, responder, forwarders).await;
         }
         StreamRequest::Login(params) => login(service, params, responder, forwarders).await,
+        StreamRequest::ProviderSetup(params) => match service.setup_provider(*params).await {
+            Ok((response, stream)) => {
+                let result = encode_result::<ProviderSetup>(&response);
+                if let (ProviderSetupResponse::LoginStarted { login }, Some(stream)) =
+                    (response, stream)
+                {
+                    relay_started_login(
+                        result.map(|value| (login, value, stream)),
+                        responder,
+                        forwarders,
+                    );
+                } else {
+                    responder.send(result);
+                }
+            }
+            Err(error) => responder.send(Err(error)),
+        },
         StreamRequest::McpLogin(params) => {
             mcp_login(service, params, responder, forwarders).await;
         }

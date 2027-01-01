@@ -176,6 +176,9 @@ impl Connection {
                         })
                     }
                     SESSION_DETACH => decode_params::<SessionDetach>(params).map(Route::Detach),
+                    PROVIDER_SETUP => decode_params::<ProviderSetup>(params).map(|params| {
+                        Route::Stream(StreamRequest::ProviderSetup(Box::new(params)))
+                    }),
                     AUTH_LOGIN => decode_params::<AuthLogin>(params)
                         .map(|params| Route::Stream(StreamRequest::Login(params))),
                     MCP_LOGIN => decode_params::<McpLogin>(params)
@@ -253,6 +256,9 @@ impl Connection {
                             }
                             ServiceCall::ForkSession(params) => {
                                 declared.permit_setup(&params.setup)?
+                            }
+                            ServiceCall::ListProviders(params) if params.setup => {
+                                declared.permit(PROVIDER_SETUP)?
                             }
                             ServiceCall::ListRuntimes(params) => {
                                 declared.permit_runtime_list(params)?

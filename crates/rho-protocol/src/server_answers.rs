@@ -93,6 +93,7 @@ impl ServiceCall {
             | Self::CompleteMcpLogin(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
+            | Self::ListProviders(_)
             | Self::ListAuths(_)
             | Self::GetCliProxyApi(_)
             | Self::GetMcpStatus(_)
@@ -148,7 +149,6 @@ impl ServiceCall {
             | Self::ListWorktrees(_)
             | Self::DeleteWorktrees(_)
             | Self::ReadUsageHistory(_)
-            | Self::ListProviders(_)
             | Self::ListMcpServers(_)
             | Self::GetMcpConfig(_)
             | Self::ListHooks(_)
@@ -277,7 +277,10 @@ impl HostCall {
 impl StreamRequest {
     pub(crate) fn answers(&self) -> Answers {
         match self {
-            Self::Login(_) | Self::McpLogin(_) | Self::RuntimeLogin(..) => Answers::Eventually,
+            Self::ProviderSetup(_)
+            | Self::Login(_)
+            | Self::McpLogin(_)
+            | Self::RuntimeLogin(..) => Answers::Eventually,
             // It may start the browser.
             Self::BrowserWatch(_) => Answers::Eventually,
             // It may open the session, which starts what runs it, and waits
