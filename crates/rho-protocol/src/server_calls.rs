@@ -632,7 +632,7 @@ impl ServiceCall {
                 answer::<SessionMcpReloadAnswered, _>(|| service.answer_session_mcp_reload(params))
             }
             Self::SessionProcesses(params) => {
-                answer::<SessionProcesses, _>(|| service.session_processes(params))
+                answer::<SessionProcessesAnswered, _>(|| service.answer_session_processes(params))
             }
             Self::ListSessionBackground => answer::<SessionBackgroundListAnswered, _>(|| {
                 service.answer_session_background_list()

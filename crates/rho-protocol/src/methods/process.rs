@@ -121,3 +121,107 @@ pub enum ProcessStream {
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
 }
+
+/// The full answer to [`SESSION_PROCESSES`], including display metadata.
+/// Use [`super::SessionProcessesAnswered`] to read it. Older clients read
+/// [`SessionProcessesResponse`] and ignore the extra fields. Its process
+/// and output structs cannot gain fields in a minor release.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): move title and preview onto SessionProcess and remove ListedProcess, ListedProcessOutput, SessionProcessesAnswer, SessionProcessesAnswered and Service::answer_session_processes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionProcessesAnswer {
+    /// The same rows and order as [`SessionProcessesResponse::processes`].
+    pub processes: Vec<ListedProcess>,
+    /// The requested process, if known, even after it left the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<ListedProcessOutput>,
+}
+
+impl SessionProcessesAnswer {
+    pub fn new(processes: Vec<ListedProcess>, output: Option<ListedProcessOutput>) -> Self {
+        Self { processes, output }
+    }
+}
+
+/// A process in a [`SessionProcessesAnswer`]. Older daemons send neither
+/// `title` nor `preview`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ListedProcess {
+    #[serde(flatten)]
+    pub process: SessionProcess,
+    /// The agent's short name, separate from the command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The tail of the last nonblank retained output line, independent of
+    /// the requested cursor. Absent when there is no such output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+}
+
+impl ListedProcess {
+    pub fn new(process: SessionProcess, title: Option<String>, preview: Option<String>) -> Self {
+        Self {
+            process,
+            title,
+            preview,
+        }
+    }
+}
+
+/// [`ProcessOutput`] with the same display metadata as the process list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ListedProcessOutput {
+    pub process: ListedProcess,
+    pub first_cursor: u64,
+    pub next_cursor: u64,
+    pub chunks: Vec<ProcessChunk>,
+}
+
+impl ListedProcessOutput {
+    pub fn new(
+        process: ListedProcess,
+        first_cursor: u64,
+        next_cursor: u64,
+        chunks: Vec<ProcessChunk>,
+    ) -> Self {
+        Self {
+            process,
+            first_cursor,
+            next_cursor,
+            chunks,
+        }
+    }
+}
+
+impl From<ListedProcessOutput> for ProcessOutput {
+    fn from(output: ListedProcessOutput) -> Self {
+        Self {
+            process: output.process.process,
+            first_cursor: output.first_cursor,
+            next_cursor: output.next_cursor,
+            chunks: output.chunks,
+        }
+    }
+}
+
+impl From<SessionProcessesResponse> for SessionProcessesAnswer {
+    fn from(response: SessionProcessesResponse) -> Self {
+        let listed =
+            |process| ListedProcess::new(process, /*title*/ None, /*preview*/ None);
+        let processes = response.processes.into_iter().map(listed).collect();
+        let output = response.output.map(|output| {
+            ListedProcessOutput::new(
+                listed(output.process),
+                output.first_cursor,
+                output.next_cursor,
+                output.chunks,
+            )
+        });
+        Self::new(processes, output)
+    }
+}

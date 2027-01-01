@@ -113,6 +113,9 @@ pub struct EndedBackgroundWork {
     /// Never [`BackgroundStatus::Running`].
     #[serde(flatten)]
     pub work: BackgroundWork,
+    /// A process's short name from the agent, not its command ([`BackgroundWork::title`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_title: Option<String>,
     /// Unix time, in seconds, when the daemon first saw it: as it started,
     /// unless it started and ended between two of the daemon's looks.
     pub started_at: u64,
@@ -126,6 +129,7 @@ impl EndedBackgroundWork {
     pub fn new(work: BackgroundWork, started_at: u64, ended_at: Option<u64>) -> Self {
         Self {
             work,
+            process_title: None,
             started_at,
             ended_at,
         }
@@ -158,11 +162,11 @@ pub struct SessionBackground {
 }
 
 /// What a [`SESSION_BACKGROUND_LIST`] answer carries: each loaded
-/// session's background work, and whether the session waits on each item.
+/// session's background work, its process names and which items it waits on.
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
+/// NEXT_MAJOR(rho-protocol): add awaited and process_title to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
 ///
 /// `BackgroundWork`, `SessionBackground` and
 /// `SessionBackgroundListResponse` have only public fields and are not
@@ -207,7 +211,7 @@ impl From<SessionBackgroundListResponse> for SessionBackgroundListAnswer {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
+/// NEXT_MAJOR(rho-protocol): add awaited and process_title to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ListedSessionBackground {
@@ -225,17 +229,20 @@ impl ListedSessionBackground {
     }
 }
 
-/// One piece of a session's background work, [`BackgroundWork`] flat, and
-/// whether the session waits on it.
+/// One piece of a session's background work, [`BackgroundWork`] flat, with
+/// its optional process name and whether the session waits on it.
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
+/// NEXT_MAJOR(rho-protocol): add awaited and process_title to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ListedBackgroundWork {
     #[serde(flatten)]
     pub work: BackgroundWork,
+    /// A process's short name from the agent, not its command ([`BackgroundWork::title`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_title: Option<String>,
     /// Whether the session waits on it between turns: once it finishes,
     /// the daemon or the session's host starts a turn that gives the model
     /// its result, so while it runs the session does not settle
@@ -256,7 +263,11 @@ pub struct ListedBackgroundWork {
 impl ListedBackgroundWork {
     /// `work`, awaited as `awaited` says when the daemon knows.
     pub fn new(work: BackgroundWork, awaited: Option<bool>) -> Self {
-        Self { work, awaited }
+        Self {
+            work,
+            awaited,
+            process_title: None,
+        }
     }
 }
 
