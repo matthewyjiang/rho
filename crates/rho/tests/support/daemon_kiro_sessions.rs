@@ -811,7 +811,7 @@ async fn an_approval_for_the_session_covers_one_file_of_kiros_writes() {
 }
 
 // Covers: a model Kiro names only after it answered `session/new` is still
-// set, then the effort only that model offers, though an earlier session on
+// set, then the saved effort only that model offers, though an earlier session on
 // the default model showed none; the runtime list then offers both, with what Kiro would run on unasked as the default, and none of the
 // options rho sets or leaves to the person; switched to a model without an
 // effort, the session goes on without it; and a model Kiro does not offer,
@@ -821,6 +821,11 @@ async fn an_approval_for_the_session_covers_one_file_of_kiros_writes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_kiro_session_sets_the_model_kiro_offers_late_and_then_its_effort() {
     let sandbox = Sandbox::new();
+    sandbox.set_config(
+        "plan",
+        r#"[runtime_defaults.kiro.options]
+effortLevel = "high""#,
+    );
     let late = script(
         json!({"models_late": true, "loaded_turns": [[text("went on"), stop()]]}),
         json!([[text("thought"), stop()]]),
@@ -832,8 +837,7 @@ async fn a_kiro_session_sets_the_model_kiro_offers_late_and_then_its_effort() {
     let (_, first_failed) = turn(&sandbox, &client, &default, &kiro, "Go.").await;
 
     kiro.play(&late);
-    let effort = [("effortLevel".to_owned(), "high".to_owned())];
-    let session = open(&client, &plan().runtime_options(effort.into())).await;
+    let session = open(&client, &plan()).await;
     switch(&client, &session, "claude-sonnet-5").await;
     let (events, failed) = turn(&sandbox, &client, &session, &kiro, "Go.").await;
     let set: Vec<_> = kiro
