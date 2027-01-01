@@ -32,7 +32,7 @@ impl Block {
         }
     }
 
-    pub(super) fn append(&mut self, other: Self) {
+    pub(in crate::tui) fn append(&mut self, other: Self) {
         let top = self.lines.len();
         if let Some(range) = other.focus {
             self.focus = Some(top + range.start..top + range.end);
@@ -65,7 +65,7 @@ impl Block {
         }
     }
 
-    pub(super) fn indented(mut self, indent: usize) -> Self {
+    pub(in crate::tui) fn indented(mut self, indent: usize) -> Self {
         if indent > 0 {
             for line in &mut self.lines {
                 line.spans.insert(0, Span::raw(" ".repeat(indent)));

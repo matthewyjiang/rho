@@ -40,7 +40,7 @@ const GUTTER: usize = 2;
 const SENT_KEYS: &str = "Answer sent  Tab move  Esc leave";
 
 /// The widest a surface draws, so a form stays readable on a wide terminal.
-pub(super) const MAX_WIDTH: usize = 80;
+pub(in crate::tui) const MAX_WIDTH: usize = 80;
 
 /// A block carries the rows to keep visible with its keyboard stop, and the
 /// cells of its lines that its pictures are drawn over.
@@ -62,6 +62,18 @@ pub(in crate::tui) fn surface_layout(
     view: &SurfaceView,
     width: usize,
     max_image_height: u16,
+) -> Block {
+    layout_with_frame(view, width, max_image_height, |block, width, border| {
+        block.framed(width, border, "│ ")
+    })
+}
+
+/// The surround owns the outer rows, so focus and pictures travel with the content.
+pub(in crate::tui) fn layout_with_frame(
+    view: &SurfaceView,
+    width: usize,
+    max_image_height: u16,
+    frame: impl FnOnce(Block, usize, Style) -> Block,
 ) -> Block {
     let width = width.clamp(1, MAX_WIDTH);
     let margin = if width < MIN_FRAMED { 0 } else { MARGIN };
@@ -86,9 +98,8 @@ pub(in crate::tui) fn surface_layout(
     } else {
         Theme::dim()
     };
-    let mut block = painter
-        .card(content, frame_inner(width) - margin)
-        .framed(width, border, "│ ");
+    let content = painter.card(content, frame_inner(width) - margin);
+    let mut block = frame(content, width, border);
     if let Some(hint) = painter.hint() {
         push_wrapped_text(
             &mut block.lines,

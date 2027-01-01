@@ -45,7 +45,7 @@ fn reasoning_visibility_preserves_receipts_and_resplices_only_reasoning() {
                 {
                     let settings = HistoryRenderSettings {
                         zen_mode,
-                        only_messages: false,
+                        transcript: Default::default(),
                         show_reasoning_output,
                         ..settings(width)
                     };

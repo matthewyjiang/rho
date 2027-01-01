@@ -483,7 +483,7 @@ impl RuntimeModelView {
             width,
             max_tool_output_lines: self.max_tool_output_lines,
             zen_mode: self.is_zen(),
-            only_messages: self.shows_only_messages(),
+            transcript: self.transcript(),
             show_reasoning_output: self.show_reasoning_output,
             theme_generation: theme::Theme::generation(),
             max_image_height,

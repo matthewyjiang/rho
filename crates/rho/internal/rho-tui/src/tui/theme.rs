@@ -17,6 +17,8 @@ use super::{
     theme_terminal::{AnsiColor, TerminalPalette},
 };
 
+#[path = "theme_messages.rs"]
+mod messages;
 #[path = "theme_diff.rs"]
 mod theme_diff;
 
@@ -630,10 +632,6 @@ impl Theme {
         Style::default()
             .fg(Palette::current().accent)
             .add_modifier(Modifier::BOLD)
-    }
-
-    pub(super) fn user_message() -> Style {
-        Self::dim_block(Palette::current().user_background)
     }
 
     pub(super) fn reasoning_output(lines: &mut [Line<'static>]) {

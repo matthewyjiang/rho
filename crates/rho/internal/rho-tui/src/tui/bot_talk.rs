@@ -3,6 +3,8 @@
 //! sent with `message_channel`, and its surfaces; its work shows only with the
 //! details.
 
+pub(super) mod render;
+
 use rho_gateways::discord::post::inline_parts;
 use std::{collections::HashMap, path::Path};
 
@@ -327,6 +329,22 @@ pub(super) fn count_as_work(views: &mut [DaemonView], about: Option<&Notificatio
     }
 }
 
+/// Which transcript the cache and the live tail are drawing. Details use
+/// the regular transcript for both kinds of talk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Transcript {
+    #[default]
+    Standard,
+    Channel,
+    Chat,
+}
+
+impl Transcript {
+    pub(super) fn only_messages(self) -> bool {
+        self != Self::Standard
+    }
+}
+
 impl RuntimeModelView {
     /// Whether zen mode hides work here: a bot's talk has details instead.
     pub(super) fn is_zen(&self) -> bool {
@@ -335,7 +353,17 @@ impl RuntimeModelView {
 
     /// Whether the transcript is a bot's talk without the details.
     pub(super) fn shows_only_messages(&self) -> bool {
-        self.bot.is_some() && !self.bot_details
+        self.transcript().only_messages()
+    }
+
+    pub(super) fn transcript(&self) -> Transcript {
+        match &self.bot {
+            Some(talk) if !self.bot_details => match talk.channel {
+                Some(_) => Transcript::Channel,
+                None => Transcript::Chat,
+            },
+            _ => Transcript::Standard,
+        }
     }
 
     /// What the empty input line says.
@@ -387,7 +415,8 @@ impl App {
         self.row_inserted(at);
         self.history.change_entries(|entries| {
             entries.insert(at, Entry::Said(said));
-            Some(at)
+            // The reaction replaces the space just below the message.
+            Some(at.saturating_sub(1))
         });
         // It no longer stands between the text before the call and after it.
         self.turn.close_rows(len + 1);

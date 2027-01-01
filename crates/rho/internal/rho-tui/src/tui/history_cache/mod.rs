@@ -10,6 +10,7 @@ mod unmeasured;
 use incremental::IncrementalEntryCache;
 
 use super::{
+    bot_talk::{render as chat, Transcript},
     feed_image::{FeedImage, RenderedImagePlacements},
     history_soft_settings::SoftSettingsDelta,
     markdown_image::MarkdownImageSource,
@@ -91,8 +92,7 @@ pub(crate) struct HistoryRenderSettings {
     pub width: usize,
     pub max_tool_output_lines: usize,
     pub zen_mode: bool,
-    /// Of a bot's talk, only what was said and how a turn failed.
-    pub only_messages: bool,
+    pub transcript: Transcript,
     pub show_reasoning_output: bool,
     /// Active theme generation so palette switches rebuild styled lines.
     pub theme_generation: u64,
@@ -109,15 +109,18 @@ impl HistoryRenderSettings {
     pub(super) fn hides_entry(self, entry: &Entry) -> bool {
         match entry {
             Entry::Tool(tool) => {
-                (self.zen_mode && !tool.visible_in_zen()) || (self.only_messages && !tool.is_said())
+                (self.zen_mode && !tool.visible_in_zen())
+                    || (self.transcript.only_messages() && !tool.is_said())
             }
             Entry::Reasoning(reasoning) => {
                 self.zen_mode
-                    || self.only_messages
+                    || self.transcript.only_messages()
                     || (!self.show_reasoning_output && reasoning.thought_for.is_none())
             }
             // Its receipt says how the turn ended.
-            Entry::Assistant(assistant) => self.only_messages && assistant.receipt.is_none(),
+            Entry::Assistant(assistant) => {
+                self.transcript.only_messages() && assistant.receipt.is_none()
+            }
             // A surface stays in zen mode: the user is asked to act on it.
             Entry::Surface(surface) => surface.view.is_none(),
             Entry::User(_)
@@ -135,7 +138,7 @@ impl HistoryRenderSettings {
         self.width != previous.width
             || self.theme_generation != previous.theme_generation
             || self.path_icons != previous.path_icons
-            || self.only_messages != previous.only_messages
+            || self.transcript != previous.transcript
     }
 }
 
@@ -790,7 +793,7 @@ fn render_cache_entry(
 ) -> CachedEntry {
     let entry = &entries[entry_index];
     let substitute = if settings.hides_entry(entry) {
-        if settings.only_messages {
+        if settings.transcript.only_messages() {
             return CachedEntry::default();
         }
         let Some(summary) =
@@ -806,17 +809,21 @@ fn render_cache_entry(
             Entry::Reasoning(reasoning) if !settings.show_reasoning_output => reasoning
                 .thought_for
                 .map(|duration| Entry::Reasoning(super::ReasoningEntry::summary_only(duration))),
-            Entry::Assistant(assistant) if settings.only_messages => assistant
+            Entry::Assistant(assistant) if settings.transcript.only_messages() => assistant
                 .receipt
                 .map(|receipt| Entry::Assistant(super::AssistantEntry::receipt_only(receipt))),
             // The details show the text itself, just above.
-            Entry::Said(said) if !settings.only_messages => said.note_only().map(Entry::Said),
+            Entry::Said(said) if !settings.transcript.only_messages() => {
+                said.note_only().map(Entry::Said)
+            }
             _ => None,
         }
     };
     let entry = substitute.as_ref().unwrap_or(entry);
     let is_last = entry_index + 1 == entries.len();
-    let has_trailing_blank = !(open_stream_tail && is_last);
+    let joined = settings.transcript == Transcript::Chat
+        && chat::joined(entry, entries.get(entry_index + 1));
+    let has_trailing_blank = !(joined || open_stream_tail && is_last);
     let trailing_blank = if has_trailing_blank {
         TrailingBlank::Include
     } else {
@@ -825,7 +832,11 @@ fn render_cache_entry(
     // Live content links once it ends, when the files it names exist.
     let live = (open_stream_tail && is_last) || entry.is_running_tool();
     let mut linker = links::entry_linker(paths.as_deref().filter(|_| !live), settings);
-    let mut rendered = render_entry_with_options(
+    let draw = match settings.transcript {
+        Transcript::Chat => chat::render_entry,
+        Transcript::Channel | Transcript::Standard => render_entry_with_options,
+    };
+    let mut rendered = draw(
         entry,
         settings.width,
         settings.max_tool_output_lines,
