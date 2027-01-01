@@ -25,7 +25,6 @@ pub struct Entry {
     pub status: Status,
     pub definition: Option<Definition>,
     pub pending: Vec<String>,
-    pub error: Option<String>,
     pub(super) grant: PathBuf,
     pub(super) scope: Scope,
     reviewed: Option<[u8; 32]>,
@@ -38,24 +37,18 @@ pub fn inventory(cwd: &Path) -> Result<Vec<Entry>> {
 pub(super) fn inspect(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
     let mut entries = Roots::new(home, cwd)?.candidates()?;
     for entry in &mut entries {
-        if entry.error.is_some() {
+        if matches!(entry.status, Status::Invalid(_)) {
             continue;
         }
-        let grant = fs::read(&entry.grant).ok();
         match entry.read() {
             Ok((digest, definition)) => {
-                if let Some(bytes) = grant {
+                if let Ok(bytes) = fs::read(&entry.grant) {
                     entry.status = Grant::status(entry.scope, &bytes, digest, &definition);
                 }
                 entry.reviewed = Some(digest);
                 entry.definition = Some(definition);
             }
-            Err(error) => {
-                if grant.is_some() {
-                    entry.status = Status::NeedsApproval;
-                }
-                entry.error = Some(error.to_string());
-            }
+            Err(error) => entry.status = Status::Invalid(error.to_string()),
         }
     }
     Ok(entries)
@@ -132,7 +125,7 @@ impl Active {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *previous = entries
             .into_iter()
-            .filter(|entry| entry.error.is_none() && entry.grant.is_file())
+            .filter(|entry| !matches!(entry.status, Status::Invalid(_)) && entry.grant.is_file())
             .map(|entry| {
                 let source = previous
                     .remove(&entry.id)
@@ -240,10 +233,9 @@ impl Roots {
                 let entry = Entry {
                     id: id.clone(),
                     path: script,
-                    status: Status::Disabled,
+                    status: error.map_or(Status::Disabled, Status::Invalid),
                     definition: None,
                     pending,
-                    error,
                     grant,
                     scope,
                     reviewed: None,
@@ -251,7 +243,8 @@ impl Roots {
                 entries
                     .entry(id)
                     .and_modify(|other: &mut Entry| {
-                        other.error = Some("both a file and a folder define this extension".into())
+                        other.status =
+                            Status::Invalid("both a file and a folder define this extension".into())
                     })
                     .or_insert(entry);
             }

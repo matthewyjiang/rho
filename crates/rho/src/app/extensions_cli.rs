@@ -43,6 +43,7 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
             let entry = find(id)?;
             overview(&mut out, &entry)?;
             match &entry.status {
+                Status::Invalid(_) => anyhow::bail!("invalid extension"),
                 Status::CodeChanged => writeln!(out, "Code changed, permissions unchanged")?,
                 Status::PermissionsChanged { runs, writes } => {
                     writeln!(out, "Previously allowed programs: {runs:?}")?;
@@ -76,6 +77,7 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
 
 fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
     let status = match entry.status {
+        Status::Invalid(_) => "invalid",
         Status::Enabled => "enabled",
         Status::Disabled => "disabled",
         Status::NeedsApproval => "needs approval again",
@@ -106,7 +108,7 @@ fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
     if !entry.pending.is_empty() {
         writeln!(out, "  Not yet supported: {:?}", entry.pending)?;
     }
-    if let Some(error) = &entry.error {
+    if let Status::Invalid(error) = &entry.status {
         writeln!(out, "  Error: {}", error.escape_debug())?;
     }
     Ok(())

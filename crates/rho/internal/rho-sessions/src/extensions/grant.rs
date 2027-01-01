@@ -12,6 +12,7 @@ pub(super) struct Grant {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Status {
+    Invalid(String),
     Disabled,
     Enabled,
     NeedsApproval,

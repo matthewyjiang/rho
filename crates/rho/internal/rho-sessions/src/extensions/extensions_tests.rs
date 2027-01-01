@@ -287,6 +287,12 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
         );
         assert!(matches!(entry().status, Status::PermissionsChanged { .. }));
     }
+    fs::write(&file, "extension(\n").unwrap();
+    let broken = entry();
+    assert!(matches!(broken.status, Status::Invalid(_)));
+    assert!(set_enabled(&broken, /*enabled*/ true).is_err());
+    set_enabled(&broken, /*enabled*/ false).unwrap();
+    assert!(!broken.grant.exists());
 }
 
 // Covers: dotfiles linked into a linked home disappear, or the same link
@@ -318,7 +324,7 @@ fn links_are_resolved_for_the_user_and_reported_for_the_project() {
             assert_eq!(&entry.path, &script);
             set_enabled(&entry, /*enabled*/ true).unwrap();
         } else {
-            assert!(entry.error.is_some());
+            assert!(matches!(entry.status, Status::Invalid(_)));
             assert!(set_enabled(&entry, /*enabled*/ true).is_err());
         }
     }
