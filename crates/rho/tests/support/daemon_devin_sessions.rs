@@ -1059,6 +1059,7 @@ options = { other = "keep" }
         .request::<SessionNewQueried>(&explicit)
         .await
         .unwrap();
+    assert_eq!(first.options.model.current, devin("devin-auto"));
     prompt(&client, &first.session, "First.", &environment).await;
     assert_eq!(
         settled_job(&sandbox, &client, &first.session).await.state,
@@ -1075,7 +1076,11 @@ options = { other = "keep" }
     assert!(events
         .iter()
         .any(|(_, e)| matches!(e, SessionEvent::Notice { .. })));
-    assert!(events.iter().any(|(_,e)|matches!(e,SessionEvent::RuntimeOptions{options} if options==&runtime_options(&[("platform","macos")]))));
+    let kept = events.iter().find_map(|(_, event)| match event {
+        SessionEvent::RuntimeOptions { options } => Some(options),
+        _ => None,
+    });
+    assert_eq!(kept, Some(&runtime_options(&[("platform", "macos")])));
     assert_eq!(get(&client, table).await.entries, before.entries);
     for change in [
         put("rho", json!({})),

@@ -1449,7 +1449,8 @@ async fn a_started_session_runs_on_the_runtime_a_person_chose() {
 }
 
 // Covers: a session on another runtime opens on the model its client names,
-// over the one chosen for the sessions its parent starts, and still runs on
+// even an explicit vendor default, over the choice for children and the
+// machine default (in that order), and still runs on
 // it after a daemon restart; a model of another provider is refused as
 // `InvalidParams`, whether `runtime` or `agent` names the runtime, with no
 // session saved and no worktree or branch added.
@@ -1460,7 +1461,11 @@ async fn an_agents_session_opens_on_the_model_its_client_names() {
 
     let sandbox = Sandbox::new();
     let environment = fake_claude_playing(&sandbox, "session_replies.json");
-    sandbox.set_permission_mode("bypass");
+    sandbox.set_config(
+        "bypass",
+        r#"[runtime_defaults.claude-cli]
+model = { provider = "claude-code", model = "haiku" }"#,
+    );
     init_repo(&sandbox.workspace);
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
     let parent = sandbox.new_session(&client).await;
@@ -1530,6 +1535,16 @@ async fn an_agents_session_opens_on_the_model_its_client_names() {
         )
     );
 
+    for (parent, expected) in [(None, "haiku"), (Some(parent.clone()), "opus")] {
+        let (_, model) = open(on_claude_code(&sandbox, environment.clone(), parent))
+            .await
+            .unwrap();
+        assert_eq!(model, claudes(expected));
+    }
+    let (_, vendor) = open(naming(claudes("default"), /*parent*/ None))
+        .await
+        .unwrap();
+    assert_eq!(vendor, claudes("default"));
     let (_, persons) = open(naming(claudes("sonnet"), /*parent*/ None))
         .await
         .expect("a person's session opens on the model it names");
