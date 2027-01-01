@@ -52,7 +52,7 @@ impl App {
                 return Ok(());
             }
         };
-        self.prepend_page(views, self.has_earlier_history());
+        self.prepend_page(views);
         match intent {
             Some(action @ (Load::Start | Load::Copy)) if self.has_earlier_history() => {
                 self.info.session.daemon.load_history(action)
@@ -64,8 +64,8 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn prepend_page(&mut self, views: Vec<DaemonView>, more: bool) {
-        let earlier = self.history_entries(views, more);
+    pub(super) fn prepend_page(&mut self, views: Vec<DaemonView>) {
+        let earlier = self.history_entries(views);
         let surfaces = earlier
             .iter()
             .any(|entry| matches!(entry, Entry::Surface(_)));
@@ -80,14 +80,14 @@ impl App {
 
     /// Only saved transcript rows. Never send older views through the live
     /// reducer: even finishing a tool there changes the running batch and phase.
-    fn history_entries(&mut self, mut views: Vec<DaemonView>, earlier: bool) -> Vec<Entry> {
+    fn history_entries(&mut self, mut views: Vec<DaemonView>) -> Vec<Entry> {
         self.prepend_surfaces(&mut views);
         let mut rows = Conversation::default();
         for view in views {
             let entry = match view {
                 DaemonView::User(text) => Entry::User(text),
                 DaemonView::Said(said) if said.by == Speaker::Reaction => {
-                    rows.insert_reaction(said, &self.info.runtime, earlier);
+                    rows.insert_reaction(said, &self.info.runtime);
                     continue;
                 }
                 DaemonView::Said(mut said) => {
@@ -114,7 +114,7 @@ impl App {
                     ..
                 } => kind.entry(text),
                 DaemonView::About(text, about) => {
-                    rows.show_about(text, *about, self.pending.queue(), earlier);
+                    rows.show_about(text, *about, self.pending.queue());
                     continue;
                 }
                 DaemonView::PastTurnEnd(past) => {
@@ -215,8 +215,6 @@ impl App {
             };
             rows.record(entry);
         }
-        self.chat
-            .place_reactions(&mut rows, &self.info.runtime, self.pending.queue(), earlier);
         rows.into_entries()
     }
 }

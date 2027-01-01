@@ -56,16 +56,12 @@ impl App {
                     self.chat.finish_streams();
                     self.insert_entry(&Entry::User(text));
                 }
-                DaemonView::About(text, about) => self.chat.show_about(
-                    text,
-                    *about,
-                    self.pending.queue(),
-                    self.has_earlier_history(),
-                ),
+                DaemonView::About(text, about) => {
+                    self.chat.show_about(text, *about, self.pending.queue())
+                }
                 DaemonView::BotTalk(talk) => self.show_bot_talk(talk),
                 DaemonView::Said(said) if said.by == Speaker::Reaction => {
-                    self.chat
-                        .insert_reaction(said, &self.info.runtime, self.has_earlier_history());
+                    self.chat.insert_reaction(said, &self.info.runtime);
                 }
                 DaemonView::Said(mut said) => {
                     if let Some(post) = &mut said.post {

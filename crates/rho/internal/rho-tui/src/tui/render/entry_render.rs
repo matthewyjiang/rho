@@ -153,7 +153,6 @@ pub(in crate::tui) fn render_entry_with_options(
         | crate::tui::Entry::Said(_)
         | crate::tui::Entry::Reasoning(_)
         | crate::tui::Entry::Surface(_)
-        | crate::tui::Entry::Reaction(_)
         | crate::tui::Entry::Notice(_)
         | crate::tui::Entry::Alert(_)
         | crate::tui::Entry::Changelog(_)

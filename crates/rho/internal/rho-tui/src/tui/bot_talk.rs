@@ -437,7 +437,7 @@ impl App {
 }
 
 mod about;
-pub(super) use about::{relate, Post, Reaction};
+pub(super) use about::{relate, Post};
 
 #[cfg(test)]
 #[path = "bot_talk_tests.rs"]

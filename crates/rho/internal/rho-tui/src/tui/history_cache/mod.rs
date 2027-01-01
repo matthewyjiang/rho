@@ -44,7 +44,6 @@ pub(super) fn incremental_entry_source(entry: &Entry) -> Option<(&str, EntryCont
         | Entry::User(_)
         | Entry::Tool(_)
         | Entry::Surface(_)
-        | Entry::Reaction(_)
         | Entry::Notice(_)
         | Entry::Alert(_)
         | Entry::Changelog(_)
@@ -131,7 +130,6 @@ impl HistoryRenderSettings {
             Entry::Surface(surface) => surface.view.is_none(),
             Entry::User(_)
             | Entry::Said(_)
-            | Entry::Reaction(_)
             | Entry::Notice(_)
             | Entry::Alert(_)
             | Entry::Changelog(_)
@@ -808,12 +806,7 @@ fn render_cache_entry(
     image_resolver: EntryImageResolver<'_>,
 ) -> CachedEntry {
     let entry = &entries[entry_index];
-    let substitute = if let Entry::Reaction(reaction) = entry {
-        let Some(fallback) = reaction.fallback() else {
-            return CachedEntry::default();
-        };
-        Some(fallback)
-    } else if settings.hides_entry(entry) {
+    let substitute = if settings.hides_entry(entry) {
         if settings.transcript.only_messages() {
             return CachedEntry::default();
         }
@@ -897,7 +890,6 @@ fn render_cache_entry(
         | Entry::Assistant(_)
         | Entry::Said(_)
         | Entry::Reasoning(_)
-        | Entry::Reaction(_)
         | Entry::Notice(_)
         | Entry::Alert(_)
         | Entry::Changelog(_)

@@ -55,7 +55,6 @@ impl App {
                 | Entry::Reasoning(_)
                 | Entry::Tool(_)
                 | Entry::Surface(_)
-                | Entry::Reaction(_)
                 | Entry::Notice(_)
                 | Entry::Alert(_)
                 | Entry::Changelog(_)

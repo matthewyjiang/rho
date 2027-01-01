@@ -99,7 +99,6 @@ pub(in crate::tui) fn render_entry(
         | Entry::Assistant(_)
         | Entry::Reasoning(_)
         | Entry::Alert(_)
-        | Entry::Reaction(_)
         | Entry::Notice(_)
         | Entry::Error(_)
         | Entry::Changelog(_) => {

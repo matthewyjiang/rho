@@ -644,7 +644,6 @@ impl Conversation {
             | Entry::Assistant(_)
             | Entry::Said(_)
             | Entry::Reasoning(_)
-            | Entry::Reaction(_)
             | Entry::Notice(_)
             | Entry::Alert(_)
             | Entry::Changelog(_)

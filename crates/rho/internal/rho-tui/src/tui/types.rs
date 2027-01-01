@@ -519,8 +519,6 @@ pub(super) enum Entry {
     Assistant(AssistantEntry),
     /// By another than the person, in a talk with the bot.
     Said(super::bot_talk::Said),
-    /// A reaction whose target preceded the loaded window.
-    Reaction(super::bot_talk::Reaction),
     Reasoning(ReasoningEntry),
     Tool(ToolEntry),
     /// An A2UI surface, under the card of the `ui` call that showed it.

@@ -261,13 +261,10 @@ fn history_pages_keep_the_last_distinct_surface_call() {
         if !tail.is_empty() {
             app.show_surface(call("tail"), "s".into(), &tail, /*replayed*/ true);
         }
-        app.prepend_page(
-            vec![
-                page("create", vec![create.clone(), text("old")]),
-                page("edit", vec![text("edited")]),
-            ],
-            /*more*/ false,
-        );
+        app.prepend_page(vec![
+            page("create", vec![create.clone(), text("old")]),
+            page("edit", vec![text("edited")]),
+        ]);
         assert_eq!(
             app.surfaces.store.drawn_under("s").map(ToolCallId::as_str),
             expected

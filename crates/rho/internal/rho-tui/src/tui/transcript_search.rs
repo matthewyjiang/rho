@@ -157,18 +157,6 @@ impl TranscriptSearch {
         }
     }
 
-    pub(super) fn remove_rows(&mut self, rows: &Range<usize>) {
-        let adjust = |line: &mut usize| *line -= line.saturating_sub(rows.start).min(rows.len());
-        if let HistoryScroll::Manual { top_line } = &mut self.origin {
-            adjust(top_line);
-        }
-        adjust(&mut self.anchor_line);
-        for hit in &mut self.matches {
-            adjust(&mut hit.line);
-        }
-        self.searched = None;
-    }
-
     fn move_rows(&mut self, rows: isize) {
         if self.origin != HistoryScroll::Top {
             self.anchor_line = self.anchor_line.saturating_add_signed(rows);
