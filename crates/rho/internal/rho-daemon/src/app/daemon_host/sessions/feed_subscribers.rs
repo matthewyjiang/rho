@@ -34,11 +34,10 @@ impl Subscriber {
 /// far behind; `transcript` is what the session saved before the event's
 /// turn. Returns what a deferral may leave out of the event, if a client
 /// needed it.
-pub(super) fn send<'a>(
+pub(super) fn send(
     subscribers: &mut Vec<Subscriber>,
     event: &StreamEvent,
     transcript: &SavedTranscript,
-    live: impl Iterator<Item = &'a wire::SessionEvent> + Clone,
 ) -> Option<Deferrables> {
     let mut deferrables: Option<Deferrables> = None;
     // Thinned once for each deferral a client asked.
@@ -46,7 +45,7 @@ pub(super) fn send<'a>(
     subscribers.retain_mut(|subscriber| {
         let whole = subscriber
             .owed
-            .complete(&event.event, || transcript.surfaces(), live.clone())
+            .complete(&event.event, || transcript.surfaces())
             .and_then(within_message);
         let sent = match (whole, subscriber.deferral) {
             (Some(whole), deferral) => {

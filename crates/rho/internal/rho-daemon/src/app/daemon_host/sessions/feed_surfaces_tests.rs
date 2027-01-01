@@ -493,7 +493,7 @@ fn sent(
 ) -> Vec<wire::SessionEvent> {
     let transcript = &feed.state().transcript;
     let sent = events.iter().map(|event| {
-        owed.complete(event, || transcript.surfaces(), std::iter::empty())
+        owed.complete(event, || transcript.surfaces())
             .unwrap_or_else(|| event.clone())
     });
     sent.collect()
@@ -640,7 +640,8 @@ $/status = "before""#;
         got
     }
     enum Delivery {
-        Running,
+        Repeated,
+        Evicted,
         Live,
         Buffered,
         Saved,
@@ -651,7 +652,7 @@ $/status = "before""#;
         let sessions = sessions_in(&home);
         let session = load(&sessions, &root, Load::Saved).await;
         let mut branch = Branch::new();
-        if !matches!(delivery, Delivery::Running) {
+        if !matches!(delivery, Delivery::Repeated | Delivery::Evicted) {
             session
                 .feed
                 .end_turn(branch.save(&[("missing", FORM)], Caller::Model));
@@ -659,10 +660,15 @@ $/status = "before""#;
         session
             .feed
             .end_turn(branch.save(&[("held", FORM)], Caller::Model));
-        if matches!(delivery, Delivery::Running) {
-            session
-                .feed
-                .publish(live(&branch.host, "open", ("missing", FORM)));
+        let mut close = None;
+        if matches!(delivery, Delivery::Repeated | Delivery::Evicted) {
+            let [open, result] = live(&branch.host, "open", ("missing", FORM));
+            session.feed.publish([open]);
+            if matches!(delivery, Delivery::Repeated) {
+                close = Some(result);
+            } else {
+                session.feed.publish([result]);
+            }
         }
         session
             .feed
@@ -696,7 +702,7 @@ $/status = "before""#;
             }
         };
         apply(&mut ui, &initial);
-        if matches!(delivery, Delivery::Running) {
+        if matches!(delivery, Delivery::Repeated | Delivery::Evicted) {
             // The client kept its cursor but discarded the live form.
             assert!(ui.surface("missing").is_some());
             let _ = ui.process(&json!({"version":rho_a2ui::PROTOCOL_VERSION, "deleteSurface":{"surfaceId":"missing"}}));
@@ -728,7 +734,7 @@ $/status = "before""#;
                 query.after_entry = cursor.after_entry.clone();
                 session.feed.end_turn(branch.save(&updates, Caller::Model));
             }
-            Delivery::Running | Delivery::Buffered | Delivery::Live => {
+            Delivery::Repeated | Delivery::Evicted | Delivery::Buffered | Delivery::Live => {
                 query.params.after = Some(wire::Cursor {
                     stream: first.stream,
                     seq: cursor.params.seq,
@@ -746,15 +752,22 @@ $/status = "before""#;
             .unwrap()
             .response;
         assert_eq!(resumed.replay, wire::Replay::Tail);
-        let live = if matches!(delivery, Delivery::Running | Delivery::Live) {
-            publish()
-        } else {
-            0
-        };
-        apply(
-            &mut ui,
-            &receive(&mut events, resumed.replay_events + live).await,
-        );
+        let mut count = resumed.replay_events;
+        if let Some(result) = close {
+            session.feed.publish([result]);
+            count += 1;
+        }
+        if matches!(delivery, Delivery::Evicted) {
+            // Simulate eviction without sending a buffer's worth of filler over the wire.
+            session.feed.state().buffer = Default::default();
+        }
+        if matches!(
+            delivery,
+            Delivery::Repeated | Delivery::Evicted | Delivery::Live
+        ) {
+            count += publish();
+        }
+        apply(&mut ui, &receive(&mut events, count).await);
         let status = Pointer::parse("/status").unwrap();
         for id in ["missing", "held"] {
             assert_eq!(
@@ -768,7 +781,8 @@ $/status = "before""#;
         );
     };
     for delivery in [
-        Delivery::Running,
+        Delivery::Repeated,
+        Delivery::Evicted,
         Delivery::Live,
         Delivery::Buffered,
         Delivery::Saved,
