@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.43.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.42.0...rho-protocol-v1.43.0) (2027-01-01)
+
+
+### Features
+
+* **limits:** let paired frontends read direct provider limits ([#3464](https://github.com/matthewyjiang/rho/issues/3464)) ([d73532f](https://github.com/matthewyjiang/rho/commit/d73532fd438e89775949bcc7b74463a5f55161ab))
+* **mcp:** check whether a server key is stored without returning it ([#3453](https://github.com/matthewyjiang/rho/issues/3453)) ([846185f](https://github.com/matthewyjiang/rho/commit/846185f32a43e2f0d5f5f9c3a1761ec758bf9a70))
+* **process:** give background commands names and show their last output line ([#3456](https://github.com/matthewyjiang/rho/issues/3456)) ([84fb09e](https://github.com/matthewyjiang/rho/commit/84fb09ec702cf597874124ed7dfb6a0e32ee5239))
+* **protocol:** include prompt sources and offer full text in the session tree ([#3462](https://github.com/matthewyjiang/rho/issues/3462)) ([b93c04d](https://github.com/matthewyjiang/rho/commit/b93c04dabadcdc5af48991523d7fc6dc55865c5a))
+
+
+### Bug Fixes
+
+* **daemon:** restore missing surfaces when a client reconnects ([#3448](https://github.com/matthewyjiang/rho/issues/3448)) ([5a4cc2a](https://github.com/matthewyjiang/rho/commit/5a4cc2a3a5ebbd3f5fd4847805b3908a4154ad01))
+* **permissions:** check Auto when it is the default for a new session ([#3449](https://github.com/matthewyjiang/rho/issues/3449)) ([81f11ab](https://github.com/matthewyjiang/rho/commit/81f11ab70f9ba9b4fe403a2a9865abd1fdff1773))
+
 ## [1.42.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.41.0...rho-protocol-v1.42.0) (2027-01-01)
 
 

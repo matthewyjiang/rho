@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.40.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.39.2...rho-agent-tools-v2.40.0) (2027-01-01)
+
+
+### Features
+
+* **extensions:** let trusted Starlark scripts change shell commands before approval ([#3461](https://github.com/matthewyjiang/rho/issues/3461)) ([30ec3ee](https://github.com/matthewyjiang/rho/commit/30ec3ee918080461b1233d53e041254dd5b4c6b9))
+* **extensions:** move RTK out of the built-in shell tools ([#3469](https://github.com/matthewyjiang/rho/issues/3469)) ([2b73d38](https://github.com/matthewyjiang/rho/commit/2b73d38dc6c841e6ce00a46d024559850b523594))
+* **process:** give background commands names and show their last output line ([#3456](https://github.com/matthewyjiang/rho/issues/3456)) ([84fb09e](https://github.com/matthewyjiang/rho/commit/84fb09ec702cf597874124ed7dfb6a0e32ee5239))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.14.0 to 6.15.0
+    * rho-protocol bumped from 1.42.0 to 1.43.0
+
 ## [2.39.2](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.39.1...rho-agent-tools-v2.39.2) (2027-01-01)
 
 
