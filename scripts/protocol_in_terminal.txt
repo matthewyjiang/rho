@@ -127,6 +127,7 @@ rho/device/revokes/dismiss cli: rho machines dismiss
 rho/device/vouch cli: rho machines pair --all
 rho/extensions/list tui
 rho/extensions/setEnabled tui
+rho/extensions/setSetting tui
 rho/forge/act tui
 rho/forge/artifacts gap: showing a pull request's artifacts
 rho/forge/diff gap: reading what a pull request changes

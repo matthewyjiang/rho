@@ -272,6 +272,7 @@ const NEEDS_ANSWER: &[&str] = &[
     CONFIG_TABLE_SET,
     // An extension may run programs as the user before command approval.
     EXTENSIONS_SET_ENABLED,
+    EXTENSIONS_SET_SETTING,
     // A hook runs a command with the user's authority, outside any sandbox,
     // whenever its event fires, so a model must not add one for itself.
     HOOKS_CONFIG_SET,

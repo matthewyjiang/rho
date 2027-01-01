@@ -8,7 +8,7 @@
 //! and per-model prompts,
 //! `rho/skills/*`, the skills and the user's own,
 //! `rho/agents/*`, the agents and the user's agent files,
-//! `rho/extensions/*`, reviewing and approving extensions,
+//! `rho/extensions/*`, reviewing, approving and configuring extensions,
 //! `rho/plugins/*`, the agent plugins and managing them,
 //! `rho/shared/*`, a person's shared settings, and
 //! `rho/sync/*`, copying saved keys to another daemon sealed. The
@@ -557,6 +557,14 @@ pub trait SettingsService: Send + Sync {
         _params: ExtensionsSetEnabledParams,
     ) -> impl Future<Output = Result<ExtensionsListResponse, RpcError>> + Send {
         unsupported(EXTENSIONS_SET_ENABLED)
+    }
+
+    /// Set or reset one extension override. See [`EXTENSIONS_SET_SETTING`].
+    fn set_extension_setting(
+        &self,
+        _params: ExtensionsSetSettingParams,
+    ) -> impl Future<Output = Result<ExtensionsListResponse, RpcError>> + Send {
+        unsupported(EXTENSIONS_SET_SETTING)
     }
 
     /// Answers `rho/plugins/list`: the agent plugins a session would find.

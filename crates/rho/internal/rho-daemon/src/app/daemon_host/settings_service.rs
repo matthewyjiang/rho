@@ -382,6 +382,13 @@ impl SettingsService for DaemonHost {
         extension_inventory(move || rho_sessions::extensions::apply(params)).await
     }
 
+    async fn set_extension_setting(
+        &self,
+        params: ExtensionsSetSettingParams,
+    ) -> Result<ExtensionsListResponse, RpcError> {
+        extension_inventory(move || rho_sessions::extensions::set_setting(params)).await
+    }
+
     async fn list_plugins(
         &self,
         params: PluginsListParams,

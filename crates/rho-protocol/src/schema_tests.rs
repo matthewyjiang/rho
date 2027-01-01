@@ -46,6 +46,19 @@ fn every_wire_type_has_one_shape_in_both_directions() {
     );
 }
 
+// Covers: a client that forgets `value` must not erase a saved override.
+// Owner: protocol wire decoding; the schema's two directions alone cannot catch this.
+#[test]
+fn resetting_an_extension_setting_requires_explicit_null() {
+    let mut params = json!({"id": "user/rtk", "revision": "rev", "key": "verbose"});
+    assert!(serde_json::from_value::<ExtensionsSetSettingParams>(params.clone()).is_err());
+
+    params["value"] = Value::Null;
+    let reset = serde_json::from_value::<ExtensionsSetSettingParams>(params.clone()).unwrap();
+    assert_eq!(reset.value, None);
+    assert_eq!(serde_json::to_value(reset).unwrap(), params);
+}
+
 // Covers: the enums the schema marks open read every value they do not know
 // as `Unknown`, so clients generated from the schema and Rust clients accept
 // the same values. Owner: protocol schema.
