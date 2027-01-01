@@ -91,6 +91,19 @@ impl ReplayBuffer {
         self.events.iter().map(|buffered| &buffered.event)
     }
 
+    /// Live events not yet covered by the transcript, through the resume point.
+    pub(super) fn live(
+        &self,
+        after: Seq,
+        through: Seq,
+    ) -> impl Iterator<Item = &rho_protocol::SessionEvent> + Clone {
+        self.events
+            .iter()
+            .map(|buffered| &buffered.event)
+            .filter(move |event| event.seq > after && event.seq <= through)
+            .map(|event| &event.event)
+    }
+
     pub(super) fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Buffered> {
         self.events.iter_mut()
     }

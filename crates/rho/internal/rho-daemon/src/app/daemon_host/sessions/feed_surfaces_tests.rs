@@ -493,7 +493,7 @@ fn sent(
 ) -> Vec<wire::SessionEvent> {
     let transcript = &feed.state().transcript;
     let sent = events.iter().map(|event| {
-        owed.complete(event, || transcript.surfaces())
+        owed.complete(event, || transcript.surfaces(), std::iter::empty())
             .unwrap_or_else(|| event.clone())
     });
     sent.collect()
@@ -640,6 +640,7 @@ $/status = "before""#;
         got
     }
     enum Delivery {
+        Running,
         Live,
         Buffered,
         Saved,
@@ -650,12 +651,19 @@ $/status = "before""#;
         let sessions = sessions_in(&home);
         let session = load(&sessions, &root, Load::Saved).await;
         let mut branch = Branch::new();
-        session
-            .feed
-            .end_turn(branch.save(&[("missing", FORM)], Caller::Model));
+        if !matches!(delivery, Delivery::Running) {
+            session
+                .feed
+                .end_turn(branch.save(&[("missing", FORM)], Caller::Model));
+        }
         session
             .feed
             .end_turn(branch.save(&[("held", FORM)], Caller::Model));
+        if matches!(delivery, Delivery::Running) {
+            session
+                .feed
+                .publish(live(&branch.host, "open", ("missing", FORM)));
+        }
         session
             .feed
             .publish([super::super::tests::notice("connected")]);
@@ -688,6 +696,11 @@ $/status = "before""#;
             }
         };
         apply(&mut ui, &initial);
+        if matches!(delivery, Delivery::Running) {
+            // The client kept its cursor but discarded the live form.
+            assert!(ui.surface("missing").is_some());
+            let _ = ui.process(&json!({"version":rho_a2ui::PROTOCOL_VERSION, "deleteSurface":{"surfaceId":"missing"}}));
+        }
         assert!(ui.surface("missing").is_none());
         let name = Pointer::parse("/name").unwrap();
         ui.surface_mut("held")
@@ -715,7 +728,7 @@ $/status = "before""#;
                 query.after_entry = cursor.after_entry.clone();
                 session.feed.end_turn(branch.save(&updates, Caller::Model));
             }
-            Delivery::Buffered | Delivery::Live => {
+            Delivery::Running | Delivery::Buffered | Delivery::Live => {
                 query.params.after = Some(wire::Cursor {
                     stream: first.stream,
                     seq: cursor.params.seq,
@@ -733,7 +746,7 @@ $/status = "before""#;
             .unwrap()
             .response;
         assert_eq!(resumed.replay, wire::Replay::Tail);
-        let live = if matches!(delivery, Delivery::Live) {
+        let live = if matches!(delivery, Delivery::Running | Delivery::Live) {
             publish()
         } else {
             0
@@ -754,7 +767,12 @@ $/status = "before""#;
             Some(&json!("draft"))
         );
     };
-    for delivery in [Delivery::Live, Delivery::Buffered, Delivery::Saved] {
+    for delivery in [
+        Delivery::Running,
+        Delivery::Live,
+        Delivery::Buffered,
+        Delivery::Saved,
+    ] {
         tokio::time::timeout(TEST_BUDGET, check(delivery))
             .await
             .unwrap();

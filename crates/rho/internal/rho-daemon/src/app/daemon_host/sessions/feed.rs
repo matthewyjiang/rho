@@ -928,7 +928,12 @@ impl FeedState {
         let event = pushed.into_stream(seq);
         // Worked out now only if a client thins it, and kept; else the
         // first read by ref works it out, and keeps it.
-        let deferrables = subscribers::send(&mut self.subscribers, &event, &self.transcript);
+        let deferrables = subscribers::send(
+            &mut self.subscribers,
+            &event,
+            &self.transcript,
+            self.buffer.live(self.turn_start, self.last),
+        );
         let evicted = self.buffer.push(event, bytes, deferrables);
         if evicted.is_some_and(|seq| seq > self.turn_start) && !self.turn_start_evicted {
             self.turn_start_evicted = true;

@@ -87,6 +87,7 @@ impl FeedState {
             if let Some(cursor) = resume.after.filter(|cursor| self.resumes(cursor)) {
                 if let Some(known) = resume.known_surfaces {
                     owed = self.transcript.owed_surfaces(self.transcript.len(), known);
+                    owed.include_live(self.buffer.live(self.turn_start, cursor.seq), known);
                 }
                 let tail = self.buffered_after(cursor.seq, &mut owed);
                 let events = ReplayEvents {
@@ -202,8 +203,12 @@ impl FeedState {
             .collect();
         if !owed.is_empty() {
             let saved = self.transcript.surfaces();
+            let live = self.buffer.live(self.turn_start, seq);
             for event in &mut tail {
-                if let Some(whole) = owed.replayed(&event.event, &saved).and_then(within_message) {
+                if let Some(whole) = owed
+                    .replayed(&event.event, &saved, live.clone())
+                    .and_then(within_message)
+                {
                     event.event = whole;
                 }
             }

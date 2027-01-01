@@ -196,7 +196,7 @@ impl WholeSurfaces {
         if !self.first.contains_key(shown.surface) {
             let first = FirstCall {
                 call: call.clone(),
-                messages: self.saved.whole_after(&shown),
+                messages: self.saved.whole_after(&shown, std::iter::empty()),
             };
             self.first.insert(shown.surface.to_owned(), first);
         }
@@ -207,26 +207,46 @@ impl WholeSurfaces {
 }
 
 impl OwedSurfaces {
+    /// A cursor can also cover a surface made since the last save. Remember
+    /// only its ID; read the messages from the buffer when needed.
+    pub fn include_live<'a>(
+        &mut self,
+        live: impl Iterator<Item = &'a WireEvent>,
+        known: &BTreeSet<String>,
+    ) {
+        for shown in live.filter_map(Shown::of) {
+            if !known.contains(shown.surface) && shown.messages.iter().any(creates) {
+                self.owed.insert(shown.surface.to_owned());
+            }
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.owed.is_empty() && self.running.is_empty()
     }
 
     /// `event`, the next of the turn under way that the client's replay
     /// ends with, as [`WholeSurfaces::complete`] sends a saved one.
-    pub fn replayed(&mut self, event: &WireEvent, saved: &SavedSurfaces) -> Option<WireEvent> {
-        self.take(event, |shown| saved.whole_after(shown))
+    pub fn replayed<'a>(
+        &mut self,
+        event: &WireEvent,
+        saved: &SavedSurfaces,
+        live: impl Iterator<Item = &'a WireEvent>,
+    ) -> Option<WireEvent> {
+        self.take(event, |shown| saved.whole_after(shown, live))
     }
 
     /// `event`, the next live one, with its surface whole if the client is
     /// owed it; `None` when it goes as it is. The client may have got the
     /// surface from a page of history, so the messages delete it first.
-    pub fn complete(
+    pub fn complete<'a>(
         &mut self,
         event: &WireEvent,
         saved: impl FnOnce() -> SavedSurfaces,
+        live: impl Iterator<Item = &'a WireEvent>,
     ) -> Option<WireEvent> {
         self.take(event, |shown| {
-            let mut whole = saved().whole_after(shown)?;
+            let mut whole = saved().whole_after(shown, live)?;
             if whole.first().is_some_and(creates) {
                 whole.insert(0, deletion(shown.surface));
             }
@@ -285,7 +305,11 @@ impl SavedSurfaces {
     /// call: only its deletion when the call left none. `None` when the
     /// call's own messages start it anew, nothing before them made it, or it
     /// does not fit a message, as [`whole_surface`] says.
-    fn whole_after(&self, shown: &Shown<'_>) -> Option<Vec<Value>> {
+    fn whole_after<'a>(
+        &self,
+        shown: &Shown<'_>,
+        live: impl Iterator<Item = &'a WireEvent>,
+    ) -> Option<Vec<Value>> {
         let call = &shown.update.id;
         if shown
             .messages
@@ -294,6 +318,18 @@ impl SavedSurfaces {
         {
             return None;
         }
+        // An open and its result carry the same messages. Apply each call
+        // once, in the order the client first saw it.
+        let mut seen = HashSet::new();
+        let pending: Vec<_> = live
+            .filter_map(Shown::of)
+            .filter(|prior| {
+                prior.surface == shown.surface
+                    && &prior.update.id != call
+                    && seen.insert(&prior.update.id)
+            })
+            .map(|prior| prior.messages)
+            .collect();
         // Newest first.
         let calls = self
             .0
@@ -306,9 +342,10 @@ impl SavedSurfaces {
         let saved = calls.clone().position(|saved| saved.call == call.as_str());
         let before = saved.map_or(0, |at| at + 1);
         let mut shaped = vec![shown.messages];
-        for earlier in calls.skip(before) {
-            shaped.push(earlier.messages);
-            if earlier.messages.iter().any(creates) {
+        let saved = calls.skip(before).map(|prior| prior.messages);
+        for earlier in pending.into_iter().rev().chain(saved) {
+            shaped.push(earlier);
+            if earlier.iter().any(creates) {
                 return whole_surface(shown.surface, shaped.into_iter().rev().flatten());
             }
         }
