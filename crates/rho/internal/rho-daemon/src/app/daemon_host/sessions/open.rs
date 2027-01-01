@@ -716,17 +716,11 @@ async fn open_runtime(
             .or(*chosen_mode)
             .unwrap_or(config.permission_mode);
         config.permission_mode = mode;
-        if let Some(cap) = cap.filter(|cap| !cap.allows(mode)) {
-            // A mode above the cap need not be runnable. Use the same choice
-            // as admission, before starting any of that mode's tools.
-            let available = rho_sessions::app::session_options::permission_modes(mode, &config);
-            let modes = available
-                .into_iter()
-                .filter_map(|mode| PermissionMode::try_from(mode).ok());
-            config.permission_mode = cap
-                .0
-                .closest_at_least_as_strict(modes)
-                .expect("Rho always offers Plan");
+        // Only Auto needs setup before the session can open. Every mode
+        // below it is available. Leave other limits to hold_to_cap and
+        // hold_to_asked: a linked machine asks for an exact mode.
+        if let Some(cap) = cap.filter(|cap| mode == PermissionMode::Auto && !cap.allows(mode)) {
+            config.permission_mode = cap.0;
             lowered = true;
         }
     }
