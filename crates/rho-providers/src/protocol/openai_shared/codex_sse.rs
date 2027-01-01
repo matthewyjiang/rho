@@ -325,9 +325,8 @@ impl CodexSseState {
     /// assistant turn (models do this when told to end their turn and wait),
     /// so it is retryable like every other protocol's empty turn. A steered
     /// `response.incomplete` stays permanent because a retry would replay the
-    /// pre-steer request. An answer
-    /// the provider ended before it held anything fails with that reason: the
-    /// same request would end the same way.
+    /// pre-steer request. An answer the provider ended before it held anything
+    /// fails with that reason: the same request would end the same way.
     ///
     /// Includes only structural fields (ids, statuses, item/event types). Does
     /// not attach raw SSE payloads or item bodies, which may carry user data.

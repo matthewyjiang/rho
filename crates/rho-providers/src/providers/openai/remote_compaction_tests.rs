@@ -232,6 +232,22 @@ async fn compact_with_http_malformed_retry_response_preserves_failed_attempts() 
     );
 }
 
+// Covers: a completed item alone cannot replace history, even if a gateway appends [DONE].
+// Owner: OpenAI native compaction stream
+#[tokio::test]
+async fn compact_item_without_response_end_cannot_replace_history() {
+    let item = json!({"type":"response.output_item.done", "output_index":0,
+        "item":{"id":"cmp_1", "type":"compaction", "encrypted_content":"blob"}});
+    let response = http::Response::new(format!("data: {item}\n\ndata: [DONE]\n\n"));
+    let error = crate::providers::send_stream::collect_codex_sse_output_items(response.into())
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        crate::model::ModelError::StreamFailedAfterOutput { .. }
+    ));
+}
+
 // Covers: Codex trigger compaction parses the streamed compaction item and
 // keeps system plus recent user turns, since the server returns no users.
 // Owner: OpenAI native compaction wire
