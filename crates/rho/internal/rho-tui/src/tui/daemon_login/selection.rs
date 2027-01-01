@@ -8,11 +8,12 @@ use rho_providers::{
 pub(in crate::tui) enum LoginModel {
     Listed(String),
     Choose,
+    Ambiguous,
     Empty,
     Missing,
 }
 
-pub(super) fn after_login(
+pub(in crate::tui) fn after_login(
     target: &LoginTarget,
     lists: &[ModelListRefresh],
     available: &[String],
@@ -34,11 +35,12 @@ pub(super) fn after_login(
     }
     // The daemon can have listed on a different active profile. Its report
     // names the provider but not which of those profiles it used.
-    if provider
-        .auth_modes()
-        .any(|mode| mode.id != target.auth && available.iter().any(|auth| auth == mode.id))
-    {
-        return LoginModel::Choose;
+    if provider.auth_modes().any(|mode| {
+        mode.id != rho_providers::provider::KEYLESS_AUTH
+            && mode.id != target.auth
+            && available.iter().any(|auth| auth == mode.id)
+    }) {
+        return LoginModel::Ambiguous;
     }
     match default_model_for_provider(&target.provider) {
         Some(model) if provider.default_model == Some(model.as_str()) => LoginModel::Listed(model),

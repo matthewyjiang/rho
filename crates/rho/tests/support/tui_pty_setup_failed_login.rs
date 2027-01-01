@@ -217,3 +217,45 @@ fn a_refused_key_puts_back_the_address_a_host_had() {
         tui.quit_with_ctrl_c().unwrap();
     }
 }
+
+// Covers: without list access a saved key must still lead to the exact model
+// the user names, not another login or an automatic catalog choice.
+// Owner: terminal first-run model selection; the PTY proxy refuses discovery.
+#[test]
+fn setup_accepts_a_manual_model_when_discovery_is_offline() {
+    let home = IsolatedHome::new().unwrap();
+    std::fs::write(
+        &home.config_path,
+        "web_search.mode = \"off\"\n[behavior]\ncredential_store = \"file\"\n",
+    )
+    .unwrap();
+    let mut plan = RhoLaunchPlan::matrix(
+        PathBuf::from(env!("CARGO_BIN_EXE_rho")),
+        &home,
+        PtySize { rows: 16, cols: 44 },
+    );
+    // Matrix mode seeds a fresh OpenAI catalog, which must reject an unlisted name.
+    plan.env.retain(|(key, _)| key != "RHO_TUI_TEST_MODE");
+    let mut tui = PtyHarness::spawn_named(&plan, "setup_manual_model").unwrap();
+    tui.wait_for_text(PROVIDERS, STEP).unwrap();
+    enter(&mut tui, "openai", "Select OpenAI login method");
+    tui.inject_key(&Key::Enter).unwrap();
+    tui.wait_for_text("enter OpenAI API key", STEP).unwrap();
+    tui.type_text("offline-key").unwrap();
+    tui.inject_key(&Key::Enter).unwrap();
+    tui.wait_for_text("Enter a model name", STEP).unwrap();
+    tui.assert_screen_contains("Skip for now").unwrap();
+    for key in [Key::Down, Key::Down, Key::Enter] {
+        tui.inject_key(&key).unwrap();
+    }
+    tui.wait_for_text("Model name for OpenAI", STEP).unwrap();
+    enter(&mut tui, "private-model", "Type a message");
+    tui.wait_for_text("private-model", STEP).unwrap();
+    let saved = std::fs::read_to_string(&home.config_path)
+        .unwrap()
+        .parse::<toml::Table>()
+        .unwrap();
+    assert_eq!(saved["model"]["provider"].as_str(), Some("openai"));
+    assert_eq!(saved["model"]["model"].as_str(), Some("private-model"));
+    assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
+}

@@ -43,6 +43,8 @@ This is still the interactive TUI. Use [`rho run`](/automation-cli) when you wan
 
 Rho streams the assistant response as it works. Tool use appears inline so you can see commands, file reads, and edits as they happen. For persisted history and resume behavior, see [sessions](/sessions).
 
+On first launch, sign in and choose a model. If the provider returns no models or Rho can't load them, **Try again** asks only that provider for its list. **Use another provider** goes back to sign-in. If your key can run models but can't list them, choose **Enter a model name** and type the exact model ID, without the provider prefix. Rho can't verify it. Manual entry is for a new session without a configured model or a usable list. **Skip for now** leaves the model unset. Later, use `/refresh-models` to refresh all signed-in providers, then `/model` to choose one.
+
 If you need auth or a model first, use `/login` and `/model`, or follow [getting started](/getting-started).
 
 ## Everyday controls

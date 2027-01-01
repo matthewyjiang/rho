@@ -309,10 +309,12 @@ impl App {
         }
         self.command_refresh.options_shown();
         self.refresh_open_config_page();
-        // First-run setup's model step opened on the model the session had:
-        // one it moved to since, as after signing in to another provider,
-        // is the one Enter should confirm.
-        if model_changed && self.setup_step() == Some(super::setup_screen::SetupStep::ChooseModel) {
+        // Only the general setup list follows the session. A provider's
+        // post-login picker belongs to that login, even after a retry.
+        if model_changed
+            && self.setup_step() == Some(super::setup_screen::SetupStep::ChooseModel)
+            && self.setup_login().is_none()
+        {
             self.show_setup_model_picker();
         }
     }
@@ -505,7 +507,11 @@ impl App {
                     self.set_status("model switch rejected");
                     return Ok(None);
                 }
-                self.request_model_switch(SwitchRequest::to(model), trigger)
+                let auth = self
+                    .setup_login()
+                    .filter(|t| t.provider == model.provider)
+                    .map(|t| t.auth.clone());
+                self.request_model_switch(SwitchRequest { model, auth }, trigger)
                     .map(Some)
             }
             Err(error) => {
