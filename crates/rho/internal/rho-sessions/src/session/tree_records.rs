@@ -4,7 +4,6 @@
 use std::{
     collections::HashMap,
     fs::File,
-    hash::{DefaultHasher, Hasher},
     io::{Read, Seek, SeekFrom},
     path::Path,
     sync::Arc,
@@ -23,18 +22,11 @@ use crate::session::{
 pub(in crate::session) struct Span {
     offset: u64,
     length: usize,
-    fingerprint: u64,
 }
 
 impl Span {
-    pub(in crate::session) fn new(offset: u64, bytes: &[u8]) -> Self {
-        let mut hash = DefaultHasher::new();
-        hash.write(bytes);
-        Self {
-            offset,
-            length: bytes.len(),
-            fingerprint: hash.finish(),
-        }
+    pub(in crate::session) fn new(offset: u64, length: usize) -> Self {
+        Self { offset, length }
     }
 }
 
@@ -251,12 +243,7 @@ impl RecordReader {
         file.read_exact(bytes)
             .context("could not read this part of the session")?;
         match serde_json::from_slice(bytes).context("could not read this part of the session")? {
-            SessionEntry::Node { node }
-                if node.id == *id
-                    && Span::new(span.offset, bytes).fingerprint == span.fingerprint =>
-            {
-                Ok(node)
-            }
+            SessionEntry::Node { node } if node.id == *id => Ok(node),
             _ => anyhow::bail!("the session file changed while reading this part of its history"),
         }
     }

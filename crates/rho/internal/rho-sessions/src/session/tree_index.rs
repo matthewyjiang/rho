@@ -64,7 +64,7 @@ impl SessionTree {
             let inserted = matches!(entry, SessionEntry::Node { .. });
             self.apply_entry(entry, expected_session_id, &mut insert)?;
             if inserted {
-                self.note_record(Span::new(start, &line));
+                self.note_record(Span::new(start, line.len()));
             }
         }
         Ok(())

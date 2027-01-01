@@ -483,8 +483,8 @@ fn a_branch_selection_cannot_overtake_a_save() -> anyhow::Result<()> {
     Ok(())
 }
 
-// Covers: a saved row replaced in place between planning and reading must
-// not inject a different prompt under the same node id.
+// Covers: a replaced file must not supply another node at the same
+// offset when reading a prepared selection.
 // Owner: session record reader.
 #[test]
 fn a_changed_record_cannot_supply_an_old_branch() -> anyhow::Result<()> {
@@ -497,7 +497,11 @@ fn a_changed_record_cannot_supply_an_old_branch() -> anyhow::Result<()> {
     let tree = session.session_tree()?;
     let plan = tree.restore_plan(&target)?;
     let file = std::fs::read_to_string(session.path())?;
-    std::fs::write(session.path(), file.replace("first prompt", "other prompt"))?;
+    let other = tree.active_leaf_id().unwrap();
+    std::fs::write(
+        session.path(),
+        file.replacen(&target.to_string(), &other.to_string(), 1),
+    )?;
     assert!(plan
         .read()
         .unwrap_err()

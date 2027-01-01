@@ -569,7 +569,7 @@ impl Session {
         cursor.valid_len = Some(previous_len + serialized.len() as u64);
         Ok(super::tree::Span::new(
             previous_len + u64::from(needs_separator),
-            &serialized[usize::from(needs_separator)..],
+            serialized.len() - usize::from(needs_separator),
         ))
     }
 
