@@ -26,6 +26,15 @@ impl super::Sessions {
 }
 
 impl LoadedSession {
+    pub(in crate::app::daemon_host::sessions) fn refresh_queue(&self) {
+        self.feed.update_queue(|| {
+            let movable = self
+                .native_processes()
+                .is_some_and(|manager| manager.can_hand_over());
+            self.queue.listed_with(movable)
+        });
+    }
+
     /// Changes the queue and tells the session's clients what waits now,
     /// and what that makes of its activity.
     pub(super) fn change_queue<T>(&self, change: impl FnOnce(&Queue) -> T) -> T {
@@ -37,7 +46,7 @@ impl LoadedSession {
         if steers_now != steers {
             self.jobs.note_queued_steers(&self.job, steers_now);
         }
-        self.feed.update_queue(|| self.queue.listed());
+        self.refresh_queue();
         self.queue.moved.notify_waiters();
         self.jobs.work_moved(&self.job);
         self.report_activity();

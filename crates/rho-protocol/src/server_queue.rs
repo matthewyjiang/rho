@@ -1,6 +1,6 @@
 //! `rho/session/queue/*`: the [`QueueService`] that answers them, which
 //! [`crate::HostService::queue`] hands out. Kept apart from
-//! [`crate::server_calls`] so both methods sit behind one
+//! [`crate::server_calls`] so the methods sit behind one
 //! [`crate::server_calls::ServiceCall`] variant.
 
 use std::future::Future;
@@ -40,6 +40,15 @@ pub trait QueueService: Send + Sync {
         unsupported(SESSION_QUEUE_REMOVE)
     }
 
+    /// Handles `rho/session/queue/sendNow` for a person's client.
+    fn send_now(
+        &self,
+        params: SessionQueueMessageParams,
+    ) -> impl Future<Output = Result<SessionQueueSendNowResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_QUEUE_SEND_NOW)
+    }
+
     /// Handles `rho/session/cancel` for one turn
     /// ([`SessionCancelQuery::turn`]), or refuses it with
     /// [`ErrorCode::InvalidParams`] rather than stop another. Without a turn
@@ -62,6 +71,7 @@ pub trait QueueService: Send + Sync {
 pub(crate) enum QueueCall {
     Read(SessionQueueMessageParams),
     Remove(SessionQueueMessageParams),
+    SendNow(SessionQueueMessageParams),
 }
 
 impl QueueCall {
@@ -74,6 +84,9 @@ impl QueueCall {
         match method {
             SESSION_QUEUE_READ => decode_params::<SessionQueueRead>(params).map(Self::Read),
             SESSION_QUEUE_REMOVE => decode_params::<SessionQueueRemove>(params).map(Self::Remove),
+            SESSION_QUEUE_SEND_NOW => {
+                decode_params::<SessionQueueSendNow>(params).map(Self::SendNow)
+            }
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -84,7 +97,7 @@ impl QueueCall {
     /// The session whose queue the call is about.
     pub(crate) fn session(&self) -> &SessionId {
         match self {
-            Self::Read(params) | Self::Remove(params) => &params.session,
+            Self::Read(params) | Self::Remove(params) | Self::SendNow(params) => &params.session,
         }
     }
 
@@ -94,6 +107,9 @@ impl QueueCall {
         match self {
             Self::Read(params) => answer::<SessionQueueRead, _>(|| {
                 queue.read(SessionQueueMessageParams { role, ..params })
+            }),
+            Self::SendNow(params) => answer::<SessionQueueSendNow, _>(|| {
+                queue.send_now(SessionQueueMessageParams { role, ..params })
             }),
             Self::Remove(params) => answer::<SessionQueueRemove, _>(|| {
                 queue.remove(SessionQueueMessageParams { role, ..params })
@@ -110,6 +126,9 @@ impl QueueCall {
         match self {
             Self::Read(params) => {
                 answer::<SessionQueueRead, _>(|| linked.read_queued(peer, params))
+            }
+            Self::SendNow(_) => {
+                answer::<SessionQueueSendNow, _>(|| unsupported(SESSION_QUEUE_SEND_NOW))
             }
             Self::Remove(params) => {
                 answer::<SessionQueueRemove, _>(|| linked.remove_queued(peer, params))

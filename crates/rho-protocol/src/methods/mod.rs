@@ -53,6 +53,7 @@
 //! | [`SESSION_PROMPT_SENT`] | [`SessionPromptSentParams`] | [`SessionPromptSentResponse`] |
 //! | [`SESSION_QUEUE_READ`] | [`SessionQueueMessageParams`] | [`SessionQueueReadResponse`] |
 //! | [`SESSION_QUEUE_REMOVE`] | [`SessionQueueMessageParams`] | [`SessionQueueRemoveResponse`] |
+//! | [`SESSION_QUEUE_SEND_NOW`] | [`SessionQueueMessageParams`] | [`SessionQueueSendNowResponse`] |
 //! | [`SESSION_CANCEL`] | [`SessionCancelQuery`]: [`SessionCancelParams`], with the turn it is for beside it | [`SessionCancelResponse`] |
 //! | [`SESSION_STEER`] | [`SessionSteerQuery`]: [`SessionSteerParams`], with attachments and its sender beside it | [`SessionSteerResponse`] |
 //! | [`SESSION_UNSTEER`] | [`SessionUnsteerParams`] | [`SessionUnsteerResponse`] |
@@ -617,6 +618,7 @@ protocol! {
         SessionPromptSent = SESSION_PROMPT_SENT: SessionPromptSentParams => SessionPromptSentResponse,
         SessionQueueRead = SESSION_QUEUE_READ: SessionQueueMessageParams => SessionQueueReadResponse,
         SessionQueueRemove = SESSION_QUEUE_REMOVE: SessionQueueMessageParams => SessionQueueRemoveResponse,
+        SessionQueueSendNow = SESSION_QUEUE_SEND_NOW: SessionQueueMessageParams => SessionQueueSendNowResponse,
         // NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.
         SessionCancel = SESSION_CANCEL: SessionCancelParams as SessionCancelQuery => SessionCancelResponse,
         // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key, expected_turn and max_permission_mode to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.

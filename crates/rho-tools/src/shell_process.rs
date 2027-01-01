@@ -6,8 +6,8 @@
 
 use crate::cancellation::RunCancellation;
 use crate::long_command::{
-    split_still_running, still_running_line, CommandTree, HandOver, LongCommand, LongCommandOutput,
-    RecentReads,
+    split_still_running, still_running_line, CommandTree, HandOver, HandOverReason, LongCommand,
+    LongCommandOutput, RecentReads,
 };
 use crate::long_text::{most_start, streams_within, LongText};
 use crate::process_env::apply_process_environment;
@@ -262,15 +262,12 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
     let start = Instant::now();
     let max_output_bytes = limits.max_output_bytes();
     let timeout = limits.timeout();
-    // A timeout that comes no later than the hand-over ends the command first.
-    let mut hand_over =
-        hand_over.filter(|to| timeout.is_none_or(|timeout| timeout > to.rule.after));
+    let mut hand_over = hand_over;
+    let mut transfer = Box::pin(HandOver::when(hand_over.as_ref(), timeout));
     let mut streams = StreamSession::attach(&mut child, max_output_bytes);
     if hand_over.is_some() {
         streams.recent = Some(RecentReads::new(max_output_bytes));
     }
-    let hand_over_at = hand_over.as_ref().map(|to| to.rule.after);
-    let mut hand_over_sleep = Box::pin(tokio::time::sleep(hand_over_at.unwrap_or(Duration::MAX)));
     let mut timeout_sleep = Box::pin(tokio::time::sleep(timeout.unwrap_or(Duration::MAX)));
     let mut update_tick = tokio::time::interval(UPDATE_INTERVAL);
     update_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -279,6 +276,7 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
     let status = loop {
         tokio::select! {
             () = cancellation.cancelled() => {
+                drop(transfer);
                 supervisor.kill();
                 let _ = child.start_kill();
                 let _ = child.wait().await;
@@ -294,14 +292,19 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                     on_update(vec![running_content(&streams.stdout, &streams.stderr)]);
                 }
             }
-            () = &mut hand_over_sleep, if hand_over.is_some() => {
+            reason = &mut transfer, if hand_over.is_some() => {
                 // A command that has just ended, or was just cancelled, is
                 // told as that.
                 if let Some(status) = child.try_wait()? {
                     break Some(status);
                 }
                 if cancellation.is_cancelled() {
+                    hand_over = None;
                     continue;
+                }
+                let deadline = timeout.map(|_| timeout_sleep.deadline());
+                if deadline.is_some_and(|at| at <= tokio::time::Instant::now()) {
+                    break None;
                 }
                 let Some(HandOver { rule, command, title, after }) = hand_over.take() else {
                     continue;
@@ -312,17 +315,22 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                 let notes = if let Some(after) = after {
                     let result = crate::CommandResult::handed_over(streams.retained_bytes);
                     tokio::select! {
-                        notes = shell_command_hooks::notes(after.as_ref(), result, max_output_bytes) => notes,
+                        biased;
                         () = cancellation.cancelled() => {
                             supervisor.kill();
                             let _ = child.kill().await;
                             return Err(ToolError::Cancelled);
                         }
                         _ = &mut timeout_sleep, if timeout.is_some() => break None,
+                        notes = shell_command_hooks::notes(after.as_ref(), result, max_output_bytes) => notes,
                     }
                 } else {
                     None
                 };
+                // The callback itself may have used the last of the budget.
+                if deadline.is_some_and(|at| at <= tokio::time::Instant::now()) {
+                    break None;
+                }
                 // Nothing awaits from here on: the command has one owner.
                 let (output, reads) = streams.hand_over();
                 let command = LongCommand {
@@ -332,9 +340,8 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                     #[cfg(windows)]
                     job: supervisor.let_go(),
                     started: start,
-                    timeout: timeout.map(|_| {
-                        timeout_sleep.deadline().saturating_duration_since(tokio::time::Instant::now())
-                    }),
+                    deadline,
+                    timeout: deadline.map(|at| at.saturating_duration_since(tokio::time::Instant::now())),
                     output: reads,
                     note: notes.clone(),
                 };
@@ -344,7 +351,7 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                 let run = still_running_result(
                     &output,
                     process_id,
-                    rule.after,
+                    reason,
                     start.elapsed(),
                     max_output_bytes,
                 )?;
@@ -354,6 +361,7 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
         }
     };
 
+    drop(transfer);
     supervisor.kill();
     if status.is_none() {
         let _ = child.kill().await;
@@ -403,7 +411,7 @@ fn encode_error(error: serde_json::Error) -> ToolError {
 fn still_running_result(
     output: &CollectedOutput,
     process_id: String,
-    after: Duration,
+    reason: HandOverReason,
     elapsed: Duration,
     max_output_bytes: usize,
 ) -> Result<crate::Rendered<ShellOutcome>, ToolError> {
@@ -411,7 +419,8 @@ fn still_running_result(
         &so_far(&output.stdout, &output.stdout_tail),
         &so_far(&output.stderr, &output.stderr_tail),
         ShellFooter::StillRunning {
-            after,
+            reason,
+            elapsed,
             process_id: &process_id,
         },
         max_output_bytes,
@@ -770,7 +779,8 @@ enum ShellFooter<'a> {
     },
     /// The command goes on as `process_id`.
     StillRunning {
-        after: Duration,
+        reason: HandOverReason,
+        elapsed: Duration,
         process_id: &'a str,
     },
 }
@@ -803,8 +813,12 @@ fn format_shell_output(stdout: &str, stderr: &str, footer: ShellFooter<'_>) -> S
             "time: {}  exit code: {code}",
             format_elapsed(elapsed)
         )),
-        ShellFooter::StillRunning { after, process_id } => {
-            sections.push(still_running_line(after, process_id));
+        ShellFooter::StillRunning {
+            reason,
+            elapsed,
+            process_id,
+        } => {
+            sections.push(still_running_line(reason, elapsed, process_id));
         }
     }
     sections.join("\n\n")

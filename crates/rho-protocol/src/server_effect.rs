@@ -208,7 +208,7 @@ impl QueueCall {
     fn effect(&self) -> Effect {
         match self {
             Self::Read(_) => Effect::Reads,
-            Self::Remove(_) => Effect::Changes,
+            Self::Remove(_) | Self::SendNow(_) => Effect::Changes,
         }
     }
 }

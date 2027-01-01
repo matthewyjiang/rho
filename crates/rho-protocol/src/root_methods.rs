@@ -788,6 +788,7 @@ pub use crate::methods::SessionQueue;
 pub use crate::methods::SessionQueueMessageParams;
 pub use crate::methods::SessionQueueReadResponse;
 pub use crate::methods::SessionQueueRemoveResponse;
+pub use crate::methods::SessionQueueSendNowResponse;
 pub use crate::methods::SessionRef;
 pub use crate::methods::SessionRenameParams;
 pub use crate::methods::SessionRenameResponse;

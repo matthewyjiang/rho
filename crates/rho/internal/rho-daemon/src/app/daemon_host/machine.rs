@@ -380,6 +380,21 @@ impl rho_protocol::QueueService for Machine {
             .await
     }
 
+    async fn send_now(
+        &self,
+        params: SessionQueueMessageParams,
+    ) -> Result<rho_protocol::SessionQueueSendNowResponse, RpcError> {
+        if !params.from_person() {
+            return Err(RpcError::new(
+                rho_protocol::ErrorCode::InvalidParams,
+                "only a person can send now",
+            ));
+        }
+        self.sessions()?
+            .send_now(&params.session, &params.turn)
+            .await
+    }
+
     async fn stop_turn(
         &self,
         params: rho_protocol::SessionCancelParams,

@@ -178,7 +178,7 @@ impl QueueCall {
     fn answers(&self) -> Answers {
         match self {
             // The queue's own file and memory, whatever the session's turn does.
-            Self::Read(_) | Self::Remove(_) => Answers::Promptly,
+            Self::Read(_) | Self::Remove(_) | Self::SendNow(_) => Answers::Promptly,
         }
     }
 }

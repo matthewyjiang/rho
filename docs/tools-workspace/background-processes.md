@@ -53,6 +53,11 @@ again. The call returns the output so far, that the command still runs, and its
 background work, `poll` and `stop` reach it, and its end is delivered to the
 agent.
 
+A client can also request **Send now** for a message waiting to steer the
+turn. That moves the shell commands running now to the background early,
+including ones inside `codemode`. The script and other tools still run to
+completion. In a bot's private chat, your steer does this automatically.
+
 - **A command that prints nothing for 30 minutes** after that is reported to the
   agent once, so that it can check or stop it. Tasks started with `process` are
   never reported this way.

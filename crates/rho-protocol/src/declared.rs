@@ -336,6 +336,8 @@ const NEEDS_ANSWER: &[&str] = &[
     SESSION_EXPORT_CLOSE,
     SESSION_EXPORT_READ,
     SESSION_HOLD,
+    // Only the person can move running tools aside for their message.
+    SESSION_QUEUE_SEND_NOW,
     // Following a starter can loosen the mode of future children.
     SESSION_STARTED_INHERIT,
     SESSION_SURFACE_ACTION,

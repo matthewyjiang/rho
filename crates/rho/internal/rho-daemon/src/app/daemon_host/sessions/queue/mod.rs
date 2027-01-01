@@ -280,6 +280,12 @@ pub(super) enum CutOff {
 }
 
 impl State {
+    fn can_send_now(&self, message: &Message) -> bool {
+        !self.held
+            && message.owner == Owner::Person
+            && matches!(self.joins.get(&message.turn), Some(Joining::Staged(..)))
+    }
+
     /// The messages a list shows.
     fn waiting(&self) -> impl Iterator<Item = &Arc<Message>> {
         self.not_starting()
@@ -371,8 +377,19 @@ impl Queue {
 
     /// The queue as clients see it.
     pub(super) fn listed(&self) -> SessionQueue {
+        self.listed_with(/*movable*/ false)
+    }
+
+    fn listed_with(&self, movable: bool) -> SessionQueue {
         let state = self.lock();
-        let messages: Vec<_> = state.waiting().map(|message| message.listed()).collect();
+        let messages: Vec<_> = state
+            .waiting()
+            .map(|message| {
+                let mut listed = message.listed();
+                listed.can_send_now = movable && state.can_send_now(message);
+                listed
+            })
+            .collect();
         if messages.is_empty() {
             return SessionQueue::default();
         }

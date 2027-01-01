@@ -479,6 +479,13 @@ async fn or_pending(future: Option<impl std::future::Future<Output = ()>>) {
 }
 
 impl LoadedSession {
+    pub(super) fn native_processes(&self) -> Option<ProcessManager> {
+        if self.runtime.is_external_cli() {
+            return None;
+        }
+        self.background.processes()
+    }
+
     /// Tells the session's clients its background work, if it changed
     /// since they were last told.
     pub(super) fn report_background(&self) {
@@ -608,7 +615,26 @@ async fn watch(session: Weak<LoadedSession>) {
             session.jobs.work_moved(&session.job);
             changes
         };
-        changes.await;
+        // A foreground shell only changes what the queue offers. Keep the
+        // background subscription alive without rerecording all the work.
+        tokio::pin!(changes);
+        loop {
+            let foreground = {
+                let Some(session) = session.upgrade() else {
+                    return;
+                };
+                let changed = session
+                    .native_processes()
+                    .as_ref()
+                    .map(ProcessManager::foreground_changed);
+                session.refresh_queue();
+                changed
+            };
+            tokio::select! {
+                () = &mut changes => break,
+                () = or_pending(foreground) => {}
+            }
+        }
     }
 }
 
