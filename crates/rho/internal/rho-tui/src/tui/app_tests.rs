@@ -185,7 +185,10 @@ fn key_event_paste_burst_collapses_through_common_paste_path() {
         } else {
             KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)
         };
-        assert!(app.handle_paste_burst_key_at(key, start + Duration::from_millis(index as u64)));
+        // A slow frame after the first key, with more input already queued:
+        // no idle timeout ran, so the whole paste must still collapse together.
+        let elapsed = if index == 0 { 0 } else { 50 };
+        assert!(app.handle_paste_burst_key_at(key, start + Duration::from_millis(elapsed)));
     }
     app.flush_pending_paste_burst();
 

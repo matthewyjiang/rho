@@ -289,7 +289,9 @@ impl App {
                     }
                     self.carry_out_pending_input_action().await;
                     self.pending_input_changed();
-                    self.draw_running_frame(terminal, &mut frame_scheduler)?;
+                    if !self.input_ui.paste_burst().has_pending() {
+                        self.draw_running_frame(terminal, &mut frame_scheduler)?;
+                    }
                 }
                 views = self.info.session.daemon.next_views() => {
                     self.show_daemon_views(views, terminal).await?;
