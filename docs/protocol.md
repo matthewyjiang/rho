@@ -1723,6 +1723,8 @@ For Claude Code (`claude-cli`), `rho/runtime/list` sets `account: true` (without
 - `unconfirmed`: the daemon could not confirm the resulting sign-in state; check status before trying again.
 - `account_changed`: the signed-in account no longer matched `expected_account` (or was no longer a recognized login-backed account), so logout was not run.
 
+If the logout command times out, the daemon stops it and runs the guarded status check: if that check confirms `signed_out`, it returns `signed_out`; otherwise a timeout returns `unconfirmed`, even if an account still appears signed in. Even after the local process is stopped, the vendor's remote logout may still complete, so the daemon never retries automatically and clients should check status before starting another sign-out.
+
 `rho/runtime/logout` shares per-runtime exclusion with `rho/runtime/login` (a concurrent login or logout for the same runtime gets `LoginBusy`), needs the `answer` capability, refuses linked machines with `NotForLinkedMachines`, and returns `InvalidParams` for any other runtime or a blank `expected_account`. The daemon logs who asked and the outcome, never the account label or program output.
 
 #### Signing a runtime in
