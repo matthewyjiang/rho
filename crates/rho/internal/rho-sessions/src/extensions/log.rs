@@ -21,10 +21,7 @@ fn create(root: &Path, directory: &str, name: &str) -> anyhow::Result<File> {
     match create_beneath(root, directory, name) {
         // Pre-5.6 kernels use the same handle-relative walk as macOS.
         Err(error)
-            if error.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOSYS) =>
-        {
-            ()
-        }
+            if error.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOSYS) => {}
         result => return result,
     }
     create_relative(root, directory, name)
