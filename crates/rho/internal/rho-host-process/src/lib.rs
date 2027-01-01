@@ -1,5 +1,6 @@
 pub mod child_env;
 pub mod supervised_command;
+pub mod system_path;
 #[cfg(debug_assertions)]
 pub mod test_owner;
 pub mod user_login;

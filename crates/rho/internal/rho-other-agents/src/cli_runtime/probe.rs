@@ -82,13 +82,12 @@ pub(crate) async fn run_bounded_probe_in(
     environment: &Ambient,
 ) -> Result<BoundedOutput, ProbeError> {
     let program = executable.display();
-    let mut command = executable
-        .try_command(args.iter().copied())
+    let command = executable
+        .command_in(args.iter().copied(), environment)
         .map_err(|source| ProbeError::Invocation {
             program: program.clone(),
             source,
         })?;
-    environment.apply_full(&mut command);
     run_bounded_command_with_timeout(command, program, timeout).await
 }
 

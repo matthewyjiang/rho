@@ -17,6 +17,11 @@ pub fn find_on(program: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     candidates_on(program, path).find(|candidate| is_executable_file(candidate))
 }
 
+pub(crate) fn is_bare(program: &str) -> bool {
+    let mut components = Path::new(program).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
+}
+
 /// Where a bare executable name may be on `path`, in search order, whether
 /// or not the files exist. Anything but a bare name has no candidates, and
 /// neither does a missing `path`.
@@ -32,10 +37,7 @@ pub fn candidates_on<'a>(
     program: &'a str,
     path: Option<&'a OsStr>,
 ) -> impl Iterator<Item = PathBuf> + 'a {
-    let mut components = Path::new(program).components();
-    let bare_name =
-        matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none();
-    path.filter(|_| bare_name)
+    path.filter(|_| is_bare(program))
         .into_iter()
         .flat_map(env::split_paths)
         .filter(|directory| directory.is_absolute())

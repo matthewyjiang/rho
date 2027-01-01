@@ -37,6 +37,7 @@ pub(crate) enum CliInvocationKind {
 pub struct CliExecutable {
     program: PathBuf,
     kind: CliInvocationKind,
+    pub(super) child_path: Option<OsString>,
     /// Arguments placed before the CLI's own argv. Only [`Self::interpreted`]
     /// sets these (interpreter flags plus the script path).
     leading_args: Vec<OsString>,
@@ -83,6 +84,7 @@ impl CliExecutable {
         Self {
             program,
             kind,
+            child_path: None,
             leading_args: Vec::new(),
         }
     }
@@ -163,13 +165,43 @@ impl CliExecutable {
         }
     }
 
+    /// The override a restricted caller must apply after clearing the environment.
+    pub fn child_path(&self) -> Option<&OsStr> {
+        self.child_path.as_deref()
+    }
+
+    /// Run a managed script with the PATH that located its interpreter.
+    pub(crate) fn script(&self, script: &Path) -> Self {
+        Self {
+            child_path: self.child_path.clone(),
+            ..Self::from_path(script)
+        }
+    }
+
     /// Plan and build the process command in one step.
     pub fn try_command<I, S>(&self, args: I) -> Result<Command, CliExecutableError>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        Ok(self.plan(args)?.command())
+        self.command_in(args, &crate::ambient::Ambient::ThisProcess)
+    }
+
+    pub fn command_in<I, S>(
+        &self,
+        args: I,
+        environment: &crate::ambient::Ambient,
+    ) -> Result<Command, CliExecutableError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let mut command = self.plan(args)?.command();
+        environment.apply_full(&mut command);
+        if let Some(path) = self.child_path() {
+            command.env("PATH", path);
+        }
+        Ok(command)
     }
 }
 

@@ -12,7 +12,7 @@ use rho_protocol::ClientEnvironment;
 use tokio::sync::Mutex;
 
 #[cfg(unix)]
-use crate::supervised_command::kill_group;
+use crate::supervised_command::{ProcessTree, SupervisedTree};
 
 /// How long the login shell may take to print its environment.
 //
@@ -303,7 +303,8 @@ pub fn starting_environment(login: &Login) -> ClientEnvironment {
 #[cfg(unix)]
 async fn login_shell_environment(login: &Login) -> Result<ClientEnvironment, ShellFailed> {
     let script = format!("printf '\\n%s\\n' {ENV_MARKER}; env");
-    let child = tokio::process::Command::new(&login.shell)
+    let mut command = tokio::process::Command::new(&login.shell);
+    command
         .arg("-l")
         .arg("-c")
         .arg(script)
@@ -313,19 +314,18 @@ async fn login_shell_environment(login: &Login) -> Result<ClientEnvironment, She
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        // Its own group, so whatever its login files started goes with it.
-        .process_group(0)
-        .kill_on_drop(true)
+        .kill_on_drop(true);
+    SupervisedTree::prepare(&mut command);
+    let child = command
         .spawn()
         .map_err(|error| ShellFailed::Failed(format!("it did not start: {error}")))?;
-    let group = child.id();
-    let output = match tokio::time::timeout(LOGIN_SHELL_DEADLINE, child.wait_with_output()).await {
-        Ok(output) => output.map_err(|error| ShellFailed::Failed(error.to_string()))?,
-        Err(_) => {
-            kill_group(group);
-            return Err(ShellFailed::Hung);
-        }
-    };
+    // An outer deadline or a dismissed picker can drop this future first.
+    let _tree =
+        SupervisedTree::attach(&child).map_err(|error| ShellFailed::Failed(error.to_string()))?;
+    let output = tokio::time::timeout(LOGIN_SHELL_DEADLINE, child.wait_with_output())
+        .await
+        .map_err(|_| ShellFailed::Hung)?
+        .map_err(|error| ShellFailed::Failed(error.to_string()))?;
     if !output.status.success() {
         return Err(ShellFailed::Failed(format!(
             "it exited with {}",
