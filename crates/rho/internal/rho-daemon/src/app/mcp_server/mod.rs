@@ -17,7 +17,7 @@
 //! whatever the listener's own. The context's scope narrows the grant; over
 //! HTTP it can never widen a token's.
 //!
-//! The server serves every core action ([`Action::ALL`]), and an
+//! The server serves every outside action ([`ServedTool::core_actions`]), and an
 //! unknown tool name is refused before anything runs. `answer` answers a
 //! session's questions, as the caller's grant allows a prompt; no tool
 //! answers its approvals or plan approvals, which wait for a person.
@@ -246,8 +246,7 @@ impl ServerHandler for SessionTools {
         self.note_use(&context, request_client(&context).as_ref());
         let watching = self.transport.watches().is_some();
         let machines = self.servers.load(Arrival::of(&context.meta)).await;
-        let mut tools: Vec<Tool> = Action::ALL
-            .into_iter()
+        let mut tools: Vec<Tool> = ServedTool::core_actions()
             .map(|action| {
                 let schema = action.input_schema();
                 let schema = if watching {

@@ -11,8 +11,8 @@ use crate::caller_context::Access;
 pub mod params;
 
 use params::{
-    AnswerParams, CancelParams, InvalidArguments, ListParams, NewParams, PromptParams, ReadParams,
-    SteerParams, WaitParams,
+    AnswerParams, InvalidArguments, ListParams, NamedSessionParams, NewParams, PromptParams,
+    ReadParams, SteerParams, WaitParams,
 };
 
 /// One session-control action. Each maps one to one onto the protocol:
@@ -28,6 +28,7 @@ pub enum Action {
     Prompt,
     Steer,
     Cancel,
+    Done,
     Wait,
     /// Answer a question a session asks: a calling session one a session
     /// it started asks, and an agent outside any session one of any session
@@ -37,13 +38,14 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order adapters present them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::List,
         Self::Read,
         Self::New,
         Self::Prompt,
         Self::Steer,
         Self::Cancel,
+        Self::Done,
         Self::Wait,
         Self::Answer,
     ];
@@ -57,6 +59,7 @@ impl Action {
             Self::Prompt => "prompt",
             Self::Steer => "steer",
             Self::Cancel => "cancel",
+            Self::Done => "done",
             Self::Wait => "wait",
             Self::Answer => "answer",
         }
@@ -70,7 +73,9 @@ impl Action {
     pub fn needs(self) -> Access {
         match self {
             Self::List | Self::Read | Self::Wait => Access::Read,
-            Self::New | Self::Prompt | Self::Steer | Self::Cancel | Self::Answer => Access::Write,
+            Self::New | Self::Prompt | Self::Steer | Self::Cancel | Self::Done | Self::Answer => {
+                Access::Write
+            }
         }
     }
 
@@ -101,6 +106,7 @@ impl Action {
                 "Send input to a rho session's running turn, which it reads at its next model \
                  request, or fail when no turn takes it."
             }
+            Self::Done => "Mark an inactive session you started or one under it as done.",
             Self::Cancel => "Cancel a rho session's turn in progress.",
             Self::Wait => {
                 "Wait, up to `timeout_secs`, for a rho session to settle, with no turn running \
@@ -131,7 +137,7 @@ impl Action {
             Self::New => schema_of::<NewParams>(),
             Self::Prompt => schema_of::<PromptParams>(),
             Self::Steer => schema_of::<SteerParams>(),
-            Self::Cancel => schema_of::<CancelParams>(),
+            Self::Cancel | Self::Done => schema_of::<NamedSessionParams>(),
             Self::Wait => schema_of::<WaitParams>(),
             Self::Answer => schema_of::<AnswerParams>(),
         }
@@ -153,7 +159,7 @@ impl Action {
             Self::New => parse::<NewParams>(self, arguments),
             Self::Prompt => parse::<PromptParams>(self, arguments),
             Self::Steer => parse::<SteerParams>(self, arguments),
-            Self::Cancel => parse::<CancelParams>(self, arguments),
+            Self::Cancel | Self::Done => parse::<NamedSessionParams>(self, arguments),
             Self::Wait => parse::<WaitParams>(self, arguments),
             Self::Answer => parse::<AnswerParams>(self, arguments),
         }

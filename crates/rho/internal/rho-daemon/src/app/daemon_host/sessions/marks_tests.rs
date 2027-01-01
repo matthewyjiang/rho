@@ -725,6 +725,56 @@ fn end_a_turn(jobs: &JobRegistry, id: &JobId, left: Left) -> u64 {
     ended
 }
 
+// Covers: only a starter can put a failed session away, never during a
+// turn or while an answer is owed. The saved mark is the person's Done.
+// Owner: daemon session marks.
+#[tokio::test]
+async fn a_starter_can_mark_a_failed_descendant_done() {
+    use super::super::test_sessions::{load_started, sessions_folder};
+    let home = TempDir::new().unwrap();
+    let root = sessions_folder(home.path());
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(jobs.clone(), home.path(), ScriptedForge::new());
+    let lead = load(&sessions, &root, Load::Saved).await;
+    let worker = load_started(&sessions, &root, &lead).await;
+    let child = load_started(&sessions, &root, &worker).await;
+    let done = |by: &LoadedSession| {
+        sessions.mark(wire::SessionMarkParams::new(
+            session_to_wire(child.id.clone()),
+            Some(wire::NewSessionMark::DoneBy {
+                by: session_to_wire(by.id.clone()),
+            }),
+        ))
+    };
+    jobs.start_turn(
+        &child.job,
+        TurnRecord::starting(/*key*/ None),
+        CallerContext::ROOT,
+    )
+    .unwrap();
+    assert!(done(&worker).await.unwrap_err().message.contains("running"));
+    jobs.record(&child.job, JobEvent::InputOpened).unwrap();
+    assert!(done(&lead)
+        .await
+        .unwrap_err()
+        .message
+        .contains("waiting for an answer"));
+    jobs.record(
+        &child.job,
+        JobEvent::TurnEnded(TurnEnd::Failed("signed out".into())),
+    )
+    .unwrap();
+    assert!(done(&child)
+        .await
+        .unwrap_err()
+        .message
+        .contains("you started"));
+    let saved = || StoredSession::is_done(home.path(), child.id.as_str(), /*moved_at*/ 0).unwrap();
+    assert!(!saved());
+    done(&lead).await.unwrap();
+    assert!(saved());
+}
+
 // Covers: a session that is not loaded and turns done, as once a lookup of its
 // branches succeeds, or active, as work it started runs, has those who follow
 // the jobs list the sessions again. Otherwise their lists show it as it was until

@@ -340,6 +340,7 @@ into the current turn, use [subagents](/subagents) instead.
 | `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional, and `machine` starts it on a [linked machine](#sessions-on-another-machine). A `lead` needs no `workspace` and takes `projects` ([below](#starting-a-lead)). Returns the session id once the first turn starts, without waiting for it to finish. |
 | `prompt` | Sends the session a message. The result says `queued` once the daemon accepts it. See [Prompting a busy session](#prompting-a-busy-session). |
 | `cancel` | Cancels the turn in progress. |
+| `done` | Marks a session the caller started, or one started under it, as done. It must not be running or waiting for input. New activity brings it back. |
 | `wait` | Waits for the session to settle, with no turn running and none rho will start for its background work, or to need a person, for up to `timeout_secs`, at most 50. A subagent's question asked while the session is at rest ends the wait; one asked while a turn runs is listed in `inputs` but does not end it. Returns the state, the last turn's final answer once it ended (final once `done` is true), and a `cursor` for the next `wait`. |
 | `read` | Without an `anchor`, pages through a session's transcript, including the turn in progress. |
 | `answer` | Answers a question that `session`, a session this one started, asks: `request` from `wait`'s `inputs`, and `answers` by question id, or `decline: true`. |
@@ -402,11 +403,10 @@ agent held to a permission mode while the turn runs in a more permissive one.
 Earlier releases had a `steer` action for joining a running turn. It is still
 accepted.
 
-The [MCP server](/mcp-server) offers the same actions as tools, with the same
-rules apart from `answer`'s, and keeps `steer`. Know these before you approve
+The [MCP server](/mcp-server) offers these actions except `done`, which needs a calling session. It keeps `steer` and has different rules for `answer`. Know these before you approve
 one:
 
-- `new`, `prompt`, `cancel`, and `answer` ask for approval, and
+- `new`, `prompt`, `cancel`, `done`, and `answer` ask for approval, and
   `plan` mode refuses them. `list`, `read`, and `wait` ask for read access to
   session storage. The approval of `new` names what the call sets: a new
   worktree and the repositories it lists for one, the agent, the runtime, its

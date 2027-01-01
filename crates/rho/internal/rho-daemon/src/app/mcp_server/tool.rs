@@ -29,7 +29,15 @@ impl ServedTool {
 
     /// The core action called `name`, if the server serves it.
     pub(crate) fn core(name: &str) -> Option<Self> {
-        Action::from_name(name).map(Self::Core)
+        Self::core_actions()
+            .find(|action| action.name() == name)
+            .map(Self::Core)
+    }
+
+    pub(super) fn core_actions() -> impl Iterator<Item = Action> {
+        Action::ALL
+            .into_iter()
+            .filter(|action| *action != Action::Done)
     }
 
     pub(crate) fn name(self) -> &'static str {

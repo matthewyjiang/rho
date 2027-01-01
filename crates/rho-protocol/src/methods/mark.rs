@@ -59,7 +59,9 @@ pub enum NewSessionMark {
     Done,
     /// Save `Done` only for an inactive descendant of session `by` on the
     /// calling machine. Requires [`super::DaemonFeature::AgentDone`].
-    DoneBy { by: SessionId },
+    DoneBy {
+        by: SessionId,
+    },
     /// Until `until`, in unix seconds on the daemon's clock, saved as
     /// given: one already past is a snooze that has ended.
     Snoozed {

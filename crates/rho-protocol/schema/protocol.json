@@ -6886,6 +6886,11 @@
           "type": "string"
         },
         {
+          "const": "agent_done",
+          "description": "Accepts [`super::NewSessionMark::DoneBy`] locally and over a link.\n\nNEXT_MAJOR(rho-protocol): drop the AgentDone gate when all daemons check the starter.",
+          "type": "string"
+        },
+        {
           "const": "prompt_about",
           "description": "Accepts [`super::SessionPromptQuery::about`] in a bot's private chat.\nEarlier daemons ignore it, losing the quote or the reaction.\n\nNEXT_MAJOR(rho-protocol): drop the PromptAbout gate and move about onto SessionPromptParams and SessionEvent::UserMessage.",
           "type": "string"
@@ -17782,6 +17787,23 @@
           "type": "object"
         },
         {
+          "description": "Save `Done` only for an inactive descendant of session `by` on the\ncalling machine. Requires [`super::DaemonFeature::AgentDone`].",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "kind": {
+              "const": "done_by",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Until `until`, in unix seconds on the daemon's clock, saved as\ngiven: one already past is a snooze that has ended.",
           "properties": {
             "kind": {
@@ -24592,6 +24614,11 @@
         {
           "const": "cancel",
           "description": "Cancel the turn in progress.",
+          "type": "string"
+        },
+        {
+          "const": "done",
+          "description": "Mark an inactive session under the caller as done.",
           "type": "string"
         },
         {

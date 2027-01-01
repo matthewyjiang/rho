@@ -41,12 +41,12 @@ One bounded JSON document on stdin:
 
 Other operations are `read_path`, `write_path`, `discover_instructions`,
 `network_access`, `load_skill`, and `control_session`, which names the
-`action` a tool takes on another agent session (`new`, `prompt`, `steer`, or
-`cancel`), the `session`, `null` for one it starts, its `workspace`, and the
+`action` a tool takes on another agent session (`new`, `prompt`, `steer`, `answer`,
+`cancel`, or `done`), the `session`, `null` for one it starts, its `workspace`, and the
 `text` it sends. Pausing or removing another session's
 [trigger](/tools-workspace/triggers) sends nothing, so there `text` says what is
 done, such as ``Remove trigger `ci`. Nothing is sent or started.`` It is `null`
-for a cancel.
+for `cancel` and `done`.
 
 When `trigger` asks to act on another session, a `before_tool_use` hook
 that matches `sessions` still sees `tool.name` set to `sessions`. That

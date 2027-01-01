@@ -568,6 +568,21 @@ impl JobRegistry {
         }
     }
 
+    /// Follows the jobs that opened the sessions, not whoever happened to
+    /// prompt them last. A linked starter can only be at the root here.
+    pub(in crate::app::daemon_host) fn under_starter(&self, id: &JobId, by: &Addressed) -> bool {
+        let jobs = self.lock();
+        let mut at = id;
+        while let Some(parent) = starter_job(&jobs, at) {
+            if matches!(by, Addressed::Here(session) if parent.subject.session() == Some(session)) {
+                return acts_on_sessions(&jobs, &parent.id).is_ok();
+            }
+            at = &parent.id;
+        }
+        matches!(by, Addressed::There(_))
+            && jobs.get(at).and_then(|job| job.parent_address.as_ref()) == Some(by)
+    }
+
     /// Whether linked machine `machine` started the session job `id` runs:
     /// a session of it, or the machine itself, as an outside agent's call
     /// there does.

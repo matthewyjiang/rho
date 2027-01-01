@@ -248,6 +248,7 @@ pub(super) fn settled_mode(session: &LoadedSession, turn: &TurnSlot) -> Result<(
                 session.id
             ),
         )),
+        Some(Hold::Marking) => Err(super::hold::marking()),
         Some(Hold::Deleting) | None => Ok(()),
     }
 }

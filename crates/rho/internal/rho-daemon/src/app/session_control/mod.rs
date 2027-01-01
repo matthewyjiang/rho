@@ -103,9 +103,9 @@ use rho_sessions::{
     app::peer_sessions::Registration,
     session::command::{
         params::{
-            self, AnswerParams, AnswerResult, CancelParams, CancelResult, ListParams, NewParams,
-            PromptParams, PromptResult, PromptedTurn, ReadParams, ReadResult, SteerParams,
-            SteerResult, Titled, WaitParams, WaitResult,
+            self, AnswerParams, AnswerResult, ListParams, NamedSessionParams, NamedSessionResult,
+            NewParams, PromptParams, PromptResult, PromptedTurn, ReadParams, ReadResult,
+            SteerParams, SteerResult, Titled, WaitParams, WaitResult,
         },
         Action, News, Ran,
     },
@@ -368,6 +368,32 @@ impl SessionControl {
                 let steered = self.steer(caller, &at, params).await?;
                 self.titled(&at, steered).await
             }
+            CheckedCall::Done { at, by } => {
+                let reached = self.reached(&at.target)?;
+                if !reached
+                    .names(rho_protocol::DaemonFeature::AgentDone)
+                    .await?
+                {
+                    return Err(ControlError::Invalid(format!(
+                        "update Rho on the machine running {} to mark it done",
+                        at.shown()
+                    )));
+                }
+                let params = rho_protocol::SessionMarkParams::new(
+                    at.session.clone(),
+                    Some(rho_protocol::NewSessionMark::DoneBy { by }),
+                );
+                reached
+                    .request::<rho_protocol::methods::SessionMarkMethod>(&params)
+                    .await?;
+                self.titled(
+                    &at,
+                    NamedSessionResult {
+                        session: at.shown(),
+                    },
+                )
+                .await
+            }
             CheckedCall::Cancel { at } => {
                 let cancelled = self.cancel(&at).await?;
                 self.titled(&at, cancelled).await
@@ -434,13 +460,13 @@ impl SessionControl {
     }
 
     /// Cancels the session's turn in progress, if any.
-    async fn cancel(&self, at: &Routed) -> Result<CancelResult, ControlError> {
+    async fn cancel(&self, at: &Routed) -> Result<NamedSessionResult, ControlError> {
         self.reached(&at.target)?
             .request::<SessionCancel>(&SessionCancelParams {
                 session: at.session.clone(),
             })
             .await?;
-        Ok(CancelResult {
+        Ok(NamedSessionResult {
             session: at.shown(),
         })
     }

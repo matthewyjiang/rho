@@ -415,6 +415,7 @@ impl Sessions {
             Some(Hold::Configuring { .. }) => return Err(busy(CHANGE_QUEUED)),
             // Deletes of one session wait on its reopen lock, so none finds
             // another under way.
+            Some(Hold::Marking) => return Err(super::hold::marking()),
             Some(Hold::Deleting) => return Err(being_deleted()),
             None => {}
         }

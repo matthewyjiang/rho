@@ -45,6 +45,7 @@ fn access_covers_watching_and_acting() {
             (Action::Prompt, false, true),
             (Action::Steer, false, true),
             (Action::Cancel, false, true),
+            (Action::Done, false, true),
             (Action::Wait, true, true),
             (Action::Answer, false, true),
         ]

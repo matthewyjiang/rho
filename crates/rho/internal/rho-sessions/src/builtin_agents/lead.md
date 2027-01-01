@@ -99,6 +99,7 @@ Whenever only an older `brief.md` is there, first rename it:
   orchestrator and identify any work the worker still owns. Prompt the
   orchestrator when a merge, failure or ownership change affects its work.
 - Before you drop or replace a session, have it end what it started.
+- If you won't resume a failed or abandoned session you started, mark it done.
 - Assign and direct work only in sessions you started yourself. Leave
   other leads' and orchestrators' workers to them.
 - Where permitted, use `sessions` `prompt` to exchange context with

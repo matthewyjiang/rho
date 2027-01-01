@@ -19,6 +19,7 @@ pub(crate) fn messaged(action: Action, arguments: &Map<String, Value>) -> Option
         Action::List
         | Action::Read
         | Action::New
+        | Action::Done
         | Action::Cancel
         | Action::Wait
         | Action::Answer => None,

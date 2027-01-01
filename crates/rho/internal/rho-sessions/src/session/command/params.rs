@@ -547,16 +547,16 @@ pub struct SteerResult {
     pub session: SessionId,
 }
 
-/// Params of `cancel`.
+/// Params of `cancel` and `done`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct CancelParams {
+pub struct NamedSessionParams {
     pub session: SessionId,
 }
 
-/// Result of `cancel`: the turn in progress, if any, was asked to stop.
+/// The session `cancel` or `done` acted on.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct CancelResult {
+pub struct NamedSessionResult {
     pub session: SessionId,
 }
 

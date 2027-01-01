@@ -69,6 +69,7 @@ impl Call {
             | Action::Prompt
             | Action::Steer
             | Action::Wait
+            | Action::Done
             | Action::Answer => None,
         }
     }
@@ -348,10 +349,11 @@ fn capability_target(acted_on: &ActedOn) -> Result<SessionControlTarget, ToolErr
     let action = match acted_on.action {
         Action::Prompt => SessionControlAction::Prompt,
         Action::Steer => SessionControlAction::Steer,
+        Action::Done => SessionControlAction::Done,
         Action::Cancel => SessionControlAction::Cancel,
         Action::Answer => SessionControlAction::Answer,
         Action::New | Action::List | Action::Read | Action::Wait => {
-            unreachable!("a target with a session is a prompt, steer, cancel, or answer")
+            unreachable!("a target with a session is a prompt, steer, cancel, done, or answer")
         }
     };
     let session = rho_sdk::SessionId::from_string(session.as_str())
