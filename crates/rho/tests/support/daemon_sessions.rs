@@ -58,6 +58,12 @@ pub(super) const UNLOAD_SOON: [&str; 2] = ["--unload-idle-after", "3s"];
 /// session file.
 pub(super) const REPLY: &str = "reply saved by the daemon session";
 
+pub(super) const CLASSIFIER: &str = r#"[internal_agents.permission-classifier]
+provider = "xai"
+model = "grok-fixture"
+auth = "xai-oauth"
+"#;
+
 const CONFIG: &str = r#"[model]
 provider = "xai"
 model = "grok-fixture"
@@ -445,6 +451,18 @@ impl Sandbox {
             .await
     }
 
+    pub(super) fn new_session_params(&self, environment: ClientEnvironment) -> SessionNewParams {
+        SessionNewParams {
+            cwd: self.workspace.clone(),
+            environment,
+            agent: None,
+            setup: SessionSetup::default(),
+            parent: None,
+            grant: None,
+            worktree: false,
+        }
+    }
+
     /// [`Self::try_new_session`], opened with `setup`.
     pub(super) async fn try_new_session_with(
         &self,
@@ -454,13 +472,8 @@ impl Sandbox {
     ) -> Result<SessionId, RpcError> {
         client
             .request::<SessionNew>(&SessionNewParams {
-                cwd: self.workspace.clone(),
-                environment,
-                agent: None,
                 setup,
-                parent: None,
-                grant: None,
-                worktree: false,
+                ..self.new_session_params(environment)
             })
             .await
             .map(|opened| opened.session)

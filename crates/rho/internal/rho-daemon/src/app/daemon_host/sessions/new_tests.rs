@@ -172,6 +172,13 @@ async fn admission_rechecks_the_mode_before_registering_a_follower() {
         .await;
         job.grant.scope.max_mode = cap;
         opened.config.permission_mode = rho_other_agents::permission::PermissionMode::Bypass;
+        opened
+            .engine
+            .as_rho_mut()
+            .unwrap()
+            .set_permission_mode(opened.config.permission_mode, &opened.config)
+            .await
+            .unwrap();
         if asked.is_some() {
             opened.local_starter = Some(super::super::choices::LocalStarter::Explicit(
                 lead.id.clone(),

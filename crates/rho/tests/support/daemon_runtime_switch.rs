@@ -153,7 +153,7 @@ async fn listed_engine(client: &rho_protocol::Client, session: &SessionId) -> Op
 async fn a_rho_session_hands_off_to_antigravity_in_place() {
     let sandbox = Sandbox::new();
     let environment = fake_antigravity_playing(&sandbox, "session.json");
-    sandbox.set_permission_mode("auto");
+    sandbox.set_config("auto", super::sessions::CLASSIFIER);
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
     let session = sandbox
         .new_session_with_environment(&client, environment.clone())
@@ -241,7 +241,7 @@ async fn a_rho_session_hands_off_to_antigravity_in_place() {
 async fn a_rho_session_hands_off_to_devin_once_its_branch_is_pushed() {
     let sandbox = Sandbox::new();
     let environment = fake_devin(&sandbox);
-    sandbox.set_permission_mode("auto");
+    sandbox.set_config("auto", super::sessions::CLASSIFIER);
     one_commit_unpushed(&sandbox);
     let client = sandbox.start_daemon("fixed").await;
     let session = sandbox

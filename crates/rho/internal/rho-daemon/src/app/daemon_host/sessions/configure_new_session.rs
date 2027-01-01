@@ -176,10 +176,6 @@ enum ChosenBy {
     /// its code, except that one that could not be applied is
     /// `SessionOpenFailed`.
     Client,
-    /// Its client, in [`wire::SessionNewQuery::permission_mode`], refused
-    /// as a mode the session's runtime does not take on another runtime
-    /// is: `SessionOpenFailed`.
-    ClientMode,
 }
 
 /// What model a new session opened on, which [`set_up_new_session`] keeps.
@@ -201,7 +197,7 @@ pub(in super::super) enum NewModel<'a> {
 /// first turn, through the changes a person's client would send. `started`
 /// is the session whose choice applies to it (see `new.rs`), with that
 /// choice: its model, as a setup [`Change::Model`], unless its agent names
-/// its own, then its permission mode, its reasoning level, at the nearest
+/// its own, then its reasoning level, at the nearest
 /// the model takes unless its agent names its own or it runs on its
 /// starter's model, and the choice itself, which the session keeps, so the
 /// sessions it starts in turn open with it too. A
@@ -211,7 +207,7 @@ pub(in super::super) enum NewModel<'a> {
 /// client asked for or its starter's own, as an agent with `session_model:
 /// starter` opens on, replaces the chosen one, which it keeps only for the
 /// sessions it starts. A mode its client `asked` for likewise replaces the
-/// chosen one, as a [`Change::PermissionMode`]. When a part
+/// chosen one. It already opened in that mode. When a part
 /// changed its own settings, it keeps them, so a reopen restores them. A
 /// part it cannot take fails the open, naming it, rather than leave the
 /// session on the config's: the mode a person chose may be stricter. With
@@ -244,10 +240,6 @@ pub(in super::super) async fn set_up_new_session(
                 "could not open the session {part} chosen for the sessions {choosing} starts: {}",
                 error.message
             ),
-        ),
-        (ChosenBy::ClientMode, _) => RpcError::new(
-            ErrorCode::SessionOpenFailed,
-            format!("could not open the session {part}: {}", error.message),
         ),
         (ChosenBy::Client, _) | (ChosenBy::Starter, None) => {
             let message = format!("could not open the session {part}: {}", error.message);
@@ -282,33 +274,6 @@ pub(in super::super) async fn set_up_new_session(
     if nothing_to_set {
         return Ok(());
     }
-    let mut changes = Vec::new();
-    if let Some(model) = model.filter(|_| {
-        chosen_runtime == AgentRuntime::Rho
-            && matches!(new_model, NewModel::Chosen)
-            && !runtime.agent_pins_model()
-    }) {
-        let part = format!("on the model {}/{}", model.provider, model.model);
-        changes.push((
-            part,
-            ChosenBy::Starter,
-            Change::Model {
-                model,
-                auth: None,
-                setup: true,
-            },
-        ));
-    }
-    let in_mode = |mode: PermissionMode| format!("in the permission mode {}", mode.as_str());
-    // The mode its client asked for runs in place of the chosen one, which
-    // it keeps for the sessions it starts all the same.
-    let runs_in = match (asked, mode) {
-        (Some(asked), _) => Some((ChosenBy::ClientMode, asked)),
-        (None, chosen) => chosen.map(|mode| (ChosenBy::Starter, mode)),
-    };
-    if let Some((by, mode)) = runs_in {
-        changes.push((in_mode(mode), by, Change::PermissionMode(mode)));
-    }
     let level_refused = |level, error| {
         refused(
             &format!("at the reasoning level {level}"),
@@ -321,30 +286,27 @@ pub(in super::super) async fn set_up_new_session(
     // or it runs on its starter's model, and so reasons as its starter does.
     let runs_at = reasoning
         .filter(|_| !runtime.agent_pins_reasoning() && !matches!(new_model, NewModel::Starters));
-    if let NewModel::Asked(asked) = new_model {
-        // As the client would switch it, so an agent that names its own
-        // model runs this one too.
-        let switch = Change::Model {
-            model: asked.model.clone(),
-            auth: asked.auth.clone(),
-            setup: true,
-        };
-        let part = format!(
-            "on the model {}/{}",
-            asked.model.provider, asked.model.model
-        );
-        changes.insert(0, (part, ChosenBy::Client, switch));
-    }
-    // A session on its starter's model keeps it as its own all the same.
-    let mut changed = matches!(new_model, NewModel::Starters) || !changes.is_empty();
-    if !changes.is_empty() {
-        let auths = available_auths(runtime.credentials()).await;
-        for (part, by, change) in changes {
-            change
-                .apply(runtime, config, &auths)
-                .await
-                .map_err(|error| refused(&part, by, error))?;
+    // A mode the session opened in and a starter's model must survive a reopen.
+    let mut changed = asked.or(mode).is_some() || matches!(new_model, NewModel::Starters);
+    let switch = match new_model {
+        NewModel::Asked(asked) => Some((ChosenBy::Client, asked.model.clone(), asked.auth.clone())),
+        NewModel::Chosen if chosen_runtime == AgentRuntime::Rho && !runtime.agent_pins_model() => {
+            model.map(|model| (ChosenBy::Starter, model, None))
         }
+        NewModel::Chosen | NewModel::Starters => None,
+    };
+    if let Some((by, model, auth)) = switch {
+        let part = format!("on the model {}/{}", model.provider, model.model);
+        let auths = available_auths(runtime.credentials()).await;
+        Change::Model {
+            model,
+            auth,
+            setup: true,
+        }
+        .apply(runtime, config, &auths)
+        .await
+        .map_err(|error| refused(&part, by, error))?;
+        changed = true;
     }
     if let Some(level) = runs_at {
         changed |= runtime

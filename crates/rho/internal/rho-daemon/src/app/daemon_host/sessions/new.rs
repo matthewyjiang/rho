@@ -42,7 +42,9 @@ use crate::app::{
     daemon_http::device_pair::machine_name,
 };
 use rho_bot::paths::BotPlace;
-use rho_other_agents::{agent_runtime::AgentRuntime, permission::PermissionMode};
+use rho_other_agents::{
+    agent_runtime::AgentRuntime, grant_limits::ModeCap, permission::PermissionMode,
+};
 use rho_sessions::{
     agent::SessionAge,
     app::{
@@ -481,15 +483,14 @@ impl Sessions {
         if let (Some(started), Some(choosing)) = (&started_agent, &choosing) {
             started.check_runs_on(engine, &choosing.id, &global.internal_agents)?;
         }
-        // The chosen mode, which an agent on another runtime opens in, in
-        // place of the config's, which its runtime may not take.
-        let chosen_mode = match (engine, opens_in, &choosing, &chosen) {
-            (AgentRuntime::Rho, ..) | (_, Some(_), ..) => None,
-            (_, None, Some(choosing), Some(chosen)) => chosen
+        // Build in the mode the session will run in: its runtime may not
+        // take the default.
+        let chosen_mode = match (opens_in, &choosing, &chosen) {
+            (None, Some(choosing), Some(chosen)) => chosen
                 .permission_mode
                 .map(|mode| readable_mode(&choosing.id, mode))
                 .transpose()?,
-            (_, None, ..) => None,
+            _ => None,
         };
         let persons_own =
             matches!(opener, Opener::Client) && with.grant.is_root() && choosing.is_none();
@@ -593,6 +594,10 @@ impl Sessions {
                 model: opens_on,
                 asked_mode: opens_in,
                 chosen_mode,
+                cap: match asked {
+                    AskedMode::HeldTo(mode) => Some(ModeCap(mode)),
+                    AskedMode::Unasked | AskedMode::OpensIn(_) => with.grant.scope.max_mode,
+                },
             },
             &with,
             &self.subagents,

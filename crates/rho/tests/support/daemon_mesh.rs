@@ -827,6 +827,15 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
                 .map_err(|error| error.error_code()),
         );
     }
+    // The grant and the default both allow Auto. Missing setup is an
+    // open failure, not a request above the linked machine's limit.
+    there.sandbox.set_permission_mode("bypass");
+    let auto = SessionNewQuery::from(new_session(workspace.clone(), &there.sandbox))
+        .permission_mode(PermissionMode::Auto);
+    assert_eq!(
+        refused(peer.request::<SessionNewQueried>(&auto).await),
+        Err(Some(ErrorCode::SessionOpenFailed))
+    );
     machines
         .grant(LinkGrant::default().without_sessions())
         .await;

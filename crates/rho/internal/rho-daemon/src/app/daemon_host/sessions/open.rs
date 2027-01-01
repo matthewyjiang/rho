@@ -57,7 +57,7 @@ use super::{
 };
 use rho_bot::paths::{BotPlace, BotRoot};
 use rho_other_agents::agent_runtime::AgentRuntime;
-use rho_other_agents::{ambient::Ambient, permission::PermissionMode};
+use rho_other_agents::{ambient::Ambient, grant_limits::ModeCap, permission::PermissionMode};
 use rho_sessions::app::served_tools::ToolsSetup;
 use rho_sessions::{
     agent::DEFAULT_AGENT_ID,
@@ -133,7 +133,7 @@ pub(super) enum Opening {
     /// the default agent when `None`, on `runtime`, which session `started_by` started
     /// through session control, if one did, on `model` in place of the
     /// conversation model when one names it. An explicit mode takes
-    /// precedence over the starter's; rho's loop applies it after opening.
+    /// precedence over the starter's.
     New {
         workspace: Workspace,
         agent: Option<String>,
@@ -142,6 +142,7 @@ pub(super) enum Opening {
         model: Option<OpensOn>,
         asked_mode: Option<PermissionMode>,
         chosen_mode: Option<PermissionMode>,
+        cap: Option<ModeCap>,
     },
     /// The session saved here, opened in its own workspace as the agent it
     /// was saved as.
@@ -703,6 +704,26 @@ async fn open_runtime(
         rho_providers::model::ReasoningRequestSource::PersistedOrDefault,
     )
     .await?;
+    let mut lowered = false;
+    if let Opening::New {
+        asked_mode,
+        chosen_mode,
+        cap,
+        ..
+    } = &opening
+    {
+        let mode = asked_mode
+            .or(*chosen_mode)
+            .unwrap_or(config.permission_mode);
+        config.permission_mode = mode;
+        // Only Auto needs setup before the session can open. Every mode
+        // below it is available. Leave other limits to hold_to_cap and
+        // hold_to_asked: a linked machine asks for an exact mode.
+        if let Some(cap) = cap.filter(|cap| mode == PermissionMode::Auto && !cap.allows(mode)) {
+            config.permission_mode = cap.0;
+            lowered = true;
+        }
+    }
     if is_channel {
         config.drop_xai_summarizer();
     }
@@ -836,14 +857,18 @@ async fn open_runtime(
                 Some(OpensOn::Asked(_)) => ModelSettles::AfterOpen,
                 Some(_) | None => ModelSettles::AtOpen,
             };
-            Box::pin(SessionRuntime::open_new(
+            let mut runtime = Box::pin(SessionRuntime::open_new(
                 session,
                 id,
                 persistence,
                 started_by,
                 model_settles,
             ))
-            .await?
+            .await?;
+            if lowered {
+                runtime.keep_settings()?;
+            }
+            runtime
         }
         Opening::Fork(parent) => {
             Box::pin(SessionRuntime::open_fork(session, id, &parent, persistence)).await?

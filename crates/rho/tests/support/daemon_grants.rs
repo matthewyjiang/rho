@@ -536,3 +536,23 @@ async fn a_mode_asked_for_on_open_is_held_to_the_grants_cap() {
         sandbox.isolated.daemon_log()
     );
 }
+
+// Covers: a default above the grant's cap need not be runnable.
+// Owner: daemon session new (grant mode cap).
+#[tokio::test]
+async fn a_plan_cap_takes_effect_before_checking_default_auto() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("auto");
+    let client = sandbox.start_daemon("tool-call").await;
+    let opened = client
+        .request::<SessionNew>(&SessionNewParams {
+            grant: Some(SessionGrant {
+                max_permission_mode: Some(PermissionMode::Plan),
+                ..limited_to_the_workspace(&sandbox, 0)
+            }),
+            ..sandbox.new_session_params(sandbox.client_environment())
+        })
+        .await
+        .unwrap();
+    assert_eq!(opened.options.permission_mode.current, PermissionMode::Plan);
+}
