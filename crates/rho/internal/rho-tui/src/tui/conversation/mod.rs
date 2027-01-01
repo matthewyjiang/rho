@@ -2,6 +2,7 @@
 
 mod folded;
 mod live;
+mod prepend;
 mod rows;
 mod stream;
 
@@ -61,6 +62,8 @@ pub(in crate::tui) struct Conversation {
     lines: HistoryLineCache,
     images: markdown_image::MarkdownImageCache,
     images_dirty_from: Option<usize>,
+    /// Pages not yet scanned for images, separate from edits to the live tail.
+    images_dirty_prefix: usize,
     /// Lowest index whose entry was removed or moved since it was last
     /// taken; see [`Self::change_entries`].
     removed_from: Option<usize>,
@@ -106,6 +109,10 @@ impl Conversation {
         &self.transcript
     }
 
+    pub(in crate::tui) fn into_entries(self) -> Vec<Entry> {
+        self.transcript
+    }
+
     /// Entries to edit in place. Removing or inserting some goes through
     /// [`Self::change_entries`], which minimal mode's feed watches.
     pub(in crate::tui) fn entries_mut(&mut self) -> &mut [Entry] {
@@ -147,6 +154,7 @@ impl Conversation {
     pub(in crate::tui) fn set_entries(&mut self, entries: Vec<Entry>) {
         self.retire_targets();
         self.transcript = entries;
+        self.images_dirty_prefix = 0;
         self.removed_from = None;
         self.lines.mark_unmeasured(self.transcript.len());
     }
@@ -294,8 +302,13 @@ impl Conversation {
         &mut self.images
     }
 
-    pub(in crate::tui) fn take_images_dirty_from(&mut self) -> Option<usize> {
-        self.images_dirty_from.take()
+    pub(in crate::tui) fn take_dirty_image_entries(
+        &mut self,
+    ) -> impl Iterator<Item = (usize, &Entry)> {
+        let from = self.images_dirty_from.take().unwrap_or(self.len());
+        let prefix = std::mem::take(&mut self.images_dirty_prefix).min(from);
+        let entries = self.transcript.iter().enumerate();
+        entries.clone().take(prefix).chain(entries.skip(from))
     }
 
     pub(in crate::tui) fn hovered_code_block_copy(&self) -> Option<usize> {

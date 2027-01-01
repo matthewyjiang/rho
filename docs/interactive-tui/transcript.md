@@ -11,6 +11,14 @@ you exit, your previous shell view returns. If a session exists, Rho prints
 only a short saved-session summary. To keep the transcript in your terminal's
 scrollback instead, use [minimal mode](#minimal-mode).
 
+When you resume a long session in the full-screen TUI, Rho opens the newest
+messages first and loads earlier ones as you scroll up, keeping your current
+row in place while they arrive. `Ctrl+F` searches earlier messages too,
+`Ctrl+Home` loads back to the true start of the chat, and `/copy` gathers
+earlier output before opening its picker; press `Esc` to cancel a jump or
+`/copy` load. [Minimal mode](#minimal-mode) still loads the full history up
+front because your terminal owns scrollback.
+
 ```mermaid
 flowchart TD
     stream[Provider and tool stream] --> md[Markdown and cards]

@@ -7,6 +7,13 @@ use super::{
 
 impl App {
     pub(super) fn execute_copy_command(&mut self) -> anyhow::Result<()> {
+        if self.has_earlier_history() {
+            self.info
+                .session
+                .daemon
+                .load_history(super::daemon_session::Load::Copy);
+            return Ok(());
+        }
         let mut items: Vec<PickerItem> = Vec::new();
         let mut prompt = None;
         let mut turn = 0;

@@ -24,6 +24,29 @@ use rho_sessions::drafts::DraftOwner;
 const ANSWER_SENT: &str = "answer already sent";
 
 impl App {
+    pub(in crate::tui) fn prepend_surfaces(
+        &mut self,
+        views: &mut Vec<crate::tui::daemon_events::DaemonView>,
+    ) {
+        use crate::tui::daemon_events::DaemonView;
+        let mut applied = self
+            .surfaces
+            .store
+            .prepend(views.iter().filter_map(|view| match view {
+                DaemonView::Surface {
+                    call,
+                    surface,
+                    messages,
+                    ..
+                } => Some((call, surface.as_str(), messages.as_slice())),
+                _ => None,
+            }));
+        views.retain(|view| match view {
+            DaemonView::Surface { call, .. } => applied.remove(call),
+            _ => true,
+        });
+    }
+
     /// Shows the surface a `ui` call carries. Every update of the call
     /// repeats it; only the first is applied.
     pub(in crate::tui) fn show_surface(
@@ -156,7 +179,7 @@ impl App {
     /// Takes a new snapshot of each surface for the entry that draws it,
     /// after anything that changes one: messages, an edit, the keyboard
     /// moving. Entries whose snapshot is unchanged keep their lines.
-    pub(super) fn sync_surfaces(&mut self) {
+    pub(in crate::tui) fn sync_surfaces(&mut self) {
         self.surfaces.reveal = self.surfaces.has_keyboard();
         let mut trees: HashMap<String, Option<Arc<SurfaceTree>>> = HashMap::new();
         let store = &self.surfaces.store;

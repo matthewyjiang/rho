@@ -419,39 +419,6 @@ impl App {
         self.info.runtime.bot = talk;
     }
 
-    /// The last message a person wrote, not necessarily the one that began the turn.
-    pub(super) fn insert_reaction(&mut self, said: Said) {
-        self.chat.finish_streams();
-        let entries = self.chat.entries();
-        let len = entries.len();
-        let channel = self
-            .info
-            .runtime
-            .bot
-            .as_ref()
-            .is_some_and(|talk| talk.channel.is_some());
-        let asked = entries.iter().rposition(|entry| match entry {
-            Entry::User(_) => !channel,
-            Entry::Said(said) => channel && said.by == Speaker::Other,
-            _ => false,
-        });
-        let at = asked.map_or(len, |index| index + 1);
-        self.chat.row_inserted(at);
-        self.chat.change_entries(|entries| {
-            entries.insert(at, Entry::Said(said));
-            Some(at)
-        });
-        // Compact chat drops the spacer above the reaction. Only its cached
-        // layout changed: the message itself may already be in scrollback.
-        if let (Some(index), Transcript::Chat(Spacing::Compact)) =
-            (asked, self.info.runtime.transcript())
-        {
-            self.chat.lines_mut().invalidate_from(index);
-        }
-        // It no longer stands between the text before the call and after it.
-        self.chat.close_rows();
-    }
-
     /// Turns the details of a bot's talk on or off. `false` in any other
     /// session.
     pub(super) fn toggle_bot_details(&mut self) -> bool {

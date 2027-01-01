@@ -106,7 +106,21 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
     // Before the daemon builds the session's options from the cache.
     #[cfg(debug_assertions)]
     rho_tui::seed_matrix_model_cache();
-    let daemon = daemon::open(cli, &config, &agent, &startup_session, &cwd, &added_dirs).await?;
+    let screen = if cli.minimal || settings.minimal_mode {
+        rho_tui::TerminalScreen::Main
+    } else {
+        rho_tui::TerminalScreen::Alternate
+    };
+    let daemon = daemon::open(
+        cli,
+        &config,
+        &agent,
+        &startup_session,
+        &cwd,
+        &added_dirs,
+        screen,
+    )
+    .await?;
     let cwd = daemon.workspace().to_path_buf();
     let resume_launch = rho_tui::ResumeLaunchOptions {
         agent: cli.agent.clone(),
@@ -177,11 +191,7 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
         },
         services: ApplicationServices {
             config_repository,
-            screen: if cli.minimal || settings.minimal_mode {
-                rho_tui::TerminalScreen::Main
-            } else {
-                rho_tui::TerminalScreen::Alternate
-            },
+            screen,
             settings,
             first_run,
             auth_unavailable: missing_auth_error,

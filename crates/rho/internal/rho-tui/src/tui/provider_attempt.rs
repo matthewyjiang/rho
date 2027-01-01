@@ -14,6 +14,10 @@ impl ProviderAttempt {
         self.start = Some(transcript_len);
     }
 
+    pub(super) fn entries_prepended(&mut self, count: usize) {
+        self.start = self.start.map(|start| start + count);
+    }
+
     pub(super) fn can_append_to_last(&self, transcript_len: usize) -> bool {
         self.start.is_none_or(|start| start < transcript_len)
     }

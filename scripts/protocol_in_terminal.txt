@@ -255,7 +255,7 @@ rho/session/export/begin no: /export reads the session file
 rho/session/export/close no: /export reads the session file
 rho/session/export/read no: /export reads the session file
 rho/session/fork tui
-rho/session/history no: attaching replays the whole session
+rho/session/history tui
 rho/session/hold tui
 rho/session/hooks/reload tui
 rho/session/inspect tui

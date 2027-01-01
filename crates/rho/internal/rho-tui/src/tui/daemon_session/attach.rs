@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use rho_protocol::{
     methods::SessionAttachQueried, ClientEnvironment, JobState, ModelRef, SessionAttachParams,
-    SessionAttachQuery, SessionChange, SessionId, SessionNewParams,
+    SessionChange, SessionId, SessionNewParams,
 };
 use tokio::sync::mpsc;
 
@@ -78,7 +78,7 @@ impl DaemonSession {
         // Routed before the attach, so the replay that follows its
         // response is not dropped.
         let routed = daemon.route_channel(&id);
-        let query = SessionAttachQuery::new(SessionAttachParams {
+        let query = launch.attach_query(SessionAttachParams {
             session: id.clone(),
             after: None,
             environment: ClientEnvironment::of_this_process(),
@@ -144,6 +144,7 @@ impl DaemonSession {
         let views = begin_replay(&mut events, &answer, launch);
         let response = answer.response;
         let attachment = Attachment {
+            history: super::history::History::new(answer.earlier),
             position: StreamPosition::attached(&response),
             saved: opened.is_none() || response.title.is_some(),
             keeps_file: !opened.as_ref().is_some_and(|opened| {

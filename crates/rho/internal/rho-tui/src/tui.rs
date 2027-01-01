@@ -137,6 +137,7 @@ mod help_picker;
 mod herdr_resume;
 mod history_cache;
 mod history_jump;
+mod history_pages;
 mod history_soft_settings;
 mod hook_actions;
 mod hooks_overlay;

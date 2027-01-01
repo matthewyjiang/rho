@@ -296,7 +296,8 @@ fn a_reaction_stands_under_the_message_that_asked() {
         Entry::User("and the docs?".into()),
         Entry::Said(said("Pip", "All done.", Speaker::Bot)),
     ]);
-    app.insert_reaction(said("Pip", "👍", Speaker::Reaction));
+    app.chat
+        .insert_reaction(said("Pip", "👍", Speaker::Reaction), &app.info.runtime);
     assert_eq!(
         lines(&app, app.chat.entries()),
         [
@@ -371,24 +372,27 @@ fn marks_stay_with_the_post_and_quotes_with_the_reply() {
         id: ToolCallId::new("1"),
     };
     for emoji in ["👍", "🎉"] {
-        app.show_about(
+        app.chat.show_about(
             format!("{emoji} to \"Ready?\""),
             PromptAbout::reaction(post.clone(), "Ready?", emoji),
+            app.pending.queue(),
         );
     }
-    app.show_about(
+    app.chat.show_about(
         "Go ahead.".into(),
         PromptAbout::reply(post.clone(), AboutAuthor::Bot, "Ready?\nAll set."),
+        app.pending.queue(),
     );
     assert_eq!(
         message_lines(&app, app.chat.entries()),
         ["Ready?", "🎉", "", "│ Ready? All set.", "Go ahead.", ""]
     );
-    app.show_about(
+    app.chat.show_about(
         "Took back 🎉".into(),
         PromptAbout::reaction_removed(post, "Ready?", "🎉"),
+        app.pending.queue(),
     );
-    app.show_about(
+    app.chat.show_about(
         "👍 to an earlier message".into(),
         PromptAbout::reaction(
             SearchLocation::ToolCall {
@@ -397,8 +401,10 @@ fn marks_stay_with_the_post_and_quotes_with_the_reply() {
             "Earlier",
             "👍",
         ),
+        app.pending.queue(),
     );
-    app.insert_reaction(said("Pip", "👌", Speaker::Reaction));
+    app.chat
+        .insert_reaction(said("Pip", "👌", Speaker::Reaction), &app.info.runtime);
     assert_eq!(
         message_lines(&app, app.chat.entries()),
         [
@@ -488,4 +494,51 @@ fn a_card_for_the_person_stays_among_the_messages() {
         let entry = ToolEntry::new(card, /*expanded*/ false, None, None);
         assert_eq!(entry.is_said(), stays, "{about:?}");
     }
+}
+
+// Covers: reactions attach to loaded messages but never move a fallback row
+// when the target arrives later. Owner: saved bot transcript.
+#[test]
+fn history_pages_keep_standalone_reactions_in_place() {
+    use rho_protocol::{PromptAbout, SearchLocation};
+    let mut talk = BotTalk::with(chat_with("Pip"));
+    let mut posts = vec![DaemonView::User("Check".into())];
+    posts.extend(
+        talk.call(&call("1", Some("Ready?"), ToolStatus::Completed))
+            .unwrap(),
+    );
+    let mark = PromptAbout::reaction(
+        SearchLocation::ToolCall {
+            id: ToolCallId::new("1"),
+        },
+        "Ready?",
+        "👍",
+    );
+    let reactions = vec![
+        message("Later", Speaker::Bot),
+        message("👌", Speaker::Reaction),
+        DaemonView::About("👍 to \"Ready?\"".into(), Box::new(mark)),
+    ];
+    let visible = |app: &App| {
+        message_lines(app, app.chat.entries())
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+    };
+    let mut app = test_app();
+    app.show_bot_talk(Some(chat_with("Pip")));
+    app.prepend_page(reactions.clone());
+    let fallback = ["Later", "👌", "👍 to \"Ready?\""];
+    assert_eq!(visible(&app), fallback);
+    app.prepend_page(posts.clone());
+    assert_eq!(
+        visible(&app),
+        ["Check", "Ready?", "Later", "👌", "👍 to \"Ready?\""]
+    );
+
+    let mut app = test_app();
+    app.show_bot_talk(Some(chat_with("Pip")));
+    posts.extend(reactions);
+    app.prepend_page(posts);
+    assert_eq!(visible(&app), ["Check", "👌", "Ready?", "👍", "Later"]);
 }

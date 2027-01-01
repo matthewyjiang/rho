@@ -7,6 +7,7 @@ use rho_sessions::app::session_options::{CommandMenu, DAEMON_COMMANDS};
 /// `/new` after it.
 #[derive(Clone)]
 pub struct DaemonLaunch {
+    pub screen: super::TerminalScreen,
     /// Where a new session opens: the followed session's workspace, which
     /// starts as the launch's and moves with each session the TUI follows
     /// (`DaemonSession::follow`). The fields below stay the launch's.

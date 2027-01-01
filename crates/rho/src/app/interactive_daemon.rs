@@ -30,6 +30,7 @@ pub(super) async fn open(
     startup: &StartupSession<'_>,
     cwd: &Path,
     added_dirs: &AddedDirs,
+    screen: rho_tui::TerminalScreen,
 ) -> anyhow::Result<rho_tui::DaemonSession> {
     use rho_protocol::{
         ChildThreads, IdleWake, ModelRef, SessionChange, SessionPart, SessionSetup, SignIn,
@@ -119,6 +120,7 @@ pub(super) async fn open(
     // Startup read it a moment ago; it loads unless edited since.
     let config_file = std::sync::Arc::new(rho_sessions::app::read_config_file()?);
     let launch = rho_tui::DaemonLaunch {
+        screen,
         cwd: cwd.to_path_buf(),
         agent: agent.clone(),
         setup: SessionSetup {

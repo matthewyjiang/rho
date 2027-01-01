@@ -1,6 +1,6 @@
 use rho_protocol::{AboutAct, PromptAbout, SearchLocation, SessionQueue, ToolCallId};
 
-use super::{App, DaemonView, Entry, Said, Speaker};
+use super::{DaemonView, Entry, RuntimeModelView, Said, Spacing, Speaker, Transcript};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::tui) struct Post {
@@ -93,13 +93,45 @@ impl crate::tui::conversation::Conversation {
         };
         said.post.as_deref_mut()
     }
-}
 
-impl App {
-    pub(in crate::tui) fn show_about(&mut self, text: String, about: PromptAbout) {
-        self.chat.finish_streams();
-        if let Some(post) = target(&about).and_then(|id| self.chat.post_mut(id)) {
-            post.queued(self.pending.queue());
+    /// The last message a person wrote, not necessarily the one that began the turn.
+    pub(in crate::tui) fn insert_reaction(&mut self, said: Said, runtime: &RuntimeModelView) {
+        self.finish_streams();
+        let entries = self.entries();
+        let len = entries.len();
+        let channel = runtime
+            .bot
+            .as_ref()
+            .is_some_and(|talk| talk.channel.is_some());
+        let asked = entries.iter().rposition(|entry| match entry {
+            Entry::User(_) => !channel,
+            Entry::Said(said) => channel && said.by == Speaker::Other,
+            _ => false,
+        });
+        let at = asked.map_or(len, |index| index + 1);
+        self.row_inserted(at);
+        self.change_entries(|entries| {
+            entries.insert(at, Entry::Said(said));
+            Some(at)
+        });
+        // Compact chat drops the spacer above the reaction. Only its cached
+        // layout changed: the message itself may already be in scrollback.
+        if let (Some(index), Transcript::Chat(Spacing::Compact)) = (asked, runtime.transcript()) {
+            self.lines_mut().invalidate_from(index);
+        }
+        // It no longer stands between the text before the call and after it.
+        self.close_rows();
+    }
+
+    pub(in crate::tui) fn show_about(
+        &mut self,
+        text: String,
+        about: PromptAbout,
+        queue: &SessionQueue,
+    ) {
+        self.finish_streams();
+        if let Some(post) = target(&about).and_then(|id| self.post_mut(id)) {
+            post.queued(queue);
             post.reaction = match about.act {
                 AboutAct::Reaction { emoji } => Some(emoji),
                 _ => None,
@@ -107,17 +139,17 @@ impl App {
             return;
         }
         if is_reaction(&about) {
-            self.insert_entry(&Entry::Notice(text));
+            self.record(Entry::Notice(text));
             return;
         }
         if matches!(about.act, AboutAct::Reply) {
-            self.insert_entry(&Entry::Said(Said {
+            self.record(Entry::Said(Said {
                 name: String::new(),
                 text: about.text,
                 by: Speaker::Quote,
                 post: None,
             }));
         }
-        self.insert_entry(&Entry::User(text));
+        self.record(Entry::User(text));
     }
 }

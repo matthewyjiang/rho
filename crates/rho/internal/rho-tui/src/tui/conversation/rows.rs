@@ -84,30 +84,28 @@ impl Conversation {
     /// The intro joins the document only once the entire prefix is measured.
     pub(in crate::tui) fn header_lines(
         &mut self,
-        header: Header<'_>,
+        header: Option<Header<'_>>,
         width: usize,
     ) -> &[Line<'static>] {
-        if self.has_unmeasured_prefix() {
-            &[]
-        } else {
-            header.lines(&mut self.header, width)
-        }
+        header
+            .filter(|_| !self.has_unmeasured_prefix())
+            .map(|header| header.lines(&mut self.header, width))
+            .unwrap_or_default()
     }
 
     pub(in crate::tui) fn rows<'a>(
         &'a mut self,
         settings: HistoryRenderSettings,
         cwd: &'a Path,
-        header: Header<'_>,
+        header: Option<Header<'_>>,
     ) -> Rows<'a> {
         self.lines
             .set_open_stream_tail(self.open_stream_tail(settings.shows_work()));
         Rows {
-            header: if self.has_unmeasured_prefix() {
-                &[]
-            } else {
-                header.lines(&mut self.header, settings.width)
-            },
+            header: header
+                .filter(|_| !self.has_unmeasured_prefix())
+                .map(|header| header.lines(&mut self.header, settings.width))
+                .unwrap_or_default(),
             cache: &mut self.lines,
             entries: &self.transcript,
             settings,

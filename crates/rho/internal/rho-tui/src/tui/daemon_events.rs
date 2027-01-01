@@ -88,6 +88,11 @@ pub(in crate::tui) enum Moved {
 /// One change to what the TUI shows of a daemon session.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum DaemonView {
+    /// Saved rows only, above the start of the current document.
+    History {
+        page: Result<Vec<DaemonView>, String>,
+        intent: Option<super::daemon_session::Load>,
+    },
     /// Drop the transcript, live cards, and checklist: a reset replay
     /// starts the session over.
     Clear,
@@ -427,6 +432,16 @@ impl DaemonEvents {
     pub(super) fn of(session: &SessionId, workspace: &Path) -> Self {
         Self {
             talk: BotTalk::of(session, workspace),
+            ..Self::default()
+        }
+    }
+
+    /// The same session in replay mode, with no live inputs or open tools.
+    pub(super) fn history_page(&self) -> Self {
+        Self {
+            reset: true,
+            replay_end: Some((JobState::Idle, None)),
+            talk: self.talk.as_ref().map(BotTalk::again),
             ..Self::default()
         }
     }

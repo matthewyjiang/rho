@@ -945,6 +945,28 @@ fn zen_run_summary_tracks_appended_and_removed_tools() {
     }
 }
 
+// A page boundary inside one zen run must not leave the old summary in
+// front of the warm suffix. The cache alone knows which rows it rewrapped.
+#[test]
+fn zen_run_across_pages_keeps_one_summary_and_reuses_the_suffix() {
+    let zen = settings_with(40, 10, true);
+    let entries = [
+        zen_test_tool(),
+        zen_test_tool(),
+        Entry::Assistant("answer".into()),
+    ];
+    let mut cache = HistoryLineCache::default();
+    paint_cached(&mut cache, &entries[1..], zen);
+    let rendered = cache.entry_render_count();
+    cache.prepend_unmeasured(&entries, /*count*/ 1);
+    cache.grow_prefix(&entries, zen, &no_images, |_, _| false);
+    assert_eq!(
+        paint_cached(&mut cache, &entries, zen),
+        paint_cached(&mut HistoryLineCache::default(), &entries, zen)
+    );
+    assert_eq!(cache.entry_render_count(), rendered + 1);
+}
+
 // Covers: tool expand/collapse resplices only the toggled card; later assistant
 // markdown is not re-rendered (line identity of the suffix is preserved).
 // Owner: history line cache surgical update

@@ -236,3 +236,38 @@ all = Button(Text("All"), action=Event("answers", {a: $/a}))"#,
     store.apply(&call("handled"), "s", &handled);
     assert_eq!(locked(&store), ["/a/q10", "/a/t1"], "one item handled");
 }
+
+// Covers: paging back must not undo an update or revive a deleted surface.
+// Owner: transcript surface replay.
+#[test]
+fn history_pages_keep_the_last_distinct_surface_call() {
+    use crate::tui::{daemon_events::DaemonView, tests::test_app};
+    let create = json!({"version": "1.0", "createSurface": {
+        "surfaceId": "s", "catalogId": rho_a2ui::Catalog::basic().id(),
+    }});
+    let delete = json!({"version": "1.0", "deleteSurface": {"surfaceId": "s"}});
+    let page = |id, messages| DaemonView::Surface {
+        call: call(id),
+        surface: "s".into(),
+        messages,
+        replayed: true,
+    };
+    for (tail, expected) in [
+        (vec![create.clone(), text("latest")], Some("tail")),
+        (vec![delete], None),
+        (vec![], Some("edit")),
+    ] {
+        let mut app = test_app();
+        if !tail.is_empty() {
+            app.show_surface(call("tail"), "s".into(), &tail, /*replayed*/ true);
+        }
+        app.prepend_page(vec![
+            page("create", vec![create.clone(), text("old")]),
+            page("edit", vec![text("edited")]),
+        ]);
+        assert_eq!(
+            app.surfaces.store.drawn_under("s").map(ToolCallId::as_str),
+            expected
+        );
+    }
+}

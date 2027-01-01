@@ -78,15 +78,18 @@ fn draw_terminal_too_small(frame: &mut Frame<'_>, area: Rect) {
 }
 
 impl super::TuiBootstrap {
-    fn history_header(&self, setup: super::first_run::SetupState) -> Header<'_> {
-        Header {
+    fn history_header(&self, setup: super::first_run::SetupState) -> Option<Header<'_>> {
+        if self.session.daemon.has_earlier() {
+            return None;
+        }
+        Some(Header {
             talk: self.runtime.bot.as_ref(),
             notice: self.services.update_notice.as_deref(),
             setup,
             hints: HeaderHints::from_enabled(
                 self.runtime.show_header_hints && self.runtime.bot.is_none(),
             ),
-        }
+        })
     }
 }
 

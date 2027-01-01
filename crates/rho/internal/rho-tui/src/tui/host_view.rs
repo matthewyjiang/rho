@@ -236,6 +236,9 @@ impl App {
     /// composer. Attach and peek consume every event and report whether it was
     /// a resize.
     pub(super) fn take_exclusive_event(&mut self, event: Event) -> Result<bool, Event> {
+        if self.cancel_history_action(&event) {
+            return Ok(false);
+        }
         match self.window.focused_mut() {
             View::Attach { .. } => Ok(self.route_attach_event(event)),
             View::Peek { .. } => Ok(self.route_peek_event(event)),
