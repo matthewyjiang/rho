@@ -301,7 +301,8 @@ impl App {
         };
         edit.params.value = Some(value.clone());
         let description = plain(&field.description);
-        let hint = (field.error.is_some() || field.value.is_some()).then_some("empty resets");
+        let hint = (field.error.is_some() || field.value.is_some())
+            .then(|| format!("empty uses default ({})", display(&field.default)));
         self.open_input_over_page(TextInput::extension(edit, label, text, description, hint));
     }
 

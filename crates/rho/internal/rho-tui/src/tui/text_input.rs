@@ -32,7 +32,7 @@ pub(super) enum TextInputTarget {
         edit: Box<super::extensions::Edit>,
         label: String,
         description: String,
-        hint: Option<&'static str>,
+        hint: Option<String>,
     },
     AgentField(AgentField),
     /// One step of the `/login` endpoint wizard, which owns its own state.
@@ -105,7 +105,7 @@ impl TextInput {
         label: String,
         value: String,
         description: String,
-        hint: Option<&'static str>,
+        hint: Option<String>,
     ) -> Self {
         Self {
             target: TextInputTarget::Extension {
@@ -213,7 +213,7 @@ pub(super) fn text_input_frame(input: &TextInput, width: usize) -> ComposerFrame
     {
         let title = super::composer_chrome::join_footer_parts([
             description.as_str(),
-            hint.unwrap_or_default(),
+            hint.as_deref().unwrap_or_default(),
         ]);
         let title = if display_width(&title) <= width {
             title

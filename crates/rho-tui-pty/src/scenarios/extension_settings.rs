@@ -128,6 +128,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             timeout: SETTLE,
         },
         Step::AssertText("Lines to keep"),
+        Step::AssertText("empty uses default (5)"),
         Step::Key(Key::Backspace),
         Step::TypeIntoField("12"),
         Step::Phase("input-narrow"),
