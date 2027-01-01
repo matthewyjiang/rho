@@ -33,58 +33,69 @@ use rho_sessions::{
         session_runtime::{SavedHistory, SessionHandle, SessionRuntime},
     },
     config::Config,
+    session::tree::DisplayRows,
 };
 
-/// Take a branch suffix without holding the live mapper across a disk read.
-pub(super) fn saved_replay(
+/// A live save may have no cursor after an open failed. Its surfaces and
+/// queued actions still belong to the running session, not a fresh branch.
+pub(super) fn saved_suffix(
+    session: &LoadedSession,
+    runtime: &SessionRuntime,
+) -> anyhow::Result<Option<SavedTurn>> {
+    let Some(saved) = runtime.saved_history() else {
+        return Ok(None);
+    };
+    let after = session.live().replayed_through();
+    rho_daemon_records::in_place(|| {
+        let rows = saved.replay_suffix(after.as_ref())?;
+        let replay = ReplayTools::new(saved.tools());
+        Ok(session
+            .live()
+            .replay_saved(&rows, saved.cwd(), saved.tools(), &replay))
+    })
+}
+
+/// Only opening and rewinding start with an empty surface host. A later
+/// group can close an earlier call, so publish only a complete branch.
+fn branch_replay(
+    saved: &SavedHistory<'_>,
+    mut capture: impl FnMut(&DisplayRows, &ReplayTools) -> Option<SavedTurn>,
+) -> anyhow::Result<Vec<SavedTurn>> {
+    rho_daemon_records::in_place(|| {
+        let replay = ReplayTools::new(saved.tools());
+        let mut turns = Vec::new();
+        for rows in saved.replay_groups()? {
+            turns.extend(capture(&rows?, &replay));
+        }
+        Ok(turns)
+    })
+    .inspect_err(|_| {
+        if let Some(surfaces) = saved.tools().surfaces() {
+            surfaces.reset();
+        }
+    })
+}
+
+pub(super) fn replay_selected_branch(
     session: &LoadedSession,
     runtime: &SessionRuntime,
 ) -> anyhow::Result<Vec<SavedTurn>> {
     let Some(saved) = runtime.saved_history() else {
         return Ok(Vec::new());
     };
-    let after = session.live().replayed_through();
-    let result = rho_daemon_records::in_place(|| {
-        let replay = ReplayTools::new(saved.tools());
-        let mut turns = Vec::new();
-        for rows in saved.replay_groups(after.as_ref())? {
-            let rows = rows?;
-            turns.extend(
-                session
-                    .live()
-                    .replay_saved(&rows, saved.cwd(), saved.tools(), &replay),
-            );
-        }
-        Ok(turns)
-    });
-    if result.is_err() && after.is_none() {
-        discard_replay(&saved, &mut session.live());
-    }
-    result
-}
-
-// Capture restores surfaces as it goes. A discarded branch must not leave
-// those surfaces available to actions on a feed that never showed them.
-fn discard_replay(saved: &SavedHistory<'_>, live: &mut LiveEvents) {
-    if live.replayed_through().is_some() {
-        if let Some(surfaces) = saved.tools().surfaces() {
-            surfaces.reset();
-        }
-    }
-    live.forget_replayed();
+    branch_replay(&saved, |rows, replay| {
+        session
+            .live()
+            .replay_saved(rows, saved.cwd(), saved.tools(), replay)
+    })
+    .inspect_err(|_| session.live().forget_replayed())
 }
 
 fn seed_rows(saved: &SavedHistory<'_>, live: &mut LiveEvents, feed: &Feed) -> anyhow::Result<bool> {
-    // A later group can close an earlier call. Publish only a complete replay.
-    let turns = rho_daemon_records::in_place(|| -> anyhow::Result<_> {
-        let replay = ReplayTools::new(saved.tools());
-        let mut turns = Vec::new();
-        for rows in saved.replay_groups(/*after*/ None)? {
-            turns.extend(live.replay_saved(&rows?, saved.cwd(), saved.tools(), &replay));
-        }
-        Ok(turns)
+    let turns = branch_replay(saved, |rows, replay| {
+        live.replay_saved(rows, saved.cwd(), saved.tools(), replay)
     })
-    .inspect_err(|_| discard_replay(saved, live))?;
+    .inspect_err(|_| live.forget_replayed())?;
     let any = !turns.is_empty();
     for turn in turns {
         feed.end_turn(turn);

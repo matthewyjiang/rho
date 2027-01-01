@@ -127,18 +127,10 @@ fn cuts(nodes: &[DisplayNode]) -> Vec<usize> {
 impl DisplayPlan {
     pub(crate) fn groups(mut self) -> impl Iterator<Item = anyhow::Result<DisplayRows>> {
         let mut groups = Vec::new();
-        // Only a whole branch needs streaming. An incremental save must read
-        // its entire suffix before it can advance the live mapper's cursor.
-        let boundaries = if self.suffix {
-            Vec::new()
-        } else {
-            cuts(&self.nodes)
-        };
-        for at in boundaries.into_iter().rev() {
+        for at in cuts(&self.nodes).into_iter().rev() {
             groups.push(DisplayPlan {
                 nodes: self.nodes.split_off(at),
                 after: None,
-                suffix: false,
             });
         }
         groups.push(self);

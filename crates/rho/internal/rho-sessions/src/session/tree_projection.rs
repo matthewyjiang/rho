@@ -52,7 +52,6 @@ struct DisplayNode {
 #[derive(Default)]
 pub(crate) struct DisplayPlan {
     nodes: Vec<DisplayNode>,
-    suffix: bool,
     after: Option<DisplayRowOrigin>,
 }
 
@@ -83,7 +82,6 @@ impl SessionTree {
     ) -> anyhow::Result<DisplayPlan> {
         let mut nodes = Vec::new();
         let path = self.path_back_to(target, after.map(|row| &row.node))?;
-        let suffix = after.is_some();
         let mut after = after;
         for node in path {
             let extra = Self::extra_rows(node);
@@ -130,7 +128,6 @@ impl SessionTree {
         }
         Ok(DisplayPlan {
             nodes,
-            suffix,
             after: after.cloned(),
         })
     }

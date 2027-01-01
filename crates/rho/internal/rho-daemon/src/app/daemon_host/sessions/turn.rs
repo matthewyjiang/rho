@@ -23,7 +23,7 @@ use super::{
     handoff::Gate,
     held_context::UnsentContext,
     marks,
-    opening::saved_replay,
+    opening::{replay_selected_branch, saved_suffix},
     options::available_auths,
     pull_request_wake::AtTurnEnd,
     queue::Message,
@@ -518,12 +518,9 @@ pub(super) fn client_error(
 pub(super) fn save_transcript(session: &LoadedSession, runtime: &SessionRuntime) {
     // A turn that saved no rows stays in the buffer, as one whose rows could
     // not be read does, until a later turn saves.
-    match saved_replay(session, runtime) {
-        Ok(saved) => {
-            for turn in saved {
-                session.feed.end_turn(turn);
-            }
-        }
+    match saved_suffix(session, runtime) {
+        Ok(Some(turn)) => session.feed.end_turn(turn),
+        Ok(None) => {}
         Err(error) => tracing::warn!(%error, "could not read saved rows; keeping the live replay"),
     }
 }
@@ -544,7 +541,7 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
     if let Some(surfaces) = runtime.tools().surfaces() {
         surfaces.reset();
     }
-    let replay = saved_replay(session, runtime);
+    let replay = replay_selected_branch(session, runtime);
     if let Some(surfaces) = runtime.tools().surfaces() {
         surfaces.tell_waiting(rho_sessions::tools::ui::Found::Again);
     }

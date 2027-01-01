@@ -63,7 +63,6 @@ impl TreeReader {
         })
     }
 
-    #[cfg(test)]
     pub(crate) fn feed_rows(
         &self,
         after: Option<&super::tree::DisplayRowOrigin>,
