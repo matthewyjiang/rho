@@ -22,6 +22,56 @@ pub(in crate::tui) enum Page {
         workspace: Option<PathBuf>,
         entries: Arc<[ExtensionEntry]>,
     },
+    Manage(Selected),
+    Settings(Selected),
+    Choices(Box<super::Edit>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::tui) struct Selected {
+    pub(super) workspace: Option<PathBuf>,
+    pub(super) entry: ExtensionEntry,
+    pub(super) filter: String,
+}
+
+pub(super) const SETTINGS: &str = "settings";
+
+impl Selected {
+    pub(super) fn manage(self) -> UiPicker {
+        let entry = &self.entry;
+        let action = Action::for_entry(entry);
+        let mut items = Vec::new();
+        if !matches!(action, Action::Close) {
+            let label = match action {
+                Action::Enable => "Turn on",
+                Action::Disable => "Turn off",
+                Action::Review => "Review",
+                Action::Close => unreachable!(),
+            };
+            items.push(PickerItem {
+                selection_verb: Some(action.verb()),
+                detail: Some(details(entry).into()),
+                ..PickerItem::new(label.into(), "approval".into())
+            });
+        }
+        items.push(PickerItem {
+            selection_verb: Some("open"),
+            detail: Some(details(entry).into()),
+            ..PickerItem::new("Settings".into(), SETTINGS.into())
+        });
+        UiPicker::extensions(
+            entry.display_name.escape_debug().to_string(),
+            items,
+            Page::Manage(self),
+        )
+        .with_layout(PickerLayout::Overlay)
+        .with_overlay_shape(OverlayShape::Viewer)
+        .with_overlay_chrome(OverlayChrome {
+            nav_label: " ACTIONS".into(),
+            detail_label: None,
+            nav_keys_hint: "↑↓ actions".into(),
+        })
+    }
 }
 
 pub(super) enum Action {
@@ -70,7 +120,11 @@ pub(super) fn list(workspace: Option<PathBuf>, entries: Vec<ExtensionEntry>) -> 
                 ExtensionOrigin::Project => Some("Project".into()),
                 _ => None,
             },
-            selection_verb: Some(Action::for_entry(item).verb()),
+            selection_verb: Some(if item.settings.is_some() {
+                "open"
+            } else {
+                Action::for_entry(item).verb()
+            }),
             badge: Some(badge(&item.status)),
             detail: Some(details(item).into()),
             ..PickerItem::new(

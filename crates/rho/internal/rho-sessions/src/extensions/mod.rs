@@ -8,6 +8,7 @@ mod inventory;
 mod log;
 mod management;
 mod run;
+mod settings;
 
 use crate::session_secrets::SecretFilter;
 use anyhow::Result;
