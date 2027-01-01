@@ -342,3 +342,7 @@ pub(super) fn try_give_up(
     }
     gives_up
 }
+
+#[cfg(test)]
+#[path = "idle_wake_tests.rs"]
+mod tests;
