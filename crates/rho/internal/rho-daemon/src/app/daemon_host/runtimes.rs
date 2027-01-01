@@ -86,6 +86,7 @@ pub(super) async fn list(
                 AgentRuntime::Kiro => Some("AWS"),
             }
             .map(str::to_owned);
+            info.account = runtime == AgentRuntime::ClaudeCli;
             info.defaults = runtime.is_external_cli();
             info.options = choices.options;
             info

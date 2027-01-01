@@ -15,19 +15,19 @@ use rho_protocol::{
     methods::{
         HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK, DAEMON_UPDATE_RESULT,
         GUEST_INSTALL, HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE,
-        RUNTIME_SIGN_IN_STATUS,
+        RUNTIME_LOGOUT, RUNTIME_SIGN_IN_STATUS,
     },
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
     HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
     RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
-    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, SessionQueueMessageParams,
-    SessionQueueReadResponse, SessionQueueRemoveResponse, ShellService, SlowClose,
-    TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
-    TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams,
-    TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams,
-    WorktreeListResponse,
+    RuntimeLogoutParams, RuntimeLogoutResponse, RuntimeSignInStatusParams,
+    RuntimeSignInStatusResponse, SessionQueueMessageParams, SessionQueueReadResponse,
+    SessionQueueRemoveResponse, ShellService, SlowClose, TriggerRunAnswer, TriggerWatch,
+    TriggersListParams, TriggersPauseParams, TriggersPauseResponse, TriggersRemoveParams,
+    TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams, TriggersSaveResponse,
+    WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams, WorktreeListResponse,
 };
 
 use super::{
@@ -606,6 +606,15 @@ impl HostService for Machine {
     ) -> Result<RuntimeLoginCodeResponse, RpcError> {
         log_call(&caller, RUNTIME_LOGIN_CODE, []);
         runtime_logins::hand_code(&self.logins, params)
+    }
+
+    async fn runtime_logout(
+        &self,
+        caller: Caller,
+        params: RuntimeLogoutParams,
+    ) -> Result<RuntimeLogoutResponse, RpcError> {
+        log_runtime_call(&caller, RUNTIME_LOGOUT, params.runtime);
+        runtime_sign_in::logout(&self.logins, params).await
     }
 
     async fn runtime_sign_in_status(

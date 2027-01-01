@@ -146,7 +146,13 @@ pub async fn run_bounded_command_with_timeout(
     match tokio::time::timeout(timeout, collect).await {
         Ok(result) => result,
         Err(_) => {
-            child.terminate().await;
+            child
+                .terminate_and_wait()
+                .await
+                .map_err(|source| ProbeError::Spawn {
+                    program: program.clone(),
+                    source,
+                })?;
             Err(ProbeError::Timeout { program, timeout })
         }
     }

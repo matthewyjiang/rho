@@ -56,10 +56,13 @@ impl OwnedChild {
     }
 
     pub async fn terminate(&mut self) {
-        let _ = self
-            .tree
+        let _ = self.terminate_and_wait().await;
+    }
+
+    pub(super) async fn terminate_and_wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        self.tree
             .terminate(&mut self.child, TERMINATION_GRACE_PERIOD)
-            .await;
+            .await
     }
 
     pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {

@@ -266,7 +266,9 @@ impl StandIn {
             folders: vec![self.path("managed")],
             ..ManagedPlaces::default()
         };
-        sign_in_state_in(&managed, || store_is_open, &adapter, &environment).await
+        sign_in_status_in(&managed, || store_is_open, &adapter, &environment)
+            .await
+            .0
     }
 
     /// The arguments its last run got, a line each, if it ran.
