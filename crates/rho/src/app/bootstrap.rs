@@ -185,6 +185,7 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
         config,
         config_repository,
         first_run,
+        picked_provider,
         cwd,
         automation_prompt,
         output_file,
@@ -239,6 +240,7 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
         config,
         config_repository,
         first_run,
+        picked_provider,
         cwd,
         bound_agent,
         bound_reasoning_source,
@@ -462,6 +464,7 @@ struct PreparedStartup {
     config: rho_sessions::config::Config,
     config_repository: ConfigRepository,
     first_run: Option<SetupEntry>,
+    picked_provider: Option<String>,
     cwd: std::path::PathBuf,
     automation_prompt: Option<String>,
     output_file: Option<std::path::PathBuf>,
@@ -560,30 +563,35 @@ async fn prepare_startup(mut cli: Cli) -> anyhow::Result<Option<PreparedStartup>
     }
     let provider_refresh = cli_config::refresh_model_cache(&cli, &config, &store).await?;
     let permission_mode_before_override = config.permission_mode;
-    let config_changed = match cli_config::apply_overrides(&mut config, &cli, &store) {
-        Err(error)
-            if cli.opens_terminal()
-                && rho_sessions::stdio::stdin_is_foreground_terminal()
-                && io::stdout().is_terminal() =>
-        {
-            let choices = error.downcast::<cli_config::ModelChoices>()?;
-            let rows = choices
-                .models
-                .iter()
-                .map(|model| rho_tui::ConfigChoice {
-                    label: model.clone(),
-                    ..Default::default()
-                })
-                .collect();
-            let title = format!("Choose a model from {}.", choices.provider);
-            let Some(index) = rho_tui::pick_config(&title, rows, /*selected*/ 0).await? else {
-                return Ok(None);
-            };
-            cli.model = Some(choices.models[index].clone());
-            cli_config::apply_overrides(&mut config, &cli, &store)?
-        }
-        result => result?,
-    };
+    let (config_changed, picked_provider) =
+        match cli_config::apply_overrides(&mut config, &cli, &store) {
+            Err(error)
+                if error.is::<cli_config::ModelChoices>()
+                    && cli.opens_terminal()
+                    && rho_sessions::stdio::stdin_is_foreground_terminal()
+                    && io::stdout().is_terminal() =>
+            {
+                let choices = error.downcast::<cli_config::ModelChoices>()?;
+                let rows = choices
+                    .models
+                    .iter()
+                    .map(|model| rho_tui::ConfigChoice {
+                        label: model.clone(),
+                        ..Default::default()
+                    })
+                    .collect();
+                let title = format!("Choose a model from {}.", choices.provider);
+                let Some(index) = rho_tui::pick_config(&title, rows, /*selected*/ 0).await? else {
+                    return Ok(None);
+                };
+                cli.model = Some(choices.models[index].clone());
+                (
+                    cli_config::apply_overrides(&mut config, &cli, &store)?,
+                    Some(choices.provider),
+                )
+            }
+            result => (result?, None),
+        };
     settlement::prepare_model_metadata(&config, Arc::new(store), &provider_refresh).await;
     // Full models.dev snapshot fills in the background for subagent and status
     // labels. Interactive sessions stay cache-only on the first frame, then
@@ -641,6 +649,7 @@ async fn prepare_startup(mut cli: Cli) -> anyhow::Result<Option<PreparedStartup>
         config,
         config_repository,
         first_run,
+        picked_provider,
         cwd,
         automation_prompt,
         output_file,
@@ -704,6 +713,7 @@ struct InteractiveStartup<'a> {
     config: rho_sessions::config::Config,
     config_repository: ConfigRepository,
     first_run: Option<SetupEntry>,
+    picked_provider: Option<String>,
     cwd: std::path::PathBuf,
     bound_agent: rho_sessions::app::agent_binding::BoundAgent,
     bound_reasoning_source: rho_providers::model::ReasoningRequestSource,
@@ -717,8 +727,13 @@ async fn run_interactive_startup(startup: InteractiveStartup<'_>) -> anyhow::Res
     let pending_update_notice = settings
         .check_for_updates
         .then(|| tokio::spawn(update::update_notice(env!("CARGO_PKG_VERSION"))));
+    let mut background_hosts = startup.config.providers.clone();
+    // The launch picker already used this host's fresh list.
+    if let Some(provider) = startup.picked_provider {
+        background_hosts.take_discovery_host(&provider);
+    }
     let pending_custom_models = cli_config::spawn_custom_provider_models_refresh(
-        startup.config.providers.clone(),
+        background_hosts,
         Arc::new(AppCredentialStore),
     );
     let prompt_history_limit = settings.prompt_history_limit;
