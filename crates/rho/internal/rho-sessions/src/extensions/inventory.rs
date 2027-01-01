@@ -300,14 +300,14 @@ impl Roots {
                 let kind = file.file_type()?;
                 let single = path.extension().is_some_and(|e| e == "star");
                 let link = kind.is_symlink();
-                let interrupted = kind.is_dir()
-                    && file
-                        .file_name()
-                        .to_str()
-                        .is_some_and(|s| s.starts_with(super::install::UPDATING))
-                    && path.join("previous").exists();
-                let (name, script, folder) = if interrupted {
-                    (path.file_name(), path.join("previous"), false)
+                let backup = if kind.is_dir() {
+                    super::install::interrupted_backup(&path)
+                } else {
+                    None
+                };
+                let interrupted = backup.is_some();
+                let (name, script, folder) = if let Some(previous) = backup {
+                    (path.file_name(), previous, false)
                 } else if kind.is_dir() || (link && path.is_dir()) {
                     let script = path.join("extension.star");
                     if !script.is_symlink() && !script.is_file() {

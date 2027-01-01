@@ -221,9 +221,11 @@ async fn update_binds_both_copies_and_the_reviewed_approval() {
     let apply = ExtensionsApplyParams::new(request.clone(), preview.revision);
     let edited = format!("{SCRIPT}# local edits\n");
     fs::write(&installed, &edited).unwrap();
-    assert!(
-        matches!(client.request::<ExtensionsPrepare>(&request).await.unwrap(),ExtensionsPrepareResponse::Edited{path,..} if path==installed)
-    );
+    let checked = client.request::<ExtensionsPrepare>(&request).await.unwrap();
+    assert!(matches!(
+        checked,
+        ExtensionsPrepareResponse::Edited { path, .. } if path == installed
+    ));
     assert!(client.request::<ExtensionsApply>(&apply).await.is_err());
     assert_eq!(fs::read_to_string(&installed).unwrap(), edited);
     fs::write(&installed, SCRIPT).unwrap();

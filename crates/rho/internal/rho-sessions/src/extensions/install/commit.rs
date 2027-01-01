@@ -27,7 +27,7 @@ impl Action {
                 .tempdir_in(&root.dir)?,
             Action::Add(_) | Action::Remove => tempfile::tempdir_in(parent)?,
         };
-        let stage = temp.path().join("package");
+        let stage = temp.path().join(super::STAGED);
         let prepare = |source: &Path| {
             tree::copy(source, &stage)?;
             let (digest, _, definition) = tree::inspect(&stage, record.layout)?;
@@ -91,7 +91,7 @@ fn with_backup(
     verb: &str,
     apply: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    let backup = temp.path().join("previous");
+    let backup = temp.path().join(super::PREVIOUS);
     move_to_free_path(destination, &backup)?;
     let result = verify_copy(&backup, original, destination, verb).and_then(|_| apply());
     if let Err(error) = result {

@@ -21,7 +21,19 @@ use std::{fs, io::ErrorKind, path::Path};
 use tree::Layout;
 use update::Update;
 
-pub(super) const UPDATING: &str = ".rho-update-";
+const UPDATING: &str = ".rho-update-";
+const STAGED: &str = "package";
+const PREVIOUS: &str = "previous";
+
+// Publishing moves STAGED out in one rename. A leftover backup alone
+// means only cleanup was interrupted, not the update itself.
+pub(super) fn interrupted_backup(dir: &Path) -> Option<std::path::PathBuf> {
+    if !dir.file_name()?.to_str()?.starts_with(UPDATING) {
+        return None;
+    }
+    let backup = dir.join(PREVIOUS);
+    (backup.exists() && dir.join(STAGED).exists()).then_some(backup)
+}
 
 const STALE: &str = "the extension changed during review; review it again";
 
