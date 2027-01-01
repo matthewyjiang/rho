@@ -238,7 +238,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
         items.push(entry(
             background.chrome_label(),
             "Background",
-            "List the processes, agents and workflows this session runs in the background, and those that ended. Enter opens one; s stops it. Same as /background.",
+            "Open or close the panel. ← → switch tabs, Esc returns to chat, q closes. Enter opens a process, agent or workflow; s stops it.",
         ));
     }
     if let Some(sessions) = &keybindings.open_sessions {
