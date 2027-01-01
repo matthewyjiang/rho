@@ -88,6 +88,7 @@ pub(in crate::tui) enum Moved {
 /// One change to what the TUI shows of a daemon session.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum DaemonView {
+    History(Result<Vec<rho_protocol::HistoryEvent>, String>),
     /// Drop the transcript, live cards, and checklist: a reset replay
     /// starts the session over.
     Clear,

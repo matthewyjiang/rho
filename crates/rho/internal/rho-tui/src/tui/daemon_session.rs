@@ -77,6 +77,8 @@ mod auth;
 mod commands;
 mod draft;
 mod follow;
+mod history;
+pub(super) use history::Load;
 mod initial_settings;
 mod leave;
 mod mcp;
@@ -106,6 +108,37 @@ const NOT_OPENED: &str = "the session opens with its first prompt";
 /// Shown while the TUI reconnects to a restarting daemon.
 const RECONNECTING: &str = "rho daemon restarting; reconnecting";
 
+impl DaemonEvents {
+    fn display(
+        &mut self,
+        event: rho_protocol::SessionEvent,
+        origin: Option<rho_protocol::MessageOrigin>,
+        notification: Option<&rho_protocol::display::NotificationInfo>,
+        prompt_about: Option<Box<rho_protocol::PromptAbout>>,
+    ) -> Vec<DaemonView> {
+        let about = notification.map(|info| &info.subject);
+        // Before `map`, which reads it when the turn ends.
+        if let Some(talk) = &mut self.talk {
+            talk.heard(&event, origin.as_ref(), about, prompt_about.as_deref());
+        }
+        let mut mapped = self.map(event, origin);
+        if self.talk.is_some() {
+            count_as_work(&mut mapped, about);
+            if let Some(subject) = prompt_about {
+                super::bot_talk::relate(&mut mapped, subject);
+            }
+        }
+        match notification {
+            Some(info) if info.subject == NotificationSubject::ProjectHooks => {
+                mapped.into_iter().map(DaemonView::hooks_off).collect()
+            }
+            Some(info) if fits_its_title(info) => {
+                mapped.into_iter().map(DaemonView::on_one_line).collect()
+            }
+            _ => mapped,
+        }
+    }
+}
 /// One daemon session the TUI follows.
 pub struct DaemonSession {
     /// Holds the connection; dropping it closes the connection, which
@@ -160,6 +193,7 @@ struct Attachment {
     /// holds them; the rest it takes from config. A resumed session's
     /// launch flags are the launch's (`DaemonLaunch::flags`).
     origins: SettingOrigins,
+    history: history::History,
     events: DaemonEvents,
     /// Which of the attachment's events are its replay.
     position: StreamPosition,
@@ -291,6 +325,7 @@ impl DaemonSession {
         Self {
             daemon: Arc::new(Daemon::for_frontend()),
             launch: DaemonLaunch {
+                screen: super::TerminalScreen::Alternate,
                 cwd: cwd.clone(),
                 agent: None,
                 setup: rho_protocol::SessionSetup::default(),
@@ -324,6 +359,7 @@ impl DaemonSession {
                 routed: mpsc::unbounded_channel().1,
                 options: None,
                 origins: SettingOrigins::default(),
+                history: history::History::default(),
                 events: DaemonEvents::default(),
                 follow: Follow::Ended(LOST),
                 tool_sources: ToolSources::Loaded,
@@ -488,6 +524,7 @@ impl DaemonSession {
             biased;
             next = next_of(&mut self.following) => match next {
                 Next::Routed(routed) => self.read(routed, &mut views),
+                Next::History(view) => views.push(*view),
                 Next::ToolSourcesLoaded => views.push(DaemonView::ToolSourcesLoaded),
                 Next::Back(reattached) => views.extend(self.reattached(*reattached)),
             },
@@ -570,27 +607,12 @@ impl DaemonSession {
                         }
                         _ => {}
                     }
-                    let about = notification.as_ref().map(|info| &info.subject);
-                    // Before `map`, which reads it when the turn ends.
-                    if let Some(talk) = &mut attachment.events.talk {
-                        talk.heard(&event, origin.as_deref(), about, prompt_about.as_deref());
-                    }
-                    let mut mapped = attachment.events.map(event, origin.map(|origin| *origin));
-                    if attachment.events.talk.is_some() {
-                        count_as_work(&mut mapped, about);
-                        if let Some(subject) = prompt_about {
-                            super::bot_talk::relate(&mut mapped, subject);
-                        }
-                    }
-                    views.extend(match notification.as_deref() {
-                        Some(info) if info.subject == NotificationSubject::ProjectHooks => {
-                            mapped.into_iter().map(DaemonView::hooks_off).collect()
-                        }
-                        Some(info) if fits_its_title(info) => {
-                            mapped.into_iter().map(DaemonView::on_one_line).collect()
-                        }
-                        _ => mapped,
-                    });
+                    views.extend(attachment.events.display(
+                        event,
+                        origin.map(|origin| *origin),
+                        notification.as_deref(),
+                        prompt_about,
+                    ));
                     if let Part::Replayed { left: 0, .. } = part {
                         views.extend(attachment.events.finish_attachment());
                     }
@@ -705,7 +727,7 @@ impl DaemonSession {
 /// The params that attach `attachment` again after its cursor, with
 /// `launch`'s setup.
 fn reattach_params(attachment: &Attachment, launch: &DaemonLaunch) -> SessionAttachQuery {
-    SessionAttachQuery::new(SessionAttachParams {
+    launch.attach_query(SessionAttachParams {
         session: attachment.id.clone(),
         after: attachment.position.cursor().cloned(),
         environment: ClientEnvironment::of_this_process(),
@@ -715,6 +737,7 @@ fn reattach_params(attachment: &Attachment, launch: &DaemonLaunch) -> SessionAtt
 
 /// What the followed session's attachment brought next.
 enum Next {
+    History(Box<DaemonView>),
     /// What the router handed it; `None` is a closed route.
     Routed(Option<Routed>),
     /// Its tool sources loaded.
@@ -737,6 +760,7 @@ async fn next_of(following: &mut Following) -> Next {
     }
     tokio::select! {
         biased;
+        page = attachment.history.next() => Next::History(Box::new(page)),
         routed = attachment.routed.recv() => Next::Routed(routed),
         () = tool_sources::loaded(&mut attachment.tool_source_watch) => {
             attachment.tool_sources = ToolSources::Loaded;

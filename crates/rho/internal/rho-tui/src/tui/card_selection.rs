@@ -548,6 +548,10 @@ impl Conversation {
     /// Keeps the selection, and the card find opened, on theirs as a row is
     /// inserted in the transcript `at`.
     pub(super) fn row_inserted(&mut self, at: usize) {
+        self.rows_inserted(at, /*count*/ 1);
+    }
+
+    pub(super) fn rows_inserted(&mut self, at: usize, count: usize) {
         let row = match &mut self.focus {
             Focus::Cards(CardSelection {
                 target:
@@ -562,7 +566,7 @@ impl Conversation {
             _ => return,
         };
         if *row >= at {
-            *row += 1;
+            *row += count;
         }
     }
 

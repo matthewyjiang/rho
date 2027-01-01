@@ -371,24 +371,27 @@ fn marks_stay_with_the_post_and_quotes_with_the_reply() {
         id: ToolCallId::new("1"),
     };
     for emoji in ["👍", "🎉"] {
-        app.show_about(
+        app.chat.show_about(
             format!("{emoji} to \"Ready?\""),
             PromptAbout::reaction(post.clone(), "Ready?", emoji),
+            app.pending.queue(),
         );
     }
-    app.show_about(
+    app.chat.show_about(
         "Go ahead.".into(),
         PromptAbout::reply(post.clone(), AboutAuthor::Bot, "Ready?\nAll set."),
+        app.pending.queue(),
     );
     assert_eq!(
         message_lines(&app, app.chat.entries()),
         ["Ready?", "🎉", "", "│ Ready? All set.", "Go ahead.", ""]
     );
-    app.show_about(
+    app.chat.show_about(
         "Took back 🎉".into(),
         PromptAbout::reaction_removed(post, "Ready?", "🎉"),
+        app.pending.queue(),
     );
-    app.show_about(
+    app.chat.show_about(
         "👍 to an earlier message".into(),
         PromptAbout::reaction(
             SearchLocation::ToolCall {
@@ -397,6 +400,7 @@ fn marks_stay_with_the_post_and_quotes_with_the_reply() {
             "Earlier",
             "👍",
         ),
+        app.pending.queue(),
     );
     app.insert_reaction(said("Pip", "👌", Speaker::Reaction));
     assert_eq!(

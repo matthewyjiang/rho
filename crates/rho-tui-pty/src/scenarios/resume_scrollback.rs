@@ -14,7 +14,9 @@ use crate::{
     screen::ScreenModel,
 };
 
-use super::{config, STARTUP, STREAM};
+use super::{
+    assert_helpers::wait_for_turn_completion_after, config, release_fixture, STARTUP, STREAM,
+};
 
 pub(super) const RESUME_SCROLLBACK_ID: &str = "resume_scrollback";
 
@@ -67,8 +69,16 @@ credential_store = "file"
     }
     let seed_result = (|| -> Result<()> {
         seed.wait_for_text("gpt-5.5", STARTUP)?;
-        seed.submit_text(SEED_PROMPT)?;
-        seed.wait_for_text(LATE_LINE, STREAM)?;
+        // Each bulk reply is over 21 KiB. Together they put the header
+        // and first turn outside the 64 KiB reset window.
+        for (prompt, last) in [
+            (SEED_PROMPT, LATE_LINE),
+            ("fixture bulk two", "fixture bulk two line 180"),
+            (SEED_PROMPT, LATE_LINE),
+        ] {
+            seed.submit_text(prompt)?;
+            wait_for_turn_completion_after(&mut seed, last)?;
+        }
         let code = seed.quit_with_exit_command()?;
         if code != 0 {
             anyhow::bail!("seed session exited with code {code}");
@@ -172,6 +182,8 @@ fn run_wheel_phases(harness: &mut PtyHarness) -> Result<()> {
 fn run_search_phases(harness: &mut PtyHarness) -> Result<()> {
     harness.set_phase("resumed_search_tail");
     harness.wait_for_text(LATE_LINE, STARTUP)?;
+    harness.submit_text("fixture gated reply")?;
+    harness.wait_for_text("reply waiting for release", STREAM)?;
     harness.inject_key(&Key::PageUp)?;
     harness.wait_for_text_gone(LATE_LINE, STREAM)?;
     let before = history_rows(harness);
@@ -188,6 +200,10 @@ fn run_search_phases(harness: &mut PtyHarness) -> Result<()> {
             "Esc must restore the rows shown before search:\nbefore {before:#?}\nafter {after:#?}"
         );
     }
+    harness.set_phase("reply_still_running");
+    release_fixture(harness, ".rho-fixture-release-reply")?;
+    harness.inject_key(&Key::CtrlEnd)?;
+    harness.wait_for_text("reply completed after release", STREAM)?;
     let code = harness.quit_with_exit_command()?;
     if code != 0 {
         anyhow::bail!("resume session exited with code {code}");

@@ -168,6 +168,16 @@ pub(super) struct MarkdownImageCache {
 }
 
 impl MarkdownImageCache {
+    pub(super) fn entries_prepended(&mut self, count: usize) {
+        self.allowed_references = std::mem::take(&mut self.allowed_references)
+            .into_iter()
+            .map(|mut reference| {
+                reference.entry_index += count;
+                reference
+            })
+            .collect();
+    }
+
     /// Registers image references and starts bounded background loads. Returns
     /// true when a newly registered reference can already render from cache.
     pub(super) fn ensure_loads(
@@ -364,33 +374,28 @@ impl super::App {
         let picker = self.image_picker.clone();
         let cwd = self.info.runtime.cwd.clone();
         let mut changed = false;
-        if let Some(dirty_from) = self.chat.take_images_dirty_from() {
-            let loads = self
+        let loads = self
+            .chat
+            .take_dirty_image_entries()
+            .filter_map(|(index, entry)| {
+                let text = match entry {
+                    Entry::Assistant(assistant) => &assistant.text,
+                    Entry::Said(said) if said.by != Speaker::Other => &said.text,
+                    _ => return None,
+                };
+                let sources = collect_markdown_image_sources(text);
+                if sources.is_empty() {
+                    None
+                } else {
+                    Some((index, sources))
+                }
+            })
+            .collect::<Vec<_>>();
+        for (index, sources) in loads {
+            changed |= self
                 .chat
-                .entries()
-                .iter()
-                .enumerate()
-                .skip(dirty_from)
-                .filter_map(|(index, entry)| {
-                    let text = match entry {
-                        Entry::Assistant(assistant) => &assistant.text,
-                        Entry::Said(said) if said.by != Speaker::Other => &said.text,
-                        _ => return None,
-                    };
-                    let sources = collect_markdown_image_sources(text);
-                    if sources.is_empty() {
-                        None
-                    } else {
-                        Some((index, sources))
-                    }
-                })
-                .collect::<Vec<_>>();
-            for (index, sources) in loads {
-                changed |=
-                    self.chat
-                        .images_mut()
-                        .ensure_loads(index, &sources, &cwd, picker.as_ref());
-            }
+                .images_mut()
+                .ensure_loads(index, &sources, &cwd, picker.as_ref());
         }
         changed |= self.chat.images_mut().poll();
         if changed {

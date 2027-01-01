@@ -399,6 +399,7 @@ impl App {
                         }
                     }
                 } else if was_scrollbar_drag {
+                    self.fetch_near_top(layout.history_len, usize::from(history.height));
                     self.input_ui.clear_selection();
                     self.chat.clear_text_selection();
                 } else if composer_selecting {

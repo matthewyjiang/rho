@@ -42,6 +42,7 @@ impl App {
     ) -> anyhow::Result<()> {
         for view in views {
             match view {
+                DaemonView::History(page) => self.receive_history(page)?,
                 DaemonView::Clear => {
                     self.clear_daemon_transcript();
                     self.reset_child_source();
@@ -55,7 +56,9 @@ impl App {
                     self.chat.finish_streams();
                     self.insert_entry(&Entry::User(text));
                 }
-                DaemonView::About(text, about) => self.show_about(text, *about),
+                DaemonView::About(text, about) => {
+                    self.chat.show_about(text, *about, self.pending.queue())
+                }
                 DaemonView::BotTalk(talk) => self.show_bot_talk(talk),
                 DaemonView::Said(said) if said.by == Speaker::Reaction => {
                     self.insert_reaction(said);

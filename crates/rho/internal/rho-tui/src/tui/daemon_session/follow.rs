@@ -267,6 +267,9 @@ impl DaemonSession {
         }
         let response = &answer.response;
         attachment.position.reattached(response);
+        if response.replay == rho_protocol::Replay::Reset {
+            attachment.history = super::history::History::new(answer.earlier.clone());
+        }
         attachment.options = Some(response.options.clone());
         attachment.saved |= response.title.is_some();
         attachment.workspace = response.workspace.clone();

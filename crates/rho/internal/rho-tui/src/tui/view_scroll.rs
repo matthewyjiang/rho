@@ -41,6 +41,22 @@ impl App {
         self.chat
             .viewport
             .scroll_by(history_len + added, content_height, delta);
+        if delta < 0 {
+            self.fetch_near_top(history_len + added, content_height);
+        }
+    }
+
+    /// The same one-screen lookahead used to wrap older rows locally.
+    pub(super) fn fetch_near_top(&mut self, len: usize, height: usize) {
+        if self.has_earlier_history()
+            && !self.chat.has_unmeasured_prefix()
+            && self.visible_history_start(len, height) < height
+        {
+            self.info
+                .session
+                .daemon
+                .load_history(super::daemon_session::Load::Scroll);
+        }
     }
 
     pub(super) fn clamp_history_scroll_for_terminal<B: Backend>(

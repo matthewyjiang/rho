@@ -24,6 +24,25 @@ use rho_sessions::drafts::DraftOwner;
 const ANSWER_SENT: &str = "answer already sent";
 
 impl App {
+    /// A later call in the loaded suffix owns any surface it has redrawn.
+    pub(in crate::tui) fn earlier_surface(
+        &mut self,
+        call: ToolCallId,
+        surface: String,
+        messages: &[Value],
+    ) -> Option<Entry> {
+        if self.surfaces.store.drawn_under(&surface).is_some()
+            || !self.surfaces.store.apply(&call, &surface, messages)
+        {
+            return None;
+        }
+        Some(Entry::Surface(SurfaceEntry {
+            call,
+            surface,
+            view: None,
+        }))
+    }
+
     /// Shows the surface a `ui` call carries. Every update of the call
     /// repeats it; only the first is applied.
     pub(in crate::tui) fn show_surface(
@@ -156,7 +175,7 @@ impl App {
     /// Takes a new snapshot of each surface for the entry that draws it,
     /// after anything that changes one: messages, an edit, the keyboard
     /// moving. Entries whose snapshot is unchanged keep their lines.
-    pub(super) fn sync_surfaces(&mut self) {
+    pub(in crate::tui) fn sync_surfaces(&mut self) {
         self.surfaces.reveal = self.surfaces.has_keyboard();
         let mut trees: HashMap<String, Option<Arc<SurfaceTree>>> = HashMap::new();
         let store = &self.surfaces.store;

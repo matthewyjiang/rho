@@ -133,19 +133,36 @@ impl TranscriptSearch {
         })
     }
 
+    pub(super) fn entries_prepended(&mut self, count: usize, removed_rows: usize) {
+        self.measured_from += count;
+        self.folds_from += count;
+        for hit in &mut self.matches {
+            if let Some(ToolCardTarget::Transcript(index)) = &mut hit.folded {
+                *index += count;
+            }
+        }
+        if removed_rows > 0 {
+            self.move_rows(-(removed_rows as isize));
+        }
+    }
+
+    fn move_rows(&mut self, rows: isize) {
+        if self.origin != HistoryScroll::Top {
+            self.anchor_line = self.anchor_line.saturating_add_signed(rows);
+        }
+        self.origin = self.origin.moved(rows);
+        if let Some(searched) = &mut self.searched {
+            searched.static_len = searched.static_len.saturating_add_signed(rows);
+        }
+        for hit in &mut self.matches {
+            hit.line = hit.line.saturating_add_signed(rows);
+        }
+    }
+
     /// Move every stored row down by `rows` inserted above them, then add the
     /// hits found in those rows.
     fn shift_down(&mut self, rows: usize, hits_above: Vec<TranscriptMatch>) {
-        if self.origin != HistoryScroll::Top {
-            self.anchor_line = self.anchor_line.saturating_add(rows);
-        }
-        self.origin = self.origin.moved(rows as isize);
-        if let Some(searched) = &mut self.searched {
-            searched.static_len = searched.static_len.saturating_add(rows);
-        }
-        for hit in &mut self.matches {
-            hit.line = hit.line.saturating_add(rows);
-        }
+        self.move_rows(rows as isize);
         let added = hits_above.len();
         self.matches.splice(0..0, hits_above);
         match self.focus {
@@ -373,6 +390,10 @@ impl App {
         Ok(())
     }
 
+    pub(super) fn search_needs_history(&self) -> bool {
+        matches!(&self.chat.focus, Focus::Search(search) if !search.editor.value.is_empty())
+    }
+
     /// Find is open and has folded cards to look into.
     pub(super) fn folded_cards_due(&self) -> bool {
         match &self.chat.focus {
@@ -430,7 +451,10 @@ impl App {
     /// whether the prompt's `indexing` came or went.
     fn advance_folded_index(&mut self, ctx: &FrameContext) -> bool {
         let entries = self.chat.len();
-        let unmeasured = self.chat.has_unmeasured_prefix();
+        // Waiting for another page keeps the label, but is not local work
+        // for `folded_cards_due` to schedule a frame for.
+        let unmeasured = self.chat.has_unmeasured_prefix()
+            || (self.search_needs_history() && self.has_earlier_history());
         let Focus::Search(search) = &mut self.chat.focus else {
             return false;
         };
@@ -468,11 +492,12 @@ impl App {
             return false;
         }
         let needle = needle(&search.editor.value);
-        let entry_rows = self
-            .chat
-            .lines_mut()
+        let lines = self.chat.lines();
+        // With only a live tail before the page, there is no old first
+        // entry. All measured rows then precede the tail.
+        let entry_rows = lines
             .entry_line_range(previous)
-            .map_or(0, |rows| rows.start);
+            .map_or_else(|| lines.total_lines(), |rows| rows.start);
         let rows = entry_rows.saturating_add(self.visible_session_header_len(ctx.width));
         let hits = self.collect_transcript_matches(ctx, &needle, rows);
         if let Focus::Search(search) = &mut self.chat.focus {

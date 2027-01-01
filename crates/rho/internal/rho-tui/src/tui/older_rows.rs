@@ -217,7 +217,13 @@ impl App {
             Wanted::OlderCard => self.reach_older_card(&ctx, area),
             Wanted::PreviousMessage => self.reach_previous_message(&ctx),
         };
-        let waits = !reached && self.chat.has_unmeasured_prefix();
+        let waits = !reached && (self.chat.has_unmeasured_prefix() || self.has_earlier_history());
+        if waits && !self.chat.has_unmeasured_prefix() {
+            self.info
+                .session
+                .daemon
+                .load_history(super::daemon_session::Load::Scroll);
+        }
         self.chat.set_wanted(waits.then_some(wanted));
     }
 
@@ -229,6 +235,12 @@ impl App {
     /// Frame context for one paint, which measures older rows for what is left
     /// of one slice.
     pub(super) fn paint_context(&mut self, area: Rect) -> FrameContext {
+        if self.has_earlier_history() && self.search_needs_history() {
+            self.info
+                .session
+                .daemon
+                .load_history(super::daemon_session::Load::Search);
+        }
         let deadline = Instant::now() + MEASURE_SLICE;
         let mut ctx = self.frame_context(area);
         if self.chat.has_unmeasured_prefix() {

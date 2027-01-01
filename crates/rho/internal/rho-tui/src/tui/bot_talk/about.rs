@@ -1,6 +1,6 @@
 use rho_protocol::{AboutAct, PromptAbout, SearchLocation, SessionQueue, ToolCallId};
 
-use super::{App, DaemonView, Entry, Said, Speaker};
+use super::{DaemonView, Entry, Said, Speaker};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::tui) struct Post {
@@ -93,13 +93,15 @@ impl crate::tui::conversation::Conversation {
         };
         said.post.as_deref_mut()
     }
-}
-
-impl App {
-    pub(in crate::tui) fn show_about(&mut self, text: String, about: PromptAbout) {
-        self.chat.finish_streams();
-        if let Some(post) = target(&about).and_then(|id| self.chat.post_mut(id)) {
-            post.queued(self.pending.queue());
+    pub(in crate::tui) fn show_about(
+        &mut self,
+        text: String,
+        about: PromptAbout,
+        queue: &SessionQueue,
+    ) {
+        self.finish_streams();
+        if let Some(post) = target(&about).and_then(|id| self.post_mut(id)) {
+            post.queued(queue);
             post.reaction = match about.act {
                 AboutAct::Reaction { emoji } => Some(emoji),
                 _ => None,
@@ -107,17 +109,17 @@ impl App {
             return;
         }
         if is_reaction(&about) {
-            self.insert_entry(&Entry::Notice(text));
+            self.record(Entry::Notice(text));
             return;
         }
         if matches!(about.act, AboutAct::Reply) {
-            self.insert_entry(&Entry::Said(Said {
+            self.record(Entry::Said(Said {
                 name: String::new(),
                 text: about.text,
                 by: Speaker::Quote,
                 post: None,
             }));
         }
-        self.insert_entry(&Entry::User(text));
+        self.record(Entry::User(text));
     }
 }

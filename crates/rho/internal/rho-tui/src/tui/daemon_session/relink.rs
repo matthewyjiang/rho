@@ -7,8 +7,8 @@ use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use rho_protocol::{
     methods::SessionAttachQueried, ClientEnvironment, ErrorCode, ModelOptions, ModelRef,
-    SessionAttachAnswer, SessionAttachParams, SessionAttachQuery, SessionChange, SessionId,
-    SessionNewParams, SessionOptions, SetupModel,
+    SessionAttachAnswer, SessionAttachQuery, SessionChange, SessionId, SessionNewParams,
+    SessionOptions, SetupModel,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::mpsc;
@@ -226,11 +226,9 @@ impl Relink {
                     let refused = carry(&link, &session, changes).await;
                     let lost_model = lost_model(&refused, &created.options.model);
                     let routed = daemon.route_channel(&session);
-                    let attach = SessionAttachQuery::new(SessionAttachParams {
-                        session: session.clone(),
-                        after: None,
-                        ..params.params.clone()
-                    });
+                    let mut attach = params.clone();
+                    attach.params.session = session.clone();
+                    attach.params.after = None;
                     let answer = ask_on::<SessionAttachQueried>(&link, &attach).await?;
                     Ok(Reattached {
                         answer,

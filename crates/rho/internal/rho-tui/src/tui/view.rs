@@ -703,12 +703,20 @@ impl App {
     }
 
     pub(super) fn visible_session_header_len(&mut self, width: usize) -> usize {
-        let header = self.info.history_header(self.setup_state());
+        let header = if self.has_earlier_history() {
+            None
+        } else {
+            Some(self.info.history_header(self.setup_state()))
+        };
         self.chat.header_lines(header, width).len()
     }
 
     pub(super) fn history_rows(&mut self, settings: HistoryRenderSettings) -> Rows<'_> {
-        let header = self.info.history_header(self.setup_state());
+        let header = if self.has_earlier_history() {
+            None
+        } else {
+            Some(self.info.history_header(self.setup_state()))
+        };
         self.chat.rows(settings, &self.info.runtime.cwd, header)
     }
 

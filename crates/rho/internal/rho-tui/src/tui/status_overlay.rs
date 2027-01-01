@@ -211,7 +211,12 @@ impl App {
             .filter(|overlay| overlay.is_visible(now))
             .map(|overlay| (overlay.message(), overlay.tone()));
         let warning = || Some((self.unsent_command_notice()?, StatusTone::Warning));
-        let Some((message, tone)) = toast.or_else(warning) else {
+        let Some((message, tone)) = self
+            .history_status()
+            .map(|message| (message, StatusTone::Success))
+            .or(toast)
+            .or_else(warning)
+        else {
             return;
         };
         let copy_offset = self

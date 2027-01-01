@@ -13,6 +13,35 @@ impl HistoryLineCache {
         self.dirty_from = None;
     }
 
+    /// Rebase the measured suffix without touching its rendered rows. The only
+    /// exception is a zen summary that now belongs to a run starting in the
+    /// new page. Return the height of that obsolete summary, if any.
+    pub(in crate::tui) fn prepend_unmeasured(&mut self, entries: &[Entry], count: usize) -> usize {
+        self.measured_from += count;
+        self.dirty_from = self.dirty_from.map(|index| index + count);
+        self.appended_entry = self.appended_entry.map(|index| index + count);
+        for index in &mut self.resplice {
+            *index += count;
+        }
+        let (Some(settings), Some(first), Some(cached)) =
+            (self.settings, entries.get(count), self.entries.first_mut())
+        else {
+            return 0;
+        };
+        if self.measured_from != count
+            || cached.lines.is_empty()
+            || !settings.zen_mode
+            || !settings.hides_entry(first)
+            || !settings.hides_entry(&entries[count - 1])
+        {
+            return 0;
+        }
+        let removed = std::mem::take(cached).lines.len();
+        self.recompute_ranges();
+        self.revision = self.revision.wrapping_add(1);
+        removed
+    }
+
     /// Earlier transcript entries exist but have no wrapped rows yet.
     pub(in crate::tui) fn has_unmeasured_prefix(&self) -> bool {
         self.measured_from > 0

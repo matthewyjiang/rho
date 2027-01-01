@@ -40,6 +40,11 @@ impl App {
         self.chat.reveal_scrollbar(Instant::now());
         self.chat.viewport.set_drag(None);
         match jump {
+            HistoryJump::Top if self.has_earlier_history() => self
+                .info
+                .session
+                .daemon
+                .load_history(super::daemon_session::Load::Start),
             HistoryJump::Top => {
                 let ctx = self.frame_context(area);
                 if !fits(&ctx) {
