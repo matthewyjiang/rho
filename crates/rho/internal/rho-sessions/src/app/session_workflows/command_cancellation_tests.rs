@@ -205,3 +205,121 @@ async fn real_command_cancellation_loads_and_resumes_with_complete_result() {
         CommandExit::Code { code: 0 }
     );
 }
+
+// Covers: reading the previous cancellation must not consume the resumed run's success.
+// Owner: session workflow tool and parent completion delivery.
+#[tokio::test]
+async fn status_after_resume_preserves_the_new_completion() {
+    use crate::app::session_workflows::tool_service::workflow_tool_service;
+    use crate::tools::workflow::{WorkflowToolRequest, WorkflowToolResult};
+    use crate::tools::workflow_tracker::WorkflowRunTracker;
+    use rho_sdk::tool::{tool_progress_channel, ToolContext};
+
+    // Store, hooks and configuration resolve the process home.
+    let thread = std::thread::current();
+    let name = thread.name().unwrap();
+    const CHILD: &str = "RHO_WORKFLOW_RESUME_TEST";
+    if std::env::var(CHILD).as_deref() != Ok(name) {
+        let home = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env_clear()
+            .env(CHILD, name)
+            .env("HOME", home.path())
+            .env("RHO_HOME", home.path())
+            .env("TMPDIR", home.path())
+            .current_dir(home.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let home = rho_other_agents::paths::rho_dir().unwrap();
+    let config = home.join("config.toml");
+    std::fs::write(&config, "[behavior]\npermission_mode = \"bypass\"\n").unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let cwd = workspace.path();
+    let marker = cwd.join("first-attempt");
+    std::fs::write(&marker, "").unwrap();
+    let workflow = command_workflow(cwd, &cwd.join("ready"), &marker);
+    let runner = WorkflowRunner::new(
+        home.clone(),
+        cwd.to_owned(),
+        RuntimeSecurity {
+            project_trusted: true,
+            project_plugins_trusted: true,
+        },
+        Arc::new(SuccessfulExecutor),
+        Arc::new(SuccessfulExecutor),
+    );
+    let (progress, _receiver) = tool_progress_channel(std::num::NonZeroUsize::MIN);
+    let context = ToolContext::new(
+        /*workspace*/ None,
+        rho_sdk::CancellationToken::new(),
+        progress,
+    );
+    for poll in [false, true] {
+        let run = create_run_with_workflow(&home, cwd, workflow.clone());
+        let run_id = run.manifest.run_id;
+        runner.cancellation_request(run_id).request().unwrap();
+        let cancelled = within_budget(
+            "initial cancellation",
+            runner.drive(run_id, RecoveryDecision::NormalResume, None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            cancelled.state.state.outcome(),
+            Some(WorkflowOutcome::Cancellation)
+        );
+
+        let tracker = WorkflowRunTracker::new();
+        tracker.bind_parent_session("parent");
+        let service = workflow_tool_service(
+            crate::tools::sdk_registry::test_host(),
+            cwd.to_owned(),
+            Some(config.clone()),
+            tracker.clone(),
+            crate::app::subagent_pool::SubagentPool::Own,
+            Default::default(),
+        );
+        let resume = WorkflowToolRequest::Resume {
+            run_id,
+            recover_uncertain: false,
+        };
+        service.prepare(&resume).unwrap();
+        service.execute(resume, &context).await.unwrap();
+        // Current-thread Tokio keeps the spawned drive queued until this task yields.
+        let status = if poll {
+            let request = WorkflowToolRequest::Status { run_id };
+            service.prepare(&request).unwrap();
+            Some(service.execute(request, &context).await.unwrap())
+        } else {
+            None
+        };
+        let live = tracker.has_live("parent");
+        let visible = tracker.rail_summaries("parent").len();
+        within_budget("resumed drive", tracker.notified_owned()).await;
+        let saved = WorkflowStore::new(&home).unwrap().load_run(run_id).unwrap();
+        let notices = tracker.take_notifications("parent");
+        let outcomes: Vec<_> = notices.iter().map(|n| n.finished.outcome).collect();
+        eprintln!("poll={poll} status={status:?} live={live} rail={visible} saved={:?} notices={outcomes:?}", saved.state.state.outcome());
+        assert_eq!(saved.state.state.outcome(), Some(WorkflowOutcome::Success));
+        if let Some(status) = status {
+            assert!(matches!(
+                status,
+                WorkflowToolResult::Run {
+                    result: Some(ScopeResult {
+                        outcome: WorkflowOutcome::Cancellation,
+                        ..
+                    }),
+                    ..
+                }
+            ));
+        }
+        assert_eq!(
+            (live, visible, outcomes),
+            (true, 1, vec![Some(WorkflowOutcome::Success)])
+        );
+    }
+}
