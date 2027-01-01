@@ -26,16 +26,23 @@ pub(super) fn literal(expr: &AstExpr) -> Result<&str> {
     Ok(&value.node)
 }
 
-pub(super) fn named_call<'a>(expr:&'a AstExpr, name:&str) -> Result<Vec<(&'a str,&'a AstExpr)>> {
-    let Expr::Call(function, args) = &expr.node else {bail!("expected {name}()")};
-    ensure!(matches!(&function.node, Expr::Identifier(id) if id.ident == name), "expected {name}()");
-    let mut seen=std::collections::HashSet::new();
-    let mut fields=Vec::new();
+pub(super) fn named_call<'a>(expr: &'a AstExpr, name: &str) -> Result<Vec<(&'a str, &'a AstExpr)>> {
+    let Expr::Call(function, args) = &expr.node else {
+        bail!("expected {name}()")
+    };
+    ensure!(
+        matches!(&function.node, Expr::Identifier(id) if id.ident == name),
+        "expected {name}()"
+    );
+    let mut seen = std::collections::HashSet::new();
+    let mut fields = Vec::new();
     for arg in &args.args {
-        let Argument::Named(key, value) = &arg.node else {bail!("{name}() takes named arguments")};
-        let key=key.node.as_str();
-        ensure!(seen.insert(key),"duplicate {name} field {key}");
-        fields.push((key,value));
+        let Argument::Named(key, value) = &arg.node else {
+            bail!("{name}() takes named arguments")
+        };
+        let key = key.node.as_str();
+        ensure!(seen.insert(key), "duplicate {name} field {key}");
+        fields.push((key, value));
     }
     Ok(fields)
 }
