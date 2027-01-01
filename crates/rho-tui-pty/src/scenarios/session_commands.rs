@@ -149,7 +149,7 @@ const STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::WaitText {
-        text: "resume delete target",
+        text: "Fixture session title",
         timeout: SETTLE,
     },
     Step::AssertTextGone("foreign workspace target"),
@@ -159,7 +159,7 @@ const STEPS: &[Step] = &[
         text: "/ delete target",
         timeout: SETTLE,
     },
-    Step::AssertText("resume delete target"),
+    Step::AssertText("Fixture session title"),
     Step::Phase("cancel_delete"),
     Step::Key(Key::Delete),
     Step::WaitText {
@@ -171,7 +171,7 @@ const STEPS: &[Step] = &[
         text: "Enter delete",
         timeout: SETTLE,
     },
-    Step::AssertText("resume delete target"),
+    Step::AssertText("Fixture session title"),
     Step::Phase("confirm_delete"),
     Step::Key(Key::Delete),
     Step::WaitText {

@@ -91,7 +91,11 @@ const REFUSED_STEPS: &[Step] = &[
         text: "Prompt  >",
         timeout: SETTLE,
     },
-    Step::TypeIntoField("fixture provider diagnostic"),
+    Step::TypeText("fixture provider diagnostic"),
+    Step::WaitText {
+        text: "provider diagnostic",
+        timeout: SETTLE,
+    },
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "+ New",

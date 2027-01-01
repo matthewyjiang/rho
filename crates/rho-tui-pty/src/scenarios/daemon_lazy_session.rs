@@ -74,7 +74,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_text("gpt-5.5", STARTUP)?;
         harness.submit_text("/jobs")?;
         harness.wait_for_text("no sessions", SETTLE)?;
-        harness.inject_key(&Key::Esc)?;
+        harness.inject_key(&Key::Ctrl('t'))?;
         harness.wait_for_text_gone("no sessions", SETTLE)?;
 
         harness.set_phase("settings_before_the_first_prompt");

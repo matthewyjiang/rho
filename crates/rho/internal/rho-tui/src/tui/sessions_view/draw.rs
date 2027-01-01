@@ -80,12 +80,7 @@ impl SessionsView {
             },
         };
         let used = display_width(label);
-        let choice = match &self.dialog {
-            Some(Dialog::New { new, .. }) if new.worktree => Some("new worktree"),
-            _ => None,
-        };
-        let taken = choice.map_or(1, |choice| display_width(choice) + 2);
-        let room = width.saturating_sub(used + taken);
+        let room = width.saturating_sub(used + 1);
         let (text, caret) = match (&self.dialog, self.letters) {
             (None, Letters::Filter) => {
                 let shown = crate::tui::render::truncate_keep_end(&self.filter, room);
@@ -109,15 +104,10 @@ impl SessionsView {
             Some(Dialog::Confirm { .. }) => Theme::warning(),
             _ => Theme::dim(),
         };
-        let gap = room.saturating_sub(display_width(&text)) + usize::from(choice.is_some());
-        let mut spans = vec![
+        let spans = vec![
             Span::styled(label, label_style),
             Span::styled(text, Theme::text_strong()),
         ];
-        if let Some(choice) = choice {
-            spans.push(Span::raw(" ".repeat(gap)));
-            spans.push(Span::styled(choice, Theme::dim()));
-        }
         (Line::from(spans), caret.map(|caret| used + caret))
     }
 }

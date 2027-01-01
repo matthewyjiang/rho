@@ -90,8 +90,8 @@ use ratatui::{layout::Rect, style::Style, Frame};
 
 // Margins, padding, marker and gap, a 20-cell title, gap, six-cell badge and rule.
 const DEFAULT_LEFT: u16 = 34;
-// Prompt label, cursor, worktree indicator and gap, two margins and a rule.
-const MIN_LEFT: u16 = 11 + 1 + 12 + 2 + 3;
+// The prompt and worktree hints take 29 cells; both must stay visible.
+const MIN_LEFT: u16 = 29 + 2 + 1;
 // Two status fields and a gutter at each edge.
 const MIN_MAIN: u16 = 2 * 32 + 2;
 

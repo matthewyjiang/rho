@@ -402,13 +402,13 @@ impl SessionsView {
             }
             (Some(Dialog::New { new, step }), _) => {
                 hints.push(match step {
-                    NewStep::Folder => hint("Enter next", 3),
-                    NewStep::Prompt => hint("Enter start", 3),
+                    NewStep::Folder => hint("Enter next", 4),
+                    NewStep::Prompt => hint("Enter start", 4),
                 });
                 hints.push(if new.worktree {
-                    hint("Tab no worktree", 1)
+                    hint("Tab no worktree", 4)
                 } else {
-                    hint("Tab new worktree", 1)
+                    hint("Tab new worktree", 3)
                 });
                 hints.push(hint("Esc back", 2));
             }
