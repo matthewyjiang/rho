@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.44.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.43.0...rho-protocol-v1.44.0) (2027-01-01)
+
+
+### Features
+
+* **daemon:** background running shell commands for a staged steer ([#3463](https://github.com/matthewyjiang/rho/issues/3463)) ([d312a30](https://github.com/matthewyjiang/rho/commit/d312a30906aff98a1376503681637e114810afc2))
+* **extensions:** edit preferences without changing the script or config.toml ([#3506](https://github.com/matthewyjiang/rho/issues/3506)) ([5190681](https://github.com/matthewyjiang/rho/commit/51906813e39834c63f49b4f74df3300de9542638))
+* **extensions:** review and turn extensions on or off in chat ([#3502](https://github.com/matthewyjiang/rho/issues/3502)) ([f0a29c5](https://github.com/matthewyjiang/rho/commit/f0a29c518ee218c533065d5cae670affe458c72f))
+* **runtime:** add Claude Code account status and guarded sign-out ([#3499](https://github.com/matthewyjiang/rho/issues/3499)) ([d2fee76](https://github.com/matthewyjiang/rho/commit/d2fee76b4d144ce21775437fe134f5c26a42d45c))
+* **runtime:** save per-runtime model and option defaults ([#3491](https://github.com/matthewyjiang/rho/issues/3491)) ([9c8b5e2](https://github.com/matthewyjiang/rho/commit/9c8b5e2661ff6a58a05a1dc3c49e88fe43f0acb5))
+* **sessions:** let agents mark inactive sessions they started as done ([#3472](https://github.com/matthewyjiang/rho/issues/3472)) ([5cfcd16](https://github.com/matthewyjiang/rho/commit/5cfcd16432c0f3b8a38594a93a079fb8d90babdc))
+
+
+### Performance Improvements
+
+* **sessions:** render older replay rows from indexed records ([#3508](https://github.com/matthewyjiang/rho/issues/3508)) ([a889852](https://github.com/matthewyjiang/rho/commit/a889852de362536dceb31ba28807960b83baf38a))
+
 ## [1.43.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.42.0...rho-protocol-v1.43.0) (2027-01-01)
 
 

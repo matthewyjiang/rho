@@ -1,5 +1,47 @@
 # Changelog
 
+## [3.45.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.44.0...rho-coding-agent-v3.45.0) (2027-01-01)
+
+
+### Features
+
+* **daemon:** background running shell commands for a staged steer ([#3463](https://github.com/matthewyjiang/rho/issues/3463)) ([d312a30](https://github.com/matthewyjiang/rho/commit/d312a30906aff98a1376503681637e114810afc2))
+* **extensions:** edit preferences without changing the script or config.toml ([#3506](https://github.com/matthewyjiang/rho/issues/3506)) ([5190681](https://github.com/matthewyjiang/rho/commit/51906813e39834c63f49b4f74df3300de9542638))
+* **extensions:** review and turn extensions on or off in chat ([#3502](https://github.com/matthewyjiang/rho/issues/3502)) ([f0a29c5](https://github.com/matthewyjiang/rho/commit/f0a29c518ee218c533065d5cae670affe458c72f))
+* **extensions:** teach Rho to write and check command extensions ([#3476](https://github.com/matthewyjiang/rho/issues/3476)) ([c6e3665](https://github.com/matthewyjiang/rho/commit/c6e3665355388791bd3bc4329113d508c8f09c4f))
+* **runtime:** add Claude Code account status and guarded sign-out ([#3499](https://github.com/matthewyjiang/rho/issues/3499)) ([d2fee76](https://github.com/matthewyjiang/rho/commit/d2fee76b4d144ce21775437fe134f5c26a42d45c))
+* **runtime:** save per-runtime model and option defaults ([#3491](https://github.com/matthewyjiang/rho/issues/3491)) ([9c8b5e2](https://github.com/matthewyjiang/rho/commit/9c8b5e2661ff6a58a05a1dc3c49e88fe43f0acb5))
+* **sessions:** let agents mark inactive sessions they started as done ([#3472](https://github.com/matthewyjiang/rho/issues/3472)) ([5cfcd16](https://github.com/matthewyjiang/rho/commit/5cfcd16432c0f3b8a38594a93a079fb8d90babdc))
+* **tui:** draw private bot chats as a conversation ([#3475](https://github.com/matthewyjiang/rho/issues/3475)) ([9a0c416](https://github.com/matthewyjiang/rho/commit/9a0c4161580c0a2996ad37d7c77b08214da2eaea))
+
+
+### Bug Fixes
+
+* **cli:** ask for a model when a provider has no listed preference ([#3487](https://github.com/matthewyjiang/rho/issues/3487)) ([ce67cf6](https://github.com/matthewyjiang/rho/commit/ce67cf6d8ec885426814b10487b34e3b66341a92))
+* **config:** share waits for saves and read once per terminal action ([#3477](https://github.com/matthewyjiang/rho/issues/3477)) ([613982f](https://github.com/matthewyjiang/rho/commit/613982fb90953dce1b8a6f0669e3595dabf1b700))
+* **pull-requests:** keep watching when GitHub returns null check suites ([#3484](https://github.com/matthewyjiang/rho/issues/3484)) ([0aa85d7](https://github.com/matthewyjiang/rho/commit/0aa85d7026b0bfe66accf346d4c520ac1d622034))
+* **sessions:** hold late results after a refusal or failed turn ([#3488](https://github.com/matthewyjiang/rho/issues/3488)) ([4e353a3](https://github.com/matthewyjiang/rho/commit/4e353a30a8b6bed6fbb32bf53eb257b10a78fdf2))
+* **sessions:** keep short titles and retry failed title requests ([#3485](https://github.com/matthewyjiang/rho/issues/3485)) ([6b4b04f](https://github.com/matthewyjiang/rho/commit/6b4b04f9914f859f5379cce81a3bd3c11fd48a58))
+* **sessions:** show the tool call before asking for approval ([#3483](https://github.com/matthewyjiang/rho/issues/3483)) ([6e87548](https://github.com/matthewyjiang/rho/commit/6e8754841ef0dd0ec4a8ad104c8f20bc7a3488b8))
+* **sessions:** stop repeating metadata and checkpoint messages on disk ([#3492](https://github.com/matthewyjiang/rho/issues/3492)) ([855daa9](https://github.com/matthewyjiang/rho/commit/855daa914643b59b8c8721918294ec1e19601611))
+* **tui:** remember the first model after choosing a credential store ([#3478](https://github.com/matthewyjiang/rho/issues/3478)) ([db0e011](https://github.com/matthewyjiang/rho/commit/db0e011da674728150507e11c39647817b1d685a))
+* **workflow:** keep resumed runs visible after an immediate status check ([#3505](https://github.com/matthewyjiang/rho/issues/3505)) ([f299904](https://github.com/matthewyjiang/rho/commit/f2999046c0611cddd4a7ddb785c3defa5096fd72))
+
+
+### Performance Improvements
+
+* **sessions:** keep only the selected model history in memory ([#3503](https://github.com/matthewyjiang/rho/issues/3503)) ([c5e4c9d](https://github.com/matthewyjiang/rho/commit/c5e4c9d824d0b1b8245dba8a60aca8ada6988199))
+* **sessions:** render older replay rows from indexed records ([#3508](https://github.com/matthewyjiang/rho/issues/3508)) ([a889852](https://github.com/matthewyjiang/rho/commit/a889852de362536dceb31ba28807960b83baf38a))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.15.0 to 6.16.0
+    * rho-providers bumped from 3.24.1 to 3.24.2
+    * rho-protocol bumped from 1.43.0 to 1.44.0
+
 ## [3.44.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.43.0...rho-coding-agent-v3.44.0) (2027-01-01)
 
 
