@@ -17,7 +17,7 @@ mod projection;
 #[path = "tree_restore.rs"]
 mod restore;
 
-pub use items::{RowPrompt, SessionTreeItem, SessionTreeItemContent};
+pub use items::{RowPrompt, SessionTreeItem, SessionTreeItemContent, TreePrompts};
 
 pub use super::display_marks::{
     finished_call, DisplayKeys, DisplayMarks, DisplayOutputs, DisplaySubagents, MessageKey,

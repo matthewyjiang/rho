@@ -28501,6 +28501,17 @@
     "SessionTreeParams": {
       "description": "Params of [`SESSION_TREE`].",
       "properties": {
+        "full_text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeTextPage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Ask for a page of whole prompts instead of the summary tree. Older\ndaemons ignore this and return prompts without [`TreePrompt::source`]."
+        },
         "session": {
           "$ref": "#/$defs/SessionId"
         }
@@ -28523,6 +28534,17 @@
             }
           ],
           "description": "The row the conversation continues from; absent for a session that\nhas saved nothing. While a turn runs, the row it last saved to."
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeTextCursor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Another page follows. `current` names the same place in the whole\ntree on every page, not necessarily a row on this page. Each read\nsees the latest save: restart on [`crate::ErrorCode::ConversationMoved`]\n(the cursor row is gone), a changed `current` or a tree change."
         },
         "rows": {
           "description": "Depth first: each row before the rows that follow it, and rows that\nfollow the same one oldest first. Empty for a session that has saved\nnothing.",
@@ -32201,8 +32223,19 @@
           "$ref": "#/$defs/MessageId",
           "description": "The id the prompt's [`super::SessionEvent::UserMessage`] carries,\nlive and replayed alike, so a client finds it in its transcript."
         },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreePromptSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who wrote it, as the saved conversation records. Absent on older\ndaemons: do not infer a source from the text."
+        },
         "text": {
-          "description": "The prompt's text, cut to its first 200 characters with a trailing\n`…` when longer; empty for a prompt with no text, such as an image\nalone. Of one from Discord, what its asker wrote.",
+          "description": "The prompt's text, cut to its first 200 characters with a trailing\n`…` when longer; empty for a prompt with no text, such as an image\nalone. Of one from Discord, what its asker wrote. With\n[`SessionTreeParams::with_full_text`], the entire text, split only\nfor a prompt too large for a message (see [`TreeTextCursor`]).",
           "type": "string"
         }
       },
@@ -32211,6 +32244,31 @@
         "text"
       ],
       "type": "object"
+    },
+    "TreePromptSource": {
+      "anyOf": [
+        {
+          "const": "person",
+          "description": "A person, including on Discord, or an unmarked prompt not recognized as Rho’s.",
+          "type": "string"
+        },
+        {
+          "const": "agent",
+          "description": "Another session or a Discord bot sent it.",
+          "type": "string"
+        },
+        {
+          "const": "automatic",
+          "description": "Rho wrote it, such as a restart notice.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Who wrote a tree prompt, without copying the message's origin or any\nsurrounding conversation into the tree."
     },
     "TreeRowContent": {
       "anyOf": [
@@ -32320,6 +32378,42 @@
         }
       ],
       "description": "What a [`SessionTreeRow`] holds, tagged by `kind`."
+    },
+    "TreeTextCursor": {
+      "description": "Where to continue a full-text tree read. Copy the previous page's\n[`SessionTreeResponse::next`] unchanged.",
+      "properties": {
+        "offset": {
+          "description": "UTF-8 bytes of its prompt already sent. When nonzero, append that\nrow's text to the preceding page's last row instead of adding a row.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "row": {
+          "$ref": "#/$defs/TreeNodeId",
+          "description": "The first row of the following page."
+        }
+      },
+      "required": [
+        "row",
+        "offset"
+      ],
+      "type": "object"
+    },
+    "TreeTextPage": {
+      "description": "The page of full prompts [`SessionTreeParams::with_full_text`] requests.",
+      "properties": {
+        "cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeTextCursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
     },
     "TreeTurn": {
       "description": "A [`TreeRowContent::Turn`].",

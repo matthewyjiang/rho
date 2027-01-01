@@ -19,6 +19,7 @@ fn labels(rows: &[Row<'_>]) -> Vec<String> {
             run: vec![node(name)],
             content: SessionTreeItemContent::Turn {
                 prompt: Some(RowPrompt {
+                    source: rho_protocol::TreePromptSource::Person,
                     origin: DisplayRowOrigin {
                         node: node(name),
                         row: 0,

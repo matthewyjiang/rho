@@ -16,6 +16,7 @@
 
 use std::future::Future;
 
+use rho_protocol::{MessageOrigin, RhoNotice};
 use rho_sdk::UserInput;
 
 use super::{PromptScope, SessionRuntime, Turn, TurnIo, TurnOutcome, TurnStart};
@@ -24,7 +25,7 @@ use crate::{
     tools::plan_exit::{PlanExitResolution, ProposalTurn},
 };
 
-pub const IMPLEMENT_PLAN: &str = "Implement the approved plan now. Follow the plan and verify the changes; the host has switched this session's permission mode.";
+pub use crate::session::IMPLEMENT_PLAN;
 
 /// How a host shows a prompt's turns. It does not own the runtime:
 /// [`SessionRuntime::run_prompt_turn`] lends it the runtime to read as each
@@ -204,7 +205,7 @@ impl SessionRuntime {
             display: input.clone(),
             model: input,
             calls: Vec::new(),
-            origin: None,
+            origin: Some(MessageOrigin::rho(RhoNotice::Notification)),
             about: None,
         })
     }

@@ -12,11 +12,39 @@
 //! Version 1-4 rows always carry `timestamp` and `message`; older binaries
 //! reject version 5 headers, so they never see a reference.
 
+use rho_protocol::RhoNotice;
 use rho_providers::model::Message;
+use rho_sdk::model::{ContentBlock, SemanticMessage};
 use serde::{Deserialize, Serialize, Serializer};
 
 use super::{persistence::StoredDisplayMessage, tree::LoadedNode};
 use crate::tools::todo::is_restatement;
+
+/// What the model reads as the turn that continues an interrupted one
+/// begins, as an approved plan's implementation turn begins with the
+/// host's message. The session saves it as the turn's user message, rho's
+/// (`RhoNotice::Restart`); live, clients see a shorter notice instead.
+pub const RESUME_NOTE: &str =
+    "The rho daemon restarted and interrupted your previous turn. Continue where you left off. \
+     A tool call the restart interrupted may have partly run; check its effects before \
+     repeating it.";
+
+/// The instruction Rho sends after a plan is approved.
+pub const IMPLEMENT_PLAN: &str = "Implement the approved plan now. Follow the plan and verify the changes; the host has switched this session's permission mode.";
+
+/// The exact instructions Rho saved as user messages before marking their
+/// origin. History and transcript replay must agree on the same saved row.
+pub(crate) fn legacy_notice(message: &SemanticMessage<'_>) -> Option<RhoNotice> {
+    match message {
+        SemanticMessage::User([ContentBlock::Text(text)]) if text == RESUME_NOTE => {
+            Some(RhoNotice::Restart)
+        }
+        SemanticMessage::User([ContentBlock::Text(text)]) if text == IMPLEMENT_PLAN => {
+            Some(RhoNotice::Notification)
+        }
+        _ => None,
+    }
+}
 
 /// First session version whose node display rows may reference model messages.
 pub(super) const MODEL_REF_VERSION: u32 = 5;
