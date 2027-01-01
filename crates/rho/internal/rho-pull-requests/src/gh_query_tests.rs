@@ -335,7 +335,8 @@ fn a_list_is_told_how_an_open_pr_stands() {
 
 // Covers: what the watch needs from a full read: whether each check is
 // required (from the `gate` alias, a gate GitHub failed reading as unknown
-// rather than failing the read), the viewer, post ids and author
+// rather than failing the read, a missing check not shifting later gates),
+// the viewer, post ids and author
 // associations, a post's time as published (a comment of a review sent
 // later) else as created, a thread's newest comments past its first, who
 // merged it and as what commit, how its repository lets it merge, and the
@@ -602,7 +603,7 @@ fn a_thread_says_which_version_its_line_counts_in() {
 // or running as checks still to come, as when the docs workflow passed
 // before CI made its jobs; never one whose jobs are listed running, nor an
 // app's suite that GitHub keeps QUEUED for good because the app never
-// reports. Suites past those read are counted apart, as any may be such a
+// reports. Null suites and those past the page count apart, as any may be such a
 // run. Real answers for matthewyjiang/rho-ui, bodies and posts cut.
 // Owner: pure unit (wire contract)
 #[test]
