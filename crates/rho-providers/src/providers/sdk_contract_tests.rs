@@ -977,6 +977,10 @@ fn context_window_rejections_map_to_context_overflow() {
         error_type: error_type.into(),
         message: message.into(),
     };
+    let responses = |line| {
+        use crate::protocol::openai_responses::{handle_codex_sse_line, CodexSseState};
+        handle_codex_sse_line(line, &mut CodexSseState::default(), &mut None).unwrap_err()
+    };
     let cases = [
         (
             "openai chat",
@@ -1032,6 +1036,30 @@ fn context_window_rejections_map_to_context_overflow() {
             ProviderErrorKind::ContextOverflow,
         ),
         (
+            "anthropic invalid request",
+            reported("invalid_request_error", "invalid tool schema"),
+            ProviderErrorKind::Other,
+        ),
+        (
+            "openai responses invalid request",
+            responses(r#"data: {"type":"response.failed","response":{"error":{"code":"invalid_request_error","message":"bad input"}}}"#),
+            ProviderErrorKind::Other,
+        ),
+        (
+            "codex stream invalid request",
+            responses(r#"data: {"type":"error","error":{"type":"invalid_request_error","message":"bad input"}}"#),
+            ProviderErrorKind::Other,
+        ),
+        (
+            "chat completions upstream failure",
+            ModelError::ProviderReported {
+                kind: ProviderReportedErrorKind::Unavailable,
+                error_type: "finish_reason_error".into(),
+                message: "generation failed".into(),
+            },
+            ProviderErrorKind::Unavailable,
+        ),
+        (
             "unrelated 400",
             http(StatusCode::BAD_REQUEST, "invalid tool schema"),
             ProviderErrorKind::Other,
@@ -1046,7 +1074,10 @@ fn context_window_rejections_map_to_context_overflow() {
     for (case, error, kind) in cases {
         let converted = provider_error_from_model_error(error);
         assert_eq!(converted.kind(), kind, "{case}");
-        if kind == ProviderErrorKind::ContextOverflow {
+        if matches!(
+            kind,
+            ProviderErrorKind::ContextOverflow | ProviderErrorKind::Other
+        ) {
             assert!(!converted.is_retryable(), "{case}");
             assert!(converted.diagnostic().is_some(), "{case}");
         }
