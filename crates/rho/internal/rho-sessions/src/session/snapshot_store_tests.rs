@@ -500,7 +500,7 @@ fn a_changed_record_cannot_supply_an_old_branch() -> anyhow::Result<()> {
     let other = tree.active_leaf_id().unwrap();
     std::fs::write(
         session.path(),
-        file.replacen(&target.to_string(), &other.to_string(), 1),
+        file.replacen(target.as_str(), other.as_str(), 1),
     )?;
     assert!(plan
         .read()
