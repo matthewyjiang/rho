@@ -342,7 +342,7 @@ impl AppWorkflowToolService {
                     .store()
                     .load_run(run_id)
                     .map_err(|error| model_workflow_tool_error(error.into()))?;
-                observe_if_terminal(&self.tracker, &run);
+                self.tracker.observe_terminal(&run);
                 run_result(run)
             }
             WorkflowToolRequest::Cancel { run_id } => {
@@ -414,12 +414,7 @@ impl AppWorkflowToolService {
         recovery: RecoveryDecision,
         environment: SessionEnvironment,
     ) -> Result<WorkflowToolResult, ToolError> {
-        if !self.tracker.register_start(
-            run.manifest.run_id.to_string(),
-            run.graph.program.name.as_str(),
-            run.manifest.program_digest.0.clone(),
-            None,
-        ) {
+        if !self.tracker.register_stored(&run, /*session_id*/ None) {
             return Err(ToolError::new(
                 ToolErrorKind::Execution,
                 "workflow is already running",
@@ -586,17 +581,6 @@ fn durable_id_path(root: &Path, id: impl std::fmt::Display) -> PathBuf {
 #[cfg(test)]
 #[path = "tool_service_tests.rs"]
 mod tests;
-
-fn observe_if_terminal(tracker: &WorkflowRunTracker, run: &StoredRun) {
-    if matches!(
-        run.state.state.lifecycle,
-        RunLifecycle::Completed | RunLifecycle::NeedsRecovery
-    ) {
-        // Status that already saw the terminal durable state counts as delivery.
-        tracker.mark_finished_from_stored(run);
-        tracker.observe(&run.manifest.run_id.to_string());
-    }
-}
 
 fn run_result(run: StoredRun) -> Result<WorkflowToolResult, ToolError> {
     let run_id = run.manifest.run_id.to_string();

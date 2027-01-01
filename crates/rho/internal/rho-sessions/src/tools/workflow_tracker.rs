@@ -7,6 +7,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    ops::{Bound, RangeBounds},
     sync::{Arc, Mutex},
     time::Instant,
 };
@@ -131,6 +132,13 @@ impl WorkflowRailSummary {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Notice {
+    Pending,
+    Claimed,
+    Observed,
+}
+
 #[derive(Clone, Debug)]
 struct WorkflowEntry {
     run_id: String,
@@ -143,8 +151,8 @@ struct WorkflowEntry {
     outcome: Option<WorkflowOutcome>,
     tasks: BTreeMap<String, NodeState>,
     finished: Option<WorkflowFinishedSnapshot>,
-    observed: bool,
-    explicitly_observed: bool,
+    terminal_revisions: (Bound<u64>, Bound<u64>),
+    notice: Notice,
     cancellation: Option<rho_sdk::CancellationToken>,
 }
 
@@ -191,9 +199,45 @@ impl WorkflowRunTracker {
         program_digest: impl Into<String>,
         session_id: Option<String>,
     ) -> bool {
-        let run_id = run_id.into();
-        let session_id = session_id.or_else(|| self.parent_session_id());
+        self.register(
+            run_id.into(),
+            workflow_name.into(),
+            program_digest.into(),
+            session_id,
+            Bound::Unbounded,
+        )
+    }
+
+    pub(crate) fn register_stored(&self, run: &StoredRun, session_id: Option<String>) -> bool {
+        let record = &run.state;
+        // Resume reopens cancellation and recovery, but returns an already
+        // completed non-cancelled result without writing another event.
+        let first = if record.state.lifecycle == RunLifecycle::Completed
+            && record.state.outcome() != Some(WorkflowOutcome::Cancellation)
+        {
+            Bound::Included(record.last_event_sequence)
+        } else {
+            Bound::Excluded(record.last_event_sequence)
+        };
+        self.register(
+            run.manifest.run_id.to_string(),
+            run.graph.program.name.as_str().to_owned(),
+            run.manifest.program_digest.0.clone(),
+            session_id,
+            first,
+        )
+    }
+
+    fn register(
+        &self,
+        run_id: String,
+        workflow_name: String,
+        program_digest: String,
+        session_id: Option<String>,
+        first: Bound<u64>,
+    ) -> bool {
         let mut inner = self.inner.lock().expect("workflow tracker lock");
+        let session_id = session_id.or_else(|| inner.parent_session_id.clone());
         if inner
             .runs
             .get(&run_id)
@@ -205,8 +249,8 @@ impl WorkflowRunTracker {
             run_id.clone(),
             WorkflowEntry {
                 run_id,
-                workflow_name: workflow_name.into(),
-                program_digest: program_digest.into(),
+                workflow_name,
+                program_digest,
                 session_id,
                 started: Instant::now(),
                 finished_at: None,
@@ -214,8 +258,8 @@ impl WorkflowRunTracker {
                 outcome: None,
                 tasks: BTreeMap::new(),
                 finished: None,
-                observed: false,
-                explicitly_observed: false,
+                terminal_revisions: (first, Bound::Unbounded),
+                notice: Notice::Pending,
                 cancellation: None,
             },
         );
@@ -224,8 +268,7 @@ impl WorkflowRunTracker {
         true
     }
 
-    /// Seed starts/resumes and refresh task states/lifecycle at runtime
-    /// state-change events, including tasks completed before a resume.
+    /// Seed the rail with tasks completed before this drive.
     pub(crate) fn update_from_stored(&self, run: &StoredRun) {
         let mut inner = self.inner.lock().expect("workflow tracker lock");
         let Some(entry) = inner.runs.get_mut(&run.manifest.run_id.to_string()) else {
@@ -277,7 +320,7 @@ impl WorkflowRunTracker {
     /// Active and finished-undelivered rows belonging to this parent session.
     pub fn rail_summaries(&self, session_id: &str) -> Vec<WorkflowRailSummary> {
         let rows = self.summaries(session_id, |entry| {
-            entry.finished.is_none() || !entry.observed
+            entry.finished.is_none() || entry.notice == Notice::Pending
         });
         rows.into_iter().map(|(_, row, _)| row).collect()
     }
@@ -330,7 +373,7 @@ impl WorkflowRunTracker {
                             .duration_since(entry.started)
                             .as_secs(),
                     },
-                    entry.observed,
+                    entry.notice != Notice::Pending,
                 )
             })
             .collect()
@@ -379,11 +422,29 @@ impl WorkflowRunTracker {
 
     /// Stores the terminal snapshot. No-op when the run was never registered.
     pub fn mark_finished(&self, run_id: &str, finished: WorkflowFinishedSnapshot) {
+        self.finish(run_id, finished, /*stored*/ None);
+    }
+
+    fn finish(&self, run_id: &str, finished: WorkflowFinishedSnapshot, stored: Option<&StoredRun>) {
+        let saved = stored.map(|run| (run.state.last_event_sequence, stored_tasks(run)));
         let _delivery = crate::app::notification_delivery::lock();
         let mut inner = self.inner.lock().expect("workflow tracker lock");
         let Some(entry) = inner.runs.get_mut(run_id) else {
             return;
         };
+        if let Some((revision, tasks)) = saved {
+            entry.tasks = tasks;
+            entry.outcome = finished.outcome;
+            // A completion hook can append a journal event after the result
+            // became readable, so the final sequence is an upper bound.
+            entry.terminal_revisions.1 = Bound::Included(revision);
+        } else {
+            entry.outcome = finished.outcome.or(entry.outcome);
+            if finished.error.is_some() {
+                // Reading a graph result never acknowledges a driver error.
+                entry.notice = Notice::Pending;
+            }
+        }
         entry.finished_at.get_or_insert_with(Instant::now);
         entry.lifecycle = match finished.lifecycle.as_str() {
             "planned" => RunLifecycle::Planned,
@@ -393,7 +454,6 @@ impl WorkflowRunTracker {
             "completed" => RunLifecycle::Completed,
             _ => entry.lifecycle,
         };
-        entry.outcome = finished.outcome.or(entry.outcome);
         entry.cancellation = None;
         entry.finished = Some(finished);
         drop(inner);
@@ -413,8 +473,11 @@ impl WorkflowRunTracker {
     }
 
     pub fn mark_finished_from_stored(&self, run: &StoredRun) {
-        self.update_from_stored(run);
-        self.mark_finished(&run.manifest.run_id.to_string(), snapshot_from_stored(run));
+        self.finish(
+            &run.manifest.run_id.to_string(),
+            snapshot_from_stored(run),
+            Some(run),
+        );
     }
 
     pub fn mark_failed(&self, run_id: &str, error: impl Into<String>) {
@@ -430,6 +493,31 @@ impl WorkflowRunTracker {
         );
     }
 
+    /// Status can arrive before the driver publishes its result. Only the
+    /// driver retires its cancellation token and declares the drive finished.
+    pub(crate) fn observe_terminal(&self, run: &StoredRun) {
+        // Confirmed recovery can journal NeedsRecovery before returning to
+        // Running. If the driver stops there it reports a separate error.
+        if run.state.state.lifecycle != RunLifecycle::Completed {
+            return;
+        }
+        let _delivery = crate::app::notification_delivery::lock();
+        let mut inner = self.inner.lock().expect("workflow tracker lock");
+        let Some(entry) = inner.runs.get_mut(&run.manifest.run_id.to_string()) else {
+            return;
+        };
+        if entry
+            .terminal_revisions
+            .contains(&run.state.last_event_sequence)
+            && entry
+                .finished
+                .as_ref()
+                .is_none_or(|result| result.error.is_none())
+        {
+            entry.notice = Notice::Observed;
+        }
+    }
+
     /// Marks a terminal run observed so automatic delivery does not repeat it.
     pub fn observe(&self, run_id: &str) {
         let _delivery = crate::app::notification_delivery::lock();
@@ -438,8 +526,7 @@ impl WorkflowRunTracker {
             return;
         };
         if entry.finished.is_some() {
-            entry.observed = true;
-            entry.explicitly_observed = true;
+            entry.notice = Notice::Observed;
         }
     }
 
@@ -451,7 +538,7 @@ impl WorkflowRunTracker {
             .values()
             .any(|entry| {
                 entry.session_id.as_deref() == Some(session_id)
-                    && (entry.finished.is_none() || !entry.observed)
+                    && (entry.finished.is_none() || entry.notice == Notice::Pending)
             })
     }
 
@@ -478,7 +565,7 @@ impl WorkflowRunTracker {
             .any(|entry| {
                 entry.session_id.as_deref() == Some(session_id)
                     && entry.finished.is_some()
-                    && !entry.observed
+                    && entry.notice == Notice::Pending
             })
     }
 
@@ -493,7 +580,7 @@ impl WorkflowRunTracker {
             .filter(|entry| {
                 entry.session_id.as_deref() == Some(session_id)
                     && entry.finished.is_some()
-                    && !entry.observed
+                    && entry.notice == Notice::Pending
             })
             .map(|entry| entry.run_id.clone())
             .collect()
@@ -522,12 +609,12 @@ impl WorkflowRunTracker {
             .values_mut()
             .filter_map(|entry| {
                 if entry.session_id.as_deref() != Some(session_id)
-                    || entry.observed
+                    || entry.notice != Notice::Pending
                     || entry.finished.is_none()
                 {
                     return None;
                 }
-                entry.observed = true;
+                entry.notice = Notice::Claimed;
                 let finished = entry.finished.clone().expect("checked above");
                 Some((
                     entry.started,
@@ -562,8 +649,8 @@ impl WorkflowRunTracker {
             let Some(entry) = inner.runs.get_mut(&notification.run_id) else {
                 continue;
             };
-            if entry.finished.is_some() && entry.observed && !entry.explicitly_observed {
-                entry.observed = false;
+            if entry.notice == Notice::Claimed {
+                entry.notice = Notice::Pending;
             }
         }
     }

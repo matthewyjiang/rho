@@ -325,3 +325,37 @@ fn start_and_notification_prompt_include_run_identity() {
     assert!(model.contains("collect"));
     assert!(model.contains(r#"{"ok":true}"#));
 }
+
+// Covers: confirmed recovery journals NeedsRecovery again before returning to Running.
+// Owner: parent workflow delivery, including a status read delayed past driver exit.
+#[test]
+fn recovery_progress_does_not_acknowledge_the_final_result() {
+    use rho_workflow::test_support::{stored_run, workflow};
+    use rho_workflow::{ScopeInstanceId, ScopeResult};
+
+    let mut run = stored_run(workflow(Vec::new()));
+    run.state.state.lifecycle = RunLifecycle::NeedsRecovery;
+    let tracker = WorkflowRunTracker::new();
+    assert!(tracker.register_stored(&run, Some("parent".into())));
+    run.state.last_event_sequence += 1;
+    tracker.observe_terminal(&run);
+    let interruption = run.clone();
+    // Running, scope finished, then completed.
+    run.state.last_event_sequence += 3;
+    run.state.state.lifecycle = RunLifecycle::Completed;
+    let root = run
+        .state
+        .state
+        .scopes
+        .get_mut(&ScopeInstanceId::ROOT)
+        .unwrap();
+    root.result = Some(ScopeResult {
+        outcome: WorkflowOutcome::Success,
+        outputs: Default::default(),
+    });
+    tracker.mark_finished_from_stored(&run);
+    tracker.observe_terminal(&interruption);
+    let notices = tracker.take_notifications("parent");
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].finished.outcome, Some(WorkflowOutcome::Success));
+}
