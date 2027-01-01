@@ -694,7 +694,7 @@ Navigation restores conversation and model state only. It does not undo file edi
 
 Manual and automatic compactions are durable tree states. A compaction node stores the exact model context after summary generation succeeds, while its parent keeps the exact pre-compaction state. The visible transcript keeps the original user, assistant, and tool messages. Selecting the parent lets you continue without that compaction; descendants of the compaction always include it.
 
-Rho reads session formats 4 through 8. New sessions use format 8. The first save to an older session updates its header before appending the new record. It doesn't rewrite past messages. Listing or exporting a session doesn't upgrade it.
+Rho reads session formats 4 through 8. New sessions use format 8. Saving a new step or checkpoint in an older session updates its header before appending the new record. It doesn't rewrite past messages. Listing, exporting or rewinding a session doesn't upgrade it.
 
 Format 8 stores settings and other metadata only when they change. A step without a metadata map inherits its parent’s map, even after you switch branches. A checkpoint can refer directly to runs of messages stored earlier on the same branch. It stores new messages inline. Display rows still refer only to messages in their own record, as they have since format 5.
 

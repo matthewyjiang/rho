@@ -1,6 +1,6 @@
 //! A checkpoint may copy runs from earlier records, never from a reconstructed
 //! history. A reader with file offsets can fetch each source in one read.
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use rho_providers::model::Message;
 use rho_sdk::SessionSnapshot;
@@ -85,32 +85,6 @@ pub(super) fn expand(
 }
 
 impl SessionTree {
-    pub(super) fn expand_checkpoint(
-        &self,
-        parent: &NodeId,
-        snapshot: &SessionSnapshot,
-        history_len: usize,
-        runs: &[HistoryRun],
-    ) -> anyhow::Result<SessionSnapshot> {
-        let ancestors: HashSet<_> = self
-            .path_to(parent)?
-            .into_iter()
-            .map(|node| node.id())
-            .collect();
-        expand(snapshot, history_len, runs, |id| {
-            anyhow::ensure!(
-                ancestors.contains(id),
-                "snapshot source '{id}' is not an ancestor of this checkpoint"
-            );
-            Ok(self
-                .node(id)
-                .expect("ancestor exists")
-                .transition()
-                .model_messages()
-                .to_vec())
-        })
-    }
-
     /// Reconstruct the origins of just the current model context, stopping at
     /// the nearest checkpoint. Deltas already name their own inline tail.
     pub(super) fn checkpoint(

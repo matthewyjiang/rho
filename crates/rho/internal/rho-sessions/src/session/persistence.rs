@@ -497,9 +497,18 @@ impl Session {
                 anyhow::bail!("append_tree_entry only accepts Node or SetLeaf entries");
             }
         }
-        let upgrade = tree.effective_format_version() < SESSION_VERSION;
+        let upgrade = matches!(entry, SessionEntry::Node { .. })
+            && tree.effective_format_version() < SESSION_VERSION;
         self.write_jsonl_entry(cursor, &entry, upgrade)?;
-        tree.set_version(SESSION_VERSION);
+        if upgrade {
+            tree.set_version(SESSION_VERSION);
+            // Don't stamp our view as current if a second writer saved a sibling
+            // while we were upgrading the header.
+            if cursor.valid_len != Some(fs::metadata(&self.path)?.len()) {
+                cursor.valid_len = None;
+                *tree = cursor.take_tree(&self.path)?;
+            }
+        }
         Ok(())
     }
 
@@ -526,13 +535,7 @@ impl Session {
         let mut serialized = serde_json::to_vec(entry)?;
         serialized.push(b'\n');
         let mut options = OpenOptions::new();
-        options.read(true);
-        if upgrade {
-            // O_APPEND would put even a positioned write at EOF on Linux.
-            options.write(true);
-        } else {
-            options.create(true).append(true);
-        }
+        options.create(!upgrade).read(true).append(true);
         #[cfg(unix)]
         options.mode(0o600);
 
@@ -556,11 +559,7 @@ impl Session {
         let mut file = options.open(&self.path)?;
         set_private_file_permissions(&file)?;
         if upgrade {
-            header_upgrade::sync_version(&mut file)?;
-            anyhow::ensure!(
-                file.seek(SeekFrom::End(0))? == previous_len,
-                "session changed during header upgrade"
-            );
+            header_upgrade::sync_version(&self.path, &file)?;
             #[cfg(test)]
             header_upgrade_tests::after_sync();
         }
@@ -783,7 +782,7 @@ fn recoverable_jsonl_end(path: &Path) -> anyhow::Result<(u64, bool)> {
     file.seek(SeekFrom::End(-1))?;
     let mut last = [0];
     file.read_exact(&mut last)?;
-    if last == [b'\n'] {
+    if last[0] == b'\n' {
         return Ok((len, false));
     }
     let contents = fs::read(path)?;

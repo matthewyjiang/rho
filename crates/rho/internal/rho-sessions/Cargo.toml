@@ -50,6 +50,7 @@ rustls = { workspace = true }
 rustls-platform-verifier = "0.7"
 regex = "1"
 rusqlite = { version = "0.44", features = ["fallible_uint", "hooks"] }
+same-file = "1"
 sha2 = "0.11"
 hmac = "0.13"
 hex = "0.4"

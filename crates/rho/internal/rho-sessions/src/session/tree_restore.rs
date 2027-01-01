@@ -3,7 +3,10 @@ use std::{borrow::Cow, collections::HashSet};
 use rho_providers::model::Message;
 use rho_sdk::SessionSnapshot;
 
-use super::super::snapshot_delta::{SnapshotDeltaBase, SnapshotReplay};
+use super::super::{
+    snapshot_delta::{SnapshotDeltaBase, SnapshotReplay},
+    snapshot_refs::{self, HistoryRun},
+};
 
 use super::{
     LoadedNode, NodeId, PersistedSessionState, SessionNode, SessionNodeKind, StoredDisplayMessage,
@@ -143,6 +146,39 @@ impl super::SessionTree {
             }
         }
         Ok(())
+    }
+
+    fn expand_checkpoint(
+        &self,
+        parent: &NodeId,
+        snapshot: &SessionSnapshot,
+        history_len: usize,
+        runs: &[HistoryRun],
+    ) -> anyhow::Result<SessionSnapshot> {
+        // On a straight line ending at the parent every prior node is an
+        // ancestor. A rewind can create the first branch, so check the tip too.
+        let linear = self.branch_count == 0 && self.order.last() == Some(parent);
+        let ancestors = if linear {
+            None
+        } else {
+            Some(
+                self.path_to(parent)?
+                    .into_iter()
+                    .map(|node| node.id())
+                    .collect::<HashSet<_>>(),
+            )
+        };
+        snapshot_refs::expand(snapshot, history_len, runs, |id| {
+            let source = self
+                .node(id)
+                .filter(|_| ancestors.as_ref().is_none_or(|path| path.contains(id)))
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "snapshot source '{id}' is missing or not an ancestor of this checkpoint"
+                    )
+                })?;
+            Ok(source.transition().model_messages().to_vec())
+        })
     }
 
     /// Keep one growable history during JSONL replay and across saves instead
