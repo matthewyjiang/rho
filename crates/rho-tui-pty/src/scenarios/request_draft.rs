@@ -141,7 +141,7 @@ const TWO_QUESTIONS: &str = r#"fixture tools call [{"tool":"questionnaire","argu
 
 // Covers: Esc on a question goes to the message box and leaves the form open
 // with what was chosen, and Tab goes back to it; the transcript then shows each
-// answer with its question; dismissing a form lets the turn go on.
+// answer with its question. A question that takes focus cancels an armed stop.
 // Owner: interactive TUI (PTY).
 pub(super) const QUESTION_ESC_SCENARIO: Scenario = Scenario::new(
     "question_esc_keeps_answers",
@@ -195,8 +195,20 @@ pub(super) const QUESTION_ESC_SCENARIO: Scenario = Scenario::new(
             timeout: SETTLE,
         },
         super::TURN_IDLE,
+        Step::Phase("question_takes_escape_from_the_running_turn"),
+        Step::SubmitText(HELD_QUESTION),
+        Step::WaitText {
+            text: "until [ -e",
+            timeout: STREAM,
+        },
+        Step::Custom(PtyHarness::arm_stop),
+        Step::Custom(release_request),
+        Step::WaitText {
+            text: "▸ Publish the release now?",
+            timeout: STREAM,
+        },
+        Step::AssertTextGone("Press Escape again to stop"),
         Step::Phase("dismissed_turn_goes_on"),
-        Step::SubmitText(TWO_QUESTIONS),
         Step::WaitText {
             text: "Ctrl+C dismiss",
             timeout: STREAM,
@@ -204,7 +216,7 @@ pub(super) const QUESTION_ESC_SCENARIO: Scenario = Scenario::new(
         Step::Key(Key::Ctrl('c')),
         Step::Key(Key::Ctrl('c')),
         Step::WaitText {
-            text: "tools calls complete: 1: the user dismissed",
+            text: "tools calls complete: 2: the user dismissed",
             timeout: STREAM,
         },
         super::TURN_IDLE,

@@ -87,7 +87,7 @@ pub(super) const BACKGROUND_WORK_SCENARIO: Scenario = Scenario::new(
             text: "→ stopped",
             timeout: SETTLE,
         },
-        Step::Key(Key::Esc),
+        super::STOP_TURN,
         super::TURN_IDLE,
         Step::ExitCommand,
         Step::AssertText("1 process still running"),
