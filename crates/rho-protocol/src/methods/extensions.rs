@@ -306,8 +306,27 @@ impl ExtensionSetting {
 /// A scalar declared or saved for an extension setting.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum ExtensionSettingValue {
     Bool(bool),
     Int(i64),
     String(String),
+    /// A value from a newer daemon. Show the setting read-only: serializing
+    /// a unit variant as null would silently turn it into a reset.
+    #[serde(
+        deserialize_with = "discard_unknown",
+        serialize_with = "reject_unknown"
+    )]
+    #[schemars(with = "serde_json::Value", extend("x-rho-other" = true))]
+    Unknown,
+}
+
+fn discard_unknown<'de, D: serde::Deserializer<'de>>(input: D) -> Result<(), D::Error> {
+    serde::de::IgnoredAny::deserialize(input).map(|_| ())
+}
+
+fn reject_unknown<S: serde::Serializer>(_: S) -> Result<S::Ok, S::Error> {
+    Err(serde::ser::Error::custom(
+        "cannot send an unknown extension setting value",
+    ))
 }

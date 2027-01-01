@@ -115,7 +115,13 @@ fn display(value: &Value) -> String {
         Value::Bool(false) => "off".into(),
         Value::Int(n) => n.to_string(),
         Value::String(text) => string_label(text),
+        _ => "Not yet supported".into(),
     }
+}
+
+fn editable(field: &ExtensionSetting) -> bool {
+    let known = |v: &Value| matches!(v, Value::Bool(_) | Value::Int(_) | Value::String(_));
+    known(&field.default) && field.value.as_ref().is_none_or(known)
 }
 
 fn field_row(field: &ExtensionSetting, file: &DetailField) -> PickerItem {
@@ -155,10 +161,12 @@ fn field_row(field: &ExtensionSetting, file: &DetailField) -> PickerItem {
     fields.push(file.clone());
     blocks.push(DetailBlock::Fields(fields));
     let verb = match &field.default {
+        _ if !editable(field) => "back",
         Value::Bool(_) if field.error.is_some() => "choose",
         Value::Bool(_) => "toggle",
         Value::String(_) if !field.choices.is_empty() => "choose",
         Value::Int(_) | Value::String(_) => "edit",
+        _ => "back",
     };
     PickerItem {
         selection_verb: Some(verb),
@@ -212,7 +220,7 @@ fn choices(field: &ExtensionSetting, edit: Box<Edit>) -> UiPicker {
     let mut options = match field.default {
         Value::Bool(_) => vec![Value::Bool(true), Value::Bool(false)],
         Value::String(_) => field.choices.iter().cloned().map(Value::String).collect(),
-        Value::Int(_) => unreachable!("integer settings open the line editor"),
+        _ => unreachable!("only booleans and enumerated strings have choices"),
     };
     let can_reset = field.value.is_some() || field.error.is_some();
     if can_reset {
@@ -264,6 +272,10 @@ impl App {
         let Some(field) = settings.fields.iter().find(|f| f.name == key) else {
             return;
         };
+        if !editable(field) {
+            self.pop_picker_level();
+            return;
+        }
         let mut edit = Box::new(Edit {
             params: ExtensionsSetSettingParams::new(
                 selected.workspace,
@@ -298,6 +310,7 @@ impl App {
                 serde_json::to_string(text).expect("strings serialize")
             }
             Value::String(text) => text.clone(),
+            _ => return,
         };
         edit.params.value = Some(value.clone());
         let description = plain(&field.description);
@@ -322,7 +335,7 @@ impl App {
                     .map_err(|_| "enter a quoted JSON string")
             }
             Some(Value::String(_)) => Ok(Value::String(text)),
-            Some(Value::Bool(_)) | None => {
+            _ => {
                 unreachable!("only integers and strings open the editor")
             }
         };

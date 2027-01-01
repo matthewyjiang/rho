@@ -4,7 +4,7 @@ mod declaration;
 pub(super) use declaration::declarations;
 
 use crate::toml_text::document;
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use rho_protocol::{
     ExtensionSetting, ExtensionSettingValue as Value, ExtensionSettings, ExtensionsSetSettingParams,
 };
@@ -36,6 +36,7 @@ fn decode(field: &ExtensionSetting, item: &Item) -> Result<Value> {
             );
             Ok(Value::String(text.to_owned()))
         }
+        _ => bail!("unsupported extension setting type"),
     }
 }
 
@@ -144,6 +145,7 @@ pub(super) fn save(entry: &Entry, params: ExtensionsSetSettingParams) -> Result<
             Value::Bool(v) => toml_edit::value(v),
             Value::Int(v) => toml_edit::value(v),
             Value::String(v) => toml_edit::value(v),
+            _ => bail!("unsupported extension setting type"),
         };
         decode(field, &item)?;
         doc.insert(&params.key, item);

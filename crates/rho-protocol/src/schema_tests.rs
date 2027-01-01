@@ -53,6 +53,11 @@ fn resetting_an_extension_setting_requires_explicit_null() {
     let mut params = json!({"id": "user/rtk", "revision": "rev", "key": "verbose"});
     assert!(serde_json::from_value::<ExtensionsSetSettingParams>(params.clone()).is_err());
 
+    params["value"] = json!(1.5);
+    let future = serde_json::from_value::<ExtensionsSetSettingParams>(params.clone()).unwrap();
+    assert_eq!(future.value, Some(ExtensionSettingValue::Unknown));
+    assert!(serde_json::to_value(future).is_err());
+
     params["value"] = Value::Null;
     let reset = serde_json::from_value::<ExtensionsSetSettingParams>(params.clone()).unwrap();
     assert_eq!(reset.value, None);
@@ -218,6 +223,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "ExtensionOrigin",
             reads_as(unseen(), ExtensionOrigin::Unknown),
+        ),
+        (
+            "ExtensionSettingValue",
+            reads_as(json!(["future"]), ExtensionSettingValue::Unknown),
         ),
         (
             "ExtensionStatus",

@@ -312,6 +312,7 @@ impl Configured {
                     Setting::Bool(b) => h.alloc(*b),
                     Setting::Int(i) => h.alloc(*i),
                     Setting::String(s) => h.alloc(s.as_str()),
+                    _ => unreachable!("only locally declared settings reach command callbacks"),
                 };
                 (name.as_str(), value)
             })));
