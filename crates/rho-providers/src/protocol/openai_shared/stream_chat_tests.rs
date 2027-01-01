@@ -371,3 +371,26 @@ fn chat_finish_reason_error_fails_retryably() {
         "{error:?}"
     );
 }
+
+// Covers: complete JSON arguments alone must not authorize a tool from a broken stream.
+// Owner: Chat Completions stream assembly.
+#[test]
+fn chat_interrupted_tool_call_is_not_executable() {
+    for tail in [
+        &[][..],
+        &[
+            r#"data: {"error":{"message":"upstream disconnected"}}"#,
+            "data: [DONE]",
+        ],
+    ] {
+        let mut stream = ChatStreamAccumulator::default();
+        let call = r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"write","arguments":"{}"}}]}}]}"#;
+        let result = std::iter::once(call)
+            .chain(tail.iter().copied())
+            .try_for_each(|line| stream.handle_line(line, &mut |_| Ok(())).map(drop))
+            .and_then(|()| stream.finish(&mut |_| Ok(())));
+        let error =
+            crate::providers::sdk_contract::provider_error_from_model_error(result.unwrap_err());
+        assert!(error.is_retryable(), "{tail:?}: {error:?}");
+    }
+}
