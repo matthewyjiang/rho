@@ -121,10 +121,9 @@ impl SessionTreeParams {
         }
     }
 
-    /// The first page with full prompts (`None`), or the next one with the
-    /// cursor the previous answer gave. See [`SessionTreeResponse::next`].
-    pub fn with_full_text(mut self, cursor: Option<TreeTextCursor>) -> Self {
-        self.full_text = Some(TreeTextPage::new(cursor));
+    /// Read full prompts, starting with [`TreeTextPage::first`].
+    pub fn with_full_text(mut self, page: TreeTextPage) -> Self {
+        self.full_text = Some(page);
         self
     }
 }
@@ -138,8 +137,15 @@ pub struct TreeTextPage {
 }
 
 impl TreeTextPage {
-    pub fn new(cursor: Option<TreeTextCursor>) -> Self {
-        Self { cursor }
+    pub fn first() -> Self {
+        Self::default()
+    }
+
+    /// Resume with the cursor from [`SessionTreeResponse::next`].
+    pub fn from_cursor(cursor: TreeTextCursor) -> Self {
+        Self {
+            cursor: Some(cursor),
+        }
     }
 }
 

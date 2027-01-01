@@ -556,7 +556,10 @@ async fn full_tree_prompts_keep_their_authors_and_only_their_display_text() {
             .collect::<Vec<_>>()
     };
     let summary = sessions.tree(params()).await.unwrap();
-    let full = sessions.tree(params().with_full_text(None)).await.unwrap();
+    let full = sessions
+        .tree(params().with_full_text(rho_protocol::TreeTextPage::first()))
+        .await
+        .unwrap();
     assert_eq!((&full.current, &full.next), (&summary.current, &None));
     assert_eq!(
         prompts(summary)[1],
