@@ -20,7 +20,7 @@ use super::{
     auth::{self, credentials_changed},
     sessions::{session_environment, Sessions},
 };
-use rho_sessions::credential_store::{self, wire, SetBackendError};
+use rho_sessions::credential_store::{self, wire};
 
 /// The store the daemon's environment and config select now, and whether
 /// the daemon can reach it. `environment` is the daemon's parsed
@@ -71,29 +71,34 @@ pub(super) async fn choose(
             "unknown credential store; expected os or file",
         ));
     };
+    let probe = auth::off_workers(move || credential_store::probe(backend)).await?;
+    if !probe.available {
+        return Err(RpcError::new(
+            ErrorCode::CredentialStoreUnavailable,
+            format!(
+                "the daemon could not keep a credential in the {} store: {}",
+                backend.as_str(),
+                probe.detail
+            ),
+        ));
+    }
+    let internal = |error: String| {
+        RpcError::new(
+            ErrorCode::InternalError,
+            format!("could not save the credential store choice: {error}"),
+        )
+    };
+    let settings = sessions.settings();
+    settings
+        .edit_agent(|config| config.credential_store = Some(backend))
+        .await
+        .map_err(|error| internal(error.message))?;
+    let path = settings.agent_path().to_owned();
     let credential_store = auth::off_workers(move || {
-        let internal = |error: String| {
-            RpcError::new(
-                ErrorCode::InternalError,
-                format!("could not save the credential store choice: {error}"),
-            )
-        };
-        let path = auth::repository()
-            .configured_path()
-            .map_err(|error| internal(format!("{error:#}")))?;
-        match credential_store::set_backend(backend, Some(path)) {
-            Ok(_) => Ok(current(environment)),
-            Err(SetBackendError::Unavailable(detail)) => Err(RpcError::new(
-                ErrorCode::CredentialStoreUnavailable,
-                format!(
-                    "the daemon could not keep a credential in the {} store: {detail}",
-                    backend.as_str()
-                ),
-            )),
-            Err(error @ SetBackendError::Save(_)) => Err(internal(error.to_string())),
-        }
+        credential_store::activate_saved_backend(backend, &path).map(|()| current(environment))
     })
-    .await??;
+    .await?
+    .map_err(|error| internal(format!("{error:#}")))?;
     tracing::info!(target: "rho_coding_agent::app::daemon_host::store", store = backend.as_str(), "chose the credential store");
     // The models each session may switch to follow the store.
     credentials_changed(sessions).await;
