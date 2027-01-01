@@ -38,7 +38,7 @@ content-length: 224
 content-type: application/json
 host: token-plan.ap-southeast-1.maas.aliyuncs.com
 {"model":"qwen3-coder-plus","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
-=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+=> {"kind":"RateLimit","message":"provider quota exhausted; check your plan or billing","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":false,"retry_after":null,"status":429}
 
 == qwen-token-plan/qwen-token-plan-api-key qwen3-coder-plus Overflow ==
 POST https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions

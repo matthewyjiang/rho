@@ -40,7 +40,7 @@ content-type: application/json
 host: generativelanguage.googleapis.com
 x-goog-api-key: <google-api-key>
 {"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
-=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+=> {"kind":"RateLimit","message":"provider quota exhausted; check your plan or billing","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":false,"retry_after":null,"status":429}
 
 == google/google-api-key gemini-2.5-flash Overflow ==
 POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse

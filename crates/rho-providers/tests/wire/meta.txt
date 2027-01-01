@@ -38,7 +38,7 @@ content-length: 222
 content-type: application/json
 host: api.meta.ai
 {"model":"muse-spark-1.2","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
-=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+=> {"kind":"RateLimit","message":"provider quota exhausted; check your plan or billing","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":false,"retry_after":null,"status":429}
 
 == meta/meta-api-key muse-spark-1.2 Overflow ==
 POST https://api.meta.ai/v1/chat/completions

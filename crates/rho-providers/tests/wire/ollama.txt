@@ -35,7 +35,7 @@ content-length: 247
 content-type: application/json
 host: 127.0.0.1:11434
 {"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
-=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+=> {"kind":"RateLimit","message":"provider quota exhausted; check your plan or billing","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":false,"retry_after":null,"status":429}
 
 == ollama/none gpt-oss:20b Overflow ==
 POST http://127.0.0.1:11434/v1/chat/completions
