@@ -135,7 +135,7 @@ host: api.x.ai
 user-agent: rho/0.0.0
 {"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
 => Model(OutputDelta("hello"))
-{"assistant":[{"Text":"hello"}]}
+{"kind":"InvalidResponse","message":"the provider connection ended before the answer was complete","detail":"stream ended before a terminal Responses event","retryable":true,"retry_after":null,"status":null}
 
 == xai/xai-api-key grok-4.7 Compact ==
 POST https://api.x.ai/v1/responses/compact
@@ -299,7 +299,7 @@ host: api.x.ai
 user-agent: rho/0.0.0
 {"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
 => Model(OutputDelta("hello"))
-{"assistant":[{"Text":"hello"}]}
+{"kind":"InvalidResponse","message":"the provider connection ended before the answer was complete","detail":"stream ended before a terminal Responses event","retryable":true,"retry_after":null,"status":null}
 
 == xai/xai-oauth grok-4.7 Compact ==
 POST https://api.x.ai/v1/responses/compact

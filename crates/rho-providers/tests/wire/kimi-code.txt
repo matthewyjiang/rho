@@ -124,7 +124,7 @@ content-type: application/json
 host: api.kimi.com
 {"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"medium"}}
 => Model(OutputDelta("hello"))
-{"assistant":[{"Text":"hello"}]}
+{"kind":"InvalidResponse","message":"the provider connection ended before the answer was complete","detail":"stream ended before finish_reason or [DONE]","retryable":true,"retry_after":null,"status":null}
 
 == kimi-code/kimi-oauth k3 Thinking(Off) ==
 POST https://api.kimi.com/coding/v1/chat/completions

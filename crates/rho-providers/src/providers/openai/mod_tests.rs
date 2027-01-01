@@ -439,7 +439,7 @@ fn chat_stream_usage_normalizes_prompt_cache_tokens() {
         .unwrap();
     chat_stream
         .handle_line(
-            r#"data: {"usage":{"prompt_tokens":1000,"completion_tokens":20,"total_tokens":1020,"prompt_tokens_details":{"cached_tokens":700,"cache_write_tokens":200},"completion_tokens_details":{"reasoning_tokens":5}},"choices":[{"delta":{}}]}"#,
+            r#"data: {"usage":{"prompt_tokens":1000,"completion_tokens":20,"total_tokens":1020,"prompt_tokens_details":{"cached_tokens":700,"cache_write_tokens":200},"completion_tokens_details":{"reasoning_tokens":5}},"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
             &mut on_event,
         )
         .unwrap();
