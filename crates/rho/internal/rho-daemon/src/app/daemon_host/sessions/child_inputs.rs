@@ -143,6 +143,7 @@ async fn take_inputs(
                 };
                 let asker = Asker::Subagent(asked.asker.wire());
                 let (notice, request) = open.open(asked);
+                session.feed.publish([wire::SessionEvent::Notice { text: notice }]);
                 let event = SessionEvent::QuestionAsked {
                     id: request.id().clone(),
                     call_id: None,
@@ -155,7 +156,6 @@ async fn take_inputs(
                     open.fail(request.id(), message);
                     continue;
                 }
-                session.feed.publish([wire::SessionEvent::Notice { text: notice }]);
                 hooks.question_requested(&id, &request);
             }
             answer = answers.recv() => {

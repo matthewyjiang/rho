@@ -204,34 +204,31 @@ impl Inputs {
     /// Commit the batch while the requests are still locked. Withdrawals of
     /// older requests stand even when we cannot publish the new ones.
     fn commit(&mut self, session: &LoadedSession) -> Result<(), String> {
-        if !self
-            .events
-            .iter()
-            .any(|event| matches!(event, wire::SessionEvent::InputRequested { .. }))
-        {
+        let opening =
+            |event: &wire::SessionEvent| matches!(event, wire::SessionEvent::InputRequested { .. });
+        if !self.events.iter().any(opening) {
             return Ok(());
         }
-        let Err(error) = session
-            .jobs
-            .set_next_input_request(&session.job, self.next_id())
-        else {
+        let jobs = &session.jobs;
+        let Err(error) = jobs.set_next_input_request(&session.job, self.next_id()) else {
             return Ok(());
         };
-        let message = format!("Rho could not save the input request ({error}). No decision was made. Check storage and try again.");
+        let message = format!("Rho could not save the input request ({}). No decision was made. Check storage and try again.", error.kind());
         self.events.retain(|event| {
             let wire::SessionEvent::InputRequested { request } = event else {
                 return true;
             };
             self.bot_approvals.remove(&request.id);
-            if let Some(open) = self.open.remove(&request.id) {
-                if open.asker == Asker::Turn {
-                    self.answers.push((
-                        open.control,
-                        TurnControl::HostFailed {
-                            message: message.clone(),
-                        },
-                    ));
-                }
+            if let Some(Open {
+                asker: Asker::Turn,
+                control,
+                ..
+            }) = self.open.remove(&request.id)
+            {
+                let failure = TurnControl::HostFailed {
+                    message: message.clone(),
+                };
+                self.answers.push((control, failure));
             }
             false
         });
@@ -752,23 +749,16 @@ impl LoadedSession {
         inputs.waiting_for_approval()
     }
 
-    /// Changes the session's open input requests with `change`, tells
-    /// attached clients what it opened and resolved, moves the job between
-    /// running and waiting for input to match, and only then hands the
-    /// turns the answers it accepted. All under the requests' lock, so
-    /// clients see requests open and close, and the job's state follow
-    /// them, in the order they happened, and before anything the turn does
-    /// with an answer. Starts the clock of a request the change brought to
-    /// the front, and the timeouts the change started. The next id is saved
-    /// on the session's job before clients learn of the requests a change
-    /// opened, so no later load, nor a later daemon, gives a request an id
-    /// a client knew.
+    /// A turn receives a save failure on its control channel. Askers sharing
+    /// one channel across runs use [`Self::update_inputs`] to take it directly.
     pub(super) fn change_inputs<T>(self: &Arc<Self>, change: impl FnOnce(&mut Inputs) -> T) -> T {
-        // A turn gets a save failure on its control channel. Other askers
-        // take the result directly, since they share a channel across runs.
         self.update_inputs(change).0
     }
 
+    /// Keep the inputs locked through reservation, publication and delivery,
+    /// so a client sees only committed ids and learns of each answer before
+    /// the turn can act on it. A failed reservation leaves older changes
+    /// (including withdrawals) intact.
     pub(super) fn update_inputs<T>(
         self: &Arc<Self>,
         change: impl FnOnce(&mut Inputs) -> T,
