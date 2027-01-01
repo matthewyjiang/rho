@@ -627,7 +627,7 @@ impl super::App {
                 ),
             })?;
         }
-        self.finish_streams();
+        self.chat.finish_streams();
         self.insert_entry(&super::Entry::Tool(super::ToolEntry::of_person(
             display_card(&output, task.mode.included_in_context()),
         )));

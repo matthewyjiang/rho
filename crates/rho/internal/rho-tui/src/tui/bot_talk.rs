@@ -421,8 +421,8 @@ impl App {
 
     /// The last message a person wrote, not necessarily the one that began the turn.
     pub(super) fn insert_reaction(&mut self, said: Said) {
-        self.finish_streams();
-        let entries = self.history.entries();
+        self.chat.finish_streams();
+        let entries = self.chat.entries();
         let len = entries.len();
         let channel = self
             .info
@@ -437,7 +437,7 @@ impl App {
         });
         let at = asked.map_or(len, |index| index + 1);
         self.row_inserted(at);
-        self.history.change_entries(|entries| {
+        self.chat.change_entries(|entries| {
             entries.insert(at, Entry::Said(said));
             Some(at)
         });
@@ -446,10 +446,10 @@ impl App {
         if let (Some(index), Transcript::Chat(Spacing::Compact)) =
             (asked, self.info.runtime.transcript())
         {
-            self.history.lines_mut().invalidate_from(index);
+            self.chat.lines_mut().invalidate_from(index);
         }
         // It no longer stands between the text before the call and after it.
-        self.turn.close_rows(len + 1);
+        self.chat.close_rows();
     }
 
     /// Turns the details of a bot's talk on or off. `false` in any other

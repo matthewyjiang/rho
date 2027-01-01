@@ -39,7 +39,7 @@ fn a_repeated_refusal_adds_one_row() {
     let mut app = test_app();
     let rows = ["a", "a", "b"].map(|notice| {
         app.refuse_slash_word(notice.into());
-        app.history.entries().len()
+        app.chat.entries().len()
     });
 
     assert_eq!(rows, [1, 1, 2]);

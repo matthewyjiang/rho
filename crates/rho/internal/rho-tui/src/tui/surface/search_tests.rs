@@ -41,7 +41,7 @@ async fn type_text(app: &mut App, text: &str) {
 }
 
 fn view(app: &App) -> &SurfaceView {
-    app.surfaces.view(app.history.entries(), "s").unwrap()
+    app.surfaces.view(app.chat.entries(), "s").unwrap()
 }
 
 /// The component the keyboard is on.

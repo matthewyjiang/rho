@@ -313,7 +313,7 @@ impl App {
         &mut self,
         request: QuestionAnswerRequest,
     ) -> std::io::Result<()> {
-        self.finish_streams();
+        self.chat.finish_streams();
         let notice = request
             .notice
             .unwrap_or_else(|| questionnaire_notice_text(&request.request));

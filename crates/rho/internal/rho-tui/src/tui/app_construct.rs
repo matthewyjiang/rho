@@ -16,7 +16,7 @@ use super::{
     pull_requests::PullRequests,
     statusline::StatusLine,
     workflow_panel::WorkflowPanel,
-    App, StatusSource, StreamUi, TuiBootstrap, UsageUi,
+    App, StatusSource, TuiBootstrap, UsageUi,
 };
 
 impl App {
@@ -85,15 +85,11 @@ impl App {
             should_quit: false,
             ctrl_c_streak: 0,
             turn_finished_attention: false,
-            streams: StreamUi {
-                mode: output_streaming,
-                ..StreamUi::default()
-            },
             turn: TurnUi::default(),
             image_picker,
             pending: PendingWorkUi::default(),
             pending_inline_shells: Vec::new(),
-            history: Default::default(),
+            chat: super::conversation::Conversation::new(output_streaming),
             scrollback,
             credential_store,
             available_auths,

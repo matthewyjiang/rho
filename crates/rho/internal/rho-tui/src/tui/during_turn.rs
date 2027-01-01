@@ -494,6 +494,7 @@ impl App {
             deferred_deadline.min(spinner_deadline)
         });
         let deadline = self
+            .chat
             .streams
             .stream_tick_deadline
             .map_or(deadline, |stream_deadline| stream_deadline.min(deadline));
@@ -663,7 +664,7 @@ impl App {
     }
 
     pub(super) fn request_running_interrupt(&mut self) -> StreamControl {
-        if self.turn.tool_calls().is_running() {
+        if self.chat.tools.is_running() {
             self.set_status("interrupting tool");
         }
         StreamControl::Interrupt

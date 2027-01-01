@@ -362,10 +362,10 @@ impl App {
             .visible_history_start(ctx.history_len, height)
             .saturating_add(height);
         let search = TranscriptSearch::new(
-            self.history.scroll(),
+            self.chat.scroll(),
             anchor_line,
-            self.history.measured_from(),
-            self.history.len(),
+            self.chat.measured_from(),
+            self.chat.len(),
         );
         self.input_ui
             .set_composer(ComposerMode::TranscriptSearch(search));
@@ -431,8 +431,8 @@ impl App {
     /// Looks into more folded cards, if there is something to look for. Returns
     /// whether the prompt's `indexing` came or went.
     fn advance_folded_index(&mut self, ctx: &FrameContext) -> bool {
-        let entries = self.history.len();
-        let unmeasured = self.history.has_unmeasured_prefix();
+        let entries = self.chat.len();
+        let unmeasured = self.chat.has_unmeasured_prefix();
         let ComposerMode::TranscriptSearch(search) = self.input_ui.composer_mut() else {
             return false;
         };
@@ -461,7 +461,7 @@ impl App {
     /// whether by indexing or by scrolling up, and scan only the new rows.
     /// Returns true when the search state changed.
     fn follow_measured_prefix(&mut self, ctx: &FrameContext) -> bool {
-        let measured_from = self.history.measured_from();
+        let measured_from = self.chat.measured_from();
         let ComposerMode::TranscriptSearch(search) = self.input_ui.composer_mut() else {
             return false;
         };
@@ -471,7 +471,7 @@ impl App {
         }
         let needle = needle(&search.editor.value);
         let entry_rows = self
-            .history
+            .chat
             .lines_mut()
             .entry_line_range(previous)
             .map_or(0, |rows| rows.start);
@@ -496,7 +496,7 @@ impl App {
                     self.set_card_open(&target, /*open*/ false);
                 }
                 self.close_transcript_search();
-                self.history.scroll_chrome_mut().restore(origin);
+                self.chat.scroll_chrome_mut().restore(origin);
                 None
             }
             (_, KeyCode::Enter) => {
@@ -572,7 +572,7 @@ impl App {
         let live = &ctx.live_history.lines;
         let rows = SearchedRows {
             width: ctx.width,
-            revision: self.history.rows_revision(),
+            revision: self.chat.rows_revision(),
             static_len: ctx.history_len.saturating_sub(live.len()),
         };
         let ComposerMode::TranscriptSearch(search) = self.input_ui.composer() else {
@@ -656,8 +656,8 @@ impl App {
         let ComposerMode::TranscriptSearch(search) = self.input_ui.composer() else {
             return 0;
         };
-        let entry = search.folds_from.max(self.history.measured_from());
-        let rows = self.history.lines().entry_line_range(entry);
+        let entry = search.folds_from.max(self.chat.measured_from());
+        let rows = self.chat.lines().entry_line_range(entry);
         rows.map_or(ctx.history_len, |rows| ctx.header_len + rows.start)
     }
 
@@ -670,7 +670,7 @@ impl App {
             Some(hit) => self.reveal_history_line(ctx, hit.line),
             // Clearing the query, or typing past the last hit, returns to
             // where the search started, like incremental search in an editor.
-            None if step == SearchStep::Query => self.history.scroll_chrome_mut().restore(origin),
+            None if step == SearchStep::Query => self.chat.scroll_chrome_mut().restore(origin),
             None => {}
         }
     }
@@ -687,7 +687,7 @@ impl App {
         } else {
             line.saturating_sub(height / 3)
         };
-        self.history
+        self.chat
             .scroll_chrome_mut()
             .hold_top_line(ctx.history_len, height, top_line);
     }

@@ -353,7 +353,7 @@ impl App {
         self.clear_selections();
         self.clear_hovered_copy_buttons();
         self.clear_rail_pointer_state();
-        self.history.set_scrollbar_drag(None);
+        self.chat.set_scrollbar_drag(None);
         if kind == MouseEventKind::Down(MouseButton::Right) {
             self.paste_clipboard_text();
             return;

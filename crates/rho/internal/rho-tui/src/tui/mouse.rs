@@ -17,13 +17,13 @@ use super::{
 impl App {
     /// Drops both the history-anchored and screen-space text selections.
     pub(super) fn clear_selections(&mut self) {
-        self.history.clear_text_selection();
+        self.chat.clear_text_selection();
         self.screen_selection = None;
         self.input_ui.cancel_pointer_click_sequence();
     }
 
     pub(super) fn clear_hovered_copy_buttons(&mut self) {
-        self.history.set_hovered_code_block_copy(None);
+        self.chat.set_hovered_code_block_copy(None);
         self.input_ui.set_hovered_composer_copy(false);
     }
 }
@@ -124,7 +124,7 @@ impl App {
         let history = layout.history_content;
         let history_start = ctx.history_start;
         let position = Position::new(column, row);
-        let Some(hits) = self.history.painted_hits() else {
+        let Some(hits) = self.chat.painted_hits() else {
             return Ok(());
         };
         let copy_line = hits.copies.at(position).copied();
@@ -157,7 +157,7 @@ impl App {
                 self.clear_hovered_copy_buttons();
                 self.clear_rail_pointer_state();
                 self.reveal_history_scrollbar(now);
-                self.history.set_scrollbar_drag(None);
+                self.chat.set_scrollbar_drag(None);
                 self.scroll_history_lines(
                     &layout,
                     settings,
@@ -180,23 +180,23 @@ impl App {
                     .filter(|scrollbar| scrollbar.contains(column, row))
                     .filter(|_| ctx.scrollbar_visible);
                 self.update_history_scrollbar_hover(layout.history_scrollbar, column, row);
-                self.history
+                self.chat
                     .set_hovered_code_block_copy(code_target.as_ref().map(|target| target.line));
                 self.input_ui
                     .set_hovered_composer_copy(composer_copy.is_some());
                 if let Some(target) = rail {
                     self.input_ui.clear_selection();
                     self.input_ui.cancel_pointer_click_sequence();
-                    self.history.clear_text_selection();
-                    self.history.set_scrollbar_drag(None);
+                    self.chat.clear_text_selection();
+                    self.chat.set_scrollbar_drag(None);
                     self.set_rail_pressed(Some(target));
                     self.set_rail_hover(Some(target));
                 } else if let Some(scrollbar) = scrollbar {
                     self.input_ui.clear_selection();
                     self.input_ui.cancel_pointer_click_sequence();
                     self.clear_rail_pointer_state();
-                    self.history.clear_text_selection();
-                    self.history.scroll_chrome_mut().begin_scrollbar_drag(
+                    self.chat.clear_text_selection();
+                    self.chat.scroll_chrome_mut().begin_scrollbar_drag(
                         scrollbar,
                         row,
                         now,
@@ -208,27 +208,27 @@ impl App {
                     self.input_ui.clear_selection();
                     self.input_ui.cancel_pointer_click_sequence();
                     self.clear_rail_pointer_state();
-                    self.history.clear_text_selection();
-                    self.history.set_scrollbar_drag(None);
+                    self.chat.clear_text_selection();
+                    self.chat.set_scrollbar_drag(None);
                     self.scroll_history_to_bottom();
                 } else if let Some(target) = code_target {
                     self.input_ui.clear_selection();
                     self.input_ui.cancel_pointer_click_sequence();
                     self.clear_rail_pointer_state();
-                    self.history.clear_text_selection();
+                    self.chat.clear_text_selection();
                     self.copy_text(&target.text, now);
                 } else if let Some(text) = composer_copy {
                     self.input_ui.clear_selection();
                     self.input_ui.cancel_pointer_click_sequence();
                     self.clear_rail_pointer_state();
-                    self.history.clear_text_selection();
+                    self.chat.clear_text_selection();
                     self.copy_text(text, now);
                 } else if self.pointer_in_composer(&layout, column, row) {
                     // Composer owns the pointer: place the caret / start an
                     // editable selection instead of screen-copy drag.
                     self.clear_rail_pointer_state();
-                    self.history.clear_text_selection();
-                    self.history.set_scrollbar_drag(None);
+                    self.chat.clear_text_selection();
+                    self.chat.set_scrollbar_drag(None);
                     // Placing the caret keeps a recalled prompt recalled, so
                     // Down still restores the stashed draft; edits exit.
                     self.input_ui.clear_transient_edit_state();
@@ -252,10 +252,10 @@ impl App {
                     self.input_ui.clear_selection();
                     self.input_ui.cancel_pointer_click_sequence();
                     self.clear_rail_pointer_state();
-                    self.history.set_scrollbar_drag(None);
+                    self.chat.set_scrollbar_drag(None);
                     // Keep the transcript gutter out of the highlight and the
                     // copied text; trailing gutter spaces are trimmed on copy.
-                    self.history.press(
+                    self.chat.press(
                         TextSelection::with_leading_gutter(position, TRANSCRIPT_LEADING_GUTTER),
                         card,
                     );
@@ -263,7 +263,7 @@ impl App {
                     self.input_ui.clear_selection();
                     self.input_ui.cancel_pointer_click_sequence();
                     self.clear_rail_pointer_state();
-                    self.history.clear_text_selection();
+                    self.chat.clear_text_selection();
                     self.screen_selection =
                         selection_position_clamped(screen, 0, column, row).map(TextSelection::new);
                 }
@@ -272,11 +272,11 @@ impl App {
                 self.input_ui.cancel_pointer_click_sequence();
                 self.update_history_scrollbar_hover(layout.history_scrollbar, column, row);
                 self.clear_rail_pressed();
-                if self.history.scrollbar_drag().is_some() {
-                    self.history.clear_text_selection();
+                if self.chat.scrollbar_drag().is_some() {
+                    self.chat.clear_text_selection();
                     self.clear_hovered_copy_buttons();
                     if let Some(scrollbar) = layout.history_scrollbar {
-                        self.history.scroll_chrome_mut().drag_to(scrollbar, row);
+                        self.chat.scroll_chrome_mut().drag_to(scrollbar, row);
                     }
                 } else if self.input_ui.selection_dragging() {
                     if let Some(index) =
@@ -292,11 +292,11 @@ impl App {
                         selection.update(position);
                     }
                 } else {
-                    self.history.set_hovered_code_block_copy(copy_line);
+                    self.chat.set_hovered_code_block_copy(copy_line);
                     self.input_ui
                         .set_hovered_composer_copy(composer_copy.is_some());
                     if let (Some(selection), Some(position)) = (
-                        self.history.text_selection_mut().as_mut(),
+                        self.chat.text_selection_mut().as_mut(),
                         selection_position_clamped(history, history_start, column, row),
                     ) {
                         selection.update(position);
@@ -310,10 +310,10 @@ impl App {
                     .or_else(|| self.process_panel.pressed_process_id())
                     .or_else(|| self.workflow_panel.pressed_run_id())
                     .map(str::to_owned);
-                let pressed_card = self.history.take_pressed_card();
-                let was_scrollbar_drag = self.history.scrollbar_drag().is_some();
+                let pressed_card = self.chat.take_pressed_card();
+                let was_scrollbar_drag = self.chat.scrollbar_drag().is_some();
                 let composer_selecting = self.input_ui.selection_dragging();
-                self.history.set_scrollbar_drag(None);
+                self.chat.set_scrollbar_drag(None);
                 self.update_history_scrollbar_hover(layout.history_scrollbar, column, row);
                 let released_rail = rail.cloned();
                 self.agent_rail.set_pressed(None);
@@ -322,12 +322,12 @@ impl App {
                 self.set_rail_hover(released_rail.as_ref());
                 let activate_rail = released_rail
                     .filter(|target| pressed_rail_id.as_deref() == Some(target.pointer_id()));
-                self.history.set_hovered_code_block_copy(copy_line);
+                self.chat.set_hovered_code_block_copy(copy_line);
                 self.input_ui
                     .set_hovered_composer_copy(composer_copy.is_some());
                 if let Some(target) = activate_rail {
                     self.input_ui.clear_selection();
-                    self.history.clear_text_selection();
+                    self.chat.clear_text_selection();
                     match target {
                         SessionRailPointer::Agent(AgentRailTarget::Child(child)) => {
                             // Following a session switches sessions, which
@@ -348,12 +348,12 @@ impl App {
                     }
                 } else if was_scrollbar_drag {
                     self.input_ui.clear_selection();
-                    self.history.clear_text_selection();
+                    self.chat.clear_text_selection();
                 } else if composer_selecting {
                     let index =
                         self.composer_text_char_index_at(&layout, column, row, /*clamp*/ true);
                     self.input_ui.buffer_mut().pointer_release(index);
-                } else if let Some(mut selection) = self.history.text_selection_mut().take() {
+                } else if let Some(mut selection) = self.chat.text_selection_mut().take() {
                     let release_position =
                         selection_position_clamped(history, history_start, column, row);
                     if let Some(position) = release_position {
@@ -374,7 +374,7 @@ impl App {
                             self.selected_history_text(selection, &lines, width, &live_history)
                         {
                             self.copy_text(&text, now);
-                            *self.history.text_selection_mut() = Some(selection);
+                            *self.chat.text_selection_mut() = Some(selection);
                         }
                     } else if let Some(card) =
                         pressed_card.filter(|pressed| Some(pressed) == card.as_ref())
@@ -408,7 +408,7 @@ impl App {
             MouseEventKind::Moved => {
                 self.input_ui.cancel_pointer_click_sequence();
                 self.update_history_scrollbar_hover(layout.history_scrollbar, column, row);
-                self.history.set_hovered_code_block_copy(copy_line);
+                self.chat.set_hovered_code_block_copy(copy_line);
                 self.input_ui
                     .set_hovered_composer_copy(composer_copy.is_some());
                 self.set_rail_hover(rail);
@@ -519,11 +519,10 @@ impl App {
 
     pub(super) fn copy_text(&mut self, text: &str, now: Instant) {
         let character_count = text.chars().count();
-        self.history
-            .set_copy_notice(Some(CopyNotice::from_copy_result(
-                self.clipboard.copy(text),
-                character_count,
-                now,
-            )));
+        self.chat.set_copy_notice(Some(CopyNotice::from_copy_result(
+            self.clipboard.copy(text),
+            character_count,
+            now,
+        )));
     }
 }

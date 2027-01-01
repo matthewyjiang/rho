@@ -625,12 +625,11 @@ struct App {
     /// the bottom, so the jump chip can flag the response until the user
     /// returns to bottom or the next turn starts.
     turn_finished_attention: bool,
-    streams: StreamUi,
     turn: TurnUi,
     image_picker: Option<ratatui_image::picker::Picker>,
     pending: PendingWorkUi,
     pending_inline_shells: Vec<inline_shell::PendingShellTask>,
-    history: conversation::Transcript,
+    chat: conversation::Conversation,
     /// Minimal mode's writer of committed rows into native scrollback;
     /// `None` on the alternate screen.
     scrollback: Option<scrollback_feed::ScrollbackFeed>,

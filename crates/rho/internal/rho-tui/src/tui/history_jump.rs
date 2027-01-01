@@ -38,16 +38,16 @@ impl App {
     /// message, where it follows the end again.
     pub(super) fn jump_history(&mut self, area: Rect, jump: HistoryJump) {
         self.reveal_history_scrollbar(Instant::now());
-        self.history.set_scrollbar_drag(None);
+        self.chat.set_scrollbar_drag(None);
         match jump {
             HistoryJump::Top => {
                 let ctx = self.frame_context(area);
                 if !fits(&ctx) {
-                    self.history.scroll_chrome_mut().restore(HistoryScroll::Top);
+                    self.chat.scroll_chrome_mut().restore(HistoryScroll::Top);
                 }
             }
             // Nothing is above it.
-            HistoryJump::PreviousMessage if self.history.scroll() == HistoryScroll::Top => {}
+            HistoryJump::PreviousMessage if self.chat.scroll() == HistoryScroll::Top => {}
             HistoryJump::PreviousMessage => self.go_to(Wanted::PreviousMessage, area),
             HistoryJump::NextMessage => {
                 let ctx = self.frame_context(area);
@@ -76,7 +76,7 @@ impl App {
 
     fn show_from_message(&mut self, ctx: &FrameContext, line: usize) {
         if !fits(ctx) {
-            self.history
+            self.chat
                 .scroll_chrome_mut()
                 .restore(HistoryScroll::Manual { top_line: line });
         }
@@ -85,8 +85,8 @@ impl App {
     /// First row of each message in the document `ctx` was laid out from.
     fn message_rows(&self, ctx: &FrameContext) -> impl DoubleEndedIterator<Item = usize> + '_ {
         let header = ctx.header_len;
-        let rows = self.history.lines();
-        self.history
+        let rows = self.chat.lines();
+        self.chat
             .entries()
             .iter()
             .enumerate()

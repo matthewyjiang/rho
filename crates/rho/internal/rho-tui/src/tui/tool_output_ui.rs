@@ -108,16 +108,16 @@ impl App {
             ToolCardTarget::Preview(index) => LiveToolKey::Preview(*index),
             ToolCardTarget::Running(call_id) => LiveToolKey::Running(call_id.clone()),
         };
-        self.turn.tool_calls_mut().get_mut(&key)
+        self.chat.tools.get_mut(&key)
     }
 
     /// Opens or folds the card at `target` and no other, for find.
     pub(super) fn set_card_open(&mut self, target: &ToolCardTarget, open: bool) {
         if let ToolCardTarget::Transcript(index) = target {
-            if let Some(Entry::Tool(tool)) = self.history.entries_mut().get_mut(*index) {
+            if let Some(Entry::Tool(tool)) = self.chat.entries_mut().get_mut(*index) {
                 if tool.expanded != open {
                     tool.expanded = open;
-                    self.history.lines_mut().resplice_entries([*index]);
+                    self.chat.lines_mut().resplice_entries([*index]);
                 }
             }
         } else if let Some(tool) = self.live_card_mut(target) {
@@ -140,8 +140,9 @@ impl App {
             .unwrap_or(TOGGLE_WIDTH_FALLBACK);
         let zen_mode = self.info.runtime.is_zen();
         let status = if let Some(pending) = self
-            .turn
-            .latest_tool_mut()
+            .chat
+            .tools
+            .latest_mut()
             .filter(|tool| !zen_mode || tool.visible_in_zen())
         {
             if !tool_output_toggleable(pending, self.info.runtime.max_tool_output_lines, width) {
@@ -162,7 +163,7 @@ impl App {
             return Ok(());
         }
 
-        let Some(index) = self.history.entries().iter().rposition(|entry| {
+        let Some(index) = self.chat.entries().iter().rposition(|entry| {
             matches!(entry, Entry::Tool(tool) if !zen_mode || tool.visible_in_zen())
                 && expandable_tool_entry(entry, self.info.runtime.max_tool_output_lines, width)
         }) else {
@@ -176,9 +177,9 @@ impl App {
     }
 
     pub(super) fn toggle_transcript_tool_output(&mut self, index: usize) {
-        let expand = !matches!(self.history.get(index), Some(Entry::Tool(tool)) if tool.expanded);
+        let expand = !matches!(self.chat.get(index), Some(Entry::Tool(tool)) if tool.expanded);
         let mut changed = Vec::new();
-        for (entry_index, entry) in self.history.entries_mut().iter_mut().enumerate() {
+        for (entry_index, entry) in self.chat.entries_mut().iter_mut().enumerate() {
             if let Entry::Tool(tool) = entry {
                 // Accordion: at most one tool body expanded. Only entries whose
                 // expanded bit actually flips need a cache resplice.
@@ -192,7 +193,7 @@ impl App {
         if !changed.is_empty() {
             // Surgical height update — do not rebuild assistant markdown (etc.)
             // after the toggled tool(s).
-            self.history.lines_mut().resplice_entries(changed);
+            self.chat.lines_mut().resplice_entries(changed);
         }
         self.set_status(if expand {
             "tool output expanded"

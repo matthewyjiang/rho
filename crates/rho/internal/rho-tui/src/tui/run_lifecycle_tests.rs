@@ -15,7 +15,7 @@ fn turn_finished_while_scrolled_up_flags_jump_chip() {
         let mut app = test_app();
         app.begin_provider_turn_ui();
         if scrolled_up {
-            app.history.scroll_chrome_mut().set_top_line(100, 10, 0);
+            app.chat.scroll_chrome_mut().set_top_line(100, 10, 0);
         }
 
         if finished {
@@ -33,11 +33,11 @@ fn turn_finished_while_scrolled_up_flags_jump_chip() {
 fn returning_to_bottom_expires_turn_finished_attention() {
     let mut app = test_app();
     app.begin_provider_turn_ui();
-    app.history.scroll_chrome_mut().set_top_line(100, 10, 0);
+    app.chat.scroll_chrome_mut().set_top_line(100, 10, 0);
     app.end_provider_turn_ui();
     assert!(app.turn_finished_attention);
 
-    app.history.scroll_chrome_mut().scroll_to_bottom();
+    app.chat.scroll_chrome_mut().scroll_to_bottom();
     app.settle_turn_finished_attention();
 
     assert!(!app.turn_finished_attention);
@@ -48,7 +48,7 @@ fn returning_to_bottom_expires_turn_finished_attention() {
 fn next_turn_start_clears_turn_finished_attention() {
     let mut app = test_app();
     app.begin_provider_turn_ui();
-    app.history.scroll_chrome_mut().set_top_line(100, 10, 0);
+    app.chat.scroll_chrome_mut().set_top_line(100, 10, 0);
     app.end_provider_turn_ui();
     assert!(app.turn_finished_attention);
 

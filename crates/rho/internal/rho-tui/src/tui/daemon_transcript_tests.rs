@@ -26,20 +26,21 @@ fn resting(rest: Rest) -> TurnState {
 #[test]
 fn a_replayed_continuation_keeps_the_stream_in_step_with_the_message() {
     let mut app = test_app();
-    app.streams.assistant_stream.push_delta("Here:\n");
-    app.finish_streams();
+    app.chat.streams.assistant_stream.push_delta("Here:\n");
+    app.chat.finish_streams();
 
-    app.continue_stream_with_replayed(StreamKind::Assistant, "```rust\nlet a = 1;\n");
+    app.chat
+        .continue_stream_with_replayed(StreamKind::Assistant, "```rust\nlet a = 1;\n");
 
-    let shown = match app.history.entries() {
+    let shown = match app.chat.entries() {
         [Entry::Assistant(reply)] => reply.text.clone(),
         _ => String::new(),
     };
     let said = "Here:\n```rust\nlet a = 1;\n";
     assert_eq!(
         (
-            app.streams.code_fence(StreamKind::Assistant).is_open(),
-            app.streams.assistant_stream.emitted_text(),
+            app.chat.streams.code_fence(StreamKind::Assistant).is_open(),
+            app.chat.streams.assistant_stream.emitted_text(),
             shown.as_str(),
         ),
         (true, said, said)
@@ -68,7 +69,7 @@ async fn reset_replay_during_a_turn_places_its_start_after_the_rebuilt_rows() {
     app.show_daemon_turn(cut).await;
 
     assert!(matches!(
-        app.history.entries(),
+        app.chat.entries(),
         [
             Entry::User(_),
             Entry::Assistant(earlier),
@@ -85,16 +86,19 @@ async fn reset_replay_during_a_turn_places_its_start_after_the_rebuilt_rows() {
 #[tokio::test]
 async fn a_new_turns_reply_starts_its_own_row() {
     let mut app = test_app();
-    app.push_transcript_entry(Entry::Assistant("replayed reply".into()));
+    app.chat
+        .push_transcript_entry(Entry::Assistant("replayed reply".into()));
     app.show_daemon_turn(resting(Rest::Ready)).await;
     for reply in ["first", "second"] {
         app.show_daemon_turn(TurnState::Running).await;
-        app.push_transcript_entry(Entry::Assistant(reply.into()));
-        app.push_transcript_entry(Entry::Assistant(" reply".into()));
+        app.chat
+            .push_transcript_entry(Entry::Assistant(reply.into()));
+        app.chat
+            .push_transcript_entry(Entry::Assistant(" reply".into()));
         app.show_daemon_turn(resting(Rest::Ready)).await;
     }
 
-    let replies = app.history.entries().iter().map(|entry| match entry {
+    let replies = app.chat.entries().iter().map(|entry| match entry {
         Entry::Assistant(reply) => reply.text.as_str(),
         _ => "another row",
     });
@@ -122,8 +126,8 @@ fn linked_paths_after_checks(app: &mut crate::tui::App) -> usize {
         count: usize::MAX,
     };
     let mut links = app.history_rows(settings).links(all);
-    while let Some(check) = app.history.lines_mut().take_path_check() {
-        app.history.lines_mut().apply_path_check(check.run());
+    while let Some(check) = app.chat.lines_mut().take_path_check() {
+        app.chat.lines_mut().apply_path_check(check.run());
         links = app.history_rows(settings).links(all);
     }
     links.len()
@@ -150,7 +154,7 @@ async fn every_turn_end_rechecks_paths_found_missing() {
     for (name, compact, rest) in cases {
         let workspace = tempfile::tempdir().expect("tempdir");
         let mut app = test_app();
-        app.history.lines_mut().set_path_workspace(workspace.path());
+        app.chat.lines_mut().set_path_workspace(workspace.path());
         app.show_daemon_turn(TurnState::Running).await;
         if compact {
             app.daemon_compact_turn = Some(DaemonCompactTurn::default());

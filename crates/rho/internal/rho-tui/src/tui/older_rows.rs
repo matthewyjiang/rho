@@ -54,7 +54,7 @@ impl App {
     /// Rows to measure, or folded cards for find to look into. The event loops
     /// keep painting frames until this clears.
     pub(super) fn measuring_transcript(&self) -> bool {
-        self.history.older_rows_due() || self.folded_cards_due()
+        self.chat.older_rows_due() || self.folded_cards_due()
     }
 
     /// Measures what the next frame shows, before its layout is known. When
@@ -76,16 +76,16 @@ impl App {
                 cache.total_lines() + added >= min_lines && cache.measured_from() <= min_entry
             }
         };
-        let held = self.history.take_held_anchor();
-        if !self.history.lines().starts_over(settings)
+        let held = self.chat.take_held_anchor();
+        if !self.chat.lines().starts_over(settings)
             // Its matches count rows: the measured ones are measured again.
             || matches!(self.input_ui.composer(), ComposerMode::TranscriptSearch(_))
         {
             self.measure_older_rows(settings, enough(needed_entry));
             return;
         }
-        let width = self.history.lines().width();
-        let anchor = match self.history.scroll() {
+        let width = self.chat.lines().width();
+        let anchor = match self.chat.scroll() {
             HistoryScroll::Manual { .. } if held.is_some() => held,
             _ => width.and_then(|width| self.history_anchor(width)),
         };
@@ -94,18 +94,18 @@ impl App {
             Some(Anchor::Entry { index, .. }) => needed_entry.min(index),
             None => needed_entry,
         };
-        let entries = self.history.len();
-        self.history.lines_mut().mark_unmeasured(entries);
-        self.history.set_scrollbar_drag(None);
-        self.history
+        let entries = self.chat.len();
+        self.chat.lines_mut().mark_unmeasured(entries);
+        self.chat.set_scrollbar_drag(None);
+        self.chat
             .grow_prefix(settings, &self.info.runtime.cwd, enough(min_entry));
         if let Some(Anchor::Entry { index, line, rows }) = anchor {
-            let Some(range) = self.history.lines().entry_line_range(index) else {
+            let Some(range) = self.chat.lines().entry_line_range(index) else {
                 return;
             };
             let header = self.visible_session_header_len(settings.width);
             let moved = (header + range.start) as isize - line as isize;
-            let within = match self.history.scroll() {
+            let within = match self.chat.scroll() {
                 HistoryScroll::Manual { top_line } => {
                     let row = top_line.saturating_sub(line);
                     let rewrapped = width != Some(settings.width);
@@ -121,18 +121,18 @@ impl App {
     /// The entry the keyboard is on, whose rows every frame needs.
     fn entry_in_use(&self) -> Option<usize> {
         self.selected_entry()
-            .or_else(|| self.surfaces.operated_entry(self.history.entries()))
+            .or_else(|| self.surfaces.operated_entry(self.chat.entries()))
     }
 
     /// Keeps the place of a view scrolled up for the next layout, as its rows
     /// are about to go and the same entries to come in again.
     pub(super) fn hold_history_anchor(&mut self) {
-        if self.history.lines().last_measured_entry().is_none() {
+        if self.chat.lines().last_measured_entry().is_none() {
             return;
         }
-        let width = self.history.lines().width();
+        let width = self.chat.lines().width();
         if let Some(anchor) = width.and_then(|width| self.history_anchor(width)) {
-            self.history.hold_anchor(anchor);
+            self.chat.hold_anchor(anchor);
         }
     }
 
@@ -140,10 +140,10 @@ impl App {
     /// end of a transcript with no measured rows.
     fn history_anchor(&mut self, width: usize) -> Option<Anchor> {
         let header = self.visible_session_header_len(width);
-        let all_measured = !self.history.has_unmeasured_prefix();
-        let lines = self.history.lines();
+        let all_measured = !self.chat.has_unmeasured_prefix();
+        let lines = self.chat.lines();
         let last_measured = lines.last_measured_entry();
-        let index = match self.history.scroll() {
+        let index = match self.chat.scroll() {
             HistoryScroll::Top if all_measured => return Some(Anchor::Start),
             HistoryScroll::Manual { top_line } if top_line < header || last_measured.is_none() => {
                 return Some(Anchor::Start);
@@ -157,7 +157,7 @@ impl App {
             HistoryScroll::Top | HistoryScroll::Bottom => last_measured?,
         };
         // Entries may have been removed since these rows were measured.
-        let index = index.min(self.history.len().checked_sub(1)?);
+        let index = index.min(self.chat.len().checked_sub(1)?);
         let range = lines.entry_line_range(index)?;
         Some(Anchor::Entry {
             index,
@@ -175,11 +175,11 @@ impl App {
         settings: HistoryRenderSettings,
         enough: impl Fn(&HistoryLineCache, usize) -> bool,
     ) -> usize {
-        if !self.history.has_unmeasured_prefix() {
+        if !self.chat.has_unmeasured_prefix() {
             return 0;
         }
         let added = self
-            .history
+            .chat
             .grow_prefix(settings, &self.info.runtime.cwd, enough)
             + self.visible_session_header_len(settings.width);
         self.move_history_rows(added as isize, added as isize);
@@ -189,7 +189,7 @@ impl App {
     /// Moves what counts rows from the top: marks in the text by `rows`, and
     /// the view by `view`. Find follows by itself, as it scans new rows too.
     fn move_history_rows(&mut self, rows: isize, view: isize) {
-        self.history.move_rows(rows, view);
+        self.chat.move_rows(rows, view);
         self.move_selected_card(rows, view);
     }
 
@@ -203,7 +203,7 @@ impl App {
             Event::FocusGained | Event::FocusLost => false,
         };
         if acts {
-            self.history.set_wanted(None);
+            self.chat.set_wanted(None);
         }
     }
 
@@ -216,14 +216,13 @@ impl App {
             Wanted::OlderCard => self.reach_older_card(&ctx, area),
             Wanted::PreviousMessage => self.reach_previous_message(&ctx),
         };
-        let waits = !reached && self.history.has_unmeasured_prefix();
-        self.history.set_wanted(waits.then_some(wanted));
+        let waits = !reached && self.chat.has_unmeasured_prefix();
+        self.chat.set_wanted(waits.then_some(wanted));
     }
 
     /// Whether the rows above `line` that a view of it shows are measured.
     pub(super) fn measured_above(&self, ctx: &FrameContext, line: usize) -> bool {
-        !self.history.has_unmeasured_prefix()
-            || line >= usize::from(ctx.layout.history_content.height)
+        !self.chat.has_unmeasured_prefix() || line >= usize::from(ctx.layout.history_content.height)
     }
 
     /// Frame context for one paint, which measures older rows for what is left
@@ -231,19 +230,19 @@ impl App {
     pub(super) fn paint_context(&mut self, area: Rect) -> FrameContext {
         let deadline = Instant::now() + MEASURE_SLICE;
         let mut ctx = self.frame_context(area);
-        if self.history.has_unmeasured_prefix() {
+        if self.chat.has_unmeasured_prefix() {
             // At least one entry, so that repeated slices finish.
             self.measure_older_rows(ctx.settings, |_, added| {
                 added > 0 && Instant::now() >= deadline
             });
             ctx = self.frame_context(area);
         }
-        if let Some(wanted) = self.history.wanted() {
+        if let Some(wanted) = self.chat.wanted() {
             self.go_to(wanted, area);
             ctx = self.frame_context(area);
         }
-        self.history
-            .set_older_rows_due(self.history.has_unmeasured_prefix());
+        self.chat
+            .set_older_rows_due(self.chat.has_unmeasured_prefix());
         ctx
     }
 }

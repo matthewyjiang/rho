@@ -176,7 +176,7 @@ impl App {
                 || self.command_refresh.is_pending()
                 || self.window.focused().wants_fast_ticks()
                 || !self.pending_inline_shells.is_empty()
-                || self.history.images().has_pending()
+                || self.chat.images().has_pending()
                 || self.surfaces.reads_pictures()
                 || self.loading_active()
                 || self.side_chat_busy()
@@ -368,7 +368,7 @@ impl App {
             .due_in(self.info.session.daemon.id(), now)
             .map_or(timeout, |due| due.min(timeout));
         let timeout = self
-            .history
+            .chat
             .copy_notice()
             .and_then(|notice| notice.visible_until().checked_duration_since(now))
             .map_or(timeout, |remaining| remaining.min(timeout));
@@ -377,10 +377,10 @@ impl App {
             .as_ref()
             .and_then(|overlay| overlay.visible_until().checked_duration_since(now))
             .map_or(timeout, |remaining| remaining.min(timeout));
-        if self.history.scrollbar_hovered() || self.history.scrollbar_drag().is_some() {
+        if self.chat.scrollbar_hovered() || self.chat.scrollbar_drag().is_some() {
             return timeout;
         }
-        self.history
+        self.chat
             .scrollbar_visible_until()
             .and_then(|visible_until| visible_until.checked_duration_since(now))
             .map_or(timeout, |remaining| remaining.min(timeout))
@@ -395,7 +395,7 @@ impl App {
             || self.process_panel.is_active()
             || self.workflow_panel.is_active()
             || self
-                .history
+                .chat
                 .copy_notice()
                 .is_some_and(|notice| now < notice.visible_until())
             || self
@@ -415,10 +415,10 @@ impl App {
                 Some(PanelOverlay::Spend(overlay)) if overlay.shows_spinner()
             )
             || self.side_chat_busy()
-            || self.history.scrollbar_hovered()
-            || self.history.scrollbar_drag().is_some()
+            || self.chat.scrollbar_hovered()
+            || self.chat.scrollbar_drag().is_some()
             || self
-                .history
+                .chat
                 .scrollbar_visible_until()
                 .is_some_and(|until| now < until)
     }
@@ -643,7 +643,7 @@ impl App {
         };
         ActivityStatus::from_parent_and_background(
             (self.loading_active() && !self.bot_typing())
-                .then(|| (phase, retry, self.turn.tool_calls().running_calls())),
+                .then(|| (phase, retry, self.chat.tools.running_calls())),
             BackgroundCounts {
                 agents: self.agent_rail.counts(),
                 process_count: self.process_panel.live_count(),
@@ -702,7 +702,7 @@ impl App {
 
     pub(super) fn loading_active(&self) -> bool {
         self.is_ui_busy()
-            || self.streams.loading_streams_active()
+            || self.chat.streams.loading_streams_active()
             || matches!(
                 self.turn.activity_phase(),
                 ActivityPhase::LoadingToolSources

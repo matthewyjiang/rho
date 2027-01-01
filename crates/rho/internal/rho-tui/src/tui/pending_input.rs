@@ -41,7 +41,7 @@ impl App {
                 !message
                     .about
                     .as_deref()
-                    .is_some_and(|about| self.history.shows_mark(about))
+                    .is_some_and(|about| self.chat.shows_mark(about))
             })
     }
 

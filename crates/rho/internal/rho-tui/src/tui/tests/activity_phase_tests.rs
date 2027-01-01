@@ -20,7 +20,7 @@ fn provider_stream_reset_clears_attempt_owned_tool_previews() {
         &mut terminal,
     )
     .unwrap();
-    assert_eq!(app.turn.tool_calls().live_entries().count(), 1);
+    assert_eq!(app.chat.tools.live_entries().count(), 1);
 
     app.handle_agent_event(
         ViewModelEvent::ProviderStreamReset(rho_sdk::ProviderStreamResetReason::InvalidResponse),
@@ -28,7 +28,7 @@ fn provider_stream_reset_clears_attempt_owned_tool_previews() {
     )
     .unwrap();
 
-    assert_eq!(app.turn.tool_calls().live_entries().count(), 0);
+    assert_eq!(app.chat.tools.live_entries().count(), 0);
 }
 
 // Covers: zen mode must keep the live activity rail, not only subagent rows.

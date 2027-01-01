@@ -5,7 +5,7 @@ use std::path::Path;
 
 use ratatui::text::Line;
 
-use super::Transcript;
+use super::Conversation;
 use crate::tui::{
     feed_image::VisibleImagePlacement,
     first_run::{HeaderHints, SetupState},
@@ -80,7 +80,7 @@ impl Header<'_> {
     }
 }
 
-impl Transcript {
+impl Conversation {
     /// The intro joins the document only once the entire prefix is measured.
     pub(in crate::tui) fn header_lines(
         &mut self,

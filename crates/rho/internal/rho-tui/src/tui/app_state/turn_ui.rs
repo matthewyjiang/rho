@@ -1,16 +1,10 @@
-//! Live-turn UI: provider attempt, activity, spinner, and in-flight tools.
+//! Live-turn UI: provider attempt, activity and spinner.
 
 use std::time::{Duration, Instant};
-
-use rho_protocol::display::ToolCard;
-use rho_sdk::ToolCallId;
 
 use crate::tui::{
     activity::{ActivityPhase, LoadingSpinner, PendingRetry, ProviderRetryHint},
     provider_attempt::ProviderAttempt,
-    reasoning_phase::ReasoningPhase,
-    tool_call_batch::{LiveToolKey, ToolCallBatch},
-    ToolEntry,
 };
 
 /// TUI session phase. `ProviderTurn` follows the session's running turn.
@@ -44,14 +38,10 @@ impl SessionUiPhase {
     }
 }
 
-/// Live-turn UI: provider attempt, activity, spinner, and in-flight tools.
+/// Live-turn UI: provider attempt, activity and spinner.
 #[derive(Default)]
 pub(in crate::tui) struct TurnUi {
-    current_turn_start: Option<usize>,
-    /// How many rows there were as they were last closed.
-    closed_rows: Option<usize>,
     provider_attempt: ProviderAttempt,
-    reasoning_phase: ReasoningPhase,
     session_ui: SessionUiPhase,
     activity_phase: ActivityPhase,
     /// Whether the turn waits in line for a slot. Kept beside the phase,
@@ -62,7 +52,6 @@ pub(in crate::tui) struct TurnUi {
     /// With when its wait ends, if the hint says how long it is.
     provider_retry: Option<(ProviderRetryHint, Option<Instant>)>,
     loading_spinner: LoadingSpinner,
-    tool_calls: ToolCallBatch,
     /// Set when any input path confirms or denies a pending approval; the
     /// running event loop takes it once to report the turn as working again.
     approval_resolved: bool,
@@ -77,41 +66,8 @@ impl TurnUi {
         std::mem::take(&mut self.approval_resolved)
     }
 
-    pub(in crate::tui) fn current_turn_start(&self) -> Option<usize> {
-        self.current_turn_start
-    }
-
-    pub(in crate::tui) fn set_current_turn_start(&mut self, start: Option<usize>) {
-        self.current_turn_start = start;
-    }
-
-    /// Closes the `rows` shown so far, as their turn ended or a row that ended
-    /// the last one went elsewhere.
-    pub(in crate::tui) fn close_rows(&mut self, rows: usize) {
-        self.closed_rows = Some(rows);
-    }
-
-    /// Forgets the closed rows, as they were cleared.
-    pub(in crate::tui) fn reopen_rows(&mut self) {
-        self.closed_rows = None;
-    }
-
-    /// Whether the last of `rows` is closed, so that more text starts a row of
-    /// its own.
-    pub(in crate::tui) fn last_row_closed(&self, rows: usize) -> bool {
-        self.closed_rows == Some(rows)
-    }
-
     pub(in crate::tui) fn provider_attempt_mut(&mut self) -> &mut ProviderAttempt {
         &mut self.provider_attempt
-    }
-
-    pub(in crate::tui) fn reasoning_phase(&self) -> &ReasoningPhase {
-        &self.reasoning_phase
-    }
-
-    pub(in crate::tui) fn reasoning_phase_mut(&mut self) -> &mut ReasoningPhase {
-        &mut self.reasoning_phase
     }
 
     pub(in crate::tui) fn session_ui(&self) -> SessionUiPhase {
@@ -190,55 +146,5 @@ impl TurnUi {
 
     pub(in crate::tui) fn stop_loading(&mut self) {
         self.loading_spinner.stop();
-    }
-
-    pub(in crate::tui) fn tool_calls(&self) -> &ToolCallBatch {
-        &self.tool_calls
-    }
-
-    /// Mutable tool-batch access for map/preview surgery outside batch lifecycle.
-    pub(in crate::tui) fn tool_calls_mut(&mut self) -> &mut ToolCallBatch {
-        &mut self.tool_calls
-    }
-
-    pub(in crate::tui) fn clear_tool_calls(&mut self) {
-        self.tool_calls.clear();
-    }
-
-    pub(in crate::tui) fn interrupted_tool_entries(&self) -> Vec<(LiveToolKey, ToolEntry)> {
-        self.tool_calls.interrupted_entries()
-    }
-
-    pub(in crate::tui) fn tool_started(&mut self, call_id: ToolCallId, card: ToolCard) {
-        self.tool_calls.started(call_id, card);
-    }
-
-    pub(in crate::tui) fn tool_detached(&mut self, call_id: ToolCallId) {
-        self.tool_calls.detach(call_id);
-    }
-
-    pub(in crate::tui) fn tool_updated(&mut self, call_id: ToolCallId, card: ToolCard) {
-        self.tool_calls.updated(call_id, card);
-    }
-
-    pub(in crate::tui) fn tool_call_preview(
-        &mut self,
-        index: usize,
-        call_id: Option<ToolCallId>,
-        card: Option<ToolCard>,
-    ) {
-        self.tool_calls.preview(index, call_id, card);
-    }
-
-    pub(in crate::tui) fn tool_call_proposed(&mut self, call_id: ToolCallId, card: ToolCard) {
-        self.tool_calls.preview_call(call_id, card);
-    }
-
-    pub(in crate::tui) fn tool_finished(&mut self, call_id: &ToolCallId) -> bool {
-        self.tool_calls.finished(call_id)
-    }
-
-    pub(in crate::tui) fn latest_tool_mut(&mut self) -> Option<&mut ToolEntry> {
-        self.tool_calls.latest_mut()
     }
 }

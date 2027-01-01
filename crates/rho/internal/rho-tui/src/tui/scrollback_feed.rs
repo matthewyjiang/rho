@@ -455,8 +455,8 @@ impl App {
     /// resize since the last paint ([`ScrollbackFeed::rewind_after_resize`]).
     /// Takes `size` and `settings` as the last paint's from then on.
     fn settle_feed_mark(&mut self, settings: HistoryRenderSettings, size: Size) -> SettledFeed {
-        let operated = self.surfaces.operated_entry(self.history.entries());
-        let removed_from = self.history.take_removed_from();
+        let operated = self.surfaces.operated_entry(self.chat.entries());
+        let removed_from = self.chat.take_removed_from();
         let feed = self.feed_mut();
         let left_surface = feed.operated_surface.filter(|&last| operated != Some(last));
         feed.operated_surface = operated;
@@ -466,7 +466,7 @@ impl App {
             .map(|last| last.settings)
             .filter(|previous| previous.width != settings.width);
         if let (Some(previous), FeedMark::Entry { index, .. }) = (rewrap_from, feed.mark) {
-            if let Some(entry) = self.history.get(index) {
+            if let Some(entry) = self.chat.get(index) {
                 let rows = |settings: HistoryRenderSettings| {
                     entry_lines(
                         entry,
@@ -489,7 +489,7 @@ impl App {
             .scrollback
             .as_ref()
             .expect("minimal mode has a feed")
-            .mark_row(self.history.lines(), document);
+            .mark_row(self.chat.lines(), document);
         let rewind = match last_paint.map(|last| last.size) {
             Some(previous) if previous != size => {
                 ScrollbackFeed::rewind_after_resize(mark_row, previous, size)
@@ -508,7 +508,7 @@ impl App {
 
     fn set_feed_mark(&mut self, row: usize, document: FeedDocument) {
         let feed = self.scrollback.as_mut().expect("minimal mode has a feed");
-        feed.set_mark(row, self.history.lines(), self.history.len(), document);
+        feed.set_mark(row, self.chat.lines(), self.chat.len(), document);
     }
 
     /// History rows `rows` and the links on them.

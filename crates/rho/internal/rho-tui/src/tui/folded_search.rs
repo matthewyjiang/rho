@@ -161,7 +161,7 @@ impl App {
     /// newest first, for one [`MEASURE_SLICE`]. Returns the entry it got to.
     pub(super) fn index_folded_cards(&mut self, ctx: &FrameContext, from: usize) -> usize {
         let deadline = Instant::now() + MEASURE_SLICE;
-        let entries = self.history.entries_mut();
+        let entries = self.chat.entries_mut();
         for index in (0..from.min(entries.len())).rev() {
             if ctx.settings.hides_entry(&entries[index]) {
                 continue;
@@ -188,11 +188,11 @@ impl App {
         let width = ctx.width;
         let max_lines = ctx.settings.max_tool_output_lines;
         let mut found = FoldedMatches::default();
-        for index in from..self.history.len() {
-            let Some(rows) = self.history.lines().entry_line_range(index) else {
+        for index in from..self.chat.len() {
+            let Some(rows) = self.chat.lines().entry_line_range(index) else {
                 continue;
             };
-            let entry = &mut self.history.entries_mut()[index];
+            let entry = &mut self.chat.entries_mut()[index];
             if ctx.settings.hides_entry(entry) {
                 continue;
             }
@@ -269,10 +269,9 @@ impl App {
     /// The document's rows of the card at `target`.
     fn tool_card_rows(&self, ctx: &FrameContext, target: &ToolCardTarget) -> Option<Range<usize>> {
         let (rows, from) = match target {
-            ToolCardTarget::Transcript(index) => (
-                self.history.lines().entry_line_range(*index)?,
-                ctx.header_len,
-            ),
+            ToolCardTarget::Transcript(index) => {
+                (self.chat.lines().entry_line_range(*index)?, ctx.header_len)
+            }
             ToolCardTarget::Preview(_) | ToolCardTarget::Running(_) => {
                 let mut cards = ctx.live_history.cards.iter();
                 let card = cards.find(|card| card.target == *target)?;
@@ -287,7 +286,7 @@ impl App {
 
     /// Drops what [`Self::index_folded_cards`] kept.
     pub(super) fn forget_folded_rows(&mut self) {
-        for entry in self.history.entries_mut() {
+        for entry in self.chat.entries_mut() {
             if let Entry::Tool(tool) = entry {
                 tool.folded_rows = None;
             }

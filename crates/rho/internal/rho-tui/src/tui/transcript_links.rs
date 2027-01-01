@@ -113,7 +113,7 @@ impl App {
     /// session the TUI shows.
     pub(super) fn sync_path_workspace(&mut self) {
         let cwd = self.info.runtime.cwd.clone();
-        self.history.lines_mut().set_path_workspace(&cwd);
+        self.chat.lines_mut().set_path_workspace(&cwd);
     }
 
     /// Starts a check of the paths rendering queued, unless one is running.
@@ -121,7 +121,7 @@ impl App {
         if self.tasks.contains(|id| *id == TaskId::PathCheck) {
             return;
         }
-        if let Some(check) = self.history.lines_mut().take_path_check() {
+        if let Some(check) = self.chat.lines_mut().take_path_check() {
             self.tasks.spawn_blocking(
                 TaskId::PathCheck,
                 move || check.run(),
@@ -134,7 +134,7 @@ impl App {
     pub(super) fn apply_path_check(&mut self, result: Result<CheckedPaths, JoinError>) -> bool {
         match result {
             Ok(checked) => {
-                self.history.lines_mut().apply_path_check(checked);
+                self.chat.lines_mut().apply_path_check(checked);
                 true
             }
             // A check that panicked or was cancelled links nothing more.

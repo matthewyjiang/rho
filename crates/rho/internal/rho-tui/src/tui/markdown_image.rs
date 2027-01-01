@@ -358,23 +358,15 @@ async fn read_image_bytes(path: &Path) -> Option<Vec<u8>> {
 }
 
 impl super::App {
-    pub(super) fn mark_markdown_images_dirty_from(&mut self, entry_index: usize) {
-        self.history.set_images_dirty_from(Some(
-            self.history
-                .images_dirty_from()
-                .map_or(entry_index, |dirty| dirty.min(entry_index)),
-        ));
-    }
-
     /// Starts loads only for transcript entries changed since the previous
     /// poll, then applies completed background work to the history cache.
     pub(super) fn poll_markdown_images(&mut self) -> bool {
         let picker = self.image_picker.clone();
         let cwd = self.info.runtime.cwd.clone();
         let mut changed = false;
-        if let Some(dirty_from) = self.history.take_images_dirty_from() {
+        if let Some(dirty_from) = self.chat.take_images_dirty_from() {
             let loads = self
-                .history
+                .chat
                 .entries()
                 .iter()
                 .enumerate()
@@ -395,14 +387,14 @@ impl super::App {
                 .collect::<Vec<_>>();
             for (index, sources) in loads {
                 changed |=
-                    self.history
+                    self.chat
                         .images_mut()
                         .ensure_loads(index, &sources, &cwd, picker.as_ref());
             }
         }
-        changed |= self.history.images_mut().poll();
+        changed |= self.chat.images_mut().poll();
         if changed {
-            self.history.lines_mut().invalidate_from(0);
+            self.chat.lines_mut().invalidate_from(0);
         }
         changed
     }

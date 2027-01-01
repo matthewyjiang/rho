@@ -168,9 +168,9 @@ impl App {
         }
         // Keys still pending as a paste belong to the message.
         self.flush_pending_paste_burst();
-        if self.history.scroll() == HistoryScroll::Top {
+        if self.chat.scroll() == HistoryScroll::Top {
             // The rows in view stay, not the place at the top.
-            self.history
+            self.chat
                 .scroll_chrome_mut()
                 .restore(HistoryScroll::Manual { top_line: 0 });
         }
@@ -188,14 +188,14 @@ impl App {
         let bottom = self.visible_history_start(ctx.history_len, height) + height;
         let above = self.cards(ctx).rev().find(|card| card.lines.start < bottom);
         let above = above.filter(|card| self.measured_above(ctx, card.lines.start));
-        if above.is_none() && self.history.has_unmeasured_prefix() {
+        if above.is_none() && self.chat.has_unmeasured_prefix() {
             return false;
         }
         let Some(card) = above.or_else(|| self.cards(ctx).next()) else {
             self.set_status("no cards yet");
             return true;
         };
-        let follow_end = self.history.scroll() == HistoryScroll::Bottom;
+        let follow_end = self.chat.scroll() == HistoryScroll::Bottom;
         self.show_card(card, follow_end, area);
         true
     }
@@ -305,7 +305,7 @@ impl App {
         let shown_rows = shown_rows(ctx);
         let line = card.lines.start;
         let current = self.visible_history_start(ctx.history_len, height);
-        let scroll = self.history.scroll();
+        let scroll = self.chat.scroll();
         let mut top = current;
         let mut cut_off = false;
         if let Some(place) = selection.place.take() {
@@ -336,7 +336,7 @@ impl App {
             selection.follow_end = false;
         }
         if moved {
-            self.history
+            self.chat
                 .scroll_chrome_mut()
                 .hold_top_line(ctx.history_len, height, top);
         }
@@ -345,7 +345,7 @@ impl App {
             lines: card.lines,
             row: line as isize - start as isize,
             shown: shown_rows,
-            scroll: self.history.scroll(),
+            scroll: self.chat.scroll(),
         });
         selection.follow_end |= start.saturating_add(height) >= ctx.history_len;
         let changed = moved || selection.toggle != hinted;
@@ -396,7 +396,7 @@ impl App {
     /// now, so the next frame takes its new place. Not if the person scrolled
     /// since the last frame, which its old place still tells.
     pub(super) fn let_go_of_card_above_view(&mut self) {
-        let scroll = self.history.scroll();
+        let scroll = self.chat.scroll();
         if let ComposerMode::Cards(selection) = self.input_ui.composer_mut() {
             (selection.place).take_if(|place| place.row < 0 && place.scroll == scroll);
         }
@@ -425,7 +425,7 @@ impl App {
 
     /// `call_id` starts: the preview that showed it becomes its running card.
     pub(super) fn card_started(&mut self, call_id: &ToolCallId) {
-        if let Some(index) = self.turn.tool_calls().preview_of(call_id) {
+        if let Some(index) = self.chat.tools.preview_of(call_id) {
             let running = ToolCardTarget::Running(call_id.clone());
             self.card_moved(&ToolCardTarget::Preview(index), running);
         }
@@ -433,8 +433,8 @@ impl App {
 
     /// `call_id` ends: its card is about to become the transcript's last entry.
     pub(super) fn card_finished(&mut self, call_id: &ToolCallId) {
-        let ended = ToolCardTarget::Transcript(self.history.len());
-        if let Some(index) = self.turn.tool_calls().preview_of(call_id) {
+        let ended = ToolCardTarget::Transcript(self.chat.len());
+        if let Some(index) = self.chat.tools.preview_of(call_id) {
             self.card_moved(&ToolCardTarget::Preview(index), ended.clone());
         }
         self.card_moved(&ToolCardTarget::Running(call_id.clone()), ended);
@@ -539,14 +539,14 @@ impl App {
         };
         let text = match selection.target.clone() {
             CardTarget::Tool(ToolCardTarget::Transcript(index)) => {
-                match self.history.entries().get(index) {
+                match self.chat.entries().get(index) {
                     Some(Entry::Tool(tool)) => card_output(tool),
                     _ => None,
                 }
             }
             CardTarget::Tool(target) => self
-                .turn
-                .tool_calls()
+                .chat
+                .tools
                 .live_cards()
                 .find(|(key, _)| ToolCardTarget::from(key.clone()) == target)
                 .and_then(|(_, tool)| card_output(tool)),
@@ -584,7 +584,7 @@ impl App {
     /// Every card of the document `ctx` was laid out from, in the order of
     /// its rows.
     fn cards<'a>(&'a self, ctx: &'a FrameContext) -> impl DoubleEndedIterator<Item = Card> + 'a {
-        (0..self.history.len())
+        (0..self.chat.len())
             .flat_map(move |index| self.entry_cards(ctx, index))
             .chain(live_cards(ctx))
     }
@@ -605,8 +605,8 @@ impl App {
 
     /// The cards of transcript entry `index`, whose cached rows are current.
     fn entry_cards(&self, ctx: &FrameContext, index: usize) -> Vec<Card> {
-        let rows = self.history.lines();
-        let (Some(entry), Some(range)) = (self.history.get(index), rows.entry_line_range(index))
+        let rows = self.chat.lines();
+        let (Some(entry), Some(range)) = (self.chat.get(index), rows.entry_line_range(index))
         else {
             return Vec::new();
         };

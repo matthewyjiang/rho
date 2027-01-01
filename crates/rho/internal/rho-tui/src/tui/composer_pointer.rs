@@ -186,7 +186,7 @@ impl App {
         // A click on a choice of the request beside the message goes to it.
         self.go_to_request();
 
-        self.history.clear_text_selection();
+        self.chat.clear_text_selection();
         self.screen_selection = None;
         self.ctrl_c_streak = 0;
         // Only confirmable choices form click sequences. The index keeps a

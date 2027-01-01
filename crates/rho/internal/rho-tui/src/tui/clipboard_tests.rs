@@ -461,7 +461,7 @@ fn replacing_history_retires_copy_targets_until_repaint() {
         if replace {
             app.set_history_entries(vec![block("new")]);
         } else {
-            app.history.change_entries(|entries| {
+            app.chat.change_entries(|entries| {
                 entries.clear();
                 Some(0)
             });

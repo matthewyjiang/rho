@@ -95,7 +95,7 @@ pub(super) struct InteractiveModelSelection {
     pub(in crate::tui) alias: Option<String>,
 }
 
-/// Live assistant/reasoning stream UI state owned by [`super::App`].
+/// Live assistant/reasoning stream UI state for one conversation.
 #[derive(Default)]
 pub(super) struct StreamUi {
     pub(in crate::tui) mode: super::streaming_mode::StreamingMode,

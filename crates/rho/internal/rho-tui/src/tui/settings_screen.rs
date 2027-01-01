@@ -728,7 +728,7 @@ impl App {
                 }
                 let problems = settings.problems();
                 let mut values = settings.values(SettingsNamespace::Tui).values.clone();
-                if self.streams.mode_from_shortcut {
+                if self.chat.streams.mode_from_shortcut {
                     values.remove(&SettingKey::new(
                         super::client_settings::OUTPUT_STREAMING_KEY,
                     ));
@@ -787,7 +787,7 @@ impl App {
             if values.contains_key(&SettingKey::new(
                 super::client_settings::OUTPUT_STREAMING_KEY,
             )) {
-                self.streams.mode_from_shortcut = false;
+                self.chat.streams.mode_from_shortcut = false;
             }
             let next = self.info.services.settings.with_client_values(&values);
             self.apply_tui_settings(next);
@@ -832,7 +832,7 @@ impl App {
         let vim_changed = runtime.keybindings.editing_mode != keybindings.editing_mode;
         runtime.keybindings.editing_mode = keybindings.editing_mode;
         if rerender {
-            self.history.invalidate_from(0);
+            self.chat.invalidate_from(0);
         }
         if vim_changed {
             // Start the draft in insert mode, as a fresh vim session would.

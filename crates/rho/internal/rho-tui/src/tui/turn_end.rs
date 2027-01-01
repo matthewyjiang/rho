@@ -246,7 +246,7 @@ impl App {
         };
         match end {
             TurnEnd::Refused | TurnEnd::TokenLimit => {
-                self.attach_turn_receipt(receipt);
+                self.chat.attach_turn_receipt(receipt);
             }
             TurnEnd::Stopped | TurnEnd::Failed | TurnEnd::TimeLimit | TurnEnd::StepLimit => {
                 self.insert_entry(&Entry::Assistant(AssistantEntry::receipt_only(receipt)));
@@ -259,13 +259,13 @@ impl App {
     /// before it was saved, which the composer has back already, nor for a turn
     /// a replay brought back, whose prompt the replay does not name.
     fn up_recalls_turn_prompt(&self) -> bool {
-        let Some(start) = self.turn.current_turn_start() else {
+        let Some(start) = self.chat.turn_start else {
             return false;
         };
         // The turn's rows, and the one before, as its prompt's row may come
         // just before the turn starts. Later ones are steers.
         let prompt = self
-            .history
+            .chat
             .entries()
             .iter()
             .skip(start.saturating_sub(1))

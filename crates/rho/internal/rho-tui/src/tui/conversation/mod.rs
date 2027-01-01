@@ -1,6 +1,7 @@
-//! Transcript history, scroll, selection, and related render caches.
+//! A conversation’s transcript, live output, scroll and selection.
 
 mod rows;
+mod stream;
 pub(super) use rows::{Header, Rows};
 
 use std::time::{Duration, Instant};
@@ -16,12 +17,17 @@ use crate::tui::{
     Entry, HistoryScroll,
 };
 
-/// Transcript history, scroll, selection, and related render caches.
+/// A conversation’s transcript, live output, scroll and selection.
 ///
 /// Fields stay private so transcript and cache updates go through methods that
 /// keep line/image invalidation consistent.
 #[derive(Default)]
-pub(in crate::tui) struct Transcript {
+pub(in crate::tui) struct Conversation {
+    pub(in crate::tui) streams: crate::tui::StreamUi,
+    pub(in crate::tui) tools: crate::tui::tool_call_batch::ToolCallBatch,
+    pub(in crate::tui) reasoning: crate::tui::reasoning_phase::ReasoningPhase,
+    pub(in crate::tui) turn_start: Option<usize>,
+    closed_rows: Option<usize>,
     transcript: Vec<Entry>,
     lines: HistoryLineCache,
     images: markdown_image::MarkdownImageCache,
@@ -44,7 +50,21 @@ pub(in crate::tui) struct Transcript {
     held_anchor: Option<Anchor>,
 }
 
-impl Transcript {
+impl Conversation {
+    pub(in crate::tui) fn new(mode: crate::tui::streaming_mode::StreamingMode) -> Self {
+        Self {
+            streams: crate::tui::StreamUi {
+                mode,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    pub(in crate::tui) fn close_rows(&mut self) {
+        self.closed_rows = Some(self.len());
+    }
+
     pub(in crate::tui) fn entries(&self) -> &[Entry] {
         &self.transcript
     }
@@ -87,19 +107,11 @@ impl Transcript {
         self.transcript.last()
     }
 
-    pub(in crate::tui) fn last_mut(&mut self) -> Option<&mut Entry> {
-        self.transcript.last_mut()
-    }
-
     pub(in crate::tui) fn set_entries(&mut self, entries: Vec<Entry>) {
         self.retire_targets();
         self.transcript = entries;
         self.removed_from = None;
         self.lines.mark_unmeasured(self.transcript.len());
-    }
-
-    pub(in crate::tui) fn push(&mut self, entry: Entry) {
-        self.transcript.push(entry);
     }
 
     pub(in crate::tui) fn get(&self, index: usize) -> Option<&Entry> {
@@ -165,6 +177,10 @@ impl Transcript {
     /// Drop cached history lines and mark markdown images dirty from `index`.
     pub(in crate::tui) fn invalidate_from(&mut self, index: usize) {
         self.lines.invalidate_from(index);
+        self.mark_images_dirty(index);
+    }
+
+    fn mark_images_dirty(&mut self, index: usize) {
         self.images_dirty_from = Some(
             self.images_dirty_from
                 .map_or(index, |dirty_from| dirty_from.min(index)),
@@ -268,10 +284,6 @@ impl Transcript {
 
     pub(in crate::tui) fn images_mut(&mut self) -> &mut markdown_image::MarkdownImageCache {
         &mut self.images
-    }
-
-    pub(in crate::tui) fn images_dirty_from(&self) -> Option<usize> {
-        self.images_dirty_from
     }
 
     pub(in crate::tui) fn take_images_dirty_from(&mut self) -> Option<usize> {

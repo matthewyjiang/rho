@@ -18,7 +18,7 @@ use super::{
 
 impl App {
     pub(super) fn scroll_history_to_bottom(&mut self) {
-        self.history.scroll_to_bottom();
+        self.chat.scroll_to_bottom();
     }
 
     pub(super) fn scroll_history_lines(
@@ -27,14 +27,14 @@ impl App {
         settings: HistoryRenderSettings,
         delta: isize,
     ) {
-        if self.history.scroll() == HistoryScroll::Top && delta <= 0 {
+        if self.chat.scroll() == HistoryScroll::Top && delta <= 0 {
             return;
         }
         let content_height = layout.history_content.height as usize;
         let history_len = layout.history_len;
         let start = self.visible_history_start(history_len, content_height);
         let mut added = 0;
-        if delta < 0 && self.history.has_unmeasured_prefix() {
+        if delta < 0 && self.chat.has_unmeasured_prefix() {
             let missing = delta.unsigned_abs().saturating_sub(start);
             if missing > 0 {
                 // One extra pane so the next wheel ticks do not wrap immediately.
@@ -42,24 +42,24 @@ impl App {
                 added = self.measure_older_rows(settings, |_, added| added >= rows);
             }
         }
-        self.history
+        self.chat
             .scroll_chrome_mut()
             .scroll_by(history_len + added, content_height, delta);
     }
 
     pub(super) fn reveal_history_scrollbar(&mut self, now: Instant) {
-        self.history
+        self.chat
             .reveal_scrollbar(now, HISTORY_SCROLLBAR_REVEAL_DURATION);
     }
 
     pub(super) fn hide_history_scrollbar(&mut self) {
-        self.history.hide_scrollbar();
+        self.chat.hide_scrollbar();
     }
 
     /// The bar waits until every row is measured: before that, its thumb would
     /// shrink and drift with nobody scrolling.
     pub(super) fn should_render_history_scrollbar(&self, now: Instant) -> bool {
-        !self.history.has_unmeasured_prefix() && self.history.should_render_scrollbar(now)
+        !self.chat.has_unmeasured_prefix() && self.chat.should_render_scrollbar(now)
     }
 
     pub(super) fn update_history_scrollbar_hover(
@@ -68,7 +68,7 @@ impl App {
         column: u16,
         row: u16,
     ) {
-        self.history
+        self.chat
             .scroll_chrome_mut()
             .update_hover(scrollbar, column, row);
     }
@@ -85,7 +85,7 @@ impl App {
         let size = terminal.size()?;
         let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
         let ctx = self.frame_context(area);
-        self.history
+        self.chat
             .scroll_chrome_mut()
             .clamp(ctx.history_len, ctx.layout.history_content.height as usize);
         Ok(())
@@ -112,7 +112,7 @@ impl App {
     /// What the jump chip should say right now. Only meaningful when the chip
     /// is visible (history scrolled away from bottom).
     pub(super) fn jump_chip_state(&self) -> activity::JumpChipState {
-        if matches!(self.history.scroll(), HistoryScroll::Bottom) {
+        if matches!(self.chat.scroll(), HistoryScroll::Bottom) {
             return activity::JumpChipState::Neutral;
         }
         match self.input_ui.request_or_composer() {
@@ -129,7 +129,7 @@ impl App {
     /// per frame so every scroll path (keys, wheel, drag, jump) clears it
     /// without each having to know about the flag.
     pub(super) fn settle_turn_finished_attention(&mut self) {
-        if self.history.scroll() == HistoryScroll::Bottom {
+        if self.chat.scroll() == HistoryScroll::Bottom {
             self.turn_finished_attention = false;
         }
     }
@@ -190,7 +190,7 @@ impl App {
                 let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
                 let ctx = self.frame_context(area);
                 self.reveal_history_scrollbar(Instant::now());
-                self.history.set_scrollbar_drag(None);
+                self.chat.set_scrollbar_drag(None);
                 let page = (ctx.layout.history_content.height as usize).max(1) as isize;
                 let delta = if direction == ReservedComposerKey::HistoryPageUp {
                     -page

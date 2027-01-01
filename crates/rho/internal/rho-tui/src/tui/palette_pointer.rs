@@ -73,8 +73,8 @@ impl App {
         }
 
         self.input_ui.clear_selection();
-        self.history.clear_text_selection();
-        self.history.set_scrollbar_drag(None);
+        self.chat.clear_text_selection();
+        self.chat.set_scrollbar_drag(None);
         self.screen_selection = None;
         self.clear_rail_pointer_state();
         self.input_ui.clear_paste_burst();

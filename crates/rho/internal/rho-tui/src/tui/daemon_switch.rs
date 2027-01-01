@@ -41,14 +41,14 @@ impl App {
         self.input_ui.set_command_palette_dismissed(false);
         self.clamp_command_selection();
         self.pending_input_changed();
-        self.reset_streams();
+        self.chat.reset_streams();
         self.end_busy_ui();
         self.turn = TurnUi::default();
         self.reset_usage();
         self.usage.current_context = None;
         self.set_history_entries(Vec::new());
-        self.history.set_images_dirty_from(None);
-        self.history.lines_mut().invalidate_from(0);
+        self.chat.set_images_dirty_from(None);
+        self.chat.lines_mut().invalidate_from(0);
         self.scroll_history_to_bottom();
         self.clamp_history_scroll_for_terminal(terminal)?;
         Ok(())

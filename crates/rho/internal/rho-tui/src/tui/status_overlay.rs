@@ -215,7 +215,7 @@ impl App {
             return;
         };
         let copy_offset = self
-            .history
+            .chat
             .copy_notice()
             .filter(|notice| notice.is_visible(now))
             .map(|_| area.height.min(3))

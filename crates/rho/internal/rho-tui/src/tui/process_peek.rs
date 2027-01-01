@@ -360,7 +360,7 @@ impl App {
         };
         view.draw(frame);
         view.note_drawn();
-        if let Some(notice) = self.history.copy_notice() {
+        if let Some(notice) = self.chat.copy_notice() {
             let area = frame.area();
             render_copy_notice(frame, area, notice, Instant::now());
         }

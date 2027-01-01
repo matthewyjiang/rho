@@ -18,12 +18,12 @@ fn opening_limits_does_not_queue_model_context() {
         Some(super::super::PanelOverlay::Limits(_))
     ));
     assert!(
-        app.history
+        app.chat
             .entries()
             .iter()
             .all(|entry| !matches!(entry, super::super::Entry::Error(_))),
         "limits overlay must not dump a transcript error, got {:?}",
-        app.history.entries()
+        app.chat.entries()
     );
 }
 

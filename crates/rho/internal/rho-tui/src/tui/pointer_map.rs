@@ -129,10 +129,10 @@ impl App {
                 hits.cards.push(rect, ToolCardHit { target, lines });
             }
         };
-        for (index, range, cached) in self.history.lines().visible_entries(window) {
+        for (index, range, cached) in self.chat.lines().visible_entries(window) {
             let top = header + range.start;
             if work
-                && self.history.get(index).is_some_and(|entry| {
+                && self.chat.get(index).is_some_and(|entry| {
                     expandable_tool_entry(entry, ctx.settings.max_tool_output_lines, ctx.width)
                 })
             {
