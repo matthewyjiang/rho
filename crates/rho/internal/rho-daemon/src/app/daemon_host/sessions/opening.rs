@@ -64,17 +64,21 @@ pub(super) fn saved_replay(
 }
 
 fn seed_rows(saved: &SavedHistory<'_>, live: &mut LiveEvents, feed: &Feed) -> anyhow::Result<bool> {
-    rho_daemon_records::in_place(|| {
+    // A later group can close an earlier call. Publish only a complete replay.
+    let turns = rho_daemon_records::in_place(|| -> anyhow::Result<_> {
         let replay = ReplayTools::new(saved.tools());
-        let mut any = false;
+        let mut turns = Vec::new();
         for rows in saved.replay_groups(/*after*/ None)? {
-            if let Some(turn) = live.replay_saved(&rows?, saved.cwd(), saved.tools(), &replay) {
-                feed.end_turn(turn);
-                any = true;
-            }
+            turns.extend(live.replay_saved(&rows?, saved.cwd(), saved.tools(), &replay));
         }
-        Ok(any)
+        Ok(turns)
     })
+    .inspect_err(|_| live.forget_replayed())?;
+    let any = !turns.is_empty();
+    for turn in turns {
+        feed.end_turn(turn);
+    }
+    Ok(any)
 }
 
 /// The feed of a session opened as `runtime` with `config`, whose turns are
