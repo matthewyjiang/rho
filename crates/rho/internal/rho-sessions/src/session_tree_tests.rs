@@ -1,4 +1,4 @@
-use super::tree::{NodeId, SessionNodeKind};
+use super::tree::{NodeId, SessionNodeKind, SessionTree};
 use super::*;
 use rho_providers::model::ModelIdentity;
 use rho_sdk::SessionSnapshot;
@@ -148,8 +148,14 @@ fn state_for_rebuilds_each_nodes_own_history() {
     let compaction = CompactionState::from_parts(1, 0, Some(Revision::from_u64(3)))
         .with_removed_tokens(4)
         .with_last_compaction_tokens(8, 4);
-    let compact = snapshot(&session, 3, vec![Message::user_text("summary")], compaction);
-    session.save_snapshot(&compact, compact.history()).unwrap();
+    let compact = snapshot(
+        &session,
+        3,
+        vec![Message::user_text("summary"), Message::user_text("root")],
+        compaction,
+    )
+    .with_metadata("setting", "latest");
+    session.save_snapshot(&compact, &[]).unwrap();
     let compact_id = session
         .session_tree()
         .unwrap()
@@ -157,21 +163,39 @@ fn state_for_rebuilds_each_nodes_own_history() {
         .unwrap()
         .clone();
 
-    let tree = session.session_tree().unwrap();
-    let cases = [
-        (&first_id, first.history()),
-        (&second_id, second.history()),
-        (&compact_id, compact.history()),
-    ];
-    for (id, history) in cases {
-        let state = tree.state_for(id).unwrap();
-        pretty_assertions::assert_eq!(state.model, history);
-        assert!(
-            state.snapshot.is_some(),
-            "explicit v4 nodes keep a real snapshot"
-        );
+    let mut tail = compact.history().to_vec();
+    tail.push(Message::assistant_text("after compaction"));
+    let latest = snapshot(&session, 4, tail, compact.compaction().clone())
+        .with_metadata("setting", "latest");
+    session
+        .save_snapshot(&latest, &latest.history()[2..])
+        .unwrap();
+    let latest_id = session
+        .session_tree()
+        .unwrap()
+        .active_leaf_id()
+        .unwrap()
+        .clone();
+    session.set_leaf(&second_id).unwrap();
+    // The selection and the most recent settings now come from different branches.
+    for tree in [
+        session.session_tree().unwrap(),
+        SessionTree::load(session.path()).unwrap(),
+        SessionTree::load_indexed(session.path()).unwrap(),
+    ] {
+        for (id, expected) in [
+            (&first_id, &first),
+            (&second_id, &second),
+            (&compact_id, &compact),
+            (&latest_id, &latest),
+        ] {
+            let state = tree.state_for(id).unwrap();
+            pretty_assertions::assert_eq!(state.model, expected.history());
+            pretty_assertions::assert_eq!(state.snapshot.as_ref(), Some(expected));
+        }
+        pretty_assertions::assert_eq!(tree.active_state().unwrap().model, second.history());
+        assert_eq!(tree.newest_node_metadata("setting"), Some("latest"));
     }
-    pretty_assertions::assert_eq!(tree.active_state().unwrap().model, compact.history());
 }
 
 // Covers: a tampered explicit tree log fails to load, naming the broken rule,
@@ -239,13 +263,25 @@ fn loader_rejects_tampered_tree_records() {
             .map(str::to_owned)
             .collect::<Vec<_>>();
         tamper(&mut lines);
+        // Rewinding off a corrupt node must not let either reader skip validation.
+        let root = serde_json::from_str::<serde_json::Value>(&lines[1]).unwrap();
+        lines.push(
+            serde_json::json!({"type":"set_leaf", "timestamp":"3", "target_id":root["id"]})
+                .to_string(),
+        );
         fs::write(session.path(), format!("{}\n", lines.join("\n"))).unwrap();
 
-        let error = session.session_tree().unwrap_err();
-        assert!(
-            error.to_string().contains(expected),
-            "{expected}: {error:#}"
-        );
+        for result in [
+            session.session_tree(),
+            SessionTree::load(session.path()),
+            SessionTree::load_indexed(session.path()),
+        ] {
+            let error = result.unwrap_err();
+            assert!(
+                error.to_string().contains(expected),
+                "{expected}: {error:#}"
+            );
+        }
     }
 }
 
