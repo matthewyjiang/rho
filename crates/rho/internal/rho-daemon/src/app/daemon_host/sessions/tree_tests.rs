@@ -592,7 +592,7 @@ fn tree_pages_resume_whole_rows_and_split_prompts_on_character_boundaries() {
         )
     };
     let page = read(None).unwrap();
-    assert_eq!(page.rows, [first.clone()]);
+    assert_eq!(page.rows, std::slice::from_ref(&first));
     let mut next = page.next;
     assert_eq!(next, Some(TreeTextCursor::new(last.id.clone(), 0)));
     let mut text = String::new();
