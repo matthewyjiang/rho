@@ -153,10 +153,19 @@ async fn a_failed_save_never_exposes_an_id_that_reopening_reuses() {
     let sandbox = Sandbox::new();
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho(MODE), &[]).await;
     let session = sandbox.new_session(&client).await;
-    let first = ask(&sandbox, &client, &session, "Dry run?").await;
-    answer(&client, &session, first, yes()).await.unwrap();
-    let job = settled_job(&sandbox, &client, &session).await;
     let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    sandbox
+        .prompt_tool_call(&client, &session, &questionnaire("Dry run?"))
+        .await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
+        .await;
+    let first = first_request(&follower.events).id;
+    answer(&client, &session, first, yes()).await.unwrap();
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let job = settled_job(&sandbox, &client, &session).await;
 
     // Refuse atomic replacements even as root, including every later save
     // that could repair the mark before the process exits.
@@ -197,7 +206,11 @@ async fn a_failed_save_never_exposes_an_id_that_reopening_reuses() {
     daemon.kill().unwrap();
     daemon.wait().unwrap();
     let log = sandbox.isolated.daemon_log();
-    assert!(log.lines().any(|line| line.contains(&name) && line.contains("could not save a record")), "{log}");
+    assert!(
+        log.lines()
+            .any(|line| line.contains(&name) && line.contains("could not save a record")),
+        "{log}"
+    );
     assert_eq!(record(), before);
     fs::remove_file(&jobs).unwrap();
     fs::rename(&saved, &jobs).unwrap();
