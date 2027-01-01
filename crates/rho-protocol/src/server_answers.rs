@@ -238,6 +238,7 @@ impl HostCall {
             | Self::UpdateCheck(_)
             | Self::InstallRuntime(_)
             | Self::RuntimeSignInStatus(_)
+            | Self::RuntimeLogout(_)
             | Self::RuntimeLoginCode(_)
             | Self::Shell(_)
             | Self::GuestInstall(_)
