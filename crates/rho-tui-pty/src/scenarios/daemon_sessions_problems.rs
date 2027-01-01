@@ -17,9 +17,8 @@ use crate::{
 
 const ENV: &[(&str, &str)] = &[("OPENAI_API_KEY", "sk-test-matrix")];
 
-// Covers: in the list a session whose turn failed reads `failed`, the pane
-// says why, in a small window all of it with PgDn, and the filter finds it
-// by that word; a start the daemon refuses keeps the folder, the worktree
+// Covers: the filter finds a failed turn by state. The list shows why it
+// failed, with PgDn in a small window. A refused start keeps the folder, the worktree
 // choice and the prompt for the next `n`, or the prompt alone for `m` once
 // the session opened; text the list still holds as it closes is in the
 // message box of the session it was for, and a refused start's, whose folder
@@ -148,8 +147,20 @@ const REFUSED_STEPS: &[Step] = &[
         text: "could not start the session",
         timeout: STREAM,
     },
-    // The daemon's reason names the folder.
-    Step::AssertText("missing:"),
+    // The path can wrap in the middle of a folder name.
+    Step::Custom(|harness| {
+        let list = harness
+            .screen()
+            .rows_text()
+            .iter()
+            .filter_map(|row| row.split_once('│').map(|(left, _)| left.trim()))
+            .collect::<String>();
+        ensure!(
+            list.contains("/missing:"),
+            "missing folder not named: {list}"
+        );
+        Ok(())
+    }),
     Step::Key(Key::Char('n')),
     // Only the form says this; the refusal on screen names the folder too.
     Step::WaitText {
