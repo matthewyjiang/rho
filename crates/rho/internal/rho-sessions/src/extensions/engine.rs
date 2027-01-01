@@ -125,6 +125,12 @@ fn api(builder: &mut GlobalsBuilder) {
             "timeout must be positive and at most {} s, got {timeout}",
             DEADLINE.as_secs()
         );
+        if let Some(preview) = &call.input.preview {
+            let _ = preview
+                .helper
+                .set(argv.into_iter().map(str::to_owned).collect());
+            anyhow::bail!("sample stopped before running a helper");
+        }
         let remaining = call
             .deadline
             .until
@@ -329,7 +335,19 @@ impl Loaded {
         call.check()?;
         // A valid note describes a command that already ran. A failed log
         // write must not suppress it or turn it into an invocation failure.
-        let log_error = call.log.get().and_then(|log| log.write(&call).err());
+        let log_error = match (call.log.get(), &call.input.preview) {
+            (Some(log), Some(preview)) => {
+                ensure!(
+                    !call.script.definition.writes.is_empty(),
+                    "append_log needs a declared log directory"
+                );
+                log::validate_directory(&log.directory)?;
+                let _ = preview.log.set(log.directory.clone());
+                None
+            }
+            (Some(log), None) => log.write(&call).err(),
+            (None, _) => None,
+        };
         Ok(Reply {
             text: reply,
             log_error,

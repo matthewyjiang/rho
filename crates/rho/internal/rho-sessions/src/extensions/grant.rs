@@ -1,0 +1,72 @@
+//! The reviewed digest authorizes execution. The permission lists are only
+//! for showing what changed at the next review.
+use super::{inventory::Scope, Definition};
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Grant {
+    digest: [u8; 32],
+    runs: Vec<String>,
+    writes: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Status {
+    Invalid(String),
+    Disabled,
+    Enabled,
+    NeedsApproval,
+    /// An earlier project grant recorded only a digest, not permissions.
+    Changed,
+    CodeChanged,
+    PermissionsChanged {
+        runs: Vec<String>,
+        writes: Vec<String>,
+    },
+}
+
+impl Grant {
+    pub fn new(digest: [u8; 32], definition: Definition) -> Self {
+        Self {
+            digest,
+            runs: definition.runs,
+            writes: definition.writes,
+        }
+    }
+
+    /// Only exact grants can authorize execution. Early project grants were
+    /// raw digests. Early user grants compared permissions, not source.
+    pub fn approved_digest(scope: Scope, bytes: &[u8]) -> Option<[u8; 32]> {
+        if matches!(scope, Scope::Project) && bytes.len() == 32 {
+            return bytes.try_into().ok();
+        }
+        serde_json::from_slice::<Self>(bytes)
+            .ok()
+            .map(|grant| grant.digest)
+    }
+
+    pub fn status(scope: Scope, bytes: &[u8], digest: [u8; 32], definition: &Definition) -> Status {
+        let approved = Self::approved_digest(scope, bytes);
+        if approved == Some(digest) {
+            return Status::Enabled;
+        }
+        let (runs, writes) = if let Ok(grant) = serde_json::from_slice::<Self>(bytes) {
+            (grant.runs, grant.writes)
+        } else if let Ok((_, runs, writes)) =
+            serde_json::from_slice::<(String, Vec<String>, Vec<String>)>(bytes)
+        {
+            (runs, writes)
+        } else if approved.is_some() {
+            return Status::Changed;
+        } else {
+            return Status::NeedsApproval;
+        };
+        if runs != definition.runs || writes != definition.writes {
+            Status::PermissionsChanged { runs, writes }
+        } else if approved.is_some() {
+            Status::CodeChanged
+        } else {
+            Status::NeedsApproval
+        }
+    }
+}

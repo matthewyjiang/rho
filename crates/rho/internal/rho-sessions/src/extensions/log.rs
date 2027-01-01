@@ -7,13 +7,18 @@ use uuid::Uuid;
 
 pub(super) fn append(root: &Path, directory: &str, text: &str) -> anyhow::Result<()> {
     ensure!(root.is_absolute(), "expected an absolute log root");
-    for name in directory.split('/') {
-        crate::session::uploads::validate_component(name).context("invalid log directory")?;
-    }
+    validate_directory(directory)?;
     let name = format!("rho-{}.jsonl", Uuid::new_v4());
     let mut file = create(root, directory, &name).context("could not create extension log")?;
     file.write_all(text.as_bytes())
         .context("could not write extension log")
+}
+
+pub(super) fn validate_directory(directory: &str) -> anyhow::Result<()> {
+    for name in directory.split('/') {
+        crate::session::uploads::validate_component(name).context("invalid log directory")?;
+    }
+    Ok(())
 }
 
 fn create(root: &Path, directory: &str, name: &str) -> anyhow::Result<File> {

@@ -140,13 +140,14 @@ the same rule; see [Agent Client Protocol](/integrations/acp/reference#skills).
 
 ## Built-in skills
 
-Rho includes four built-in skills:
+These skills ship with Rho:
 
 | Skill | Use |
 | --- | --- |
 | `rho-config` | Configure Rho, including models, providers, credentials, aliases, permission mode, and direct config-file edits |
 | `rho-agent-creator` | Power `/agents create` and `/create-agent`, including guided setup for external delegated runtimes |
 | `rho-init` | Power `/init`, which creates or updates a repository's `AGENTS.md` |
+| `rho-extension-authoring` | Write, edit and check [command extensions](/integrations/extensions) without enabling them |
 | `rho-workflow-authoring` | Write and operate deterministic, resumable Starlark workflows |
 
 `rho-agent-creator` and `rho-init` require direct user invocation and do not appear in the model's automatic skill catalog. The `rho` tool documents its diagnostics actions directly in its input schema.

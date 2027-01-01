@@ -1,6 +1,6 @@
 //! Only the user home can grant execution. A project's own files are never
 //! evidence of approval, even if they include a copy of another home's grant.
-use super::{Definition, Source};
+use super::{grant::Grant, Definition, Source, Status};
 use crate::workspace::known_project_root;
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
@@ -12,13 +12,6 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status {
-    Disabled,
-    Enabled,
-    Changed,
-}
 
 #[derive(Clone, Copy)]
 pub(super) enum Scope {
@@ -32,7 +25,6 @@ pub struct Entry {
     pub status: Status,
     pub definition: Option<Definition>,
     pub pending: Vec<String>,
-    pub error: Option<String>,
     pub(super) grant: PathBuf,
     pub(super) scope: Scope,
     reviewed: Option<[u8; 32]>,
@@ -45,21 +37,18 @@ pub fn inventory(cwd: &Path) -> Result<Vec<Entry>> {
 pub(super) fn inspect(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
     let mut entries = Roots::new(home, cwd)?.candidates()?;
     for entry in &mut entries {
-        if entry.error.is_some() {
+        if matches!(entry.status, Status::Invalid(_)) {
             continue;
-        }
-        if entry.grant.is_file() {
-            entry.status = Status::Changed;
         }
         match entry.read() {
             Ok((digest, definition)) => {
-                if entry.approved(&digest, &definition)? {
-                    entry.status = Status::Enabled;
+                if let Ok(bytes) = fs::read(&entry.grant) {
+                    entry.status = Grant::status(entry.scope, &bytes, digest, &definition);
                 }
                 entry.reviewed = Some(digest);
                 entry.definition = Some(definition);
             }
-            Err(error) => entry.error = Some(error.to_string()),
+            Err(error) => entry.status = Status::Invalid(error.to_string()),
         }
     }
     Ok(entries)
@@ -75,7 +64,7 @@ pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
         );
         rho_atomic_file::write_bytes_atomically(
             &entry.grant,
-            &entry.permissions(&digest, &definition)?,
+            &serde_json::to_vec(&Grant::new(digest, definition))?,
         )?;
     } else if let Err(error) = fs::remove_file(&entry.grant) {
         if error.kind() != ErrorKind::NotFound {
@@ -86,56 +75,31 @@ pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
 }
 
 impl Entry {
-    fn permissions(&self, digest: &[u8; 32], definition: &Definition) -> Result<Vec<u8>> {
-        Ok(match self.scope {
-            Scope::Project => digest.to_vec(),
-            Scope::User => {
-                serde_json::to_vec(&(&definition.api, &definition.runs, &definition.writes))?
-            }
-        })
-    }
-    fn approved(&self, digest: &[u8; 32], definition: &Definition) -> Result<bool> {
-        Ok(fs::read(&self.grant).ok().as_ref() == Some(&self.permissions(digest, definition)?))
-    }
-    pub(super) fn source(&self) -> Result<String> {
-        let limit = crate::starlark_limits::EngineLimits::default().max_heap_bytes;
-        let mut source = String::new();
-        rho_workflow::open_resolved_file(&self.path)?
-            .take(limit as u64 + 1)
-            .read_to_string(&mut source)?;
-        ensure!(
-            source.len() <= limit,
-            "extension source exceeds {limit} bytes (at least {} bytes)",
-            source.len()
-        );
-        Ok(source)
-    }
-    fn parse(&self, source: String) -> Result<(AstModule, Definition)> {
-        let ast = AstModule::parse(&self.path.to_string_lossy(), source, &Dialect::Standard)
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
-        let definition = Definition::read(&ast)?;
-        Ok((ast, definition))
-    }
     fn read(&self) -> Result<([u8; 32], Definition)> {
-        let source = self.source()?;
+        let source = source(&self.path)?;
         let digest = Sha256::digest(source.as_bytes()).into();
-        Ok((digest, self.parse(source)?.1))
+        Ok((digest, parse(&self.path, source)?.1))
     }
-    pub(super) fn approved_module(
-        &self,
-        source: String,
-        digest: &[u8; 32],
-    ) -> Result<Option<super::Loaded>> {
-        let grant = fs::read(&self.grant)?;
-        if matches!(self.scope, Scope::Project) && grant.as_slice() != digest {
-            return Ok(None);
-        }
-        let (ast, definition) = self.parse(source)?;
-        if grant != self.permissions(digest, &definition)? {
-            return Ok(None);
-        }
-        super::Loaded::load(ast, definition).map(Some)
-    }
+}
+
+pub(super) fn source(path: &Path) -> Result<String> {
+    let limit = crate::starlark_limits::EngineLimits::default().max_heap_bytes;
+    let mut source = String::new();
+    rho_workflow::open_resolved_file(path)?
+        .take(limit as u64 + 1)
+        .read_to_string(&mut source)?;
+    ensure!(
+        source.len() <= limit,
+        "extension source exceeds {limit} bytes (at least {} bytes)",
+        source.len()
+    );
+    Ok(source)
+}
+pub(super) fn parse(path: &Path, source: String) -> Result<(AstModule, Definition)> {
+    let ast = AstModule::parse(&path.to_string_lossy(), source, &Dialect::Standard)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let definition = Definition::read(&ast)?;
+    Ok((ast, definition))
 }
 
 pub(super) struct Active {
@@ -161,7 +125,7 @@ impl Active {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *previous = entries
             .into_iter()
-            .filter(|entry| entry.error.is_none() && entry.grant.is_file())
+            .filter(|entry| !matches!(entry.status, Status::Invalid(_)) && entry.grant.is_file())
             .map(|entry| {
                 let source = previous
                     .remove(&entry.id)
@@ -269,10 +233,9 @@ impl Roots {
                 let entry = Entry {
                     id: id.clone(),
                     path: script,
-                    status: Status::Disabled,
+                    status: error.map_or(Status::Disabled, Status::Invalid),
                     definition: None,
                     pending,
-                    error,
                     grant,
                     scope,
                     reviewed: None,
@@ -280,7 +243,8 @@ impl Roots {
                 entries
                     .entry(id)
                     .and_modify(|other: &mut Entry| {
-                        other.error = Some("both a file and a folder define this extension".into())
+                        other.status =
+                            Status::Invalid("both a file and a folder define this extension".into())
                     })
                     .or_insert(entry);
             }

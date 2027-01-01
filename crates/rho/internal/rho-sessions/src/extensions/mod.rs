@@ -1,16 +1,20 @@
 //! Native Rho extensions. A session selects files; each command pins the
 //! frozen modules it consulted until its result has been annotated.
+mod check;
 mod definition;
 mod engine;
+mod grant;
 mod inventory;
 mod log;
 mod run;
 
 use crate::session_secrets::SecretFilter;
-use anyhow::{ensure, Result};
+use anyhow::Result;
+pub use check::{check, Sample};
 pub use definition::Definition;
 use engine::{Loaded, DEADLINE};
-pub use inventory::{inventory, set_enabled, Entry, Status};
+pub use grant::Status;
+pub use inventory::{inventory, set_enabled, Entry};
 use rho_tools::{
     AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
 };
@@ -20,8 +24,19 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, Once, Weak},
-    time::{Instant, SystemTime},
+    time::Instant,
 };
+
+pub(crate) static AUTHORING_SKILL: LazyLock<String> = LazyLock::new(|| {
+    let (_, reference) = include_str!("../../../../../../docs/integrations/extensions.md")
+        .split_once("<!-- extension-authoring -->")
+        .expect("extension authoring reference in docs");
+    [
+        include_str!("../builtin_skills/rho-extension-authoring/SKILL.md"),
+        reference,
+    ]
+    .concat()
+});
 
 pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Option<Arc<dyn CommandHooks>> {
     let home = rho_other_agents::paths::rho_dir().ok()?;
@@ -38,23 +53,21 @@ struct Source {
     entry: Entry,
     current: Arc<Cache>,
     warned: Once,
+    reported_change: Mutex<Option<Pause>>,
+}
+#[derive(PartialEq, Eq)]
+struct Pause {
+    approved: Option<[u8; 32]>,
+    current: [u8; 32],
 }
 type Cache = Mutex<Option<Version>>;
 type Sources = HashMap<(PathBuf, PathBuf), Weak<Cache>>;
-type Stamp = (SystemTime, u64);
 struct Version {
-    stamp: [Stamp; 2],
     digest: [u8; 32],
-    script: Option<Arc<Loaded>>,
-}
-fn stamp(path: &Path) -> Result<Stamp> {
-    let info = fs::symlink_metadata(path)?;
-    ensure!(info.is_file(), "expected a regular extension file");
-    Ok((info.modified()?, info.len()))
+    script: Arc<Loaded>,
 }
 
 enum Issue {
-    Changed,
     Skipped(anyhow::Error),
     Log(anyhow::Error),
 }
@@ -78,46 +91,66 @@ impl Source {
             entry,
             current,
             warned: Once::new(),
+            reported_change: Mutex::default(),
         })
     }
 
-    fn load(&self) -> Result<Option<Arc<Loaded>>> {
+    fn load(&self, notices: &Mutex<Vec<String>>) -> Result<Option<Arc<Loaded>>> {
         let mut current = self
             .current
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let stamp = [stamp(&self.entry.path)?, stamp(&self.entry.grant)?];
-        // A checkout may preserve timestamps and lengths. Only the user's
-        // own files may take the metadata shortcut.
-        if matches!(self.entry.scope, inventory::Scope::Project)
-            || current.as_ref().is_none_or(|v| v.stamp != stamp)
+        // Neither the script nor its grant is identified by a timestamp.
+        let source = inventory::source(&self.entry.path)?;
+        let digest = Sha256::digest(source.as_bytes()).into();
+        let grant = fs::read(&self.entry.grant)?;
+        let approved = grant::Grant::approved_digest(self.entry.scope, &grant);
         {
-            let source = self.entry.source()?;
-            let digest = Sha256::digest(source.as_bytes()).into();
-            if let Some(previous) = current
-                .as_mut()
-                .filter(|v| v.stamp[1] == stamp[1] && v.digest == digest)
-            {
-                previous.stamp = stamp;
-            } else {
-                let script = self.entry.approved_module(source, &digest)?.map(Arc::new);
-                *current = Some(Version {
-                    stamp,
-                    digest,
-                    script,
-                });
+            let mut last = self.reported_change.lock().unwrap();
+            if approved != Some(digest) {
+                // A new approval and a second edit can both occur between calls.
+                let pause = Pause {
+                    approved,
+                    current: digest,
+                };
+                if last.as_ref() != Some(&pause) {
+                    let id = self.entry.id.escape_debug();
+                    let reason = if approved.is_some() {
+                        "it changed since you enabled it"
+                    } else {
+                        "its earlier approval did not cover the exact file"
+                    };
+                    notices.lock().unwrap().push(format!("extension {id} is off because {reason}; run `rho extensions enable {id}` to review and approve it"));
+                    *last = Some(pause);
+                }
+                return Ok(None);
             }
+            *last = None;
         }
-        Ok(current.as_ref().and_then(|version| version.script.clone()))
+        if let Some(version) = current.as_ref().filter(|v| v.digest == digest) {
+            return Ok(Some(version.script.clone()));
+        }
+        let (ast, definition) = inventory::parse(&self.entry.path, source)?;
+        let script = Arc::new(Loaded::load(ast, definition)?);
+        *current = Some(Version {
+            digest,
+            script: script.clone(),
+        });
+        Ok(Some(script))
     }
 
     fn warn(&self, notices: &Mutex<Vec<String>>, issue: Issue) {
         self.warned.call_once(|| {
             let id = self.entry.id.escape_debug();
             let message = match issue {
-                Issue::Log(error) => format!("extension {id} could not write log: {}", error.to_string().escape_debug()),
-                Issue::Skipped(error) => format!("extension {id} skipped: {}", error.to_string().escape_debug()),
-                Issue::Changed => format!("extension {id} is off because it changed since you enabled it; run `rho extensions enable {id}` to review it"),
+                Issue::Log(error) => format!(
+                    "extension {id} could not write log: {}",
+                    error.to_string().escape_debug()
+                ),
+                Issue::Skipped(error) => format!(
+                    "extension {id} skipped: {}",
+                    error.to_string().escape_debug()
+                ),
             };
             notices.lock().unwrap().push(message);
         });
@@ -129,6 +162,8 @@ struct Extensions {
     secrets: SecretFilter,
 }
 struct Invocation {
+    notices: Mutex<Vec<String>>,
+    preview: Option<Arc<check::Preview>>,
     command: CommandInput,
     secrets: SecretFilter,
 }
@@ -141,9 +176,9 @@ struct Completion {
     input: Arc<Invocation>,
     text: String,
     callbacks: Vec<Pinned>,
-    notices: Mutex<Vec<String>>,
 }
 
+#[derive(Clone)]
 struct Deadline {
     until: Instant,
     cancelled: rho_sdk::CancellationToken,
@@ -179,10 +214,11 @@ impl CommandHooks for Extensions {
                 text: input.text.clone(),
                 input: Arc::new(Invocation {
                     command: input,
+                    preview: None,
+                    notices: Mutex::default(),
                     secrets: self.secrets.clone(),
                 }),
                 callbacks: Vec::new(),
-                notices: Mutex::default(),
             };
             let inventory = self.files.clone();
             let files = match bounded(move |_| inventory.current()).await {
@@ -197,7 +233,7 @@ impl CommandHooks for Extensions {
                 let input = completion.input.clone();
                 let command = completion.text.clone();
                 let result = bounded(move |deadline| {
-                    let Some(script) = file.load()? else {
+                    let Some(script) = file.load(&input.notices)? else {
                         return Ok(None);
                     };
                     let change = script.invoke(
@@ -218,8 +254,8 @@ impl CommandHooks for Extensions {
                             changed,
                         });
                     }
-                    Ok(None) => source.warn(&completion.notices, Issue::Changed),
-                    Err(error) => source.warn(&completion.notices, Issue::Skipped(error)),
+                    Ok(None) => {}
+                    Err(error) => source.warn(&completion.input.notices, Issue::Skipped(error)),
                 }
             }
             CommandPlan::new(completion.text.clone(), Box::new(completion))
@@ -244,17 +280,17 @@ impl AfterCommand for Completion {
                     Ok(reply) => {
                         notes.extend(reply.text);
                         if let Some(error) = reply.log_error {
-                            pin.source.warn(&self.notices, Issue::Log(error));
+                            pin.source.warn(&self.input.notices, Issue::Log(error));
                         }
                     }
-                    Err(error) => pin.source.warn(&self.notices, Issue::Skipped(error)),
+                    Err(error) => pin.source.warn(&self.input.notices, Issue::Skipped(error)),
                 }
             }
             notes
         })
     }
     fn notices(&self) -> Vec<String> {
-        self.notices.lock().unwrap().clone()
+        self.input.notices.lock().unwrap().clone()
     }
 }
 

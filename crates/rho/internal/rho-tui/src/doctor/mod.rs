@@ -150,7 +150,7 @@ pub fn build_report(inputs: DoctorInputs<'_>) -> DoctorReport {
             DoctorCheckId::Rtk,
             "RTK",
             DoctorStatus::Info,
-            "now an extension; [behavior].rtk is ignored: https://matthewyjiang.github.io/rho/integrations/rtk",
+            "now an extension; [behavior].rtk is ignored: https://github.com/matthewyjiang/rho-extensions",
         ));
     }
     DoctorReport::from_checks(rows)

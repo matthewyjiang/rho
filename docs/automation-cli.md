@@ -555,6 +555,7 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho credential-store set <BACKEND>` | Save `os` or `file` as the credential backend in config (`behavior.credential_store`). |
 | `rho credential-store status` | Print the saved credential backend policy: `unset`, `os`, or `file`. |
 | `rho extensions list` | List [extensions](/integrations/extensions) and their permissions without running them. |
+| `rho extensions check <FILE> --command <COMMAND> [--failed]` | [Try a sample](/integrations/extensions#try-an-extension-without-running-commands) without enabling the file, starting programs or writing logs. |
 | `rho extensions inspect <ID>` | Show one extension's declaration and status. |
 | `rho extensions enable <ID> [--yes]` | Review and enable an extension. |
 | `rho extensions disable <ID>` | Disable an extension without deleting its files. |

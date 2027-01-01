@@ -1,23 +1,34 @@
 use std::io::{self, IsTerminal, Write};
 
 use anyhow::{ensure, Context, Result};
-use rho_sessions::extensions::{inventory, set_enabled, Entry};
+use rho_sessions::extensions::{check, inventory, set_enabled, Entry, Status};
 
 use crate::cli::ExtensionsCommand;
 
-pub(super) fn run(command: &ExtensionsCommand) -> Result<()> {
-    let entries = inventory(&std::env::current_dir()?)?;
+pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
+    let entries = || inventory(&std::env::current_dir()?);
     let find = |id: &str| {
-        entries
-            .iter()
+        entries()?
+            .into_iter()
             .find(|entry| entry.id == id)
             .with_context(|| {
                 format!("unknown extension {id:?}; run `rho extensions list` to see available IDs")
             })
     };
-    let mut out = io::stdout().lock();
+    let mut out = io::stdout();
     match command {
+        ExtensionsCommand::Check {
+            file,
+            command,
+            failed,
+        } => {
+            let result =
+                rho_tools::CommandResult::exited(/*output_bytes*/ 0, /*failed*/ *failed);
+            let sample = check(file, command.clone(), result).await?;
+            writeln!(out, "{}", serde_json::to_string(&sample)?)?;
+        }
         ExtensionsCommand::List => {
+            let entries = entries()?;
             if entries.is_empty() {
                 writeln!(out, "No extensions found. Put one in `~/.rho/extensions/` or a project's `.rho/extensions/`.")?;
             }
@@ -28,10 +39,20 @@ pub(super) fn run(command: &ExtensionsCommand) -> Result<()> {
                 overview(&mut out, entry)?;
             }
         }
-        ExtensionsCommand::Inspect { id } => overview(&mut out, find(id)?)?,
+        ExtensionsCommand::Inspect { id } => overview(&mut out, &find(id)?)?,
         ExtensionsCommand::Enable { id, yes } => {
             let entry = find(id)?;
-            overview(&mut out, entry)?;
+            overview(&mut out, &entry)?;
+            match &entry.status {
+                Status::Invalid(_) => anyhow::bail!("invalid extension"),
+                Status::CodeChanged => writeln!(out, "Code changed, permissions unchanged")?,
+                Status::PermissionsChanged { runs, writes } => {
+                    writeln!(out, "Previously allowed programs: {runs:?}")?;
+                    writeln!(out, "Previously allowed log folders: {writes:?}")?;
+                }
+                Status::NeedsApproval => writeln!(out, "Enable again to approve this exact file")?,
+                Status::Enabled | Status::Disabled | Status::Changed => {}
+            }
             out.flush()?;
             if !yes {
                 ensure!(
@@ -44,11 +65,11 @@ pub(super) fn run(command: &ExtensionsCommand) -> Result<()> {
                 io::stdin().read_line(&mut answer)?;
                 ensure!(answer.trim().eq_ignore_ascii_case("y"), "not enabled");
             }
-            set_enabled(entry, /*enabled*/ true)?;
+            set_enabled(&entry, /*enabled*/ true)?;
             writeln!(out, "Enabled {}", id.escape_debug())?;
         }
         ExtensionsCommand::Disable { id } => {
-            set_enabled(find(id)?, /*enabled*/ false)?;
+            set_enabled(&find(id)?, /*enabled*/ false)?;
             writeln!(out, "Disabled {}", id.escape_debug())?;
         }
     }
@@ -57,9 +78,13 @@ pub(super) fn run(command: &ExtensionsCommand) -> Result<()> {
 
 fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
     let status = match entry.status {
-        rho_sessions::extensions::Status::Enabled => "enabled",
-        rho_sessions::extensions::Status::Disabled => "disabled",
-        rho_sessions::extensions::Status::Changed => "changed since you enabled it",
+        Status::Invalid(_) => "invalid",
+        Status::Enabled => "enabled",
+        Status::Disabled => "disabled",
+        Status::NeedsApproval => "needs approval again",
+        Status::Changed | Status::CodeChanged | Status::PermissionsChanged { .. } => {
+            "changed since you enabled it"
+        }
     };
     // A project's declaration can contain terminal controls or fake prompt lines.
     writeln!(out, "{} ({status})", entry.id.escape_debug())?;
@@ -84,7 +109,7 @@ fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
     if !entry.pending.is_empty() {
         writeln!(out, "  Not yet supported: {:?}", entry.pending)?;
     }
-    if let Some(error) = &entry.error {
+    if let Status::Invalid(error) = &entry.status {
         writeln!(out, "  Error: {}", error.escape_debug())?;
     }
     Ok(())

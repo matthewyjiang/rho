@@ -83,7 +83,7 @@ async fn project_grants_bind_path_and_bytes_and_never_run_during_inspection() {
         .unwrap()
         .set_modified(before)
         .unwrap();
-    assert_eq!(entry().status, Status::Changed);
+    assert_eq!(entry().status, Status::CodeChanged);
     for count in [1, 0] {
         let output = invoke().await.unwrap();
         assert_eq!(output.process_result().unwrap().stdout(), "original");
@@ -182,11 +182,11 @@ def after_command(cmd, result):
     );
 }
 
-// Covers: a user code edit needs no restart, but it cannot add authority;
+// Covers: a user code edit must suspend execution until approved again;
 // a broken script must neither veto a command nor lose other scripts' changes.
 // Owner: extension chain and per-call result validation.
 #[tokio::test]
-async fn user_reload_preserves_the_last_valid_command_not_stale_authority() {
+async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
     let folder = home.join("extensions");
@@ -219,14 +219,57 @@ async fn user_reload_preserves_the_last_valid_command_not_stale_authority() {
             json!({"command":"printf original"}),
         ))
     };
+    let entry = || inventory::inspect(&home, &home).unwrap().remove(1);
+    assert_eq!(
+        invoke().await.unwrap().process_result().unwrap().stdout(),
+        "first-second"
+    );
+    // Replacing a grant must take effect even when its module is still cached.
+    fs::write(&entry().grant, br#"["experimental-1",[],[]]"#).unwrap();
+    assert_eq!(entry().status, Status::NeedsApproval);
+    let old = invoke().await.unwrap();
+    assert_eq!(old.process_result().unwrap().stdout(), "first");
+    assert!(old
+        .presentation()
+        .presentation_notices()
+        .iter()
+        .any(|line| line.contains("rho extensions enable user/b")));
+    set_enabled(&entry(), /*enabled*/ true).unwrap();
+    assert_eq!(
+        invoke().await.unwrap().process_result().unwrap().stdout(),
+        "first-second"
+    );
+    let previous = fs::metadata(&file).unwrap().modified().unwrap();
+    fs::write(
+        &file,
+        format!("{HEADER}{rewrite}").replace("second", "edited"),
+    )
+    .unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(previous)
+        .unwrap();
+    assert_eq!(entry().status, Status::CodeChanged);
+    let refused = invoke().await.unwrap();
+    assert_eq!(refused.process_result().unwrap().stdout(), "first");
+    assert_eq!(refused.presentation().presentation_notices().len(), 1);
+    set_enabled(&entry(), /*enabled*/ true).unwrap();
+    fs::write(&file, format!("{HEADER}{rewrite}")).unwrap();
+    for count in [1, 0] {
+        let output = invoke().await.unwrap();
+        assert_eq!(output.process_result().unwrap().stdout(), "first");
+        assert_eq!(output.presentation().presentation_notices().len(), count);
+    }
     for (body, expected) in [
-        (rewrite, "first-second"),
         ("def before_command(cmd):\n    return note('wrong phase')", "first"),
         ("def before_command(cmd):\n    return run(['not-declared'], timeout = 1)", "first"),
         ("def before_command(cmd):\n    for i in range(10000000):\n        pass\n    return change('false')", "first"),
         ("def before_command(cmd):\n    return change('printf third')", "third"),
     ] {
         fs::write(&file, format!("{HEADER}{body}")).unwrap();
+        set_enabled(&entry(), /*enabled*/true).unwrap();
         assert_eq!(invoke().await.unwrap().process_result().unwrap().stdout(), expected);
     }
     for permission in ["runs=['printf']", "writes=['~/logs']"] {
@@ -242,11 +285,14 @@ async fn user_reload_preserves_the_last_valid_command_not_stale_authority() {
             invoke().await.unwrap().process_result().unwrap().stdout(),
             "first"
         );
-        assert_eq!(
-            inventory::inspect(&home, &home).unwrap()[1].status,
-            Status::Changed
-        );
+        assert!(matches!(entry().status, Status::PermissionsChanged { .. }));
     }
+    fs::write(&file, "extension(\n").unwrap();
+    let broken = entry();
+    assert!(matches!(broken.status, Status::Invalid(_)));
+    assert!(set_enabled(&broken, /*enabled*/ true).is_err());
+    set_enabled(&broken, /*enabled*/ false).unwrap();
+    assert!(!broken.grant.exists());
 }
 
 // Covers: dotfiles linked into a linked home disappear, or the same link
@@ -278,7 +324,7 @@ fn links_are_resolved_for_the_user_and_reported_for_the_project() {
             assert_eq!(&entry.path, &script);
             set_enabled(&entry, /*enabled*/ true).unwrap();
         } else {
-            assert!(entry.error.is_some());
+            assert!(matches!(entry.status, Status::Invalid(_)));
             assert!(set_enabled(&entry, /*enabled*/ true).is_err());
         }
     }
@@ -474,4 +520,36 @@ exit 3
             .stdout(),
         "original"
     );
+}
+
+// Covers: removing a log permission must not remove a valid model note.
+// Owner: live and sample evaluations through the command extension host.
+#[tokio::test]
+async fn undeclared_log_is_diagnosed_without_suppressing_the_live_note() {
+    let root = tempfile::tempdir().unwrap();
+    let hooks = hooks(
+        root.path(),
+        "def after_command(cmd, result):\n    append_log('events', [{}])\n    return note('summary')\n",
+    );
+    let host = ToolHost::builder()
+        .workspace(Workspace::new(root.path()).unwrap())
+        .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+        .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(hooks)))
+        .build()
+        .unwrap();
+    for count in [1, 0] {
+        let output = host
+            .invoke(ToolHostCall::new("bash", json!({"command":"true"})))
+            .await
+            .unwrap();
+        assert!(output.content().starts_with("[summary]\n"));
+        assert_eq!(output.presentation().presentation_notices().len(), count);
+    }
+    assert!(check(
+        &root.path().join("extensions/demo.star"),
+        "true".into(),
+        CommandResult::exited(/*output_bytes*/ 0, /*failed*/ false)
+    )
+    .await
+    .is_err());
 }

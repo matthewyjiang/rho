@@ -80,13 +80,6 @@ pub struct Skill {
     pub contents: String,
 }
 
-const BUILTIN_SKILLS: &[&str] = &[
-    include_str!("builtin_skills/rho-config/SKILL.md"),
-    include_str!("builtin_skills/rho-agent-creator/SKILL.md"),
-    include_str!("builtin_skills/rho-init/SKILL.md"),
-    include_str!("builtin_skills/rho-workflow-authoring/SKILL.md"),
-];
-
 /// The skills of `cwd`'s workspace and the user's. Project plugins' are
 /// included only under `trust`'s plugin trust.
 pub fn discover(cwd: &Path, trust: ProjectTrusts) -> Vec<Skill> {
@@ -113,14 +106,19 @@ pub(crate) fn discover_with_plugin_skills(
 }
 
 fn builtin_skills() -> Vec<Skill> {
-    BUILTIN_SKILLS
-        .iter()
-        .map(|contents| read_builtin_skill(contents).expect("embedded skills must be valid"))
-        .collect()
-}
-
-fn read_builtin_skill(contents: &str) -> anyhow::Result<Skill> {
-    parse_skill(contents, SkillSource::BuiltIn, None)
+    [
+        include_str!("builtin_skills/rho-config/SKILL.md"),
+        crate::extensions::AUTHORING_SKILL.as_str(),
+        include_str!("builtin_skills/rho-agent-creator/SKILL.md"),
+        include_str!("builtin_skills/rho-init/SKILL.md"),
+        include_str!("builtin_skills/rho-workflow-authoring/SKILL.md"),
+    ]
+    .into_iter()
+    .map(|contents| {
+        parse_skill(contents, SkillSource::BuiltIn, /*skill_path*/ None)
+            .expect("embedded skills must be valid")
+    })
+    .collect()
 }
 
 /// The SKILL.md instructions the model sees: the document after its YAML
@@ -295,6 +293,7 @@ mod tests {
         for (name, disable_model_invocation) in [
             ("rho-config", false),
             ("rho-agent-creator", true),
+            ("rho-extension-authoring", false),
             ("rho-init", true),
             ("rho-workflow-authoring", false),
         ] {
@@ -344,6 +343,7 @@ mod tests {
                 "project-skill",
                 "rho-agent-creator",
                 "rho-config",
+                "rho-extension-authoring",
                 "rho-init",
                 "rho-skill",
                 "rho-workflow-authoring",

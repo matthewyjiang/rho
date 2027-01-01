@@ -64,7 +64,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     // Local inventory must not upgrade config, migrate credentials or start a daemon.
     if let Some(Command::Extensions { command }) = &cli.command {
         cli_config::validate(&cli)?;
-        return super::extensions_cli::run(command);
+        return super::extensions_cli::run(command).await;
     }
     let daemon = daemon_cli::runs_daemon(cli.command.as_ref());
     if !daemon {

@@ -44,6 +44,7 @@ fn a_menu_leaves_out_built_ins_and_kinds_its_host_does_not_run() {
             skill("demo"),
             skill("rho-agent-creator"),
             skill("rho-config"),
+            skill("rho-extension-authoring"),
             skill("rho-init"),
             skill("rho-workflow-authoring"),
         ]
