@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.24.2](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.24.1...rho-providers-v3.24.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **providers:** reject streamed replies that end before completion ([#3489](https://github.com/matthewyjiang/rho/issues/3489)) ([81d0d65](https://github.com/matthewyjiang/rho/commit/81d0d6515a573a732d567b7b65b1e3db9c82d3cd))
+* **providers:** stop retrying insufficient quota errors ([#3494](https://github.com/matthewyjiang/rho/issues/3494)) ([e92cc6b](https://github.com/matthewyjiang/rho/commit/e92cc6b11c94147b93663d1eddb46827fa08287f))
+* **sessions:** hold late results after a refusal or failed turn ([#3488](https://github.com/matthewyjiang/rho/issues/3488)) ([4e353a3](https://github.com/matthewyjiang/rho/commit/4e353a30a8b6bed6fbb32bf53eb257b10a78fdf2))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.15.0 to 6.16.0
+
 ## [3.24.1](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.24.0...rho-providers-v3.24.1) (2027-01-01)
 
 

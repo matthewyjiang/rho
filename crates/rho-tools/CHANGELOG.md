@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.41.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.40.0...rho-agent-tools-v2.41.0) (2027-01-01)
+
+
+### Features
+
+* **daemon:** background running shell commands for a staged steer ([#3463](https://github.com/matthewyjiang/rho/issues/3463)) ([d312a30](https://github.com/matthewyjiang/rho/commit/d312a30906aff98a1376503681637e114810afc2))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.15.0 to 6.16.0
+    * rho-protocol bumped from 1.43.0 to 1.44.0
+
 ## [2.40.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.39.2...rho-agent-tools-v2.40.0) (2027-01-01)
 
 

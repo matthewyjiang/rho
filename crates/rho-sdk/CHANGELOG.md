@@ -1,5 +1,22 @@
 # Changelog
 
+## [6.16.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.15.0...rho-sdk-v6.16.0) (2027-01-01)
+
+
+### Features
+
+* **sessions:** let agents mark inactive sessions they started as done ([#3472](https://github.com/matthewyjiang/rho/issues/3472)) ([5cfcd16](https://github.com/matthewyjiang/rho/commit/5cfcd16432c0f3b8a38594a93a079fb8d90babdc))
+
+
+### Bug Fixes
+
+* **sessions:** hold late results after a refusal or failed turn ([#3488](https://github.com/matthewyjiang/rho/issues/3488)) ([4e353a3](https://github.com/matthewyjiang/rho/commit/4e353a30a8b6bed6fbb32bf53eb257b10a78fdf2))
+
+
+### Performance Improvements
+
+* **sessions:** render older replay rows from indexed records ([#3508](https://github.com/matthewyjiang/rho/issues/3508)) ([a889852](https://github.com/matthewyjiang/rho/commit/a889852de362536dceb31ba28807960b83baf38a))
+
 ## [6.15.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.14.0...rho-sdk-v6.15.0) (2027-01-01)
 
 
