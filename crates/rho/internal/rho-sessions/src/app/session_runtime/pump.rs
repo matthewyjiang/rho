@@ -213,6 +213,7 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
     let mut cancelled = cancel.is_cancelled();
     let mut events_open = true;
     let mut approvals_open = true;
+    let mut received: Option<PendingApproval> = None;
     let mut pending = Pending::default();
     let mut tool_waits: FuturesUnordered<ToolWait> = FuturesUnordered::new();
     loop {
@@ -307,11 +308,15 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                 }
             }
 
-            approval = approvals.next(), if events_open && approvals_open => {
-                let Some(mut approval) = approval else {
-                    approvals_open = false;
-                    continue;
-                };
+            // The SDK sends ToolStarted before asking for approval, but both
+            // can arrive between the two channel polls. Poll run events first
+            // again before showing the request so its card reaches the host first.
+            approval = approvals.next(), if events_open && approvals_open && received.is_none() => {
+                approvals_open = approval.is_some();
+                received = approval;
+            }
+
+            Some(mut approval) = async { received.take() }, if received.is_some() => {
                 if cancelled {
                     let _ = approval.respond(cancelled_approval());
                     continue;
