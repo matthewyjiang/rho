@@ -92,6 +92,7 @@ fn chips() -> Node {
 
 fn rows(root: Node, focusables: Vec<Focusable>, width: usize) -> Vec<String> {
     let view = SurfaceView {
+        answered: false,
         stands_for: Box::default(),
         pictures: None,
         searches: Vec::new(),
@@ -669,6 +670,7 @@ fn a_picture_has_free_cells_of_its_own_before_it_is_read() {
     for (name, root, width, expected) in cases {
         let draw = |picture: Picture| {
             let view = SurfaceView {
+                answered: false,
                 stands_for: Box::default(),
                 pictures: Some(Box::new(ShownPictures {
                     cell: (10, 20),

@@ -4,7 +4,7 @@ mod styled_text;
 mod wrapping;
 
 pub(super) use entry_render::{
-    apply_markdown_images, entry_lines, render_entry_with_options, TrailingBlank,
+    apply_markdown_images, entry_lines, render_entry_with_options, render_surface, TrailingBlank,
 };
 pub(super) use list_picker::list_picker_frame;
 pub(super) use styled_text::{clip_line, fit_line, wrap_text_lines};
@@ -500,7 +500,9 @@ fn render_non_assistant_entry(
     linker: &mut PathLinker<'_>,
 ) {
     match entry {
-        Entry::User(text) => push_user_message(lines, links, text, width, linker),
+        Entry::User(text) => {
+            push_user_message(lines, links, text, width, linker, LineFill::PadToWidth)
+        }
         Entry::Assistant(_) | Entry::Said(_) | Entry::Reasoning(_) | Entry::Surface(_) => {
             unreachable!("markdown and surfaces are rendered before this")
         }
@@ -528,14 +530,15 @@ fn render_non_assistant_entry(
     }
 }
 
-/// The user message bar: wrapped at whitespace and padded to `width`, with
+/// The user message, wrapped at whitespace, with
 /// the paths `linker` knows to be files linked.
-fn push_user_message(
+pub(super) fn push_user_message(
     lines: &mut Vec<Line<'static>>,
     links: &mut Vec<RowLink>,
     text: &str,
     width: usize,
     linker: &mut PathLinker<'_>,
+    fill: LineFill,
 ) {
     let style = Theme::user_message();
     let width = width.max(1);
@@ -550,19 +553,16 @@ fn push_user_message(
         for range in soft_wrap_visible_ranges(&shown, ranges) {
             let row = lines.len() - first;
             place_on_row(&line_links, &shown, range.clone(), row, 0, links);
-            let pad = pad_spaces(width.saturating_sub(display_width(&shown[range.clone()])));
             let mut row_spans = slice_spans_by_bytes(&spans, range.start, range.end);
-            row_spans.push(Span::styled(pad, style));
+            if fill.pads_to_width() {
+                let pad = pad_spaces(width.saturating_sub(display_width(&shown[range])));
+                row_spans.push(Span::styled(pad, style));
+            }
             lines.push(Line::from(row_spans));
         }
     }
     if lines.len() == first {
-        lines.push(styled_line(
-            String::new(),
-            width,
-            style,
-            LineFill::PadToWidth,
-        ));
+        lines.push(styled_line(String::new(), width, style, fill));
     }
 }
 

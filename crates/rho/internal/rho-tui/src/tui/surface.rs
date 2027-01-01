@@ -29,7 +29,7 @@ mod waiting;
 
 pub(super) use focus::SurfaceFocus;
 use pictures::{ShownPictures, SurfacePictures};
-pub(super) use render::surface_layout;
+pub(super) use render::{layout_with_frame, surface_layout, Block, MAX_WIDTH};
 use store::SurfaceStore;
 use tree::SurfaceTree;
 
@@ -53,6 +53,8 @@ pub(super) struct SurfaceEntry {
 /// One surface as it stands, and where the keyboard is on it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SurfaceView {
+    /// Stays true for this call even after the turn releases the button locks.
+    pub(in crate::tui) answered: bool,
     tree: std::sync::Arc<SurfaceTree>,
     /// What the reader's searches leave of each of the tree's lists.
     searches: Vec<search::Shown>,
@@ -132,34 +134,30 @@ impl Surfaces {
         live: &mut super::live_history::LiveHistory,
         width: usize,
         max_image_height: u16,
+        layout: impl Fn(&SurfaceView, usize, u16) -> Block,
     ) {
-        use super::render::{pad_line_with_gutter, padded_content_width, styled_blank_line};
-        let inner_width = padded_content_width(width);
-        let gutter = leading_gutter(inner_width);
+        use super::render::styled_blank_line;
         let lines = &mut live.lines;
         for entry in &self.live {
             let Some(view) = entry.view.as_ref() else {
                 continue;
             };
-            let block = surface_layout(view, inner_width, max_image_height);
+            let block = layout(view, width, max_image_height);
             if let Some(range) = block.focus {
                 live.surface_focus = Some(lines.len() + range.start..lines.len() + range.end);
             }
             let top = lines.len();
             live.surfaces
                 .insert(entry.surface.clone(), top..top + block.lines.len());
+            live.decoration_rows
+                .extend(block.decoration_rows.iter().map(|row| top + row));
             live.pictures.extend(
                 block
                     .pictures
                     .into_iter()
-                    .map(|picture| picture.moved(top, gutter)),
+                    .map(|picture| picture.moved(top, /*columns*/ 0)),
             );
-            lines.extend(
-                block
-                    .lines
-                    .into_iter()
-                    .map(|line| pad_line_with_gutter(line, gutter)),
-            );
+            lines.extend(block.lines);
             lines.push(styled_blank_line(width, ratatui::style::Style::default()));
         }
     }

@@ -371,7 +371,9 @@ impl App {
                             selected_lines.len(),
                             &live_history.lines,
                         );
-                        if let Some(text) = selection.selected_text(&lines, selected_lines.start) {
+                        if let Some(text) =
+                            self.selected_history_text(selection, &lines, width, &live_history)
+                        {
                             self.copy_text(&text, now);
                             *self.history.text_selection_mut() = Some(selection);
                         }

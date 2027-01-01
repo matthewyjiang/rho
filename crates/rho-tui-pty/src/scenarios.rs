@@ -321,6 +321,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     bot_chat::PICK,
     #[cfg(unix)]
     bot_chat::SETTINGS,
+    #[cfg(unix)]
+    bot_chat::REACTION,
     INIT_COMMAND_SCENARIO,
     INIT_EXISTING_SCENARIO,
     INIT_PLAN_SCENARIO,

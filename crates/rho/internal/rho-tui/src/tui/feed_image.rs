@@ -312,6 +312,10 @@ impl RenderedImagePlacements {
         (!placements.is_empty()).then_some(Self { placements })
     }
 
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = &mut RenderedImagePlacement> {
+        self.placements.iter_mut()
+    }
+
     pub(super) fn iter(&self) -> impl Iterator<Item = &RenderedImagePlacement> {
         self.placements.iter()
     }
@@ -328,9 +332,13 @@ impl RenderedImagePlacement {
     /// The placement in lines that start `rows` further up and `columns`
     /// further left.
     pub(super) fn moved(mut self, rows: usize, columns: usize) -> Self {
+        self.move_by(rows, columns);
+        self
+    }
+
+    pub(super) fn move_by(&mut self, rows: usize, columns: usize) {
         self.rows = self.rows.start + rows..self.rows.end + rows;
         self.columns = self.columns.start + columns..self.columns.end + columns;
-        self
     }
 
     /// The part of it in `window`, where `top` is the row its lines start at.

@@ -3,6 +3,8 @@
 //! sent with `message_channel`, and its surfaces; its work shows only with the
 //! details.
 
+pub(super) mod render;
+
 use rho_gateways::discord::post::inline_parts;
 use std::{collections::HashMap, path::Path};
 
@@ -327,6 +329,28 @@ pub(super) fn count_as_work(views: &mut [DaemonView], about: Option<&Notificatio
     }
 }
 
+/// Which transcript the cache and the live tail are drawing. Details use
+/// the regular transcript for both kinds of talk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Transcript {
+    #[default]
+    Standard,
+    Channel,
+    Chat(Spacing),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spacing {
+    Compact,
+    Padded,
+}
+
+impl Transcript {
+    pub(super) fn only_messages(self) -> bool {
+        self != Self::Standard
+    }
+}
+
 impl RuntimeModelView {
     /// Whether zen mode hides work here: a bot's talk has details instead.
     pub(super) fn is_zen(&self) -> bool {
@@ -335,7 +359,22 @@ impl RuntimeModelView {
 
     /// Whether the transcript is a bot's talk without the details.
     pub(super) fn shows_only_messages(&self) -> bool {
-        self.bot.is_some() && !self.bot_details
+        self.transcript().only_messages()
+    }
+
+    pub(super) fn transcript(&self) -> Transcript {
+        match &self.bot {
+            Some(talk) if !self.bot_details => match talk.channel {
+                Some(_) => Transcript::Channel,
+                None => Transcript::Chat(match self.icon_screen {
+                    super::IconScreen::Scrollback => Spacing::Compact,
+                    super::IconScreen::BundledSymbols | super::IconScreen::FontDependent => {
+                        Spacing::Padded
+                    }
+                }),
+            },
+            _ => Transcript::Standard,
+        }
     }
 
     /// What the empty input line says.
@@ -359,6 +398,22 @@ impl RuntimeModelView {
 }
 
 impl App {
+    /// The dots replace the ordinary turn status, not a request, a queue
+    /// position, or news about a retry or handoff.
+    pub(super) fn bot_typing(&self) -> bool {
+        use super::ActivityPhase::*;
+        matches!(self.info.runtime.transcript(), Transcript::Chat(_))
+            && self.turn.is_busy()
+            && !self.turn.is_queued()
+            && !self.input_ui.request_or_composer().is_request()
+            && match self.turn.activity_phase() {
+                Starting | WaitingForProvider | Thinking | Responding | PreparingTool
+                | RunningTool => true,
+                RetryingProvider | LoadingToolSources | Compacting | HandingOff
+                | WaitingForApproval | WaitingForInput | Queued => false,
+            }
+    }
+
     /// The session shown is this talk with the bot, or none.
     pub(super) fn show_bot_talk(&mut self, talk: Option<SavedTalk>) {
         if self.info.runtime.bot != talk {
@@ -389,6 +444,13 @@ impl App {
             entries.insert(at, Entry::Said(said));
             Some(at)
         });
+        // Compact chat drops the spacer above the reaction. Only its cached
+        // layout changed: the message itself may already be in scrollback.
+        if let (Some(index), Transcript::Chat(Spacing::Compact)) =
+            (asked, self.info.runtime.transcript())
+        {
+            self.history.lines_mut().invalidate_from(index);
+        }
         // It no longer stands between the text before the call and after it.
         self.turn.close_rows(len + 1);
     }

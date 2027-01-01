@@ -14,6 +14,7 @@ use super::{
 #[derive(Default)]
 pub(super) struct LiveHistory {
     pub(super) lines: Vec<Line<'static>>,
+    pub(super) decoration_rows: Vec<usize>,
     pub(super) cards: Vec<LiveCard>,
     /// Pictures of the surfaces, by row of `lines`.
     pub(super) pictures: Vec<RenderedImagePlacement>,

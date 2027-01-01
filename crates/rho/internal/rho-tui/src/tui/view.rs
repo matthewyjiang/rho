@@ -864,8 +864,18 @@ impl App {
                     });
                 });
         }
-        self.surfaces
-            .append_live(&mut live, width, max_image_height);
+        let transcript = self.info.runtime.transcript();
+        self.surfaces.append_live(
+            &mut live,
+            width,
+            max_image_height,
+            transcript.surface_renderer(),
+        );
+        if self.bot_typing() {
+            live.lines.push(super::bot_talk::render::typing(
+                self.turn.elapsed_at(Instant::now()).unwrap_or_default(),
+            ));
+        }
         if let Some(kind) = self
             .streams
             .live_stream_preview

@@ -280,6 +280,11 @@ impl App {
                 Keyboard::Away { .. } => None,
             };
             Some(SurfaceView {
+                answered: entry.view.as_ref().is_some_and(|view| view.answered)
+                    || store
+                        .local
+                        .get(&entry.surface)
+                        .is_some_and(|state| !state.answers.is_empty()),
                 stands_for: Box::new(
                     focused
                         .map(|control| store.stands_for(&entry.surface, control))

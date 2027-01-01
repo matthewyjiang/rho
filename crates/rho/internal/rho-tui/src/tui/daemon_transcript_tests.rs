@@ -111,7 +111,7 @@ fn linked_paths_after_checks(app: &mut crate::tui::App) -> usize {
         width: 80,
         max_tool_output_lines: 10,
         zen_mode: false,
-        only_messages: false,
+        transcript: Default::default(),
         show_reasoning_output: true,
         theme_generation: 0,
         max_image_height: crate::tui::feed_image::DEFAULT_IMAGE_HEIGHT,

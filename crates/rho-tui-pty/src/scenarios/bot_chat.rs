@@ -206,3 +206,44 @@ pub(super) const SETTINGS: Scenario = Scenario::new(
 )
 .with_args(&["bot", "settings", "EMB"])
 .with_setup(two_bots);
+
+// Covers: inserting a reaction after the user's row was already painted must
+// remove the spacer there, but keep it before the bot's next message.
+// Owner: interactive TUI
+pub(super) const REACTION: Scenario = Scenario::new(
+    "bot_chat_reaction",
+    "Keep a reaction under the right-hand message, also after reflow",
+    DEFAULT_SIZE,
+    &[
+        Step::WaitText {text: IDLE, timeout: STARTUP},
+        Step::Phase("reaction"),
+        Step::SubmitText(r#"fixture tools call [{"tool":"react","arguments":{"emoji":"👍"}},{"tool":"message_channel","arguments":{"text":"Ready for review."}}]"#),
+        Step::Custom(wait_for_reaction),
+        Step::Phase("narrow"),
+        Step::Resize {rows: DEFAULT_SIZE.rows, cols: 60},
+        Step::Custom(wait_for_reaction),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_args(&["bot"])
+.with_setup(|home| save_bot(home, r#"{"bot":{"name":"Pip","face":"cat"}}"#));
+
+fn wait_for_reaction(harness: &mut PtyHarness) -> Result<()> {
+    harness.wait_for_screen(
+        "reaction below the prompt and answer on the left",
+        STREAM,
+        |screen| {
+            let middle = usize::from(screen.cols()) / 2;
+            screen.rows_text().windows(5).any(|rows| {
+                rows[0].trim_end().ends_with(']')
+                    && rows[1].trim().starts_with('▀')
+                    && rows[2].trim() == "👍"
+                    && rows[2].find('👍').is_some_and(|column| column > middle)
+                    && rows[3].trim().starts_with('▄')
+                    && rows[4].trim() == "Ready for review."
+                    && rows[4].find("Ready").is_some_and(|column| column < middle)
+            })
+        },
+    )
+}

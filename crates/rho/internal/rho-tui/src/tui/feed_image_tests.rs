@@ -247,7 +247,7 @@ fn tool_entry_history_cache_tracks_partial_image_placements_at_both_boundaries()
         width,
         max_tool_output_lines: 20,
         zen_mode: false,
-        only_messages: false,
+        transcript: Default::default(),
         show_reasoning_output: true,
         theme_generation: 0,
         max_image_height: budget,
@@ -291,4 +291,47 @@ fn tool_entry_history_cache_tracks_partial_image_placements_at_both_boundaries()
     assert!(visible_lines
         .iter()
         .all(|line| line.to_string().trim().is_empty()));
+}
+
+// Covers: a loaded image escaping a chat reply or erasing its panel.
+// Owner: transcript image layout
+#[test]
+fn a_loaded_picture_stays_inside_the_reply() {
+    use crate::tui::bot_talk::{Said, Spacing, Speaker, Transcript};
+    let image = FeedImage::load(&png_asset(640, 320), &kitty_picker()).unwrap();
+    let entries = [Entry::Said(Said {
+        name: "Pip".into(),
+        by: Speaker::Bot,
+        text: "![map](map.png)".into(),
+        post: None,
+    })];
+    for spacing in [Spacing::Compact, Spacing::Padded] {
+        let mut cache = HistoryLineCache::default();
+        let mut settings = crate::tui::tests::test_app()
+            .info
+            .runtime
+            .history_render_settings(60, DEFAULT_IMAGE_HEIGHT);
+        settings.transcript = Transcript::Chat(spacing);
+        let images = |_: usize, _: &[crate::tui::markdown_image::MarkdownImageSource]| {
+            vec![(0, image.clone())]
+        };
+        let pictures = cache.visible_image_placements(&entries, settings, 0, 60, &images);
+        let [picture] = pictures.as_slice() else {
+            panic!("missing picture")
+        };
+        let lines = cache
+            .measured_lines(&entries, settings, &images)
+            .skip(picture.row)
+            .take(picture.height);
+        assert_eq!(picture.row, usize::from(spacing == Spacing::Padded));
+        assert_eq!(picture.columns.start, 3);
+        assert!(picture.columns.end < settings.width * 3 / 4);
+        for line in lines {
+            assert_eq!(line.width(), picture.columns.end + 2);
+            assert_eq!(
+                line.spans.last().unwrap().style.bg,
+                crate::tui::Theme::command_block().bg
+            );
+        }
+    }
 }

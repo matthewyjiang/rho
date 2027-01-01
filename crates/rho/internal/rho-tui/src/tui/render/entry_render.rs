@@ -9,7 +9,7 @@ pub(in crate::tui) enum TrailingBlank {
 }
 
 impl TrailingBlank {
-    fn is_included(self) -> bool {
+    pub(in crate::tui) fn is_included(self) -> bool {
         match self {
             Self::Include => true,
             Self::Omit => false,
@@ -42,6 +42,28 @@ pub(in crate::tui) fn render_entry(
     )
 }
 
+/// The standard transcript centers live and saved surfaces alike.
+pub(in crate::tui) fn render_surface(
+    view: &crate::tui::surface::SurfaceView,
+    width: usize,
+    max_image_height: u16,
+) -> crate::tui::surface::Block {
+    let inner = padded_content_width(width);
+    let gutter = crate::tui::surface::leading_gutter(inner);
+    let mut block = crate::tui::surface::surface_layout(view, inner, max_image_height);
+    block.lines = block
+        .lines
+        .into_iter()
+        .map(|line| pad_line_with_gutter(line, gutter))
+        .collect();
+    block.pictures = block
+        .pictures
+        .into_iter()
+        .map(|picture| picture.moved(/*rows*/ 0, gutter))
+        .collect();
+    block
+}
+
 /// Render an entry with an optional trailing spacer blank and no leading blank.
 ///
 /// Spacing between transcript blocks comes from each entry's trailing blank.
@@ -58,6 +80,7 @@ pub(in crate::tui) fn render_entry_with_options(
 ) -> RenderedEntry {
     let inner_width = padded_content_width(width);
     let RenderedEntry {
+        decoration_rows,
         mut lines,
         code_blocks,
         image_sources,
@@ -89,17 +112,10 @@ pub(in crate::tui) fn render_entry_with_options(
             .view
             .as_ref()
             .map(|view| {
-                let block =
-                    crate::tui::surface::surface_layout(view, inner_width, max_image_height);
-                let gutter = crate::tui::surface::leading_gutter(inner_width);
-                let pictures = block.pictures.into_iter();
+                let block = render_surface(view, width, max_image_height);
                 RenderedEntry {
                     lines: block.lines,
-                    image_placement: RenderedImagePlacements::new(
-                        pictures
-                            .map(|picture| picture.moved(/*rows*/ 0, gutter))
-                            .collect(),
-                    ),
+                    image_placement: RenderedImagePlacements::new(block.pictures),
                     ..RenderedEntry::default()
                 }
             })
@@ -147,29 +163,19 @@ pub(in crate::tui) fn render_entry_with_options(
             .unwrap_or_default(),
     };
     let mut padded = Vec::with_capacity(lines.len() + usize::from(trailing_blank.is_included()));
-    let gutter = match entry {
-        Entry::Surface(_) => crate::tui::surface::leading_gutter(inner_width),
-        Entry::User(_)
-        | Entry::Assistant(_)
-        | Entry::Said(_)
-        | Entry::Reasoning(_)
-        | Entry::Tool(_)
-        | Entry::Notice(_)
-        | Entry::Changelog(_)
-        | Entry::Alert(_)
-        | Entry::Error(_) => TRANSCRIPT_LEADING_GUTTER,
-    };
-    padded.extend(
-        lines
-            .into_iter()
-            .map(|line| pad_line_with_gutter(line, gutter)),
-    );
+    let gutter = TRANSCRIPT_LEADING_GUTTER;
+    if matches!(entry, Entry::Surface(_)) {
+        padded.extend(lines);
+    } else {
+        padded.extend(lines.into_iter().map(pad_display_line));
+    }
     if trailing_blank.is_included()
         && !matches!(entry, Entry::Said(said) if said.by == crate::tui::bot_talk::Speaker::Quote)
     {
         padded.push(styled_blank_line(width, spacer_style));
     }
     RenderedEntry {
+        decoration_rows,
         lines: padded,
         code_blocks,
         image_placement,

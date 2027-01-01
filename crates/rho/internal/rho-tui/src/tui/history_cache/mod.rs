@@ -10,6 +10,7 @@ mod unmeasured;
 use incremental::IncrementalEntryCache;
 
 use super::{
+    bot_talk::{render as chat, Transcript},
     feed_image::{FeedImage, RenderedImagePlacements},
     history_soft_settings::SoftSettingsDelta,
     markdown_image::MarkdownImageSource,
@@ -62,6 +63,7 @@ pub(in crate::tui) struct CachedCodeBlock {
 /// shift absolute metadata for later entries.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CachedEntry {
+    decoration_rows: Box<[usize]>,
     pub(super) lines: Vec<Line<'static>>,
     pub(super) code_blocks: Vec<CachedCodeBlock>,
     /// Linked paths, by row of `lines`.
@@ -91,8 +93,7 @@ pub(crate) struct HistoryRenderSettings {
     pub width: usize,
     pub max_tool_output_lines: usize,
     pub zen_mode: bool,
-    /// Of a bot's talk, only what was said and how a turn failed.
-    pub only_messages: bool,
+    pub transcript: Transcript,
     pub show_reasoning_output: bool,
     /// Active theme generation so palette switches rebuild styled lines.
     pub theme_generation: u64,
@@ -109,15 +110,18 @@ impl HistoryRenderSettings {
     pub(super) fn hides_entry(self, entry: &Entry) -> bool {
         match entry {
             Entry::Tool(tool) => {
-                (self.zen_mode && !tool.visible_in_zen()) || (self.only_messages && !tool.is_said())
+                (self.zen_mode && !tool.visible_in_zen())
+                    || (self.transcript.only_messages() && !tool.is_said())
             }
             Entry::Reasoning(reasoning) => {
                 self.zen_mode
-                    || self.only_messages
+                    || self.transcript.only_messages()
                     || (!self.show_reasoning_output && reasoning.thought_for.is_none())
             }
             // Its receipt says how the turn ended.
-            Entry::Assistant(assistant) => self.only_messages && assistant.receipt.is_none(),
+            Entry::Assistant(assistant) => {
+                self.transcript.only_messages() && assistant.receipt.is_none()
+            }
             // A surface stays in zen mode: the user is asked to act on it.
             Entry::Surface(surface) => surface.view.is_none(),
             Entry::User(_)
@@ -135,7 +139,7 @@ impl HistoryRenderSettings {
         self.width != previous.width
             || self.theme_generation != previous.theme_generation
             || self.path_icons != previous.path_icons
-            || self.only_messages != previous.only_messages
+            || self.transcript != previous.transcript
     }
 }
 
@@ -325,6 +329,15 @@ impl HistoryLineCache {
             .get(index)
             .filter(|range| range.contains(&line))?;
         Some((index.saturating_add(self.measured_from), range.start))
+    }
+
+    pub(super) fn is_decoration(&self, row: usize) -> bool {
+        let index = self.entry_ranges.partition_point(|range| range.end <= row);
+        self.entries.get(index).is_some_and(|entry| {
+            entry
+                .decoration_rows
+                .contains(&(row - self.entry_ranges[index].start))
+        })
     }
 
     /// Every measured transcript row in paint order, after bringing the cache
@@ -790,7 +803,7 @@ fn render_cache_entry(
 ) -> CachedEntry {
     let entry = &entries[entry_index];
     let substitute = if settings.hides_entry(entry) {
-        if settings.only_messages {
+        if settings.transcript.only_messages() {
             return CachedEntry::default();
         }
         let Some(summary) =
@@ -806,17 +819,20 @@ fn render_cache_entry(
             Entry::Reasoning(reasoning) if !settings.show_reasoning_output => reasoning
                 .thought_for
                 .map(|duration| Entry::Reasoning(super::ReasoningEntry::summary_only(duration))),
-            Entry::Assistant(assistant) if settings.only_messages => assistant
+            Entry::Assistant(assistant) if settings.transcript.only_messages() => assistant
                 .receipt
                 .map(|receipt| Entry::Assistant(super::AssistantEntry::receipt_only(receipt))),
             // The details show the text itself, just above.
-            Entry::Said(said) if !settings.only_messages => said.note_only().map(Entry::Said),
+            Entry::Said(said) if !settings.transcript.only_messages() => {
+                said.note_only().map(Entry::Said)
+            }
             _ => None,
         }
     };
     let entry = substitute.as_ref().unwrap_or(entry);
     let is_last = entry_index + 1 == entries.len();
-    let has_trailing_blank = !(open_stream_tail && is_last);
+    let joined = matches!(settings.transcript, Transcript::Chat(spacing) if chat::joined(entry, entries.get(entry_index + 1), spacing));
+    let has_trailing_blank = !(joined || open_stream_tail && is_last);
     let trailing_blank = if has_trailing_blank {
         TrailingBlank::Include
     } else {
@@ -825,26 +841,37 @@ fn render_cache_entry(
     // Live content links once it ends, when the files it names exist.
     let live = (open_stream_tail && is_last) || entry.is_running_tool();
     let mut linker = links::entry_linker(paths.as_deref().filter(|_| !live), settings);
-    let mut rendered = render_entry_with_options(
-        entry,
-        settings.width,
-        settings.max_tool_output_lines,
-        settings.max_image_height,
-        trailing_blank,
-        &mut linker,
-    );
+    let load_images = |rendered: &mut RenderedEntry, width| {
+        if !rendered.image_sources.is_empty() {
+            let images = image_resolver(entry_index, &rendered.image_sources);
+            apply_markdown_images(rendered, &images, width, settings.max_image_height);
+        }
+    };
+    let rendered = match settings.transcript {
+        Transcript::Chat(spacing) => chat::render_entry(
+            entry,
+            settings,
+            spacing,
+            trailing_blank,
+            &mut linker,
+            load_images,
+        ),
+        Transcript::Channel | Transcript::Standard => {
+            let mut rendered = render_entry_with_options(
+                entry,
+                settings.width,
+                settings.max_tool_output_lines,
+                settings.max_image_height,
+                trailing_blank,
+                &mut linker,
+            );
+            load_images(&mut rendered, settings.width);
+            rendered
+        }
+    };
     let unlinked_paths = linker.into_unlinked();
     if let Some(paths) = paths {
         paths.want(unlinked_paths.iter().map(String::as_str));
-    }
-    if !rendered.image_sources.is_empty() {
-        let images = image_resolver(entry_index, &rendered.image_sources);
-        apply_markdown_images(
-            &mut rendered,
-            &images,
-            settings.width,
-            settings.max_image_height,
-        );
     }
     // Height only moves with the budget when a real placement (or tool image)
     // is reserved. Unloaded markdown placeholders stay one row tall.
@@ -887,6 +914,7 @@ fn render_cache_entry(
             settings.width,
             content_line_count,
         ),
+        decoration_rows: rendered.decoration_rows,
         lines: rendered.lines,
         code_blocks,
         links: rendered.links,

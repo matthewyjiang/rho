@@ -640,7 +640,7 @@ impl App {
             }
         };
         ActivityStatus::from_parent_and_background(
-            self.loading_active()
+            (self.loading_active() && !self.bot_typing())
                 .then(|| (phase, retry, self.turn.tool_calls().running_calls())),
             BackgroundCounts {
                 agents: self.agent_rail.counts(),
