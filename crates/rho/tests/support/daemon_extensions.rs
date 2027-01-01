@@ -1,3 +1,6 @@
+#[path = "daemon_extension_installs.rs"]
+mod installs;
+
 use super::sessions::{settled, settled_job, Sandbox};
 use pretty_assertions::assert_eq;
 use serde_json::json;

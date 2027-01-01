@@ -13,30 +13,17 @@
 use std::{
     ffi::OsStr,
     path::{Component, Path, PathBuf},
-    process::Command,
 };
 
 use super::{contain, state::GitRecord};
-use crate::git::{forbid_prompts, SshCommand};
+use crate::git_source::Checkout;
+pub use crate::git_source::GitPrompts;
 
 /// URL prefixes `git` may fetch from. Other schemes are rejected.
 const REMOTE_PREFIXES: &[&str] = &["https://", "http://", "ssh://", "git://", "file://", "git@"];
 
 /// Hosts whose browser links parse as `<owner>/<repo>[/tree/<ref>[/<path>]]`.
 const GITHUB_HOSTS: &[&str] = &["github.com", "www.github.com"];
-
-/// Whether `git` may ask the user for credentials or to trust a host key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GitPrompts {
-    /// Through the terminal, as `rho plugins` in a shell lets it.
-    Terminal,
-    /// Never: git and the ssh it runs fail instead of asking, on a terminal or
-    /// through an askpass program or credential manager window
-    /// ([`forbid_prompts`]). The daemon fetches this way, so a login prompt
-    /// can neither stop git on the terminal that started the daemon nor wait
-    /// on a dialog nobody is watching.
-    Never,
-}
 
 /// Where `rho plugins install` reads a package from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -322,17 +309,6 @@ fn decode_segment(segment: &str) -> anyhow::Result<String> {
         .map_err(|_| anyhow::anyhow!("GitHub URL segment `{segment}` is not valid UTF-8"))
 }
 
-/// A shallow checkout of one commit in a temporary directory.
-///
-/// The `.git` directory is removed after checkout so package copies never
-/// carry repository metadata. Everything is deleted on drop.
-pub(crate) struct Checkout {
-    /// Owns `repo` and the empty hooks directory beside it.
-    _dir: tempfile::TempDir,
-    repo: PathBuf,
-    pub(crate) commit: String,
-}
-
 impl Checkout {
     /// Package directory inside the checkout, contained after resolving symlinks.
     pub(crate) fn package_dir(&self, source: &GitSource) -> anyhow::Result<PathBuf> {
@@ -351,131 +327,14 @@ impl Checkout {
     }
 }
 
-/// Shallow-fetch `source` and check out its commit.
-///
-/// Git runs with an empty template and hooks directory, so user-level
-/// `post-checkout` hooks (which can act on repository config such as
-/// `.pre-commit-config.yaml`) never run against fetched content.
-pub(crate) fn fetch(source: &GitSource, prompts: GitPrompts) -> anyhow::Result<Checkout> {
-    let dir = tempfile::Builder::new().prefix("rho-plugin-").tempdir()?;
-    let no_hooks = dir.path().join("no-hooks");
-    let repo = dir.path().join("repo");
-    std::fs::create_dir(&no_hooks)?;
-    std::fs::create_dir(&repo)?;
-    let mut git = Git {
-        repo: &repo,
-        no_hooks: &no_hooks,
-        prompts: None,
-    };
-    let template = format!("--template={}", no_hooks.display());
-    git.run(&["init", "--quiet", &template])?;
-    git.prompts = match prompts {
-        GitPrompts::Terminal => None,
-        GitPrompts::Never => Some(git.ssh_command()?),
-    };
-    let target = source.git_ref.as_deref().unwrap_or("HEAD");
-    git.run(&[
-        "fetch",
-        "--quiet",
-        "--depth",
-        "1",
-        "--",
-        source.url(),
-        target,
-    ])
-    .map_err(|error| anyhow::anyhow!("could not fetch {}: {error}", source.describe()))?;
-    git.run(&[
-        "-c",
-        "advice.detachedHead=false",
-        "checkout",
-        "--quiet",
-        "FETCH_HEAD",
-    ])?;
-    let commit = git.run(&["rev-parse", "HEAD"])?;
-    std::fs::remove_dir_all(repo.join(".git"))?;
-    Ok(Checkout {
-        _dir: dir,
-        repo,
-        commit,
-    })
+pub(super) fn fetch(source: &GitSource, prompts: GitPrompts) -> anyhow::Result<Checkout> {
+    crate::git_source::fetch(source.url(), source.git_ref.as_deref(), prompts)
+        .map_err(|error| anyhow::anyhow!("could not fetch {}: {error}", source.describe()))
 }
 
 /// Abbreviated commit for display.
 pub fn short_commit(commit: &str) -> &str {
     commit.get(..12).unwrap_or(commit)
-}
-
-/// `git` confined to one temporary repository with hooks disabled.
-struct Git<'a> {
-    repo: &'a Path,
-    no_hooks: &'a Path,
-    /// Set to forbid prompts ([`GitPrompts::Never`]), with whose ssh
-    /// command runs.
-    prompts: Option<SshCommand>,
-}
-
-impl Git<'_> {
-    /// `git -C <repo> <args>`, as [`Git::run`] runs it.
-    fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new("git");
-        for name in crate::git::LOCATION_ENV {
-            command.env_remove(name);
-        }
-        if let Some(ssh) = self.prompts {
-            forbid_prompts(&mut command, ssh);
-        }
-        command
-            .arg("-C")
-            .arg(self.repo)
-            .arg("-c")
-            .arg(format!("core.hooksPath={}", self.no_hooks.display()))
-            .args(args);
-        command
-    }
-
-    /// Whose ssh command git would run: the user's when their environment
-    /// or git configuration sets one.
-    fn ssh_command(&self) -> anyhow::Result<SshCommand> {
-        if crate::git::SSH_COMMAND_ENV
-            .iter()
-            .any(|name| std::env::var_os(name).is_some())
-        {
-            return Ok(SshCommand::UserConfigured);
-        }
-        let output = self
-            .command(&crate::git::SSH_COMMAND_CONFIG)
-            .output()
-            .map_err(spawn_error)?;
-        SshCommand::from_config_exit(output.status.code()).ok_or_else(|| {
-            anyhow::anyhow!(
-                "git config failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )
-        })
-    }
-
-    /// Run `git -C <repo> <args>` and return trimmed stdout.
-    fn run(&self, args: &[&str]) -> anyhow::Result<String> {
-        let output = self.command(args).output().map_err(spawn_error)?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            anyhow::bail!(
-                "git {} failed: {}",
-                args.first().copied().unwrap_or_default(),
-                stderr.trim()
-            );
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-    }
-}
-
-fn spawn_error(error: std::io::Error) -> anyhow::Error {
-    match error.kind() {
-        std::io::ErrorKind::NotFound => {
-            anyhow::anyhow!("git is not installed; install git to use repository plugin sources")
-        }
-        _ => anyhow::anyhow!("could not run git: {error}"),
-    }
 }
 
 #[cfg(test)]

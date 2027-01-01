@@ -11,8 +11,9 @@ use super::{
     inspect_source, install_validated, managed_root, package_exists, place, resolve_named_package,
     BrokenManifest, InstallMode, ManageError, ManagedPackage, NamedPlugin, SourcePackage,
 };
+use crate::git_source::Checkout;
 use crate::plugins::{
-    git_source::{self, Checkout, GitPrompts, GitSource},
+    git_source::{self, GitPrompts, GitSource},
     state::{
         project_plugins_root, same_location, user_plugins_root, InstallRecord, PluginScope,
         PluginStateStore,

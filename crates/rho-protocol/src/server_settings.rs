@@ -551,6 +551,22 @@ pub trait SettingsService: Send + Sync {
         unsupported(EXTENSIONS_LIST)
     }
 
+    /// Resolve a change for review without installing or removing files. See [`EXTENSIONS_PREPARE`].
+    fn prepare_extension(
+        &self,
+        _params: ExtensionsPrepareParams,
+    ) -> impl Future<Output = Result<ExtensionsPrepareResponse, RpcError>> + Send {
+        unsupported(EXTENSIONS_PREPARE)
+    }
+
+    /// Apply the confirmed change only if it still matches the review. See [`EXTENSIONS_APPLY`].
+    fn apply_extension(
+        &self,
+        _params: ExtensionsApplyParams,
+    ) -> impl Future<Output = Result<ExtensionsListResponse, RpcError>> + Send {
+        unsupported(EXTENSIONS_APPLY)
+    }
+
     /// Approve only the reviewed revision or revoke approval. See [`EXTENSIONS_SET_ENABLED`].
     fn set_extension_enabled(
         &self,

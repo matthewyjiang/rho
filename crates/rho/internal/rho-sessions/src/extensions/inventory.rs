@@ -13,7 +13,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Scope {
     User,
     Project,
@@ -23,6 +23,8 @@ pub struct Entry {
     pub id: String,
     pub(super) ambiguous: bool,
     pub path: PathBuf,
+    pub install: Option<rho_protocol::ExtensionInstall>,
+    pub(super) receipt: PathBuf,
     pub status: Status,
     pub definition: Option<Definition>,
     pub pending: Vec<String>,
@@ -40,16 +42,7 @@ pub fn inventory(cwd: &Path) -> Result<Vec<Entry>> {
 }
 
 pub(super) fn inspect(home: &Path, cwd: Option<&Path>) -> Result<Vec<Entry>> {
-    let mut entries = Roots::new(home, cwd)?.candidates()?;
-    for entry in &mut entries {
-        if matches!(entry.status, Status::Invalid(_)) {
-            continue;
-        }
-        if let Err(error) = entry.review() {
-            entry.status = Status::Invalid(error.to_string());
-        }
-    }
-    Ok(entries)
+    Roots::new(home, cwd)?.inspect()
 }
 
 pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
@@ -85,6 +78,7 @@ impl Entry {
 
     fn review(&mut self) -> Result<()> {
         let (digest, definition) = self.read()?;
+        self.install = super::install::recorded_source(&self.receipt, digest);
         let grant = self.grant_bytes()?;
         if let Some(bytes) = &grant {
             self.status = Grant::status(self.scope, bytes, digest, &definition);
@@ -199,7 +193,7 @@ impl Active {
 }
 
 impl Scope {
-    fn prefix(self) -> &'static str {
+    pub(super) fn prefix(self) -> &'static str {
         match self {
             Self::User => "user",
             Self::Project => "project",
@@ -207,39 +201,92 @@ impl Scope {
     }
 }
 
-struct Roots {
-    dirs: Vec<(Scope, PathBuf, PathBuf)>,
+pub(super) struct Root {
+    pub scope: Scope,
+    pub dir: PathBuf,
+    settings: PathBuf,
+    receipts: PathBuf,
     grants: PathBuf,
 }
 
+impl Root {
+    pub fn grant(&self, name: &str) -> PathBuf {
+        let key = hex::encode(Sha256::digest(
+            self.dir.join(name).as_os_str().as_encoded_bytes(),
+        ));
+        self.grants.join(key)
+    }
+    pub fn settings(&self, name: &str) -> PathBuf {
+        self.settings.join(format!("{name}.toml"))
+    }
+    pub fn receipt(&self, name: &str) -> PathBuf {
+        self.receipts.join(format!("{name}.json"))
+    }
+}
+
+pub(super) struct Roots {
+    locations: Vec<Root>,
+    pub project: Option<PathBuf>,
+}
+
 impl Roots {
-    fn new(home: &Path, cwd: Option<&Path>) -> Result<Self> {
+    pub(super) fn new(home: &Path, cwd: Option<&Path>) -> Result<Self> {
         let home = match home.canonicalize() {
             Ok(home) => home,
             Err(error) if error.kind() == ErrorKind::NotFound => std::path::absolute(home)?,
             Err(error) => return Err(error.into()),
         };
-        let settings = home.join("extension-settings");
-        let mut roots = vec![(Scope::User, home.join("extensions"), settings.join("user"))];
+        let root = |scope: Scope, dir: PathBuf, key: PathBuf| Root {
+            scope,
+            dir,
+            settings: home.join("extension-settings").join(&key),
+            receipts: home.join("extension-installs").join(key),
+            grants: home.join("extension-grants").join(scope.prefix()),
+        };
+        let mut roots = vec![root(Scope::User, home.join("extensions"), "user".into())];
+        let mut project_root = None;
         if let Some(project) = cwd
             .and_then(known_project_root)
             .and_then(|p| p.canonicalize().ok())
         {
             let dir = project.join(".rho/extensions");
-            if dir != roots[0].1 {
+            if dir != roots[0].dir {
                 let key = hex::encode(Sha256::digest(project.as_os_str().as_encoded_bytes()));
-                roots.push((Scope::Project, dir, settings.join("project").join(key)));
+                roots.push(root(Scope::Project, dir, Path::new("project").join(key)));
+                project_root = Some(project);
             }
         }
         Ok(Self {
-            dirs: roots,
-            grants: home.join("extension-grants"),
+            locations: roots,
+            project: project_root,
         })
     }
+
+    pub(super) fn for_scope(&self, scope: Scope) -> Result<&Root> {
+        self.locations
+            .iter()
+            .find(|r| r.scope == scope)
+            .context("no project extension directory for this workspace")
+    }
+
+    pub(super) fn inspect(&self) -> Result<Vec<Entry>> {
+        let mut entries = self.candidates()?;
+        for entry in &mut entries {
+            if matches!(entry.status, Status::Invalid(_)) {
+                continue;
+            }
+            if let Err(error) = entry.review() {
+                entry.status = Status::Invalid(error.to_string());
+            }
+        }
+        Ok(entries)
+    }
+
     fn candidates(&self) -> Result<Vec<Entry>> {
         let mut entries = BTreeMap::<String, Entry>::new();
-        for (scope, root, settings) in &self.dirs {
-            let scope = *scope;
+        for location in &self.locations {
+            let root = &location.dir;
+            let scope = location.scope;
             let files = match fs::read_dir(root) {
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
                 result => result?,
@@ -291,10 +338,7 @@ impl Roots {
                 let id = format!("{prefix}/{name}");
                 // Both layouts have the same ID. Disable must revoke either layout,
                 // even when both are present and activation is refused.
-                let key = hex::encode(Sha256::digest(
-                    root.join(name).as_os_str().as_encoded_bytes(),
-                ));
-                let grant = self.grants.join(prefix).join(key);
+                let grant = location.grant(name);
                 // The user directory is scanned before the project directory.
                 let user = match scope {
                     Scope::User => None,
@@ -311,7 +355,9 @@ impl Roots {
                     status: error.map_or(Status::Disabled, Status::Invalid),
                     definition: None,
                     pending,
-                    settings_path: settings.join(format!("{name}.toml")),
+                    settings_path: location.settings(name),
+                    receipt: location.receipt(name),
+                    install: None,
                     settings: None,
                     grant,
                     scope,

@@ -204,7 +204,7 @@
         "crates/rho/internal/rho-git/src/git/reading.rs",
         "crates/rho/internal/rho-git/src/git/test_git.rs",
         "crates/rho/internal/rho-git/src/checkout.rs",
-        "crates/rho/internal/rho-sessions/src/plugins/git_source.rs",
+        "crates/rho/internal/rho-sessions/src/git_source.rs",
         "crates/rho/internal/rho-daemon/src/app/daemon_host/machine_test_support.rs",
         "crates/rho/internal/rho-daemon/src/app/daemon_host/sessions/test_sessions.rs"
       ],

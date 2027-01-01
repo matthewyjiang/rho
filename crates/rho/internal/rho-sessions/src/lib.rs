@@ -23,6 +23,7 @@ pub mod error_causes;
 pub mod export;
 pub mod extensions;
 pub mod frontmatter;
+mod git_source;
 mod history_message;
 pub mod hooks;
 pub mod keybindings;

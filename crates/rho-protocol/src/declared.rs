@@ -270,6 +270,9 @@ const NEEDS_ANSWER: &[&str] = &[
     // its saved key stays, and the next session sends the key there; a
     // forge's names a program the daemon runs.
     CONFIG_TABLE_SET,
+    // Preparing a change can fetch Git sources or read arbitrary local paths.
+    EXTENSIONS_APPLY,
+    EXTENSIONS_PREPARE,
     // An extension may run programs as the user before command approval.
     EXTENSIONS_SET_ENABLED,
     EXTENSIONS_SET_SETTING,

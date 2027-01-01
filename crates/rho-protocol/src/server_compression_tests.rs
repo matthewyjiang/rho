@@ -220,6 +220,8 @@ fn credential_bearing_messages_are_sealed() {
     let cases = [
         ("rho/auth/list", None, CompressionContext::Sealed),
         (EXTENSIONS_LIST, None, CompressionContext::Sealed),
+        (EXTENSIONS_PREPARE, None, CompressionContext::Sealed),
+        (EXTENSIONS_APPLY, None, CompressionContext::Sealed),
         (EXTENSIONS_SET_ENABLED, None, CompressionContext::Sealed),
         (EXTENSIONS_SET_SETTING, None, CompressionContext::Sealed),
         ("rho/host/info", None, CompressionContext::Sealed),

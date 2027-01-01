@@ -4,11 +4,13 @@ mod check;
 mod definition;
 mod engine;
 mod grant;
+mod install;
 mod inventory;
 mod log;
 mod management;
 mod run;
 mod settings;
+mod source;
 
 use crate::session_secrets::SecretFilter;
 use anyhow::Result;
@@ -16,6 +18,7 @@ pub use check::{check, Sample};
 pub use definition::Definition;
 use engine::{Loaded, DEADLINE};
 pub use grant::Status;
+pub use install::{apply_install, prepare};
 pub use inventory::{inventory, set_enabled, Entry};
 pub use management::{apply, list, set_setting};
 use rho_tools::{

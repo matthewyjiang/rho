@@ -11,8 +11,7 @@ use rho_protocol::{
 };
 use std::path::Path;
 
-fn entries(workspace: Option<&Path>) -> Result<Vec<Entry>> {
-    let home = rho_other_agents::paths::rho_dir()?;
+pub(super) fn workspace_dir(workspace: Option<&Path>) -> Result<Option<&Path>> {
     if let Some(path) = workspace {
         ensure!(
             path.is_absolute(),
@@ -23,21 +22,31 @@ fn entries(workspace: Option<&Path>) -> Result<Vec<Entry>> {
         } else {
             // A resumed session can outlive its worktree. Never resolve a
             // missing directory to a surviving ancestor's project.
-            return inventory::inspect(&home, /*cwd*/ None);
+            return Ok(None);
         }
     }
-    inventory::inspect(&home, workspace)
+    Ok(workspace)
+}
+
+fn roots(workspace: Option<&Path>) -> Result<inventory::Roots> {
+    inventory::Roots::new(
+        &rho_other_agents::paths::rho_dir()?,
+        workspace_dir(workspace)?,
+    )
 }
 
 pub fn list(workspace: Option<&Path>) -> Result<ExtensionsListResponse> {
-    Ok(ExtensionsListResponse::new(
-        entries(workspace)?.into_iter().map(wire_entry).collect(),
-    ))
+    let roots = roots(workspace)?;
+    let mut response =
+        ExtensionsListResponse::new(roots.inspect()?.into_iter().map(wire_entry).collect());
+    response.project = roots.project;
+    Ok(response)
 }
 
 pub fn apply(params: ExtensionsSetEnabledParams) -> Result<ExtensionsListResponse> {
     let workspace = params.workspace.as_deref();
-    let entry = entries(workspace)?
+    let entry = roots(workspace)?
+        .inspect()?
         .into_iter()
         .find(|entry| entry.id == params.id)
         .with_context(|| format!("unknown extension {:?}", params.id))?;
@@ -56,12 +65,17 @@ pub fn set_setting(
     params: rho_protocol::ExtensionsSetSettingParams,
 ) -> Result<ExtensionsListResponse> {
     let workspace = params.workspace.clone();
-    let entry = entries(workspace.as_deref())?
+    let entry = roots(workspace.as_deref())?
+        .inspect()?
         .into_iter()
         .find(|entry| entry.id == params.id)
         .with_context(|| format!("unknown extension {:?}", params.id))?;
     super::settings::save(&entry, params)?;
     list(workspace.as_deref())
+}
+
+pub(super) fn wire_definition(d: super::Definition) -> ExtensionDefinition {
+    ExtensionDefinition::new(d.name, d.description, d.version, d.api, d.runs, d.writes)
 }
 
 fn wire_entry(entry: Entry) -> ExtensionEntry {
@@ -84,14 +98,13 @@ fn wire_entry(entry: Entry) -> ExtensionEntry {
             ExtensionStatus::PermissionsChanged { runs, writes }
         }
     };
-    let definition = entry.definition.map(|d| {
-        ExtensionDefinition::new(d.name, d.description, d.version, d.api, d.runs, d.writes)
-    });
+    let definition = entry.definition.map(wire_definition);
     let mut wire = ExtensionEntry::new(entry.id, display_name, origin, status);
     wire.path = Some(entry.path);
     wire.definition = definition;
     wire.pending = entry.pending;
     wire.settings = entry.settings;
+    wire.install = entry.install;
     wire.revision = entry.revision;
     wire
 }

@@ -150,6 +150,8 @@ pub(crate) enum ServiceCall {
     WriteAgentFile(AgentsFileSetParams),
     DeleteAgentFile(AgentsFileDeleteParams),
     ListExtensions(ExtensionsListParams),
+    PrepareExtension(ExtensionsPrepareParams),
+    ApplyExtension(ExtensionsApplyParams),
     SetExtensionEnabled(ExtensionsSetEnabledParams),
     SetExtensionSetting(ExtensionsSetSettingParams),
     ListPlugins(PluginsListParams),
@@ -373,6 +375,10 @@ impl ServiceCall {
                 decode_params::<AgentsFileDelete>(params).map(Self::DeleteAgentFile)
             }
             EXTENSIONS_LIST => decode_params::<ExtensionsList>(params).map(Self::ListExtensions),
+            EXTENSIONS_PREPARE => {
+                decode_params::<ExtensionsPrepare>(params).map(Self::PrepareExtension)
+            }
+            EXTENSIONS_APPLY => decode_params::<ExtensionsApply>(params).map(Self::ApplyExtension),
             EXTENSIONS_SET_ENABLED => {
                 decode_params::<ExtensionsSetEnabled>(params).map(Self::SetExtensionEnabled)
             }
@@ -508,6 +514,8 @@ impl ServiceCall {
             | Self::WriteAgentFile(_)
             | Self::DeleteAgentFile(_)
             | Self::ListExtensions(_)
+            | Self::PrepareExtension(_)
+            | Self::ApplyExtension(_)
             | Self::SetExtensionEnabled(_)
             | Self::SetExtensionSetting(_)
             | Self::ListPlugins(_)
@@ -809,6 +817,12 @@ impl ServiceCall {
             }
             Self::ListExtensions(params) => {
                 answer::<ExtensionsList, _>(|| service.list_extensions(params))
+            }
+            Self::PrepareExtension(params) => {
+                answer::<ExtensionsPrepare, _>(|| service.prepare_extension(params))
+            }
+            Self::ApplyExtension(params) => {
+                answer::<ExtensionsApply, _>(|| service.apply_extension(params))
             }
             Self::SetExtensionEnabled(params) => {
                 answer::<ExtensionsSetEnabled, _>(|| service.set_extension_enabled(params))

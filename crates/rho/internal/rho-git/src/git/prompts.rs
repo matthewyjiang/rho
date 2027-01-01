@@ -55,6 +55,14 @@ impl SshCommand {
 /// the ssh command. Credential helpers still answer from what they stored.
 /// A tokio command passes its `as_std_mut()`.
 pub fn forbid_prompts(command: &mut Command, ssh: SshCommand) {
+    forbid_prompt_env(command, ssh);
+    #[cfg(unix)]
+    rho_tools::process_session::start_new_session(command);
+}
+
+/// The environment and Git options of [`forbid_prompts`] for callers whose
+/// process supervisor already starts the child in a new session.
+pub fn forbid_prompt_env(command: &mut Command, ssh: SshCommand) {
     for name in PROMPT_ENV {
         command.env_remove(name);
     }
@@ -69,6 +77,4 @@ pub fn forbid_prompts(command: &mut Command, ssh: SshCommand) {
         }
         SshCommand::UserConfigured => {}
     }
-    #[cfg(unix)]
-    rho_tools::process_session::start_new_session(command);
 }

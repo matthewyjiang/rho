@@ -8099,6 +8099,75 @@
       ],
       "description": "Who wrote a [`SearchExcerpt`]'s message."
     },
+    "ExtensionAction": {
+      "anyOf": [
+        {
+          "properties": {
+            "git_ref": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "add",
+              "type": "string"
+            },
+            "origin": {
+              "$ref": "#/$defs/ExtensionOrigin"
+            },
+            "path": {
+              "description": "Selector within the repository, including a name returned by `select`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "description": "Local path, extension name, repository shorthand or Git URL.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "origin"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "description": "Scoped identifier of a managed entry in the listing.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "A requested change, resolved on the daemon's machine."
+    },
     "ExtensionDefinition": {
       "description": "Metadata and permissions declared by the current revision.",
       "properties": {
@@ -8160,6 +8229,17 @@
           "description": "Scoped identifier, e.g. `user/rtk` or `project/rtk`.",
           "type": "string"
         },
+        "install": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExtensionInstall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present only for managed copies. Hand-installed extensions cannot be removed by RPC."
+        },
         "origin": {
           "$ref": "#/$defs/ExtensionOrigin"
         },
@@ -8208,6 +8288,44 @@
       ],
       "type": "object"
     },
+    "ExtensionInstall": {
+      "description": "Provenance of a managed copy, not a grant to run it.",
+      "properties": {
+        "commit": {
+          "description": "Resolved commit for a Git source.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "git_ref": {
+          "description": "Requested Git ref, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Selector within the repository.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "script_changed": {
+          "description": "The current script is not the one added from this source.",
+          "type": "boolean"
+        },
+        "source": {
+          "description": "Canonical local path or credential-free repository URL.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
     "ExtensionOrigin": {
       "anyOf": [
         {
@@ -8224,6 +8342,42 @@
         }
       ],
       "description": "Where the daemon found the extension."
+    },
+    "ExtensionReview": {
+      "description": "The exact copy and destination to show before asking for confirmation.",
+      "properties": {
+        "definition": {
+          "$ref": "#/$defs/ExtensionDefinition"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "install": {
+          "$ref": "#/$defs/ExtensionInstall"
+        },
+        "revision": {
+          "description": "Opaque token for [`EXTENSIONS_APPLY`], not an approval revision.",
+          "type": "string"
+        },
+        "settings_path": {
+          "description": "Settings file left in place on removal, if present.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "destination",
+        "install",
+        "definition",
+        "revision"
+      ],
+      "type": "object"
     },
     "ExtensionSetting": {
       "description": "A declared setting and its saved override, if any.",
@@ -8461,6 +8615,23 @@
       ],
       "description": "Only [`Self::Enabled`] means the current revision is approved."
     },
+    "ExtensionsApplyParams": {
+      "description": "Params of [`EXTENSIONS_APPLY`]. If the review is stale, prepare and confirm again.",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/ExtensionsPrepareParams",
+          "description": "The exact request that produced the confirmed review."
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "request",
+        "revision"
+      ],
+      "type": "object"
+    },
     "ExtensionsListParams": {
       "description": "Params of [`EXTENSIONS_LIST`].",
       "properties": {
@@ -8475,19 +8646,99 @@
       "type": "object"
     },
     "ExtensionsListResponse": {
-      "description": "Result of [`EXTENSIONS_LIST`], [`EXTENSIONS_SET_ENABLED`] and [`EXTENSIONS_SET_SETTING`].",
+      "description": "Result of [`EXTENSIONS_LIST`], [`EXTENSIONS_APPLY`], [`EXTENSIONS_SET_ENABLED`] and [`EXTENSIONS_SET_SETTING`].",
       "properties": {
         "entries": {
           "items": {
             "$ref": "#/$defs/ExtensionEntry"
           },
           "type": "array"
+        },
+        "project": {
+          "description": "Real project root for project installs, absent when only user scope exists.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "entries"
       ],
       "type": "object"
+    },
+    "ExtensionsPrepareParams": {
+      "description": "Params of [`EXTENSIONS_PREPARE`].",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ExtensionAction"
+        },
+        "workspace": {
+          "description": "Absolute directory on the daemon's machine for project scope and relative sources.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "ExtensionsPrepareResponse": {
+      "anyOf": [
+        {
+          "description": "Prepare again with the chosen name in the add action's `path`.",
+          "properties": {
+            "kind": {
+              "const": "select",
+              "type": "string"
+            },
+            "names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "names"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "review",
+              "type": "string"
+            },
+            "preview": {
+              "$ref": "#/$defs/ExtensionReview"
+            }
+          },
+          "required": [
+            "kind",
+            "preview"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Result of [`EXTENSIONS_PREPARE`]. Only a review can be confirmed."
     },
     "ExtensionsSetEnabledParams": {
       "description": "Params of [`EXTENSIONS_SET_ENABLED`].",
@@ -36820,12 +37071,28 @@
         "$ref": "#/$defs/VouchedPairing"
       }
     },
+    "rho/extensions/apply": {
+      "params": {
+        "$ref": "#/$defs/ExtensionsApplyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ExtensionsListResponse"
+      }
+    },
     "rho/extensions/list": {
       "params": {
         "$ref": "#/$defs/ExtensionsListParams"
       },
       "result": {
         "$ref": "#/$defs/ExtensionsListResponse"
+      }
+    },
+    "rho/extensions/prepare": {
+      "params": {
+        "$ref": "#/$defs/ExtensionsPrepareParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ExtensionsPrepareResponse"
       }
     },
     "rho/extensions/setEnabled": {

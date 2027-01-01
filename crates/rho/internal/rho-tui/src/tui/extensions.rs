@@ -1,13 +1,18 @@
 //! `/extensions` uses the session's daemon, including before the first prompt.
 //! A response belongs to one opening of the picker, not a later visit.
 
+mod install;
 mod pages;
 mod settings;
 
 use rho_daemon_link::daemon_client::Daemon;
 use rho_protocol::{
-    methods::{ExtensionsList, ExtensionsSetEnabled, ExtensionsSetSetting},
-    ExtensionsListParams, ExtensionsListResponse, ExtensionsSetEnabledParams,
+    methods::{
+        ExtensionsApply, ExtensionsList, ExtensionsPrepare, ExtensionsSetEnabled,
+        ExtensionsSetSetting,
+    },
+    ExtensionsListParams, ExtensionsListResponse, ExtensionsPrepareParams,
+    ExtensionsPrepareResponse, ExtensionsSetEnabledParams,
 };
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -18,6 +23,7 @@ use super::{
     daemon_requests::{on_connection, Target, LOST},
     App, ComposerMode, Entry, InlineChoicePending, UiPicker,
 };
+pub(super) use install::Input;
 pub(super) use pages::Page;
 pub(super) use settings::Edit;
 
@@ -48,15 +54,23 @@ impl Change {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Request {
     List(ExtensionsListParams),
+    Prepare(ExtensionsPrepareParams),
+    Apply(Box<install::Apply>),
     Set(Change),
     Setting(Box<Edit>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Response {
+    Prepared(ExtensionsPrepareResponse),
+    List(ExtensionsListResponse),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Update {
     ticket: Uuid,
     request: Request,
-    result: Result<ExtensionsListResponse, String>,
+    result: Result<Response, String>,
 }
 
 impl Request {
@@ -69,10 +83,17 @@ impl Request {
         let request = &self;
         let answer = on_connection(target, daemon, |link| async move {
             match request {
+                Self::Prepare(params) => {
+                    return ask_on::<ExtensionsPrepare>(&link, params)
+                        .await
+                        .map(Response::Prepared)
+                }
+                Self::Apply(apply) => ask_on::<ExtensionsApply>(&link, &apply.params).await,
                 Self::List(params) => ask_on::<ExtensionsList>(&link, params).await,
                 Self::Setting(edit) => ask_on::<ExtensionsSetSetting>(&link, &edit.params).await,
                 Self::Set(change) => ask_on::<ExtensionsSetEnabled>(&link, &change.params).await,
             }
+            .map(Response::List)
         })
         .await;
         let result = match answer {
@@ -88,11 +109,14 @@ impl Request {
 
     fn failure(&self, error: &str) -> Entry {
         let action = match self {
+            Self::Prepare(_) => "check extension".to_owned(),
+            Self::Apply(apply) if apply.adding() => "add extension".to_owned(),
+            Self::Apply(_) => "remove extension".to_owned(),
             Self::List(_) => "load extensions".to_owned(),
             Self::Setting(edit) => format!("save {}", edit.params.key.escape_debug()),
             Self::Set(change) => format!("{} extension {}", change.verb(), change.name),
         };
-        Entry::Error(format!("could not {action}: {error}"))
+        Entry::Error(format!("could not {action}: {}", settings::plain(error)))
     }
 }
 
@@ -114,28 +138,41 @@ impl App {
             self.insert_entry(&request.failure(&error.to_string()));
             return;
         }
-        let loading = match request {
+        let loading = match &request {
+            Request::Prepare(_) => "Checking extension…",
+            Request::Apply(apply) if apply.adding() => "Adding extension…",
+            Request::Apply(_) => "Removing extension…",
             Request::List(_) => "Loading extensions…",
             Request::Set(change) if change.params.enabled => "Turning on…",
             Request::Set(_) => "Turning off…",
             Request::Setting(_) => "Saving…",
         };
-        self.input_ui.set_composer(ComposerMode::Picker(
-            UiPicker::extensions("Extensions", Vec::new(), Page::Pending(ticket))
-                .with_empty_message(loading)
-                .with_confirm_verb("close"),
-        ));
+        let pending = UiPicker::extensions("Extensions", Vec::new(), Page::Pending(ticket))
+            .with_empty_message(loading)
+            .with_confirm_verb("close");
+        if matches!(request, Request::Prepare(_)) {
+            self.open_child_picker(pending);
+        } else {
+            self.input_ui.set_composer(ComposerMode::Picker(pending));
+        }
         self.set_status_quiet(loading);
     }
 
     pub(super) fn show_extensions(&mut self, update: Update) {
         let open = matches!(self.input_ui.composer(), ComposerMode::Picker(picker)
             if picker.extension_page() == Some(&Page::Pending(update.ticket)));
-        if !open && matches!(update.request, Request::List(_)) {
+        if !open && matches!(update.request, Request::List(_) | Request::Prepare(_)) {
             return;
         }
         let response = match update.result {
-            Ok(response) => response,
+            Ok(Response::List(response)) => response,
+            Ok(Response::Prepared(response)) => {
+                let Request::Prepare(params) = update.request else {
+                    unreachable!()
+                };
+                self.show_prepared(params, response);
+                return;
+            }
             Err(error) => {
                 if open {
                     self.input_ui.set_composer(ComposerMode::Input);
@@ -146,9 +183,20 @@ impl App {
             }
         };
         let picker = match update.request {
+            Request::Prepare(_) => unreachable!("prepare returns a review or selection"),
+            Request::Apply(apply) => {
+                let verb = if apply.adding() { "added" } else { "removed" };
+                self.set_status(format!("{verb} {}", apply.name));
+                if !open {
+                    return;
+                }
+                let mut picker = pages::list(apply.params.request.workspace, response);
+                Self::restore_picker_position(&mut picker, &apply.id, String::new());
+                picker
+            }
             Request::List(params) => {
                 self.set_status_quiet("Extensions");
-                pages::list(params.workspace, response.entries)
+                pages::list(params.workspace, response)
             }
             Request::Setting(edit) => {
                 let verb = if edit.params.value.is_some() {
@@ -160,7 +208,7 @@ impl App {
                 if !open {
                     return;
                 }
-                edit.restore(response.entries)
+                edit.restore(response)
             }
             Request::Set(change) => {
                 let state = if change.params.enabled { "on" } else { "off" };
@@ -168,7 +216,7 @@ impl App {
                 if !open {
                     return;
                 }
-                let mut picker = pages::list(change.params.workspace, response.entries);
+                let mut picker = pages::list(change.params.workspace, response);
                 Self::restore_picker_position(&mut picker, &change.params.id, change.filter);
                 picker
             }
@@ -182,7 +230,39 @@ impl App {
         };
         let selected = match page {
             Page::Pending(_) => return Ok(()),
-            Page::List { workspace, entries } => {
+            Page::List {
+                workspace, project, ..
+            } if value == pages::ADD => {
+                self.open_extension_source(workspace, project);
+                return Ok(());
+            }
+            Page::Scope { workspace, source } => {
+                let origin = match value {
+                    "user" => rho_protocol::ExtensionOrigin::User,
+                    "project" => rho_protocol::ExtensionOrigin::Project,
+                    _ => return Ok(()),
+                };
+                self.prepare_add(workspace, source, origin);
+                return Ok(());
+            }
+            Page::Packages(mut params) => {
+                if let rho_protocol::ExtensionAction::Add { path, .. } = &mut params.action {
+                    *path = Some(value.to_owned());
+                    self.request_extensions(Request::Prepare(params));
+                }
+                return Ok(());
+            }
+            Page::Review(apply) => {
+                if value == "apply" {
+                    self.request_extensions(Request::Apply(apply));
+                } else {
+                    self.pop_picker_level();
+                }
+                return Ok(());
+            }
+            Page::List {
+                workspace, entries, ..
+            } => {
                 let Some(entry) = entries.iter().find(|item| item.id == value) else {
                     return Ok(());
                 };
@@ -191,11 +271,20 @@ impl App {
                     entry: entry.clone().into(),
                     filter: picker.filter.clone(),
                 };
-                if settings::has_page(entry) {
+                if pages::has_actions(entry) {
                     self.open_child_picker(selected.manage());
                     return Ok(());
                 }
                 selected
+            }
+            Page::Manage(selected) if value == pages::REMOVE => {
+                self.request_extensions(Request::Prepare(ExtensionsPrepareParams::new(
+                    selected.workspace,
+                    rho_protocol::ExtensionAction::Remove {
+                        id: selected.entry.id.clone(),
+                    },
+                )));
+                return Ok(());
             }
             Page::Manage(selected) if value == pages::SETTINGS => {
                 self.open_child_picker(selected.settings());

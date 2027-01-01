@@ -10,10 +10,11 @@ Parent: [Integrations](/integrations).
 
 Install a version of RTK that supports `rtk rewrite`. Make sure `rtk` is on both Rho's `PATH` and your login shell's `PATH`. You don't need `rtk init` or shell hooks.
 
-Save [rtk.star](https://github.com/matthewyjiang/rho-extensions/blob/main/rtk.star) as `~/.rho/extensions/rtk.star` (or `$RHO_HOME/extensions/rtk.star`). Read the file before enabling it. Like other [command extensions](/integrations/extensions), it uses an experimental API that may change.
+Add the [RTK extension](https://github.com/matthewyjiang/rho-extensions/blob/main/rtk.star) and read the installed file before enabling it. Skip `add` if you already have a copy. Like other [command extensions](/integrations/extensions), it uses an experimental API that may change.
 
 ```sh
 rtk --version
+rho extensions add rtk
 rho extensions inspect rtk
 rho extensions enable rtk
 ```

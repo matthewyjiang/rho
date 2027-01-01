@@ -29,7 +29,7 @@ pub(super) enum TextInputTarget {
         label: String,
     },
     Extension {
-        edit: Box<super::extensions::Edit>,
+        edit: super::extensions::Input,
         label: String,
         description: String,
         hint: Option<String>,
@@ -101,7 +101,7 @@ impl TextInput {
     }
 
     pub(super) fn extension(
-        edit: Box<super::extensions::Edit>,
+        edit: super::extensions::Input,
         label: String,
         value: String,
         description: String,
@@ -183,7 +183,12 @@ impl TextInput {
     /// Footer verb for Enter. A wizard step advances; everything else saves.
     fn confirm_verb(&self) -> &'static str {
         match &self.target {
-            TextInputTarget::CustomHost(_) | TextInputTarget::Machines { .. } => "Enter continue",
+            TextInputTarget::CustomHost(_)
+            | TextInputTarget::Machines { .. }
+            | TextInputTarget::Extension {
+                edit: super::extensions::Input::Source { .. },
+                ..
+            } => "Enter continue",
             TextInputTarget::Setting { .. }
             | TextInputTarget::Extension { .. }
             | TextInputTarget::AgentField(_) => "Enter save",
@@ -193,15 +198,19 @@ impl TextInput {
 
 pub(super) fn text_input_frame(input: &TextInput, width: usize) -> ComposerFrame {
     // Nothing is there to edit yet on a `/machines` page.
-    let (verb, separator) = match input.target {
-        TextInputTarget::Machines { .. } => ("enter", "  "),
-        TextInputTarget::Extension { .. } => ("edit", super::composer_chrome::FOOTER_SEPARATOR),
+    let (prefix, separator) = match input.target {
+        TextInputTarget::Machines { .. } => ("enter ", "  "),
+        TextInputTarget::Extension {
+            edit: super::extensions::Input::Source { .. },
+            ..
+        } => ("", super::composer_chrome::FOOTER_SEPARATOR),
+        TextInputTarget::Extension { .. } => ("edit ", super::composer_chrome::FOOTER_SEPARATOR),
         TextInputTarget::Setting { .. }
         | TextInputTarget::AgentField(_)
-        | TextInputTarget::CustomHost(_) => ("edit", "  "),
+        | TextInputTarget::CustomHost(_) => ("edit ", "  "),
     };
     let prompt = format!(
-        "{verb} {}{separator}{}",
+        "{prefix}{}{separator}{}",
         input.label(),
         super::composer_chrome::join_footer_parts([input.confirm_verb(), "Esc cancel"])
     );

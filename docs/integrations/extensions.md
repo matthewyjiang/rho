@@ -4,9 +4,28 @@ title: Experimental extensions
 
 A Rho extension can change an agent's shell command before approval and add a line to the result the model reads. The format is experimental and may change. Extensions are separate from [Agent Plugins](/integrations/plugins).
 
+## Add and remove extensions
+
+Use **Add extension…** in `/extensions` or run one of these commands:
+
+```sh
+rho extensions add rtk                      # From matthewyjiang/rho-extensions
+rho extensions add owner/repo               # List the choices at the top level
+rho extensions add owner/repo/demo          # Choose demo.star or demo/extension.star
+rho extensions add https://github.com/owner/repo --path tools/demo --ref v1
+rho extensions add ./demo.star              # Copy a local file
+rho extensions add ./demo/ --project        # Copy a folder into this project
+```
+
+Use the Git repository URL, not a link to a file or branch on the web. Leave credentials out of the URL. Use the CLI for `--path` and `--ref`. Rho fetches the repository for review and again to check that the copy still matches when you confirm. Local paths are on the session's machine. The source must not contain symlinks.
+
+Review the source, location and permissions. Rho adds a **disabled copy** for your user unless you choose **Only this project**. It won't replace or take over an existing copy. Read the installed file before you enable it.
+
+To remove a copy Rho added, select **Remove** in its actions or run `rho extensions remove demo`. Rho checks the entire folder for edits, including extra files. If anything changed, move your work somewhere safe and remove the copy yourself. Removal revokes approval but keeps settings. Without a terminal, `add` and `remove` need `--yes` to confirm.
+
 ## Install and enable
 
-Copy `demo.star` into `~/.rho/extensions/` (`$RHO_HOME/extensions/` if set). Or put the same file at `~/.rho/extensions/demo/extension.star`. Use one layout per name. User files and folders can be symlinks; the overview shows the resolved location. Project extensions cannot be symlinks. A project's extensions live under `.rho/extensions/` at its root.
+To manage the files yourself, copy `demo.star` into `~/.rho/extensions/` (`$RHO_HOME/extensions/` if set). Or put the same file at `~/.rho/extensions/demo/extension.star`. Use one layout per name. User files and folders can be symlinks; the overview shows the resolved location. Project extensions cannot be symlinks. A project's extensions live under `.rho/extensions/` at its root.
 
 ```sh
 rho extensions list
@@ -25,7 +44,7 @@ Ask Rho to write or edit a command extension. Its built-in `rho-extension-author
 
 ## Review extensions in a session
 
-Open `/extensions` to see what the session's machine and project have installed. Select an extension to review its location, version, programs and log folders. Read the file before turning it on. If the extension has settings, Enter opens its actions and **Settings**. Otherwise press Enter on an off extension to see the permissions and confirm, with **No** selected. Press Enter on an enabled extension to turn it off immediately.
+Open `/extensions` to see what the session's machine and project have installed. Select an extension to review its location, version, programs and log folders. Read the file before turning it on. If Rho added the extension or it has settings, Enter opens its actions. Otherwise press Enter on an off extension to see the permissions and confirm, with **No** selected. Press Enter on an enabled extension to turn it off immediately.
 
 If the file changed, press Enter to compare permissions. You can turn on the new version, turn it off to revoke the earlier approval, or press Esc to leave the approval alone. Even a file that no longer parses can have its approval revoked. If the file changes during review, reopen `/extensions` to review it again.
 

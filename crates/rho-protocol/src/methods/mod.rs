@@ -198,6 +198,8 @@
 //! | [`AGENTS_FILE_SET`] | [`AgentsFileSetParams`] | [`AgentsFileSetResponse`] |
 //! | [`AGENTS_FILE_DELETE`] | [`AgentsFileDeleteParams`] | [`AgentsFileDeleteResponse`] |
 //! | [`EXTENSIONS_LIST`] | [`ExtensionsListParams`] | [`ExtensionsListResponse`] |
+//! | [`EXTENSIONS_PREPARE`] | [`ExtensionsPrepareParams`] | [`ExtensionsPrepareResponse`] |
+//! | [`EXTENSIONS_APPLY`] | [`ExtensionsApplyParams`] | [`ExtensionsListResponse`] |
 //! | [`EXTENSIONS_SET_ENABLED`] | [`ExtensionsSetEnabledParams`] | [`ExtensionsListResponse`] |
 //! | [`EXTENSIONS_SET_SETTING`] | [`ExtensionsSetSettingParams`] | [`ExtensionsListResponse`] |
 //! | [`PLUGINS_LIST`] | [`PluginsListParams`] | [`PluginsListResponse`] |
@@ -809,6 +811,8 @@ protocol! {
         AgentsFileSet = AGENTS_FILE_SET: AgentsFileSetParams => AgentsFileSetResponse,
         AgentsFileDelete = AGENTS_FILE_DELETE: AgentsFileDeleteParams => AgentsFileDeleteResponse,
         ExtensionsList = EXTENSIONS_LIST: ExtensionsListParams => ExtensionsListResponse,
+        ExtensionsPrepare = EXTENSIONS_PREPARE: ExtensionsPrepareParams => ExtensionsPrepareResponse,
+        ExtensionsApply = EXTENSIONS_APPLY: ExtensionsApplyParams => ExtensionsListResponse,
         ExtensionsSetEnabled = EXTENSIONS_SET_ENABLED: ExtensionsSetEnabledParams => ExtensionsListResponse,
         ExtensionsSetSetting = EXTENSIONS_SET_SETTING: ExtensionsSetSettingParams => ExtensionsListResponse,
         PluginsList = PLUGINS_LIST: PluginsListParams => PluginsListResponse,

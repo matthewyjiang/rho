@@ -1,6 +1,10 @@
 //! Review, approve and configure extensions on the daemon's machine. Listing reads
 //! declarations without executing the extensions.
 
+mod install;
+
+pub use install::*;
+
 use std::path::PathBuf;
 
 use schemars::JsonSchema;
@@ -103,16 +107,22 @@ impl ExtensionsSetSettingParams {
     }
 }
 
-/// Result of [`EXTENSIONS_LIST`], [`EXTENSIONS_SET_ENABLED`] and [`EXTENSIONS_SET_SETTING`].
+/// Result of [`EXTENSIONS_LIST`], [`EXTENSIONS_APPLY`], [`EXTENSIONS_SET_ENABLED`] and [`EXTENSIONS_SET_SETTING`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ExtensionsListResponse {
+    /// Real project root for project installs, absent when only user scope exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<PathBuf>,
     pub entries: Vec<ExtensionEntry>,
 }
 
 impl ExtensionsListResponse {
     pub fn new(entries: Vec<ExtensionEntry>) -> Self {
-        Self { entries }
+        Self {
+            project: None,
+            entries,
+        }
     }
 }
 
@@ -128,6 +138,9 @@ pub struct ExtensionEntry {
     /// Source on the daemon's machine, if file-backed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
+    /// Present only for managed copies. Hand-installed extensions cannot be removed by RPC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<ExtensionInstall>,
     pub status: ExtensionStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<ExtensionDefinition>,
@@ -154,6 +167,7 @@ impl ExtensionEntry {
             origin,
             status,
             path: None,
+            install: None,
             definition: None,
             pending: Vec::new(),
             revision: None,

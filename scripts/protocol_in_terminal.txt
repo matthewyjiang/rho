@@ -125,7 +125,9 @@ rho/device/revoke_everywhere cli: rho machines unpair --everywhere
 rho/device/revokes cli: rho machines
 rho/device/revokes/dismiss cli: rho machines dismiss
 rho/device/vouch cli: rho machines pair --all
+rho/extensions/apply tui
 rho/extensions/list tui
+rho/extensions/prepare tui
 rho/extensions/setEnabled tui
 rho/extensions/setSetting tui
 rho/forge/act tui
