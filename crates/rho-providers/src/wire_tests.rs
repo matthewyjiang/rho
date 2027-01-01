@@ -28,7 +28,7 @@ use std::{fs, num::NonZeroUsize, path::Path, process::Command, sync::Arc};
 mod replies;
 #[path = "wire/server_tests.rs"]
 mod server;
-use replies::Reply;
+use replies::{Format, Reply};
 use server::Server;
 pub(super) use server::PROXY;
 
@@ -37,11 +37,11 @@ pub(super) use server::PROXY;
 // Owner: rho-providers. Isolate process-global AWS, version, proxy and credentials.
 #[tokio::test]
 async fn provider_wire() {
-    let dir = tempfile::tempdir().unwrap();
-    if std::env::var_os("RHO_WIRE_CHILD").is_none() {
+    let Some(child_dir) = std::env::var_os("RHO_WIRE_CHILD") else {
+        let dir = tempfile::tempdir().unwrap();
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         cmd.env_clear()
-            .env("RHO_WIRE_CHILD", "1")
+            .env("RHO_WIRE_CHILD", dir.path())
             .env("RHO_HOME", dir.path())
             .env("OLLAMA_DEVICE_KEY_DIR", dir.path())
             .args(["--exact", "tls::wire_tests::provider_wire", "--nocapture"]);
@@ -49,13 +49,18 @@ async fn provider_wire() {
             cmd.env("RHO_RECORD_WIRE", "1");
         }
         let status = cmd.status().unwrap();
-        assert!(status.success());
+        assert!(
+            status.success() && dir.path().join("checked").exists(),
+            "isolated recorder did not finish"
+        );
         return;
-    }
+    };
     crate::set_rho_version("0.0.0").unwrap();
     super::ensure_rustls_ring_provider();
-    let _cache = ModelsDevCacheDirGuard::new(dir.path().into());
-    crate::model::provider_models::set_provider_models_cache_dir_for_tests(Some(dir.path().into()));
+    let _cache = ModelsDevCacheDirGuard::new(child_dir.clone().into());
+    crate::model::provider_models::set_provider_models_cache_dir_for_tests(Some(
+        child_dir.clone().into(),
+    ));
     crate::model::provider_models::write_cached_provider_model_raw_json_for_tests(
         "anthropic",
         "claude-sonnet-4-5",
@@ -64,7 +69,15 @@ async fn provider_wire() {
     )
     .unwrap();
     register_aws_cli(Arc::new(ScriptedCli(|_: &AwsCliRun| {
-        Ok(AwsCliOutput::new(Some(0),br#"{"Version":1,"AccessKeyId":"AKIDTEST","SecretAccessKey":"fixture","SessionToken":"<session>"}"#.to_vec(),b""))
+        let exported = json!({
+            "Version":1, "AccessKeyId":"AKIDTEST", "SecretAccessKey":"fixture",
+            "SessionToken":"<session>"
+        });
+        Ok(AwsCliOutput::new(
+            Some(0),
+            exported.to_string().into_bytes(),
+            b"",
+        ))
     })));
     let server = Server::start().await;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wire");
@@ -83,9 +96,10 @@ async fn provider_wire() {
                 let (requests, result) = server
                     .record(&reply, turn(&server, &source, name, auth, model, case))
                     .await;
-                if case == Case::Compact && result == "unsupported" {
+                let Some(result) = result else {
+                    assert!(requests.is_empty());
                     continue;
-                }
+                };
                 assert!(
                     !requests.is_empty() || matches!(case, Case::Thinking(_) | Case::Picture),
                     "{label}: {result}"
@@ -108,25 +122,32 @@ async fn provider_wire() {
         fs::read_dir(root).unwrap().count(),
         builtin_providers().len()
     );
+    fs::write(Path::new(&child_dir).join("checked"), "").unwrap();
 }
 
 fn credentials(auth: AuthMode) -> ApplicationCredentialSource {
     let store = Arc::new(MemoryCredentialStore::default());
     let token = format!("<{}>", auth.id);
+    use ProviderAuthKind as Kind;
     let saved = match auth.auth_kind {
- ProviderAuthKind::ApiKey{..}|ProviderAuthKind::BearerCredential{..}=>Some(token),
- ProviderAuthKind::CodexOAuth{..}=>Some(json!({"access_token":token,"account_id":"account"}).to_string()),
- ProviderAuthKind::GithubCopilotDevice{..}=>Some(json!({
-    "github_access_token":"<github>", "copilot_token":token, "copilot_expires_at_unix":i64::MAX
- }).to_string()),
- ProviderAuthKind::MetaOAuth{..}=>Some(json!({
-    "identity_token":"<identity>", "api_key":token, "api_key_expires_at_unix":i64::MAX
- }).to_string()),
- ProviderAuthKind::KimiOAuth{..}|ProviderAuthKind::XaiOAuth{..}=>Some(json!({"access_token":token}).to_string()),
- ProviderAuthKind::OllamaDeviceKey{..}=>{OllamaDeviceKey::load_or_create_default(store.as_ref()).unwrap();credentials::sign_in_ollama_device(store.as_ref()).unwrap();None},
- ProviderAuthKind::None|ProviderAuthKind::AwsCli{..}=>None,
- ProviderAuthKind::Command{..}=>panic!("unexpected builtin command login"),
- };
+        Kind::ApiKey { .. } | Kind::BearerCredential { .. } => Some(token),
+        Kind::CodexOAuth { .. } => Some(json!({"access_token": token, "account_id": "account"}).to_string()),
+        Kind::GithubCopilotDevice { .. } => Some(json!({
+            "github_access_token": "<github>", "copilot_token": token,
+            "copilot_expires_at_unix": i64::MAX
+        }).to_string()),
+        Kind::MetaOAuth { .. } => Some(json!({
+            "identity_token": "<identity>", "api_key": token, "api_key_expires_at_unix": i64::MAX
+        }).to_string()),
+        Kind::KimiOAuth { .. } | Kind::XaiOAuth { .. } => Some(json!({"access_token": token}).to_string()),
+        Kind::OllamaDeviceKey { .. } => {
+            OllamaDeviceKey::load_or_create_default(store.as_ref()).unwrap();
+            credentials::sign_in_ollama_device(store.as_ref()).unwrap();
+            None
+        }
+        Kind::None | Kind::AwsCli { .. } => None,
+        Kind::Command { .. } => panic!("unexpected builtin command login"),
+    };
     if let Some(saved) = saved {
         store
             .set_secret(auth.auth_kind.account().unwrap(), &saved)
@@ -152,28 +173,33 @@ enum Case {
     Thinking(ReasoningLevel),
     Priority,
 }
-fn cases(name: &str, index: usize) -> Vec<(&'static str, &'static str, Case)> {
+
+fn cases(name: &str, index: usize) -> Vec<(&'static str, Format, Case)> {
     use Case::*;
     let (model, format) = match name {
-        "ollama" | "ollama-cloud" => ("gpt-oss:20b", "chat"),
-        "openai" | "openai-codex" => ("gpt-6.2-astra", "responses"),
-        "anthropic" => ("claude-sonnet-4-5", "messages"),
-        "aws-bedrock" => ("us.anthropic.claude-sonnet-4-5-20250929-v1:0", "messages"),
-        "google" => ("gemini-2.5-flash", "gemini"),
-        "github-copilot" => ("gpt-4.1", "chat"),
-        "moonshot" => ("kimi-k3", "chat"),
-        "poolside" => ("laguna-m.1", "chat"),
-        "openrouter" => ("openai/gpt-5", "chat"),
-        "kimi-code" => ("k3", "chat"),
-        "qwen-token-plan" => ("qwen3-coder-plus", "chat"),
-        "meta" => ("muse-spark-1.2", "chat"),
-        "opencode" | "opencode-go" => ("kimi-k2.7-code", "chat"),
-        "minimax" => ("MiniMax-M3", "messages"),
-        "mistral" => ("mistral-medium-latest", "chat"),
-        "typesafe" => ("jev", "decision"),
-        "xai" => ("grok-4.7", "responses"),
+        "ollama" | "ollama-cloud" => ("gpt-oss:20b", Format::Chat),
+        "openai" | "openai-codex" => ("gpt-6.2-astra", Format::Responses),
+        "anthropic" => ("claude-sonnet-4-5", Format::Messages),
+        "aws-bedrock" => (
+            "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            Format::Messages,
+        ),
+        "google" => ("gemini-2.5-flash", Format::Gemini),
+        "github-copilot" => ("gpt-4.1", Format::Chat),
+        "moonshot" => ("kimi-k3", Format::Chat),
+        "poolside" => ("laguna-m.1", Format::Chat),
+        "openrouter" => ("openai/gpt-5", Format::Chat),
+        "kimi-code" => ("k3", Format::Chat),
+        "qwen-token-plan" => ("qwen3-coder-plus", Format::Chat),
+        "meta" => ("muse-spark-1.2", Format::Chat),
+        "opencode" | "opencode-go" => ("kimi-k2.7-code", Format::Chat),
+        "minimax" => ("MiniMax-M3", Format::Messages),
+        "mistral" => ("mistral-medium-latest", Format::Chat),
+        "typesafe" => ("jev", Format::Decision),
+        "xai" => ("grok-4.7", Format::Responses),
         _ => panic!("missing provider fixture: {name}"),
     };
+    // Priority changes the request model on xAI OAuth, but not with a key.
     let mut cases = vec![Short, Unauthorized];
     if index == 0 || name == "xai" {
         cases.extend([Busy, Quota, Overflow, Unavailable]);
@@ -197,9 +223,9 @@ fn cases(name: &str, index: usize) -> Vec<(&'static str, &'static str, Case)> {
     if matches!(name, "opencode" | "opencode-go") {
         for (id, npm, adapter) in [
             (model, "openai-compatible", format),
-            ("gpt-5", "openai", "responses"),
-            ("minimax-m3", "anthropic", "messages"),
-            ("gemini-2.5-flash", "google", "gemini"),
+            ("gpt-5", "openai", Format::Responses),
+            ("minimax-m3", "anthropic", Format::Messages),
+            ("gemini-2.5-flash", "google", Format::Gemini),
         ] {
             write_cached_model_metadata_for_tests(
                 name,
@@ -224,7 +250,7 @@ async fn turn(
     auth: AuthMode,
     model: &str,
     case: Case,
-) -> String {
+) -> Option<String> {
     if name == "typesafe" {
         let model = SystemOneModel::new(
             &crate::provider::TYPESAFE_API_BASE.parse().unwrap(),
@@ -232,14 +258,14 @@ async fn turn(
             Some(SecretString::new(format!("<{}>", auth.id))),
         )
         .unwrap();
-        let questions = [Question::noul("done", "Done?", None)];
+        let questions = [Question::noul("done", "Done?", /*criteria*/ None)];
         let result = model
             .decide(
                 DecisionRequest::new("Rules", "state", &questions),
                 &CancellationToken::new(),
             )
             .await;
-        return format!("{result:?}");
+        return Some(format!("{result:?}"));
     }
     let level = if let Case::Thinking(level) = case {
         level
@@ -253,6 +279,7 @@ async fn turn(
     if name == "aws-bedrock" {
         opts = opts.aws_region("us-west-2").unwrap();
     }
+    // Tungstenite connects directly, not through the HTTP client.
     if name == "openai-codex" {
         opts = opts
             .endpoint(
@@ -292,12 +319,12 @@ async fn turn(
         options = options.with_service_tier(ServiceTier::Priority);
     }
     if case == Case::Compact {
-        let Some(call) = provider.native_compact(request, options) else {
-            return "unsupported".into();
-        };
+        let call = provider.native_compact(request, options)?;
         let (output, attempts) = call.await.into_parts();
         let output = output.unwrap();
-        return json!({"messages":output.messages(),"usage":output.usage(),"attempts":format!("{attempts:?}")}).to_string();
+        return Some(json!({
+            "messages": output.messages(), "usage": output.usage(), "attempts": format!("{attempts:?}")
+        }).to_string());
     }
     let (tx, mut rx) = provider_event_channel(NonZeroUsize::MIN);
     let call =
@@ -312,21 +339,25 @@ async fn turn(
     let (result, mut events) = tokio::join!(call, events);
     let result = match result {
         Ok(ModelResponse::Assistant(blocks)) => json!({"assistant":blocks}),
-        Err(e) => {
-            json!({"kind":format!("{:?}",e.kind()),"message":e.message(),"detail":e.diagnostic(),"retryable":e.is_retryable(),"retry_after":e.retry_after(),"status":e.http_status()})
-        }
+        Err(e) => json!({
+            "kind": format!("{:?}",e.kind()), "message": e.message(), "detail": e.diagnostic(),
+            "retryable": e.is_retryable(), "retry_after": e.retry_after(), "status": e.http_status()
+        }),
     };
     events.push(result.to_string());
-    events.join("\n")
+    Some(events.join("\n"))
 }
+
 fn history(case: Case) -> Vec<Message> {
     let mut messages = vec![
         Message::System("system".into()),
         Message::user_text("hello"),
     ];
     match case {
-        Case::Long | Case::Compact => {
-            for n in 1..=5 {
+        Case::Compact => messages.push(Message::assistant_text("world")),
+        Case::Long => {
+            // Three user turns distinguish both cache marks from the unmarked prefix.
+            for n in 1..=2 {
                 messages.extend([
                     Message::assistant_text(format!("answer {n}")),
                     Message::user_text(format!("question {n}")),

@@ -84,11 +84,12 @@ impl Server {
         tokio::pin!(call);
         loop {
             tokio::select! {
-            result=&mut call=>return (requests,result),
-            request=self.serve(reply)=>requests.push(request),
+                result = &mut call => return (requests, result),
+                request = self.serve(reply) => requests.push(request),
             }
         }
     }
+
     async fn serve(&self, reply: &Reply) -> String {
         let (socket, _) = self.listener.accept().await.unwrap();
         let mut initial = [0; 1];
@@ -113,6 +114,7 @@ impl Server {
             self.http(socket, None, reply).await
         }
     }
+
     async fn http<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
         mut socket: BufReader<S>,
@@ -149,6 +151,7 @@ impl Server {
         socket.flush().await.unwrap();
         request
     }
+
     async fn websocket(&self, socket: TcpStream, reply: &Reply) -> String {
         let mut head = None;
         let mut ws = tokio_tungstenite::accept_hdr_async(socket, |req: &Request, response| {
@@ -176,9 +179,12 @@ impl Server {
         }
         request
     }
+
     fn request(&self, method: &str, url: &str, headers: Vec<(&str, &str)>, body: String) -> String {
         let mut url = url.to_owned();
         let mut rows = Vec::new();
+        let mut headers = headers;
+        headers.sort_by_key(|(name, _)| *name);
         for (name, value) in headers {
             let mut value = value.to_owned();
             match name {
@@ -217,7 +223,6 @@ impl Server {
             }
             rows.push(format!("{name}: {value}"));
         }
-        rows.sort_by_key(|row| row.split_once(':').unwrap().0.to_owned());
         format!("{method} {url}\n{}\n{body}", rows.join("\n"))
             .replace(&self.addr.to_string(), "<codex>")
     }
