@@ -135,11 +135,12 @@ fn the_list_says_what_a_session_on_another_runtime_cannot_do() {
     tui.wait_for_text("s stop", WAIT).unwrap();
     tui.type_text("r").unwrap();
     tui.wait_for_text("Enter rename", WAIT).unwrap();
-    tui.type_into_field(" renamed").unwrap();
+    tui.inject_key(&Key::Home).unwrap();
+    tui.type_into_field("renamed:").unwrap();
     tui.inject_key(&Key::Enter).unwrap();
     tui.wait_for_screen("the new title in the list", WAIT, |screen| {
         let screen = screen.contents();
-        screen.contains(" renamed") && !screen.contains("Enter rename")
+        screen.contains("renamed:") && !screen.contains("Enter rename")
     })
     .unwrap();
 
