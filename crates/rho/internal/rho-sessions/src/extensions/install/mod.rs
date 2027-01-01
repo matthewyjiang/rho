@@ -9,9 +9,7 @@ use super::{
     Definition,
 };
 use anyhow::{bail, ensure, Context, Result};
-use rho_atomic_file::{
-    move_to_free_path, replace_regular_if_unchanged, ReplacedAccess, Replacement,
-};
+use rho_atomic_file::{move_to_free_path, write_bytes_atomically};
 use rho_protocol::{
     ExtensionAction, ExtensionInstall, ExtensionOrigin, ExtensionReview, ExtensionsApplyParams,
     ExtensionsListResponse, ExtensionsPrepareParams, ExtensionsPrepareResponse,
@@ -182,15 +180,9 @@ impl Action {
                 rho_atomic_file::create_private_dir(
                     receipt.parent().context("missing receipt directory")?,
                 )?;
-                ensure!(
-                    replace_regular_if_unchanged(
-                        &receipt,
-                        /*expected*/ None,
-                        &serde_json::to_vec(record)?,
-                        ReplacedAccess::Private
-                    )? == Replacement::Done,
-                    "{STALE}"
-                );
+                // With both layouts absent under the grant lock, any receipt
+                // belongs to a deleted copy or an interrupted installation.
+                write_bytes_atomically(&receipt, &serde_json::to_vec(record)?)?;
                 if let Err(error) = move_to_free_path(&stage, destination) {
                     fs::remove_file(receipt)?;
                     return Err(error.into());
@@ -200,8 +192,11 @@ impl Action {
                 move_to_free_path(destination, &stage)?;
                 let result = (|| -> Result<()> {
                     verify_copy(&stage, record, destination)?;
-                    revoke(&root.grant(name))?;
                     fs::remove_file(&receipt)?;
+                    if let Err(error) = revoke(&root.grant(name)) {
+                        write_bytes_atomically(&receipt, &serde_json::to_vec(record)?)?;
+                        return Err(error);
+                    }
                     Ok(())
                 })();
                 if let Err(error) = result {
@@ -290,11 +285,6 @@ fn ensure_vacant(root: &Root, name: &str) -> Result<()> {
             "an extension already exists at {path:?}; Rho won't replace it"
         );
     }
-    let path = root.receipt(name);
-    ensure!(
-        !path.try_exists()? && !path.is_symlink(),
-        "a previous install record still exists at {path:?}; move it aside before adding this extension again"
-    );
     Ok(())
 }
 

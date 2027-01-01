@@ -4,7 +4,7 @@
 use std::{
     collections::BTreeMap,
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use anyhow::{bail, ensure, Context, Result};
@@ -47,15 +47,19 @@ pub(super) fn resolve(
             path.is_none() && git_ref.is_none(),
             "--path and --ref need a Git repository"
         );
-        let base = if local.is_absolute() {
-            PathBuf::new()
+        let absolute = if local.is_absolute() {
+            local.to_owned()
         } else {
             workspace
                 .filter(|p| p.is_absolute())
                 .context("relative extension paths need a workspace")?
-                .canonicalize()?
+                .join(local)
         };
-        let path = without_links(base, local)?;
+        // Parents such as /tmp on macOS can be links. Check the package
+        // itself before canonicalizing, even when spelled with a trailing /.
+        let path: PathBuf = absolute.components().collect();
+        reject_link(&path)?;
+        let path = path.canonicalize()?;
         let name = package_name(&path)?
             .context("expected a .star file or a folder with extension.star")?;
         let source = path
@@ -81,7 +85,11 @@ pub(super) fn resolve(
             .map_or(("", Some(path)), |(dir, name)| (dir, Some(name))),
         None => ("", None),
     };
-    let directory = without_links(checkout.repo.clone(), Path::new(parent))?;
+    let mut directory = checkout.repo.clone();
+    for part in Path::new(parent).components() {
+        directory.push(part);
+        reject_link(&directory)?;
+    }
     let mut packages = BTreeMap::new();
     for entry in fs::read_dir(directory)? {
         let path = entry?.path();
@@ -131,29 +139,14 @@ pub(super) fn resolve(
     }))
 }
 
-// Check components in order, including those before a local `..`. Canonicalizing
-// first would silently turn a symlink into an apparently regular package.
-fn without_links(mut base: PathBuf, path: &Path) -> Result<PathBuf> {
-    for part in path.components() {
-        match part {
-            Component::CurDir => (),
-            Component::ParentDir => {
-                base.pop();
-            }
-            Component::Prefix(_) | Component::RootDir => base.push(part),
-            Component::Normal(_) => {
-                base.push(part);
-                let metadata = fs::symlink_metadata(&base)
-                    .with_context(|| format!("could not read {}", base.display()))?;
-                ensure!(
-                    !metadata.is_symlink(),
-                    "extension sources cannot use symlinks: {}",
-                    base.display()
-                );
-            }
-        }
-    }
-    Ok(base)
+fn reject_link(path: &Path) -> Result<()> {
+    let metadata =
+        fs::symlink_metadata(path).with_context(|| format!("could not read {path:?}"))?;
+    ensure!(
+        !metadata.is_symlink(),
+        "extension sources cannot use symlinks: {path:?}"
+    );
+    Ok(())
 }
 
 fn package_name(path: &Path) -> Result<Option<String>> {

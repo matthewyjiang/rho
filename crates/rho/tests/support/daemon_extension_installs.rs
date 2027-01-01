@@ -10,7 +10,9 @@ use std::{
     process::{Output, Stdio},
 };
 
-const SCRIPT:&str="extension(api='experimental-1',name='Demo',version='0.1.0',runs=['cargo'])\nfail('not during review')\n";
+const SCRIPT: &str = "extension(api='experimental-1',name='Demo',version='0.1.0',runs=['cargo'])
+fail('not during review')
+";
 
 fn cli(sandbox: &Sandbox, args: &[&str]) -> Output {
     sandbox
@@ -151,4 +153,33 @@ fn managed_copies_start_off_and_leave_settings_behind() {
     assert!(status().contains("user/demo (disabled)"));
     assert_eq!(fs::read_to_string(settings).unwrap(), "# future settings\n");
     assert_eq!(fs::read_to_string(config).unwrap(), original);
+}
+
+// Covers: a hand-deleted copy leaves a record that blocks adding the name
+// again or makes removal check the old layout. Owner: CLI installation.
+#[test]
+fn readding_after_manual_deletion_uses_the_new_copy() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.isolated.rho_home().join("extensions");
+    fs::write(sandbox.workspace.join("demo.star"), SCRIPT).unwrap();
+    assert!(cli(&sandbox, &["add", "./demo.star", "--yes"])
+        .status
+        .success());
+    fs::remove_file(dir.join("demo.star")).unwrap();
+    let package = sandbox.workspace.join("demo");
+    fs::create_dir(&package).unwrap();
+    fs::write(package.join("extension.star"), SCRIPT).unwrap();
+    // Like macOS /tmp, the parent can be a link; the package cannot.
+    let parent = sandbox.workspace.join("alias");
+    std::os::unix::fs::symlink(&sandbox.workspace, &parent).unwrap();
+    let source = parent.join("demo");
+    let added = cli(&sandbox, &["add", source.to_str().unwrap(), "--yes"]);
+    assert!(added.status.success(), "{added:?}");
+    assert_eq!(
+        fs::read_to_string(dir.join("demo/extension.star")).unwrap(),
+        SCRIPT
+    );
+    let removed = cli(&sandbox, &["remove", "demo", "--yes"]);
+    assert!(removed.status.success(), "{removed:?}");
+    assert!(!dir.join("demo").exists());
 }
