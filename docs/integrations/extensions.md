@@ -34,7 +34,7 @@ Start with a literal declaration. `version` belongs to your extension; `api` nam
 ```python
 extension(
     name = "Demo",
-    version = "1.0",
+    version = "0.1.0",
     api = "experimental-1",
     description = "Show the branch in short Git status",
 )
