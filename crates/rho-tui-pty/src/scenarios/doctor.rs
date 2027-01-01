@@ -13,13 +13,13 @@ use super::{mcp::setup_mcp, SETTLE, STARTUP};
 
 const SIZE: PtySize = PtySize {
     rows: 28,
-    cols: 100,
+    cols: 144,
 };
 
 // Covers: /doctor opens a single-pane dashboard immediately, hides the
 // terminal caret, and Esc returns to the session without dumping a
-// transcript block. Probe rows are not asserted: the matrix binary runs real
-// probes whose results depend on the host.
+// transcript block. A retired RTK setting points to its replacement. Probe
+// results depend on the host, so only the static notice is checked.
 // Owner: interactive TUI
 const DOCTOR_OVERLAY_STEPS: &[Step] = &[
     Step::Phase("startup"),
@@ -34,12 +34,19 @@ const DOCTOR_OVERLAY_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Custom(assert_doctor_overlay_is_single_pane),
+    Step::Phase("legacy_setting"),
+    Step::Key(Key::End),
+    Step::WaitText {
+        text: "Extensions",
+        timeout: SETTLE,
+    },
+    Step::AssertText("/integrations/rtk"),
     Step::Phase("dismiss"),
     Step::Key(Key::Esc),
     // Esc can sit in the input parser before the overlay redraws; wait until
     // a section is gone.
     Step::WaitTextGone {
-        text: "Authentication",
+        text: "Extensions",
         timeout: SETTLE,
     },
     Step::Custom(assert_doctor_overlay_dismissed),
@@ -52,7 +59,15 @@ pub(super) const DOCTOR_OVERLAY_SCENARIO: Scenario = Scenario::new(
     SIZE,
     DOCTOR_OVERLAY_STEPS,
     /* smoke */ false,
-);
+)
+.with_setup(|home| {
+    let config = std::fs::read_to_string(&home.config_path)?;
+    std::fs::write(
+        &home.config_path,
+        config.replace("[behavior]", "[behavior]\nrtk = true"),
+    )?;
+    Ok(())
+});
 
 // Covers: the MCP row reports the session's servers, a failed one included.
 // `daemon_doctor_mcp` expects the same row from a daemon session.

@@ -29,7 +29,7 @@ use rho_protocol::SessionMcpInventoryAnswer;
 
 use crate::clipboard::ClipboardDoctorReport;
 use rho_sessions::{
-    config::{InternalAgentModelConfig, RhoInternalAgentModel},
+    config::{resolve_document, ConfigDocument, InternalAgentModelConfig, RhoInternalAgentModel},
     plugins::PluginLoadReport,
     prompt::model_prompts::{ModelPromptCatalog, NamedModel},
     tools::mcp::McpSessionSummary,
@@ -89,8 +89,11 @@ pub struct DoctorInputs<'a> {
 }
 
 pub fn build_report(inputs: DoctorInputs<'_>) -> DoctorReport {
-    let providers = rho_sessions::config::Config::load(Some(inputs.config_path.to_path_buf()))
-        .map(|config| config.providers)
+    let document = ConfigDocument::read(inputs.config_path).ok();
+    let providers = document
+        .as_ref()
+        .and_then(|doc| resolve_document(doc).ok())
+        .map(|(config, _)| config.providers)
         .unwrap_or_default();
     let mut rows = checks::authentication_checks(
         inputs.credential_store,
@@ -142,6 +145,14 @@ pub fn build_report(inputs: DoctorInputs<'_>) -> DoctorReport {
     rows.extend(checks::clipboard_checks(inputs.clipboard));
     rows.push(checks::mcp_check(&inputs.mcp));
     rows.push(checks::plugins_check(inputs.plugins_report));
+    if document.is_some_and(|doc| doc.get("behavior.rtk").is_some()) {
+        rows.push(DoctorCheck::new(
+            DoctorCheckId::Rtk,
+            "RTK",
+            DoctorStatus::Info,
+            "now an extension; [behavior].rtk is ignored: https://matthewyjiang.github.io/rho/integrations/rtk",
+        ));
+    }
     DoctorReport::from_checks(rows)
 }
 

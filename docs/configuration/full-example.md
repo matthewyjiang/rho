@@ -122,7 +122,6 @@ suggest_next_message = false # true suggests your next message; uses tokens afte
 workspace_rewind = true # native file-tool checkpoints; restart after changing; false opts out
 edit_tool = "auto" # auto, str_replace, or apply_patch
 permission_mode = "bypass" # bypass, auto, allow_edits, plan, or supervised
-rtk = true
 inline_shell = "bash" # bash default on macOS/Linux; powershell on Windows
 # credential_store = "os" # or "file"; omit until first /login chooses
 # trust_project_hooks = true # run projects' .rho/hooks.toml; off until you set it

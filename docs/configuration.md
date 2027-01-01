@@ -23,7 +23,7 @@ If `config.toml` links to a file in a read-only folder, such as the Nix store, R
 | `behavior.check_for_updates`, `keybindings.editing_mode` | Top level of `clients/tui.toml` |
 | `display.theme`, `[keybindings]` chords | `tui.toml` |
 | `provider`, `model`, `auth`, `reasoning` or `reasoning_effort`, `fast_mode`, `favorite_models` | `[model]` |
-| `permission_mode`, `enable_subagents`, `inline_shell`, `rtk` | `[behavior]` |
+| `permission_mode`, `enable_subagents`, `inline_shell` | `[behavior]` |
 | `auto_compact`, `compact_threshold_percent`, `compact_target_percent` | `[compaction]` |
 | `max_output_bytes` | `[output]` |
 | `[title]`, `title_provider`, `title_model`, `title_auth` | `[internal_agents.session-title]` |
@@ -129,7 +129,6 @@ If the file changes during those two seconds, Rho then needs only a quarter of a
 | Internal agent models | [Internal agent models](#internal-agent-models) |
 | Keybindings | `[keybindings]` in `~/.rho/tui.toml`. Restart required |
 | Update checks | [Update checks](#update-checks) |
-| RTK rewrite | [RTK](/integrations/rtk) |
 
 ## Changing settings
 
@@ -140,7 +139,7 @@ If the file changes during those two seconds, Rho then needs only a quarter of a
 | Models | Default model, reasoning, and fast mode for new sessions |
 | Agent | Permission mode, Auto classifier, advisor, delegation, concurrent agents, questionnaire timeout, workspace rewind, cache warming |
 | Context | Auto compaction and max output bytes |
-| Tools | Inline shell, edit tool, RTK, codemode, web search, SpaceXSI image generation |
+| Tools | Inline shell, edit tool, codemode, web search, SpaceXSI image generation |
 | Git | Where session worktrees start |
 | Notifications | How long a request waits before its push notification goes |
 | Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, window title, collapsed tool-output lines, prompt history, editing mode, update check |
@@ -588,10 +587,6 @@ The error names the cause rho found and how to fix it:
   ```
 
   Then load it with `sudo apparmor_parser -r /etc/apparmor.d/rho-chrome-headless-shell`. The profile lets whatever binary sits at that path create user namespaces, so keep the path in a directory only you can write, as `~/.rho` is by default. The other fix is `sandbox = false`, which runs every page without Chrome's sandbox.
-
-## RTK
-
-`behavior.rtk` enables built-in [RTK](/integrations/rtk) command rewriting when the `rtk` binary is available. It defaults to `true`. Set it to `false` to leave shell commands unchanged.
 
 ## Tool output limit
 

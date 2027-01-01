@@ -34,7 +34,7 @@ async fn execute(
 ) -> Result<(i32, String)> {
     let path = rho_tools::process_variable(environment, "PATH")
         .filter(|path| !path.is_empty())
-        .with_context(|| format!("could not find helper `{program}`: no PATH to search"))?;
+        .with_context(|| format!("could not find helper `{program}`: PATH is unset or empty"))?;
     // Helpers start before approval. Filter the child's PATH as well: an
     // `env` shebang or a shim can do a second executable lookup.
     let cwd = cwd.canonicalize()?;
@@ -50,7 +50,10 @@ async fn execute(
         .filter_map(|dir| dir.canonicalize().ok())
         .filter(|dir| dir != &cwd && (above_home || !dir.starts_with(&cwd)));
     let path = std::env::join_paths(directories)?;
-    ensure!(!path.is_empty(),"could not find helper `{program}`: no absolute directory in PATH outside the command directory; add one to run helpers");
+    ensure!(
+        !path.is_empty(),
+        "could not find helper `{program}`: no absolute directory in PATH outside the command directory; add one to run helpers"
+    );
     // Never retry with a bare name: that can search the daemon's PATH on Windows.
     #[cfg(unix)]
     let executable =

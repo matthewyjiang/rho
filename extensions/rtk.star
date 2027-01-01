@@ -2,7 +2,7 @@ extension(
     api = "experimental-1",
     name = "RTK",
     version = "1.0.0",
-    description = "Shorten command output and record command sizes for rtk discover",
+    description = "Shorten command output for the model and record sizes for rtk discover",
     runs = ["rtk"],
     writes = ["$CLAUDE_CONFIG_DIR/projects", "~/.claude/projects"],
 )

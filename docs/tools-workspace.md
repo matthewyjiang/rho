@@ -37,7 +37,7 @@ Additional tools:
 
 | Tool | Role |
 | --- | --- |
-| `bash` / `powershell` | Native shell for the current platform ([RTK](/integrations/rtk) rewrite when available) |
+| `bash` / `powershell` | Native shell for the current platform (supports [command extensions](/integrations/extensions)) |
 | `process` | Start, poll, or stop a managed background shell process |
 | `web_search` | Hosted provider search when available, otherwise the configured backup |
 | `fetch_content` | Fetch pages, GitHub URLs, local files, PDFs, and video targets |
@@ -62,7 +62,7 @@ The `bash` tool and the [inline shell](/inline-shell) (bash or zsh) run a login 
 
 On macOS and Linux, the commands agents run with `bash`, `process`, in [workflows](/workflows) and in a [bot channel](/bot#commands) have a lower CPU priority than Rho (a niceness 10 higher), so that it still answers while they want more CPU than there is. When the CPU is short they also give way to other programs on the machine, so a build next to something busy takes longer than it does in your own terminal.
 
-Prefer `grep` and `glob` over shell search for workspace inspection. Both honor `.gitignore`, skip hidden files by default, never follow symlinks, and request read access only, so workspace-scoped searches work in every permission mode including `plan`. Agent shell commands can use [RTK](/integrations/rtk) for token-efficient output when the binary is installed.
+Prefer `grep` and `glob` over shell search for workspace inspection. Both honor `.gitignore`, skip hidden files by default, never follow symlinks, and request read access only, so workspace-scoped searches work in every permission mode including `plan`. Agent shell commands can use the [RTK extension](/integrations/rtk) to shorten output for the model.
 
 Built-in skills that ship with the binary include `rho-config`, `rho-agent-creator`, `rho-init`, and `rho-workflow-authoring`. The agent creator powers `/agents create` and `/create-agent`, and `rho-init` powers `/init`; both are hidden from automatic model invocation. The `rho` tool documents its read-only diagnostics actions in its input schema. Custom skills live under `~/.rho/skills/<name>/SKILL.md`, `~/.agents/skills/<name>/SKILL.md`, or `<project-root>/.agents/skills/<name>/SKILL.md`. Rho reads frontmatter for discovery; the `skill` tool loads only the body after it. Set `disable-model-invocation: true` in a skill's frontmatter to keep it available only to a person, through `$<name>` or the TUI's `/skill:<name>`.
 

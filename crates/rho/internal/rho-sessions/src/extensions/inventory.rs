@@ -11,7 +11,6 @@ use std::{
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::SystemTime,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,12 +140,7 @@ impl Entry {
 
 pub(super) struct Active {
     roots: Roots,
-    selection: Mutex<Option<Selection>>,
-}
-
-struct Selection {
-    stamps: Vec<Option<SystemTime>>,
-    files: Arc<[Arc<Source>]>,
+    selection: Mutex<BTreeMap<String, Arc<Source>>>,
 }
 
 pub(super) fn active(home: &Path, cwd: &Path) -> Result<Arc<Active>> {
@@ -157,46 +151,26 @@ pub(super) fn active(home: &Path, cwd: &Path) -> Result<Arc<Active>> {
 }
 
 impl Active {
-    /// A grant is atomically replaced on enable. Watch its directory as well
-    /// as the install root so open sessions see new grants and package moves.
-    pub fn current(&self) -> Result<Arc<[Arc<Source>]>> {
-        let mut selection = self
+    /// Recheck membership on each command: folder contents and symlink targets
+    /// can change without touching the install directory's timestamp.
+    pub fn current(&self) -> Result<Vec<Arc<Source>>> {
+        let entries = self.roots.candidates()?;
+        let mut previous = self
             .selection
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut stamps = Vec::new();
-        for (scope, dir) in &self.roots.dirs {
-            let modified = dir.metadata().and_then(|m| m.modified()).ok();
-            stamps.push(modified);
-            if modified.is_some() {
-                stamps.push(
-                    self.roots
-                        .grants
-                        .join(scope.prefix())
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .ok(),
-                );
-            }
-        }
-        if let Some(previous) = selection
-            .as_ref()
-            .filter(|previous| previous.stamps == stamps)
-        {
-            return Ok(previous.files.clone());
-        }
-        let files: Arc<[_]> = self
-            .roots
-            .candidates()?
+        *previous = entries
             .into_iter()
             .filter(|entry| entry.error.is_none() && entry.grant.is_file())
-            .map(Source::shared)
+            .map(|entry| {
+                let source = previous
+                    .remove(&entry.id)
+                    .filter(|file| file.entry.path == entry.path)
+                    .unwrap_or_else(|| Source::shared(entry));
+                (source.entry.id.clone(), source)
+            })
             .collect();
-        *selection = Some(Selection {
-            stamps,
-            files: files.clone(),
-        });
-        Ok(files)
+        Ok(previous.values().cloned().collect())
     }
 }
 

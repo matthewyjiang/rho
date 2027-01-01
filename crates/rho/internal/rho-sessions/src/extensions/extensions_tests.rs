@@ -368,7 +368,11 @@ exit 3
     );
     let env = rho_sdk::ProcessEnvironment::Explicit {
         variables: [
-            ("PATH".to_owned(), bin.display().to_string()),
+            (
+                "PATH".to_owned(),
+                format!("{}:/usr/bin:/bin", bin.display()),
+            ),
+            ("HOME".to_owned(), home.display().to_string()),
             ("CLAUDE_CONFIG_DIR".to_owned(), home.display().to_string()),
         ]
         .into_iter()

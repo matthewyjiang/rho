@@ -171,7 +171,7 @@ Read `bounds` before trusting payload text. A shortened field is named there,
 for example `payload.capability.shell_command`.
 
 `shell_command` is the command that runs. When the host rewrote the command the
-model asked for, as [RTK](/integrations/rtk) turns `git push --force` into
+model asked for, as the [RTK extension](/integrations/rtk) turns `git push --force` into
 `rtk git push --force`, `shell_command` holds the rewritten form and
 `requested_command` holds what the model asked for:
 

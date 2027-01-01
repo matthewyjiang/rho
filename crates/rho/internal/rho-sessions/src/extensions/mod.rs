@@ -28,7 +28,7 @@ pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Option<Arc<dyn C
     match inventory::active(&home, cwd) {
         Ok(files) => Some(Arc::new(Extensions { files, secrets })),
         Err(error) => {
-            tracing::warn!(%error,"could not load extensions");
+            tracing::warn!(%error, "could not load extensions");
             None
         }
     }
@@ -181,14 +181,11 @@ impl CommandHooks for Extensions {
             let files = match bounded(move |_| inventory.current()).await {
                 Ok(files) => files,
                 Err(error) => {
-                    tracing::warn!(%error,"could not load extensions");
+                    tracing::warn!(%error, "could not load extensions");
                     return CommandPlan::new(completion.text.clone(), Box::new(completion));
                 }
             };
-            for source in files.iter() {
-                if !source.entry.grant.is_file() {
-                    continue;
-                }
+            for source in files {
                 let file = source.clone();
                 let input = completion.input.clone();
                 let command = completion.text.clone();
@@ -209,7 +206,7 @@ impl CommandHooks for Extensions {
                             completion.text = new;
                         }
                         completion.callbacks.push(Pinned {
-                            source: source.clone(),
+                            source,
                             script,
                             changed,
                         });
