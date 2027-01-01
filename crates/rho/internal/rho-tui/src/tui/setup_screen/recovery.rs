@@ -14,7 +14,7 @@ use rho_protocol::{ModelListRefresh, ModelRef, ModelRefreshTarget, SettingKey};
 use rho_providers::{
     model::{
         catalog::{self, LoginTarget},
-        provider_models::provider_models_are_fresh,
+        provider_models::{cached_provider_models, provider_models_are_fresh},
     },
     provider::{provider_descriptor, ProviderModelSource},
 };
@@ -184,18 +184,31 @@ impl App {
 
     fn can_enter_model(&self, target: &LoginTarget) -> bool {
         let provider = &target.provider;
+        let Some(descriptor) = provider_descriptor(provider) else {
+            return false;
+        };
         let key = SettingKey::new(rho_protocol::methods::CONVERSATION_MODEL);
-        self.info.session.daemon.is_draft()
-            && !self.daemon_session_names_model()
-            && self
+        if !self.info.session.daemon.is_draft()
+            || self.daemon_session_names_model()
+            || self
                 .daemon_settings
                 .as_ref()
-                .is_some_and(|s| s.value(SettingsNamespace::Agent, &key).is_none())
-            && provider_descriptor(provider).is_some_and(|p| {
-                p.serves_chat() && p.model_source == ProviderModelSource::CachedProviderModels
-            })
-            && !(provider_models_are_fresh(provider)
-                && catalog::default_model_for_provider(provider).is_some())
+                .is_none_or(|s| s.value(SettingsNamespace::Agent, &key).is_some())
+            || !descriptor.serves_chat()
+            || descriptor.model_source != ProviderModelSource::CachedProviderModels
+        {
+            return false;
+        }
+        // Even stale rows can change which credential an ID uses. Check the
+        // exact ID on submit, but never bypass a usable fresh list.
+        if !cached_provider_models(provider).is_empty() {
+            return !provider_models_are_fresh(provider);
+        }
+        rho_sessions::config::provider_auth_with_credentials(
+            descriptor,
+            /*preferred_auth*/ None,
+            &self.available_auths,
+        ) == target.auth
     }
 
     pub(in crate::tui) fn submit_setup_name(&mut self, value: String) {
