@@ -6,13 +6,21 @@ use serde_json::Value;
 /// The outer `type` names the event itself, not the error.
 pub(super) fn error_fields(event: &Value, fallback: (&str, &str)) -> (String, String) {
     let error = &event["error"];
-    let code = [&error["code"], &error["type"], &event["code"]]
+    let code = [&error["code"], &event["code"]]
         .into_iter()
-        .filter_map(Value::as_str)
-        .find(|s| !s.is_empty())
-        .map(str::to_owned)
-        .or_else(|| error["code"].as_u64().map(|n| n.to_string()))
-        .unwrap_or_else(|| fallback.0.to_owned());
+        .find_map(|code| match code {
+            Value::String(text) if !text.is_empty() => Some(text.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        });
+    // A 503 is actionable even with an unfamiliar type. A generic 400 is less
+    // useful than llama.cpp's `exceed_context_size_error` alongside it.
+    let kind = error["type"].as_str().filter(|s| !s.is_empty());
+    let code = match (code, kind) {
+        (Some(code), Some(kind)) if code == "400" => kind.to_owned(),
+        (Some(code), _) => code,
+        (None, kind) => kind.unwrap_or(fallback.0).to_owned(),
+    };
     let message = error["message"]
         .as_str()
         .or_else(|| error.as_str())
@@ -28,6 +36,7 @@ pub(super) fn provider_reported_kind(error_type: &str) -> ProviderReportedErrorK
         "server_error"
         | "api_error"
         | "service_unavailable"
+        | "stream_error"
         | "websocket_error"
         | "server_is_overloaded" => ProviderReportedErrorKind::Unavailable,
         code if matches!(code.parse::<u16>(), Ok(500..=599)) => {
