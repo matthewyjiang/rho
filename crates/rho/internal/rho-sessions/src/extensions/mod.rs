@@ -23,7 +23,10 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex, Once, Weak},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, LazyLock, Mutex, Once, Weak,
+    },
     time::Instant,
 };
 
@@ -42,6 +45,7 @@ struct Source {
     entry: Entry,
     current: Arc<Cache>,
     warned: Once,
+    reported_change: AtomicBool,
 }
 type Cache = Mutex<Option<Version>>;
 type Sources = HashMap<(PathBuf, PathBuf), Weak<Cache>>;
@@ -51,7 +55,6 @@ struct Version {
 }
 
 enum Issue {
-    Changed,
     Skipped(anyhow::Error),
     Log(anyhow::Error),
 }
@@ -75,6 +78,7 @@ impl Source {
             entry,
             current,
             warned: Once::new(),
+            reported_change: AtomicBool::new(false),
         })
     }
 
@@ -90,6 +94,7 @@ impl Source {
         if !grant::Grant::allows(self.entry.scope, &grant, &digest) {
             return Ok(None);
         }
+        self.reported_change.store(false, Ordering::Relaxed);
         if let Some(version) = current.as_ref().filter(|v| v.digest == digest) {
             return Ok(Some(version.script.clone()));
         }
@@ -106,9 +111,14 @@ impl Source {
         self.warned.call_once(|| {
             let id = self.entry.id.escape_debug();
             let message = match issue {
-                Issue::Log(error) => format!("extension {id} could not write log: {}", error.to_string().escape_debug()),
-                Issue::Skipped(error) => format!("extension {id} skipped: {}", error.to_string().escape_debug()),
-                Issue::Changed => format!("extension {id} is off because it changed since you enabled it; run `rho extensions enable {id}` to review it"),
+                Issue::Log(error) => format!(
+                    "extension {id} could not write log: {}",
+                    error.to_string().escape_debug()
+                ),
+                Issue::Skipped(error) => format!(
+                    "extension {id} skipped: {}",
+                    error.to_string().escape_debug()
+                ),
             };
             notices.lock().unwrap().push(message);
         });
@@ -120,7 +130,7 @@ struct Extensions {
     secrets: SecretFilter,
 }
 struct Invocation {
-    preview: Option<check::Preview>,
+    preview: Option<Arc<check::Preview>>,
     command: CommandInput,
     secrets: SecretFilter,
 }
@@ -212,7 +222,12 @@ impl CommandHooks for Extensions {
                             changed,
                         });
                     }
-                    Ok(None) => source.warn(&completion.notices, Issue::Changed),
+                    Ok(None) => {
+                        if !source.reported_change.swap(true, Ordering::Relaxed) {
+                            let id = source.entry.id.escape_debug();
+                            completion.notices.lock().unwrap().push(format!("extension {id} is off because it changed since you enabled it; run `rho extensions enable {id}` to review it"));
+                        }
+                    }
                     Err(error) => source.warn(&completion.notices, Issue::Skipped(error)),
                 }
             }

@@ -6,30 +6,28 @@ use rho_sessions::extensions::{check, inventory, set_enabled, Entry, Review};
 use crate::cli::ExtensionsCommand;
 
 pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
-    if let ExtensionsCommand::Check {
-        file,
-        command,
-        failed,
-    } = command
-    {
-        let result = rho_tools::CommandResult::exited(/*output_bytes*/ 0, *failed);
-        let sample = check(file, command.clone(), result).await?;
-        writeln!(io::stdout().lock(), "{}", serde_json::to_string(&sample)?)?;
-        return Ok(());
-    }
-    let entries = inventory(&std::env::current_dir()?)?;
+    let entries = || inventory(&std::env::current_dir()?);
     let find = |id: &str| {
-        entries
-            .iter()
+        entries()?
+            .into_iter()
             .find(|entry| entry.id == id)
             .with_context(|| {
                 format!("unknown extension {id:?}; run `rho extensions list` to see available IDs")
             })
     };
-    let mut out = io::stdout().lock();
+    let mut out = io::stdout();
     match command {
-        ExtensionsCommand::Check { .. } => unreachable!(),
+        ExtensionsCommand::Check {
+            file,
+            command,
+            failed,
+        } => {
+            let result = rho_tools::CommandResult::exited(/*output_bytes*/ 0, *failed);
+            let sample = check(file, command.clone(), result).await?;
+            writeln!(out, "{}", serde_json::to_string(&sample)?)?;
+        }
         ExtensionsCommand::List => {
+            let entries = entries()?;
             if entries.is_empty() {
                 writeln!(out, "No extensions found. Put one in `~/.rho/extensions/` or a project's `.rho/extensions/`.")?;
             }
@@ -40,10 +38,10 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
                 overview(&mut out, entry)?;
             }
         }
-        ExtensionsCommand::Inspect { id } => overview(&mut out, find(id)?)?,
+        ExtensionsCommand::Inspect { id } => overview(&mut out, &find(id)?)?,
         ExtensionsCommand::Enable { id, yes } => {
             let entry = find(id)?;
-            overview(&mut out, entry)?;
+            overview(&mut out, &entry)?;
             match &entry.review {
                 Some(Review::CodeChanged) => writeln!(out, "Code changed, permissions unchanged")?,
                 Some(Review::PermissionsChanged { runs, writes }) => {
@@ -65,11 +63,11 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
                 io::stdin().read_line(&mut answer)?;
                 ensure!(answer.trim().eq_ignore_ascii_case("y"), "not enabled");
             }
-            set_enabled(entry, /*enabled*/ true)?;
+            set_enabled(&entry, /*enabled*/ true)?;
             writeln!(out, "Enabled {}", id.escape_debug())?;
         }
         ExtensionsCommand::Disable { id } => {
-            set_enabled(find(id)?, /*enabled*/ false)?;
+            set_enabled(&find(id)?, /*enabled*/ false)?;
             writeln!(out, "Disabled {}", id.escape_debug())?;
         }
     }

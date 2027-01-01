@@ -224,6 +224,21 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
         invoke().await.unwrap().process_result().unwrap().stdout(),
         "first-second"
     );
+    // Replacing a grant must take effect even when its module is still cached.
+    fs::write(&entry().grant, br#"["experimental-1",[],[]]"#).unwrap();
+    assert!(matches!(entry().review, Some(super::Review::Unpinned)));
+    let old = invoke().await.unwrap();
+    assert_eq!(old.process_result().unwrap().stdout(), "first");
+    assert!(old
+        .presentation()
+        .presentation_notices()
+        .iter()
+        .any(|line| line.contains("rho extensions enable user/b")));
+    set_enabled(&entry(), /*enabled*/ true).unwrap();
+    assert_eq!(
+        invoke().await.unwrap().process_result().unwrap().stdout(),
+        "first-second"
+    );
     let previous = fs::metadata(&file).unwrap().modified().unwrap();
     fs::write(
         &file,

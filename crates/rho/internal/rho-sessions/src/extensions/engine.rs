@@ -339,14 +339,15 @@ impl Loaded {
         call.check()?;
         // A valid note describes a command that already ran. A failed log
         // write must not suppress it or turn it into an invocation failure.
-        let log_error = call.log.get().and_then(|log| {
-            if let Some(preview) = &call.input.preview {
+        let log_error = match (call.log.get(), &call.input.preview) {
+            (Some(log), Some(preview)) => {
+                log::validate_directory(&log.directory)?;
                 let _ = preview.log.set(log.directory.clone());
                 None
-            } else {
-                log.write(&call).err()
             }
-        });
+            (Some(log), None) => log.write(&call).err(),
+            (None, _) => None,
+        };
         Ok(Reply {
             text: reply,
             log_error,
