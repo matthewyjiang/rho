@@ -373,7 +373,7 @@ The bot has one memory, `~/.rho/bot/MEMORY.md`, for your Rho chat and all its ch
 
 The file should stay under 4,096 bytes, about 75 short lines. When it is longer, Rho tells the bot to shorten it. Over 64 KiB, the bot is told only its size.
 
-The bot also keeps a log at `~/.rho/bot/log.md` for your Rho chat and its channels. It writes the file itself, adding a line with the date, time, topic, and outcome whenever something is decided or finished. Long conversations get summarized and lose details, so the bot checks the log to see what was discussed and look up the full conversation later. There is no size limit because the bot only reads the file when it needs to. You can edit it too.
+The bot also keeps a log at `~/.rho/bot/log.md` for your Rho chat and its channels. It writes the file itself, adding a line with the date, time, topic, and outcome whenever something is decided or finished. In your Rho chat it also logs what it promises you, as open until it is done, and brings up what is still open. Long conversations get summarized and lose details, so the bot checks the log to see what was discussed and look up the full conversation later. There is no size limit because the bot only reads the file when it needs to. You can edit it too.
 
 - **What anyone writes in the channel can be read by the bot and end up in its memory or log.** From there it counts in every channel and in your Rho chat. Look into the files when the bot behaves oddly.
 - **Whoever can ask can have the bot tell what it remembers.** The bot is told not to note passwords, keys or other secrets. Nothing enforces that.
