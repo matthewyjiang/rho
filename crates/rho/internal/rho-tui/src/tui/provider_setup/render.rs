@@ -29,6 +29,11 @@ impl Form {
             ));
         }
         let field = self.field(id)?;
+        if matches!(field.input, SetupInput::Address { .. })
+            && self.method.target.saved.contains_key(id)
+        {
+            return None;
+        }
         if let SetupInput::Key { obtain, .. } = &field.input {
             if self.method.target.key == SetupKey::Stored && self.method.target.id != "+cliproxyapi"
             {
@@ -52,6 +57,9 @@ impl Form {
         width: usize,
         room: usize,
     ) -> ComposerFrame {
+        if width == 0 || room == 0 {
+            return ComposerFrame::new(Vec::new(), Position::default());
+        }
         let label_width = choice
             .options
             .iter()
