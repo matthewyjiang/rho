@@ -108,9 +108,9 @@ Interactive logins always show the authorize URL, including when a local browser
 
 Claude Code login is the exception: `/login claude-code` hands the terminal to `claude-agent-acp --cli auth login` and never sees an authorize URL. `/login antigravity`, `/login devin` and `/login kiro` hand it to their CLIs' own sign-ins too, as `rho login antigravity`, `rho login devin` and `rho login kiro` do.
 
-Successful login normally stores credentials only. It does not switch the active provider/model, because provider switching is model-driven through `/model`. If Rho started signed out, it can switch automatically only to a model listed by that login. For a built-in list, choose a model in the picker.
+Successful login normally stores credentials only. It does not switch the active provider/model, because provider switching is model-driven through `/model`. If Rho started signed out, it switches automatically only when that login lists the preferred model. Otherwise, choose from the available models in the picker.
 
-For providers with model discovery, `rho --provider NAME` requests the list and prefers the provider's suggested model only if listed. If your key can use a model but cannot list it, name it directly with `rho --provider NAME --model ID`.
+For providers with model discovery, `rho --provider NAME` uses a fresh cached list or requests one and prefers the provider's suggested model only if listed. If your key can use a model but cannot list it, name it directly with `rho --provider NAME --model ID`.
 
 `/logout` opens a provider picker containing providers with stored credentials that can be deleted, plus Ollama whenever `[providers.ollama]` records its login, with or without a key. If an environment override is still present, the provider remains available after deleting the stored credential. When Claude Code is signed in, `/logout` also offers `claude-code` as a separate runtime target.
 

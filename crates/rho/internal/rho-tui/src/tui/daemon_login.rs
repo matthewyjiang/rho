@@ -812,21 +812,31 @@ impl App {
             && self.info.runtime.provider == target.provider
             && self.is_proxy_profile(&target.provider);
         let switched_to = if changed_endpoint {
-            Some(Some(self.info.runtime.model.clone()))
-        } else if in_use || self.setup_state().signed_in {
+            Some(LoginModel::Listed(self.info.runtime.model.clone()))
+        } else if self.setup_step().is_some() {
+            // A failed login must not advance setup onto the previous account's list.
+            let notice = match login_model {
+                LoginModel::Empty => Some(format!(
+                    "{} lists no models for this account.",
+                    target.provider
+                )),
+                LoginModel::Missing => Some("Couldn't load the list of models.".to_owned()),
+                LoginModel::Listed(_) | LoginModel::Choose => None,
+            };
+            if let Some(notice) = notice {
+                self.retry_setup_login(notice);
+            } else {
+                self.advance_setup_screen_after_login(terminal);
+            }
+            self.report_resting_herdr_state().await;
+            return Ok(());
+        } else if in_use || (self.setup_state().signed_in && !self.info.runtime.model.is_empty()) {
             None
         } else {
-            match login_model {
-                LoginModel::Listed(model) => Some(Some(model)),
-                LoginModel::Choose => {
-                    self.show_setup_model_picker();
-                    None
-                }
-                LoginModel::Missing => Some(None),
-            }
+            Some(login_model)
         };
         let status = match switched_to {
-            Some(Some(model)) => {
+            Some(LoginModel::Listed(model)) => {
                 let reference = rho_providers::provider::model_reference(&target.provider, &model);
                 let request = SwitchRequest {
                     model: rho_protocol::ModelRef {
@@ -847,8 +857,17 @@ impl App {
                     ),
                 }
             }
-            Some(None) => format!(
-                "Saved credentials for {}, but no model was selected. Try /login again.",
+            Some(LoginModel::Choose) => {
+                self.show_setup_model_picker();
+                self.report_resting_herdr_state().await;
+                return Ok(());
+            }
+            Some(LoginModel::Missing) => format!(
+                "Signed in to {}, but couldn't load its models. Type /refresh-models, then /model.",
+                target.provider
+            ),
+            Some(LoginModel::Empty) => format!(
+                "Signed in to {}, but it lists no models. Type /login to use another provider.",
                 target.provider
             ),
             None if target.auth == rho_providers::provider::KEYLESS_AUTH => format!(

@@ -159,6 +159,8 @@ pub(super) async fn refresh_model_cache(
     let Some(provider) = provider.as_deref() else {
         return Ok(ProviderRefreshStatus::NotAttempted);
     };
+    let reference = provider;
+    let provider = provider::legacy_provider_alias(reference).map_or(reference, |(name, _)| name);
     let explicit_selection = cli.provider.is_some() || cli.model.is_some() || cli.auth.is_some();
     // A host not logged in is never probed: naming it fails with the login
     // hint, and a saved selection is reported unavailable when it builds.
@@ -190,7 +192,7 @@ pub(super) async fn refresh_model_cache(
                 .as_ref()
                 .map(|chosen| &chosen.auth);
             inferred_auth(
-                provider,
+                reference,
                 /*model*/ None,
                 config.named_auth(provider),
                 store,
@@ -204,11 +206,7 @@ pub(super) async fn refresh_model_cache(
     let attempted = refresh_model_list_for_provider(
         provider,
         &auth,
-        if cli.provider.is_some() && cli.model.is_none() {
-            None
-        } else {
-            selected_model.as_deref()
-        },
+        selected_model.as_deref(),
         store,
         model_endpoint,
     )
@@ -241,8 +239,8 @@ fn forget_models_awaiting_endpoint_login(config: &Config) {
 struct CliTarget {
     /// `None` when no flag names one and no model is set up.
     provider: Option<String>,
-    /// Bare model id on `provider`; `None` when nothing names one and the
-    /// provider has no default.
+    /// The requested or configured id. A bare `--provider` asks discovery
+    /// for a default, even when that provider was already configured.
     model: Option<String>,
 }
 
@@ -282,7 +280,15 @@ fn cli_target(cli: &Cli, config: &Config) -> anyhow::Result<CliTarget> {
                 .unwrap_or(model)
                 .to_string()
         })
-        .or_else(|| provider.and_then(|provider| selected_model_for_refresh(config, provider)));
+        .or_else(|| {
+            config
+                .conversation_model
+                .as_ref()
+                .filter(|chosen| {
+                    cli.provider.is_none() && Some(chosen.provider.as_str()) == provider
+                })
+                .map(|chosen| chosen.model.clone())
+        });
     Ok(CliTarget {
         provider: provider.map(str::to_string),
         model,
@@ -519,7 +525,10 @@ fn apply_provider_override(
     rho_sessions::config::ensure_serves_chat(provider)?;
     let model = if has_model_override {
         None
-    } else if let Some(model) = catalog::default_model_for_provider(provider) {
+    } else if let Some(model) = catalog::default_model_for_provider(provider).filter(|_| {
+        profile.provider.model_source == ProviderModelSource::StaticCatalog
+            || provider_models_are_fresh(provider)
+    }) {
         Some(model)
     } else {
         match cached_models {
@@ -553,29 +562,29 @@ fn apply_model_override(
             // The catalog still checks the inferred auth against the model's
             // own auth modes. An explicit `--auth` is applied afterward and
             // still takes precedence.
-            let auth = inferred_auth(provider, Some(model), draft.named_auth(), store)
-                .map(|profile| profile.auth_id().to_string());
+            let profile = inferred_auth(provider, Some(model), draft.named_auth(), store);
+            let auth = profile.map(|profile| profile.auth_id().to_string());
             let context = catalog::SelectionAuthContext {
                 current: auth.as_deref(),
                 available: auth.as_slice(),
             };
-            match catalog::resolve_model_selection_for_provider(provider, model, context) {
-                Err(catalog::ModelSelectionError::UnavailableModel { .. })
+            let resolved = catalog::resolve_model_selection_for_provider(provider, model, context);
+            match (resolved, profile) {
+                (Err(catalog::ModelSelectionError::UnavailableModel { .. }), Some(profile))
                     if model_override.alias.is_none()
-                        && provider::provider_descriptor(provider).is_some_and(|descriptor| {
-                            descriptor.model_source == ProviderModelSource::CachedProviderModels
-                        }) =>
+                        && profile.provider.model_source
+                            == ProviderModelSource::CachedProviderModels
+                        && !has_usable_list(profile.provider_name()) =>
                 {
                     // A key can serve a model without permission to list it.
-                    let descriptor = provider::provider_descriptor(provider).unwrap();
                     catalog::ModelSelection {
-                        provider: provider.to_owned(),
-                        model: descriptor.canonicalize_model_id(model),
-                        auth: context.select_for_model(provider, model),
+                        provider: profile.provider_name().to_owned(),
+                        model: profile.provider.canonicalize_model_id(model),
+                        auth: profile.auth_id().to_owned(),
                         from_catalog: false,
                     }
                 }
-                result => result?,
+                (result, _) => result?,
             }
         }
         None => {
@@ -691,21 +700,19 @@ async fn refresh_model_list_for_provider(
     }
 }
 
-fn selected_model_for_refresh(config: &Config, provider: &str) -> Option<String> {
-    match &config.conversation_model {
-        Some(chosen) if chosen.provider == provider => Some(chosen.model.clone()),
-        _ => catalog::default_model_for_provider(provider),
-    }
+fn has_usable_list(provider: &str) -> bool {
+    provider_models_are_fresh(provider) && catalog::default_model_for_provider(provider).is_some()
 }
 
-/// A provider-only choice needs a list from the credentials in use. A
-/// provider-wide cache may still describe an earlier login after a failed
-/// refresh. Naming a model explicitly needs no discovery.
+/// A provider-only choice needs a fresh, nonempty list. A literal model
+/// can run without listing permission, but a fresh list catches typos.
 fn needs_model_discovery(
     descriptor: &provider::ProviderDescriptor,
     selected_model: Option<&str>,
 ) -> bool {
-    selected_model.is_none() && descriptor.model_source == ProviderModelSource::CachedProviderModels
+    selected_model.is_none()
+        && descriptor.model_source == ProviderModelSource::CachedProviderModels
+        && !has_usable_list(descriptor.name)
 }
 
 /// Splits a `provider/model` reference at its first `/`, the way the catalog

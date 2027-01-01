@@ -71,28 +71,33 @@ async fn cold_cache_refresh_uses_the_cli_auth_profile_credentials() {
     };
     set_provider_models_cache_dir_for_tests(None);
 
-    assert!(error.to_string().contains(OPENROUTER_OAUTH_KEY_ACCOUNT));
+    assert!(error.to_string().contains("--model"));
     assert_eq!(
         *store.requested_accounts.lock().unwrap(),
         vec![OPENROUTER_OAUTH_KEY_ACCOUNT]
     );
 }
 
-// Covers: only an implicit model needs a provider list, even for a provider
-// with a preferred id and even if the user types that exact id.
+// Covers: --provider needs discovery without a usable list, but a fresh list
+// must work offline and a key without listing access can name its model.
 // Owner: CLI startup model refresh
 #[test]
-fn only_implicit_models_need_discovery() {
-    let mistral = rho_providers::provider::provider_descriptor("mistral").unwrap();
-    for (model, expected) in [
-        (None, true),
-        (Some("mistral-medium-latest"), false),
-        (Some("mistral-small-latest"), false),
-    ] {
-        assert_eq!(
-            super::needs_model_discovery(mistral, model),
-            expected,
-            "{model:?}"
-        );
-    }
+fn only_implicit_models_without_a_usable_list_need_discovery() {
+    use rho_providers::model::provider_models::{
+        replace_cached_aliased_provider_models_for_tests, with_provider_models_cache_dir_for_tests,
+    };
+    let cache = tempfile::tempdir().unwrap();
+    with_provider_models_cache_dir_for_tests(cache.path().into(), || {
+        let mistral = rho_providers::provider::provider_descriptor("mistral").unwrap();
+        let decisions = || {
+            [None, Some("mistral-medium-latest"), Some("private")]
+                .map(|model| super::needs_model_discovery(mistral, model))
+        };
+        assert_eq!(decisions(), [true, false, false]);
+        replace_cached_aliased_provider_models_for_tests("mistral", &[]).unwrap();
+        assert_eq!(decisions(), [true, false, false]);
+        replace_cached_aliased_provider_models_for_tests("mistral", &[("listed", "Listed", &[])])
+            .unwrap();
+        assert_eq!(decisions(), [false, false, false]);
+    });
 }

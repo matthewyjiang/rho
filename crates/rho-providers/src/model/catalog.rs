@@ -714,7 +714,10 @@ fn resolve_model_selection_for_provider_from(
         let selected_model = provider_models::cached_provider_model(provider, &model_id)
             .map(|entry| entry.model)
             .or_else(|| {
-                (descriptor_default_model(provider) == Some(model_id.as_str())).then_some(model_id)
+                (descriptor_default_model(provider) == Some(model_id.as_str())
+                    && !(provider_models::provider_models_are_fresh(provider)
+                        && is_unlisted(provider, &model_id)))
+                .then_some(model_id)
             });
         let Some(selected_model) = selected_model else {
             return Err(unavailable_model_error(provider, model));

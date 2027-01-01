@@ -257,6 +257,14 @@ fn cli_selection_overrides_resolve_provider_model_and_auth() {
             origin: AuthOrigin::Inferred,
         },
         Case {
+            name: "legacy provider reference keeps its chosen auth for an unlisted id",
+            cached: None,
+            configured: None,
+            args: &["--model", "openrouter-oauth/private-model"],
+            expected: ["openrouter", "private-model", "openrouter-oauth"],
+            origin: AuthOrigin::Configured,
+        },
+        Case {
             name: "bare copilot provider takes the cached default",
             cached: Some(("github-copilot", &["copilot-cached-model"][..])),
             configured: None,
@@ -411,6 +419,30 @@ fn cli_permission_mode_override_applies_without_reporting_change() {
         cfg.permission_mode,
         rho_other_agents::permission::PermissionMode::Auto
     );
+}
+
+// Covers: the manual escape for restricted keys must not hide typos or
+// retired models when the provider actually supplied a model list.
+// Owner: CLI overrides
+#[test]
+fn fresh_list_rejects_unlisted_cli_models() {
+    use rho_providers::model::catalog::ModelSelectionError;
+    with_cached_provider_models("mistral", vec!["listed"], || {
+        for model in ["typo", "mistral-medium-latest"] {
+            let cli =
+                Cli::try_parse_from(["rho", "--provider", "mistral", "--model", model]).unwrap();
+            let err = apply_overrides(
+                &mut Config::default(),
+                &cli,
+                &MemoryCredentialStore::default(),
+            )
+            .unwrap_err();
+            assert!(matches!(
+                err.downcast_ref::<ModelSelectionError>(),
+                Some(ModelSelectionError::UnavailableModel { model: rejected, .. }) if rejected == model
+            ));
+        }
+    });
 }
 
 #[test]

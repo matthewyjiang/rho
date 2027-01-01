@@ -345,11 +345,15 @@ impl App {
         let _ = self.paint(terminal);
     }
 
+    pub(super) fn retry_setup_login(&mut self, notice: impl Into<String>) {
+        self.enter_setup(SetupStep::SignIn);
+        self.open_setup_step(SetupStep::SignIn);
+        self.note_in_setup(NoticeTone::Error, notice);
+    }
+
     pub(super) fn show_setup_model_picker(&mut self) {
         let Some(picker) = self.setup_model_picker() else {
-            self.enter_setup(SetupStep::SignIn);
-            self.open_setup_step(SetupStep::SignIn);
-            self.note_in_setup(NoticeTone::Error, "Couldn't load the list of models.");
+            self.retry_setup_login("Couldn't load the list of models.");
             return;
         };
         self.input_ui.set_composer(ComposerMode::Picker(picker));
