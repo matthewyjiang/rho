@@ -244,7 +244,11 @@ impl RecordReader {
             .context("could not read this part of the session")?;
         match serde_json::from_slice(bytes).context("could not read this part of the session")? {
             SessionEntry::Node { node } if node.id == *id => Ok(node),
-            _ => anyhow::bail!("the session file changed while reading this part of its history"),
+            SessionEntry::Node { .. }
+            | SessionEntry::SetLeaf { .. }
+            | SessionEntry::Session { .. } => {
+                anyhow::bail!("the session file changed while reading this part of its history")
+            }
         }
     }
 }

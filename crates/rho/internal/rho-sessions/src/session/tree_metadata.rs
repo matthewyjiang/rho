@@ -3,6 +3,7 @@
 use super::{
     records::RecordReader, NodeBody, NodeId, SessionEntry, SessionTree, Span, StoredStateTransition,
 };
+use crate::session::append_cursor::CacheStamp;
 use anyhow::Context;
 use rho_sdk::SessionSnapshot;
 use std::{
@@ -131,6 +132,7 @@ fn update(snapshot: &mut SessionSnapshot, entries: &[(&str, &str)]) {
 
 pub(in crate::session) struct Replacement {
     file: NamedTempFile,
+    stamp: CacheStamp,
     lengths: HashMap<NodeId, usize>,
 }
 
@@ -185,7 +187,12 @@ impl Replacement {
         }
         io::copy(&mut source, &mut file)?;
         file.as_file().sync_all()?;
-        Ok(Self { file, lengths })
+        let stamp = CacheStamp::of(file.path());
+        Ok(Self {
+            file,
+            lengths,
+            stamp,
+        })
     }
 
     pub(in crate::session) fn publish(
@@ -193,7 +200,7 @@ impl Replacement {
         path: &Path,
         tree: &mut SessionTree,
         entries: &[(&str, &str)],
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<CacheStamp> {
         self.file.persist(path)?;
         let mut old_end = 0;
         let mut new_end = 0;
@@ -230,6 +237,6 @@ impl Replacement {
                 update(snapshot, entries);
             }
         }
-        Ok(())
+        Ok(self.stamp)
     }
 }

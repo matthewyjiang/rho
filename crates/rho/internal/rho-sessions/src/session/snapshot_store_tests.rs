@@ -1030,3 +1030,31 @@ fn a_metadata_edit_during_selection_keeps_both() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+// Covers: a second cursor appending just after a settings rename must not
+// leave the first cursor stamped as current without the new branch.
+// Owner: session persistence.
+#[test]
+fn a_side_save_after_settings_publication_is_visible_to_the_next_save() -> anyhow::Result<()> {
+    let (home, cwd, session) = create_session();
+    let prompt = Message::user_text("prompt");
+    session.save_snapshot(&snapshot(&session, 1, vec![prompt.clone()]), &[])?;
+    let side = Session::from_parts(
+        home.path(),
+        cwd.path(),
+        session.id().into(),
+        session.path().to_owned(),
+    )?;
+    let answer = snapshot(&session, 2, vec![prompt, Message::assistant_text("answer")])
+        .with_metadata("host", "edited");
+    let next = answer.clone();
+    super::AFTER_METADATA_PUBLISH.set(Some(Box::new(move || {
+        side.save_snapshot(&next, &[]).unwrap()
+    })));
+    session.replace_session_metadata(&[("host", "edited")])?;
+    assert_eq!(
+        session.session_tree()?.active_state().unwrap().model,
+        answer.history()
+    );
+    Ok(())
+}

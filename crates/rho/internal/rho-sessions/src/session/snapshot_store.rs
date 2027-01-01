@@ -22,6 +22,7 @@ pub(super) mod tests;
 
 #[cfg(test)]
 thread_local! {
+    static AFTER_METADATA_PUBLISH: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
     static BEFORE_METADATA_PUBLISH: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
     static FAIL_NEXT_LEAF_COMMIT: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
@@ -646,13 +647,17 @@ impl Session {
                 continue;
             };
             let published = staged.and_then(|file| file.publish(&self.path, &mut tree, entries));
-            if published.is_ok() {
+            if let Ok(stamp) = &published {
+                #[cfg(test)]
+                if let Some(save) = AFTER_METADATA_PUBLISH.take() {
+                    save();
+                }
                 cursor.valid_len = None;
-                cursor.store_tree(tree, &self.path);
+                cursor.store_tree(tree, *stamp);
             } else {
                 cursor.keep_tree(tree);
             }
-            return published.map(|()| true);
+            return published.map(|_| true);
         }
     }
 
@@ -851,10 +856,11 @@ pub(super) fn read_cached_tree<R>(
 }
 
 fn store_cached_tree(cursor: &mut AppendCursor, path: &std::path::Path, tree: SessionTree) {
-    // The valid_len gate keeps a rejected/rolled-back write out of the cache.
-    match cursor.valid_len {
-        Some(_) => cursor.store_tree(tree, path),
-        None => cursor.invalidate_tree(),
+    let stamp = CacheStamp::of(path);
+    if cursor.valid_len == Some(stamp.len()) {
+        cursor.store_tree(tree, stamp);
+    } else {
+        cursor.invalidate_tree();
     }
 }
 

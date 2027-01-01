@@ -79,10 +79,9 @@ impl AppendCursor {
         self.tree = Some(tree);
     }
 
-    pub(super) fn store_tree(&mut self, tree: SessionTree, path: &Path) {
-        // Re-stamp against current disk state so the next validation reflects
-        // the append that just landed, not an older snapshot of the file.
-        self.cached_stamp = Some(CacheStamp::of(path));
+    /// Bind the tree to the bytes we published, never a later sibling save.
+    pub(super) fn store_tree(&mut self, tree: SessionTree, stamp: CacheStamp) {
+        self.cached_stamp = Some(stamp);
         self.tree = Some(tree);
     }
 
@@ -93,8 +92,7 @@ impl AppendCursor {
         let len = stamp.len();
         let mut tree = tree;
         tree.index_records(path);
-        self.cached_stamp = Some(stamp);
-        self.tree = Some(tree);
+        self.store_tree(tree, stamp);
         if len == 0 || file_ends_with_newline(path) {
             self.valid_len = Some(len);
         }
@@ -135,7 +133,7 @@ impl CacheStamp {
         }
     }
 
-    fn len(&self) -> u64 {
+    pub(super) fn len(&self) -> u64 {
         self.len
     }
 }
