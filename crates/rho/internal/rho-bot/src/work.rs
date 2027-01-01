@@ -73,13 +73,32 @@ pub(super) struct Started {
     /// it said isn't the end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     went_on_after: Option<String>,
-    /// Whether it is settled how it ends, so a stop comes too late (see
-    /// [`Bots::work_ends`]). Not saved: the next Rho settles it anew.
+    #[serde(default, rename = "over", skip_serializing_if = "End::pending")]
+    end: End,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum End {
+    #[default]
+    Open,
+    /// The follower checked for a stop. A restart settles it anew.
     #[serde(skip)]
-    pub(super) ending: bool,
-    /// Set once nothing of it runs any more.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    over: Option<Over>,
+    Sealed,
+    Recorded(Over),
+}
+
+impl End {
+    fn pending(&self) -> bool {
+        self.recorded().is_none()
+    }
+
+    fn recorded(&self) -> Option<&Over> {
+        match self {
+            Self::Open | Self::Sealed => None,
+            Self::Recorded(over) => Some(over),
+        }
+    }
 }
 
 /// Whether a session that does work was sent its first message, or was about
@@ -337,7 +356,7 @@ impl Channel {
         }
     }
     pub(super) fn has_work_to_tell(&self) -> bool {
-        self.works.iter().any(|started| started.over.is_some())
+        self.works.iter().any(|started| !started.end.pending())
             || self.handed.iter().any(|handed| handed.reply.is_some())
     }
 
@@ -356,7 +375,7 @@ impl Channel {
         let works = self
             .works
             .iter()
-            .filter_map(|started| started.over.as_ref());
+            .filter_map(|started| started.end.recorded());
         let replies = self.handed.iter().filter(|handed| handed.reply.is_some());
         works
             .map(|over| over.at_ms)
@@ -419,7 +438,7 @@ impl Discord {
 
     /// The work of `session` that goes on, and its channel.
     fn started(&self, session: &str) -> Result<(ChannelId, &Channel, &Started), Refused> {
-        let of = |started: &&Started| started.session == session && started.over.is_none();
+        let of = |started: &&Started| started.session == session && started.end.pending();
         let mut channels = self.channels.iter();
         let found =
             channels.find_map(|(id, channel)| Some((*id, channel, channel.works.iter().find(of)?)));
@@ -621,7 +640,7 @@ impl Bots {
         channels
             .flat_map(|discord| discord.channels.values())
             .flat_map(|channel| &channel.works)
-            .filter(|started| started.over.is_none())
+            .filter(|started| started.end.pending())
             .map(|started| started.session.clone())
             .collect()
     }
@@ -672,7 +691,7 @@ impl Bots {
         let state = self.state();
         let discord = state.record.discord().ok()?;
         discord.channels.iter().find_map(|(id, channel)| {
-            let of = |started: &&Started| started.session == session && started.over.is_none();
+            let of = |started: &&Started| started.session == session && started.end.pending();
             let Started { ask, work, .. } = channel.works.iter().find(of)?;
             let line = stopped_line(&discord.shown(*id, channel, ask, work), had, here);
             Some((line, work.done_in(session)))
@@ -732,7 +751,7 @@ impl Bots {
         end: Result<String, WorkStop>,
     ) -> Result<(), Refused> {
         let over = Over::new(end, self.0.unix_ms);
-        self.change_work(session, |started| started.over = Some(over))
+        self.change_work(session, |started| started.end = End::Recorded(over))
             .map(drop)
     }
 
@@ -784,9 +803,9 @@ impl Bots {
                 return Ok(None);
             };
             let works = &mut added.works;
-            works.retain(|started| started.over.is_none() || hears.contains(&started.ask.asker));
+            works.retain(|started| started.end.pending() || hears.contains(&started.ask.asker));
             let works = works.iter().filter_map(|started| {
-                let over = started.over.clone()?;
+                let over = started.end.recorded()?.clone();
                 Some(OverWork {
                     ask: started.ask.clone(),
                     machine: started.work.there.clone().map(|there| there.machine),
@@ -933,7 +952,20 @@ impl Started {
     /// Whether it takes no stop any more, though its end may not be recorded
     /// yet.
     pub(super) fn end_is_settled(&self) -> bool {
-        self.ending || self.over.is_some()
+        self.end != End::Open
+    }
+
+    pub(super) fn seal(&mut self) -> bool {
+        if self.end == End::Open {
+            self.end = End::Sealed;
+        }
+        self.stop
+    }
+
+    pub(super) fn reopen(&mut self) {
+        if self.end == End::Sealed {
+            self.end = End::Open;
+        }
     }
 
     /// `work`, approved for `ask`, which `session` does.
@@ -946,8 +978,7 @@ impl Started {
             told: Told::Not,
             stop: false,
             went_on_after: None,
-            ending: false,
-            over: None,
+            end: End::Open,
         }
     }
 }
