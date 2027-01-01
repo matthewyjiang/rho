@@ -168,8 +168,8 @@ impl<'a> SavedHistory<'a> {
         self.stored.active_display_history()
     }
 
-    /// Read the entire live suffix before replay touches the live surface host,
-    /// even when the first save has no preceding cursor.
+    /// After a failed open, the suffix can be the whole branch. Read it before
+    /// touching live surfaces: another read error must not discard queued actions.
     pub fn replay_suffix(&self, after: Option<&DisplayRowOrigin>) -> anyhow::Result<DisplayRows> {
         crate::session::TreeReader::of(self.stored).feed_rows(after)
     }

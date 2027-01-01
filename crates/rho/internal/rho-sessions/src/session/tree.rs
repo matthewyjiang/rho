@@ -284,16 +284,6 @@ pub(crate) struct NodeFacts {
     pub(crate) compaction: CompactionState,
 }
 
-impl NodeFacts {
-    fn from_state(state: &PersistedSessionState) -> Self {
-        Self {
-            revision: state.revision,
-            model_len: state.model.len(),
-            compaction: state.compaction.clone(),
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 struct DisplaySummary {
     count: u64,
@@ -391,13 +381,13 @@ pub struct SessionTree {
     updated_at: Option<u64>,
     version: Option<u32>,
     /// Cached count of parent nodes with more than one child, maintained in
-    /// `insert_restored_node` so `facts()` avoids scanning every child list.
+    /// `insert_node` so `facts()` avoids scanning every child list.
     branch_count: usize,
     /// Full state for `active_leaf_id` only. Other nodes reconstruct on demand.
     /// `None` while `active_replay` holds the leaf's pending state.
     active_state: Option<PersistedSessionState>,
-    /// Sequential delta replay, during load and across saves. Load, `set_leaf`,
-    /// or a full-snapshot node materializes it; readers copy it via `state_for`.
+    /// Growable delta history. Loads and checkpoints materialize it; readers
+    /// of the live cache copy it via `state_for`.
     /// At most one of `active_state` and `active_replay` is set.
     active_replay: Option<super::snapshot_delta::SnapshotReplay>,
 }
@@ -651,8 +641,6 @@ impl SessionTree {
         if let Some(ts) = node.active_at().and_then(parse_timestamp) {
             self.observe_timestamp(ts);
         }
-        // A delta node leaves its state as a pending replay: materializing
-        // here would deep-copy the whole history on every save.
         self.insert_explicit_node(node)
     }
 
@@ -874,17 +862,6 @@ impl SessionTree {
                 session_id
             );
         }
-        Ok(())
-    }
-
-    fn insert_restored_node(
-        &mut self,
-        node: LoadedNode,
-        state: PersistedSessionState,
-    ) -> anyhow::Result<()> {
-        self.insert_node(node, NodeFacts::from_state(&state))?;
-        self.active_state = Some(state);
-        self.active_replay = None;
         Ok(())
     }
 

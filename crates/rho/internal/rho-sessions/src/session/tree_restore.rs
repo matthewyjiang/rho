@@ -1,5 +1,6 @@
 use std::{borrow::Cow, collections::HashSet};
 
+use anyhow::Context as _;
 use rho_providers::model::Message;
 use rho_sdk::SessionSnapshot;
 
@@ -9,8 +10,7 @@ use super::super::{
 };
 
 use super::{
-    LoadedNode, NodeId, PersistedSessionState, SessionNode, SessionNodeKind, StoredSnapshotDelta,
-    StoredStateTransition,
+    LoadedNode, NodeId, PersistedSessionState, SessionNode, SessionNodeKind, StoredStateTransition,
 };
 
 #[cfg(test)]
@@ -56,51 +56,6 @@ impl super::NodeFacts {
 }
 
 impl super::SessionTree {
-    pub(super) fn insert_explicit_node(&mut self, mut node: SessionNode) -> anyhow::Result<()> {
-        self.check_node(&node)?;
-        // Before display rows and the active state copy the node's messages.
-        self.share_with_parent(&mut node)?;
-        let node = node.resolve_display(self.display_row_format())?;
-        let state = match (
-            &node.parent_id,
-            node.transition.resident().expect("new node"),
-        ) {
-            (None, StoredStateTransition::Snapshot { snapshot }) => {
-                self.state_from_snapshot(snapshot.as_ref().clone())?
-            }
-            (None, StoredStateTransition::SnapshotRefs(_)) => anyhow::bail!(
-                "snapshot references on '{}' require an earlier parent",
-                node.id
-            ),
-            (None, StoredStateTransition::SnapshotDelta { .. }) => {
-                anyhow::bail!("root node '{}' cannot store a snapshot delta", node.id)
-            }
-            (Some(parent_id), StoredStateTransition::SnapshotDelta { delta }) => {
-                let (facts, replay) = self.replay_delta(&node, parent_id, delta)?;
-                self.insert_node(node, facts)?;
-                self.active_state = None;
-                self.active_replay = Some(replay);
-                return Ok(());
-            }
-            (Some(parent_id), transition) => {
-                self.ensure_active_state()?;
-                let parent_facts = self
-                    .nodes
-                    .get(parent_id)
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("node '{}' names missing parent '{parent_id}'", node.id)
-                    })?
-                    .facts()
-                    .clone();
-                let snapshot = transition.restored_snapshot()?.clone();
-                let state_changed = snapshot != *self.parent_snapshot(parent_id)?;
-                parent_facts.check_child(&node, &snapshot, state_changed)?;
-                self.state_from_snapshot(snapshot)?
-            }
-        };
-        self.insert_restored_node(node, state)
-    }
-
     pub(super) fn check_node(&self, node: &SessionNode) -> anyhow::Result<()> {
         if node.kind == SessionNodeKind::Commit && node.compaction_facts.is_some() {
             anyhow::bail!("commit node '{}' cannot store compaction facts", node.id);
@@ -119,38 +74,41 @@ impl super::SessionTree {
         Ok(())
     }
 
-    /// Lets `node` share the memory of what it repeats from its parent. Read
-    /// from the file, it holds a copy of its own; in a live save its messages
-    /// mostly share already.
-    fn share_with_parent(&mut self, node: &mut SessionNode) -> anyhow::Result<()> {
+    /// Share resident payloads before display resolution clones them. A delta
+    /// takes its parent's history by move so each save only appends its tail.
+    pub(super) fn prepare_resident(
+        &mut self,
+        node: &mut SessionNode,
+    ) -> anyhow::Result<Option<SnapshotReplay>> {
         let Some(parent_id) = &node.parent_id else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(parent) = self.nodes.get(parent_id) else {
-            return Ok(());
+            return Ok(None);
         };
-        match (&mut node.transition, parent.record.transition.resident()) {
-            (
-                StoredStateTransition::SnapshotDelta { delta },
-                Some(StoredStateTransition::SnapshotDelta { delta: earlier }),
-            ) => delta.share_metadata(earlier),
-            // Appends to an indexed tree inherit from the active replay in `apply`.
-            (StoredStateTransition::SnapshotDelta { .. }, None) => {}
-            (StoredStateTransition::SnapshotDelta { delta }, Some(earlier)) => {
-                delta.inherit_snapshot(earlier.restored_snapshot()?)
-            }
-            (StoredStateTransition::SnapshotRefs(checkpoint), _) => {
-                if checkpoint.resolved.is_some() {
-                    return Ok(());
+        match &mut node.transition {
+            StoredStateTransition::SnapshotDelta { delta } => {
+                match parent.record.transition.resident() {
+                    Some(StoredStateTransition::SnapshotDelta { delta: earlier }) => {
+                        delta.share_metadata(earlier)
+                    }
+                    Some(earlier) => delta.inherit_snapshot(earlier.restored_snapshot()?),
+                    // Live appends inherit from the active replay in `apply`.
+                    None => {}
                 }
-                checkpoint.resolved = Some(self.expand_checkpoint(
-                    parent_id,
-                    &checkpoint.snapshot,
-                    checkpoint.history_len,
-                    &checkpoint.runs,
-                )?);
+                return self.take_replay(parent_id).map(Some);
             }
-            (StoredStateTransition::Snapshot { snapshot }, _) => {
+            StoredStateTransition::SnapshotRefs(checkpoint) => {
+                if checkpoint.resolved.is_none() {
+                    checkpoint.resolved = Some(self.expand_checkpoint(
+                        parent_id,
+                        &checkpoint.snapshot,
+                        checkpoint.history_len,
+                        &checkpoint.runs,
+                    )?);
+                }
+            }
+            StoredStateTransition::Snapshot { snapshot } => {
                 self.ensure_active_state()?;
                 let earlier = self.parent_snapshot(parent_id)?;
                 let history = matching_messages(snapshot.history(), earlier.history())
@@ -161,7 +119,21 @@ impl super::SessionTree {
                 **snapshot = SnapshotReplay::new(snapshot, history).into_snapshot();
             }
         }
-        Ok(())
+        Ok(None)
+    }
+
+    fn take_replay(&mut self, id: &NodeId) -> anyhow::Result<SnapshotReplay> {
+        if self.active_leaf_id.as_ref() == Some(id) {
+            if let Some(replay) = self.active_replay.take() {
+                return Ok(replay);
+            }
+            if let Some(state) = self.active_state.take() {
+                let snapshot = state.snapshot.context("missing parent snapshot")?;
+                return Ok(SnapshotReplay::new(&snapshot, state.model));
+            }
+        }
+        let snapshot = self.restore_plan(id)?.read()?;
+        Ok(SnapshotReplay::new(&snapshot, snapshot.history().to_vec()))
     }
 
     fn expand_checkpoint(
@@ -203,48 +175,6 @@ impl super::SessionTree {
                     )
                 })
         })
-    }
-
-    /// Keep one growable history during JSONL replay and across saves instead
-    /// of copying every prefix. The replay stays pending until load, `set_leaf`,
-    /// or a full-snapshot node materializes it; readers copy it via
-    /// [`Self::state_for`]. Returns the delta node's facts and that replay.
-    fn replay_delta(
-        &mut self,
-        node: &LoadedNode,
-        parent_id: &NodeId,
-        delta: &StoredSnapshotDelta,
-    ) -> anyhow::Result<(super::NodeFacts, SnapshotReplay)> {
-        let parent = self.nodes.get(parent_id).ok_or_else(|| {
-            anyhow::anyhow!("node '{}' names missing parent '{parent_id}'", node.id)
-        })?;
-        let parent_facts = parent.facts().clone();
-        let mut replay = if self.active_leaf_id.as_ref() == Some(parent_id) {
-            self.active_replay.take()
-        } else {
-            None
-        };
-        if replay.is_none() {
-            let state = if self.active_leaf_id.as_ref() == Some(parent_id) {
-                self.active_state.take()
-            } else {
-                None
-            };
-            let state = match state {
-                Some(state) => state,
-                None => self.reconstruct_state(parent_id)?,
-            };
-            let snapshot = state
-                .snapshot
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("parent '{parent_id}' has no complete snapshot"))?;
-            replay = Some(SnapshotReplay::new(snapshot, state.model));
-        }
-        let mut replay = replay.expect("parent state initialized");
-        let changed = delta.apply(&mut replay)?;
-        parent_facts.check_child(node, &replay.header, changed)?;
-        let facts = super::NodeFacts::from_header(&replay.header, replay.history.len());
-        Ok((facts, replay))
     }
 
     /// The active leaf's complete snapshot as the base for the next delta,

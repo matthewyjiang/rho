@@ -1,5 +1,5 @@
-//! During cache loads, validate each node against its parent's facts and
-//! discard its model payload. Only the final selection needs a full replay.
+//! Validate each node against its declared parent. File indexes may defer
+//! the model until selection; frozen reads and live saves keep it inline.
 use std::{
     fs::File,
     io::{BufRead, BufReader},
@@ -84,7 +84,11 @@ impl SessionTree {
             session_id_from_path(path).as_deref(),
             |_| Ok(()),
             |tree, node| {
-                latest = Some(tree.index_node(node, latest.take(), &mut reader)?);
+                tree.release_display();
+                let parent = latest
+                    .take()
+                    .filter(|_| tree.order.last() == node.parent_id.as_ref());
+                latest = Some(tree.index_node(node, parent, &mut reader)?);
                 Ok(())
             },
         )?;
@@ -110,15 +114,30 @@ impl SessionTree {
         Ok(tree)
     }
 
+    /// Keep live deltas growable across saves. A checkpoint, including an
+    /// engine handoff, has to be immediately readable as a complete state.
+    pub(super) fn insert_explicit_node(&mut self, mut node: SessionNode) -> anyhow::Result<()> {
+        let parent = self.prepare_resident(&mut node)?.map(Pending::Inline);
+        let delta = matches!(node.transition, StoredStateTransition::SnapshotDelta { .. });
+        let Pending::Inline(replay) =
+            self.index_node(node, parent, &mut RecordReader::default())?
+        else {
+            unreachable!("resident checkpoints are resolved before insertion")
+        };
+        self.active_state = None;
+        self.active_replay = Some(replay);
+        if !delta {
+            self.ensure_active_state()?;
+        }
+        Ok(())
+    }
+
     fn index_node(
         &mut self,
         node: SessionNode,
-        latest: Option<Pending>,
+        pending: Option<Pending>,
         reader: &mut RecordReader,
     ) -> anyhow::Result<Pending> {
-        // A later record takes over the warm tail. Keep only the earlier
-        // rows' locations and the facts used to form replay groups.
-        self.release_display();
         self.check_node(&node)?;
         let node = node.resolve_display(self.display_row_format())?;
         let parent = node
@@ -129,9 +148,9 @@ impl SessionTree {
                     .with_context(|| format!("node '{}' names missing parent '{id}'", node.id))
             })
             .transpose()?;
-        let parent_state = |id: &NodeId| {
-            if self.order.last() == Some(id) {
-                latest.context("missing parent header")
+        let parent_state = |id: &NodeId| -> anyhow::Result<Pending> {
+            if let Some(state) = pending {
+                Ok(state)
             } else {
                 Ok(Pending::Deferred(
                     self.restore_plan(id)?.read_with(reader, Restore::Header)?,
@@ -173,10 +192,15 @@ impl SessionTree {
                     &checkpoint.runs,
                     |id| Ok(source(id)?.inline_sources().0),
                 )?;
-                (
-                    Pending::Deferred(SnapshotReplay::new(&checkpoint.snapshot, Vec::new()).header),
-                    checkpoint.history_len,
-                )
+                let state = match &checkpoint.resolved {
+                    Some(snapshot) => {
+                        Pending::Inline(SnapshotReplay::new(snapshot, snapshot.history().to_vec()))
+                    }
+                    None => Pending::Deferred(
+                        SnapshotReplay::new(&checkpoint.snapshot, Vec::new()).header,
+                    ),
+                };
+                (state, checkpoint.history_len)
             }
         };
         let header = state.header();
@@ -214,7 +238,6 @@ impl SessionTree {
         id: &NodeId,
         reader: &mut RecordReader,
     ) -> anyhow::Result<bool> {
-        let path = self.source.as_deref().context("missing session file")?;
         let mut left = None;
         let mut right = None;
         let mut message = |(source, index): (&NodeId, usize), cache: &mut Option<SessionNode>| {
@@ -223,6 +246,7 @@ impl SessionTree {
                 NodeBody::Resident(value) => value.as_ref(),
                 NodeBody::Stored { span, .. } => {
                     if cache.as_ref().is_none_or(|node| node.id != *source) {
+                        let path = self.source.as_deref().context("missing session file")?;
                         *cache = Some(reader.read(path, *span, source)?);
                     }
                     &cache.as_ref().expect("source loaded").transition
