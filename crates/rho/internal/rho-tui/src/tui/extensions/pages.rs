@@ -180,7 +180,7 @@ pub(super) fn confirmation(
     }
     let (title, options) = if matches!(status, Status::Disabled) {
         (
-            format!("Enable {name}?"),
+            format!("Turn on {name}?"),
             vec![
                 InlineChoiceOption::available("no", 'n', "No", ""),
                 InlineChoiceOption::available("yes", 'y', "Yes", ""),
@@ -194,8 +194,8 @@ pub(super) fn confirmation(
                 format!("Turn on the new version of {name}?")
             },
             vec![
-                InlineChoiceOption::available("disable", 'n', "Turn off", ""),
-                InlineChoiceOption::available("yes", 'y', "Turn on the new version", ""),
+                InlineChoiceOption::without_shortcut("disable", "Turn off"),
+                InlineChoiceOption::without_shortcut("yes", "Turn on the new version"),
             ],
         )
     };

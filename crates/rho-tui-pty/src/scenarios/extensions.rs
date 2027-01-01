@@ -58,7 +58,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Phase("confirmation-narrow"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Enable build?",
+            text: "Turn on build?",
             timeout: SETTLE,
         },
         Step::AssertText("Can run: cargo"),
@@ -78,7 +78,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Phase("approve"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Enable build?",
+            text: "Turn on build?",
             timeout: SETTLE,
         },
         Step::Key(Key::Down),
@@ -115,6 +115,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             cols: 100,
         },
         Step::Phase("revoke"),
+        Step::Key(Key::Char('y')),
         Step::Key(Key::Enter),
         Step::WaitText {
             text: "extension build disabled",
