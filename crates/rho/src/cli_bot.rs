@@ -6,9 +6,12 @@ use std::{io::IsTerminal as _, path::PathBuf};
 use clap::{Subcommand, ValueEnum};
 
 #[derive(clap::Args, Clone, Debug)]
-#[command(disable_help_subcommand = true, defer = bot_help,
+#[command(
+    disable_help_subcommand = true,
+    defer(bot_help),
     override_usage = "rho bot [NAME] | rho bot <COMMAND>",
-    after_help = "Use a name, the start of a name, or an ID. If the name matches a command, use `rho bot open NAME`.\nWithout a terminal, `rho bot` lists your bots.")]
+    after_help = "Use a name, the start of a name, or an ID. If the name matches a command, use `rho bot open NAME`.\nWithout a terminal, `rho bot` lists your bots."
+)]
 pub struct BotArgs {
     #[arg(hide = true)]
     pub name: Option<String>,

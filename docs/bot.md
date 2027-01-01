@@ -8,30 +8,28 @@ With it, a friend can ask about a project you share while you're away, and get a
 
 ## Add it
 
-In a terminal:
-
-```bash
-rho bot add --name Robin --face cat
-rho bot chat
-```
-
-The faces are `chat`, `cat`, `bunny`, `cloud`, `shield` and `sprout`. `rho bot set --face cat` replaces any custom look with the cat face. Changing only the name keeps the look.
+In a terminal, run `rho bot`. If you have no bots yet, give the first one a name. You don't need Discord. To create another bot, pick **+ New bot** or run `rho bot new Finch`.
 
 ## Choose a bot
 
-Run `rho bot add --name Finch` to create another bot. You don't need Discord. If you already had a bot, you can keep using it without setting it up again.
-
-`rho bot` and `rho bot list` show each bot's name and ID. Names can repeat. Copy the ID from the list and put `--id` before the command:
+`rho bot` opens your only bot's chat. If you have several, use the arrow keys and Enter to pick one. You can also open one directly:
 
 ```bash
-rho bot --id <id> chat
-rho bot --id <id> set --name Sparrow
-rho bot --id <id> add discord
-rho bot --id <id> channel
-rho bot --id <id> rm
+rho bot Robin
+rho bot moon             # opens “Moon Bot” if no other name starts with moon
+rho bot open list        # opens a bot named “list”
+rho bot settings Robin
+rho bot list
+rho bot remove Finch
 ```
 
-With one bot you can omit `--id`, as in the examples below. For scripts, use `rho bot list --json` and keep the ID. Renaming a bot doesn't change its ID, and removing it doesn't transfer the ID to another bot. Each command makes its own selection.
+Use a name, the start of a name, or an ID. Case doesn't matter for names. A full name wins over a longer one. When several match, Rho offers just those bots and shows IDs for repeated names. Use `rho bot open NAME` if the name matches a command.
+
+In `rho bot settings`, pick a bot to rename it, choose a face, or connect Discord. Pick a channel to change who has access, when to ask for approval, the default mode, shell and web access, the lead, and the folders the bot can read. Enter chooses a row, Esc goes back. Changes save as you make them.
+
+The faces are `chat`, `cat`, `bunny`, `cloud`, `shield` and `sprout`. Choosing a face replaces any custom look. Changing only the name keeps the look.
+
+The individual commands below still work [from scripts](#from-scripts). In a terminal they ask which bot to use if you have several.
 
 ## Your Rho chat
 
@@ -50,7 +48,7 @@ When a request takes work, the bot first sends a short message with what it unde
 
 You see what the bot sent you, and the [forms, choices and cards](/tools-workspace#surfaces) it shows. It can show one when you have a real choice to make or several questions to answer at once. Take your time: the bot never holds a turn open for it, and what you do there reaches it in the turn under way or starts a new one, also after Rho restarted. In the terminal, `Ctrl+O` shows and hides the rest of its work. If you write a message (including a reply) or act on a card and the bot doesn't answer, you see its last text marked "not sent as a message". A message here, a card or an emoji from the bot counts as an answer. A post to a channel doesn't. The text of any other such turn, or of one where the bot stayed silent after the reminder, is among the rest of the bot's work.
 
-`rho bot chat` always opens it. The terminal's list of sessions has it only while it asks you something. A linked machine doesn't see it, neither in its list nor by its id. Over SSH or on a paired device it opens as usual, as that is you.
+`rho bot open NAME` opens it. The terminal's list of sessions has it only while it asks you something. A linked machine doesn't see it, neither in its list nor by its id. Over SSH or on a paired device it opens as usual, as that is you.
 
 In your private chat you can reply to a message, including your own, or react to one the bot sent you. The bot sees the quote and reads a reaction as a short answer. A 👍 to “Should I do that?” means yes. It can't approve a permission request or confirm a post. Use the buttons for those.
 
@@ -88,9 +86,7 @@ What it finds is background and gives nobody in a channel a permission. From a c
 
 ## Discord
 
-```bash
-rho bot add discord
-```
+Choose **Connect Discord** in `rho bot settings`, or run `rho bot add discord`.
 
 1. Create an app on the page that opens. On its Bot page, reset the token and copy it.
 2. Paste the token. Rho keeps it with its other credentials, and turns on that the bot may read what messages say.
@@ -101,7 +97,7 @@ When you set up Discord, Rho leaves an existing profile picture alone. For an em
 
 Select **Update Discord picture** when saving a look to replace the picture on Discord. The look saves immediately. If Discord asks Rho to wait, Rho retries with the latest picture, even after a restart. Saving a look without the box checked cancels a waiting update. Renaming alone leaves it alone.
 
-Each bot needs its own Discord app. The app must belong to you, not to a team. To replace its token, run the command again.
+Each bot needs its own Discord app. The app must belong to you, not to a team. To replace its token, run `rho bot add discord` again.
 
 ### Who may do what
 
@@ -156,7 +152,7 @@ You can open a channel's session in Rho and write to the bot there. Nobody on Di
 
 ### When a channel doesn't answer
 
-`rho bot` shows how the bot is connected and what a channel lacks:
+`rho bot list` shows how the bot is connected and what a channel lacks:
 
 - `Needs Read Message History`: the @s there wait until you give the bot that right on Discord.
 - `Needs Send Messages`, or `Needs Send Messages in Threads`: Discord refused a post. This goes away once a post works.
@@ -176,7 +172,7 @@ rho bot list
 rho bot --id "$BOT_ID" can-read agents ~/.rho/projects/site --rm
 ```
 
-Choose each project separately in the channel's folder picker or pass its full path to `can-read`. `rho bot` lists the folders for each channel. Check the machine and resolved path, then ask about a harmless file unique to that project. Removing a folder stops new reads through that grant, not what the bot already knows. Check for a broader grant too.
+Choose each project separately in the channel's folder picker or pass its full path to `can-read`. `rho bot list` lists the folders for each channel. Check the machine and resolved path, then ask about a harmless file unique to that project. Removing a folder stops new reads through that grant, not what the bot already knows. Check for a broader grant too.
 
 Sharing a lead's notes doesn't share its projects, even if the lead worked there recently. A read grant allows no writes. What the bot reads can end up in the channel. It doesn't see what Git ignores, nor links that lead out of the folder. It does see hidden files that are committed, such as a `.env`.
 
@@ -380,6 +376,8 @@ The bot also keeps a log at `~/.rho/bot/log.md` for your Rho chat and its channe
 
 ## Delete it
 
+Run `rho bot remove NAME` to delete a bot. To remove just a channel or disconnect Discord, use `rho bot settings NAME`. The equivalent script commands are:
+
 ```bash
 rho bot channel rm agents
 rho bot rm discord
@@ -394,7 +392,7 @@ Each says what it deletes and asks first; `--yes` skips the question.
 | `rho bot rm discord` | that for every channel, and the token | the Rho chat and the memory |
 | `rho bot rm` | everything Rho holds of the bot | nothing of the bot |
 
-Sessions the bot started stay, and so does everything on Discord. When something can't be deleted yet, `rho bot` says why, and Rho tries again, also after a restart. While deletion is pending, you can still use your other bots. [Deleting sessions](/sessions#listing-renaming-exporting-and-deleting-sessions) says what a deleted conversation can leave behind.
+Sessions the bot started stay, and so does everything on Discord. When something can't be deleted yet, `rho bot list` says why, and Rho tries again, also after a restart. While deletion is pending, you can still use your other bots. [Deleting sessions](/sessions#listing-renaming-exporting-and-deleting-sessions) says what a deleted conversation can leave behind.
 
 ## Your duties
 
@@ -413,7 +411,9 @@ What Rho does with it:
 
 ## From scripts
 
-Every step works without a terminal. Name a channel or an account by its name or its id.
+Without a terminal, `rho bot` lists your bots. `rho bot --json` and `rho bot list --json` print the same JSON document. Keep the ID from that list and put `--id` before the command, for example `rho bot --id "$BOT_ID" set --name Robin`. Renaming a bot doesn't change its ID, and removing it doesn't transfer the ID to another bot. Without a terminal, an ambiguous name gives an error listing the matching IDs.
+
+You can omit `--id` with one bot. Name a channel or an account by its name or its id.
 
 ```bash
 rho bot add discord < token.txt

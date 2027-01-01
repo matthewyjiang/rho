@@ -20,8 +20,10 @@ use super::{
     inline_rows::{choose, Turn},
     secret_input,
 };
-use crate::cli::{bot_terminal as in_terminal, BotArgs, BotLooks, BotTarget};
-use crate::cli::{BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName};
+use crate::cli::{
+    bot_terminal as in_terminal, BotArgs, BotChannelCommand, BotCommand, BotFaceName, BotLevelName,
+    BotLooks, BotServiceName, BotTarget,
+};
 use rho_bot::Refused;
 use rho_daemon_link::daemon::{ConnectAs, Connection};
 use rho_daemon_link::daemon_connect::{self, Reach};
@@ -31,11 +33,10 @@ use rho_sessions::caller_context::SESSION_ID_ENV;
 use rho_sessions::presentation::label::plural;
 use selection::Pick;
 
-mod selection;
-mod settings;
-
 mod approval;
 mod mode;
+mod selection;
+mod settings;
 mod shell;
 mod web;
 
@@ -157,9 +158,6 @@ async fn ask(rho: &mut Connection, args: &BotArgs) -> anyhow::Result<()> {
         return Ok(());
     };
     let client = &rho.client;
-    let multiple = client
-        .daemon_features()
-        .contains(&DaemonFeature::MultipleBots);
     if let BotCommand::Add {
         service: None,
         looks: BotLooks { name, face },
@@ -168,10 +166,17 @@ async fn ask(rho: &mut Connection, args: &BotArgs) -> anyhow::Result<()> {
     {
         anyhow::ensure!(target == BotTarget::Any, "omit --id to create a new bot");
         let (new, name) = Selected::create(client, name, face).await?;
-        let chat = new
-            .id
-            .map_or_else(|| "rho bot".to_owned(), |id| format!("rho bot {id}"));
-        println!("Created {name}");
+        let chat = if matches!(args.command, Some(BotCommand::Add { .. })) {
+            println!("Added {name}");
+            new.id.map_or_else(
+                || "rho bot chat".to_owned(),
+                |id| format!("rho bot --id {id} chat"),
+            )
+        } else {
+            println!("Created {name}");
+            let separator = if name.starts_with('-') { "-- " } else { "" };
+            format!("rho bot open {separator}{}", shell_words::quote(&name))
+        };
         println!("Talk to it with {}", chat.cyan());
         return Ok(());
     }
@@ -184,7 +189,10 @@ async fn ask(rho: &mut Connection, args: &BotArgs) -> anyhow::Result<()> {
         }
     ) {
         anyhow::ensure!(
-            multiple || selected.is_some(),
+            client
+                .daemon_features()
+                .contains(&DaemonFeature::MultipleBots)
+                || selected.is_some(),
             "the running daemon cannot safely create a bot from Discord; {RESTART}"
         );
         return add_discord(client, selected, &mut rho.notifications).await;

@@ -1,8 +1,8 @@
 //! Terminal ownership for a picker without a conversation or provider.
 
 use super::{
-    runner, PickerBadge, PickerBadgePlacement, PickerBadgeTone, PickerDetail, PickerItem,
-    PickerLayout, UiPicker,
+    runner, OverlayChrome, PickerBadge, PickerBadgePlacement, PickerBadgeTone, PickerDetail,
+    PickerItem, PickerLayout, UiPicker,
 };
 use crate::tui::{keyboard_modes, mouse_capture, Theme};
 use rho_sessions::keybindings::Keybindings;
@@ -36,6 +36,10 @@ pub async fn pick_config(
     let mut picker = UiPicker::config(title, items)
         .with_layout(PickerLayout::Overlay)
         .with_badge_placement(PickerBadgePlacement::Column)
+        .with_overlay_chrome(OverlayChrome {
+            nav_keys_hint: "↑↓ items".into(),
+            ..Default::default()
+        })
         .with_confirm_verb("choose");
     picker.selected = selected.min(picker.items.len().saturating_sub(1));
     let settings = crate::tui::TuiSettings::load(&rho_other_agents::paths::rho_dir()?)?;

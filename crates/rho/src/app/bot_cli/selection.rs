@@ -1,11 +1,13 @@
 //! Resolve once, before any channel prompts or changes, and keep the stable ID.
 
 use anyhow::Context as _;
-use rho_protocol::{methods, BotAddParams, BotEntry, Client, DaemonFeature};
-use rho_tui::{pick_config, ConfigChoice};
+use crossterm::style::Stylize;
+use rho_protocol::{methods, Bot, BotAddParams, BotEntry, BotId, Client, DaemonFeature};
+use unicode_width::UnicodeWidthStr;
 
 use super::{
-    face, in_terminal, plain, state, typed, BotFaceName, BotTarget, Selected, REMOVED, RESTART,
+    choose, face, in_terminal, plain, state, typed, BotFaceName, BotTarget, Selected, REMOVED,
+    RESTART,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,51 +70,49 @@ impl<'a> Selected<'a> {
             return Ok(snapshot.bot.map(|_| Self { rpc, id: None }));
         }
         let entries = candidates(&snapshot.bots, target)?;
-        let entry = match entries.as_slice() {
+        let id = match entries.as_slice() {
             [] => return Ok(None),
-            [only] => *only,
+            [(id, _)] => *id,
             _ if in_terminal() => {
+                let mut counts = std::collections::HashMap::new();
+                let mut width = 0;
+                for (_, bot) in &entries {
+                    *counts.entry(bot.name.to_lowercase()).or_insert(0) += 1;
+                    width = width.max(bot.name.width());
+                }
                 let mut rows: Vec<_> = entries
                     .iter()
-                    .map(|entry| {
-                        let bot = entry.bot.as_ref().expect("only live bots are offered");
-                        let repeated = entries.iter().any(|other| {
-                            other.id != entry.id
-                                && other.bot.as_ref().is_some_and(|b| {
-                                    b.name.to_lowercase() == bot.name.to_lowercase()
-                                })
-                        });
-                        ConfigChoice {
-                            label: bot.name.clone(),
-                            value: if repeated {
-                                Some(entry.id.to_string())
-                            } else {
-                                bot.discord.as_ref().map(|_| "Discord".into())
-                            },
-                            detail: repeated.then(|| entry.id.to_string()),
+                    .map(|(id, bot)| {
+                        let mut label = bot.name.clone();
+                        if bot.discord.is_some() {
+                            label.push_str(&" ".repeat(width - bot.name.width()));
+                            label.push_str("  Discord");
                         }
+                        if counts[&bot.name.to_lowercase()] > 1 {
+                            label.push_str(&format!(" · {id}"));
+                        }
+                        label
                     })
                     .collect();
                 if pick == Pick::Chat && target == BotTarget::Any {
-                    rows.push(ConfigChoice {
-                        label: "+ New bot".into(),
-                        ..Default::default()
-                    });
+                    rows.push("+ New bot".into());
                 }
-                let index = pick_config("Which bot?", rows, /*selected*/ 0)
-                    .await?
-                    .context("cancelled")?;
-                let Some(entry) = entries.get(index) else {
+                let index = choose(
+                    &"Which bot?".bold().to_string(),
+                    &mut rows,
+                    Clone::clone,
+                    |_, _| {},
+                )
+                .await?;
+                let Some((id, _)) = entries.get(index) else {
                     return Ok(None);
                 };
-                *entry
+                *id
             }
             _ => {
                 let ids = entries
                     .iter()
-                    .filter_map(|entry| {
-                        Some(format!("{} ({})", entry.bot.as_ref()?.name, entry.id))
-                    })
+                    .map(|(id, bot)| format!("{} ({id})", bot.name))
                     .collect::<Vec<_>>()
                     .join(", ");
                 if let BotTarget::Name(name) = target {
@@ -123,22 +123,24 @@ impl<'a> Selected<'a> {
         };
         Ok(Some(Self {
             rpc,
-            id: Some(entry.id.clone()),
+            id: Some(id.clone()),
         }))
     }
 }
 
-fn candidates<'a>(
+pub(super) fn candidates<'a>(
     entries: &'a [BotEntry],
     target: BotTarget<'_>,
-) -> anyhow::Result<Vec<&'a BotEntry>> {
+) -> anyhow::Result<Vec<(&'a BotId, &'a Bot)>> {
+    let live = entries
+        .iter()
+        .filter_map(|entry| Some((&entry.id, entry.bot.as_ref()?)));
     let name = match target {
-        BotTarget::Any => return Ok(entries.iter().filter(|entry| entry.bot.is_some()).collect()),
+        BotTarget::Any => return Ok(live.collect()),
         BotTarget::Name(name) | BotTarget::Id(name) => name,
     };
     if let Some(entry) = entries.iter().find(|entry| entry.id.as_str() == name) {
-        entry.bot.as_ref().context(REMOVED)?;
-        return Ok(vec![entry]);
+        return Ok(vec![(&entry.id, entry.bot.as_ref().context(REMOVED)?)]);
     }
     anyhow::ensure!(
         !matches!(target, BotTarget::Id(_)),
@@ -147,13 +149,12 @@ fn candidates<'a>(
     let key = name.to_lowercase();
     let mut exact = Vec::new();
     let mut prefixes = Vec::new();
-    for entry in entries {
-        let Some(bot) = &entry.bot else { continue };
+    for (id, bot) in live {
         let candidate = bot.name.to_lowercase();
         if candidate == key {
-            exact.push(entry);
+            exact.push((id, bot));
         } else if !key.is_empty() && candidate.starts_with(&key) {
-            prefixes.push(entry);
+            prefixes.push((id, bot));
         }
     }
     if !exact.is_empty() {

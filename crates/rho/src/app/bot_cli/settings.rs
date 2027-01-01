@@ -362,7 +362,13 @@ impl Catalog {
                                     .any(|f| f.machine.is_none() && f.path == **path)
                             })
                             .map(|path| {
-                                (row(shown_folder(path, home.as_deref())), Some(path.clone()))
+                                (
+                                    ConfigChoice {
+                                        detail: Some(path.display().to_string()),
+                                        ..row(shown_folder(path, home.as_deref()))
+                                    },
+                                    Some(path.clone()),
+                                )
                             }),
                     );
                     let path = match pick("+ Add folder", projects, &mut 0).await? {
