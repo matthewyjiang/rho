@@ -513,6 +513,7 @@ impl Session {
         ) {
             anyhow::bail!("tree-mutating entries must use append_tree_entry");
         }
+        let _append = self.lease.appending();
         self.write_jsonl_entry(cursor, entry, /*upgrade*/ false)
             .map(|_| ())
     }

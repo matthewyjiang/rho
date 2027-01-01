@@ -23,7 +23,7 @@ pub(super) mod tests;
 #[cfg(test)]
 thread_local! {
     static AFTER_METADATA_PUBLISH: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
-    static BEFORE_METADATA_PUBLISH: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    pub(in crate::session) static BEFORE_METADATA_PUBLISH: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
     static FAIL_NEXT_LEAF_COMMIT: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
     static INTERRUPT_NEXT_APPEND: std::cell::RefCell<Option<(std::path::PathBuf, Interrupted)>> =
@@ -253,6 +253,7 @@ impl Session {
             .write_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _append = self.lease.appending();
         let mut tree = cursor.take_tree(&self.path)?;
         let parent_id = tree.active_leaf_id().cloned();
         // Borrowed from the cached tree, which after a previous save is still a
@@ -542,12 +543,15 @@ impl Session {
         &self,
         mut selection: Selection,
     ) -> anyhow::Result<Option<super::SessionIndexRecord>> {
-        let lock = || self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
-        let mut cursor = lock();
-        let mut tree = match cursor.take_matching(&self.path, selection.stamp, &selection.source) {
-            Some(tree) => tree,
+        let acquire = |selection: &Selection| {
+            let mut cursor = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
+            let append = self.lease.appending();
+            let tree = cursor.take_matching(&self.path, selection.stamp, &selection.source)?;
+            Some((cursor, append, tree))
+        };
+        let (mut cursor, _append, mut tree) = match acquire(&selection) {
+            Some(locked) => locked,
             None => {
-                drop(cursor);
                 anyhow::ensure!(
                     selection.attempt == Attempt::First,
                     "the session file changed before switching branches"
@@ -574,12 +578,9 @@ impl Session {
                     "the session conversation changed before switching branches"
                 );
                 selection = fresh;
-                cursor = lock();
-                cursor
-                    .take_matching(&self.path, selection.stamp, &selection.source)
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("the session file changed before switching branches")
-                    })?
+                acquire(&selection).ok_or_else(|| {
+                    anyhow::anyhow!("the session file changed before switching branches")
+                })?
             }
         };
         let target_id = selection.target;
@@ -641,12 +642,14 @@ impl Session {
                 }
             });
             let mut cursor = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
+            let publication = self.lease.replacing();
             let Some(mut tree) = cursor.take_matching(&self.path, stamp, &source) else {
                 anyhow::ensure!(!retried, "session changed while saving child settings");
                 retried = true;
                 continue;
             };
             let published = staged.and_then(|file| file.publish(&self.path, &mut tree, entries));
+            drop(publication);
             if let Ok(stamp) = &published {
                 #[cfg(test)]
                 if let Some(save) = AFTER_METADATA_PUBLISH.take() {
