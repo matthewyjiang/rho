@@ -40,6 +40,10 @@ pub(crate) fn reqwest_client() -> reqwest::Client {
         .expect("the default HTTP client configuration is valid")
 }
 
+#[cfg(test)]
+#[path = "wire_tests.rs"]
+mod wire_tests;
+
 /// `crates/rho/src/tls.rs` keeps a copy of what follows; change both.
 ///
 /// A client builder that also builds on a machine without CA certificates,
@@ -48,6 +52,13 @@ pub(crate) fn reqwest_client() -> reqwest::Client {
 pub(crate) fn reqwest_client_builder() -> reqwest::ClientBuilder {
     ensure_rustls_ring_provider();
     let builder = reqwest::Client::builder();
+    #[cfg(test)]
+    if let Some(proxy) = wire_tests::PROXY.get() {
+        return builder
+            .no_proxy()
+            .proxy(proxy.0.clone())
+            .tls_certs_only([proxy.1.clone()]);
+    }
     let provider = CryptoProvider::get_default().expect("ring was installed above");
     if has_ca_certificates(provider) {
         return builder;
