@@ -68,7 +68,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
         entry(
             "Esc",
             "Cancel or close",
-            "Abort the current model response, cancel a running inline shell command, leave shell mode, or close an open palette or picker.",
+            "Press twice within two seconds to stop a running turn. Press once to cancel an inline shell command, leave shell mode, or close a palette or picker.",
         ),
         entry(
             "Shift+Tab",
@@ -231,7 +231,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
         items.push(entry(
             "Esc",
             "Vim normal mode",
-            "Leave insert mode. Normal mode moves with h j k l, w b e, 0 ^ $, f t, gg G; edits with x, d c y plus a motion or iw/aw, dd cc yy, p P, r; and returns to insert with i a I A o O. u undoes. Enter still sends, and Esc again cancels or aborts as usual.",
+            "Leave insert mode. Normal mode moves with h j k l, w b e, 0 ^ $, f t, gg G; edits with x, d c y plus a motion or iw/aw, dd cc yy, p P, r; and returns to insert with i a I A o O. u undoes. Enter still sends. In normal mode, press Esc twice to stop a running turn.",
         ));
     }
     if let Some(background) = &keybindings.open_background {

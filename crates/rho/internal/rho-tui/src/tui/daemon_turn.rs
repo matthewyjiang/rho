@@ -241,7 +241,7 @@ impl App {
     }
 
     /// Follows the daemon session's running turn until it rests, or the
-    /// person quits: Esc cancels it, and Enter steers it.
+    /// person quits: Esc twice stops it, and Enter steers it.
     pub(super) async fn follow_daemon_turn(
         &mut self,
         terminal: &mut DefaultTerminal,

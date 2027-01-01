@@ -30,8 +30,8 @@ pub(super) const DAEMON_PROMPT_SCENARIO: Scenario = Scenario::new(
 .with_setup(write_daemon_config)
 .with_env(ENV);
 
-// Covers: Esc twice during a daemon turn cancels it in the daemon, the transcript
-// says the model was interrupted, and the next prompt runs normally.
+// Covers: typing disarms Escape, two fresh presses stop the daemon turn,
+// and the next prompt runs normally.
 // Owner: interactive TUI as a daemon client
 pub(super) const DAEMON_CANCEL_SCENARIO: Scenario = Scenario::new(
     "daemon_cancel",
@@ -113,7 +113,13 @@ const DAEMON_CANCEL_STEPS: &[Step] = &[
         text: "Press Escape again to stop",
         timeout: SETTLE,
     },
-    Step::Key(Key::Esc),
+    Step::Key(Key::Char('x')),
+    Step::WaitTextGone {
+        text: "Press Escape again to stop",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Backspace),
+    super::STOP_TURN,
     Step::WaitText {
         text: "model interrupted",
         timeout: STREAM,
