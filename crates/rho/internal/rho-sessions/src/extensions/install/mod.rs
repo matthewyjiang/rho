@@ -50,7 +50,7 @@ fn receipt(path: &Path) -> Result<Option<Receipt>> {
 
 pub(super) fn recorded_source(path: &Path, digest: Option<[u8; 32]>) -> Option<ExtensionInstall> {
     let mut record = receipt(path).ok().flatten()?;
-    record.install.script_changed = Some(record.script_digest) != digest;
+    record.install.script_changed = digest.is_some_and(|read| record.script_digest != read);
     Some(record.install)
 }
 

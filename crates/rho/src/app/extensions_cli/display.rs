@@ -34,7 +34,7 @@ pub(super) fn path_text(path: &Path) -> String {
 
 pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
     let status = match entry.status {
-        Status::Invalid(_) => "invalid",
+        Status::Invalid(_) | Status::Interrupted(_) => "invalid",
         Status::Enabled => "enabled",
         Status::Disabled => "disabled",
         Status::NeedsApproval => "needs approval again",
@@ -95,7 +95,7 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
             permission_list(&entry.pending)
         )?;
     }
-    if let Status::Invalid(error) = &entry.status {
+    if let Status::Invalid(error) | Status::Interrupted(error) = &entry.status {
         writeln!(out, "  Error: {}", error.escape_debug())?;
     }
     Ok(())

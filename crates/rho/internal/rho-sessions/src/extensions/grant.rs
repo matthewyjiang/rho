@@ -13,6 +13,8 @@ pub(super) struct Grant {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Status {
     Invalid(String),
+    /// The original copy is in the update staging directory, not installed.
+    Interrupted(String),
     Disabled,
     Enabled,
     NeedsApproval,

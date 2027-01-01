@@ -177,7 +177,7 @@ impl Active {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *previous = entries
             .into_iter()
-            .filter(|entry| !matches!(entry.status, Status::Invalid(_)) && entry.grant.is_file())
+            .filter(|entry| matches!(entry.status, Status::Disabled) && entry.grant.is_file())
             .map(|entry| {
                 let source = previous
                     .remove(&entry.id)
@@ -272,7 +272,7 @@ impl Roots {
     pub(super) fn inspect(&self) -> Result<Vec<Entry>> {
         let mut entries = self.candidates()?;
         for entry in &mut entries {
-            if !matches!(entry.status, Status::Invalid(_)) {
+            if matches!(entry.status, Status::Disabled) {
                 if let Err(error) = entry.review() {
                     entry.status = Status::Invalid(error.to_string());
                 }
@@ -319,26 +319,31 @@ impl Roots {
                 } else {
                     continue;
                 };
-                let (script, error) = if interrupted {
-                    let reason = format!("update interrupted; the previous copy is at {script:?}");
-                    (script, Some(reason))
+                let (script, status) = if interrupted {
+                    let reason = format!(
+                        "update interrupted; the previous copy is at {}",
+                        script.to_string_lossy().escape_debug()
+                    );
+                    (script, Status::Interrupted(reason))
                 } else {
                     match scope {
                         Scope::Project if link || script.is_symlink() => {
                             let reason = "project extensions cannot be symlinks; use a copy or put the symlink in ~/.rho/extensions";
-                            (script, Some(reason.to_owned()))
+                            (script, Status::Invalid(reason.to_owned()))
                         }
-                        Scope::Project => (script, None),
+                        Scope::Project => (script, Status::Disabled),
                         Scope::User => match script.canonicalize() {
-                            Ok(resolved) => (resolved, None),
+                            Ok(resolved) => (resolved, Status::Disabled),
                             Err(error) => (
                                 script,
-                                Some(format!("could not resolve symlink target: {error}")),
+                                Status::Invalid(format!(
+                                    "could not resolve symlink target: {error}"
+                                )),
                             ),
                         },
                     }
                 };
-                let pending = if folder && error.is_none() {
+                let pending = if folder && matches!(status, Status::Disabled) {
                     ["skills", "agents", "prompts"]
                         .into_iter()
                         .filter(|name| path.join(name).is_dir())
@@ -368,7 +373,7 @@ impl Roots {
                     id: id.clone(),
                     ambiguous,
                     path: script,
-                    status: error.map_or(Status::Disabled, Status::Invalid),
+                    status,
                     definition: None,
                     pending,
                     settings_path: location.settings(name),

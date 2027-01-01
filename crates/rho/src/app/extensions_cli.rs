@@ -109,7 +109,7 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
             let entry = find(id)?;
             overview(&mut out, &entry)?;
             match &entry.status {
-                Status::Invalid(_) => anyhow::bail!("invalid extension"),
+                Status::Invalid(_) | Status::Interrupted(_) => anyhow::bail!("invalid extension"),
                 Status::CodeChanged => writeln!(out, "Code changed, permissions unchanged")?,
                 Status::PermissionsChanged { runs, writes } => {
                     writeln!(
@@ -246,7 +246,15 @@ async fn check_updates(entries: Vec<Entry>) -> Result<()> {
     let mut current = Vec::new();
     let mut first_change = None;
     let mut failed = false;
-    for entry in entries.iter().filter(|entry| entry.install.is_some()) {
+    for entry in &entries {
+        if let Status::Interrupted(reason) = &entry.status {
+            eprintln!("{reason}");
+            failed = true;
+            continue;
+        }
+        if entry.install.is_none() {
+            continue;
+        }
         let name = entry.name().escape_debug().to_string();
         let request = ExtensionsPrepareParams::new(
             Some(std::env::current_dir()?),
@@ -271,7 +279,7 @@ async fn check_updates(entries: Vec<Entry>) -> Result<()> {
                 first_change.get_or_insert(entry.name());
             }
             Err(error) => {
-                eprintln!("could not check {name}: {error}");
+                eprintln!("{name}: {error}");
                 failed = true;
             }
             _ => anyhow::bail!("Rho did not return update details"),

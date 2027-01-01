@@ -171,12 +171,18 @@ impl App {
                 ExtensionAction::Update { id },
                 ExtensionsPrepareResponse::Edited { id: returned, path },
             ) if *id == returned => {
-                let detail=DetailSheet {blocks:vec![
-                    DetailBlock::Error("You edited this copy, so Rho won't replace it.".into()),
-                    DetailBlock::Paragraph("To get the new version, move your file out of the extensions folder, then add the extension again.".into()),
-                    DetailBlock::Paragraph(String::new()),
-                    DetailBlock::Paragraph(path.to_string_lossy().escape_debug().to_string()),
-                ]};
+                let detail = DetailSheet {
+                    blocks: vec![
+                        DetailBlock::Error("You edited this copy, so Rho won't replace it.".into()),
+                        DetailBlock::Paragraph(
+                            "To get the new version, move your file out of the extensions \
+                             folder, then add the extension again."
+                                .into(),
+                        ),
+                        DetailBlock::Paragraph(String::new()),
+                        DetailBlock::Paragraph(path.to_string_lossy().escape_debug().to_string()),
+                    ],
+                };
                 self.show_update_problem(parent, "Local edits prevent this update", detail);
                 return;
             }
