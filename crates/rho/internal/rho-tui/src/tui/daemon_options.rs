@@ -649,14 +649,15 @@ impl App {
     /// a wait would each move a mode after it, unseen. A file that lost text
     /// long ago still holds up one press for a quarter of a second.
     fn next_permission_mode(&mut self) -> anyhow::Result<Option<PermissionChoice>> {
-        let read = match self.permission_config(SaveWait::RefuseRecent) {
-            Err(error)
-                if self.auto_needs_a_classifier()
-                    && rho_sessions::settled_file::is_still_saving(&error) =>
-            {
-                return Err(error)
+        let read = if self.auto_needs_a_classifier() {
+            match self.permission_config(SaveWait::RefuseRecent) {
+                Err(error) if rho_sessions::settled_file::is_still_saving(&error) => {
+                    return Err(error)
+                }
+                read => read,
             }
-            read => read,
+        } else {
+            self.permission_config(SaveWait::Wait)
         };
         let Some(modes) = self.permission_choices(read.as_deref().ok()) else {
             return Ok(None);

@@ -600,7 +600,7 @@ fn cycling_the_mode_never_skips_auto_for_a_config_not_read() {
 // Covers: presses that need the classifier during a save never wait, so none
 // queue up to move several modes at once, nor move a mode; each says why.
 // Once the save is done, a press goes to Auto, whose classifier the file
-// names. Leaving Auto needs no classifier and is not refused.
+// names. Leaving Auto needs no classifier and records the finished save.
 // Owner: tui daemon session options
 #[test]
 fn only_a_press_that_needs_the_classifier_is_refused_during_a_save() {
@@ -622,11 +622,17 @@ fn only_a_press_that_needs_the_classifier_is_refused_during_a_save() {
 
     app.daemon_options.as_mut().unwrap().permission_mode.current =
         rho_protocol::PermissionMode::Auto;
+    let saving = path.clone();
+    let mut finished = false;
+    clock::on_pause(move |_| {
+        if !std::mem::replace(&mut finished, true) {
+            std::fs::write(&saving, "[behavior]\npermission_mode = \"plan\"\n").unwrap();
+        }
+    });
+    let choice = app.next_permission_mode().unwrap().unwrap();
     assert_eq!(
-        app.next_permission_mode()
-            .unwrap()
-            .map(|choice| choice.mode),
-        Some(PermissionMode::Bypass)
+        (choice.mode, choice.made_on.permission_mode),
+        (PermissionMode::Bypass, PermissionMode::Plan)
     );
     app.daemon_options.as_mut().unwrap().permission_mode.current =
         rho_protocol::PermissionMode::AllowEdits;
