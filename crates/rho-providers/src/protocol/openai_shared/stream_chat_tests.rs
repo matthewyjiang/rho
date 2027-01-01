@@ -376,31 +376,46 @@ fn chat_finish_reason_error_fails_retryably() {
 // Owner: Chat Completions stream assembly.
 #[test]
 fn chat_interrupted_tool_call_is_not_executable() {
-    use rho_sdk::ProviderErrorKind::{ContextOverflow, InvalidResponse, Unavailable};
+    use rho_sdk::ProviderErrorKind::{ContextOverflow, InvalidResponse, RateLimit, Unavailable};
     for (tail, kind, retryable) in [
-        (&[][..], InvalidResponse, true),
+        (None, InvalidResponse, true),
         (
-            &[
-                r#"data: {"error":{"type":"server_error","message":"upstream disconnected"}}"#,
-                "data: [DONE]",
-            ],
+            Some(json!({"error":{"message":"upstream disconnected"}})),
             Unavailable,
             true,
         ),
         (
-            &[
-                r#"data: {"error":{"code":400,"type":"exceed_context_size_error","message":"too long"}}"#,
-                "data: [DONE]",
-            ],
+            Some(json!({"error":{"type":"server_error"}})),
+            Unavailable,
+            true,
+        ),
+        (
+            Some(json!({"error":{"code":503,"type":"internal_server_error"}})),
+            Unavailable,
+            true,
+        ),
+        (Some(json!({"type":"error","code":429})), RateLimit, true),
+        (
+            Some(json!({"error":{"code":400,"type":"exceed_context_size_error"}})),
             ContextOverflow,
+            false,
+        ),
+        (
+            Some(json!({"error":{"code":"model_not_found"}})),
+            InvalidResponse,
             false,
         ),
     ] {
         let mut stream = ChatStreamAccumulator::default();
         let call = r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"write","arguments":"{}"}}]}}]}"#;
-        let result = std::iter::once(call)
-            .chain(tail.iter().copied())
-            .try_for_each(|line| stream.handle_line(line, &mut |_| Ok(())).map(drop))
+        stream.handle_line(call, &mut |_| Ok(())).unwrap();
+        let result = tail
+            .as_ref()
+            .map_or(Ok(()), |frame| {
+                stream.handle_line(&format!("data: {frame}"), &mut |_| Ok(()))?;
+                stream.handle_line("data: [DONE]", &mut |_| Ok(()))?;
+                Ok(())
+            })
             .and_then(|()| stream.finish(&mut |_| Ok(())));
         let error =
             crate::providers::sdk_contract::provider_error_from_model_error(result.unwrap_err());
