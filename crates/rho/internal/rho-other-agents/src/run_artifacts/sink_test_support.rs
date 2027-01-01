@@ -35,9 +35,7 @@ impl RunArtifactSink {
         let mut sink = Self::open(path, &test_identity(), "prompt", Some(tx)).unwrap();
         let (entered, resume) = queue_pause(&sink);
         entered.recv_timeout(GATE_BUDGET).unwrap();
-        sink.status.state = RunState::Ok;
-        sink.status.mark_finished_now();
-        sink.finish_with_join_budget(Some(AttachmentEvent::Completed), Duration::ZERO);
+        sink.finish_with_join_budget(RunEnd::Completed(None), Duration::ZERO);
         (rx, resume)
     }
 }

@@ -122,10 +122,8 @@ async fn detached_finish_keeps_terminal_attachment_after_queue_overflow() {
             entered.recv_timeout(GATE_BUDGET).unwrap();
         }
 
-        sink.status.state = RunState::Ok;
-        sink.status.mark_finished_now();
         // The gate, not elapsed time, holds the writer beyond this budget.
-        sink.finish_with_join_budget(Some(AttachmentEvent::Completed), Duration::ZERO);
+        sink.finish_with_join_budget(RunEnd::Completed(None), Duration::ZERO);
         let early_status = subagent::read_status(&path).unwrap();
         assert_eq!(early_status.state, RunState::Ok);
         assert_eq!(early_status.attachment_error.is_some(), overflow);
@@ -139,6 +137,10 @@ async fn detached_finish_keeps_terminal_attachment_after_queue_overflow() {
 
         resume.send(()).unwrap();
         let final_status = wait_for_writer(status_rx).await;
+        assert_eq!(
+            final_status.finished_at,
+            Some(early_status.finished_at.unwrap())
+        );
         assert_eq!(final_status.attachment_error, early_status.attachment_error);
         assert_eq!(subagent::read_status(&path).unwrap(), final_status);
         assert_eq!(

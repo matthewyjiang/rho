@@ -109,6 +109,69 @@ enum WriterCommand {
     },
 }
 
+enum RunEnd {
+    Completed(Option<String>),
+    Failed(String),
+    Stopped(String),
+    Dropped,
+}
+
+struct RunFinish {
+    at: u64,
+    end: RunEnd,
+}
+
+impl RunFinish {
+    fn apply(self, status: &mut RunStatus) -> Option<AttachmentEvent> {
+        status.finished_at = Some(self.at);
+        match self.end {
+            RunEnd::Completed(result) => {
+                status.state = RunState::Ok;
+                if let Some(result) = result {
+                    status.result = Some(bound_text(result));
+                }
+                status.last_activity = Some("completed".into());
+                Some(AttachmentEvent::Completed)
+            }
+            RunEnd::Failed(error) => {
+                let error = bound_text(error);
+                status.state = RunState::Error;
+                status.error = Some(error.clone());
+                status.last_activity = Some("failed".into());
+                Some(AttachmentEvent::Failed(error))
+            }
+            RunEnd::Stopped(reason) => {
+                status.state = RunState::Stopped;
+                status.last_activity = Some(reason);
+                if status.result.is_none() {
+                    if let Some(text) = &status.last_text {
+                        status.result =
+                            Some(format!("(partial, stopped before finishing)\n{text}"));
+                    }
+                }
+                Some(AttachmentEvent::Cancelled)
+            }
+            RunEnd::Dropped => {
+                // An interrupted launch isn't a failure, and neither drop emits a journal event.
+                match status.state {
+                    RunState::Starting => {
+                        status.state = RunState::Stopped;
+                        status.last_activity = Some("run dropped before start completed".into());
+                    }
+                    RunState::Queued | RunState::Running => {
+                        status.state = RunState::Error;
+                        status
+                            .error
+                            .get_or_insert_with(|| "run ended without a terminal status".into());
+                    }
+                    RunState::Ok | RunState::Error | RunState::Stopped => {}
+                }
+                None
+            }
+        }
+    }
+}
+
 /// One delegated run's durable status file and attachment journal.
 ///
 /// Both the Rho automation reporter and the Claude session adapter can drive
@@ -119,7 +182,6 @@ pub struct RunArtifactSink {
     status_tx: Option<watch::Sender<RunStatus>>,
     live_title: Option<LiveRunTitle>,
     last_write: Instant,
-    closed: bool,
     attachment_enabled: bool,
     attachment_error: Arc<Mutex<Option<String>>>,
     /// Shared with the background writer so a failed status update is warned once.
@@ -274,7 +336,6 @@ impl RunArtifactSink {
             status_tx,
             live_title,
             last_write: Instant::now(),
-            closed: false,
             attachment_enabled,
             attachment_error,
             status_write_failed,
@@ -329,7 +390,7 @@ impl RunArtifactSink {
     /// Append one journal event. Attachment failures are sticky on status.
     pub(crate) fn write_attachment(&mut self, event: AttachmentEvent) {
         self.sync_attachment_error();
-        if self.closed || !self.attachment_enabled {
+        if self.tx.is_none() || !self.attachment_enabled {
             return;
         }
         if !self.enqueue(WriterCommand::Attachment(event)) {
@@ -405,70 +466,45 @@ impl RunArtifactSink {
 
     /// Finish successfully. Idempotent once terminal.
     pub fn finish_ok(&mut self, result: Option<String>) {
-        if self.status.state.is_terminal() {
-            return;
-        }
-        self.status.state = RunState::Ok;
-        if let Some(result) = result {
-            self.set_result(result);
-        }
-        self.status.last_activity = Some("completed".into());
-        self.status.mark_finished_now();
-        self.finish(Some(AttachmentEvent::Completed));
+        self.finish_with_join_budget(RunEnd::Completed(result), FINISH_JOIN_BUDGET);
     }
 
     /// Finish with a hard failure. Idempotent once terminal.
     pub fn finish_error(&mut self, error: impl Into<String>) {
-        if self.status.state.is_terminal() {
-            return;
-        }
-        let error = bound_text(error.into());
-        self.status.state = RunState::Error;
-        self.status.error = Some(error.clone());
-        self.status.last_activity = Some("failed".into());
-        self.status.mark_finished_now();
-        self.finish(Some(AttachmentEvent::Failed(error)));
+        self.finish_with_join_budget(RunEnd::Failed(error.into()), FINISH_JOIN_BUDGET);
     }
 
     /// Finish cancelled / stopped. Idempotent once terminal.
     pub fn finish_stopped(&mut self, reason: impl Into<String>) {
-        if self.status.state.is_terminal() {
+        self.finish_with_join_budget(RunEnd::Stopped(reason.into()), FINISH_JOIN_BUDGET);
+    }
+
+    fn finish_with_join_budget(&mut self, end: RunEnd, join_budget: Duration) {
+        if self.status.state.is_terminal() && !matches!(end, RunEnd::Dropped) {
             return;
         }
-        self.status.state = RunState::Stopped;
-        self.status.last_activity = Some(reason.into());
-        if self.status.result.is_none() {
-            if let Some(text) = &self.status.last_text {
-                self.status.result = Some(format!("(partial, stopped before finishing)\n{text}"));
-            }
-        }
-        self.status.mark_finished_now();
-        self.finish(Some(AttachmentEvent::Cancelled));
-    }
-
-    fn finish(&mut self, terminal_attachment: Option<AttachmentEvent>) {
-        self.finish_with_join_budget(terminal_attachment, FINISH_JOIN_BUDGET);
-    }
-
-    fn finish_with_join_budget(
-        &mut self,
-        terminal_attachment: Option<AttachmentEvent>,
-        join_budget: Duration,
-    ) {
+        let Some(tx) = self.tx.take() else {
+            return;
+        };
+        let finish = RunFinish {
+            at: self
+                .status
+                .finished_at
+                .unwrap_or_else(subagent::unix_now_secs),
+            end,
+        };
+        let terminal_attachment = finish.apply(&mut self.status);
         self.merge_live_title();
-        self.closed = true;
         // Queue overflow disables new stream events, not the writer itself.
         // Still close the journal with its terminal event; the sticky error
         // tells readers that earlier output is incomplete. Disk failures are
         // handled by the worker, which owns the remaining AttachmentWriter.
-        if let Some(tx) = self.tx.take() {
-            let _ = tx.send(WriterCommand::Finish {
-                status: self.status.clone(),
-                terminal_attachment: terminal_attachment.map(Box::new),
-            });
-            // Dropping the sender closes the queue after Finish.
-            drop(tx);
-        }
+        let _ = tx.send(WriterCommand::Finish {
+            status: self.status.clone(),
+            terminal_attachment: terminal_attachment.map(Box::new),
+        });
+        // Dropping the sender closes the queue after Finish.
+        drop(tx);
         let done_rx = self.done_rx.take();
         if let Some(join) = self.join.take() {
             let finished = match done_rx {
@@ -591,22 +627,7 @@ fn send_within_budget(tx: &SyncSender<WriterCommand>, command: WriterCommand) ->
 
 impl Drop for RunArtifactSink {
     fn drop(&mut self) {
-        if !self.closed {
-            if !self.status.state.is_terminal() {
-                // Panic/abort path: mark stopped rather than inventing an error
-                // when the run never left Starting.
-                if self.status.state == RunState::Starting {
-                    self.status.state = RunState::Stopped;
-                    self.status.last_activity = Some("run dropped before start completed".into());
-                } else {
-                    self.status.state = RunState::Error;
-                    if self.status.error.is_none() {
-                        self.status.error = Some("run ended without a terminal status".into());
-                    }
-                }
-            }
-            self.finish(None);
-        }
+        self.finish_with_join_budget(RunEnd::Dropped, FINISH_JOIN_BUDGET);
     }
 }
 
