@@ -52,9 +52,10 @@ impl Reply {
                 "promptFeedback":{"blockReason":"SAFETY"},
                 "usageMetadata":{"promptTokenCount":4,"totalTokenCount":4}
             })],
-            Format::Chat if case == Case::StreamError => vec![json!({
-                "error":{"type":"invalid_request_error", "code":"model_not_found", "message":"model not found"}
-            })],
+            Format::Chat if case == Case::StreamError => vec![
+                json!({"choices":[], "usage":{"prompt_tokens":2,"completion_tokens":0,"total_tokens":2}}),
+                json!({"error":{"type":"invalid_request_error", "code":"model_not_found", "message":"model not found"}}),
+            ],
             Format::Gemini => gemini(calls),
             Format::Chat => chat(calls),
             Format::Responses => responses(calls, case == Case::Compact),

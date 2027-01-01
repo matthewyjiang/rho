@@ -376,12 +376,25 @@ fn chat_finish_reason_error_fails_retryably() {
 // Owner: Chat Completions stream assembly.
 #[test]
 fn chat_interrupted_tool_call_is_not_executable() {
-    for tail in [
-        &[][..],
-        &[
-            r#"data: {"error":{"message":"upstream disconnected"}}"#,
-            "data: [DONE]",
-        ],
+    use rho_sdk::ProviderErrorKind::{ContextOverflow, InvalidResponse, Unavailable};
+    for (tail, kind, retryable) in [
+        (&[][..], InvalidResponse, true),
+        (
+            &[
+                r#"data: {"error":{"type":"server_error","message":"upstream disconnected"}}"#,
+                "data: [DONE]",
+            ],
+            Unavailable,
+            true,
+        ),
+        (
+            &[
+                r#"data: {"error":{"code":400,"type":"exceed_context_size_error","message":"too long"}}"#,
+                "data: [DONE]",
+            ],
+            ContextOverflow,
+            false,
+        ),
     ] {
         let mut stream = ChatStreamAccumulator::default();
         let call = r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"write","arguments":"{}"}}]}}]}"#;
@@ -391,6 +404,10 @@ fn chat_interrupted_tool_call_is_not_executable() {
             .and_then(|()| stream.finish(&mut |_| Ok(())));
         let error =
             crate::providers::sdk_contract::provider_error_from_model_error(result.unwrap_err());
-        assert!(error.is_retryable(), "{tail:?}: {error:?}");
+        assert_eq!(
+            (error.kind(), error.is_retryable()),
+            (kind, retryable),
+            "{tail:?}"
+        );
     }
 }

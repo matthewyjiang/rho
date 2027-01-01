@@ -320,9 +320,9 @@ fn anthropic_stop_reason(stop_reason: &str) -> Option<ModelStopReason> {
 
 /// Map an Anthropic error code/type to the retryability-kind surface.
 ///
-/// The OpenAI Responses transports have their own error-code vocabulary and
+/// The OpenAI transports have their own error-code vocabulary and
 /// their own mapper: `provider_reported_kind` in
-/// `protocol/openai_shared/codex_sse_terminal.rs`. Keep the two in sync in spirit
+/// `protocol/openai_shared/stream_error.rs`. Keep the two in sync in spirit
 /// (rate limit / unavailable / timeout are retryable, everything else is
 /// permanent) but do not merge them; the code strings differ per provider.
 fn anthropic_error_kind(error_type: &str) -> ProviderReportedErrorKind {

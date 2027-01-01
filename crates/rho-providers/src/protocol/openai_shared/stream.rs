@@ -6,6 +6,7 @@ use crate::protocol::openai_chat::{ChatReasoning, ChatReasoningField};
 use super::{
     content_chunks::{content_parts, ContentPart},
     convert::{emit_chat_reasoning_context, finalize_chat_assistant, ChatAssistantFinish},
+    stream_error::{error_fields, provider_reported_kind},
     tool_calls::{ChatToolCallPolicy, RawChatToolCall},
     usage::{
         extract_raw_usage, resolve_generation_output_tokens, GenerationTokenContext,
@@ -99,31 +100,35 @@ impl ChatStreamAccumulator {
         let Some(value) = serde_json::from_str::<serde_json::Value>(data).ok() else {
             return Ok(false);
         };
-        // Ollama and LiteLLM can send [DONE] after an upstream failure.
-        if !value["error"].is_null() {
-            return Err(ModelError::ProviderReported {
-                kind: ProviderReportedErrorKind::Unavailable,
-                error_type: "stream_error".into(),
-                message: "provider reported an error during generation".into(),
-            });
-        }
         if let Some(usage) = extract_raw_usage(&value) {
             self.usage_snapshot = Some(
                 self.usage_snapshot
                     .map_or(usage, |snapshot| snapshot.merge(usage)),
             );
         }
-        let Some(choice) = value
-            .get("choices")
-            .and_then(|v| v.as_array())
-            .and_then(|choices| choices.first())
-        else {
+        // Ollama and LiteLLM can send [DONE] after an upstream failure.
+        let choice = &value["choices"][0];
+        if let Some(event) = [&value, choice]
+            .into_iter()
+            .find(|event| !event["error"].is_null() || event["type"] == "error")
+        {
+            self.emit_usage(on_event)?;
+            let (error_type, message) =
+                error_fields(event, ("stream_error", "error event received"));
+            return Err(ModelError::ProviderReported {
+                kind: provider_reported_kind(&error_type),
+                error_type,
+                message,
+            });
+        }
+        if choice.is_null() {
             return Ok(true);
-        };
+        }
         let finish_reason = choice.get("finish_reason").and_then(|v| v.as_str());
         if finish_reason == Some("error") {
             // Mistral and OpenRouter end a generation that failed upstream
             // this way. The partial output is not a finished turn.
+            self.emit_usage(on_event)?;
             return Err(ModelError::ProviderReported {
                 kind: ProviderReportedErrorKind::Unavailable,
                 error_type: "finish_reason_error".into(),
@@ -251,6 +256,16 @@ impl ChatStreamAccumulator {
         self,
         on_event: &mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send),
     ) -> Result<ModelResponse, ModelError> {
+        self.emit_usage(on_event)?;
+        let finish = self.into_finish()?;
+        emit_chat_reasoning_context(finish.reasoning, on_event)?;
+        Ok(finish.response)
+    }
+
+    fn emit_usage(
+        &self,
+        on_event: &mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send),
+    ) -> Result<(), ModelError> {
         let context = GenerationTokenContext {
             reasoning_streamed: self.reasoning_delta_streamed,
             hidden_reasoning_risk: self.hidden_reasoning_risk,
@@ -269,9 +284,7 @@ impl ChatStreamAccumulator {
         if let Some(usage) = self.usage_snapshot {
             on_event(ModelEvent::Usage(usage.into_model_usage()))?;
         }
-        let finish = self.into_finish()?;
-        emit_chat_reasoning_context(finish.reasoning, on_event)?;
-        Ok(finish.response)
+        Ok(())
     }
 
     /// Fills gaps in the accumulated state from a completed message snapshot.
