@@ -9,9 +9,12 @@ const DEADLINE: Duration = Duration::from_secs(60);
 
 fn helper(script: &str) -> (TempDir, ProcessEnvironment) {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("work")).unwrap();
     write_program(&dir.path().join("true"), &format!("#!/bin/sh\n{script}\n"));
     let environment = ProcessEnvironment::Explicit {
-        variables: [("PATH".to_owned(), ".".to_owned())].into_iter().collect(),
+        variables: [("PATH".to_owned(), dir.path().display().to_string())]
+            .into_iter()
+            .collect(),
     };
     (dir, environment)
 }
@@ -29,17 +32,21 @@ async fn runs_literal_arguments_on_the_session_path() {
     );
     let argument = "a b; $(echo expanded)";
     let token = CancellationToken::new();
+    let cwd = dir.path().join("work");
     let run_helper = |environment| {
         run(
             vec!["true".into(), argument.into()],
-            dir.path(),
+            &cwd,
             environment,
             DEADLINE,
             &token,
         )
     };
     let output = run_helper(&environment).await.unwrap();
-    assert_eq!(output, (7, format!(".:unset:{argument}")));
+    assert_eq!(
+        output,
+        (7, format!("{}:unset:{argument}", dir.path().display()))
+    );
     assert!(run_helper(&ProcessEnvironment::Empty).await.is_err());
 }
 
@@ -51,7 +58,7 @@ async fn accepts_the_last_byte_but_rejects_one_more() {
     for size in [DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_MAX_OUTPUT_BYTES + 1] {
         let output = run(
             vec!["true".into(), size.to_string()],
-            dir.path(),
+            &dir.path().join("work"),
             &environment,
             DEADLINE,
             &CancellationToken::new(),
@@ -72,15 +79,10 @@ async fn cancellation_and_timeout_stop_descendants() {
     for cancel in [true, false] {
         let (dir, environment) = helper("/bin/sleep 300 & echo $! > pid; wait");
         let token = CancellationToken::new();
-        let running = run(
-            vec!["true".into()],
-            dir.path(),
-            &environment,
-            DEADLINE,
-            &token,
-        );
+        let cwd = dir.path().join("work");
+        let running = run(vec!["true".into()], &cwd, &environment, DEADLINE, &token);
         tokio::pin!(running);
-        let marker = dir.path().join("pid");
+        let marker = cwd.join("pid");
         let started = async {
             loop {
                 if let Some(pid) = std::fs::read_to_string(&marker)
@@ -99,10 +101,13 @@ async fn cancellation_and_timeout_stop_descendants() {
         tokio::time::pause();
         if cancel {
             token.cancel();
+            assert!(matches!(
+                futures_util::poll!(&mut running),
+                std::task::Poll::Ready(Err(_))
+            ));
+        } else {
+            assert!(running.await.is_err());
         }
-        let before = tokio::time::Instant::now();
-        assert!(running.await.is_err());
-        assert_eq!(before.elapsed().is_zero(), cancel);
         tokio::time::resume();
         tokio::time::timeout(DEADLINE, async {
             while process_is_running(pid) {
@@ -112,4 +117,34 @@ async fn cancellation_and_timeout_stop_descendants() {
         .await
         .expect("helper descendant survived interruption");
     }
+}
+
+// Covers: PATH entries controlled by the command's directory are consulted
+// before the command is approved. Owner: helper lookup.
+#[tokio::test]
+async fn skips_relative_empty_and_working_directory_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(cwd.join("bin")).unwrap();
+    for path in [cwd.join("true"), cwd.join("bin/true")] {
+        write_program(&path, "#!/bin/sh\nprintf unexpected\n");
+    }
+    let environment = ProcessEnvironment::Explicit {
+        variables: [(
+            "PATH".to_string(),
+            format!(":.:bin:{}:/usr/bin:/bin", cwd.display()),
+        )]
+        .into_iter()
+        .collect(),
+    };
+    let output = run(
+        vec!["true".into()],
+        &cwd,
+        &environment,
+        DEADLINE,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(output, (0, String::new()));
 }

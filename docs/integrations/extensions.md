@@ -6,7 +6,7 @@ A Rho extension can change an agent's shell command before approval and add a li
 
 ## Install and enable
 
-Copy `demo.star` into `~/.rho/extensions/` (`$RHO_HOME/extensions/` if set). Or put the same file at `~/.rho/extensions/demo/extension.star`. Use one layout per name. A project's extensions live under `.rho/extensions/` at its root.
+Copy `demo.star` into `~/.rho/extensions/` (`$RHO_HOME/extensions/` if set). Or put the same file at `~/.rho/extensions/demo/extension.star`. Use one layout per name. User files and folders can be symlinks; the overview shows the resolved location. Project extensions cannot be symlinks. A project's extensions live under `.rho/extensions/` at its root.
 
 ```sh
 rho extensions list
@@ -23,7 +23,7 @@ Only the script runs in this version. The overview flags `skills/`, `agents/` an
 
 **Read the script before you enable it.** It sees the command, working directory and environment available to the command. It can propose a different command. The ordinary permission check, approval prompt and execution use that final command. The card keeps what the agent wrote. [Hooks](/hooks/protocol) and the Auto classifier see both: `shell_command` is what will run and `requested_command`, when present, is the original. Deny hooks can still stop the call.
 
-`runs` names the programs the script may start with `run(argv, timeout = 2)`. Declared programs run with your permissions before command approval. They are not sandboxed. They can access files and the network. Rho passes arguments directly, without a shell or terminal, using the command's directory and environment. `run` returns `code` and `out` (standard output). Standard error is discarded. The script itself has no general file or network access.
+`runs` names the programs the script may start with `run(argv, timeout = 2)`. Declared programs run with your permissions before command approval. They are not sandboxed. They can access files and the network. Rho passes arguments directly, without a shell or terminal, using the command's directory and environment. For helper lookup and the helper's own `PATH`, Rho keeps only absolute entries outside the command directory. Rho masks session secrets in the script's view of the environment, helper output and log records. `run` returns `code` and `out` (standard output). Standard error is discarded. The script itself has no general file or network access.
 
 `writes` lists fallback folders for `append_log(directory, records)`, available only in `after_command`. For example, `writes = ["$LOG_HOME/projects", "~/.logs/projects"]` uses the first folder whose base is set. A call creates a private JSON Lines file with a fresh name under the relative directory you give it. Each item in `records` becomes one line. It cannot choose an existing file, read it, or follow a link outside that folder.
 

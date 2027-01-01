@@ -35,10 +35,23 @@ async fn execute(
     let path = rho_tools::process_variable(environment, "PATH")
         .filter(|path| !path.is_empty())
         .context("no PATH for extension helpers")?;
+    // Helpers start before approval. Filter the child's PATH as well: an
+    // `env` shebang or a shim can do a second executable lookup.
+    let cwd = cwd.canonicalize()?;
+    let path = std::env::join_paths(std::env::split_paths(&path).filter(|dir| {
+        dir.is_absolute()
+            && dir
+                .canonicalize()
+                .is_ok_and(|resolved| !resolved.starts_with(&cwd))
+    }))?;
+    ensure!(
+        !path.is_empty(),
+        "no absolute directory in PATH outside the command directory; add one to run helpers"
+    );
     // Never retry with a bare name: that can search the daemon's PATH on Windows.
     #[cfg(unix)]
     let executable =
-        rho_tools::process_session::program_on_path(program.as_ref(), Some(&path), cwd);
+        rho_tools::process_session::program_on_path(program.as_ref(), Some(&path), &cwd);
     #[cfg(windows)]
     let executable = {
         // Only native executables. PATHEXT lookup can select a batch file,
@@ -49,7 +62,7 @@ async fn execute(
             format!("{program}.exe")
         };
         std::env::split_paths(&path)
-            .map(|dir| cwd.join(dir).join(&name))
+            .map(|dir| dir.join(&name))
             .find(|candidate| candidate.is_absolute() && candidate.is_file())
     };
     let mut command = Command::new(
@@ -57,6 +70,7 @@ async fn execute(
     );
     rho_tools::apply_process_environment(&mut command, environment).map_err(anyhow::Error::msg)?;
     command
+        .env("PATH", path)
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())

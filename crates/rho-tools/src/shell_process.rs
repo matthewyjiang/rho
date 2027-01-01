@@ -310,11 +310,7 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                 // Keep ownership until the callback returns, counting the wait
                 // against the command's timeout.
                 let notes = if let Some(after) = after {
-                    let result = crate::CommandResult {
-                        output_bytes: streams.retained_bytes,
-                        failed: false,
-                        finished: false,
-                    };
+                    let result = crate::CommandResult::handed_over(streams.retained_bytes);
                     tokio::select! {
                         notes = shell_command_hooks::notes(after.as_ref(), result, max_output_bytes) => notes,
                         () = cancellation.cancelled() => {

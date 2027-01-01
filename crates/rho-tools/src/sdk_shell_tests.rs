@@ -694,3 +694,16 @@ mod windows {
         assert_eq!(planned_command, crate::powershell::wrapped_command(command));
     }
 }
+
+// Covers: a note leaving less room than the shell labels removes the actual
+// command output or exceeds the result budget. Owner: shell output formatting.
+#[test]
+fn oversized_annotation_preserves_command_output() {
+    let output = "stdout:\n\n\nstderr:\n\n\nexit code: 7";
+    let budget = 512;
+    let note = "x".repeat(budget - 12);
+    assert_eq!(
+        crate::shell_command_hooks::on_top(Some(note), output.to_string(), budget),
+        output
+    );
+}

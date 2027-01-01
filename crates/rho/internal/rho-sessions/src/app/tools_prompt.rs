@@ -218,7 +218,10 @@ pub(crate) async fn assemble_tools_and_prompt(
             .browser(options.browser.clone())
             .config_path(options.config_path.clone());
         if attach_tool_sources {
-            tool_options.command_hooks = crate::extensions::for_session(options.cwd);
+            tool_options.command_hooks = crate::extensions::for_session(
+                options.cwd,
+                options.environment.secrets_view().filter(),
+            );
         }
         tool_options.session_secret_asks = options.session_secret_asks;
         let workflow_tracker = crate::tools::workflow_tracker::WorkflowRunTracker::new();

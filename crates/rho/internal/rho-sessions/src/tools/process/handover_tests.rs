@@ -520,8 +520,10 @@ async fn a_command_extension_cannot_extend_the_timeout_during_handover() {
 async fn a_command_extension_note_reaches_the_end_too() {
     let clock = Clock::hold();
     let home = tempfile::tempdir().unwrap();
-    let hooks=crate::extensions::tests::hooks(home.path(),
-        "def after_command(cmd, result):\n    if not result.finished:\n        return note('partial ' + result.id)\n");
+    let hooks = crate::extensions::tests::hooks(
+        home.path(),
+        "def after_command(cmd, result):\n    if not result.finished:\n        return note('partial ' + result.id)\n",
+    );
     let options = ShellToolOptions::new().command_hooks(hooks);
     let shell = Shell::with_options(/*max_live*/ 16, options);
 

@@ -1,8 +1,8 @@
-use super::{log, run, Deadline, Definition};
+use super::{log, run, Deadline, Definition, Invocation};
 use crate::{starlark_json::to_json_text, starlark_limits::EngineLimits};
 use anyhow::{ensure, Context, Result};
 use rho_sdk::ProcessEnvironment;
-use rho_tools::{CommandInput, CommandResult};
+use rho_tools::CommandResult;
 use starlark::{
     any::ProvidesStaticType,
     environment::{FrozenModule, Globals, GlobalsBuilder, Module},
@@ -36,7 +36,7 @@ pub(super) struct Loaded {
 
 #[derive(ProvidesStaticType)]
 struct Call {
-    input: Arc<CommandInput>,
+    input: Arc<Invocation>,
     script: Arc<Loaded>,
     deadline: Deadline,
     result: Option<CommandResult>,
@@ -52,7 +52,8 @@ struct Log {
 impl Call {
     fn check(&self) -> Result<()> {
         ensure!(
-            !self.input.cancellation.is_cancelled() && !self.deadline.cancelled.is_cancelled(),
+            !self.input.command.cancellation.is_cancelled()
+                && !self.deadline.cancelled.is_cancelled(),
             "extension cancelled"
         );
         ensure!(
@@ -125,7 +126,7 @@ fn api(builder: &mut GlobalsBuilder) {
             .until
             .saturating_duration_since(Instant::now());
         ensure!(!remaining.is_zero(), "extension deadline exceeded");
-        let input = &call.input;
+        let input = &call.input.command;
         let (code, out) = tokio::runtime::Handle::current().block_on(async {
             tokio::select! {
                 biased;
@@ -142,7 +143,10 @@ fn api(builder: &mut GlobalsBuilder) {
         let heap = eval.heap();
         Ok(heap.alloc(AllocStruct([
             ("code", heap.alloc(code)),
-            ("out", heap.alloc(out)),
+            (
+                "out",
+                heap.alloc(call.input.secrets.filter_str(&out).as_ref()),
+            ),
         ])))
     }
     fn append_log<'v>(
@@ -152,14 +156,30 @@ fn api(builder: &mut GlobalsBuilder) {
     ) -> anyhow::Result<NoneType> {
         let call = guest(eval)?;
         ensure!(call.result.is_some(), "append_log needs after_command");
-        let root = call.script.definition.log_root(&call.input.environment)?;
+        let root = call
+            .script
+            .definition
+            .log_root(&call.input.command.environment)?;
+        for path in [root.to_string_lossy().as_ref(), directory] {
+            ensure!(
+                matches!(
+                    call.input.secrets.filter_str(path),
+                    std::borrow::Cow::Borrowed(_)
+                ),
+                "log path contains a session secret"
+            );
+        }
         let mut text = String::new();
         let limit = EngineLimits::default().max_heap_bytes;
         for value in ListRef::from_value(records)
             .context("expected a list of log records")?
             .iter()
         {
-            text.push_str(&to_json_text(value, limit.saturating_sub(text.len()))?);
+            text.push_str(&to_json_text(
+                value,
+                limit.saturating_sub(text.len()),
+                Some(&call.input.secrets),
+            )?);
             text.push('\n');
         }
         ensure!(
@@ -202,7 +222,7 @@ impl Loaded {
 
     pub fn invoke(
         self: &Arc<Self>,
-        input: Arc<CommandInput>,
+        input: Arc<Invocation>,
         text: &str,
         changed: bool,
         result: Option<CommandResult>,
@@ -229,14 +249,18 @@ impl Loaded {
             bound(&mut eval)?;
             eval.extra = Some(&call);
             eval.set_check_cancelled(Box::new(|| {
-                call.input.cancellation.is_cancelled()
+                call.input.command.cancellation.is_cancelled()
                     || call.deadline.cancelled.is_cancelled()
                     || Instant::now() >= call.deadline.until
             }));
             let h = module.heap();
-            let env = &call.input.environment;
+            let env = &call.input.command.environment;
             let vars = match env {
-                ProcessEnvironment::Explicit { variables } => h.alloc(AllocDict(variables.iter())),
+                ProcessEnvironment::Explicit { variables } => {
+                    h.alloc(AllocDict(variables.iter().map(|(key, value)| {
+                        (key, h.alloc(call.input.secrets.filter_str(value).as_ref()))
+                    })))
+                }
                 _ => h.alloc(AllocDict(std::env::vars_os().filter_map(|(k, _)| {
                     let key = k.into_string().ok()?;
                     let value = rho_tools::process_variable(env, &key)?.into_string().ok()?;
@@ -245,7 +269,10 @@ impl Loaded {
             };
             let cmd = h.alloc(AllocStruct([
                 ("text", h.alloc(text)),
-                ("cwd", h.alloc(call.input.cwd.to_string_lossy().as_ref())),
+                (
+                    "cwd",
+                    h.alloc(call.input.command.cwd.to_string_lossy().as_ref()),
+                ),
                 ("env", vars),
                 ("changed", h.alloc(changed)),
             ]));

@@ -16,8 +16,22 @@ pub(super) fn append(root: &Path, directory: &str, text: &str) -> anyhow::Result
         .context("could not write extension log")
 }
 
-#[cfg(target_os = "linux")]
 fn create(root: &Path, directory: &str, name: &str) -> anyhow::Result<File> {
+    #[cfg(target_os = "linux")]
+    match create_beneath(root, directory, name) {
+        // Pre-5.6 kernels use the same handle-relative walk as macOS.
+        Err(error)
+            if error.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOSYS) =>
+        {
+            ()
+        }
+        result => return result,
+    }
+    create_relative(root, directory, name)
+}
+
+#[cfg(target_os = "linux")]
+fn create_beneath(root: &Path, directory: &str, name: &str) -> anyhow::Result<File> {
     use rustix::fd::OwnedFd;
     use rustix::fs::{mkdirat, open, openat2, Mode, OFlags, ResolveFlags};
     use rustix::io::Errno;
@@ -65,8 +79,7 @@ fn create(root: &Path, directory: &str, name: &str) -> anyhow::Result<File> {
     Ok(file.into())
 }
 
-#[cfg(not(target_os = "linux"))]
-fn create(root: &Path, directory: &str, name: &str) -> anyhow::Result<File> {
+fn create_relative(root: &Path, directory: &str, name: &str) -> anyhow::Result<File> {
     use crate::session::uploads::Dir;
     use std::io::ErrorKind;
 

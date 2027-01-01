@@ -6,6 +6,7 @@ mod inventory;
 mod log;
 mod run;
 
+use crate::session_secrets::SecretFilter;
 use anyhow::{ensure, Result};
 pub use definition::Definition;
 use engine::{Loaded, DEADLINE};
@@ -22,10 +23,10 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-pub(crate) fn for_session(cwd: &Path) -> Option<Arc<dyn CommandHooks>> {
+pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Option<Arc<dyn CommandHooks>> {
     let home = rho_other_agents::paths::rho_dir().ok()?;
     match inventory::active(&home, cwd) {
-        Ok(files) if !files.is_empty() => Some(Arc::new(Extensions(files))),
+        Ok(files) if !files.is_empty() => Some(Arc::new(Extensions { files, secrets })),
         Ok(_) => None,
         Err(error) => {
             tracing::warn!(%error,"could not load extensions");
@@ -45,7 +46,7 @@ type Stamp = (SystemTime, u64);
 struct Version {
     stamp: [Stamp; 2],
     digest: [u8; 32],
-    script: Result<Option<Arc<Loaded>>, String>,
+    script: Option<Arc<Loaded>>,
 }
 fn stamp(path: &Path) -> Result<Stamp> {
     let info = fs::symlink_metadata(path)?;
@@ -94,11 +95,7 @@ impl Source {
             {
                 previous.stamp = stamp;
             } else {
-                let script = self
-                    .entry
-                    .approved_module(source, &digest)
-                    .map(|loaded| loaded.map(Arc::new))
-                    .map_err(|e| e.to_string());
+                let script = self.entry.approved_module(source, &digest)?.map(Arc::new);
                 *current = Some(Version {
                     stamp,
                     digest,
@@ -106,12 +103,7 @@ impl Source {
                 });
             }
         }
-        current
-            .as_ref()
-            .expect("set above")
-            .script
-            .clone()
-            .map_err(anyhow::Error::msg)
+        Ok(current.as_ref().and_then(|version| version.script.clone()))
     }
 
     fn warn(&self, notices: &Mutex<Vec<String>>, error: Option<anyhow::Error>) {
@@ -126,14 +118,21 @@ impl Source {
     }
 }
 
-struct Extensions(Vec<Arc<Source>>);
+struct Extensions {
+    files: Vec<Arc<Source>>,
+    secrets: SecretFilter,
+}
+struct Invocation {
+    command: CommandInput,
+    secrets: SecretFilter,
+}
 struct Pinned {
     source: Arc<Source>,
     script: Arc<Loaded>,
     changed: bool,
 }
 struct Completion {
-    input: Arc<CommandInput>,
+    input: Arc<Invocation>,
     text: String,
     callbacks: Vec<Pinned>,
     notices: Mutex<Vec<String>>,
@@ -172,11 +171,14 @@ impl CommandHooks for Extensions {
         Box::pin(async move {
             let mut completion = Completion {
                 text: input.text.clone(),
-                input: Arc::new(input),
+                input: Arc::new(Invocation {
+                    command: input,
+                    secrets: self.secrets.clone(),
+                }),
                 callbacks: Vec::new(),
                 notices: Mutex::default(),
             };
-            for source in &self.0 {
+            for source in &self.files {
                 if !source.entry.grant.is_file() {
                     continue;
                 }

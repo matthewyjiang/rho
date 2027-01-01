@@ -16,17 +16,25 @@ use starlark::values::Value;
 /// it encodes.
 const MAX_DEPTH: usize = 127;
 
-pub(crate) fn to_json_text(value: Value<'_>, max_bytes: usize) -> anyhow::Result<String> {
+pub(crate) fn to_json_text(
+    value: Value<'_>,
+    max_bytes: usize,
+    filter: Option<&dyn rho_sdk::tool::ToolTextFilter>,
+) -> anyhow::Result<String> {
     let mut text = CappedText {
         bytes: Vec::new(),
         max_bytes,
+        filter,
     };
     write_json(value, /*depth*/ 0, &mut text)?;
     Ok(String::from_utf8(text.bytes)?)
 }
 
 /// Writes `value`, which `depth` lists, tuples and dictionaries hold.
-fn write_json(value: Value<'_>, depth: usize, text: &mut CappedText) -> anyhow::Result<()> {
+fn write_json(value: Value<'_>, depth: usize, text: &mut CappedText<'_>) -> anyhow::Result<()> {
+    if let Some(string) = value.unpack_str() {
+        return text.string(string);
+    }
     let items = ListRef::from_value(value)
         .map(|list| list.content())
         .or_else(|| TupleRef::from_value(value).map(|tuple| tuple.content()));
@@ -55,7 +63,7 @@ fn write_json(value: Value<'_>, depth: usize, text: &mut CappedText) -> anyhow::
                 text.write_all(b",")?;
             }
             match key.get_type() {
-                "string" => serde_json::to_writer(&mut *text, &key)?,
+                "string" => text.string(key.unpack_str().expect("string key"))?,
                 "int" | "float" | "bool" => match key.to_json()?.as_str() {
                     "null" => anyhow::bail!("a JSON object can't have the key {key}"),
                     name => write!(text, "\"{name}\"")?,
@@ -70,12 +78,21 @@ fn write_json(value: Value<'_>, depth: usize, text: &mut CappedText) -> anyhow::
     Ok(())
 }
 
-struct CappedText {
+struct CappedText<'a> {
+    filter: Option<&'a dyn rho_sdk::tool::ToolTextFilter>,
     bytes: Vec<u8>,
     max_bytes: usize,
 }
 
-impl io::Write for CappedText {
+impl CappedText<'_> {
+    fn string(&mut self, value: &str) -> anyhow::Result<()> {
+        let filtered = self.filter.map(|filter| filter.filter(value));
+        serde_json::to_writer(self, filtered.as_deref().unwrap_or(value))?;
+        Ok(())
+    }
+}
+
+impl io::Write for CappedText<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self.bytes.len() + bytes.len() > self.max_bytes {
             return Err(io::Error::other(format!(

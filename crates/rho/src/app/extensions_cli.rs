@@ -73,7 +73,11 @@ fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
         }
         writeln!(out, "  Can run: {:?}", script.runs)?;
         if !script.runs.is_empty() {
-            writeln!(out,"  Declared programs run with your permissions before command approval. They are not sandboxed.")?;
+            writeln!(
+                out,
+                "  Declared programs run with your permissions before command approval. \
+                They are not sandboxed."
+            )?;
         }
         writeln!(out, "  Can write to: {:?}", script.writes)?;
     }

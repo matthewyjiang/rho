@@ -13,7 +13,7 @@ fn json_members(builder: &mut GlobalsBuilder) {
         #[starlark(require = pos)] x: Value<'v>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
-        let text = to_json_text(x, guest(eval)?.max_heap_bytes)?;
+        let text = to_json_text(x, guest(eval)?.max_heap_bytes, /*filter*/ None)?;
         let encoded = eval.heap().alloc(text);
         check_heap(eval)?;
         Ok(encoded)
@@ -41,7 +41,9 @@ pub(super) fn json_api(builder: &mut GlobalsBuilder) {
 
 /// `value` as a tool's arguments or the script's result.
 pub(super) fn to_json(value: Value<'_>, max_bytes: usize) -> anyhow::Result<JsonValue> {
-    Ok(serde_json::from_str(&to_json_text(value, max_bytes)?)?)
+    Ok(serde_json::from_str(&to_json_text(
+        value, max_bytes, /*filter*/ None,
+    )?)?)
 }
 
 /// Whether a number is too large for a float. Starlark's conversion panics on

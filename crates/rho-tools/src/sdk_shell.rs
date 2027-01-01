@@ -213,12 +213,12 @@ impl ShellPlan {
         let environment = tool.environment.current();
         let (command, after, rewrite, record) = if let Some(hooks) = &tool.command_hooks {
             let plan = hooks
-                .before(CommandInput {
-                    text: requested.clone(),
-                    cwd: resolved_cwd.path().to_owned(),
-                    environment: environment.clone(),
-                    cancellation: context.cancellation().clone(),
-                })
+                .before(CommandInput::new(
+                    requested.clone(),
+                    resolved_cwd.path().to_owned(),
+                    environment.clone(),
+                    context.cancellation().clone(),
+                ))
                 .await;
             (
                 plan.text,
@@ -369,11 +369,7 @@ impl ShellPlan {
             (Some(after), Some(_)) => {
                 shell_command_hooks::notes(
                     after.as_ref(),
-                    CommandResult {
-                        output_bytes: run.text().len(),
-                        failed: run.is_failure(),
-                        finished: true,
-                    },
+                    CommandResult::exited(run.text().len(), run.is_failure()),
                     max_output_bytes,
                 )
                 .await
@@ -534,11 +530,7 @@ async fn timeout_noted(
     if let Some(after) = after {
         let notes = shell_command_hooks::notes(
             after,
-            CommandResult {
-                output_bytes: error.message().len(),
-                failed: true,
-                finished: false,
-            },
+            CommandResult::timed_out(error.message().len()),
             max_output_bytes,
         )
         .await;

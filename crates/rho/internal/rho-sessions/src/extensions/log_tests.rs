@@ -64,6 +64,7 @@ fn rejects_symlinks_in_the_root_and_extension_directory() -> anyhow::Result<()> 
     std::os::unix::fs::symlink(outside.path(), root.join("link"))?;
     assert!(append(&root, "link/subdir", "record").is_err());
     assert!(append(&root.join("link/projects"), "subdir", "record").is_err());
+    assert!(super::create_relative(&root, "link/subdir", "record").is_err());
     assert!(fs::read_dir(outside.path())?.next().is_none());
     Ok(())
 }

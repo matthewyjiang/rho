@@ -16,11 +16,28 @@ pub trait CommandHooks: Send + Sync {
 }
 
 /// The requested command and the environment it will run in.
+#[non_exhaustive]
 pub struct CommandInput {
     pub text: String,
     pub cwd: PathBuf,
     pub environment: ProcessEnvironment,
     pub cancellation: CancellationToken,
+}
+
+impl CommandInput {
+    pub fn new(
+        text: String,
+        cwd: PathBuf,
+        environment: ProcessEnvironment,
+        cancellation: CancellationToken,
+    ) -> Self {
+        Self {
+            text,
+            cwd,
+            environment,
+            cancellation,
+        }
+    }
 }
 
 /// A command to authorize and its per-call result handler.
@@ -49,6 +66,7 @@ pub trait AfterCommand: Send + Sync {
 
 /// The result available when the shell tool returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CommandResult {
     /// Bytes of result text before notes, or retained output so far at handover.
     pub output_bytes: usize,
@@ -56,6 +74,30 @@ pub struct CommandResult {
     pub failed: bool,
     /// The command exited, rather than timing out or going to the host.
     pub finished: bool,
+}
+
+impl CommandResult {
+    pub fn exited(output_bytes: usize, failed: bool) -> Self {
+        Self {
+            output_bytes,
+            failed,
+            finished: true,
+        }
+    }
+    pub fn timed_out(output_bytes: usize) -> Self {
+        Self {
+            output_bytes,
+            failed: true,
+            finished: false,
+        }
+    }
+    pub fn handed_over(output_bytes: usize) -> Self {
+        Self {
+            output_bytes,
+            failed: false,
+            finished: false,
+        }
+    }
 }
 
 /// Handover and the ordinary result path race the same deadline. A timeout
@@ -138,7 +180,9 @@ pub(crate) fn on_top(notes: Option<String>, text: String, max: usize) -> String 
         Some((out, err)) => (out, "\n\nstderr:\n", err),
         None => (streams, "", ""),
     };
-    let budget = room.saturating_sub(header.len() + separator.len() + footer.len());
+    let Some(budget) = room.checked_sub(header.len() + separator.len() + footer.len()) else {
+        return text;
+    };
     let (first, second) = streams_within(
         &LongText::whole(first),
         &LongText::whole(second),

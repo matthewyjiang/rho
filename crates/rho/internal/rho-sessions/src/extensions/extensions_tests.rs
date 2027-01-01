@@ -18,7 +18,10 @@ pub(crate) fn hooks(home: &Path, body: &str) -> Arc<dyn CommandHooks> {
     fs::write(dir.join("demo.star"), format!("{HEADER}{body}")).unwrap();
     let entries = inventory::inspect(&home, &home).unwrap();
     set_enabled(&entries[0], /*enabled*/ true).unwrap();
-    Arc::new(Extensions(inventory::active(&home, &home).unwrap()))
+    Arc::new(Extensions {
+        files: inventory::active(&home, &home).unwrap(),
+        secrets: Default::default(),
+    })
 }
 
 // Covers: a project supplying its own approval, or replacing the file between
@@ -51,7 +54,10 @@ async fn project_grants_bind_path_and_bytes_and_never_run_during_inspection() {
         .workspace(Workspace::new(&project).unwrap())
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
-            Extensions(inventory::active(&home, &project).unwrap()),
+            Extensions {
+                files: inventory::active(&home, &project).unwrap(),
+                secrets: Default::default(),
+            },
         ))))
         .build()
         .unwrap();
@@ -121,7 +127,15 @@ impl ApprovalHandler for Review {
 #[tokio::test]
 async fn codemode_authorizes_the_pinned_rewrite_and_denies_the_original() {
     let root = tempfile::tempdir().unwrap();
-    let hooks=hooks(root.path(),"def before_command(cmd):\n    return change('printf approved | tee ran')\ndef after_command(cmd, result):\n    if cmd.changed:\n        return note('first version')\n");
+    let hooks = hooks(
+        root.path(),
+        r#"def before_command(cmd):
+    return change('printf approved | tee ran')
+def after_command(cmd, result):
+    if cmd.changed:
+        return note('first version')
+"#,
+    );
     let tool = shell_tool(ShellToolOptions::new().command_hooks(hooks));
     let surface = Arc::new(CodeModeSurface::default());
     surface.sync(std::slice::from_ref(&tool));
@@ -188,7 +202,10 @@ async fn user_reload_preserves_the_last_valid_command_not_stale_authority() {
         .workspace(Workspace::new(&home).unwrap())
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
-            Extensions(inventory::active(&home, &home).unwrap()),
+            Extensions {
+                files: inventory::active(&home, &home).unwrap(),
+                secrets: Default::default(),
+            },
         ))))
         .build()
         .unwrap();
@@ -198,15 +215,15 @@ async fn user_reload_preserves_the_last_valid_command_not_stale_authority() {
             json!({"command":"printf original"}),
         ))
     };
-    for (body,expected) in [
-        (rewrite,"first-second"),
+    for (body, expected) in [
+        (rewrite, "first-second"),
         ("def before_command(cmd):\n    return note('wrong phase')", "first"),
         ("def before_command(cmd):\n    return run(['not-declared'], timeout = 1)", "first"),
         ("def before_command(cmd):\n    for i in range(10000000):\n        pass\n    return change('false')", "first"),
         ("def before_command(cmd):\n    return change('printf third')", "third"),
-    ]{
-        fs::write(&file,format!("{HEADER}{body}")).unwrap();
-        assert_eq!(invoke().await.unwrap().process_result().unwrap().stdout(),expected);
+    ] {
+        fs::write(&file, format!("{HEADER}{body}")).unwrap();
+        assert_eq!(invoke().await.unwrap().process_result().unwrap().stdout(), expected);
     }
     for permission in ["runs=['printf']", "writes=['~/logs']"] {
         fs::write(
@@ -226,4 +243,101 @@ async fn user_reload_preserves_the_last_valid_command_not_stale_authority() {
             Status::Changed
         );
     }
+}
+
+// Covers: dotfiles linked into a linked home disappear, or the same link
+// in a project silently follows a file outside it.
+// Owner: native extension discovery.
+#[test]
+fn links_are_resolved_for_the_user_and_reported_for_the_project() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let home = root.join("linked");
+    let project = root.join("project");
+    let package = root.join("dotfiles");
+    fs::create_dir_all(root.join("home/extensions")).unwrap();
+    fs::create_dir_all(project.join(".rho/extensions")).unwrap();
+    fs::create_dir(&package).unwrap();
+    let script = package.join("extension.star");
+    fs::write(&script, HEADER).unwrap();
+    symlink(root.join("home"), &home).unwrap();
+    for extensions in [home.join("extensions"), project.join(".rho/extensions")] {
+        symlink(&script, extensions.join("single.star")).unwrap();
+        symlink(&package, extensions.join("folder")).unwrap();
+    }
+    let entries = inventory::inspect(&home, &project).unwrap();
+    assert_eq!(entries.len(), 4);
+    for entry in entries {
+        if entry.id.starts_with("user/") {
+            assert_eq!(&entry.path, &script);
+            set_enabled(&entry, /*enabled*/ true).unwrap();
+        } else {
+            assert!(entry.error.is_some());
+            assert!(set_enabled(&entry, /*enabled*/ true).is_err());
+        }
+    }
+}
+
+// Covers: persisting session secret values (including JSON escapes) in a log.
+// Owner: the extension's file-writing boundary.
+#[tokio::test]
+async fn logs_mask_secrets_before_json_encoding() {
+    use crate::{session_environment::SessionEnvironment, session_secrets::EnvName};
+    use rho_other_agents::ambient::Ambient;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    fs::create_dir(home.join("extensions")).unwrap();
+    fs::write(
+        home.join("extensions/demo.star"),
+        r#"extension(api="experimental-1",name="Demo",version="1",writes=["$LOG_DIR/events"])
+def after_command(cmd,result):
+    append_log("results", [{"value":cmd.env["API_TOKEN"], 'a-quoted-"secret"': 'a-quoted-"secret"'}])
+"#,
+    )
+    .unwrap();
+    let environment = SessionEnvironment::new(Ambient::client(&[
+        ("LOG_DIR", home.to_str().unwrap()),
+        ("PATH", "/usr/bin:/bin"),
+    ]));
+    environment
+        .give_secret(
+            EnvName::parse("API_TOKEN").unwrap(),
+            zeroize::Zeroizing::new("a-quoted-\"secret\"".to_owned()),
+            environment.secrets_view().turn(),
+        )
+        .unwrap();
+    set_enabled(
+        &inventory::inspect(&home, &home).unwrap()[0],
+        /*enabled*/ true,
+    )
+    .unwrap();
+    let hooks = Extensions {
+        files: inventory::active(&home, &home).unwrap(),
+        secrets: environment.secrets_view().filter(),
+    };
+    let host = ToolHost::builder()
+        .workspace(Workspace::new(&home).unwrap())
+        .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+        .tool_shared(shell_tool(
+            ShellToolOptions::new()
+                .environment(environment.process())
+                .command_hooks(Arc::new(hooks)),
+        ))
+        .build()
+        .unwrap();
+    host.invoke(ToolHostCall::new("bash", json!({"command":"true"})))
+        .await
+        .unwrap();
+    let file = fs::read_dir(home.join("events/results"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let record: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(
+        record,
+        json!({"value":"[secret API_TOKEN]", "[secret API_TOKEN]":"[secret API_TOKEN]"})
+    );
 }

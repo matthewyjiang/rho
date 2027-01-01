@@ -147,6 +147,11 @@ pub(super) fn active(home: &Path, cwd: &Path) -> Result<Vec<Arc<Source>>> {
 }
 
 fn candidates(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
+    let home = match home.canonicalize() {
+        Ok(home) => home,
+        Err(error) if error.kind() == ErrorKind::NotFound => std::path::absolute(home)?,
+        Err(error) => return Err(error.into()),
+    };
     let mut roots = vec![(Scope::User, home.join("extensions"))];
     if let Some(project) = known_project_root(cwd).and_then(|p| p.canonicalize().ok()) {
         let dir = project.join(".rho/extensions");
@@ -164,18 +169,48 @@ fn candidates(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
             let file = file?;
             let path = file.path();
             let kind = file.file_type()?;
-            let (name, script, pending) = if kind.is_dir() && path.join("extension.star").is_file()
+            let single = path.extension().is_some_and(|e| e == "star");
+            let link = kind.is_symlink();
+            let project = matches!(scope, Scope::Project);
+            let folder = kind.is_dir() || (link && (!single || !project && path.is_dir()));
+            let script = if folder {
+                path.join("extension.star")
+            } else {
+                path.clone()
+            };
+            if !(link
+                || (folder && (script.is_symlink() || script.is_file()))
+                || (kind.is_file() && single))
             {
-                let pending = ["skills", "agents", "prompts"]
+                continue;
+            }
+            let name = if folder {
+                path.file_name()
+            } else {
+                path.file_stem()
+            };
+            let (script, error) = match scope {
+                Scope::Project if link || script.is_symlink() => {
+                    let reason = "project extensions cannot be symlinks; use a copy or put the symlink in ~/.rho/extensions";
+                    (script, Some(reason.to_owned()))
+                }
+                Scope::Project => (script, None),
+                Scope::User => match script.canonicalize() {
+                    Ok(resolved) => (resolved, None),
+                    Err(error) => (
+                        script,
+                        Some(format!("could not resolve symlink target: {error}")),
+                    ),
+                },
+            };
+            let pending = if folder && error.is_none() {
+                ["skills", "agents", "prompts"]
                     .into_iter()
                     .filter(|name| path.join(name).is_dir())
                     .map(str::to_owned)
-                    .collect();
-                (path.file_name(), path.join("extension.star"), pending)
-            } else if kind.is_file() && path.extension().is_some_and(|e| e == "star") {
-                (path.file_stem(), path.clone(), Vec::new())
+                    .collect()
             } else {
-                continue;
+                Vec::new()
             };
             let Some(name) = name.and_then(|n| n.to_str()) else {
                 continue;
@@ -197,7 +232,7 @@ fn candidates(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
                 status: Status::Disabled,
                 definition: None,
                 pending,
-                error: None,
+                error,
                 grant,
                 scope,
                 reviewed: None,
