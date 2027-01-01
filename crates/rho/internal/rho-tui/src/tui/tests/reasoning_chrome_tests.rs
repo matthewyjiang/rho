@@ -52,7 +52,6 @@ fn reasoning_chrome_matrix() {
     runtime.zen_mode = false;
     runtime.show_reasoning_output = true;
     assert_eq!(runtime.reasoning_chrome(), ReasoningChrome::FullText);
-    assert!(runtime.displays_reasoning_output());
     assert!(runtime.shows_work_chrome());
 
     runtime.show_reasoning_output = false;
@@ -60,13 +59,11 @@ fn reasoning_chrome_matrix() {
         runtime.reasoning_chrome(),
         ReasoningChrome::ThinkingPlaceholder
     );
-    assert!(!runtime.displays_reasoning_output());
     assert!(runtime.shows_work_chrome());
 
     runtime.zen_mode = true;
     runtime.show_reasoning_output = true;
     assert_eq!(runtime.reasoning_chrome(), ReasoningChrome::Hidden);
-    assert!(!runtime.displays_reasoning_output());
     assert!(!runtime.shows_work_chrome());
 
     runtime.show_reasoning_output = false;

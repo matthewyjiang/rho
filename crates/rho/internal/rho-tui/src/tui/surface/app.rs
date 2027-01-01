@@ -388,7 +388,7 @@ impl App {
             Some(surface) => {
                 self.surfaces.focus = SurfaceFocus::Navigating { surface, index: 0 };
                 self.sync_surfaces();
-                self.scroll_history_to_bottom();
+                self.chat.scroll_to_bottom();
             }
             None => self.notify_status("no surface to interact with"),
         }
@@ -545,7 +545,7 @@ impl App {
         };
         if handled {
             if !self.surfaces.has_keyboard() {
-                self.scroll_history_to_bottom();
+                self.chat.scroll_to_bottom();
             }
             if self.surfaces.focus.place() != Some((surface.as_str(), index)) {
                 self.surfaces.store.touch(&surface, stop);

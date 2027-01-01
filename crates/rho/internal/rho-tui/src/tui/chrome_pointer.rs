@@ -120,7 +120,7 @@ impl App {
         self.screen_selection = None;
         self.input_ui.clear_selection();
         self.chat.clear_text_selection();
-        self.chat.set_scrollbar_drag(None);
+        self.chat.viewport.set_drag(None);
         self.clear_rail_pointer_state();
     }
 }

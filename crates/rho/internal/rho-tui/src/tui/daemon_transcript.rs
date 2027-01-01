@@ -539,7 +539,7 @@ impl App {
         // outlives the turn.
         for (key, entry) in self.chat.tools.interrupted_entries() {
             let kept = ToolCardTarget::Transcript(self.chat.len());
-            self.card_moved(&key.into(), kept);
+            self.chat.card_moved(&key.into(), kept);
             self.insert_entry(&Entry::Tool(entry));
         }
         self.chat.tools.clear();

@@ -9,17 +9,17 @@ pub(super) use folded::FoldedRows;
 pub(super) use live::LiveHistory;
 pub(super) use rows::{Header, Rows};
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::tui::{
     history_cache::HistoryLineCache,
     markdown_image,
     older_rows::{Anchor, Wanted},
     pointer_map::HistoryHits,
-    scrollbar::{HistoryScrollChrome, HistoryScrollbarDrag},
+    scrollbar::HistoryScrollChrome,
     text_selection::{CopyNotice, TextSelection},
     tool_card_hover::ToolCardTarget,
-    Entry, HistoryScroll,
+    Entry,
 };
 
 /// Which part of a conversation takes keys when the window gives it focus.
@@ -64,7 +64,7 @@ pub(in crate::tui) struct Conversation {
     /// Lowest index whose entry was removed or moved since it was last
     /// taken; see [`Self::change_entries`].
     removed_from: Option<usize>,
-    scroll: HistoryScrollChrome,
+    pub(super) viewport: HistoryScrollChrome,
     hovered_code_block_copy: Option<usize>,
     text_selection: Option<TextSelection>,
     pressed_card: Option<ToolCardTarget>,
@@ -194,7 +194,7 @@ impl Conversation {
 
     /// Moves marks in the text by `rows` and the view by `view`.
     pub(in crate::tui) fn move_rows(&mut self, rows: isize, view: isize) {
-        self.scroll.move_rows(rows, view);
+        self.viewport.move_rows(rows, view);
         if let Some(selection) = &mut self.text_selection {
             selection.move_rows(rows);
         }
@@ -224,49 +224,20 @@ impl Conversation {
         );
     }
 
-    pub(in crate::tui) fn scroll_chrome(&self) -> &HistoryScrollChrome {
-        &self.scroll
-    }
-
-    pub(in crate::tui) fn scroll_chrome_mut(&mut self) -> &mut HistoryScrollChrome {
-        &mut self.scroll
-    }
-
-    pub(in crate::tui) fn scroll(&self) -> HistoryScroll {
-        self.scroll.scroll()
-    }
-
     pub(in crate::tui) fn scroll_to_bottom(&mut self) {
         self.wanted = None;
-        self.scroll.scroll_to_bottom();
+        self.viewport.scroll_to_bottom();
     }
 
-    pub(in crate::tui) fn scrollbar_drag(&self) -> Option<HistoryScrollbarDrag> {
-        self.scroll.drag()
+    /// Wait until all rows are measured so the thumb doesn't shrink as old
+    /// entries come in above the viewport.
+    pub(super) fn should_render_scrollbar(&self, now: Instant) -> bool {
+        !self.has_unmeasured_prefix() && self.viewport.should_render(now)
     }
 
-    pub(in crate::tui) fn set_scrollbar_drag(&mut self, drag: Option<HistoryScrollbarDrag>) {
-        self.scroll.set_drag(drag);
-    }
-
-    pub(in crate::tui) fn scrollbar_visible_until(&self) -> Option<Instant> {
-        self.scroll.visible_until()
-    }
-
-    pub(in crate::tui) fn reveal_scrollbar(&mut self, now: Instant, duration: Duration) {
-        self.scroll.reveal(now, duration);
-    }
-
-    pub(in crate::tui) fn hide_scrollbar(&mut self) {
-        self.scroll.hide();
-    }
-
-    pub(in crate::tui) fn scrollbar_hovered(&self) -> bool {
-        self.scroll.hovered()
-    }
-
-    pub(in crate::tui) fn should_render_scrollbar(&self, now: Instant) -> bool {
-        self.scroll.should_render(now)
+    pub(super) fn reveal_scrollbar(&mut self, now: Instant) {
+        self.viewport
+            .reveal(now, crate::tui::HISTORY_SCROLLBAR_REVEAL_DURATION);
     }
 
     pub(in crate::tui) fn text_selection(&self) -> Option<TextSelection> {

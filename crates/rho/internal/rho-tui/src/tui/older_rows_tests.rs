@@ -129,7 +129,7 @@ fn a_card_in_unmeasured_rows_is_found() {
         draw(&mut app, &mut terminal);
 
         app.select_card(&mut terminal).unwrap();
-        assert_eq!(app.selected_entry(), None, "not in one go");
+        assert_eq!(app.chat.selected_entry(), None, "not in one go");
         if cancelled {
             app.give_up_wanted(&Event::Paste("text".into()));
         }
@@ -137,7 +137,7 @@ fn a_card_in_unmeasured_rows_is_found() {
             draw(&mut app, &mut terminal);
         }
 
-        assert_eq!(app.selected_entry(), (!cancelled).then_some(0));
+        assert_eq!(app.chat.selected_entry(), (!cancelled).then_some(0));
     }
 }
 
@@ -153,7 +153,7 @@ fn a_selected_card_stays_as_older_rows_come_in() {
     older_rows_come_in(&mut app);
     press(&mut app, &mut terminal, KeyCode::PageUp, KeyModifiers::NONE);
     app.select_card(&mut terminal).unwrap();
-    assert_eq!(app.selected_entry(), Some(3001));
+    assert_eq!(app.chat.selected_entry(), Some(3001));
     let shown = draw(&mut app, &mut terminal);
 
     older_rows_come_in(&mut app);
@@ -197,7 +197,7 @@ fn a_new_width_keeps_the_message_in_view() {
             press(&mut app, &mut terminal, page, KeyModifiers::NONE);
             draw(&mut app, &mut terminal);
         }
-        assert_eq!(app.selected_entry().is_some(), block_selected);
+        assert_eq!(app.chat.selected_entry().is_some(), block_selected);
         let before = first_line(&draw(&mut app, &mut terminal));
 
         terminal.backend_mut().resize(width, 24);
@@ -226,7 +226,7 @@ fn a_new_width_does_not_let_go_of_the_end() {
     let ctx = app.frame_context(Rect::new(0, 0, 80, 24));
     let height = usize::from(ctx.layout.history_content.height);
     app.chat
-        .scroll_chrome_mut()
+        .viewport
         .hold_top_line(ctx.history_len, height, ctx.history_len - height);
     draw(&mut app, &mut terminal);
 
@@ -234,7 +234,7 @@ fn a_new_width_does_not_let_go_of_the_end() {
     draw(&mut app, &mut terminal);
     app.leave_cards();
 
-    assert_eq!(app.chat.scroll(), HistoryScroll::Bottom);
+    assert_eq!(app.chat.viewport.scroll(), HistoryScroll::Bottom);
 }
 
 // Covers: the same session sent again leaves a view scrolled up where it was,

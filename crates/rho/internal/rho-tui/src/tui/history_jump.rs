@@ -37,17 +37,17 @@ impl App {
     /// The view stays there while a reply streams in, except past the last
     /// message, where it follows the end again.
     pub(super) fn jump_history(&mut self, area: Rect, jump: HistoryJump) {
-        self.reveal_history_scrollbar(Instant::now());
-        self.chat.set_scrollbar_drag(None);
+        self.chat.reveal_scrollbar(Instant::now());
+        self.chat.viewport.set_drag(None);
         match jump {
             HistoryJump::Top => {
                 let ctx = self.frame_context(area);
                 if !fits(&ctx) {
-                    self.chat.scroll_chrome_mut().restore(HistoryScroll::Top);
+                    self.chat.viewport.restore(HistoryScroll::Top);
                 }
             }
             // Nothing is above it.
-            HistoryJump::PreviousMessage if self.chat.scroll() == HistoryScroll::Top => {}
+            HistoryJump::PreviousMessage if self.chat.viewport.scroll() == HistoryScroll::Top => {}
             HistoryJump::PreviousMessage => self.go_to(Wanted::PreviousMessage, area),
             HistoryJump::NextMessage => {
                 let ctx = self.frame_context(area);
@@ -57,7 +57,7 @@ impl App {
                 let next = self.message_rows(&ctx).find(|line| *line > start);
                 match next.filter(|line| *line < last_top) {
                     Some(line) => self.show_from_message(&ctx, line),
-                    None => self.scroll_history_to_bottom(),
+                    None => self.chat.scroll_to_bottom(),
                 }
             }
         }
@@ -77,7 +77,7 @@ impl App {
     fn show_from_message(&mut self, ctx: &FrameContext, line: usize) {
         if !fits(ctx) {
             self.chat
-                .scroll_chrome_mut()
+                .viewport
                 .restore(HistoryScroll::Manual { top_line: line });
         }
     }

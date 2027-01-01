@@ -85,7 +85,7 @@ impl App {
             return;
         }
         let width = self.chat.lines().width();
-        let anchor = match self.chat.scroll() {
+        let anchor = match self.chat.viewport.scroll() {
             HistoryScroll::Manual { .. } if held.is_some() => held,
             _ => width.and_then(|width| self.history_anchor(width)),
         };
@@ -96,7 +96,7 @@ impl App {
         };
         let entries = self.chat.len();
         self.chat.lines_mut().mark_unmeasured(entries);
-        self.chat.set_scrollbar_drag(None);
+        self.chat.viewport.set_drag(None);
         self.chat
             .grow_prefix(settings, &self.info.runtime.cwd, enough(min_entry));
         if let Some(Anchor::Entry { index, line, rows }) = anchor {
@@ -105,7 +105,7 @@ impl App {
             };
             let header = self.visible_session_header_len(settings.width);
             let moved = (header + range.start) as isize - line as isize;
-            let within = match self.chat.scroll() {
+            let within = match self.chat.viewport.scroll() {
                 HistoryScroll::Manual { top_line } => {
                     let row = top_line.saturating_sub(line);
                     let rewrapped = width != Some(settings.width);
@@ -114,13 +114,14 @@ impl App {
                 HistoryScroll::Top | HistoryScroll::Bottom => 0,
             };
             self.move_history_rows(moved, moved + within);
-            self.let_go_of_card_above_view();
+            self.chat.let_go_of_card_above_view();
         }
     }
 
     /// The entry the keyboard is on, whose rows every frame needs.
     fn entry_in_use(&self) -> Option<usize> {
-        self.selected_entry()
+        self.chat
+            .selected_entry()
             .or_else(|| self.surfaces.operated_entry(self.chat.entries()))
     }
 
@@ -143,7 +144,7 @@ impl App {
         let all_measured = !self.chat.has_unmeasured_prefix();
         let lines = self.chat.lines();
         let last_measured = lines.last_measured_entry();
-        let index = match self.chat.scroll() {
+        let index = match self.chat.viewport.scroll() {
             HistoryScroll::Top if all_measured => return Some(Anchor::Start),
             HistoryScroll::Manual { top_line } if top_line < header || last_measured.is_none() => {
                 return Some(Anchor::Start);
@@ -190,7 +191,7 @@ impl App {
     /// the view by `view`. Find follows by itself, as it scans new rows too.
     fn move_history_rows(&mut self, rows: isize, view: isize) {
         self.chat.move_rows(rows, view);
-        self.move_selected_card(rows, view);
+        self.chat.move_selected_card(rows, view);
     }
 
     /// Gives up what an earlier key still waits for once the person does

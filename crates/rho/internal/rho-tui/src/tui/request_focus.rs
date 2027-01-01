@@ -242,12 +242,6 @@ impl InputUi {
         self.composer().is_request() && self.request_focus().hold.holds(now)
     }
 
-    /// Whether the request on screen still says it ignores keys, so a frame
-    /// must follow, also one drawn just before the pause ended.
-    pub(in crate::tui) fn request_awaits_keys(&self) -> bool {
-        self.request_on_screen() && matches!(self.request_focus().hold, KeyHold::Until(_))
-    }
-
     /// Whether the session's screen shows the open request.
     fn request_on_screen(&self) -> bool {
         self.composer().is_request() || self.request_above_message().is_some()
@@ -339,6 +333,14 @@ impl InputUi {
 }
 
 impl App {
+    /// Whether the request on screen still says it ignores keys, so a frame
+    /// must follow, also one drawn just before the pause ended.
+    pub(super) fn request_awaits_keys(&self) -> bool {
+        self.request_band_visible()
+            && self.input_ui.request_on_screen()
+            && matches!(self.input_ui.request_focus().hold, KeyHold::Until(_))
+    }
+
     /// The list of all sessions closed: the keyboard goes back to the request
     /// that waited, or to the `/side` that a request answered meanwhile had
     /// interrupted. A first Ctrl+C from before the list does not count there.

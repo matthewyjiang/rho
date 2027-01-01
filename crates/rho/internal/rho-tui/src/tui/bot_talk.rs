@@ -436,7 +436,7 @@ impl App {
             _ => false,
         });
         let at = asked.map_or(len, |index| index + 1);
-        self.row_inserted(at);
+        self.chat.row_inserted(at);
         self.chat.change_entries(|entries| {
             entries.insert(at, Entry::Said(said));
             Some(at)

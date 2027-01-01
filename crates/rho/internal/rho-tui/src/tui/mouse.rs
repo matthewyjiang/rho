@@ -156,8 +156,8 @@ impl App {
                 self.screen_selection = None;
                 self.clear_hovered_copy_buttons();
                 self.clear_rail_pointer_state();
-                self.reveal_history_scrollbar(now);
-                self.chat.set_scrollbar_drag(None);
+                self.chat.reveal_scrollbar(now);
+                self.chat.viewport.set_drag(None);
                 self.scroll_history_lines(
                     &layout,
                     settings,
@@ -179,7 +179,9 @@ impl App {
                     .history_scrollbar
                     .filter(|scrollbar| scrollbar.contains(column, row))
                     .filter(|_| ctx.scrollbar_visible);
-                self.update_history_scrollbar_hover(layout.history_scrollbar, column, row);
+                self.chat
+                    .viewport
+                    .update_hover(layout.history_scrollbar, column, row);
                 self.chat
                     .set_hovered_code_block_copy(code_target.as_ref().map(|target| target.line));
                 self.input_ui
@@ -188,7 +190,7 @@ impl App {
                     self.input_ui.clear_selection();
                     self.input_ui.cancel_pointer_click_sequence();
                     self.chat.clear_text_selection();
-                    self.chat.set_scrollbar_drag(None);
+                    self.chat.viewport.set_drag(None);
                     self.set_rail_pressed(Some(target));
                     self.set_rail_hover(Some(target));
                 } else if let Some(scrollbar) = scrollbar {
@@ -196,7 +198,7 @@ impl App {
                     self.input_ui.cancel_pointer_click_sequence();
                     self.clear_rail_pointer_state();
                     self.chat.clear_text_selection();
-                    self.chat.scroll_chrome_mut().begin_scrollbar_drag(
+                    self.chat.viewport.begin_scrollbar_drag(
                         scrollbar,
                         row,
                         now,
@@ -209,8 +211,8 @@ impl App {
                     self.input_ui.cancel_pointer_click_sequence();
                     self.clear_rail_pointer_state();
                     self.chat.clear_text_selection();
-                    self.chat.set_scrollbar_drag(None);
-                    self.scroll_history_to_bottom();
+                    self.chat.viewport.set_drag(None);
+                    self.chat.scroll_to_bottom();
                 } else if let Some(target) = code_target {
                     self.input_ui.clear_selection();
                     self.input_ui.cancel_pointer_click_sequence();
@@ -228,7 +230,7 @@ impl App {
                     // editable selection instead of screen-copy drag.
                     self.clear_rail_pointer_state();
                     self.chat.clear_text_selection();
-                    self.chat.set_scrollbar_drag(None);
+                    self.chat.viewport.set_drag(None);
                     // Placing the caret keeps a recalled prompt recalled, so
                     // Down still restores the stashed draft; edits exit.
                     self.input_ui.clear_transient_edit_state();
@@ -252,7 +254,7 @@ impl App {
                     self.input_ui.clear_selection();
                     self.input_ui.cancel_pointer_click_sequence();
                     self.clear_rail_pointer_state();
-                    self.chat.set_scrollbar_drag(None);
+                    self.chat.viewport.set_drag(None);
                     // Keep the transcript gutter out of the highlight and the
                     // copied text; trailing gutter spaces are trimmed on copy.
                     self.chat.press(
@@ -270,13 +272,15 @@ impl App {
             }
             MouseEventKind::Drag(MouseButton::Left) => {
                 self.input_ui.cancel_pointer_click_sequence();
-                self.update_history_scrollbar_hover(layout.history_scrollbar, column, row);
+                self.chat
+                    .viewport
+                    .update_hover(layout.history_scrollbar, column, row);
                 self.clear_rail_pressed();
-                if self.chat.scrollbar_drag().is_some() {
+                if self.chat.viewport.drag().is_some() {
                     self.chat.clear_text_selection();
                     self.clear_hovered_copy_buttons();
                     if let Some(scrollbar) = layout.history_scrollbar {
-                        self.chat.scroll_chrome_mut().drag_to(scrollbar, row);
+                        self.chat.viewport.drag_to(scrollbar, row);
                     }
                 } else if self.input_ui.selection_dragging() {
                     if let Some(index) =
@@ -311,10 +315,12 @@ impl App {
                     .or_else(|| self.workflow_panel.pressed_run_id())
                     .map(str::to_owned);
                 let pressed_card = self.chat.take_pressed_card();
-                let was_scrollbar_drag = self.chat.scrollbar_drag().is_some();
+                let was_scrollbar_drag = self.chat.viewport.drag().is_some();
                 let composer_selecting = self.input_ui.selection_dragging();
-                self.chat.set_scrollbar_drag(None);
-                self.update_history_scrollbar_hover(layout.history_scrollbar, column, row);
+                self.chat.viewport.set_drag(None);
+                self.chat
+                    .viewport
+                    .update_hover(layout.history_scrollbar, column, row);
                 let released_rail = rail.cloned();
                 self.agent_rail.set_pressed(None);
                 self.process_panel.set_pressed(None);
@@ -406,7 +412,9 @@ impl App {
             }
             MouseEventKind::Moved => {
                 self.input_ui.cancel_pointer_click_sequence();
-                self.update_history_scrollbar_hover(layout.history_scrollbar, column, row);
+                self.chat
+                    .viewport
+                    .update_hover(layout.history_scrollbar, column, row);
                 self.chat.set_hovered_code_block_copy(copy_line);
                 self.input_ui
                     .set_hovered_composer_copy(composer_copy.is_some());

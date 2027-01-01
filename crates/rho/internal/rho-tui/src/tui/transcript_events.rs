@@ -141,7 +141,7 @@ impl App {
                 None
             }
             ViewModelEvent::ToolStarted { call_id, card } => {
-                self.card_started(&call_id);
+                self.chat.card_started(&call_id);
                 self.chat.tools.started(call_id, card);
                 None
             }
@@ -207,7 +207,7 @@ impl App {
                     rho_protocol::display::Presentation::Notification(_) => None,
                 };
                 self.refresh_git_after_command(command);
-                self.card_finished(&call_id);
+                self.chat.card_finished(&call_id);
                 let expanded = self.chat.tools.finished(&call_id);
                 self.turn
                     .set_activity_phase(if self.chat.tools.is_running() {

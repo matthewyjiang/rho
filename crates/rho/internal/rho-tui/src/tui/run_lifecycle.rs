@@ -32,7 +32,7 @@ impl App {
     /// abandoned turns use [`Self::end_busy_ui`] and stay neutral.
     pub(super) fn end_provider_turn_ui(&mut self) {
         self.end_busy_ui();
-        if !matches!(self.chat.scroll(), HistoryScroll::Bottom) {
+        if !matches!(self.chat.viewport.scroll(), HistoryScroll::Bottom) {
             self.turn_finished_attention = true;
         }
     }

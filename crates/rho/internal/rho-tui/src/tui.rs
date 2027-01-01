@@ -353,7 +353,6 @@ use render::{
     display_width, input_frame, list_picker_frame, session_header_lines, styled_line,
     tool_entry_lines, truncate_one_line, InputFrame, LineFill,
 };
-use scrollbar::HistoryScrollbar;
 use statusline::StatusLine;
 use terminal_session::TerminalSession;
 use text_selection::{highlight_selection, render_copy_notice, TextSelection};
@@ -457,11 +456,6 @@ impl RuntimeModelView {
         } else {
             ReasoningChrome::ThinkingPlaceholder
         }
-    }
-
-    /// Whether the TUI should render reasoning text for this session.
-    pub(crate) fn displays_reasoning_output(&self) -> bool {
-        matches!(self.reasoning_chrome(), ReasoningChrome::FullText)
     }
 
     /// Whether tool cards and reasoning blocks are visible in the transcript.

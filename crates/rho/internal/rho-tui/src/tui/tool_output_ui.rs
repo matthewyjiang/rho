@@ -83,7 +83,7 @@ impl App {
     /// Opens or closes the card at `target`, transcript or live.
     pub(super) fn toggle_tool_card(&mut self, target: ToolCardTarget) {
         // What it opens is there to read.
-        self.stay_after_cards();
+        self.chat.stay_after_cards();
         if let ToolCardTarget::Transcript(index) = target {
             return self.toggle_transcript_tool_output(index);
         }

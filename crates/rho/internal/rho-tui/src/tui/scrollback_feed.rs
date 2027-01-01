@@ -344,7 +344,7 @@ impl App {
         }
         // Rows above the mark are in scrollback; in-app scrolling is off.
         if !self.surfaces.has_keyboard() {
-            self.scroll_history_to_bottom();
+            self.chat.scroll_to_bottom();
         }
         let ctx = self.frame_context(area);
         let settings = ctx.settings;

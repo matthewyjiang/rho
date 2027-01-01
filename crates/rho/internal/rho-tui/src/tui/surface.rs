@@ -230,12 +230,10 @@ impl super::App {
             )
         };
         // Move just far enough to show the opened part, never past its title.
-        let current = self.chat.scroll_chrome().visible_start(history_len, height);
+        let current = self.chat.viewport.visible_start(history_len, height);
         let start = current
             .max((top + focus.end).saturating_sub(height))
             .min(top + focus.start);
-        self.chat
-            .scroll_chrome_mut()
-            .hold_top_line(history_len, height, start);
+        self.chat.viewport.hold_top_line(history_len, height, start);
     }
 }

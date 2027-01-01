@@ -79,7 +79,7 @@ fn the_selected_card_stays_in_place_while_the_turn_goes_on() {
     draw(&mut app, &mut terminal);
     assert_eq!(marked(&terminal).as_ref(), Some(&place), "one above grows");
 
-    app.card_finished(&selected);
+    app.chat.card_finished(&selected);
     app.chat.tools.finished(&selected);
     app.insert_entry(&Entry::Tool(ToolEntry::new(
         output("selected", 30),
@@ -240,7 +240,7 @@ fn leaving_the_cards_follows_the_end_unless_the_person_left_it() {
         ("nothing", |_, _| {}, true),
         (
             "scrolls up",
-            |app, _| app.chat.scroll_chrome_mut().scroll_by(200, 10, -5),
+            |app, _| app.chat.viewport.scroll_by(200, 10, -5),
             false,
         ),
         (
@@ -273,7 +273,7 @@ fn leaving_the_cards_follows_the_end_unless_the_person_left_it() {
         press(&mut app, &mut terminal, KeyCode::Esc);
 
         assert_eq!(
-            app.chat.scroll() == HistoryScroll::Bottom,
+            app.chat.viewport.scroll() == HistoryScroll::Bottom,
             follows,
             "{name}"
         );
@@ -298,7 +298,7 @@ fn a_code_block_below_the_view_shows_with_its_code() {
     app.insert_entry(&Entry::Notice("more\n".repeat(30)));
     draw(&mut app, &mut terminal);
     app.chat
-        .scroll_chrome_mut()
+        .viewport
         .restore(HistoryScroll::Manual { top_line: 0 });
     app.select_card(&mut terminal).unwrap();
     draw(&mut app, &mut terminal);

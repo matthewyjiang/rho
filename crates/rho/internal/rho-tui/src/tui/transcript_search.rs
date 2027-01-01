@@ -19,7 +19,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::{
     composer_chrome::join_footer_parts,
-    conversation::Focus,
+    conversation::{Conversation, Focus},
     frame_context::FrameContext,
     line_editor::LineEditor,
     line_editor_view::EditorPresentation,
@@ -363,7 +363,7 @@ impl App {
             .visible_history_start(ctx.history_len, height)
             .saturating_add(height);
         let search = TranscriptSearch::new(
-            self.chat.scroll(),
+            self.chat.viewport.scroll(),
             anchor_line,
             self.chat.measured_from(),
             self.chat.len(),
@@ -493,7 +493,7 @@ impl App {
                     self.chat.set_card_open(&target, /*open*/ false);
                 }
                 self.close_transcript_search();
-                self.chat.scroll_chrome_mut().restore(origin);
+                self.chat.viewport.restore(origin);
                 None
             }
             (_, KeyCode::Enter) => {
@@ -666,7 +666,7 @@ impl App {
             Some(hit) => self.reveal_history_line(ctx, hit.line),
             // Clearing the query, or typing past the last hit, returns to
             // where the search started, like incremental search in an editor.
-            None if step == SearchStep::Query => self.chat.scroll_chrome_mut().restore(origin),
+            None if step == SearchStep::Query => self.chat.viewport.restore(origin),
             None => {}
         }
     }
@@ -684,7 +684,7 @@ impl App {
             line.saturating_sub(height / 3)
         };
         self.chat
-            .scroll_chrome_mut()
+            .viewport
             .hold_top_line(ctx.history_len, height, top_line);
     }
 
@@ -706,7 +706,9 @@ impl App {
         collect_matches(&mut matches, &mut buffers, lines, 0, needle);
         matches
     }
+}
 
+impl Conversation {
     /// Paint hits on the visible history rows; the focused one stands out.
     pub(super) fn paint_transcript_search_hits(
         &self,
@@ -714,7 +716,7 @@ impl App {
         area: Rect,
         first_line: usize,
     ) {
-        let Focus::Search(search) = &self.chat.focus else {
+        let Focus::Search(search) = &self.focus else {
             return;
         };
         let end = first_line.saturating_add(area.height as usize);

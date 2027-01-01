@@ -180,7 +180,7 @@ impl App {
                 || self.surfaces.reads_pictures()
                 || self.loading_active()
                 || self.side_chat_busy()
-                || self.input_ui.request_awaits_keys()
+                || self.request_awaits_keys()
             {
                 Duration::from_millis(100)
             } else if self.daemon_rail.shows_runs()
@@ -377,18 +377,19 @@ impl App {
             .as_ref()
             .and_then(|overlay| overlay.visible_until().checked_duration_since(now))
             .map_or(timeout, |remaining| remaining.min(timeout));
-        if self.chat.scrollbar_hovered() || self.chat.scrollbar_drag().is_some() {
+        if self.chat.viewport.hovered() || self.chat.viewport.drag().is_some() {
             return timeout;
         }
         self.chat
-            .scrollbar_visible_until()
+            .viewport
+            .visible_until()
             .and_then(|visible_until| visible_until.checked_duration_since(now))
             .map_or(timeout, |remaining| remaining.min(timeout))
     }
 
     pub(super) fn animation_active(&self, now: Instant) -> bool {
         self.loading_active()
-            || self.input_ui.request_awaits_keys()
+            || self.request_awaits_keys()
             || self.measuring_transcript()
             || self.exclusive_should_redraw(now)
             || self.agent_rail.is_active()
@@ -415,11 +416,12 @@ impl App {
                 Some(PanelOverlay::Spend(overlay)) if overlay.shows_spinner()
             )
             || self.side_chat_busy()
-            || self.chat.scrollbar_hovered()
-            || self.chat.scrollbar_drag().is_some()
+            || self.chat.viewport.hovered()
+            || self.chat.viewport.drag().is_some()
             || self
                 .chat
-                .scrollbar_visible_until()
+                .viewport
+                .visible_until()
                 .is_some_and(|until| now < until)
     }
 
@@ -670,7 +672,7 @@ impl App {
         self.agent_rail.clear_pointer_state();
         self.process_panel.clear_pointer_state();
         self.workflow_panel.clear_pointer_state();
-        self.hide_history_scrollbar();
+        self.chat.viewport.hide();
         self.clamp_history_scroll_for_terminal(terminal)
     }
 

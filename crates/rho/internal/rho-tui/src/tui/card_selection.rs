@@ -19,7 +19,7 @@ use rho_sdk::ToolCallId;
 
 use super::{
     composer_chrome::join_footer_parts,
-    conversation::Focus,
+    conversation::{Conversation, Focus},
     frame_context::FrameContext,
     older_rows::Wanted,
     render::{styled_line, truncate_one_line, LineFill},
@@ -169,10 +169,10 @@ impl App {
         }
         // Keys still pending as a paste belong to the message.
         self.flush_pending_paste_burst();
-        if self.chat.scroll() == HistoryScroll::Top {
+        if self.chat.viewport.scroll() == HistoryScroll::Top {
             // The rows in view stay, not the place at the top.
             self.chat
-                .scroll_chrome_mut()
+                .viewport
                 .restore(HistoryScroll::Manual { top_line: 0 });
         }
         self.go_to(Wanted::Card, terminal_area(terminal)?);
@@ -187,16 +187,20 @@ impl App {
         }
         let height = view_height(ctx);
         let bottom = self.visible_history_start(ctx.history_len, height) + height;
-        let above = self.cards(ctx).rev().find(|card| card.lines.start < bottom);
+        let above = self
+            .chat
+            .cards(ctx)
+            .rev()
+            .find(|card| card.lines.start < bottom);
         let above = above.filter(|card| self.measured_above(ctx, card.lines.start));
         if above.is_none() && self.chat.has_unmeasured_prefix() {
             return false;
         }
-        let Some(card) = above.or_else(|| self.cards(ctx).next()) else {
+        let Some(card) = above.or_else(|| self.chat.cards(ctx).next()) else {
             self.set_status("no cards yet");
             return true;
         };
-        let follow_end = self.chat.scroll() == HistoryScroll::Bottom;
+        let follow_end = self.chat.viewport.scroll() == HistoryScroll::Bottom;
         self.show_card(card, follow_end, area);
         true
     }
@@ -215,7 +219,11 @@ impl App {
             return true;
         };
         let (line, follow_end) = (place.lines.start, *follow_end);
-        let card = self.cards(ctx).rev().find(|card| card.lines.start < line);
+        let card = self
+            .chat
+            .cards(ctx)
+            .rev()
+            .find(|card| card.lines.start < line);
         let card = card.filter(|card| self.measured_above(ctx, card.lines.start));
         let Some(card) = card else {
             return false;
@@ -280,32 +288,24 @@ impl App {
     /// them in place. Returns true when that moved the view or changed the
     /// key hints, so the caller must rebuild the frame context.
     pub(super) fn sync_card_selection(&mut self, ctx: &FrameContext) -> bool {
-        let Focus::Cards(selection) = &self.chat.focus else {
+        let card = self.chat.selected_or_nearest_card(ctx);
+        let Focus::Cards(selection) = &mut self.chat.focus else {
             return false;
         };
-        let mut selection = selection.clone();
-        let hinted = selection.toggle;
-        let Some(card) = self.card(ctx, &selection.target).or_else(|| {
-            self.card_near(
-                ctx,
-                selection
-                    .place
-                    .as_ref()
-                    .map_or(usize::MAX, |place| place.lines.start),
-            )
-        }) else {
+        let Some(card) = card else {
             // No key chose this, so a request that waits stays beside.
             self.leave_cards();
             return true;
         };
+        let hinted = selection.toggle;
         selection.target = card.target;
         selection.toggle = card.toggle;
 
         let height = view_height(ctx);
         let shown_rows = shown_rows(ctx);
         let line = card.lines.start;
-        let current = self.visible_history_start(ctx.history_len, height);
-        let scroll = self.chat.scroll();
+        let current = self.chat.viewport.visible_start(ctx.history_len, height);
+        let scroll = self.chat.viewport.scroll();
         let mut top = current;
         let mut cut_off = false;
         if let Some(place) = selection.place.take() {
@@ -337,143 +337,18 @@ impl App {
         }
         if moved {
             self.chat
-                .scroll_chrome_mut()
+                .viewport
                 .hold_top_line(ctx.history_len, height, top);
         }
-        let start = self.visible_history_start(ctx.history_len, height);
+        let start = self.chat.viewport.visible_start(ctx.history_len, height);
         selection.place = Some(Place {
             lines: card.lines,
             row: line as isize - start as isize,
             shown: shown_rows,
-            scroll: self.chat.scroll(),
+            scroll: self.chat.viewport.scroll(),
         });
         selection.follow_end |= start.saturating_add(height) >= ctx.history_len;
-        let changed = moved || selection.toggle != hinted;
-        self.chat.focus = Focus::Cards(selection);
-        changed
-    }
-
-    /// The row of the selected code block's `COPY`, which shows as hovered.
-    pub(super) fn selected_code_block(&self) -> Option<usize> {
-        match &self.chat.focus {
-            Focus::Cards(CardSelection {
-                target: CardTarget::Block { .. },
-                place: Some(place),
-                ..
-            }) => Some(place.lines.start),
-            _ => None,
-        }
-    }
-
-    /// The transcript entry of the selected card.
-    pub(super) fn selected_entry(&self) -> Option<usize> {
-        match &self.chat.focus {
-            Focus::Cards(CardSelection {
-                target:
-                    CardTarget::Tool(ToolCardTarget::Transcript(entry))
-                    | CardTarget::Block { entry, .. },
-                ..
-            }) => Some(*entry),
-            _ => None,
-        }
-    }
-
-    /// Moves the selected card's place by `rows`, and the view it was in by
-    /// `view`.
-    pub(super) fn move_selected_card(&mut self, rows: isize, view: isize) {
-        if let Focus::Cards(CardSelection {
-            place: Some(place), ..
-        }) = &mut self.chat.focus
-        {
-            place.lines.start = place.lines.start.saturating_add_signed(rows);
-            place.lines.end = place.lines.end.saturating_add_signed(rows);
-            place.scroll = place.scroll.moved(view);
-        }
-    }
-
-    /// Every row was measured again, and the view kept the text at its top. A
-    /// selected card that starts above it may be another number of rows away
-    /// now, so the next frame takes its new place. Not if the person scrolled
-    /// since the last frame, which its old place still tells.
-    pub(super) fn let_go_of_card_above_view(&mut self) {
-        let scroll = self.chat.scroll();
-        if let Focus::Cards(selection) = &mut self.chat.focus {
-            (selection.place).take_if(|place| place.row < 0 && place.scroll == scroll);
-        }
-    }
-
-    /// Marks the selected card's rows.
-    pub(super) fn paint_selected_card(&self, buffer: &mut Buffer, area: Rect, first_line: usize) {
-        let Focus::Cards(CardSelection {
-            place: Some(place), ..
-        }) = &self.chat.focus
-        else {
-            return;
-        };
-        let shown = place.lines.start.max(first_line)
-            ..place
-                .lines
-                .end
-                .min(first_line.saturating_add(area.height as usize));
-        for line in shown {
-            let y = area.y.saturating_add((line - first_line) as u16);
-            buffer[(area.x, y)]
-                .set_symbol(MARK)
-                .set_style(Theme::accent());
-        }
-    }
-
-    /// `call_id` starts: the preview that showed it becomes its running card.
-    pub(super) fn card_started(&mut self, call_id: &ToolCallId) {
-        if let Some(index) = self.chat.tools.preview_of(call_id) {
-            let running = ToolCardTarget::Running(call_id.clone());
-            self.card_moved(&ToolCardTarget::Preview(index), running);
-        }
-    }
-
-    /// `call_id` ends: its card is about to become the transcript's last entry.
-    pub(super) fn card_finished(&mut self, call_id: &ToolCallId) {
-        let ended = ToolCardTarget::Transcript(self.chat.len());
-        if let Some(index) = self.chat.tools.preview_of(call_id) {
-            self.card_moved(&ToolCardTarget::Preview(index), ended.clone());
-        }
-        self.card_moved(&ToolCardTarget::Running(call_id.clone()), ended);
-    }
-
-    /// Keeps the selection, and the card find opened, on a card that moves.
-    pub(super) fn card_moved(&mut self, from: &ToolCardTarget, to: ToolCardTarget) {
-        match &mut self.chat.focus {
-            Focus::Cards(CardSelection {
-                target: CardTarget::Tool(target),
-                ..
-            })
-            | Focus::Search(TranscriptSearch {
-                opened: Some(target),
-                ..
-            }) if target == from => *target = to,
-            _ => {}
-        }
-    }
-
-    /// Keeps the selection, and the card find opened, on theirs as a row is
-    /// inserted in the transcript `at`.
-    pub(super) fn row_inserted(&mut self, at: usize) {
-        let row = match &mut self.chat.focus {
-            Focus::Cards(CardSelection {
-                target:
-                    CardTarget::Tool(ToolCardTarget::Transcript(row))
-                    | CardTarget::Block { entry: row, .. },
-                ..
-            })
-            | Focus::Search(TranscriptSearch {
-                opened: Some(ToolCardTarget::Transcript(row)),
-                ..
-            }) => row,
-            _ => return,
-        };
-        if *row >= at {
-            *row += 1;
-        }
+        moved || selection.toggle != hinted
     }
 
     /// Moves the keyboard from the cards, if it is on them, to the message
@@ -485,7 +360,7 @@ impl App {
         let follow_end = selection.follow_end;
         self.focus_conversation(Focus::Composer);
         if follow_end {
-            self.scroll_history_to_bottom();
+            self.chat.scroll_to_bottom();
         }
     }
 
@@ -502,17 +377,9 @@ impl App {
             return;
         };
         let (line, follow_end) = (place.lines.start, *follow_end);
-        let next = self.cards(&ctx).find(|card| card.lines.start > line);
+        let next = self.chat.cards(&ctx).find(|card| card.lines.start > line);
         if let Some(card) = next {
             self.show_card(card, follow_end, area);
-        }
-    }
-
-    /// Leaving the cards, if the keyboard is on them, keeps the view where it
-    /// is instead of following the end again.
-    pub(super) fn stay_after_cards(&mut self) {
-        if let Focus::Cards(selection) = &mut self.chat.focus {
-            selection.follow_end = false;
         }
     }
 
@@ -552,7 +419,8 @@ impl App {
                 .and_then(|(_, tool)| card_output(tool)),
             block @ CardTarget::Block { .. } => {
                 let ctx = self.card_context(terminal)?;
-                self.card(&ctx, &block)
+                self.chat
+                    .card(&ctx, &block)
                     .and_then(|card| {
                         self.history_rows(ctx.settings)
                             .copy_target(card.lines.start)
@@ -572,19 +440,161 @@ impl App {
     ) -> Result<FrameContext, B::Error> {
         Ok(self.frame_context(terminal_area(terminal)?))
     }
+}
 
-    /// The card at `line`, or the closest before it, or else the first.
-    fn card_near(&self, ctx: &FrameContext, line: usize) -> Option<Card> {
-        self.cards(ctx)
-            .rev()
-            .find(|card| card.lines.start <= line)
-            .or_else(|| self.cards(ctx).next())
+impl Conversation {
+    /// The row of the selected code block's `COPY`, which shows as hovered.
+    pub(super) fn selected_code_block(&self) -> Option<usize> {
+        match &self.focus {
+            Focus::Cards(CardSelection {
+                target: CardTarget::Block { .. },
+                place: Some(place),
+                ..
+            }) => Some(place.lines.start),
+            _ => None,
+        }
+    }
+
+    /// The transcript entry of the selected card.
+    pub(super) fn selected_entry(&self) -> Option<usize> {
+        match &self.focus {
+            Focus::Cards(CardSelection {
+                target:
+                    CardTarget::Tool(ToolCardTarget::Transcript(entry))
+                    | CardTarget::Block { entry, .. },
+                ..
+            }) => Some(*entry),
+            _ => None,
+        }
+    }
+
+    /// Moves the selected card's place by `rows`, and the view it was in by
+    /// `view`.
+    pub(super) fn move_selected_card(&mut self, rows: isize, view: isize) {
+        if let Focus::Cards(CardSelection {
+            place: Some(place), ..
+        }) = &mut self.focus
+        {
+            place.lines.start = place.lines.start.saturating_add_signed(rows);
+            place.lines.end = place.lines.end.saturating_add_signed(rows);
+            place.scroll = place.scroll.moved(view);
+        }
+    }
+
+    /// Every row was measured again, and the view kept the text at its top. A
+    /// selected card that starts above it may be another number of rows away
+    /// now, so the next frame takes its new place. Not if the person scrolled
+    /// since the last frame, which its old place still tells.
+    pub(super) fn let_go_of_card_above_view(&mut self) {
+        let scroll = self.viewport.scroll();
+        if let Focus::Cards(selection) = &mut self.focus {
+            (selection.place).take_if(|place| place.row < 0 && place.scroll == scroll);
+        }
+    }
+
+    /// Marks the selected card's rows.
+    pub(super) fn paint_selected_card(&self, buffer: &mut Buffer, area: Rect, first_line: usize) {
+        let Focus::Cards(CardSelection {
+            place: Some(place), ..
+        }) = &self.focus
+        else {
+            return;
+        };
+        let shown = place.lines.start.max(first_line)
+            ..place
+                .lines
+                .end
+                .min(first_line.saturating_add(area.height as usize));
+        for line in shown {
+            let y = area.y.saturating_add((line - first_line) as u16);
+            buffer[(area.x, y)]
+                .set_symbol(MARK)
+                .set_style(Theme::accent());
+        }
+    }
+
+    /// `call_id` starts: the preview that showed it becomes its running card.
+    pub(super) fn card_started(&mut self, call_id: &ToolCallId) {
+        if let Some(index) = self.tools.preview_of(call_id) {
+            let running = ToolCardTarget::Running(call_id.clone());
+            self.card_moved(&ToolCardTarget::Preview(index), running);
+        }
+    }
+
+    /// `call_id` ends: its card is about to become the transcript's last entry.
+    pub(super) fn card_finished(&mut self, call_id: &ToolCallId) {
+        let ended = ToolCardTarget::Transcript(self.len());
+        if let Some(index) = self.tools.preview_of(call_id) {
+            self.card_moved(&ToolCardTarget::Preview(index), ended.clone());
+        }
+        self.card_moved(&ToolCardTarget::Running(call_id.clone()), ended);
+    }
+
+    /// Keeps the selection, and the card find opened, on a card that moves.
+    pub(super) fn card_moved(&mut self, from: &ToolCardTarget, to: ToolCardTarget) {
+        match &mut self.focus {
+            Focus::Cards(CardSelection {
+                target: CardTarget::Tool(target),
+                ..
+            })
+            | Focus::Search(TranscriptSearch {
+                opened: Some(target),
+                ..
+            }) if target == from => *target = to,
+            _ => {}
+        }
+    }
+
+    /// Keeps the selection, and the card find opened, on theirs as a row is
+    /// inserted in the transcript `at`.
+    pub(super) fn row_inserted(&mut self, at: usize) {
+        let row = match &mut self.focus {
+            Focus::Cards(CardSelection {
+                target:
+                    CardTarget::Tool(ToolCardTarget::Transcript(row))
+                    | CardTarget::Block { entry: row, .. },
+                ..
+            })
+            | Focus::Search(TranscriptSearch {
+                opened: Some(ToolCardTarget::Transcript(row)),
+                ..
+            }) => row,
+            _ => return,
+        };
+        if *row >= at {
+            *row += 1;
+        }
+    }
+
+    /// Leaving the cards, if the keyboard is on them, keeps the view where it
+    /// is instead of following the end again.
+    pub(super) fn stay_after_cards(&mut self) {
+        if let Focus::Cards(selection) = &mut self.focus {
+            selection.follow_end = false;
+        }
+    }
+
+    /// If a card disappeared, keep the keyboard as close to its row as possible.
+    fn selected_or_nearest_card(&self, ctx: &FrameContext) -> Option<Card> {
+        let Focus::Cards(selection) = &self.focus else {
+            return None;
+        };
+        self.card(ctx, &selection.target).or_else(|| {
+            let line = selection
+                .place
+                .as_ref()
+                .map_or(usize::MAX, |place| place.lines.start);
+            self.cards(ctx)
+                .rev()
+                .find(|card| card.lines.start <= line)
+                .or_else(|| self.cards(ctx).next())
+        })
     }
 
     /// Every card of the document `ctx` was laid out from, in the order of
     /// its rows.
     fn cards<'a>(&'a self, ctx: &'a FrameContext) -> impl DoubleEndedIterator<Item = Card> + 'a {
-        (0..self.chat.len())
+        (0..self.len())
             .flat_map(move |index| self.entry_cards(ctx, index))
             .chain(live_cards(ctx))
     }
@@ -605,9 +615,8 @@ impl App {
 
     /// The cards of transcript entry `index`, whose cached rows are current.
     fn entry_cards(&self, ctx: &FrameContext, index: usize) -> Vec<Card> {
-        let rows = self.chat.lines();
-        let (Some(entry), Some(range)) = (self.chat.get(index), rows.entry_line_range(index))
-        else {
+        let rows = self.lines();
+        let (Some(entry), Some(range)) = (self.get(index), rows.entry_line_range(index)) else {
             return Vec::new();
         };
         if ctx.settings.hides_entry(entry) {

@@ -126,12 +126,14 @@ impl App {
             && matches!(self.input_ui.composer(), ComposerMode::Input)
     }
 
+    pub(super) fn request_band_visible(&self) -> bool {
+        self.window.panel().is_none() && !self.chat.focus.searching()
+    }
+
     /// Only a message or a selected card can keep the keyboard while a
     /// turn starts or a request waits above it.
     pub(super) fn lets_request_wait(&self) -> bool {
-        self.window.panel().is_none()
-            && !self.chat.focus.searching()
-            && matches!(self.input_ui.composer(), ComposerMode::Input)
+        self.request_band_visible() && matches!(self.input_ui.composer(), ComposerMode::Input)
     }
 
     /// Shared by idle and running input. Full-window screens have already

@@ -464,7 +464,7 @@ async fn jumps_leave_the_approval_and_its_own_keys_alone() {
         app.input_ui.set_composer(ComposerMode::Approval(composer));
         // More than a page, so that paging doesn't reach the end.
         app.insert_entry(&crate::tui::Entry::Notice("line\n".repeat(100)));
-        app.chat.scroll_chrome_mut().restore(HistoryScroll::Top);
+        app.chat.viewport.restore(HistoryScroll::Top);
         let chip = app.jump_to_bottom_text(80, app.jump_chip_state());
 
         // Between turns the history is asked first.
@@ -472,7 +472,7 @@ async fn jumps_leave_the_approval_and_its_own_keys_alone() {
         if is_during_turn || !app.handle_history_key(key, &mut terminal).unwrap() {
             assert!(app.handle_approval_key_on(key, &mut terminal).unwrap());
         }
-        let is_at_end = app.chat.scroll() == HistoryScroll::Bottom;
+        let is_at_end = app.chat.viewport.scroll() == HistoryScroll::Bottom;
         (chip, is_at_end, decision.try_recv().is_ok())
     };
     for is_during_turn in [false, true] {

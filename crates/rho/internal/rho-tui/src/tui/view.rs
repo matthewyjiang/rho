@@ -145,12 +145,12 @@ impl App {
         if self.sync_card_selection(&ctx) {
             ctx = self.frame_context(area);
         }
-        let was_bottom = self.chat.scroll() == super::HistoryScroll::Bottom;
+        let was_bottom = self.chat.viewport.scroll() == super::HistoryScroll::Bottom;
         self.chat
-            .scroll_chrome_mut()
+            .viewport
             .clamp(ctx.history_len, ctx.layout.history_content.height as usize);
         // The jump chip and bottom activity inset depend on scroll mode, not position.
-        if was_bottom != (self.chat.scroll() == super::HistoryScroll::Bottom) {
+        if was_bottom != (self.chat.viewport.scroll() == super::HistoryScroll::Bottom) {
             ctx = self.frame_context(area);
         }
         self.settle_turn_finished_attention();
@@ -195,7 +195,7 @@ impl App {
                     layout: ctx.layout,
                     settings: ctx.settings,
                     history_start,
-                    scrollbar_visible: self.should_render_history_scrollbar(now),
+                    scrollbar_visible: self.chat.should_render_scrollbar(now),
                     rails,
                     palette: ctx.palette.hits,
                     request_above: ctx.request.is_some(),
@@ -208,7 +208,7 @@ impl App {
             )
         });
         self.input_ui.record_pointer_map(map);
-        if self.window.panel().is_none() && !self.chat.focus.searching() {
+        if self.request_band_visible() {
             self.input_ui.mark_request_drawn(now);
         }
         if let Some(selection) = self.screen_selection {
@@ -266,7 +266,7 @@ impl App {
                 layout.history_content.contains((*position).into())
                     && !layout.history_scrollbar.is_some_and(|scrollbar| {
                         scrollbar.contains(position.0, position.1)
-                            && self.should_render_history_scrollbar(now)
+                            && self.chat.should_render_scrollbar(now)
                     })
             })
             .and_then(|position| hits.cards.at(position.into()))
@@ -288,7 +288,7 @@ impl App {
                 &gutters,
             );
         }
-        self.paint_transcript_search_hits(
+        self.chat.paint_transcript_search_hits(
             frame.buffer_mut(),
             layout.history_content,
             history_start,
@@ -296,7 +296,7 @@ impl App {
         if let Some(hovered_line) = self
             .chat
             .hovered_code_block_copy()
-            .or(self.selected_code_block())
+            .or(self.chat.selected_code_block())
             .filter(|line| (history_start..history_start + history_count).contains(line))
         {
             if let Some(target) = self.history_rows(settings).copy_target(hovered_line) {
@@ -316,7 +316,8 @@ impl App {
             }
         }
         self.render_feed_images(frame, layout.history_content, &visible_images);
-        self.paint_selected_card(frame.buffer_mut(), layout.history_content, history_start);
+        self.chat
+            .paint_selected_card(frame.buffer_mut(), layout.history_content, history_start);
     }
 
     /// Content for one stacked chrome band, or empty when the band has no rows.
@@ -396,9 +397,9 @@ impl App {
         }
         if let Some(scrollbar) = layout
             .history_scrollbar
-            .filter(|_| self.should_render_history_scrollbar(now))
+            .filter(|_| self.chat.should_render_scrollbar(now))
         {
-            scrollbar.render(frame, self.chat.scrollbar_drag().is_some());
+            scrollbar.render(frame, self.chat.viewport.drag().is_some());
         }
         if let Some(button) = layout.jump_to_bottom {
             frame.render_widget(
@@ -731,7 +732,7 @@ impl App {
     }
 
     pub(super) fn visible_history_start(&self, history_len: usize, height: usize) -> usize {
-        let start = self.chat.scroll_chrome().visible_start(history_len, height);
+        let start = self.chat.viewport.visible_start(history_len, height);
         self.scrollback
             .as_ref()
             .map_or(start, |feed| feed.clamp_start(start, history_len))
