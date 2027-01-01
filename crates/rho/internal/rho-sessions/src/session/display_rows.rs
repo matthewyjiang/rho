@@ -12,6 +12,7 @@
 //! Version 1-4 rows always carry `timestamp` and `message`; older binaries
 //! reject version 5 headers, so they never see a reference.
 
+use rho_protocol::RhoNotice;
 use rho_providers::model::Message;
 use rho_sdk::model::{ContentBlock, SemanticMessage};
 use serde::{Deserialize, Serialize, Serializer};
@@ -31,13 +32,18 @@ pub const RESUME_NOTE: &str =
 /// The instruction Rho saves without an origin after a plan is approved.
 pub const IMPLEMENT_PLAN: &str = "Implement the approved plan now. Follow the plan and verify the changes; the host has switched this session's permission mode.";
 
-pub(crate) fn is_plan_handoff(message: &SemanticMessage<'_>) -> bool {
-    matches!(message, SemanticMessage::User([ContentBlock::Text(text)]) if text == IMPLEMENT_PLAN)
-}
-
-/// Before origins were saved, only this exact user row identified a restart.
-pub(crate) fn is_legacy_restart(message: &SemanticMessage<'_>) -> bool {
-    matches!(message, SemanticMessage::User([ContentBlock::Text(text)]) if text == RESUME_NOTE)
+/// The exact instructions Rho saved as user messages before marking their
+/// origin. History and transcript replay must agree on the same saved row.
+pub(crate) fn legacy_notice(message: &SemanticMessage<'_>) -> Option<RhoNotice> {
+    match message {
+        SemanticMessage::User([ContentBlock::Text(text)]) if text == RESUME_NOTE => {
+            Some(RhoNotice::Restart)
+        }
+        SemanticMessage::User([ContentBlock::Text(text)]) if text == IMPLEMENT_PLAN => {
+            Some(RhoNotice::Notification)
+        }
+        _ => None,
+    }
 }
 
 /// First session version whose node display rows may reference model messages.

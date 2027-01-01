@@ -99,16 +99,10 @@ impl StoredDisplayMessage {
                 }
             }
             Some(_) => TreePromptSource::Unknown,
-            None => {
-                let message = self.message.semantic();
-                if crate::session::is_legacy_restart(&message)
-                    || crate::session::is_plan_handoff(&message)
-                {
-                    TreePromptSource::Automatic
-                } else {
-                    TreePromptSource::Person
-                }
+            None if crate::session::legacy_notice(&self.message.semantic()).is_some() => {
+                TreePromptSource::Automatic
             }
+            None => TreePromptSource::Person,
         }
     }
 }

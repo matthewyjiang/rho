@@ -85,7 +85,7 @@ use persistence::{
 pub use agent_identity::{SavedAgent, SavedRoot};
 pub use delete::{is_cross_project, DeleteOptions, DeleteOutcome};
 pub use delete::{BatchDeleteOutcome, CleanupOutcome, ExactDelete, RunNotFinished};
-pub(crate) use display_rows::{is_legacy_restart, is_plan_handoff};
+pub(crate) use display_rows::legacy_notice;
 pub use display_rows::{IMPLEMENT_PLAN, RESUME_NOTE};
 pub(crate) use engine::EngineHandoff;
 pub use engine::{PromptRow, RunArtifacts, SessionEngine};

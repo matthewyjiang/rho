@@ -24,8 +24,8 @@ pub const SWITCH_NOTICE: &str = "continuing the turn the model switch interrupte
 
 /// Who wrote `message`, a saved user row, when the person did not: the
 /// origin `saved` with it, else, for a row saved before origins were, rho
-/// for a background input, which only rho writes, and for the restart
-/// note, matched exactly. Any other row is the person's, even one an agent
+/// for a background input, which only rho writes, and for exact restart
+/// and plan handoff instructions. Any other row is the person's, even one an agent
 /// labelled by hand.
 pub(super) fn replayed_origin(
     message: &SemanticMessage<'_>,
@@ -36,10 +36,7 @@ pub(super) fn replayed_origin(
     }
     match message {
         SemanticMessage::BoundaryInput(_) => Some(MessageOrigin::rho(RhoNotice::Notification)),
-        _ if crate::session::is_legacy_restart(message) => {
-            Some(MessageOrigin::rho(RhoNotice::Restart))
-        }
-        _ => None,
+        _ => crate::session::legacy_notice(message).map(MessageOrigin::rho),
     }
 }
 
@@ -77,14 +74,11 @@ pub fn unanswered_prompts(rows: &[ProjectedMessage]) -> Vec<&[ContentBlock]> {
 
 /// The blocks of `row` when the person wrote it, as far as its file says: a
 /// user message a turn saved, with no origin. What is added between turns,
-/// as a shell command's output, is no message of theirs, nor is what rho
-/// starts an approved plan's implementation with, which it saves with no
-/// origin.
+/// as a shell command's output, is no message of theirs.
 pub(super) fn persons_blocks(row: &ProjectedMessage) -> Option<&[ContentBlock]> {
     let message = row.message.semantic();
     let theirs = row.in_turn && replayed_origin(&message, row.message_origin.as_ref()).is_none();
     match message {
-        _ if crate::session::is_plan_handoff(&message) => None,
         SemanticMessage::User(blocks) => theirs.then_some(blocks),
         _ => None,
     }

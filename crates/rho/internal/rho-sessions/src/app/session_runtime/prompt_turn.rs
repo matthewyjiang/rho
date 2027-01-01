@@ -16,6 +16,7 @@
 
 use std::future::Future;
 
+use rho_protocol::{MessageOrigin, RhoNotice};
 use rho_sdk::UserInput;
 
 use super::{PromptScope, SessionRuntime, Turn, TurnIo, TurnOutcome, TurnStart};
@@ -204,7 +205,7 @@ impl SessionRuntime {
             display: input.clone(),
             model: input,
             calls: Vec::new(),
-            origin: None,
+            origin: Some(MessageOrigin::rho(RhoNotice::Notification)),
             about: None,
         })
     }
