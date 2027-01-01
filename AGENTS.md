@@ -49,6 +49,7 @@ For PRs:
 - Avoid growing large files. Extract separable behavior into focused modules and keep tests and invariant documentation close to implementation.
 - Make call sites self-documenting. Prefer enums, named methods, builders, or newtypes over ambiguous boolean or `Option` parameters. When an opaque positional boolean, `None`, or number is unavoidable, add an exact parameter-name comment, such as `set_mode(/*enabled*/ false)`.
 - Match known enums exhaustively so new variants require intentional handling.
+- Model a lifecycle with one enum. Greptile: when two or more flags or options encode stages of the same thing, comment with a before/after (e.g. `running: bool, done: bool` → `enum Job { Queued, Running, Done }`). Skip independent facts.
 - Document new traits with their role and implementor expectations.
 - For async traits, return an explicit future with a `Send` bound. Do not use `#[async_trait]` or `#[allow(async_fn_in_trait)]`.
 - Avoid one-use helpers unless they materially improve readability or isolate a clear invariant.
