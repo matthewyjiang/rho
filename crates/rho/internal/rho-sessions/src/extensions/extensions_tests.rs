@@ -8,11 +8,12 @@ use rho_sdk::{
 };
 use rho_tools::{shell_tool, ShellToolOptions};
 use serde_json::json;
+use std::fs;
 
 const HEADER: &str = "extension(name='demo', api='experimental-1', version='1')\n";
 
 fn active(home: &Path, cwd: &Path) -> Arc<inventory::Active> {
-    inventory::Active::new(inventory::Roots::new(home, Some(cwd)))
+    inventory::Active::new(inventory::Roots::new(home, Some(cwd)).unwrap())
 }
 
 pub(crate) fn hooks(home: &Path, body: &str) -> Arc<dyn CommandHooks> {
@@ -728,6 +729,13 @@ async fn unattended_shell_fails_closed_until_the_guard_is_disabled() {
         .to_string()
         .contains("changed since approval"));
     fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&path, &path).unwrap();
+    assert!(call()
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("/extensions"));
+    fs::remove_file(&path).unwrap();
     assert!(call().await.unwrap_err().to_string().contains("missing"));
     assert!(!root.path().join("ran").exists());
     set_enabled(&entry(), /*enabled*/ false).unwrap();
@@ -791,4 +799,78 @@ async fn session_answers_cover_only_the_same_asking_guards() {
         *person.0.lock().unwrap(),
         ["demo: First", "demo: First", "demo: First\nlab: Second"]
     );
+}
+
+// Covers: a damaged helper directory disables every shell, or an unreadable grant quietly grants access.
+// Owner: live discovery through a shell that would otherwise run without prompting.
+#[tokio::test]
+async fn only_possible_guards_block_commands_when_inventory_is_unreadable() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap();
+    let scripts = home.join("extensions");
+    let grants = home.join("extension-grants/user");
+    let host = ToolHost::builder()
+        .workspace(Workspace::new(&home).unwrap())
+        .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+        .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
+            Extensions {
+                files: active(&home, &home),
+                secrets: Default::default(),
+            },
+        ))))
+        .build()
+        .unwrap();
+    let call = || {
+        host.invoke(ToolHostCall::new(
+            "bash",
+            json!({"command":"printf x >> ran"}),
+        ))
+    };
+    fs::write(&scripts, "not a directory").unwrap();
+    call().await.unwrap();
+    fs::remove_file(&scripts).unwrap();
+    let _ = hooks(&home, "def before_command(cmd):\n    pass\n");
+    fs::rename(&scripts, home.join("saved")).unwrap();
+    fs::write(&scripts, "not a directory").unwrap();
+    call().await.unwrap();
+    let unreadable = grants.join("a".repeat(64));
+    fs::create_dir(&unreadable).unwrap();
+    let error = call().await.unwrap_err().to_string();
+    assert!(error.contains(unreadable.to_str().unwrap()), "{error}");
+    fs::rename(&grants, home.join("saved-grants")).unwrap();
+    fs::write(&grants, "not a directory").unwrap();
+    let error = call().await.unwrap_err().to_string();
+    assert!(error.contains(grants.to_str().unwrap()), "{error}");
+    assert_eq!(fs::read_to_string(home.join("ran")).unwrap(), "xx");
+}
+
+// Covers: a pre-guard CLI approved the bytes but never showed the guard permission.
+// Owner: live command preparation, including process start's guard-only path.
+#[tokio::test]
+async fn an_old_grant_cannot_run_or_silently_skip_a_guard() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap();
+    let check = hooks(
+        &home,
+        "fail('must not evaluate')\ndef guard_command(cmd):\n    return stop('busy')\n",
+    );
+    let grant = inventory::inspect(&home, None).unwrap().remove(0).grant;
+    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&grant).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("guard");
+    fs::write(&grant, serde_json::to_vec(&old).unwrap()).unwrap();
+    for guard_only in [false, true] {
+        let mut input = CommandInput::new(
+            "true".into(),
+            home.clone(),
+            rho_sdk::ProcessEnvironment::Empty,
+            rho_sdk::CancellationToken::new(),
+        );
+        input.guard_only = guard_only;
+        let plan = check.before(input).await;
+        assert!(
+            matches!(plan.restriction,Some(CommandRestriction::Stop(ref reason)) if reason.contains("review") && !reason.contains("must not evaluate")),
+            "{:?}",
+            plan.restriction
+        );
+    }
 }

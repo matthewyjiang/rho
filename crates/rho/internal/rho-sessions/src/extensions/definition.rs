@@ -58,7 +58,9 @@ impl Definition {
             bail!("start the file with extension()")
         };
         let mut definition = Self {
-            guard: statements.iter().any(|stmt| matches!(&stmt.node, Stmt::Def(def) if def.name.node.ident == "guard_command")),
+            guard: statements.iter().any(|stmt| {
+                matches!(&stmt.node, Stmt::Def(def) if def.name.node.ident == "guard_command")
+            }),
             ..Self::default()
         };
         for (key, value) in named_call(expr, "extension")? {

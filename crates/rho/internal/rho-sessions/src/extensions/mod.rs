@@ -28,7 +28,6 @@ use rho_tools::{
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    fs,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, Once, Weak},
     time::Instant,
@@ -48,14 +47,24 @@ pub(crate) static AUTHORING_SKILL: LazyLock<String> = LazyLock::new(|| {
     .concat()
 });
 
-pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Arc<dyn CommandHooks> {
+pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Option<Arc<dyn CommandHooks>> {
     let roots =
         rho_other_agents::paths::rho_dir().and_then(|home| inventory::Roots::new(&home, Some(cwd)));
-    Arc::new(Extensions {
-        files: inventory::Active::new(roots),
-        secrets,
-    })
+    match roots {
+        Ok(roots) => Some(Arc::new(Extensions {
+            files: inventory::Active::new(roots),
+            secrets,
+        })),
+        Err(error) => {
+            tracing::warn!(%error, "could not load extensions");
+            None
+        }
+    }
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("review this guard before enabling it")]
+struct UnreviewedGuard;
 
 struct Source {
     entry: Entry,
@@ -103,7 +112,7 @@ impl Source {
         })
     }
 
-    fn load(&self, notices: &Mutex<Vec<String>>) -> Result<Option<Arc<Loaded>>> {
+    fn load(&self, input: &Invocation) -> Result<Option<Arc<Loaded>>> {
         let mut current = self
             .current
             .lock()
@@ -114,7 +123,9 @@ impl Source {
         }
         let source = inventory::source(&self.entry.path)?;
         let digest = Sha256::digest(source.as_bytes()).into();
-        let grant = fs::read(&self.entry.grant)?;
+        let Some(grant) = inventory::grant_bytes(&self.entry.grant)? else {
+            return Ok(None);
+        };
         let approved = grant::Grant::approved_digest(self.entry.scope, &grant);
         if let Some(expected) = self.entry.guard {
             anyhow::ensure!(
@@ -147,7 +158,7 @@ impl Source {
                     } else {
                         "open `/extensions`".to_owned()
                     };
-                    notices.lock().unwrap().push(format!(
+                    input.notices.lock().unwrap().push(format!(
                         "extension {id} is off because {reason}; {action} to review and approve it"
                     ));
                     *last = Some(pause);
@@ -156,10 +167,19 @@ impl Source {
             }
             *last = None;
         }
-        if let Some(version) = current.as_ref().filter(|v| v.digest == digest) {
+        if let Some(version) = current.as_ref().filter(|v| {
+            v.digest == digest && v.script.definition.guard == self.entry.guard.is_some()
+        }) {
             return Ok(Some(version.script.clone()));
         }
         let (ast, definition) = inventory::parse(&self.entry.path, source)?;
+        anyhow::ensure!(
+            definition.guard == self.entry.guard.is_some(),
+            UnreviewedGuard
+        );
+        if input.command.guard_only && !definition.guard {
+            return Ok(None);
+        }
         let script = Arc::new(Loaded::load(ast, definition)?);
         *current = Some(Version {
             digest,
@@ -297,7 +317,10 @@ impl Source {
         let id = self.entry.id.escape_debug();
         let detail = error.to_string();
         let detail = input.secrets.filter_str(&detail);
-        CommandRestriction::Stop(format!("Command not run: guard {id} failed ({}). Open /extensions to review or turn it off, then retry.",detail.escape_debug()))
+        CommandRestriction::Stop(format!(
+            "Command not run: guard {id} failed ({}). Open /extensions to review or turn it off, then retry.",
+            detail.escape_debug()
+        ))
     }
 }
 
@@ -319,29 +342,24 @@ impl CommandHooks for Extensions {
                 Ok(files) => files,
                 Err(error) => {
                     return completion.plan(Some(CommandRestriction::Stop(format!(
-                        "Could not check command guards: {error}"
+                        "Could not check command guards: {error:#}. Restore read access to the grants and retry."
                     ))));
                 }
             };
             for source in files {
-                if completion.input.command.guard_only && source.entry.guard.is_none() {
-                    continue;
-                }
                 if source.entry.status == Status::MissingGuard {
                     let id = source.entry.id.escape_debug();
-                    return completion.plan(Some(CommandRestriction::Stop(format!("Command not run: guard {id} is missing. Turn it off in /extensions, then retry."))));
+                    return completion.plan(Some(CommandRestriction::Stop(format!(
+                        "Command not run: guard {id} is missing. Turn it off in /extensions, then retry."
+                    ))));
                 }
                 let file = source.clone();
                 let input = completion.input.clone();
                 let command = completion.text.clone();
                 let result = bounded(move |deadline| {
-                    let Some(script) = file.load(&input.notices)? else {
+                    let Some(script) = file.load(&input)? else {
                         return Ok(None);
                     };
-                    anyhow::ensure!(
-                        script.definition.guard == file.entry.guard.is_some(),
-                        "review this guard before enabling it"
-                    );
                     let script = script.configure(Some(&file.entry.settings_path))?;
                     let change = if input.command.guard_only {
                         None
@@ -372,7 +390,7 @@ impl CommandHooks for Extensions {
                         });
                     }
                     Ok(None) => {}
-                    Err(error) if source.entry.guard.is_some() => {
+                    Err(error) if source.entry.guard.is_some() || error.is::<UnreviewedGuard>() => {
                         let stop = source.failed(&completion.input, error);
                         return completion.plan(Some(stop));
                     }
