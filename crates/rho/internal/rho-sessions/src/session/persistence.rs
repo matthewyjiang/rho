@@ -23,16 +23,13 @@ use super::append_cursor::AppendCursor;
 use super::left_on_disk::{left_on_disk, unread};
 use super::tree::{MessageKey, NodeId, SessionNode, SubagentLink, TreePrompts};
 use super::{
-    index, Session, SessionEngine, SessionIndexRecord, SessionOrigin, SessionProvenance,
-    SessionSummary, SessionTarget,
+    index, Session, SessionEngine, SessionOrigin, SessionProvenance, SessionSummary, SessionTarget,
 };
 
 pub use super::id_match::NoSessionFound;
 use super::id_match::{matching_session_files, session_id, single_match, single_workspace};
 
-pub(super) use super::file_record::{
-    session_file_stats, summarize_session_file, summarize_session_file_with_tree,
-};
+pub(super) use super::file_record::{session_file_stats, summarize_session_file};
 
 // Layout helpers live in `layout`; re-export the historical `persistence::` surface.
 pub(super) use super::layout::{
@@ -279,18 +276,6 @@ impl SessionStore {
 
     fn list_by_scan(&self) -> anyhow::Result<Vec<SessionSummary>> {
         list_session_summaries_by_scan(&self.ensure_dir()?, &self.cwd)
-    }
-}
-
-impl ResolvedSession {
-    pub(super) fn tree(&self) -> anyhow::Result<super::tree::SessionTree> {
-        super::tree::SessionTree::load_indexed(&self.path)
-    }
-    pub(super) fn summary_with_tree(
-        &self,
-        cwd: &Path,
-    ) -> anyhow::Result<(SessionIndexRecord, super::tree::SessionTree)> {
-        summarize_session_file_with_tree(&self.path, cwd)
     }
 }
 
