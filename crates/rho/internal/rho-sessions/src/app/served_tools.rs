@@ -348,7 +348,7 @@ impl ToolsSetup {
             ),
             None => (None, None, None, None, PeerInbox::default()),
         };
-        let options = ToolSetOptions::new(capabilities)
+        let mut options = ToolSetOptions::new(capabilities)
             .scripts_only(scripts_only(runtime))
             .caller(ToolCaller::ExternalAgent(idle))
             .environment(environment.clone())
@@ -380,6 +380,8 @@ impl ToolsSetup {
                 subagent_pool,
                 environment.clone(),
             ));
+        options.command_hooks =
+            crate::extensions::for_session(&cwd, environment.secrets_view().filter());
         let mut set = AppToolSet::new(session_host, &config, diagnostics, options);
         if let Some(report) = &report {
             set.add_bundle(report_to_starter_bundle(report.clone()));

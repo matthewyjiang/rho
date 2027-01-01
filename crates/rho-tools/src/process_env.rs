@@ -44,8 +44,9 @@ impl From<ProcessEnvironment> for SharedProcessEnvironment {
 /// a process. `None` for a variable the policy withholds, and for an unknown
 /// [`ProcessEnvironment`] variant, which [`apply_process_environment`]
 /// refuses.
-pub(crate) fn process_variable(environment: &ProcessEnvironment, name: &str) -> Option<OsString> {
-    let listed = |names: &[String]| names.iter().any(|listed| listed == name);
+pub fn process_variable(environment: &ProcessEnvironment, name: &str) -> Option<OsString> {
+    let matches = |key: &str| key == name || (cfg!(windows) && key.eq_ignore_ascii_case(name));
+    let listed = |names: &[String]| names.iter().any(|key| matches(key));
     match environment {
         ProcessEnvironment::InheritAll => std::env::var_os(name),
         ProcessEnvironment::InheritExcept { variable_names } => {
@@ -54,7 +55,17 @@ pub(crate) fn process_variable(environment: &ProcessEnvironment, name: &str) -> 
         ProcessEnvironment::InheritListed { variable_names } => {
             listed(variable_names).then(|| std::env::var_os(name))?
         }
-        ProcessEnvironment::Explicit { variables } => variables.get(name).map(OsString::from),
+        ProcessEnvironment::Explicit { variables } => {
+            #[cfg(windows)]
+            let value = variables
+                .iter()
+                .filter(|(key, _)| matches(key))
+                .map(|(_, value)| value)
+                .last();
+            #[cfg(not(windows))]
+            let value = variables.get(name);
+            value.map(OsString::from)
+        }
         ProcessEnvironment::Empty => None,
         _ => None,
     }

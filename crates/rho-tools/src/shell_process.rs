@@ -12,6 +12,7 @@ use crate::long_command::{
 use crate::long_text::{most_start, streams_within, LongText};
 use crate::process_env::apply_process_environment;
 use crate::process_stream::{read_pipe, StreamKind, StreamTail, FINAL_OUTPUT_GRACE};
+use crate::shell_command_hooks;
 use crate::tool::{ToolError, ToolSpec};
 use rho_sdk::{
     tool::ProcessResult, ExecutableSelection, ProcessEnvironment, ProcessExecution,
@@ -283,7 +284,7 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                 let _ = child.wait().await;
                 return Err(ToolError::Cancelled);
             }
-            status = child.wait() => break status?,
+            status = child.wait() => break Some(status?),
             chunk = streams.recv(), if streams.output_open => {
                 streams.apply_chunk(chunk);
             }
@@ -297,13 +298,30 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                 // A command that has just ended, or was just cancelled, is
                 // told as that.
                 if let Some(status) = child.try_wait()? {
-                    break status;
+                    break Some(status);
                 }
                 if cancellation.is_cancelled() {
                     continue;
                 }
-                let Some(HandOver { rule, command, title, note }) = hand_over.take() else {
+                let Some(HandOver { rule, command, title, note, after }) = hand_over.take() else {
                     continue;
+                };
+                // The host needs these same notes with the eventual completion.
+                // Keep ownership until the callback returns, counting the wait
+                // against the command's timeout.
+                let notes = if let Some(after) = after {
+                    let result = crate::CommandResult::handed_over(streams.retained_bytes);
+                    tokio::select! {
+                        notes = shell_command_hooks::notes(after.as_ref(), result, max_output_bytes) => notes,
+                        () = cancellation.cancelled() => {
+                            supervisor.kill();
+                            let _ = child.kill().await;
+                            return Err(ToolError::Cancelled);
+                        }
+                        _ = &mut timeout_sleep, if timeout.is_some() => break None,
+                    }
+                } else {
+                    None
                 };
                 // Nothing awaits from here on: the command has one owner.
                 let (output, reads) = streams.hand_over();
@@ -314,38 +332,41 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                     #[cfg(windows)]
                     job: supervisor.let_go(),
                     started: start,
-                    timeout: timeout.map(|timeout| timeout - rule.after),
+                    timeout: timeout.map(|_| {
+                        timeout_sleep.deadline().saturating_duration_since(tokio::time::Instant::now())
+                    }),
                     output: reads,
-                    note,
+                    note: note.or_else(|| notes.clone()),
                 };
                 #[cfg(unix)]
                 supervisor.let_go();
                 let process_id = rule.host.take_over(command);
-                return still_running_result(
+                let run = still_running_result(
                     &output,
                     process_id,
                     rule.after,
                     start.elapsed(),
                     max_output_bytes,
-                );
+                )?;
+                return Ok(run.map_text(|text| shell_command_hooks::on_top(notes, text, max_output_bytes)));
             }
-            _ = &mut timeout_sleep, if timeout.is_some() => {
-                supervisor.kill();
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                let output = streams.finish().await;
-                return Err(timeout_error(
-                    &LongText::captured(&output.stdout, &output.stdout_tail),
-                    &LongText::captured(&output.stderr, &output.stderr_tail),
-                    timeout.unwrap_or_default(),
-                    max_output_bytes,
-                ));
-            }
+            _ = &mut timeout_sleep, if timeout.is_some() => break None,
         }
     };
 
     supervisor.kill();
+    if status.is_none() {
+        let _ = child.kill().await;
+    }
     let output = streams.finish().await;
+    let Some(status) = status else {
+        return Err(timeout_error(
+            &LongText::captured(&output.stdout, &output.stdout_tail),
+            &LongText::captured(&output.stderr, &output.stderr_tail),
+            timeout.unwrap_or_default(),
+            max_output_bytes,
+        ));
+    };
     let elapsed = start.elapsed();
     let process = ProcessResult::new(
         status.code(),
@@ -815,6 +836,7 @@ pub fn parse_shell_content(content: &str) -> ShellContent {
     // They are for the model, not about the command, and would hide the labels.
     let content = crate::rtk::note::without_note(content);
     let content = crate::rendered::without_dropped_data_note(content);
+    let content = shell_command_hooks::without_notes(content);
     if let Some((output, after)) = split_still_running(content) {
         parsed.running = true;
         parsed.duration_ms = u64::try_from(after.as_millis()).ok();

@@ -1,0 +1,63 @@
+---
+title: Experimental extensions
+---
+
+A Rho extension can change an agent's shell command before approval and add a line to the result the model reads. The format is experimental and may change. Extensions are separate from [Agent Plugins](/integrations/plugins).
+
+## Install and enable
+
+Copy `demo.star` into `~/.rho/extensions/` (`$RHO_HOME/extensions/` if set). Or put the same file at `~/.rho/extensions/demo/extension.star`. Use one layout per name. User files and folders can be symlinks; the overview shows the resolved location. Project extensions cannot be symlinks. A project's extensions live under `.rho/extensions/` at its root.
+
+```sh
+rho extensions list
+rho extensions inspect user/demo
+rho extensions enable user/demo
+rho extensions disable user/demo
+```
+
+`list` and `inspect` read declarations without running the scripts. `enable` shows the same overview and asks for confirmation. Without a terminal, inspect the file first and pass `--yes` to confirm. An extension starts disabled. Open a session after enabling it. Disabling leaves the file in place and takes effect on the next command.
+
+Only the script runs in this version. The overview flags `skills/`, `agents/` and `prompts/` folders as not yet supported. Extensions cannot yet declare MCP servers.
+
+## What an extension can do
+
+**Read the script before you enable it.** It sees the command, working directory and environment available to the command. It can propose a different command. The ordinary permission check, approval prompt and execution use that final command. The card keeps what the agent wrote. [Hooks](/hooks/protocol) and the Auto classifier see both: `shell_command` is what will run and `requested_command`, when present, is the original. Deny hooks can still stop the call.
+
+`runs` names the programs the script may start with `run(argv, timeout = 2)`. Declared programs run with your permissions before command approval. They are not sandboxed. They can access files and the network. Rho passes arguments directly, without a shell or terminal, using the command's directory and environment. For helper lookup and the helper's own `PATH`, Rho keeps only absolute entries outside the command directory. Rho masks session secrets in the script's view of the environment, helper output and log records. `run` returns `code` and `out` (standard output). Standard error is discarded. The script itself has no general file or network access.
+
+`writes` lists fallback folders for `append_log(directory, records)`, available only in `after_command`. For example, `writes = ["$LOG_HOME/projects", "~/.logs/projects"]` uses the first folder whose base is set. A call creates a private JSON Lines file with a fresh name under the relative directory you give it. Each item in `records` becomes one line. It cannot choose an existing file, read it, or follow a link outside that folder.
+
+## Write a command extension
+
+Start with a literal declaration. `version` belongs to your extension; `api` names the format Rho understands.
+
+```python
+extension(
+    name = "Demo",
+    version = "1.0",
+    api = "experimental-1",
+    description = "Show the branch in short Git status",
+)
+
+def before_command(cmd):
+    if cmd.text == "git status --short":
+        return change("git status --short --branch")
+
+def after_command(cmd, result):
+    if cmd.changed:
+        return note("Git status includes the branch")
+```
+
+Return nothing to leave the command or result alone. `cmd` has `text`, `cwd`, `env` and `changed`. `result` has `id`, `output_bytes` (result text before notes), `failed` and `finished`. Notes appear above the model's result, not in the card or structured stdout. If a command [moves to the background](/tools-workspace/background-processes), `finished` is false and its note travels with it. The callback runs once, not again at completion.
+
+These callbacks apply to `bash` and `powershell`, including calls from [codemode](/tools-workspace/codemode). They do not apply to `process start` or commands you type in inline shell mode. While the built-in RTK integration is present, configuring command extensions replaces it for that session.
+
+Rho calls `before_command` in extension ID order (`project/` before `user/`). Each sees the previous one's result. `after_command` runs in reverse order with the final command. `changed` says whether this extension changed it. Calls share no mutable script state. An error, invalid reply or timeout skips that callback, not the command. Rho reports the problem once per session.
+
+## Project trust and reloading
+
+`rho extensions enable project/demo` grants permission only for that script at that real project path. The grant lives in your Rho home, never in the project. A second clone needs its own approval. If a pull changes the script, Rho stops using it. Run `rho extensions enable project/demo` again to review it.
+
+A worktree Rho creates uses the original project's extensions and approvals. Editing an extension **inside that worktree** does not change what runs there. A separately created Git worktree has its own project root.
+
+For user extensions, edit the code and the next command picks it up. Changing `runs`, `writes` or the format requires another approval. A command already in progress keeps the version it started with.

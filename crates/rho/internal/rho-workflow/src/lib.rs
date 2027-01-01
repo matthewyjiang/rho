@@ -62,7 +62,7 @@ pub use scope_state::{ScopeResult, ScopeState, WorkflowState};
 pub use secure_fs::{
     ensure_directory_beneath, freeze_directory_identity, freeze_executable_identity,
     freeze_opened_executable, open_executable, open_executable_candidate,
-    open_private_file_beneath, read_resolved_utf8, verify_directory_identity,
+    open_private_file_beneath, open_resolved_file, read_resolved_utf8, verify_directory_identity,
     verify_executable_identity, ContentHash, OpenedExecutable, VerifiedExecutable, VerifiedPath,
 };
 use secure_fs::{read_source_beneath, write_file_beneath};

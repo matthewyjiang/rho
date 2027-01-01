@@ -465,40 +465,71 @@ async fn a_timeout_holds_across_the_hand_over() {
     assert_eq!(news[0].state, State::TimedOut);
 }
 
-// Covers: when `rtk` may have left output out, the agent reads so with the
-// output its call returns and again with the command's end, wherever it reads
-// that, once each.
+// Covers: a command that expires during its handover callback is reported
+// as running, or the timeout starts the callback a second time.
+// Owner: shell handover at the deadline.
+#[tokio::test]
+async fn a_command_extension_cannot_extend_the_timeout_during_handover() {
+    use rho_tools::{
+        AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
+    };
+    #[derive(Clone)]
+    struct Wait(Arc<tokio::sync::Notify>);
+    impl CommandHooks for Wait {
+        fn before(&self, input: CommandInput) -> CommandFuture<'_, CommandPlan> {
+            Box::pin(std::future::ready(CommandPlan::new(
+                input.text,
+                Box::new(self.clone()),
+            )))
+        }
+    }
+    impl AfterCommand for Wait {
+        fn after(&self, result: CommandResult) -> CommandFuture<'_, Vec<String>> {
+            assert!(
+                !result.failed,
+                "timeout invoked the handover callback again"
+            );
+            self.0.notify_one();
+            Box::pin(std::future::pending())
+        }
+    }
+    let clock = Clock::hold();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let options = ShellToolOptions::new().command_hooks(Arc::new(Wait(entered.clone())));
+    let shell = Shell::with_options(/*max_live*/ 16, options);
+    let mut run = shell.start(json!({"command": TWO_PARTS, "timeout_seconds": 150}));
+    shell.ready(&mut run).await;
+    clock.advance(HAND_OVER_AFTER).await;
+    let outcome = run.outcome();
+    tokio::pin!(outcome);
+    tokio::select! {
+        () = entered.notified() => (),
+        result = &mut outcome => panic!("handover did not wait for the callback: {result:?}"),
+    }
+    clock.advance(Duration::from_secs(30)).await;
+    clock.release();
+    assert!(outcome.await.unwrap_err().to_string().contains("timed out"));
+    assert!(shell.manager.kept_summaries().is_empty());
+}
+
+// Covers: a command handed over to the process manager loses its note or
+// invokes the after callback a second time at completion.
 // Owner: process hand-over
 #[cfg(unix)]
 #[tokio::test]
-async fn output_rtk_may_have_shortened_says_so_at_the_end_too() {
+async fn a_command_extension_note_reaches_the_end_too() {
     let clock = Clock::hold();
-    let bin = tempfile::tempdir().unwrap();
-    rho_tui_pty::write_program(
-        &bin.path().join("rtk"),
-        "#!/bin/sh\ncase $1 in\n--version) echo 'rtk 1.1.0' ;;\nrewrite) printf 'rtk() { :; }; rtk git log; %s' \"$2\" ;;\nesac\n",
+    let home = tempfile::tempdir().unwrap();
+    let hooks = crate::extensions::tests::hooks(
+        home.path(),
+        "def after_command(cmd, result):\n    if not result.finished:\n        return note('partial ' + result.id)\n",
     );
-    let path = format!(
-        "{}:{}",
-        bin.path().display(),
-        std::env::var("PATH").unwrap()
-    );
-    let variables = [
-        ("PATH", path),
-        ("CLAUDE_CONFIG_DIR", bin.path().display().to_string()),
-    ];
-    let environment = rho_sdk::ProcessEnvironment::Explicit {
-        variables: variables
-            .into_iter()
-            .map(|(name, value)| (name.to_owned(), value))
-            .collect(),
-    };
-    let options = ShellToolOptions::new().environment(environment).rtk(true);
+    let options = ShellToolOptions::new().command_hooks(hooks);
     let shell = Shell::with_options(/*max_live*/ 16, options);
 
     let output = shell.hand_over(&clock, json!({"command": TWO_PARTS})).await;
     let (note, _) = output.content().split_once('\n').unwrap();
-    assert!(note.starts_with("[rtk "), "{note}");
+    assert!(note.starts_with("[partial "), "{note}");
     clock.release();
     shell.open_gate();
     let news = shell.next_news().await;

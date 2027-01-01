@@ -47,6 +47,7 @@ mod search;
 mod search_summary;
 pub use search_summary::{parse_search_summary, SearchSummary};
 mod seen_files;
+mod shell_command_hooks;
 mod shell_process;
 pub use shell_process::{
     login_shell_script, parent_path_for, parse_shell_content, program_command, ShellContent,
@@ -99,10 +100,13 @@ pub use host_terminals::{
 };
 pub use image_format::{supported_image_mime_type, MAX_IMAGE_FILE_BYTES};
 pub use image_preview::decode_preview_image;
-pub use process_env::apply_process_environment;
+pub use process_env::{apply_process_environment, process_variable};
 pub use sdk_adapter::{coding_tool, coding_tools, CodingToolKind, CodingToolOptions};
 pub use sdk_shell::{shell_invocation, shell_tool, ShellToolOptions};
 pub use seen_files::SeenFiles;
+pub use shell_command_hooks::{
+    AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
+};
 pub use tool::{compact_display_path, resolve_path, truncate, Tool, ToolContext, ToolError};
 pub use workspace_mutation::{UntrackedWorkspaceEffect, WorkspaceMutationObserver};
 
