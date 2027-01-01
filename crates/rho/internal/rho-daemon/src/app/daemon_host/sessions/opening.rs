@@ -20,48 +20,61 @@ use super::{
     prompt_keys::PromptKeys,
     self_questions::OwnQuestions,
     t3_wake::{T3Wake, WakeDir},
-    JobId, JobRecord,
+    JobRecord, LoadedSession,
 };
 use crate::app::daemon_host::wire::state_event;
 use rho_sessions::app::served_tools::ServedTools;
 use rho_sessions::{
     app::{
         session_commands::CommandScope,
-        session_events::{LiveEvents, SavedTurn},
+        session_events::{LiveEvents, ReplayTools, SavedTurn},
         session_mcp::SessionMcp,
         session_options::{CommandMenu, DAEMON_COMMANDS},
         session_runtime::{SavedHistory, SessionHandle, SessionRuntime},
     },
     config::Config,
-    session::tree::ProjectedMessage,
 };
 
-/// The rows `runtime` has saved that `live` has not replayed yet, as a turn
-/// of the feed's transcript, or `None` when it has saved none since or they
-/// could not be read.
+/// Take a branch suffix without holding the live mapper across a disk read.
 pub(super) fn saved_replay(
-    live: &mut LiveEvents,
+    session: &LoadedSession,
     runtime: &SessionRuntime,
-    job: &JobId,
-) -> Option<SavedTurn> {
-    let saved = runtime.saved_history()?;
-    let rows = saved_rows(&saved, job)?;
-    live.replay(&rows, saved.cwd(), saved.tools())
+) -> anyhow::Result<Vec<SavedTurn>> {
+    let Some(saved) = runtime.saved_history() else {
+        return Ok(Vec::new());
+    };
+    let after = session.live().replayed_through();
+    let result = rho_daemon_records::in_place(|| {
+        let replay = ReplayTools::new(saved.tools());
+        let mut turns = Vec::new();
+        for rows in saved.replay_groups(after.as_ref())? {
+            let rows = rows?;
+            turns.extend(
+                session
+                    .live()
+                    .replay_saved(&rows, saved.cwd(), saved.tools(), &replay),
+            );
+        }
+        Ok(turns)
+    });
+    if result.is_err() && after.is_none() {
+        session.live().forget_replayed();
+    }
+    result
 }
 
-/// The rows of `saved` along the session's branch, or `None` when they
-/// could not be read.
-fn saved_rows(saved: &SavedHistory<'_>, job: &JobId) -> Option<Vec<ProjectedMessage>> {
-    saved
-        .display_rows()
-        .inspect_err(|error| {
-            tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::opening",
-                %job,
-                error = format!("{error:#}"),
-                "could not read the session's saved rows; a reset replays only the turns since, live, until a later turn saves"
-            );
-        })
-        .ok()
+fn seed_rows(saved: &SavedHistory<'_>, live: &mut LiveEvents, feed: &Feed) -> anyhow::Result<bool> {
+    rho_daemon_records::in_place(|| {
+        let replay = ReplayTools::new(saved.tools());
+        let mut any = false;
+        for rows in saved.replay_groups(/*after*/ None)? {
+            if let Some(turn) = live.replay_saved(&rows?, saved.cwd(), saved.tools(), &replay) {
+                feed.end_turn(turn);
+                any = true;
+            }
+        }
+        Ok(any)
+    })
 }
 
 /// The feed of a session opened as `runtime` with `config`, whose turns are
@@ -94,7 +107,6 @@ pub(super) fn opening_feed(
     );
     feed.seed_persistent_reasoning(runtime.persistent_reasoning());
     let saved = runtime.saved_history();
-    let rows = saved.as_ref().and_then(|saved| saved_rows(saved, &job.id));
     let saved_keys = saved.as_ref().map_or_else(Vec::new, |saved| {
         saved.message_keys().unwrap_or_else(|error| {
             tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::opening",
@@ -106,11 +118,12 @@ pub(super) fn opening_feed(
         })
     });
     let keys = PromptKeys::loaded(job, &saved_keys);
-    if let Some(turn) = saved
-        .zip(rows)
-        .and_then(|(saved, rows)| live.replay(&rows, saved.cwd(), saved.tools()))
-    {
-        feed.end_turn(turn);
+    if saved.is_some_and(|saved| {
+        seed_rows(&saved, &mut live, &feed).unwrap_or_else(|error| {
+            tracing::warn!(job=%job.id,%error,"could not read saved rows");
+            false
+        })
+    }) {
         feed.seed_usage(&live.context_usage(
             runtime.configured_context_window(),
             runtime.context_estimate(),

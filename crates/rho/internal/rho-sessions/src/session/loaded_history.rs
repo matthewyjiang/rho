@@ -6,9 +6,8 @@ use rho_providers::model::{ContentBlock, Message, ToolResult};
 
 use super::{
     persistence::{parse_timestamp, StoredDisplayMessage},
-    settled_turn::close_turns,
     tree::{
-        DisplayRowOrigin, LoadedNode, MessageKey, NodeId, ProjectedMessage, RestoredNode,
+        DisplayRowOrigin, DisplayRows, LoadedNode, MessageKey, NodeId, ProjectedMessage,
         SessionTree,
     },
 };
@@ -25,6 +24,7 @@ pub(in crate::session) fn history_from_tree(tree: &SessionTree) -> anyhow::Resul
 
 /// The display transcript a load of the active leaf replays, with where each
 /// row was saved.
+#[cfg(test)]
 pub(in crate::session) fn active_display_from_tree(
     tree: &SessionTree,
 ) -> anyhow::Result<Vec<ProjectedMessage>> {
@@ -35,24 +35,17 @@ pub(in crate::session) fn active_display_from_tree(
 }
 
 /// The rows a transcript shows along the branch from the root through node
-/// `last`, as [`active_display_from_tree`] shows the active one.
+/// `last`, including interrupted calls and settled turns.
 pub(in crate::session) fn display_through(
     tree: &SessionTree,
     last: &NodeId,
 ) -> anyhow::Result<Vec<ProjectedMessage>> {
-    let mut messages: Vec<_> = tree
-        .projected_display_rows(last)?
-        .into_iter()
-        .map(|(origin, row)| ProjectedMessage {
-            turn_end: tree.node(&origin.node).and_then(RestoredNode::turn_end),
-            in_turn: tree
-                .node(&origin.node)
-                .is_some_and(|node| node.turn().in_turn()),
-            ..projected_row(origin, row)
-        })
-        .collect();
+    Ok(tree.display_plan(last, /*after*/ None)?.settled()?.rows)
+}
+
+pub(super) fn normalize_display(messages: &mut Vec<ProjectedMessage>) {
     normalize_loaded_history_by(
-        &mut messages,
+        messages,
         |projected| &mut projected.message,
         |_source, result| ProjectedMessage {
             origin: None,
@@ -68,8 +61,6 @@ pub(in crate::session) fn display_through(
             settled: None,
         },
     );
-    close_turns(&mut messages, tree, last)?;
-    Ok(messages)
 }
 
 /// Unlike a reload, a running turn must not invent results for unfinished
@@ -79,37 +70,30 @@ impl super::TreeReader {
         &self,
         after: Option<&DisplayRowOrigin>,
         reply: &MessageKey,
-    ) -> anyhow::Result<Option<Vec<ProjectedMessage>>> {
-        self.with_tree(|tree| {
-            let Some(leaf) = tree.active_leaf_id() else {
+    ) -> anyhow::Result<Option<DisplayRows>> {
+        let Some(plan) = self.feed_plan(after)? else {
+            return Ok(None);
+        };
+        let mut display = plan.read()?;
+        let rows = &mut display.rows;
+        let Some(end) = rows.iter().position(|row| row.key.as_ref() == Some(reply)) else {
+            return Ok(None);
+        };
+        rows.truncate(end);
+        display.through = rows.last().and_then(|row| row.origin.clone());
+        let mut results = std::collections::HashSet::new();
+        for row in rows.iter().rev() {
+            if let Message::ToolResult(result) = &row.message {
+                results.insert(result.id.as_str());
+            } else if completed_tool_call_ids(&row.message).any(|id| !results.remove(id)) {
                 return Ok(None);
-            };
-            let mut rows = tree.project_since(leaf, after)?;
-            let Some(end) = rows
-                .iter()
-                .position(|(_, row)| row.key.as_ref() == Some(reply))
-            else {
-                return Ok(None);
-            };
-            rows.truncate(end);
-            let mut results = std::collections::HashSet::new();
-            for (_, row) in rows.iter().rev() {
-                if let Message::ToolResult(result) = &row.message {
-                    results.insert(result.id.as_str());
-                } else if completed_tool_call_ids(&row.message).any(|id| !results.remove(id)) {
-                    return Ok(None);
-                }
             }
-            Ok(Some(
-                rows.into_iter()
-                    .map(|(origin, row)| ProjectedMessage {
-                        in_turn: true,
-                        ..projected_row(origin, row)
-                    })
-                    .collect(),
-            ))
-        })
-        .map(Option::flatten)
+        }
+        for row in rows {
+            row.in_turn = true;
+            row.turn_end = None;
+        }
+        Ok(Some(display))
     }
 }
 
@@ -123,7 +107,10 @@ pub(super) fn projected(node: &LoadedNode) -> Vec<ProjectedMessage> {
     .collect()
 }
 
-fn projected_row(origin: DisplayRowOrigin, row: StoredDisplayMessage) -> ProjectedMessage {
+pub(super) fn projected_row(
+    origin: DisplayRowOrigin,
+    row: StoredDisplayMessage,
+) -> ProjectedMessage {
     ProjectedMessage {
         turn_end: None,
         in_turn: false,

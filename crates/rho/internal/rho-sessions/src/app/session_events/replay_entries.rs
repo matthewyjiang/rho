@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use rho_protocol::{EntryId, ToolOutputDeferral};
 
-use super::{turn_events, FeedEvent, SavedTranscript};
+use super::{FeedEvent, JoinedEvents, SavedTranscript, TurnEvents};
 use crate::app::session_events::deferred::LeftOut;
 use crate::session::tree::DisplayRowOrigin;
 
@@ -155,26 +155,30 @@ impl SavedTranscript {
     /// time, from the `from`th on, each with when its row was saved if the
     /// session file says. They render a row at a time as the replay is
     /// taken, so a replay never holds a long session's events at once. The
-    /// turns before the one `from` falls in go unrendered; that one renders
-    /// from its start, its events before `from` dropped.
+    /// renderer starts at the last independent row group before `from`.
     pub fn events_from(
         &self,
         from: usize,
     ) -> impl Iterator<Item = FeedEvent> + Send + Sync + 'static {
         let mut offset = 0;
         let mut turns = Vec::new();
-        let mut skip = 0;
         for turn in &self.turns {
             let end = offset + turn.sent;
             if end > from {
-                if turns.is_empty() {
-                    skip = from - offset;
-                }
-                turns.push(Arc::clone(turn));
+                turns.push((Arc::clone(turn), from.saturating_sub(offset)));
             }
             offset = end;
         }
-        turns.into_iter().flat_map(turn_events).skip(skip)
+        let mut recent = self.recent.clone();
+        let mut left = turns.len();
+        turns.into_iter().flat_map(move |(turn, from)| {
+            left -= 1;
+            let hot = if left == 0 { recent.take() } else { None };
+            let start = turn.starts.partition_point(|start| start.sent <= from);
+            let start = turn.starts[..start].last().copied().unwrap_or_default();
+            let remaining = turn.sent - start.sent;
+            JoinedEvents::new(TurnEvents::at(turn, start, hot), remaining).skip(from - start.sent)
+        })
     }
 }
 

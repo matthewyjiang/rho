@@ -23,6 +23,11 @@ pub(super) use records::Span;
 mod items;
 #[path = "tree_projection.rs"]
 mod projection;
+pub(crate) use projection::DisplayPlan;
+pub use projection::DisplayRows;
+#[path = "tree_display.rs"]
+mod display;
+pub(crate) use display::{RowReader, SavedRow};
 #[path = "tree_restore.rs"]
 mod restore;
 pub(super) use restore::matching_messages;
@@ -45,7 +50,7 @@ use super::{SessionEngine, SessionIndexRecord, SessionOrigin, SessionSummary, Se
 /// Where a projected display row was saved: row `row` of node `node`, a
 /// compaction node's rows following its saved rows. Unique to one insertion
 /// even when the same text is saved twice, and the same on every load.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DisplayRowOrigin {
     pub node: NodeId,
     pub row: usize,
@@ -182,7 +187,7 @@ impl StoredCompactionFacts {
 
 /// A node as stored on disk, before resolving references in its display rows.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct SessionNode {
+pub(crate) struct SessionNode<T = StoredStateTransition> {
     pub(crate) id: NodeId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) parent_id: Option<NodeId>,
@@ -190,7 +195,7 @@ pub(crate) struct SessionNode {
     pub(crate) kind: SessionNodeKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) compaction_facts: Option<StoredCompactionFacts>,
-    pub(crate) transition: StoredStateTransition,
+    pub(crate) transition: T,
     #[serde(default)]
     pub(crate) display_messages: Vec<StoredDisplayRow>,
     /// The [`MessageKey`] of each display row a live turn showed under one,
@@ -251,28 +256,11 @@ impl SessionNode {
 
     /// Resolves stored rows against this node's own transition; `format`
     /// comes from the file header.
-    pub(crate) fn resolve_display(self, format: DisplayRowFormat) -> anyhow::Result<LoadedNode> {
-        let mut display_messages = StoredDisplayRow::resolve(
-            self.display_messages,
-            self.transition.model_messages(),
-            format,
-            &self.timestamp,
-            self.id.as_str(),
-        )?;
-        for (row, subagent) in self.display_subagents {
-            match display_messages.get_mut(row) {
-                Some(message) => message.subagent = Some(subagent),
-                None => {
-                    tracing::warn!(target: "rho_coding_agent::session::tree", row, "display subagent names no saved row")
-                }
-            }
-        }
-        super::display_marks::attach_user_marks(
-            &mut display_messages,
-            self.display_keys,
-            self.display_origins.into_vec(),
-            self.display_about.into_vec(),
-        );
+    pub(crate) fn resolve_display(
+        mut self,
+        format: DisplayRowFormat,
+    ) -> anyhow::Result<LoadedNode> {
+        let display_messages = self.resolve_rows(format, StoredStateTransition::model_messages)?;
         Ok(LoadedNode {
             id: self.id,
             parent_id: self.parent_id,
@@ -321,6 +309,8 @@ pub(crate) struct RestoredNode {
     record: LoadedNode,
     facts: NodeFacts,
     summary: DisplaySummary,
+    indexed: Option<Box<display::DisplayIndex>>,
+    display_record: std::sync::OnceLock<Arc<display::DisplayRecord>>,
 }
 
 impl RestoredNode {
@@ -382,6 +372,7 @@ pub struct SessionTreeFacts {
 pub struct SessionTree {
     nodes: HashMap<NodeId, RestoredNode>,
     pub(super) source: Option<Arc<Path>>,
+    released: usize,
     /// Session settings follow the newest save, not the selected branch.
     off_branch_metadata: Option<BTreeMap<String, String>>,
     children: HashMap<NodeId, Vec<NodeId>>,
@@ -932,6 +923,8 @@ impl SessionTree {
             id.clone(),
             RestoredNode {
                 summary,
+                indexed: None,
+                display_record: Default::default(),
                 span: None,
                 record: node,
                 facts,

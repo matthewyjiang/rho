@@ -107,7 +107,12 @@ impl Session {
     /// The session as a handoff from Rho's loop to an agent left it, if
     /// one did.
     pub fn handed_off(&self) -> anyhow::Result<Option<HandedOff>> {
-        self.with_session_tree(handed_off_in)
+        let tree =
+            self.with_session_tree(|tree| Ok(tree.latest_handoff()?.map(|_| tree.clone())))?;
+        tree.as_ref()
+            .map(handed_off_in)
+            .transpose()
+            .map(Option::flatten)
     }
 
     /// What runs the turns of the session saved under exactly `id` in

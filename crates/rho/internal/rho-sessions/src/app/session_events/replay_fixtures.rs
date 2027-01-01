@@ -40,7 +40,9 @@ pub(super) fn replay_stages(messages: &[Message]) -> (Vec<FeedEvent>, Vec<FeedEv
     let joined: Vec<_> = transcript.events().collect();
     assert_eq!(joined.len(), transcript.len());
     (
-        TurnEvents::new(Arc::clone(&transcript.turns[0])).collect(),
+        TurnEvents::new(Arc::clone(&transcript.turns[0]))
+            .map(Result::unwrap)
+            .collect(),
         joined,
     )
 }

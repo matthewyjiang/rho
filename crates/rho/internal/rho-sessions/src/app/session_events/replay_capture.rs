@@ -1,9 +1,13 @@
 //! Capture saved rows with the tools available when the turn ran.
 use super::{
     plan_entries, CallIds, Capture, Count, HashMap, McpToolNames, Message, Path, PlanEntry,
-    ProcessManager, ProjectedMessage, Replay, SavedTurn, SessionTools, TurnEntries, VecDeque,
+    ProcessManager, ProjectedMessage, Replay, ReplayStart, SavedTurn, SessionTools, TurnEntries,
+    VecDeque,
 };
-use crate::tools::ui::SurfaceHost;
+use crate::{
+    session::tree::{DisplayRows, SavedRow},
+    tools::ui::SurfaceHost,
+};
 use rho_sdk::tool::Tool;
 use std::sync::Arc;
 
@@ -42,6 +46,7 @@ impl SavedTurn {
             &ReplayTools::new(tools),
             ids,
             plan_entries(&tools.todo_state()),
+            /*display*/ None,
         )
     }
 
@@ -51,6 +56,7 @@ impl SavedTurn {
         tools: &ReplayTools,
         ids: &mut CallIds,
         plan: Vec<PlanEntry>,
+        display: Option<&DisplayRows>,
     ) -> Self {
         let mcp_tools = tools.mcp.clone();
         let mut results: HashMap<&str, VecDeque<&ProjectedMessage>> = HashMap::new();
@@ -75,21 +81,84 @@ impl SavedTurn {
         let mut replay = Replay::new(workspace, &mcp_tools, processes.clone());
         let mut count = Count::default();
         let mut entries = TurnEntries::default();
-        for row in rows {
+        // A provider can reuse a saved id. Only later results before its
+        // next open need this occurrence's card and accumulated output.
+        let mut final_results = vec![false; rows.len()];
+        let mut seen = std::collections::HashSet::new();
+        for (index, row) in rows.iter().enumerate().rev() {
+            let blocks = match &row.message {
+                Message::ToolResult(result) => {
+                    final_results[index] = seen.insert(result.id.as_str());
+                    continue;
+                }
+                Message::AbortedAssistant(assistant) => &assistant.content[..],
+                message => message.completed_assistant_content().unwrap_or_default(),
+            };
+            for block in blocks {
+                if let rho_sdk::model::ContentBlock::ToolCall(call) = block {
+                    seen.remove(call.id.as_str());
+                }
+            }
+        }
+        let mut starts = Vec::new();
+        for (index, row) in rows.iter().enumerate() {
             replay.row(row, &mut calls);
             count.take(replay.take_events());
             // A script's surfaces go before its result, which does not repeat
             // them, so no replay may start between the two.
             let settled = count.settled_at().filter(|_| replay.scripts.is_empty());
             entries.row(row.origin.as_ref(), settled);
+            if let Message::ToolResult(result) = &row.message {
+                if final_results[index] {
+                    replay.calls.remove(&result.id);
+                }
+            }
+            if let Some(sent) = settled.filter(|_| {
+                replay.calls.is_empty()
+                    && rows
+                        .get(index + 1)
+                        .is_some_and(|next| next.origin.is_some())
+            }) {
+                starts.push(ReplayStart {
+                    row: index + 1,
+                    call: calls.opened.len(),
+                    rendered: count.rendered,
+                    sent,
+                });
+            }
         }
         replay.finish(&plan);
         count.take(replay.take_events());
         count.finished_calls.finish(&mut count.ready);
         count.send_ready();
         entries.end(count.sent);
+        let recent = display
+            .filter(|display| display.final_group)
+            .and_then(|display| {
+                let last = &display.through.as_ref()?.node;
+                let start = rows
+                    .iter()
+                    .rposition(|row| {
+                        row.origin
+                            .as_ref()
+                            .is_some_and(|origin| &origin.node != last)
+                    })
+                    .map_or(0, |index| index + 1);
+                Some(Arc::from(&rows[start..]))
+            });
         Self {
-            rows: rows.to_vec(),
+            recent,
+            rows: rows
+                .iter()
+                .map(|row| match display {
+                    Some(display) => display.saved(row),
+                    None => SavedRow::Inline(Box::new(row.clone())),
+                })
+                .collect(),
+            first_message: count.first_message,
+            person: rows.iter().filter_map(super::newest::person_text).collect(),
+            starts,
+            final_results,
             workspace: workspace.to_owned(),
             mcp_tools,
             calls: calls.opened,

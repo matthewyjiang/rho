@@ -27,7 +27,6 @@ use super::{
     folder_check::{self, Presence},
     index::RootSpelling,
     layout::{self, SessionUnit},
-    loaded_history::active_display_from_tree,
     search_evidence::{self, Evidence, MESSAGE_BITS},
     search_refresh::{take_turn, turn_patience, turns_of},
     tree::ProjectedMessage,
@@ -862,7 +861,9 @@ impl Transcript {
                 omitted: 0,
             });
         }
-        let rows = with_tree_at(path, active_display_from_tree)?;
+        let rows = with_tree_at(path, super::tree::SessionTree::active_display_plan)?
+            .settled()?
+            .rows;
         // A load skips a last record still being written, which the index
         // reports as omitted until it ends.
         let torn = torn_tail(&mut reader.into_inner(), stamp.size)?;

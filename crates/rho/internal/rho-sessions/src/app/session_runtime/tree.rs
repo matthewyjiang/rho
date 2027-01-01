@@ -24,9 +24,7 @@ use crate::{
     prompt::model_prompts::ModelPromptProblem,
     session::{
         read_saved_tree,
-        tree::{
-            DisplayRowOrigin, MessageKey, NodeId, ProjectedMessage, SessionTreeItem, TreePrompts,
-        },
+        tree::{DisplayRowOrigin, DisplayRows, MessageKey, NodeId, SessionTreeItem, TreePrompts},
         workspace_checkpoint::WorkspaceCheckpointSummary,
         KeptByAgent, Session as StoredSession, TreeReader,
     },
@@ -84,7 +82,7 @@ impl SavedTree {
         &self,
         after: Option<DisplayRowOrigin>,
         reply: MessageKey,
-    ) -> anyhow::Result<Option<Vec<ProjectedMessage>>> {
+    ) -> anyhow::Result<Option<DisplayRows>> {
         let Some(reader) = self.0.get().cloned() else {
             return Ok(None);
         };

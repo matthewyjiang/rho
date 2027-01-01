@@ -1,8 +1,8 @@
 //! The saved rows that take over from a live stream on reset.
 use super::{CallState, LiveEvents, MessageKey, Path, SavedTurn, SessionTools};
 use crate::{
-    app::session_events::ReplayTools,
-    session::tree::{DisplayRowOrigin, ProjectedMessage},
+    app::session_events::{plan::plan_entries, ReplayTools},
+    session::tree::{DisplayRowOrigin, DisplayRows, ProjectedMessage},
 };
 
 impl LiveEvents {
@@ -68,15 +68,44 @@ impl LiveEvents {
         self.replayed_through.clone()
     }
 
-    pub fn replay_step(&mut self, rows: &[ProjectedMessage], tools: &ReplayTools) -> SavedTurn {
+    /// A suffix starting just after `replayed_through`, not the whole branch.
+    pub fn replay_saved(
+        &mut self,
+        display: &DisplayRows,
+        workspace: &Path,
+        tools: SessionTools<'_>,
+        replay: &ReplayTools,
+    ) -> Option<SavedTurn> {
+        if display.rows.is_empty() {
+            return None;
+        }
+        self.replayed_rows += display.rows.len();
+        self.replayed_through = display.through.clone();
+        Some(SavedTurn::render(
+            &display.rows,
+            workspace,
+            replay,
+            &mut self.replayed_ids,
+            if display.final_group {
+                plan_entries(&tools.todo_state())
+            } else {
+                Vec::new()
+            },
+            Some(display),
+        ))
+    }
+
+    pub fn replay_step(&mut self, display: &DisplayRows, tools: &ReplayTools) -> SavedTurn {
+        let rows = &display.rows;
         self.replayed_rows += rows.len();
-        self.replayed_through = rows.last().and_then(|row| row.origin.clone());
+        self.replayed_through = display.through.clone();
         SavedTurn::render(
             rows,
             &self.workspace,
             tools,
             &mut self.replayed_ids,
             Vec::new(),
+            Some(display),
         )
     }
 }

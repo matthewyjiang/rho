@@ -39,12 +39,11 @@ impl SavedTranscript {
         self.turns
             .iter()
             .rev()
-            .flat_map(|turn| turn.rows.iter().rev())
-            .filter_map(person_text)
+            .flat_map(|turn| turn.person.iter().rev().cloned())
     }
 }
 
-fn person_text(row: &ProjectedMessage) -> Option<String> {
+pub(super) fn person_text(row: &ProjectedMessage) -> Option<String> {
     let text = text_of(persons_blocks(row)?);
     (!text.trim().is_empty()).then_some(text)
 }

@@ -31,7 +31,7 @@ use crate::{
     config::Config,
     credential_store::AppCredentialStore,
     session::{
-        tree::{MessageKey, ProjectedMessage},
+        tree::{DisplayRowOrigin, DisplayRows, MessageKey},
         Session as StoredSession, SessionOrigin, SessionPersistence, SessionProvenance,
         SessionTarget,
     },
@@ -164,8 +164,18 @@ pub struct SavedHistory<'a> {
 
 impl<'a> SavedHistory<'a> {
     /// The rows a transcript shows, along the session's active branch.
-    pub fn display_rows(&self) -> anyhow::Result<Vec<ProjectedMessage>> {
+    pub fn display_rows(&self) -> anyhow::Result<Vec<crate::session::tree::ProjectedMessage>> {
         self.stored.active_display_history()
+    }
+
+    pub fn replay_groups(
+        &self,
+        after: Option<&DisplayRowOrigin>,
+    ) -> anyhow::Result<impl Iterator<Item = anyhow::Result<DisplayRows>>> {
+        Ok(crate::session::TreeReader::of(self.stored)
+            .feed_plan(after)?
+            .unwrap_or_default()
+            .groups())
     }
 
     /// The key of every keyed row the session saved, on every branch.

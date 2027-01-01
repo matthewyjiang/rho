@@ -134,7 +134,10 @@ impl SessionTree {
 
     /// The first user message `node` shows, any prompt, an image alone
     /// included, with its row.
-    fn first_prompt(node: &RestoredNode) -> Option<(usize, &StoredDisplayMessage)> {
+    pub(super) fn first_prompt(node: &RestoredNode) -> Option<(usize, &StoredDisplayMessage)> {
+        if let Some(index) = &node.indexed {
+            return index.prompt.as_ref().map(|(row, prompt)| (*row, prompt));
+        }
         node.shown_rows().find(|(_, stored)| {
             matches!(
                 stored.message.semantic(),
@@ -248,7 +251,7 @@ impl SessionTree {
                         // Whatever the model holds: a host that saves the
                         // session before its first prompt saves the system
                         // prompt with it.
-                        && node.shown_rows().next().is_none() =>
+                        && node.summary.count == 0 =>
                 {
                     SessionTreeItemContent::SessionStart
                 }

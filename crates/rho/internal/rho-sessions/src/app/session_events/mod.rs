@@ -67,7 +67,7 @@ pub use message_ids::user_message_id;
 pub(crate) use origins::is_resume_note;
 pub use origins::{unanswered_prompts, RESUME_NOTE, RESUME_NOTICE, SWITCH_NOTE, SWITCH_NOTICE};
 pub use plan::SentPlan;
-pub use replay::row_locations;
+pub use replay::{message_text, row_locations};
 pub use replay::{
     newest_fitting, past_turn_end, row_user_message_id, Boundary, NewestTurns, OwedSurfaces,
     ReplayTools, SavedSurfaces, SavedTranscript, SavedTurn, WholeSurfaces,

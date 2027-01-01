@@ -462,8 +462,7 @@ impl Session {
         self.with_session_tree(|tree| {
             Ok(tree
                 .nodes_in_storage_order()
-                .flat_map(|node| node.shown_rows())
-                .filter_map(|(_, row)| row.key.clone())
+                .flat_map(super::tree::RestoredNode::message_keys)
                 .collect())
         })
     }
@@ -484,7 +483,10 @@ impl Session {
     /// The display transcript loading this session now would replay, with
     /// where each row was saved.
     pub fn active_display_history(&self) -> anyhow::Result<Vec<super::tree::ProjectedMessage>> {
-        self.with_session_tree(super::loaded_history::active_display_from_tree)
+        Ok(self
+            .with_session_tree(SessionTree::active_display_plan)?
+            .settled()?
+            .rows)
     }
 
     fn prepare_selection(&self, target: &NodeId) -> anyhow::Result<Selection> {
@@ -849,11 +851,19 @@ pub(super) fn read_cached_tree<R>(
     path: &std::path::Path,
     visit: impl FnOnce(&SessionTree) -> anyhow::Result<R>,
 ) -> anyhow::Result<R> {
+    read_cached_tree_mut(cursor, path, |tree| visit(tree))
+}
+
+pub(super) fn read_cached_tree_mut<R>(
+    cursor: &std::sync::Mutex<AppendCursor>,
+    path: &std::path::Path,
+    visit: impl FnOnce(&mut SessionTree) -> anyhow::Result<R>,
+) -> anyhow::Result<R> {
     let mut cursor = cursor
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let tree = cursor.take_tree(path)?;
-    let result = visit(&tree);
+    let mut tree = cursor.take_tree(path)?;
+    let result = visit(&mut tree);
     cursor.keep_tree(tree);
     result
 }

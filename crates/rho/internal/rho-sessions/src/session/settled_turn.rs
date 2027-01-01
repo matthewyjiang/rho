@@ -149,7 +149,7 @@ impl TurnMark {
     }
 
     /// How the turn ended, when this is its final save.
-    fn settled(&self) -> Option<SettledTurn> {
+    pub(super) fn settled(&self) -> Option<SettledTurn> {
         Some(SettledTurn {
             end: self.turn_end?,
             took_ms: self.turn_ms,
@@ -183,23 +183,22 @@ impl From<TurnEnd> for SettledTurn {
 
 /// Notes on `rows`, which `tree` shows along the branch through node `last`,
 /// how each turn ended, on the turn's last row.
-pub(super) fn close_turns(
+pub(super) fn close_turns<'a>(
     rows: &mut [ProjectedMessage],
-    tree: &SessionTree,
-    last: &NodeId,
-) -> anyhow::Result<()> {
+    path: impl Iterator<Item = (&'a NodeId, &'a TurnMark, bool)>,
+) {
     let mut end = 0;
     // Where the rows of a turn that saved no end yet stop.
     let mut open = None;
-    for node in tree.path_to(last)? {
+    for (id, turn, continued) in path {
         // A node's rows are next to each other. One without an origin is a
         // result the load added for a call of the node before it.
         end += rows[end..]
             .iter()
-            .take_while(|row| row.origin.as_ref().is_none_or(|at| at.node == *node.id()))
+            .take_while(|row| row.origin.as_ref().is_none_or(|at| at.node == *id))
             .count();
-        let settled = node.turn().settled();
-        match (node.turn().turn_save, &settled) {
+        let settled = turn.settled();
+        match (turn.turn_save, &settled) {
             (Some(TurnSave::Step), _) => {}
             // An end without the mark is a whole turn's an older rho ran.
             (Some(TurnSave::Start), _) | (None, Some(_)) => cut_off(rows, open.take()),
@@ -211,16 +210,15 @@ pub(super) fn close_turns(
         } else {
             // One that goes on in another branch was not cut off here: the
             // conversation moved back into it.
-            open = (!goes_on(tree, node)).then_some(end);
+            open = (!continued).then_some(end);
         }
     }
     cut_off(rows, open);
-    Ok(())
 }
 
 /// Whether a save after `node`, on any branch of `tree`, is of the turn
 /// `node` was saved in.
-fn goes_on(tree: &SessionTree, node: &RestoredNode) -> bool {
+pub(super) fn goes_on(tree: &SessionTree, node: &RestoredNode) -> bool {
     tree.children(node.id())
         .iter()
         .filter_map(|child| tree.node(child))

@@ -12,13 +12,13 @@ use std::{
 use anyhow::Context as _;
 use rho_sdk::SessionSnapshot;
 
-use super::{NodeId, SessionEntry, SessionTree, StoredStateTransition};
+use super::{NodeId, SessionTree, StoredStateTransition};
 use crate::session::{
     snapshot_delta::SnapshotReplay,
     snapshot_refs::{self, HistoryRun},
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::session) struct Span {
     pub(super) offset: u64,
     pub(super) length: usize,
@@ -231,6 +231,15 @@ impl RecordReader {
         span: Span,
         id: &NodeId,
     ) -> anyhow::Result<super::SessionNode> {
+        self.read_as(path, span, id)
+    }
+
+    pub(super) fn read_as<T: serde::de::DeserializeOwned>(
+        &mut self,
+        path: &Path,
+        span: Span,
+        id: &NodeId,
+    ) -> anyhow::Result<super::SessionNode<T>> {
         let bytes = &mut self.bytes;
         let file = match &mut self.file {
             Some(file) => file,
@@ -242,13 +251,12 @@ impl RecordReader {
         bytes.resize(span.length, 0);
         file.read_exact(bytes)
             .context("could not read this part of the session")?;
-        match serde_json::from_slice(bytes).context("could not read this part of the session")? {
-            SessionEntry::Node { node } if node.id == *id => Ok(node),
-            SessionEntry::Node { .. }
-            | SessionEntry::SetLeaf { .. }
-            | SessionEntry::Session { .. } => {
-                anyhow::bail!("the session file changed while reading this part of its history")
-            }
-        }
+        let node: super::SessionNode<T> =
+            serde_json::from_slice(bytes).context("could not read this part of the session")?;
+        anyhow::ensure!(
+            node.id == *id,
+            "the session file changed while reading this part of its history"
+        );
+        Ok(node)
     }
 }

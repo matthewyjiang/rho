@@ -183,16 +183,19 @@ pub fn finished_call(message: &Message) -> Option<&str> {
 pub(super) fn attach_outputs(
     rows: &mut [(DisplayRowOrigin, StoredDisplayMessage)],
     outputs: &DisplayOutputs,
+    mut attached: impl FnMut(&DisplayRowOrigin, usize),
 ) {
-    for output in outputs {
+    for (index, output) in outputs.iter().enumerate() {
         let result = rows
             .iter_mut()
             .rev()
-            .map(|(_, row)| row)
-            .filter(|row| finished_call(&row.message) == Some(&output.call))
+            .filter(|(_, row)| finished_call(&row.message) == Some(&output.call))
             .nth(output.newer);
         match result {
-            Some(row) => row.output = Some(Arc::clone(output)),
+            Some((origin, row)) => {
+                row.output = Some(Arc::clone(output));
+                attached(origin, index)
+            }
             // Written by something other than a save; the card replays
             // without it.
             None => {

@@ -46,6 +46,31 @@ impl TreeReader {
         }
     }
 
+    pub(crate) fn feed_plan(
+        &self,
+        after: Option<&super::tree::DisplayRowOrigin>,
+    ) -> anyhow::Result<Option<super::tree::DisplayPlan>> {
+        let Some(cursor) = self.cursor.upgrade() else {
+            return Ok(None);
+        };
+        super::snapshot_store::read_cached_tree_mut(&cursor, &self.path, |tree| {
+            let Some(leaf) = tree.active_leaf_id() else {
+                return Ok(None);
+            };
+            let plan = tree.display_plan(leaf, after)?;
+            tree.release_display();
+            Ok(Some(plan))
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn feed_rows(
+        &self,
+        after: Option<&super::tree::DisplayRowOrigin>,
+    ) -> anyhow::Result<super::tree::DisplayRows> {
+        self.feed_plan(after)?.unwrap_or_default().settled()
+    }
+
     /// The summary of each workspace checkpoint the session took, in the
     /// order it took them.
     pub(crate) fn checkpoints(&self) -> anyhow::Result<Vec<WorkspaceCheckpointSummary>> {

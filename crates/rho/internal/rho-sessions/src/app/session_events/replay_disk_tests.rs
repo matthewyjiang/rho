@@ -1,0 +1,90 @@
+use std::fs;
+
+use super::{fixtures::call_block, SavedTranscript, SavedTurn};
+use crate::{
+    app::{
+        session_events::{CallIds, LiveEvents, ReplayTools},
+        session_runtime::NoTools,
+    },
+    session::{Session, TreeReader},
+};
+use rho_protocol::SessionEvent;
+use rho_sdk::model::{Message, ToolResult};
+
+// Covers: a page beginning after an earlier call must keep the ids and joined
+// results of a full attach. A replacement row must not appear under an old id,
+// nor make the rest of the page disappear.
+// Owner: saved transcript replay.
+#[test]
+fn each_cold_page_matches_the_attached_turn_and_survives_a_changed_record() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let session = Session::create_in_root(dir.path(), dir.path())?;
+    for message in [
+        Message::user_text("old prompt"),
+        Message::Assistant(vec![call_block("a")].into()),
+        Message::ToolResult(ToolResult::succeeded("a", "first").into()),
+        Message::assistant_text("between calls"),
+        Message::Assistant(vec![call_block("b")].into()),
+        Message::ToolResult(ToolResult::succeeded("b", "second").into()),
+        Message::assistant_text("latest reply"),
+    ] {
+        session.append_message(&message)?;
+    }
+    let tools = NoTools::new();
+    let mut live = LiveEvents::new(dir.path(), tools.view(), /*configured_window*/ None);
+    let reader = TreeReader::of(&session);
+    let rows = reader.feed_rows(/*after*/ None)?;
+    let mut attached = SavedTranscript::default();
+    attached.push(SavedTurn::capture(
+        &rows.rows,
+        dir.path(),
+        tools.view(),
+        &mut CallIds::default(),
+    ));
+    let mut cold = SavedTranscript::default();
+    cold.push(
+        live.replay_saved(
+            &rows,
+            dir.path(),
+            tools.view(),
+            &ReplayTools::new(tools.view()),
+        )
+        .unwrap(),
+    );
+    let expected: Vec<_> = attached.events().map(|event| event.event).collect();
+    for start in 0..expected.len() {
+        let page: Vec<_> = cold.events_from(start).map(|event| event.event).collect();
+        assert_eq!(page, expected[start..]);
+    }
+    assert_eq!(session.active_display_history()?, rows.rows);
+    session.append_message(&Message::user_text("new turn"))?;
+    let suffix = reader.feed_rows(live.replayed_through().as_ref())?;
+    assert_eq!(suffix.rows.len(), 1);
+    let bytes = fs::read_to_string(session.path())?;
+    fs::write(
+        session.path(),
+        bytes.replacen(
+            rows.rows[0].origin.as_ref().unwrap().node.as_str(),
+            rows.rows[1].origin.as_ref().unwrap().node.as_str(),
+            1,
+        ),
+    )?;
+    let events: Vec<_> = cold.events_from(0).map(|event| event.event).collect();
+    assert!(
+        matches!(&events[0],SessionEvent::Notice{text} if text.contains("no longer available"))
+    );
+    assert_eq!(events[1..], expected[1..]);
+
+    // A result that has changed its call id would open an extra orphan
+    // call, shifting the captured ids for every later call.
+    let old = serde_json::to_string(&rows.rows[2].message)?;
+    let changed = Message::ToolResult(ToolResult::succeeded("z", "first").into());
+    fs::write(
+        session.path(),
+        bytes.replace(&old, &serde_json::to_string(&changed)?),
+    )?;
+    let events: Vec<_> = cold.events_from(0).map(|event| event.event).collect();
+    assert!(matches!(&events[1], SessionEvent::Notice { .. }));
+    assert_eq!(events[2..], expected[2..]);
+    Ok(())
+}
