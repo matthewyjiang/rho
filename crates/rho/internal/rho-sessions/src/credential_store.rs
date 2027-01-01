@@ -402,10 +402,17 @@ fn save_backend(
         None => Config::default_path()?,
     };
     Config::edit(&path, |config| config.credential_store = Some(backend))?;
-    remember_config_path(&path);
-    activate(backend)?;
-    retire_legacy_policy(&path);
+    activate_saved_backend(backend, &path)?;
     Ok(path)
+}
+
+/// Open a choice already saved by the local setter or the daemon's settings
+/// store. An error here does not undo the saved choice.
+pub fn activate_saved_backend(backend: CredentialStoreBackend, path: &Path) -> anyhow::Result<()> {
+    remember_config_path(path);
+    activate(backend)?;
+    retire_legacy_policy(path);
+    Ok(())
 }
 
 /// Resolve and open the backend once for this process from config + env,
