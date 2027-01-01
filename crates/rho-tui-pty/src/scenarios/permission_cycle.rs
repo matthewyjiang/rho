@@ -162,7 +162,7 @@ pub(super) const QUEUED: Scenario = Scenario::new(
         },
         Step::AssertText("Bypass ·"),
         Step::Custom(assert_config_unchanged),
-        Step::Key(Key::Esc),
+        super::STOP_TURN,
         Step::WaitText {
             text: "Supervised ·",
             timeout: STREAM,

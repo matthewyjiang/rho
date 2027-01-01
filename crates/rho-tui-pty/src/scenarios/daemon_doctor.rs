@@ -80,7 +80,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_text("running, pid", SETTLE)?;
         harness.inject_key(&Key::Esc)?;
         harness.wait_for_text_gone("Extensions", SETTLE)?;
-        harness.inject_key(&Key::Esc)?;
+        harness.stop_turn()?;
         harness.wait_for_text("Type a message", STREAM)?;
         ensure!(
             harness.quit_with_exit_command()? == 0,

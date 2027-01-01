@@ -115,7 +115,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "handoff to openai/gpt-5.5 after this turn",
             timeout: SETTLE,
         },
-        Step::Key(Key::Esc),
+        super::STOP_TURN,
         Step::WaitText {
             text: "✓ handoff xai/grok-4.6 → openai/gpt-5.5",
             timeout: STREAM,

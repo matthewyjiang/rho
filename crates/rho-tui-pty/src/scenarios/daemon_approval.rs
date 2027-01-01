@@ -13,7 +13,7 @@ use crate::{
 use super::{daemon_resume::write_daemon_config_in_mode, DEFAULT_SIZE, SETTLE, STARTUP, STREAM};
 
 const ENV: &[(&str, &str)] = &[("OPENAI_API_KEY", "sk-test-matrix")];
-/// The idle composer's placeholder; a running turn shows `esc abort`.
+/// The idle composer's placeholder; a running turn shows `Esc twice to stop`.
 const IDLE_COMPOSER: &str = "Type a message";
 /// The approval prompt's title for the fixture's `write` call.
 const PROMPT_TITLE: &str = "write wants to write";

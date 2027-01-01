@@ -28,7 +28,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
     /*smoke*/ false,
 );
 
-/// The idle composer's placeholder; a running turn shows `esc abort`.
+/// The idle composer's placeholder; a running turn shows `Esc twice to stop`.
 const IDLE_COMPOSER: &str = "Type a message";
 
 /// Writes a file unless the turn runs in Plan mode.

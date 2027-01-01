@@ -37,7 +37,7 @@ const SPINNER_ACTIVITY_ANCHOR_STEPS: &[Step] = &[
     },
     Step::Custom(assert_activity_anchored_above_composer),
     Step::Phase("cancel"),
-    Step::Key(Key::Esc),
+    super::STOP_TURN,
     super::TURN_IDLE,
     Step::ExitCommand,
 ];
@@ -80,7 +80,7 @@ const SPINNER_ACTIVITY_JUMP_RAIL_STEPS: &[Step] = &[
     },
     Step::Custom(assert_activity_shares_rail_with_jump),
     Step::Phase("cancel"),
-    Step::Key(Key::Esc),
+    super::STOP_TURN,
     super::TURN_IDLE,
     Step::ExitCommand,
 ];

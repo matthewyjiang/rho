@@ -16,7 +16,7 @@ const GATE: &str = "gate";
 
 /// The empty composer's hint while a turn runs and no inline shell does.
 const ONLY_TURN_RUNS: Step = Step::WaitText {
-    text: "esc abort",
+    text: "Esc twice to stop",
     timeout: STREAM,
 };
 

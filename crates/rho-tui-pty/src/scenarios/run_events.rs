@@ -6,13 +6,12 @@ use anyhow::Result;
 
 use crate::{
     harness::PtyHarness,
-    keys::Key,
     scenario::{Scenario, Step},
 };
 
 use super::{DEFAULT_SIZE, SETTLE, STARTUP, STREAM};
 
-/// The idle composer's placeholder; a running turn shows `esc abort`.
+/// The idle composer's placeholder; a running turn shows `Esc twice to stop`.
 const IDLE_COMPOSER: &str = "Type a message";
 
 // Covers: a request the provider rate limited is retried, the retry's
@@ -103,7 +102,7 @@ const PROVIDER_OUTAGE_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Phase("cancel"),
-    Step::Key(Key::Esc),
+    super::STOP_TURN,
     Step::WaitText {
         text: IDLE_COMPOSER,
         timeout: SETTLE,

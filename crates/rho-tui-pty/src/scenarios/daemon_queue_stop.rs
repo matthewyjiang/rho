@@ -143,7 +143,7 @@ fn stop_with_messages_for_the_turn(runner: &ScenarioRunner) -> Result<()> {
     harness.type_text("typed since")?;
     wait_for_composer(harness, "typed since")?;
     harness.settle_plain_text_input();
-    harness.inject_key(&Key::Esc)?;
+    harness.stop_turn()?;
     wait_for_list(harness, HELD, &["hello later"])?;
     harness.wait_for_screen("both above what was typed", SETTLE, |screen| {
         let rows = screen.rows_text();
@@ -172,7 +172,7 @@ fn stop_and_send_another(sandbox: &Sandbox, harness: &mut PtyHarness) -> Result<
     harness.wait_for_text_gone(IMAGE, SETTLE)?;
     queue(harness, 2, "hello first")?;
     queue(harness, 3, "hello second")?;
-    harness.inject_key(&Key::Esc)?;
+    harness.stop_turn()?;
     let left = ["hello first", "hello second"];
     wait_for_list(harness, HELD, &left)?;
     wait_for_composer(harness, "hello picture")?;
@@ -190,6 +190,8 @@ fn stop_in_two_terminals(sandbox: &Sandbox, harness: &mut PtyHarness) -> Result<
     harness.set_phase("stop_in_two_terminals");
     let mut other = sandbox.resume()?;
     wait_for_list(&mut other, RUNS_ON, &["hello first", "hello second"])?;
+    harness.arm_stop()?;
+    other.arm_stop()?;
     harness.inject_key(&Key::Esc)?;
     other.inject_key(&Key::Esc)?;
     wait_for_list(harness, HELD, &["hello second"])?;
@@ -266,7 +268,7 @@ fn crash(runner: &ScenarioRunner, killed: Killed, at: CatchAt) -> Result<()> {
     let mut harness = sandbox.start_turn()?;
     queue(&mut harness, 1, "hello first")?;
     queue(&mut harness, 2, "hello second")?;
-    // Unlike quit_with_exit_command, do not send Esc: it stops the turn.
+    // Unlike quit_with_exit_command, leave the running composer alone.
     harness.submit_text("/exit")?;
     let code = harness.wait_for_exit(STARTUP)?;
     ensure!(code == 0, "the TUI exited with code {code}");
@@ -274,7 +276,7 @@ fn crash(runner: &ScenarioRunner, killed: Killed, at: CatchAt) -> Result<()> {
     let relay = Relay::catch(&sandbox.home, "rho/session/queue/remove", at)?;
     let mut harness = sandbox.resume()?;
     wait_for_list(&mut harness, RUNS_ON, &["hello first", "hello second"])?;
-    harness.inject_key(&Key::Esc)?;
+    harness.stop_turn()?;
     relay.wait_until_caught(STREAM.duration).map_err(|error| {
         harness.pump(SETTLE.duration);
         error.context(harness.screen().debug_dump())

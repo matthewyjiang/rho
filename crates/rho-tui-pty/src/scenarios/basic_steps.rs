@@ -17,7 +17,7 @@ pub(super) const CANCEL_AND_RESUBMIT_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Phase("cancel"),
-    Step::Key(Key::Esc),
+    super::STOP_TURN,
     Step::WaitText {
         text: "model interrupted",
         timeout: STREAM,
@@ -83,7 +83,7 @@ pub(super) const SCROLL_DURING_STREAM_STEPS: &[Step] = &[
     },
     Step::Phase("return_bottom"),
     Step::Key(Key::CtrlEnd),
-    Step::Key(Key::Esc),
+    super::STOP_TURN,
     Step::WaitText {
         text: "model interrupted",
         timeout: STREAM,

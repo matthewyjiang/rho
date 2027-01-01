@@ -68,7 +68,7 @@ fn run(harness: &mut PtyHarness) -> Result<()> {
     wait_for_composer(harness, command)?;
     harness.assert_screen_lacks(WARNING)?;
     harness.inject_key(&Key::Ctrl('c'))?;
-    harness.wait_for_text("esc abort", SETTLE)?;
+    harness.wait_for_text("Esc twice to stop", SETTLE)?;
 
     for key in [Key::Enter, Key::AltEnter] {
         for (lines, warning) in [
@@ -91,7 +91,7 @@ fn run(harness: &mut PtyHarness) -> Result<()> {
             harness.type_text("x")?;
             harness.wait_for_text_gone(warning, SETTLE)?;
             harness.inject_key(&Key::Ctrl('c'))?;
-            harness.wait_for_text("esc abort", SETTLE)?;
+            harness.wait_for_text("Esc twice to stop", SETTLE)?;
         }
         harness.set_phase(format!("{key:?} /config"));
         send(harness, &["/config"], &key)?;
@@ -114,7 +114,7 @@ fn run(harness: &mut PtyHarness) -> Result<()> {
         harness.inject_key(&Key::Enter)?;
         harness.wait_for_text(notice, SETTLE)?;
         harness.inject_key(&Key::Ctrl('c'))?;
-        harness.wait_for_text("esc abort", SETTLE)?;
+        harness.wait_for_text("Esc twice to stop", SETTLE)?;
     }
 
     harness.set_phase("a_template_written_since_startup");

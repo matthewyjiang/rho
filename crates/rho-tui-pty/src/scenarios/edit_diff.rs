@@ -43,7 +43,7 @@ const EDIT_DIFF_STEPS: &[Step] = &[
         text: "cancelled edit line",
         timeout: STREAM,
     },
-    Step::Key(crate::keys::Key::Esc),
+    super::STOP_TURN,
     Step::WaitText {
         text: "model interrupted",
         timeout: STREAM,
@@ -66,13 +66,13 @@ const EDIT_DIFF_STEPS: &[Step] = &[
         text: "Enter submit",
         timeout: STREAM,
     },
-    // The first Esc goes to the message box, the second stops the turn.
+    // Esc goes to the message box before the stop shortcut is available.
     Step::Key(crate::keys::Key::Esc),
     Step::WaitText {
-        text: "esc abort",
+        text: "Esc twice to stop",
         timeout: STREAM,
     },
-    Step::Key(crate::keys::Key::Esc),
+    super::STOP_TURN,
     Step::WaitText {
         text: "the turn withdrew the questions",
         timeout: STREAM,

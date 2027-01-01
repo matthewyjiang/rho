@@ -103,9 +103,8 @@ pub(super) struct StatusLineState {
     /// names the gap instead of a model the session cannot reach.
     signed_in: bool,
     not_saved: bool,
-    /// What a talk with the bot says here in place of the folder, which is
-    /// always the bot's own.
-    talk_hint: Option<String>,
+    /// A temporary key hint or chat controls in place of the folder.
+    hint: Option<Line<'static>>,
     /// Click target under the pointer; its fields paint with a hover lift.
     hovered: Option<StatusClick>,
 }
@@ -152,7 +151,7 @@ impl Default for StatusLineState {
             cache_warm: None,
             signed_in: true,
             not_saved: false,
-            talk_hint: None,
+            hint: None,
             hovered: None,
         }
     }
@@ -180,7 +179,7 @@ impl StatusLineState {
             cache_warm: None,
             signed_in: true,
             not_saved: false,
-            talk_hint: None,
+            hint: None,
             hovered: None,
         }
     }
@@ -326,9 +325,9 @@ impl StatusLine {
         }
     }
 
-    pub(super) fn update_talk_hint(&mut self, talk_hint: Option<String>) {
-        if self.state.talk_hint != talk_hint {
-            self.state.talk_hint = talk_hint;
+    pub(super) fn update_hint(&mut self, hint: Option<Line<'static>>) {
+        if self.state.hint != hint {
+            self.state.hint = hint;
             self.invalidate();
         }
     }
@@ -576,8 +575,8 @@ fn statusline_lines(
     let cwd_path = compact_cwd(&state.cwd);
     let (bottom_left, bottom_right) = pack_bottom_status(state, width);
     let (fields_row, hits) = status_fields_line(&bottom_left, &bottom_right, width, state.hovered);
-    let first_row = match &state.talk_hint {
-        Some(hint) => Line::styled(hint.clone(), Theme::dim()),
+    let first_row = match &state.hint {
+        Some(hint) => hint.clone(),
         None => render_cwd_row(
             &cwd_path,
             state.branch.as_deref(),

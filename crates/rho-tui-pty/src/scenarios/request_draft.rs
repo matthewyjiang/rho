@@ -169,7 +169,7 @@ pub(super) const QUESTION_ESC_SCENARIO: Scenario = Scenario::new(
             timeout: SETTLE,
         },
         Step::WaitText {
-            text: "esc abort",
+            text: "Esc twice to stop",
             timeout: SETTLE,
         },
         Step::AssertText("→ ● staging"),

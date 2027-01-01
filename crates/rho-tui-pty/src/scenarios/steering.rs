@@ -221,7 +221,7 @@ const CANCELLED_STEER_KEEPS_ATTACHMENTS_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Phase("cancel"),
-    Step::Key(Key::Esc),
+    super::STOP_TURN,
     Step::WaitTextGone {
         text: "STEER",
         timeout: STREAM,
@@ -292,7 +292,7 @@ const CANCEL_KEEPS_DELIVERED_STEER_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Phase("cancel"),
-    Step::Key(Key::Esc),
+    super::STOP_TURN,
     // Said once queued work is back in the composer.
     Step::WaitText {
         text: "model interrupted",
@@ -375,7 +375,7 @@ const QUEUE_FOLLOW_UP_DURING_TURN_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Phase("abort"),
-    Step::Key(Key::Esc),
+    super::STOP_TURN,
     Step::WaitText {
         text: "model interrupted",
         timeout: STREAM,

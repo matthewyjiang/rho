@@ -739,8 +739,7 @@ impl App {
     }
 
     fn refresh_statusline_state(&mut self) {
-        self.statusline
-            .update_talk_hint(self.info.runtime.bot_talk_hint());
+        self.statusline.update_hint(self.composer_status_hint());
         self.statusline
             .update_signed_in(self.setup_state().signed_in);
         if let Some(options) = &self.daemon_options {

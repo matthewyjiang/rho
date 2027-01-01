@@ -82,7 +82,7 @@ pub(super) const PERMISSION_MODE: Scenario = Scenario::new(
             timeout: SETTLE,
         },
         Step::AssertText("Bypass ·"),
-        Step::Key(Key::Esc),
+        super::STOP_TURN,
         Step::WaitText {
             text: "Supervised ·",
             timeout: STREAM,

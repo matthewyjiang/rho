@@ -31,7 +31,7 @@ const CARD_TAIL: &str = "· PR 1 is ready for review";
 const FROM: &str = "from session ";
 /// What clients see for rho's restart turn (`app::RESUME_NOTICE`).
 const RESUME_NOTICE: &str = "rho daemon restarted mid-turn; continuing the interrupted turn";
-/// The idle composer's placeholder; a running turn shows `esc abort`.
+/// The idle composer's placeholder; a running turn shows `Esc twice to stop`.
 const IDLE_COMPOSER: &str = "Type a message";
 
 /// The row of the sent message's card, which only a card draws: `↳ ` and

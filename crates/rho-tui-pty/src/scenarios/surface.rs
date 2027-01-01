@@ -257,7 +257,7 @@ const ABORT_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Phase("abort_then_send_the_draft"),
-    Step::Key(Key::Esc),
+    super::STOP_TURN,
     Step::WaitText {
         text: "interrupted",
         timeout: STREAM,
