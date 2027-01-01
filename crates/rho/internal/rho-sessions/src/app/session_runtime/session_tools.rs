@@ -47,6 +47,12 @@ impl<'a> SessionTools<'a> {
         Self(tools)
     }
 
+    pub(crate) fn registered(self) -> impl Iterator<Item = (String, Arc<dyn Tool>)> + 'a {
+        self.0
+            .unfiltered_names()
+            .zip(self.0.tools().iter().cloned())
+    }
+
     /// A view of `tools`, for host tests that have no runtime.
     #[cfg(any(test, feature = "test-support"))]
     pub fn of_tool_set_for_tests(tools: &'a AppToolSet) -> Self {

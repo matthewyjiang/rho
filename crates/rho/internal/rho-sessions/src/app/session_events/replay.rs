@@ -141,70 +141,9 @@ struct OpenedCall {
     process: Option<String>,
 }
 
-impl SavedTurn {
-    /// `rows`, a saved session's display rows (`SavedHistory::display_rows`),
-    /// as `tools` describe them now. Numbers their calls after those `ids`
-    /// has counted.
-    pub(super) fn capture(
-        rows: &[ProjectedMessage],
-        workspace: &Path,
-        tools: SessionTools<'_>,
-        ids: &mut CallIds,
-    ) -> Self {
-        let mcp_tools = tools.mcp_report().tool_names();
-        let plan = plan_entries(&tools.todo_state());
-        let mut results: HashMap<&str, VecDeque<&ProjectedMessage>> = HashMap::new();
-        for row in rows {
-            if let Message::ToolResult(result) = &row.message {
-                results
-                    .entry(result.id.as_str())
-                    .or_default()
-                    .push_back(row);
-            }
-        }
-        let mut calls = Capture {
-            tools,
-            ids,
-            results,
-            opened: Vec::new(),
-        };
-        // Rendering once, a row at a time, records the calls, finds the
-        // events no client can be sent and counts those it is, through
-        // `FinishedCalls`, without holding the events.
-        let processes = calls.tools.processes().cloned();
-        let mut replay = Replay::new(workspace, &mcp_tools, processes.clone());
-        let mut count = Count::default();
-        let mut entries = TurnEntries::default();
-        for row in rows {
-            replay.row(row, &mut calls);
-            count.take(replay.take_events());
-            // A script's surfaces go before its result, which does not repeat
-            // them, so no replay may start between the two.
-            let settled = count.settled_at().filter(|_| replay.scripts.is_empty());
-            entries.row(row.origin.as_ref(), settled);
-        }
-        replay.finish(&plan);
-        count.take(replay.take_events());
-        count.finished_calls.finish(&mut count.ready);
-        count.send_ready();
-        entries.end(count.sent);
-        Self {
-            rows: rows.to_vec(),
-            workspace: workspace.to_owned(),
-            mcp_tools,
-            calls: calls.opened,
-            processes,
-            plan,
-            rendered: count.rendered,
-            sent: count.sent,
-            sizes: count.sizes,
-            deferrable: count.deferrable,
-            surfaces: count.surfaces,
-            unencodable: count.unencodable,
-            entries,
-        }
-    }
-}
+#[path = "replay_capture.rs"]
+mod capture;
+pub use capture::ReplayTools;
 
 /// What capture counts as it renders a turn, without holding its events.
 #[derive(Default)]
@@ -404,7 +343,7 @@ trait CallSource {
 /// Opens calls as a turn saves: numbered after the session's earlier calls,
 /// with what the session's tools report for them now, recorded.
 struct Capture<'a> {
-    tools: SessionTools<'a>,
+    tools: &'a ReplayTools,
     ids: &'a mut CallIds,
     /// The saved results under each id, in the rows' order: those of the
     /// calls opened under the id, in theirs. They say what a call showed; one
@@ -417,7 +356,7 @@ impl CallSource for Capture<'_> {
     fn open(&mut self, saved: &str, call: Option<&model::ToolCall>) -> OpenedCall {
         let start = call
             .and_then(|call| {
-                let tool = self.tools.tool_named(&call.name)?;
+                let tool = self.tools.named.get(&call.name)?;
                 Some(tool.start_metadata(&call.arguments))
             })
             .unwrap_or_default();
@@ -430,11 +369,11 @@ impl CallSource for Capture<'_> {
             .filter(|call| showed && call.name == crate::tools::ui::TOOL_NAME)
             .and_then(|call| {
                 let request = SurfaceRequest::of_arguments(&call.arguments)?;
-                self.tools.surfaces()?.show(saved, &request).ok()
+                self.tools.surfaces.as_ref()?.show(saved, &request).ok()
             });
         let script_surfaces = result
             .and_then(|row| row.output.as_deref())
-            .zip(self.tools.surfaces())
+            .zip(self.tools.surfaces.as_ref())
             .map(|(output, host)| {
                 let shown = output.surfaces.iter();
                 shown.filter(|shown| host.restore(shown)).cloned().collect()
@@ -442,7 +381,7 @@ impl CallSource for Capture<'_> {
             .unwrap_or_default();
         let process = call
             .filter(|call| starts_process(&call.name, &call.arguments))
-            .and_then(|_| self.tools.processes()?.process_started_by(saved));
+            .and_then(|_| self.tools.processes.as_ref()?.process_started_by(saved));
         let opened = OpenedCall {
             id: self.ids.open(saved),
             start,

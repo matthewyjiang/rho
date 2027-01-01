@@ -53,6 +53,10 @@ impl Steers {
         }
     }
 
+    pub(super) fn all_shown(&self) -> bool {
+        self.applied_unseen.is_empty() && self.applied.is_empty()
+    }
+
     pub(super) fn take_applied(&mut self) -> Vec<FeedEvent> {
         std::mem::take(&mut self.applied)
     }

@@ -12,12 +12,13 @@ use serde::{Deserialize, Serialize};
 
 #[path = "tree_items.rs"]
 mod items;
+#[path = "tree_projection.rs"]
+mod projection;
 #[path = "tree_restore.rs"]
 mod restore;
 
 pub use items::{RowPrompt, SessionTreeItem, SessionTreeItemContent};
 
-use super::display_marks::attach_outputs;
 pub use super::display_marks::{
     finished_call, DisplayKeys, DisplayMarks, DisplayOutputs, DisplaySubagents, MessageKey,
     ShownOutput, ShownSurface, SubagentLink,
@@ -30,7 +31,6 @@ use super::persistence::{
 use super::settled_turn::{SettledTurn, TurnEnd, TurnMark};
 use super::snapshot_delta::StoredSnapshotDelta;
 use super::{SessionEngine, SessionIndexRecord, SessionOrigin, SessionSummary, SessionTarget};
-use crate::display_transcript::{DisplayRow, DisplayTranscript, COMPACTION_TITLE};
 
 /// Where a projected display row was saved: row `row` of node `node`, a
 /// compaction node's rows following its saved rows. Unique to one insertion
@@ -515,6 +515,14 @@ impl SessionTree {
     }
 
     pub(crate) fn path_to(&self, target_id: &NodeId) -> anyhow::Result<Vec<&RestoredNode>> {
+        self.path_back_to(target_id, /*through*/ None)
+    }
+
+    fn path_back_to(
+        &self,
+        target_id: &NodeId,
+        through: Option<&NodeId>,
+    ) -> anyhow::Result<Vec<&RestoredNode>> {
         let mut id = target_id;
         let mut path = Vec::new();
         loop {
@@ -527,6 +535,9 @@ impl SessionTree {
                 anyhow::bail!("session tree contains a cycle at node '{id}'");
             }
             path.push(node);
+            if Some(id) == through {
+                break;
+            }
             let Some(parent_id) = node.parent_id() else {
                 break;
             };
@@ -534,82 +545,6 @@ impl SessionTree {
         }
         path.reverse();
         Ok(path)
-    }
-
-    pub(crate) fn projected_display(
-        &self,
-        target_id: &NodeId,
-    ) -> anyhow::Result<Vec<StoredDisplayMessage>> {
-        Ok(self
-            .projected_display_rows(target_id)?
-            .into_iter()
-            .map(|(_, row)| row)
-            .collect())
-    }
-
-    /// [`Self::projected_display`] with the place each row was saved.
-    pub(crate) fn projected_display_rows(
-        &self,
-        target_id: &NodeId,
-    ) -> anyhow::Result<Vec<(DisplayRowOrigin, StoredDisplayMessage)>> {
-        let mut display = Vec::new();
-        for node in self.path_to(target_id)? {
-            let origin = |row| DisplayRowOrigin {
-                node: node.id().clone(),
-                row,
-            };
-            display.extend(
-                node.shown_rows()
-                    .map(|(row, message)| (origin(row), message.clone())),
-            );
-            attach_outputs(&mut display, &node.record.display_outputs);
-            if node.kind() == SessionNodeKind::Compaction {
-                let row = match node.compaction_facts() {
-                    Some(facts) => match &facts.handoff {
-                        Some(handoff) => DisplayRow::Handoff {
-                            counts: facts.counts(),
-                            handoff: handoff.clone(),
-                        },
-                        None => DisplayRow::Compaction(facts.counts()),
-                    },
-                    // A node saved before compactions kept their facts has
-                    // too few counts for a compaction row: a notice says
-                    // what it knows.
-                    None => DisplayRow::Notice(
-                        match (
-                            node.facts().compaction.last_previous_tokens(),
-                            node.facts().compaction.last_current_tokens(),
-                        ) {
-                            (Some(previous), Some(current)) => format!(
-                                "{COMPACTION_TITLE}\n{previous} → {current} estimated tokens"
-                            ),
-                            _ => COMPACTION_TITLE.to_owned(),
-                        },
-                    ),
-                };
-                let updated = node
-                    .compaction_facts()
-                    .and_then(|facts| facts.instructions.as_ref())
-                    .map(|_| DisplayRow::InstructionsUpdated);
-                let first = node.record.display_messages.len();
-                display.extend(
-                    [row]
-                        .into_iter()
-                        .chain(updated)
-                        .enumerate()
-                        .map(|(index, row)| {
-                            (
-                                origin(first + index),
-                                StoredDisplayMessage::new(
-                                    node.record.timestamp.clone(),
-                                    DisplayTranscript(vec![row]).display_message(),
-                                ),
-                            )
-                        }),
-                );
-            }
-        }
-        Ok(display)
     }
 
     pub(crate) fn facts(&self) -> SessionTreeFacts {

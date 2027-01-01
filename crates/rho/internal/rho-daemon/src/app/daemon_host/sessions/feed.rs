@@ -3,9 +3,9 @@
 //! buffer a client reattaching with its cursor resumes from.
 //!
 //! A client that attaches without a usable cursor gets a reset: the
-//! session's saved transcript, as wire events, then the turn in progress
+//! session's saved transcript, as wire events, then the unsaved part of the turn
 //! from the buffer. The feed keeps that transcript itself, extended with
-//! each turn's saved rows as the turn saves, so an attach never waits for
+//! completed steps and finished turns, so an attach never waits for
 //! the turn that holds the session's runtime. It keeps the rows, which
 //! share their content with the session's history, and renders their
 //! events for each reset ([`SavedTranscript`]). The transcript and the point
@@ -40,7 +40,7 @@
 //! that was never told its activity, as a subagent run's, reports none.
 //!
 //! A reset's transcript events carry seq 0, except the last, which carries
-//! the seq the turn in progress began after. A client's cursor is the
+//! the seq just before the live tail. A client's cursor is the
 //! highest seq it has seen, so one that detaches partway through a
 //! transcript holds no cursor past 0 and resets again.
 //!
@@ -103,14 +103,13 @@ struct FeedState {
     /// The seq of the last event sent; `Seq(0)` before the first.
     last: Seq,
     buffer: ReplayBuffer,
-    /// The seq the turn in progress began after. Events after it are the
-    /// turn's; the transcript holds everything up to it.
+    /// Last seq covered by the transcript. A reset sends the buffer after it.
     turn_start: Seq,
     /// Whether the buffer evicted events of the turn in progress.
     turn_start_evicted: bool,
     /// The session's saved transcript, up to `turn_start`.
     transcript: SavedTranscript,
-    /// The transcript's last entry, from when it last grew until the next
+    /// The transcript's last entry, from when the turn ended until the next
     /// event carries it: a client that followed the turn live has shown
     /// everything saved through it once it has the events before that one.
     entry_stamp: Option<EntryId>,
@@ -171,6 +170,9 @@ struct FeedState {
     /// transcript: no saved row holds usage, and the turn in progress
     /// replays its own.
     saved_usage: FeedUsage,
+    /// Plan updates since the turn began and the state at the last step split.
+    turn_plan: Option<Vec<wire::PlanEntry>>,
+    step_state: Vec<wire::SessionEvent>,
     /// Whether the session is settled, as the last activity event sent it;
     /// `None` until the first.
     activity: Option<wire::SessionActivity>,
@@ -324,6 +326,8 @@ impl Feed {
                 pull_requests: wire::SessionPullRequests::default(),
                 usage: Default::default(),
                 saved_usage: Default::default(),
+                turn_plan: None,
+                step_state: Vec::new(),
                 activity: None,
                 browser: None,
                 suggestion: Default::default(),
@@ -565,6 +569,8 @@ impl Feed {
         state.save(saved);
         state.turn_start = state.last;
         state.turn_start_evicted = false;
+        state.turn_plan = None;
+        state.step_state.clear();
         state.saved_usage = state.usage;
         state.buffer.turns_saved();
     }
@@ -598,6 +604,8 @@ impl Feed {
         state.last = Seq(0);
         state.turn_start = Seq(0);
         state.turn_start_evicted = false;
+        state.turn_plan = None;
+        state.step_state.clear();
         // The moved conversation's usage arrives as a live event.
         state.saved_usage = Default::default();
         for subscriber in std::mem::take(&mut state.subscribers) {
@@ -883,6 +891,7 @@ impl FeedState {
                     timeout.start(*deadline_ms);
                 }
             }
+            wire::SessionEvent::Plan { entries } => self.turn_plan = Some(entries.clone()),
             wire::SessionEvent::TitleChanged { title } => self.title = Some(title.clone()),
             wire::SessionEvent::UserMessage { content, .. } if self.first_message.is_none() => {
                 self.first_message = message_name(content);
@@ -929,6 +938,10 @@ impl FeedState {
         }
     }
 }
+
+#[path = "feed_steps.rs"]
+mod steps;
+pub(super) use steps::Steps;
 
 #[path = "feed_buffer.rs"]
 mod buffer;

@@ -80,6 +80,13 @@ impl ReplayBuffer {
         newest
     }
 
+    /// Whether every event after `seq` through the latest one is still here.
+    pub(super) fn covers(&self, seq: Seq, last: Seq) -> bool {
+        self.events
+            .front()
+            .map_or(seq == last, |first| seq.0 + 1 >= first.event.seq.0)
+    }
+
     pub(super) fn events(&self) -> impl DoubleEndedIterator<Item = &StreamEvent> {
         self.events.iter().map(|buffered| &buffered.event)
     }

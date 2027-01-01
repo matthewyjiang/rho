@@ -7,7 +7,10 @@ use rho_providers::model::{ContentBlock, Message, ToolResult};
 use super::{
     persistence::{parse_timestamp, StoredDisplayMessage},
     settled_turn::close_turns,
-    tree::{DisplayRowOrigin, LoadedNode, NodeId, ProjectedMessage, RestoredNode, SessionTree},
+    tree::{
+        DisplayRowOrigin, LoadedNode, MessageKey, NodeId, ProjectedMessage, RestoredNode,
+        SessionTree,
+    },
 };
 
 /// The active leaf's model history, with placeholders for interrupted tool
@@ -67,6 +70,47 @@ pub(in crate::session) fn display_through(
     );
     close_turns(&mut messages, tree, last)?;
     Ok(messages)
+}
+
+/// Unlike a reload, a running turn must not invent results for unfinished
+/// calls. Keep the whole group live until its results have been saved.
+impl super::TreeReader {
+    pub(crate) fn before_reply(
+        &self,
+        after: Option<&DisplayRowOrigin>,
+        reply: &MessageKey,
+    ) -> anyhow::Result<Option<Vec<ProjectedMessage>>> {
+        self.with_tree(|tree| {
+            let Some(leaf) = tree.active_leaf_id() else {
+                return Ok(None);
+            };
+            let mut rows = tree.project_since(leaf, after)?;
+            let Some(end) = rows
+                .iter()
+                .position(|(_, row)| row.key.as_ref() == Some(reply))
+            else {
+                return Ok(None);
+            };
+            rows.truncate(end);
+            let mut results = std::collections::HashSet::new();
+            for (_, row) in rows.iter().rev() {
+                if let Message::ToolResult(result) = &row.message {
+                    results.insert(result.id.as_str());
+                } else if completed_tool_call_ids(&row.message).any(|id| !results.remove(id)) {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(
+                rows.into_iter()
+                    .map(|(origin, row)| ProjectedMessage {
+                        in_turn: true,
+                        ..projected_row(origin, row)
+                    })
+                    .collect(),
+            ))
+        })
+        .map(Option::flatten)
+    }
 }
 
 /// The rows saved in `node` alone, without what the nodes around it add.

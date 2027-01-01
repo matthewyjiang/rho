@@ -174,6 +174,12 @@ impl MessageStream {
         })
     }
 
+    /// Before the second and later requests a refusal can no longer roll back the prompt.
+    pub(super) fn next_reply(&self) -> Option<MessageKey> {
+        let keys = self.keys.as_ref()?;
+        (self.steps > 0).then(|| keys.reply(self.steps + 1))
+    }
+
     /// The key of the reply under way, when its saves key it as shown.
     fn reply(&self) -> Option<MessageKey> {
         let keys = self.keys.as_ref()?;

@@ -10,6 +10,7 @@ use super::{
     super::{
         super::jobs::TurnEnd,
         cost,
+        feed::Steps,
         inputs::{Asker, Inputs},
         options::available_auths,
         prompt_keys::PromptMessage,
@@ -65,6 +66,7 @@ pub(in crate::app::daemon_host::sessions) struct DaemonView {
     waited: bool,
     /// Whether the turn's end is recorded.
     ended: bool,
+    steps: Option<Steps>,
 }
 
 impl DaemonView {
@@ -84,6 +86,7 @@ impl DaemonView {
             prompt: None,
             waited: false,
             ended: false,
+            steps: None,
         }
     }
 
@@ -407,6 +410,11 @@ impl DaemonView {
                 Some(event) => event,
                 None => break,
             };
+            if let (SessionEvent::Run(RunEvent::StepStarted { .. }), Some(steps)) =
+                (&event, &mut self.steps)
+            {
+                steps.advance(&self.session).await;
+            }
             let wire = {
                 let mut live = self.session.live();
                 let mut wire = live.map(&event);
@@ -489,6 +497,7 @@ impl TurnView for DaemonView {
         &'v mut self,
         runtime: &SessionRuntime,
     ) -> (TurnIo, impl Future<Output = ()> + Send + use<'v>) {
+        self.steps = Some(Steps::new(runtime.tools()));
         let (events, event_receiver) = mpsc::unbounded_channel();
         let (control_sender, control) = mpsc::unbounded_channel();
         (

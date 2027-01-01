@@ -42,6 +42,13 @@ impl Service for Serving {
         unreachable!("the test lists no jobs")
     }
 
+    async fn attach_session_query(
+        &self,
+        query: wire::SessionAttachQuery,
+    ) -> Result<(wire::SessionAttachAnswer, wire::Subscription), RpcError> {
+        self.0.attach(query).await
+    }
+
     async fn answer_prompt_query(
         &self,
         query: SessionPromptQuery,
@@ -72,6 +79,10 @@ impl SettingsService for Serving {}
 
 /// A person's client, connected to `sessions`.
 pub(super) async fn connect_person(sessions: &Arc<Sessions>) -> Client {
+    connected(sessions).await.0
+}
+
+pub(super) async fn connected(sessions: &Arc<Sessions>) -> (Client, wire::Notifications) {
     let (stream, served) = tokio::io::duplex(1 << 20);
     let info = DaemonInfo {
         version: "test".into(),
@@ -86,5 +97,6 @@ pub(super) async fn connect_person(sessions: &Arc<Sessions>) -> Client {
         name: "sessions-test".into(),
         version: "0".into(),
     });
-    Client::handshake(stream, hello).await.unwrap().0
+    let (client, events, _) = Client::handshake(stream, hello).await.unwrap();
+    (client, events.with_session_event_envelopes())
 }

@@ -176,15 +176,10 @@ impl FeedState {
     /// every event after it is still buffered. Seq 0 is not a point: a
     /// client holding it may have stopped partway through a transcript.
     fn resumes(&self, cursor: &Cursor) -> bool {
-        let oldest = self
-            .buffer
-            .events()
-            .next()
-            .map_or(Seq(self.last.0 + 1), |event| event.seq);
         cursor.stream == self.stream
             && cursor.seq > Seq(0)
             && cursor.seq <= self.last
-            && cursor.seq.0 + 1 >= oldest.0
+            && self.buffer.covers(cursor.seq, self.last)
     }
 
     fn buffered_after(&self, seq: Seq) -> Vec<StreamEvent> {
@@ -224,9 +219,9 @@ impl FeedState {
     /// The agent, what the sessions this one starts open with, what runs
     /// the session and what it can do, if the feed knows, the options its
     /// runtime's agent opens it with, for another runtime than rho's, the
-    /// saved `transcript` from its `from`th event, and the usage as of the last
-    /// save, at seq 0 but the last event, which carries the point the turn
-    /// in progress began after, then `tail`, the turn's buffered events; and the
+    /// saved `transcript` from its `from`th event, and the usage, plan and state at the split,
+    /// at seq 0 but the last event, which carries the point `tail` starts
+    /// after, then `tail`, the turn's remaining buffered events; and the
     /// transcript's boundaries from `from` on, counted from the replay's
     /// first event. No saved row holds the agent, that choice, or usage, so
     /// without them a client that resets would not know the agent or the
@@ -257,7 +252,8 @@ impl FeedState {
             .runtime_options
             .clone()
             .map(|options| wire::SessionEvent::RuntimeOptions { options });
-        let usage = self.saved_usage.events();
+        let mut at_split = self.saved_usage.events();
+        at_split.extend(self.step_state.iter().cloned());
         let persistent =
             self.persistent_reasoning
                 .map(|enabled| wire::SessionEvent::PersistentReasoning {
@@ -270,8 +266,10 @@ impl FeedState {
             + usize::from(runtime_options.is_some());
         // The boundary at the transcript's end goes on the event after it.
         let stamps = shifted(&self.transcript, from..self.transcript.len() + 1, state);
-        let numbered =
-            state + (self.transcript.len() - from) + usize::from(evicted.is_some()) + usage.len();
+        let numbered = state
+            + (self.transcript.len() - from)
+            + usize::from(evicted.is_some())
+            + at_split.len();
         let turn_start = self.turn_start;
         let len = numbered + tail.len();
         let events = [agent, started]
@@ -283,7 +281,7 @@ impl FeedState {
             .map(FeedEvent::from)
             .chain(transcript)
             .chain(evicted.map(FeedEvent::from))
-            .chain(usage.into_iter().map(FeedEvent::from))
+            .chain(at_split.into_iter().map(FeedEvent::from))
             .enumerate()
             .map(move |(index, event)| {
                 let seq = if index + 1 == numbered {
