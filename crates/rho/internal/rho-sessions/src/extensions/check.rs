@@ -36,6 +36,7 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
         ),
         secrets: Default::default(),
         preview: Some(preview.clone()),
+        notices: Default::default(),
     });
     bounded(move |deadline| {
         let source = inventory::source(&path)?;

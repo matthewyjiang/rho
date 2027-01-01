@@ -78,6 +78,7 @@ fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
     let status = match entry.status {
         rho_sessions::extensions::Status::Enabled => "enabled",
         rho_sessions::extensions::Status::Disabled => "disabled",
+        rho_sessions::extensions::Status::NeedsApproval => "needs approval again",
         rho_sessions::extensions::Status::Changed => "changed since you enabled it",
     };
     // A project's declaration can contain terminal controls or fake prompt lines.

@@ -18,6 +18,7 @@ pub enum Status {
     Disabled,
     Enabled,
     Changed,
+    NeedsApproval,
 }
 
 #[derive(Clone, Copy)]
@@ -49,13 +50,19 @@ pub(super) fn inspect(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
         if entry.error.is_some() {
             continue;
         }
-        if entry.grant.is_file() {
-            entry.status = Status::Changed;
-        }
+        let grant = fs::read(&entry.grant).ok();
+        let approved = grant
+            .as_deref()
+            .and_then(|bytes| Grant::approved_digest(entry.scope, bytes));
+        entry.status = match (&grant, approved) {
+            (None, _) => Status::Disabled,
+            (Some(_), None) => Status::NeedsApproval,
+            (Some(_), Some(_)) => Status::Changed,
+        };
         match entry.read() {
             Ok((digest, definition)) => {
-                if let Ok(bytes) = fs::read(&entry.grant) {
-                    if Grant::allows(entry.scope, &bytes, &digest) {
+                if let Some(bytes) = grant {
+                    if approved == Some(digest) {
                         entry.status = Status::Enabled;
                     } else {
                         entry.review = Some(Grant::review(&bytes, &definition));

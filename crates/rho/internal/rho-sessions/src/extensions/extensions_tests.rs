@@ -226,6 +226,7 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
     );
     // Replacing a grant must take effect even when its module is still cached.
     fs::write(&entry().grant, br#"["experimental-1",[],[]]"#).unwrap();
+    assert_eq!(entry().status, Status::NeedsApproval);
     assert!(matches!(entry().review, Some(super::Review::Unpinned)));
     let old = invoke().await.unwrap();
     assert_eq!(old.process_result().unwrap().stdout(), "first");
@@ -255,6 +256,13 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
     let refused = invoke().await.unwrap();
     assert_eq!(refused.process_result().unwrap().stdout(), "first");
     assert_eq!(refused.presentation().presentation_notices().len(), 1);
+    set_enabled(&entry(), /*enabled*/ true).unwrap();
+    fs::write(&file, format!("{HEADER}{rewrite}")).unwrap();
+    for count in [1, 0] {
+        let output = invoke().await.unwrap();
+        assert_eq!(output.process_result().unwrap().stdout(), "first");
+        assert_eq!(output.presentation().presentation_notices().len(), count);
+    }
     for (body, expected) in [
         ("def before_command(cmd):\n    return note('wrong phase')", "first"),
         ("def before_command(cmd):\n    return run(['not-declared'], timeout = 1)", "first"),
@@ -510,4 +518,31 @@ exit 3
             .stdout(),
         "original"
     );
+}
+
+// Covers: removing a log permission must not remove a valid model note.
+// Owner: live and sample evaluations through the command extension host.
+#[tokio::test]
+async fn undeclared_log_is_diagnosed_without_suppressing_the_live_note() {
+    let root = tempfile::tempdir().unwrap();
+    let hooks = hooks(root.path(), "def after_command(cmd, result):\n    append_log('events', [{}])\n    return note('summary')\n");
+    let host = ToolHost::builder()
+        .workspace(Workspace::new(root.path()).unwrap())
+        .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+        .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(hooks)))
+        .build()
+        .unwrap();
+    let output = host
+        .invoke(ToolHostCall::new("bash", json!({"command":"true"})))
+        .await
+        .unwrap();
+    assert!(output.content().starts_with("[summary]\n"));
+    assert_eq!(output.presentation().presentation_notices().len(), 1);
+    assert!(check(
+        &root.path().join("extensions/demo.star"),
+        "true".into(),
+        CommandResult::exited(/*output_bytes*/ 0, /*failed*/ false)
+    )
+    .await
+    .is_err());
 }

@@ -166,10 +166,6 @@ fn api(builder: &mut GlobalsBuilder) {
     ) -> anyhow::Result<NoneType> {
         let call = guest(eval)?;
         ensure!(call.result.is_some(), "append_log needs after_command");
-        ensure!(
-            !call.script.definition.writes.is_empty(),
-            "append_log needs a declared log directory"
-        );
         let mut text = String::new();
         let limit = EngineLimits::default().max_heap_bytes;
         for value in ListRef::from_value(records)
@@ -341,6 +337,10 @@ impl Loaded {
         // write must not suppress it or turn it into an invocation failure.
         let log_error = match (call.log.get(), &call.input.preview) {
             (Some(log), Some(preview)) => {
+                ensure!(
+                    !call.script.definition.writes.is_empty(),
+                    "append_log needs a declared log directory"
+                );
                 log::validate_directory(&log.directory)?;
                 let _ = preview.log.set(log.directory.clone());
                 None

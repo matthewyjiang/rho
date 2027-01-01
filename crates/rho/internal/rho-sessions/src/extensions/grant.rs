@@ -28,11 +28,15 @@ impl Grant {
         }
     }
 
-    pub fn allows(scope: Scope, bytes: &[u8], digest: &[u8; 32]) -> bool {
+    pub fn approved_digest(scope: Scope, bytes: &[u8]) -> Option<[u8; 32]> {
         // Earlier project grants were the raw digest; user grants were not
         // bound to source and must never authorize a command.
-        (matches!(scope, Scope::Project) && bytes == digest)
-            || serde_json::from_slice::<Self>(bytes).is_ok_and(|grant| grant.digest == *digest)
+        if matches!(scope, Scope::Project) && bytes.len() == 32 {
+            return bytes.try_into().ok();
+        }
+        serde_json::from_slice::<Self>(bytes)
+            .ok()
+            .map(|grant| grant.digest)
     }
 
     pub fn review(bytes: &[u8], definition: &Definition) -> Review {

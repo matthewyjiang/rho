@@ -23,10 +23,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, LazyLock, Mutex, Once, Weak,
-    },
+    sync::{Arc, LazyLock, Mutex, Once, Weak},
     time::Instant,
 };
 
@@ -45,7 +42,12 @@ struct Source {
     entry: Entry,
     current: Arc<Cache>,
     warned: Once,
-    reported_change: AtomicBool,
+    reported_change: Mutex<Option<Pause>>,
+}
+#[derive(PartialEq, Eq)]
+struct Pause {
+    approved: Option<[u8; 32]>,
+    current: [u8; 32],
 }
 type Cache = Mutex<Option<Version>>;
 type Sources = HashMap<(PathBuf, PathBuf), Weak<Cache>>;
@@ -78,11 +80,11 @@ impl Source {
             entry,
             current,
             warned: Once::new(),
-            reported_change: AtomicBool::new(false),
+            reported_change: Mutex::default(),
         })
     }
 
-    fn load(&self) -> Result<Option<Arc<Loaded>>> {
+    fn load(&self, notices: &Mutex<Vec<String>>) -> Result<Option<Arc<Loaded>>> {
         let mut current = self
             .current
             .lock()
@@ -91,10 +93,29 @@ impl Source {
         let source = inventory::source(&self.entry.path)?;
         let digest = Sha256::digest(source.as_bytes()).into();
         let grant = fs::read(&self.entry.grant)?;
-        if !grant::Grant::allows(self.entry.scope, &grant, &digest) {
-            return Ok(None);
+        let approved = grant::Grant::approved_digest(self.entry.scope, &grant);
+        {
+            let mut last = self.reported_change.lock().unwrap();
+            if approved != Some(digest) {
+                // A new approval and a second edit can both occur between calls.
+                let pause = Pause {
+                    approved,
+                    current: digest,
+                };
+                if last.as_ref() != Some(&pause) {
+                    let id = self.entry.id.escape_debug();
+                    let reason = if approved.is_some() {
+                        "it changed since you enabled it"
+                    } else {
+                        "its earlier approval did not cover the exact file"
+                    };
+                    notices.lock().unwrap().push(format!("extension {id} is off because {reason}; run `rho extensions enable {id}` to review and approve it"));
+                    *last = Some(pause);
+                }
+                return Ok(None);
+            }
+            *last = None;
         }
-        self.reported_change.store(false, Ordering::Relaxed);
         if let Some(version) = current.as_ref().filter(|v| v.digest == digest) {
             return Ok(Some(version.script.clone()));
         }
@@ -130,6 +151,7 @@ struct Extensions {
     secrets: SecretFilter,
 }
 struct Invocation {
+    notices: Mutex<Vec<String>>,
     preview: Option<Arc<check::Preview>>,
     command: CommandInput,
     secrets: SecretFilter,
@@ -143,7 +165,6 @@ struct Completion {
     input: Arc<Invocation>,
     text: String,
     callbacks: Vec<Pinned>,
-    notices: Mutex<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -183,10 +204,10 @@ impl CommandHooks for Extensions {
                 input: Arc::new(Invocation {
                     command: input,
                     preview: None,
+                    notices: Mutex::default(),
                     secrets: self.secrets.clone(),
                 }),
                 callbacks: Vec::new(),
-                notices: Mutex::default(),
             };
             let inventory = self.files.clone();
             let files = match bounded(move |_| inventory.current()).await {
@@ -201,7 +222,7 @@ impl CommandHooks for Extensions {
                 let input = completion.input.clone();
                 let command = completion.text.clone();
                 let result = bounded(move |deadline| {
-                    let Some(script) = file.load()? else {
+                    let Some(script) = file.load(&input.notices)? else {
                         return Ok(None);
                     };
                     let change = script.invoke(
@@ -222,13 +243,8 @@ impl CommandHooks for Extensions {
                             changed,
                         });
                     }
-                    Ok(None) => {
-                        if !source.reported_change.swap(true, Ordering::Relaxed) {
-                            let id = source.entry.id.escape_debug();
-                            completion.notices.lock().unwrap().push(format!("extension {id} is off because it changed since you enabled it; run `rho extensions enable {id}` to review it"));
-                        }
-                    }
-                    Err(error) => source.warn(&completion.notices, Issue::Skipped(error)),
+                    Ok(None) => {}
+                    Err(error) => source.warn(&completion.input.notices, Issue::Skipped(error)),
                 }
             }
             CommandPlan::new(completion.text.clone(), Box::new(completion))
@@ -253,17 +269,17 @@ impl AfterCommand for Completion {
                     Ok(reply) => {
                         notes.extend(reply.text);
                         if let Some(error) = reply.log_error {
-                            pin.source.warn(&self.notices, Issue::Log(error));
+                            pin.source.warn(&self.input.notices, Issue::Log(error));
                         }
                     }
-                    Err(error) => pin.source.warn(&self.notices, Issue::Skipped(error)),
+                    Err(error) => pin.source.warn(&self.input.notices, Issue::Skipped(error)),
                 }
             }
             notes
         })
     }
     fn notices(&self) -> Vec<String> {
-        self.notices.lock().unwrap().clone()
+        self.input.notices.lock().unwrap().clone()
     }
 }
 
