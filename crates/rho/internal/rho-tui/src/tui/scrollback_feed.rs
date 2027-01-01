@@ -480,10 +480,10 @@ impl App {
                 feed.mark = feed.mark.rewrapped(&old, &new);
             }
         }
-        let header_len = self.visible_session_header_len(settings.width);
+        let mut rows = self.history_rows(settings);
         let document = FeedDocument {
-            header_len,
-            committed_len: header_len.saturating_add(self.cached_transcript_line_count(settings)),
+            header_len: rows.header.len(),
+            committed_len: rows.committed_len(),
         };
         let mark_row = self
             .scrollback
@@ -517,16 +517,14 @@ impl App {
         settings: HistoryRenderSettings,
         rows: std::ops::Range<usize>,
     ) -> LinkedLines {
-        let (start, count) = (rows.start, rows.len());
+        let slice = HistoryLineSlice {
+            start: rows.start,
+            count: rows.len(),
+        };
+        let mut rows = self.history_rows(settings);
         LinkedLines {
-            lines: self.visible_history_lines_with_live(
-                settings.width,
-                settings,
-                start,
-                count,
-                &[],
-            ),
-            links: self.history_links(settings, HistoryLineSlice { start, count }),
+            lines: rows.visible(slice, &[]),
+            links: rows.links(slice),
         }
     }
 

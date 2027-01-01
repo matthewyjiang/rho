@@ -138,6 +138,11 @@
   ],
   "forbidden_source_patterns": [
     {
+      "roots": ["crates/rho/internal/rho-tui/src/tui/conversation"],
+      "sequences": [["App"], ["TuiBootstrap"], ["rho_daemon_link"], ["DaemonClient"]],
+      "reason": "conversation views receive display data; keep application state and daemon access in the host"
+    },
+    {
       "roots": ["crates/rho/internal/rho-sessions/src/config*", "crates/rho/internal/rho-pull-requests/src/forges*", "crates/rho/internal/rho-sessions/src/provider_config*", "crates/rho/internal/rho-sessions/src/credential_*", "crates/rho/internal/rho-sessions/src/toml_text*"],
       "sequences": [["tools", "::"], ["::", "tools"], ["tools", "as"]],
       "reason": "tools consume settings; decoding and validating settings must not depend on tool implementations"

@@ -14,6 +14,7 @@ use super::tool_output_ui::{card_has_output, tool_output_toggleable};
 use super::{
     composer_chrome::ComposerDividerSlot,
     composer_pointer::lift_hovered_hit,
+    conversation::{Header, Rows},
     first_run::HeaderHints,
     highlight_selection,
     palette::PaletteFrame,
@@ -23,13 +24,12 @@ use super::{
     render_copy_notice,
     request_band::TextCaret,
     screen_layout::{terminal_meets_minimum, StackedBand, MIN_TERMINAL_HEIGHT, MIN_TERMINAL_WIDTH},
-    session_header_lines, styled_line, tool_card_hover,
+    styled_line, tool_card_hover,
     view_composer::ComposerFrame,
 };
 use super::{
     history_cache::{HistoryLineSlice, HistoryRenderSettings},
-    App, CodeBlockCopyTarget, ComposerMode, Entry, LineFill, ReasoningChrome, SessionHeaderCache,
-    StreamKind, Theme,
+    App, ComposerMode, Entry, LineFill, ReasoningChrome, StreamKind, Theme,
 };
 #[cfg(test)]
 use super::{ActiveFrame, DEFAULT_TUI_HEIGHT};
@@ -77,6 +77,19 @@ fn draw_terminal_too_small(frame: &mut Frame<'_>, area: Rect) {
         Paragraph::new(line).style(Style::default()),
         Rect::new(area.x, y, area.width, 1),
     );
+}
+
+impl super::TuiBootstrap {
+    fn history_header(&self, setup: super::first_run::SetupState) -> Header<'_> {
+        Header {
+            talk: self.runtime.bot.as_ref(),
+            notice: self.services.update_notice.as_deref(),
+            setup,
+            hints: HeaderHints::from_enabled(
+                self.runtime.show_header_hints && self.runtime.bot.is_none(),
+            ),
+        }
+    }
 }
 
 impl App {
@@ -210,23 +223,16 @@ impl App {
         live_history: &LiveHistory,
         hits: &super::pointer_map::HistoryHits,
     ) {
-        let DrawSurface {
-            width, now, layout, ..
-        } = surface;
+        let DrawSurface { now, layout, .. } = surface;
         let HistoryLineSlice {
             start: history_start,
             count: history_count,
         } = slice;
-        let history_visible = self.visible_history_lines_with_live(
-            width,
-            settings,
-            history_start,
-            history_count,
-            &live_history.lines,
-        );
-        let mut visible_images =
-            self.visible_history_image_placements(width, settings, history_start, history_count);
-        let live_start = self.history_static_len(width, settings);
+        let mut rows = self.history_rows(settings);
+        let history_visible = rows.visible(slice, &live_history.lines);
+        let mut visible_images = rows.pictures(slice);
+        let links = rows.links(slice);
+        let live_start = rows.committed_len();
         let window = history_start..history_start + history_count;
         visible_images.extend(
             live_history
@@ -245,7 +251,8 @@ impl App {
             Paragraph::new(history_visible).style(Style::default()),
             layout.history_content,
         );
-        self.record_history_links(frame.buffer_mut(), layout.history_content, settings, slice);
+        self.painted_links
+            .record(frame.buffer_mut(), layout.history_content, links);
         // Hover lift derives from the remembered pointer cell against this
         // frame's layout, so scroll, streaming appends, and toggles re-anchor
         // it every draw instead of caching stale absolute lines.
@@ -290,8 +297,7 @@ impl App {
             .or(self.selected_code_block())
             .filter(|line| (history_start..history_start + history_count).contains(line))
         {
-            if let Some(target) = self.code_block_copy_target_at_line(width, settings, hovered_line)
-            {
+            if let Some(target) = self.history_rows(settings).copy_target(hovered_line) {
                 let row = layout
                     .history_content
                     .y
@@ -591,11 +597,11 @@ impl App {
         let layout = ctx.layout;
         let (history_start, history_count) =
             self.visible_history_window(ctx.history_len, layout.history_content.height as usize);
-        let mut lines = self.visible_history_lines_with_live(
-            width,
-            ctx.settings,
-            history_start,
-            history_count,
+        let mut lines = self.history_rows(ctx.settings).visible(
+            HistoryLineSlice {
+                start: history_start,
+                count: history_count,
+            },
             &ctx.live_history.lines,
         );
         let palette = ctx.palette;
@@ -662,156 +668,16 @@ impl App {
         ActiveFrame { lines }
     }
 
-    pub(super) fn session_header_lines(&mut self, width: usize) -> &[Line<'static>] {
-        let update_notice = self.info.services.update_notice.as_deref();
-        let setup = self.setup_state();
-        let header_hints = HeaderHints::from_enabled(
-            self.info.runtime.show_header_hints && self.info.runtime.bot.is_none(),
-        );
-        let theme_generation = Theme::generation();
-        let stale = self.history.session_header_cache().is_none_or(|cache| {
-            cache.width != width
-                || cache.update_notice.as_deref() != update_notice
-                || cache.setup != setup
-                || cache.header_hints != header_hints
-                || cache.theme_generation != theme_generation
-        });
-        if stale {
-            self.history
-                .set_session_header_cache(Some(SessionHeaderCache {
-                    width,
-                    update_notice: self.info.services.update_notice.clone(),
-                    setup,
-                    header_hints,
-                    theme_generation,
-                    lines: session_header_lines(
-                        self.info.runtime.bot.as_ref().map(super::bot_talk::title),
-                        self.info.services.update_notice.as_deref(),
-                        setup,
-                        header_hints,
-                        width,
-                    ),
-                }));
-        }
-        &self.history.session_header_cache().unwrap().lines
-    }
-
-    /// Session intro rows in the scroll document. Hidden until the unmeasured
-    /// prefix is gone so resume does not glue tips to the measured tail.
     pub(super) fn visible_session_header_len(&mut self, width: usize) -> usize {
-        if self.history.has_unmeasured_prefix() {
-            0
-        } else {
-            self.session_header_lines(width).len()
-        }
+        let header = self.info.history_header(self.setup_state());
+        self.history.header_lines(header, width).len()
     }
 
-    pub(super) fn visible_history_lines_with_live(
-        &mut self,
-        width: usize,
-        settings: HistoryRenderSettings,
-        start: usize,
-        count: usize,
-        live: &[Line<'static>],
-    ) -> Vec<Line<'static>> {
-        let mut lines = Vec::new();
-        if count == 0 {
-            return lines;
-        }
-
-        let header_len = self.visible_session_header_len(width);
-        if start < header_len {
-            let header_count = count.min(header_len - start);
-            lines.extend(
-                self.session_header_lines(width)[start..start + header_count]
-                    .iter()
-                    .cloned(),
-            );
-        }
-
-        if lines.len() < count {
-            let transcript_start = start.saturating_sub(header_len);
-            let transcript_count = count - lines.len();
-            self.sync_open_stream_tail();
-            let cwd = &self.info.runtime.cwd;
-            self.history
-                .with_lines_and_images_mut(|history_lines, entries, markdown_images| {
-                    history_lines.extend_visible_lines(
-                        entries,
-                        settings,
-                        HistoryLineSlice {
-                            start: transcript_start,
-                            count: transcript_count,
-                        },
-                        &mut lines,
-                        &|entry_index, sources| {
-                            markdown_images.ready_images(entry_index, sources, cwd)
-                        },
-                    );
-                });
-        }
-
-        let static_len = header_len.saturating_add(self.cached_transcript_line_count(settings));
-        if lines.len() < count {
-            let live_start = start.saturating_sub(static_len);
-            lines.extend(
-                live.iter()
-                    .skip(live_start)
-                    .take(count - lines.len())
-                    .cloned(),
-            );
-        }
-        lines
-    }
-
-    /// Open assistant/reasoning entries omit their trailing separator while the stream is live.
-    pub(super) fn sync_open_stream_tail(&mut self) {
+    pub(super) fn history_rows(&mut self, settings: HistoryRenderSettings) -> Rows<'_> {
+        let header = self.info.history_header(self.setup_state());
         let open = self.open_stream_tail_active(/*require_work_chrome*/ true);
         self.history.lines_mut().set_open_stream_tail(open);
-    }
-
-    pub(super) fn cached_transcript_line_count(
-        &mut self,
-        settings: HistoryRenderSettings,
-    ) -> usize {
-        self.sync_open_stream_tail();
-        let cwd = &self.info.runtime.cwd;
-        self.history
-            .with_lines_and_images_mut(|history_lines, entries, markdown_images| {
-                history_lines.line_count(entries, settings, &|entry_index, sources| {
-                    markdown_images.ready_images(entry_index, sources, cwd)
-                })
-            })
-    }
-
-    /// Code-block copy button whose header row sits at absolute history `line`.
-    ///
-    /// Hits the history-cache projection, so pointer events on long transcripts
-    /// do not rebuild a target list per event.
-    pub(super) fn code_block_copy_target_at_line(
-        &mut self,
-        width: usize,
-        settings: HistoryRenderSettings,
-        line: usize,
-    ) -> Option<CodeBlockCopyTarget> {
-        self.sync_open_stream_tail();
-        let header_len = self.visible_session_header_len(width);
-        let transcript_line = line.checked_sub(header_len)?;
-        let cwd = &self.info.runtime.cwd;
-        self.history
-            .with_lines_and_images_mut(|history_lines, entries, markdown_images| {
-                let block = history_lines.code_block_at_line(
-                    entries,
-                    settings,
-                    transcript_line,
-                    &|entry_index, sources| markdown_images.ready_images(entry_index, sources, cwd),
-                )?;
-                Some(CodeBlockCopyTarget {
-                    line,
-                    columns: block.copy_columns,
-                    text: block.text,
-                })
-            })
+        self.history.rows(settings, &self.info.runtime.cwd, header)
     }
 
     /// Live feed lines plus the clickable card spans in the same walk that paints them.

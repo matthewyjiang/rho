@@ -17,7 +17,6 @@ use ratatui::layout::Rect;
 use super::{
     frame_context::FrameContext,
     history_cache::{HistoryLineCache, HistoryRenderSettings},
-    markdown_image::MarkdownImageSource,
     App, ComposerMode, HistoryScroll,
 };
 
@@ -98,7 +97,8 @@ impl App {
         let entries = self.history.len();
         self.history.lines_mut().mark_unmeasured(entries);
         self.history.set_scrollbar_drag(None);
-        self.grow_measured_rows(settings, enough(min_entry));
+        self.history
+            .grow_prefix(settings, &self.info.runtime.cwd, enough(min_entry));
         if let Some(Anchor::Entry { index, line, rows }) = anchor {
             let Some(range) = self.history.lines().entry_line_range(index) else {
                 return;
@@ -178,26 +178,12 @@ impl App {
         if !self.history.has_unmeasured_prefix() {
             return 0;
         }
-        let added = self.grow_measured_rows(settings, enough)
+        let added = self
+            .history
+            .grow_prefix(settings, &self.info.runtime.cwd, enough)
             + self.visible_session_header_len(settings.width);
         self.move_history_rows(added as isize, added as isize);
         added
-    }
-
-    /// Measures older entries until `enough`, and moves nothing.
-    fn grow_measured_rows(
-        &mut self,
-        settings: HistoryRenderSettings,
-        enough: impl Fn(&HistoryLineCache, usize) -> bool,
-    ) -> usize {
-        let cwd = &self.info.runtime.cwd;
-        self.history
-            .with_lines_and_images_mut(|cache, entries, images| {
-                let images = |index, sources: &[MarkdownImageSource]| {
-                    images.ready_images(index, sources, cwd)
-                };
-                cache.grow_prefix(entries, settings, &images, enough)
-            })
     }
 
     /// Moves what counts rows from the top: marks in the text by `rows`, and

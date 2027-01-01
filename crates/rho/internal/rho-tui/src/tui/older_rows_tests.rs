@@ -112,7 +112,10 @@ fn the_top_stays_the_top_while_older_rows_come_in() {
         older_rows_come_in(&mut app);
     }
 
-    let start = app.session_header_lines(80)[0].to_string();
+    let start = app
+        .history_rows(app.info.runtime.history_render_settings(80, 0))
+        .header[0]
+        .to_string();
     assert_eq!(draw(&mut app, &mut terminal)[0], start.trim_end());
 }
 

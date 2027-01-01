@@ -13,7 +13,6 @@ use tokio::task::JoinError;
 
 use super::{
     background_tasks::{TaskId, UiOutput},
-    history_cache::{HistoryLineSlice, HistoryRenderSettings},
     path_links::CheckedPaths,
     synced_backend::ScreenLink,
     text_links::RowLink,
@@ -108,48 +107,6 @@ impl App {
             let painted = std::mem::take(&mut self.painted_links);
             hyperlinks.set(painted.finish(frame.buffer_mut()));
         })
-    }
-
-    /// Records the links on history rows `start..start + count`, painted in `area`.
-    pub(super) fn record_history_links(
-        &mut self,
-        buffer: &Buffer,
-        area: Rect,
-        settings: HistoryRenderSettings,
-        slice: HistoryLineSlice,
-    ) {
-        let links = self.history_links(settings, slice);
-        self.painted_links.record(buffer, area, links);
-    }
-
-    /// The links on history rows `slice`, by row from `slice.start`. The
-    /// session header above the transcript has none.
-    pub(super) fn history_links(
-        &mut self,
-        settings: HistoryRenderSettings,
-        slice: HistoryLineSlice,
-    ) -> Vec<RowLink> {
-        let header_len = self.visible_session_header_len(settings.width);
-        let header_rows = header_len.saturating_sub(slice.start).min(slice.count);
-        let transcript = HistoryLineSlice {
-            start: slice.start.saturating_sub(header_len),
-            count: slice.count - header_rows,
-        };
-        if transcript.count == 0 {
-            return Vec::new();
-        }
-        let cwd = &self.info.runtime.cwd;
-        let links = self
-            .history
-            .with_lines_and_images_mut(|cache, entries, images| {
-                cache.visible_links(entries, settings, transcript, &|index, sources| {
-                    images.ready_images(index, sources, cwd)
-                })
-            });
-        links
-            .into_iter()
-            .map(|link| link.shifted(header_rows, 0))
-            .collect()
     }
 
     /// Points path links at the session's workspace, which follows the

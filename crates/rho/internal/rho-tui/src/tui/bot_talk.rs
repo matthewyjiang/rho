@@ -416,10 +416,7 @@ impl App {
 
     /// The session shown is this talk with the bot, or none.
     pub(super) fn show_bot_talk(&mut self, talk: Option<SavedTalk>) {
-        if self.info.runtime.bot != talk {
-            self.info.runtime.bot = talk;
-            self.history.set_session_header_cache(None);
-        }
+        self.info.runtime.bot = talk;
     }
 
     /// The last message a person wrote, not necessarily the one that began the turn.

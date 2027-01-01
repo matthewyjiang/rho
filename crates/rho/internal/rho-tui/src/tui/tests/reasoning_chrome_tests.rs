@@ -25,7 +25,14 @@ fn history_text(app: &mut App) -> Vec<String> {
         let ctx = app.frame_context(area);
         (ctx.settings, ctx.history_len, ctx.live_history.lines)
     };
-    app.visible_history_lines_with_live(80, settings, 0, history_len, &live)
+    app.history_rows(settings)
+        .visible(
+            crate::tui::history_cache::HistoryLineSlice {
+                start: 0,
+                count: history_len,
+            },
+            &live,
+        )
         .into_iter()
         .map(|line| {
             line.spans

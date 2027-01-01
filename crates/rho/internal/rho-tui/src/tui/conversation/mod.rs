@@ -1,5 +1,8 @@
 //! Transcript history, scroll, selection, and related render caches.
 
+mod rows;
+pub(super) use rows::{Header, Rows};
+
 use std::time::{Duration, Instant};
 
 use crate::tui::{
@@ -10,7 +13,7 @@ use crate::tui::{
     scrollbar::{HistoryScrollChrome, HistoryScrollbarDrag},
     text_selection::{CopyNotice, TextSelection},
     tool_card_hover::ToolCardTarget,
-    Entry, HistoryScroll, SessionHeaderCache,
+    Entry, HistoryScroll,
 };
 
 /// Transcript history, scroll, selection, and related render caches.
@@ -18,7 +21,7 @@ use crate::tui::{
 /// Fields stay private so transcript and cache updates go through methods that
 /// keep line/image invalidation consistent.
 #[derive(Default)]
-pub(in crate::tui) struct HistoryUi {
+pub(in crate::tui) struct Transcript {
     transcript: Vec<Entry>,
     lines: HistoryLineCache,
     images: markdown_image::MarkdownImageCache,
@@ -32,7 +35,7 @@ pub(in crate::tui) struct HistoryUi {
     pressed_card: Option<ToolCardTarget>,
     painted: Option<HistoryHits>,
     copy_notice: Option<CopyNotice>,
-    session_header_cache: Option<SessionHeaderCache>,
+    header: Option<rows::CachedHeader>,
     /// The last frame left older rows to measure.
     older_rows_due: bool,
     /// What a key asked for and the rows measured so far don't have.
@@ -41,7 +44,7 @@ pub(in crate::tui) struct HistoryUi {
     held_anchor: Option<Anchor>,
 }
 
-impl HistoryUi {
+impl Transcript {
     pub(in crate::tui) fn entries(&self) -> &[Entry] {
         &self.transcript
     }
@@ -157,14 +160,6 @@ impl HistoryUi {
 
     pub(in crate::tui) fn rows_revision(&self) -> u64 {
         self.lines.revision()
-    }
-
-    /// Borrow lines mutably with entries and images for cache updates.
-    pub(in crate::tui) fn with_lines_and_images_mut<R>(
-        &mut self,
-        f: impl FnOnce(&mut HistoryLineCache, &[Entry], &markdown_image::MarkdownImageCache) -> R,
-    ) -> R {
-        f(&mut self.lines, &self.transcript, &self.images)
     }
 
     /// Drop cached history lines and mark markdown images dirty from `index`.
@@ -293,13 +288,5 @@ impl HistoryUi {
 
     pub(in crate::tui) fn set_hovered_code_block_copy(&mut self, line: Option<usize>) {
         self.hovered_code_block_copy = line;
-    }
-
-    pub(in crate::tui) fn session_header_cache(&self) -> Option<&SessionHeaderCache> {
-        self.session_header_cache.as_ref()
-    }
-
-    pub(in crate::tui) fn set_session_header_cache(&mut self, cache: Option<SessionHeaderCache>) {
-        self.session_header_cache = cache;
     }
 }

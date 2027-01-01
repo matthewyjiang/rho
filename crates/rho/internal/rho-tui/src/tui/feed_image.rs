@@ -468,45 +468,6 @@ impl super::App {
         load_optional_feed_image(self.image_picker.as_ref(), asset)
     }
 
-    pub(super) fn visible_history_image_placements(
-        &mut self,
-        width: usize,
-        settings: super::history_cache::HistoryRenderSettings,
-        start: usize,
-        count: usize,
-    ) -> Vec<VisibleImagePlacement> {
-        if count == 0 {
-            return Vec::new();
-        }
-        self.sync_open_stream_tail();
-        let header_len = self.visible_session_header_len(width);
-        let visible_header_lines = if start < header_len {
-            count.min(header_len - start)
-        } else {
-            0
-        };
-        let transcript_start = start.saturating_sub(header_len);
-        let transcript_count = count.saturating_sub(visible_header_lines);
-        let cwd = self.info.runtime.cwd.clone();
-        let mut placements =
-            self.history
-                .with_lines_and_images_mut(|history_lines, entries, markdown_images| {
-                    history_lines.visible_image_placements(
-                        entries,
-                        settings,
-                        transcript_start,
-                        transcript_count,
-                        &|entry_index, sources| {
-                            markdown_images.ready_images(entry_index, sources, &cwd)
-                        },
-                    )
-                });
-        placements.iter_mut().for_each(|placement| {
-            placement.row = placement.row.saturating_add(visible_header_lines);
-        });
-        placements
-    }
-
     pub(super) fn render_feed_images(
         &self,
         frame: &mut Frame<'_>,

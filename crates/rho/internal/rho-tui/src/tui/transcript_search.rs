@@ -290,17 +290,15 @@ pub(super) fn scan_line(
     }
 }
 
-/// Append hits for `lines`, numbered from `first_line`. Returns the row after
-/// the last one scanned.
+/// Append hits for `lines`, numbered from `first_line`.
 fn collect_matches<'a>(
     matches: &mut Vec<TranscriptMatch>,
     buffers: &mut ScanBuffers,
     lines: impl IntoIterator<Item = &'a Line<'static>>,
     first_line: usize,
     needle: &Needle,
-) -> usize {
-    let mut line = first_line;
-    for row in lines {
+) {
+    for (line, row) in (first_line..).zip(lines) {
         scan_line(row, needle, buffers, |columns| {
             matches.push(TranscriptMatch {
                 line,
@@ -308,9 +306,7 @@ fn collect_matches<'a>(
                 folded: None,
             });
         });
-        line += 1;
     }
-    line
 }
 
 /// Focused hit after `step`, wrapping at either end.
@@ -709,23 +705,9 @@ impl App {
             return matches;
         }
         let mut buffers = ScanBuffers::default();
-        let header_len = self.visible_session_header_len(ctx.width).min(limit);
-        let header = self.session_header_lines(ctx.width)[..header_len].to_vec();
-        let mut line = collect_matches(&mut matches, &mut buffers, &header, 0, needle);
-        self.sync_open_stream_tail();
-        let cwd = &self.info.runtime.cwd;
-        line = self
-            .history
-            .with_lines_and_images_mut(|cache, entries, images| {
-                let rows = cache.measured_lines(entries, ctx.settings, &|index, sources| {
-                    images.ready_images(index, sources, cwd)
-                });
-                let rows = rows.take(limit.saturating_sub(line));
-                collect_matches(&mut matches, &mut buffers, rows, line, needle)
-            });
-        let live = ctx.live_history.lines.iter();
-        let live = live.take(limit.saturating_sub(line));
-        collect_matches(&mut matches, &mut buffers, live, line, needle);
+        let mut rows = self.history_rows(ctx.settings);
+        let lines = rows.measured().chain(&ctx.live_history.lines).take(limit);
+        collect_matches(&mut matches, &mut buffers, lines, 0, needle);
         matches
     }
 

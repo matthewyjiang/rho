@@ -62,9 +62,10 @@ impl App {
         let settings = self.info.runtime.history_render_settings(width, budget);
         let live_history = self.live_history_layout(width, settings.max_image_height);
         self.ensure_measured_history_suffix(settings, content_height);
-        let header_len = self.visible_session_header_len(width);
-        let history_len = self
-            .history_static_len(width, settings)
+        let mut rows = self.history_rows(settings);
+        let header_len = rows.header.len();
+        let history_len = rows
+            .committed_len()
             .saturating_add(live_history.lines.len());
         self.reveal_surface_focus(&live_history, history_len, content_height, settings);
         let layout =
@@ -80,14 +81,5 @@ impl App {
             history_len,
             layout,
         }
-    }
-
-    pub(super) fn history_static_len(
-        &mut self,
-        width: usize,
-        settings: HistoryRenderSettings,
-    ) -> usize {
-        self.visible_session_header_len(width)
-            .saturating_add(self.cached_transcript_line_count(settings))
     }
 }

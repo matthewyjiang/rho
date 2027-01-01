@@ -8,7 +8,7 @@ use rho_sessions::credential_store::AppCredentialStore;
 
 use super::{
     agent_rail::AgentRail,
-    app_state::{HistoryUi, InputUi, PendingWorkUi, TurnUi},
+    app_state::{InputUi, PendingWorkUi, TurnUi},
     clipboard::SystemClipboard,
     feed_image::picker_from_environment,
     palette::PaletteCaches,
@@ -93,7 +93,7 @@ impl App {
             image_picker,
             pending: PendingWorkUi::default(),
             pending_inline_shells: Vec::new(),
-            history: HistoryUi::default(),
+            history: Default::default(),
             scrollback,
             credential_store,
             available_auths,

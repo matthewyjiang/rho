@@ -554,11 +554,8 @@ impl App {
                 let ctx = self.card_context(terminal)?;
                 self.card(&ctx, &block)
                     .and_then(|card| {
-                        self.code_block_copy_target_at_line(
-                            ctx.width,
-                            ctx.settings,
-                            card.lines.start,
-                        )
+                        self.history_rows(ctx.settings)
+                            .copy_target(card.lines.start)
                     })
                     .map(|target| target.text.to_string())
             }
