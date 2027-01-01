@@ -1264,7 +1264,7 @@ fn a_saved_subagent_survives_calls_reusing_its_id() {
 
 // Covers: a replayed user row is marked with the origin saved with it, and,
 // saved before origins were, a background input as rho's notification and
-// the exact restart note as rho's restart; any other row, a hand-labelled
+// the exact restart and approved-plan instructions as rho’s; any other row, a hand-labelled
 // one too, stays the person's.
 // Owner: session event replay
 #[test]
@@ -1289,6 +1289,11 @@ fn replayed_user_rows_carry_who_wrote_them() {
             Some(rho(RhoNotice::Restart)),
         ),
         (background, None, Some(rho(RhoNotice::Notification))),
+        (
+            Message::user_text(crate::session::IMPLEMENT_PLAN),
+            None,
+            Some(rho(RhoNotice::Notification)),
+        ),
         (
             Message::user_text("[ARCTIC worker 1f64ce0c] PR 1 is ready"),
             None,
