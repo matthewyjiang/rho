@@ -501,17 +501,21 @@ async fn full_tree_prompts_keep_their_authors_and_only_their_display_text() {
             "asker",
             "room",
             vec![
-                wire::DiscordMessage::new("other", "earlier", false),
-                wire::DiscordMessage::new("asker", "question", false),
+                wire::DiscordMessage::new("other", "earlier", /*bot*/ false),
+                wire::DiscordMessage::new("asker", "question", /*bot*/ false),
             ],
-            false,
+            /*older_left_out*/ false,
         );
         let bot = MessageOrigin::discord(
             "id",
             "asker",
             "room",
-            vec![wire::DiscordMessage::new("worker", "check release", true)],
-            false,
+            vec![wire::DiscordMessage::new(
+                "worker",
+                "check release",
+                /*bot*/ true,
+            )],
+            /*older_left_out*/ false,
         );
         for (text, origin) in [
             (long.as_str(), sender),
