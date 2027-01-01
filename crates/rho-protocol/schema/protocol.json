@@ -21294,6 +21294,17 @@
         "popular": {
           "description": "One of the few a setup screen shows before the rest, such as behind\n\"More\". The list puts them first.",
           "type": "boolean"
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderOffer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present only on an opted-in list. Creation offers have no legacy methods."
         }
       },
       "required": [
@@ -21305,6 +21316,15 @@
     },
     "ProviderListParams": {
       "description": "Params of [`PROVIDER_LIST`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment"
+        },
+        "setup": {
+          "description": "Include setup offers and public credential state. Requires `answer`.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "ProviderListResponse": {
@@ -21322,6 +21342,180 @@
         "providers"
       ],
       "type": "object"
+    },
+    "ProviderOffer": {
+      "properties": {
+        "methods": {
+          "items": {
+            "$ref": "#/$defs/SetupMethod"
+          },
+          "type": "array"
+        },
+        "purpose": {
+          "$ref": "#/$defs/SetupPurpose"
+        }
+      },
+      "required": [
+        "purpose",
+        "methods"
+      ],
+      "type": "object"
+    },
+    "ProviderSetupParams": {
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment"
+        },
+        "flow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoginFlow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key": {
+          "description": "Omitted keeps a key, empty explicitly clears it, otherwise replace it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "method": {
+          "$ref": "#/$defs/SetupTarget"
+        },
+        "model": {
+          "description": "Explicit resubmission when discovery cannot verify a model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "values": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "method",
+        "values",
+        "environment"
+      ],
+      "type": "object"
+    },
+    "ProviderSetupResponse": {
+      "anyOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "connected",
+              "type": "string"
+            },
+            "models": {
+              "items": {
+                "$ref": "#/$defs/ModelChoice"
+              },
+              "type": "array"
+            },
+            "provider": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "provider",
+            "models"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "login_started",
+              "type": "string"
+            },
+            "login": {
+              "$ref": "#/$defs/LoginId"
+            }
+          },
+          "required": [
+            "kind",
+            "login"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "field": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "invalid",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "manual",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "unchecked",
+              "type": "string"
+            },
+            "model": {
+              "$ref": "#/$defs/ModelRef"
+            }
+          },
+          "required": [
+            "kind",
+            "model"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ]
     },
     "PullRequestActionKind": {
       "anyOf": [
@@ -29927,6 +30121,245 @@
       ],
       "description": "A setting's value; which variant a setting takes follows its\n[`SettingKind`]: a choice is [`Self::Text`]. A setting\n[`ConfigSchemaAnswer::unlimited`] names takes a whole number, or\n[`Self::UNLIMITED`] as [`Self::Text`]."
     },
+    "SetupChoice": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "type": "object"
+    },
+    "SetupField": {
+      "properties": {
+        "help": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "input": {
+          "$ref": "#/$defs/SetupInput"
+        },
+        "label": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "required",
+        "input"
+      ],
+      "type": "object"
+    },
+    "SetupInput": {
+      "anyOf": [
+        {
+          "properties": {
+            "default": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "default": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "address",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "default": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "region",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "default": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "choice",
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "$ref": "#/$defs/SetupChoice"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "key",
+              "type": "string"
+            },
+            "obtain": {
+              "type": "string"
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "obtain"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Defaults are public. A key has instructions, never a default or placeholder value."
+    },
+    "SetupKey": {
+      "anyOf": [
+        {
+          "enum": [
+            "none",
+            "stored",
+            "environment",
+            "unavailable"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "SetupKind": {
+      "anyOf": [
+        {
+          "enum": [
+            "form"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "login",
+          "description": "The existing auth login prompt, cancellation and finish stream.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "SetupMethod": {
+      "properties": {
+        "auth": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/SetupField"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/SetupKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/SetupTarget"
+        }
+      },
+      "required": [
+        "target",
+        "label",
+        "kind",
+        "fields"
+      ],
+      "type": "object"
+    },
     "SetupModel": {
       "description": "The model a [`SessionSetup::model`] opens a session on.",
       "properties": {
@@ -29943,6 +30376,55 @@
       },
       "required": [
         "model"
+      ],
+      "type": "object"
+    },
+    "SetupPurpose": {
+      "anyOf": [
+        {
+          "enum": [
+            "conversation",
+            "decision"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "SetupTarget": {
+      "description": "Echo this public state unchanged so the daemon can reject a stale form.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/SetupKey"
+        },
+        "saved": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "store": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CredentialStoreStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "saved",
+        "key"
       ],
       "type": "object"
     },
@@ -37991,6 +38473,14 @@
       },
       "result": {
         "$ref": "#/$defs/ProviderListResponse"
+      }
+    },
+    "rho/provider/setup": {
+      "params": {
+        "$ref": "#/$defs/ProviderSetupParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ProviderSetupResponse"
       }
     },
     "rho/runtime/install": {
