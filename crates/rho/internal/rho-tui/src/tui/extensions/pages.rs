@@ -12,6 +12,7 @@ use rho_protocol::{
     ExtensionDefinition, ExtensionEntry, ExtensionOrigin, ExtensionStatus as Status,
     ExtensionsListResponse,
 };
+use rho_sessions::extensions::permission_list;
 use uuid::Uuid;
 
 pub(super) const WARNING: &str =
@@ -207,23 +208,6 @@ fn badge(status: &Status) -> PickerBadge {
     }
 }
 
-fn permissions(values: &[String]) -> String {
-    if values.is_empty() {
-        return "nothing".into();
-    }
-    values
-        .iter()
-        .map(|value| {
-            if value == "nothing" || value.contains([',', '(', ')']) || value.trim() != value {
-                format!("{value:?}")
-            } else {
-                value.escape_debug().to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 struct Permission {
     label: &'static str,
     value: String,
@@ -248,10 +232,10 @@ fn review(previous: Previous<'_>, definition: &ExtensionDefinition) -> [Permissi
     };
     let row = |label, values: &[String], previous: Option<&[String]>| Permission {
         label,
-        value: permissions(values),
+        value: permission_list(values),
         previous: previous
             .filter(|old| *old != values)
-            .map(|old| format!("(was: {})", permissions(old))),
+            .map(|old| format!("(was: {})", permission_list(old))),
     };
     [
         row("Can run", &definition.runs, runs),

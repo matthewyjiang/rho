@@ -139,9 +139,9 @@ fn managed_copies_start_off_and_leave_settings_behind() {
     assert!(added.status.success(), "{added:?}");
     assert_eq!(fs::read_to_string(&installed).unwrap(), SCRIPT);
     let status = || String::from_utf8(cli(&sandbox, &["inspect", "demo"]).stdout).unwrap();
-    assert!(status().contains("user/demo (disabled)"));
+    assert!(status().contains("demo (disabled)"));
     assert!(cli(&sandbox, &enable).status.success());
-    assert!(status().contains("user/demo (enabled)"));
+    assert!(status().contains("demo (enabled)"));
     fs::write(&installed, format!("{SCRIPT}# local edit\n")).unwrap();
     assert!(status().contains("Local copy differs from the recorded source"));
     fs::write(&installed, SCRIPT).unwrap();
@@ -150,7 +150,7 @@ fn managed_copies_start_off_and_leave_settings_behind() {
     assert!(String::from_utf8_lossy(&removed.stdout).contains(settings.to_str().unwrap()));
     assert!(!installed.exists());
     fs::write(&installed, SCRIPT).unwrap();
-    assert!(status().contains("user/demo (disabled)"));
+    assert!(status().contains("demo (disabled)"));
     assert_eq!(fs::read_to_string(settings).unwrap(), "# future settings\n");
     assert_eq!(fs::read_to_string(config).unwrap(), original);
 }
@@ -264,10 +264,10 @@ fn check_all_only_reports_differences_and_never_installs() {
     assert!(checked.status.success(), "{checked:?}");
     let shown = String::from_utf8(checked.stdout).unwrap();
     assert!(
-        shown.contains("user/demo") && shown.contains("Only other files changed"),
+        shown.contains("rho extensions update demo") && shown.contains("Only other files changed"),
         "{shown}"
     );
-    assert!(!shown.contains("user/own") && !shown.contains("user/same"));
+    assert!(shown.contains("Up to date: same") && !shown.contains("own.star"));
     let notes = home.join("extensions/demo/notes");
     assert_eq!(fs::read_to_string(&notes).unwrap(), "before");
     assert!(!cli(&sandbox, &["update", "own", "--yes"]).status.success());
