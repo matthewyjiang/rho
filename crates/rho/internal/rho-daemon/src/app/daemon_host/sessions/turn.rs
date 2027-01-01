@@ -38,8 +38,8 @@ use rho_sessions::{
         session_commands::{self, CommandScope, PromptCommand},
         session_events::outcome,
         session_runtime::{
-            model_scoped_config, turn_error, CancelCause, SessionRuntime, Turn, TurnOutcome,
-            TurnStart, UnsavedCompaction, REASONING_DEADLINE_REACHED,
+            failure_kind, model_scoped_config, turn_error, CancelCause, SessionRuntime, Turn,
+            TurnOutcome, TurnStart, UnsavedCompaction, REASONING_DEADLINE_REACHED,
         },
     },
     config::Config,
@@ -300,6 +300,7 @@ impl TurnTask {
                     TurnInput::Daemon(_) => (None, None),
                 };
                 let reasoning = runtime.reasoning_turn(fresh);
+                let blocked = reasoning.is_err();
                 let (ended, timed_out) = {
                     let deadline = reasoning.as_ref().ok().cloned().flatten();
                     let turn = async {
@@ -372,16 +373,7 @@ impl TurnTask {
                     let guarded = within_reasoning_deadline(&session, deadline.as_ref(), turn);
                     within_limit(&session, limit, &cancel, guarded).await
                 };
-                // A late result must not send the failed or filtered exchange
-                // back to the provider without another prompt.
-                if matches!(
-                    ended,
-                    Err(_)
-                        | Ok(Ran::Completed(wire::TurnOutcome::Answered {
-                            stop: wire::AnswerStop::Refusal,
-                            ..
-                        }))
-                ) {
+                if blocked {
                     session.hold_wake();
                 }
                 if let Some((person, key)) = person.filter(|_| cancel.is_cancelled()) {
@@ -445,6 +437,34 @@ impl TurnTask {
             tokio::spawn(branches.read(ended, stopping));
         }
         end
+    }
+}
+
+/// A late result must not send a rejected exchange again. A malformed
+/// response can end SDK retries too, but a later turn may still succeed.
+fn rejected_exchange(ended: &anyhow::Result<Ran>) -> bool {
+    use rho_sdk::ProviderErrorKind;
+
+    match ended {
+        Ok(Ran::Completed(wire::TurnOutcome::Answered { stop, .. })) => {
+            *stop == wire::AnswerStop::Refusal
+        }
+        Ok(_) => false,
+        Err(error) => {
+            if failure_kind(error) == wire::TurnErrorKind::Authentication {
+                return true;
+            }
+            let provider = error
+                .chain()
+                .find_map(|cause| cause.downcast_ref::<rho_sdk::ProviderError>());
+            provider.is_some_and(|error| {
+                error.is_content_filtered()
+                    || matches!(
+                        error.kind(),
+                        ProviderErrorKind::ContextOverflow | ProviderErrorKind::Other
+                    ) && !error.is_retryable()
+            })
+        }
     }
 }
 
@@ -579,6 +599,7 @@ async fn within_reasoning_deadline(
     };
     tokio::pin!(turn);
     if deadline.deadline().remaining().is_zero() {
+        session.hold_wake();
         anyhow::bail!(REASONING_DEADLINE_REACHED);
     }
     let ended = tokio::select! {
@@ -590,6 +611,7 @@ async fn within_reasoning_deadline(
         ended = &mut turn => ended,
     };
     if deadline.deadline().remaining().is_zero() {
+        session.hold_wake();
         anyhow::bail!(REASONING_DEADLINE_REACHED);
     }
     ended

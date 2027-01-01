@@ -32,20 +32,6 @@ impl RequestFailure {
     }
 }
 
-/// The failure of a turn the provider refused or filtered before it held an
-/// answer. Permanent: the runtime never sends such a request again by itself.
-fn content_filtered(diagnostic: Option<&str>) -> ProviderError {
-    let error = ProviderError::new(
-        ProviderErrorKind::InvalidResponse,
-        "the provider's content filter stopped the answer",
-        Retryability::Permanent,
-    );
-    match diagnostic {
-        Some(diagnostic) => error.with_diagnostic(diagnostic),
-        None => error,
-    }
-}
-
 type TurnResult = Result<(ModelResponse, StreamCapture), Box<RequestFailure>>;
 
 /// Makes a turn the provider refused or filtered final: it keeps its text but
@@ -60,7 +46,7 @@ fn end_if_refused(result: TurnResult) -> TurnResult {
             let response = ModelResponse::Assistant(content);
             if response.protocol_issue().is_some() {
                 return Err(RequestFailure::boxed(
-                    content_filtered(/*diagnostic*/ None),
+                    ProviderError::content_filtered(/*diagnostic*/ None),
                     capture,
                 ));
             }
@@ -71,7 +57,7 @@ fn end_if_refused(result: TurnResult) -> TurnResult {
             Ok((response, capture))
         }
         Err(mut failure) if refused(&failure.capture) => {
-            failure.error = content_filtered(failure.error.diagnostic());
+            failure.error = ProviderError::content_filtered(failure.error.diagnostic());
             Err(failure)
         }
         result => result,

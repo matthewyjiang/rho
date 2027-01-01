@@ -221,6 +221,7 @@ pub struct ProviderError {
     /// Status of the HTTP response the failure came with.
     http_status: Option<u16>,
     empty_response: bool,
+    content_filtered: bool,
 }
 
 impl ProviderError {
@@ -237,6 +238,7 @@ impl ProviderError {
             retry_after: None,
             http_status: None,
             empty_response: false,
+            content_filtered: false,
         }
     }
 
@@ -253,6 +255,21 @@ impl ProviderError {
                 Retryability::Retryable,
             )
             .with_diagnostic(diagnostic)
+        }
+    }
+
+    pub(crate) fn content_filtered(diagnostic: Option<&str>) -> Self {
+        let error = Self {
+            content_filtered: true,
+            ..Self::new(
+                ProviderErrorKind::InvalidResponse,
+                "the provider's content filter stopped the answer",
+                Retryability::Permanent,
+            )
+        };
+        match diagnostic {
+            Some(diagnostic) => error.with_diagnostic(diagnostic),
+            None => error,
         }
     }
 
@@ -310,6 +327,11 @@ impl ProviderError {
         self.empty_response
     }
 
+    /// The provider's content filter stopped the turn before it returned a usable answer.
+    pub fn is_content_filtered(&self) -> bool {
+        self.content_filtered
+    }
+
     pub fn interrupted(message: impl Into<String>) -> Self {
         Self::new(
             ProviderErrorKind::Interrupted,
@@ -330,6 +352,7 @@ impl fmt::Debug for ProviderError {
             .field("retry_after", &self.retry_after)
             .field("http_status", &self.http_status)
             .field("empty_response", &self.empty_response)
+            .field("content_filtered", &self.content_filtered)
             .finish()
     }
 }
