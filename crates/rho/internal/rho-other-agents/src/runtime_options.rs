@@ -114,7 +114,7 @@ pub fn person_options(
 }
 
 /// Also applies before a runtime has advertised any choices on this host.
-pub fn person_option(runtime: AgentRuntime, id: &str) -> bool {
+pub(crate) fn person_option(runtime: AgentRuntime, id: &str) -> bool {
     if reserved(runtime, id, None).is_err() {
         return false;
     }
@@ -205,7 +205,7 @@ pub fn check(
 }
 
 /// Whether `runtime`'s agent offers option `id` only on some models.
-fn depends_on_model(runtime: AgentRuntime, id: &str) -> bool {
+pub(crate) fn depends_on_model(runtime: AgentRuntime, id: &str) -> bool {
     match runtime {
         AgentRuntime::Rho
         | AgentRuntime::ClaudeCli

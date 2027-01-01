@@ -489,7 +489,7 @@ platform = "macos"
 - **New sessions only.** Running sessions keep their current model and options.
 - **Precedence per field.** An explicit choice (or child-session setting) overrides an agent definition, which overrides a saved runtime default, which overrides the program's own default.
 - **Inherit or reset.** Leave out `model` or an option to use the program's own default; remove the `[runtime_defaults.<runtime>]` table to reset everything for that runtime.
-- **Unavailable values.** If a saved model or option is no longer offered when a new session opens, Rho falls back to the program's default for that field and shows a notice without changing `config.toml`. If no list has been seen yet, the saved value is passed through as configured.
+- **Unavailable values.** If a saved model or option is no longer offered when a new session opens, Rho falls back to the program's default for that field and shows a notice without changing `config.toml`. If no list has been seen yet, the saved value is passed through as configured. If a runtime only advertises an option after a model is selected (such as Kiro's `effortLevel`), a saved value for it is passed through instead of discarded.
 - **Per machine.** Runtime defaults stay on this machine and are not copied by settings sync.
 
 ## Source control forges

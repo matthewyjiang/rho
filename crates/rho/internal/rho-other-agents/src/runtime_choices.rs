@@ -48,11 +48,13 @@ impl RuntimeChoices {
     }
 
     pub fn accepts_saved_option(&self, id: &str, value: &str) -> bool {
-        match &self.options {
-            None => runtime_options::person_option(self.runtime, id),
-            Some(_) => self
-                .option(id)
-                .is_some_and(|opt| opt.values.iter().any(|v| v.value == value)),
+        match self.option(id) {
+            Some(option) => option.values.iter().any(|v| v.value == value),
+            None => {
+                runtime_options::person_option(self.runtime, id)
+                    && (self.options.is_none()
+                        || runtime_options::depends_on_model(self.runtime, id))
+            }
         }
     }
 }
