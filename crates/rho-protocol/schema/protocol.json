@@ -6886,11 +6886,6 @@
           "type": "string"
         },
         {
-          "const": "agent_done",
-          "description": "Accepts [`super::NewSessionMark::DoneBy`] locally and over a link.\n\nNEXT_MAJOR(rho-protocol): drop the AgentDone gate when all daemons check the starter.",
-          "type": "string"
-        },
-        {
           "const": "prompt_about",
           "description": "Accepts [`super::SessionPromptQuery::about`] in a bot's private chat.\nEarlier daemons ignore it, losing the quote or the reaction.\n\nNEXT_MAJOR(rho-protocol): drop the PromptAbout gate and move about onto SessionPromptParams and SessionEvent::UserMessage.",
           "type": "string"
@@ -6898,6 +6893,11 @@
         {
           "const": "switch_keeps_agent",
           "description": "A `model` change that moves a session of Rho's loop to Claude Code\n([`super::SessionChange::Model`]) keeps the session's agent, such as a\n`lead`, and applies while the sessions it started still work. An\nearlier daemon runs Claude Code's own agent from then on, or refuses\nthe change while they work.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SwitchKeepsAgent feature gate.",
+          "type": "string"
+        },
+        {
+          "const": "agent_done",
+          "description": "Accepts [`super::NewSessionMark::DoneBy`] locally and over a link.\n\nNEXT_MAJOR(rho-protocol): drop the AgentDone gate when all daemons check the starter.",
           "type": "string"
         },
         {
@@ -24617,13 +24617,13 @@
           "type": "string"
         },
         {
-          "const": "done",
-          "description": "Mark an inactive session under the caller as done.",
+          "const": "answer",
+          "description": "Answer a question the session, one the caller started, asks\n([`SESSION_ANSWER_QUESTION`]).",
           "type": "string"
         },
         {
-          "const": "answer",
-          "description": "Answer a question the session, one the caller started, asks\n([`SESSION_ANSWER_QUESTION`]).",
+          "const": "done",
+          "description": "Mark an inactive session under the caller as done.",
           "type": "string"
         },
         {
