@@ -309,7 +309,7 @@ async fn a_held_message_sent_again_runs_first() {
             }
         );
         let state = session.queue.lock();
-        (answered, texts(&state.messages), state.held)
+        (answered, texts(&state.messages), state.hold.is_some())
     };
 
     let listed = |texts: [&str; 3]| texts.map(str::to_owned).to_vec();
@@ -553,7 +553,7 @@ async fn a_stop_for_an_ended_turn_spares_the_next_message() {
         let query = SessionCancelQuery::of_turn(params, turn.clone());
         sessions.cancel(query).await.unwrap();
         let cancelled = session.turn().cancel.is_cancelled();
-        (cancelled, session.queue.lock().held)
+        (cancelled, session.queue.lock().hold.is_some())
     };
     let (ended, view) = start("ended");
     view.end(/*outcome*/ None, TurnEnd::Completed);

@@ -69,11 +69,10 @@ async fn a_message_runs_only_once_the_settings_before_it_applied() {
             let mode = session.feed.options().permission_mode.current;
             assert_eq!(mode, Mode::Plan);
         } else {
-            let state = session.queue.lock();
-            assert_eq!(
-                (state.held, state.problem.is_some(), prompts_shown(&session)),
-                (true, true, 0)
-            );
+            let listed = session.queue.listed();
+            assert!(listed.held);
+            assert!(listed.problem.is_some());
+            assert_eq!(prompts_shown(&session), 0);
         }
     }
 }

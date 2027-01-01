@@ -160,9 +160,9 @@ impl Queues {
         let state = queue.lock();
         let cut_off = state.cut_off.as_ref()?;
         let waits = state.waiting().any(|message| message.key == *cut_off);
-        waits.then_some(match state.held {
-            true => CutOff::Held,
-            false => CutOff::RunsOn,
+        waits.then_some(match state.hold {
+            Some(_) => CutOff::Held,
+            None => CutOff::RunsOn,
         })
     }
 
@@ -241,6 +241,12 @@ pub(super) struct Queue {
     admitting: AtomicBool,
 }
 
+#[derive(Clone)]
+struct QueueHold {
+    /// Why the first message could not run.
+    problem: Option<String>,
+}
+
 #[derive(Clone, Default)]
 struct State {
     /// In the order they run.
@@ -258,9 +264,7 @@ struct State {
     /// [`Joining::Offered`]: that one may be among them.
     taken_early: Vec<SteerId>,
     /// Whether they wait for a person's next message.
-    held: bool,
-    /// Why the first could not run.
-    problem: Option<String>,
+    hold: Option<QueueHold>,
     /// The key of the message whose turn the last daemon's end cut off
     /// before it began, that turn being the session's last until the
     /// message runs as another.
@@ -281,7 +285,7 @@ pub(super) enum CutOff {
 
 impl State {
     fn can_send_now(&self, message: &Message) -> bool {
-        !self.held
+        self.hold.is_none()
             && message.owner == Owner::Person
             && matches!(self.joins.get(&message.turn), Some(Joining::Staged(..)))
     }
@@ -320,7 +324,7 @@ impl State {
 
     /// The message whose turn is next, if one may start now.
     fn next(&self) -> Option<&Arc<Message>> {
-        match self.held || self.starting.is_some() {
+        match self.hold.is_some() || self.starting.is_some() {
             true => None,
             false => self.messages.first(),
         }
@@ -329,14 +333,15 @@ impl State {
     /// Holds the messages, for `problem` if there is one: a reason they were
     /// held for before stays until they are released.
     fn hold(&mut self, problem: Option<String>) {
-        self.held = true;
-        self.problem = problem.or(self.problem.take());
+        if problem.is_some() || self.hold.is_none() {
+            self.hold = Some(QueueHold { problem });
+        }
     }
 
     /// Only a person can resume a queue holding a person's message. Their
     /// new instruction goes first; agent prompts keep their send order.
     fn resume(&mut self, owner: &Owner, turn: &TurnId) {
-        if !self.held {
+        if self.hold.is_none() {
             return;
         }
         match owner {
@@ -356,8 +361,7 @@ impl State {
     }
 
     fn release(&mut self) {
-        self.held = false;
-        self.problem = None;
+        self.hold = None;
     }
 }
 
@@ -393,7 +397,8 @@ impl Queue {
         if messages.is_empty() {
             return SessionQueue::default();
         }
-        SessionQueue::new(state.held, messages, state.problem.clone())
+        let problem = state.hold.as_ref().and_then(|hold| hold.problem.clone());
+        SessionQueue::new(state.hold.is_some(), messages, problem)
     }
 
     /// Whether message `turn` is here, its turn started or not.
@@ -424,7 +429,7 @@ impl Queue {
     /// Whether messages wait that the daemon runs by itself.
     pub(super) fn runs_on(&self) -> bool {
         let state = self.lock();
-        state.next().is_some() || (!state.held && state.waiting().next().is_some())
+        state.next().is_some() || (state.hold.is_none() && state.waiting().next().is_some())
     }
 
     /// The message whose turn is next, if one may start now.
@@ -589,7 +594,11 @@ impl Queue {
     fn mark(&self, run_on: bool) {
         let _saving = self.saving();
         let state = self.lock().clone();
-        let Some(file) = self.file.as_ref().filter(|_| !run_on || !state.held) else {
+        let Some(file) = self
+            .file
+            .as_ref()
+            .filter(|_| !run_on || state.hold.is_none())
+        else {
             return;
         };
         if let Err(error) = file.queue(state.saved(run_on)) {
@@ -629,8 +638,11 @@ impl Queue {
         if !next.same_saved(&before) {
             self.save(&next).or_else(unsaved)?;
         }
-        let held = (next.held && !next.unread.is_empty())
-            .then(|| (std::mem::take(&mut next.unread), next.problem.clone()));
+        let held = next
+            .hold
+            .as_ref()
+            .filter(|_| !next.unread.is_empty())
+            .map(|hold| (std::mem::take(&mut next.unread), hold.problem.clone()));
         *self.lock() = next;
         drop(saving);
         if let Some((waiting, problem)) = held {

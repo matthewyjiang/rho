@@ -6,9 +6,9 @@
 //! those of a command, which saves no message, and the session's own rows,
 //! read as it loads, tell the rest ([`super::Queue::forget_begun`]).
 
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
-use super::{new_turn, store::Saved, Message, State};
+use super::{new_turn, store::Saved, Message, QueueHold, State};
 use crate::app::daemon_host::jobs::TurnRecord;
 
 /// `saved` as this daemon goes on with it, `last` being the session's last
@@ -45,16 +45,12 @@ pub(super) fn loaded(saved: Saved, last: Option<&TurnRecord>) -> State {
         })
         .collect();
     State {
-        held: !saved.run_on && !messages.is_empty(),
+        hold: (!saved.run_on && !messages.is_empty()).then_some(QueueHold { problem: None }),
         messages,
-        starting: None,
-        unread: HashMap::new(),
-        joins: HashMap::new(),
-        taken_early: Vec::new(),
-        problem: None,
         cut_off,
         settings_left: saved.settings.len(),
         settings: saved.settings,
+        ..State::default()
     }
 }
 
