@@ -345,14 +345,15 @@ impl App {
         let _ = self.paint(terminal);
     }
 
+    pub(super) fn retry_setup_login(&mut self, notice: impl Into<String>) {
+        self.enter_setup(SetupStep::SignIn);
+        self.open_setup_step(SetupStep::SignIn);
+        self.note_in_setup(NoticeTone::Error, notice);
+    }
+
     pub(super) fn show_setup_model_picker(&mut self) {
         let Some(picker) = self.setup_model_picker() else {
-            // Nothing to choose between: keep the configured model rather than
-            // showing an empty step. Setup is gone, so the composer must
-            // return to Input instead of keeping a cancelled login overlay.
-            self.leave_setup();
-            self.input_ui.set_composer(ComposerMode::Input);
-            self.set_status("ready");
+            self.retry_setup_login("Couldn't load the list of models.");
             return;
         };
         self.input_ui.set_composer(ComposerMode::Picker(picker));

@@ -312,7 +312,7 @@ pub fn default_model_for_provider(provider: &str) -> Option<String> {
     }
 }
 
-/// Prefer the descriptor default when present in cache; else first cached; else bare default.
+/// Prefer the descriptor default when present in cache; otherwise use the first listed model.
 ///
 /// Cache order is lexicographic by model id, so "first cached" is not a product preference.
 ///
@@ -330,10 +330,7 @@ fn preferred_cached_default(
             return Some(preferred.to_string());
         }
     }
-    if let Some(first) = cached.first() {
-        return Some(first.model.clone());
-    }
-    default_model.map(str::to_string)
+    cached.first().map(|first| first.model.clone())
 }
 
 fn static_catalog_default_model(provider: &str) -> Option<String> {
@@ -717,7 +714,10 @@ fn resolve_model_selection_for_provider_from(
         let selected_model = provider_models::cached_provider_model(provider, &model_id)
             .map(|entry| entry.model)
             .or_else(|| {
-                (descriptor_default_model(provider) == Some(model_id.as_str())).then_some(model_id)
+                (descriptor_default_model(provider) == Some(model_id.as_str())
+                    && !(provider_models::provider_models_are_fresh(provider)
+                        && is_unlisted(provider, &model_id)))
+                .then_some(model_id)
             });
         let Some(selected_model) = selected_model else {
             return Err(unavailable_model_error(provider, model));

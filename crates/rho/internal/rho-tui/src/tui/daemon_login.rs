@@ -35,10 +35,7 @@ use rho_providers::{
         browser::{self, BrowserAvailability},
         login_dispatch::{InteractiveLoginMode, ProviderAuthentication},
     },
-    model::{
-        catalog::{self, LoginTarget},
-        registry,
-    },
+    model::{catalog::LoginTarget, registry},
     provider::{resolve_auth_mode, ProviderAuthKind},
 };
 
@@ -67,6 +64,9 @@ pub(super) enum LoginModelLists {
     /// know to fetch them yet.
     Unfetched,
 }
+
+mod selection;
+pub(super) use selection::LoginModel;
 
 /// The interactive login the daemon runs for this TUI.
 pub(super) struct DaemonLogin {
@@ -763,8 +763,8 @@ impl App {
         lists: LoginModelLists,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        self.refresh_login(&target, lists, terminal).await?;
-        self.resume_login(target, terminal).await
+        let model = self.refresh_login(&target, lists, terminal).await?;
+        self.resume_login(target, model, terminal).await
     }
 
     pub(super) async fn refresh_login(
@@ -772,7 +772,7 @@ impl App {
         target: &LoginTarget,
         lists: LoginModelLists,
         terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<LoginModel> {
         // The OS store caches reads, misses included.
         AppCredentialStore::reread_external_logins();
         self.persist_default_login_auth(target);
@@ -783,12 +783,17 @@ impl App {
         };
         self.show_model_list_refreshes(&refreshed);
         self.model_lists_refreshed();
-        Ok(())
+        Ok(selection::after_login(
+            target,
+            &refreshed,
+            &self.available_auths,
+        ))
     }
 
     pub(super) async fn resume_login(
         &mut self,
         target: LoginTarget,
+        login_model: LoginModel,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         if self.finish_decision_host_login(&target).await {
@@ -807,14 +812,31 @@ impl App {
             && self.info.runtime.provider == target.provider
             && self.is_proxy_profile(&target.provider);
         let switched_to = if changed_endpoint {
-            Some(Some(self.info.runtime.model.clone()))
-        } else if in_use || self.setup_state().signed_in {
+            Some(LoginModel::Listed(self.info.runtime.model.clone()))
+        } else if self.setup_step().is_some() {
+            // A failed login must not advance setup onto the previous account's list.
+            let notice = match login_model {
+                LoginModel::Empty => Some(format!(
+                    "{} lists no models for this account.",
+                    target.provider
+                )),
+                LoginModel::Missing => Some("Couldn't load the list of models.".to_owned()),
+                LoginModel::Listed(_) | LoginModel::Choose => None,
+            };
+            if let Some(notice) = notice {
+                self.retry_setup_login(notice);
+            } else {
+                self.advance_setup_screen_after_login(terminal);
+            }
+            self.report_resting_herdr_state().await;
+            return Ok(());
+        } else if in_use || (self.setup_state().signed_in && !self.info.runtime.model.is_empty()) {
             None
         } else {
-            Some(catalog::default_model_for_provider(&target.provider))
+            Some(login_model)
         };
         let status = match switched_to {
-            Some(Some(model)) => {
+            Some(LoginModel::Listed(model)) => {
                 let reference = rho_providers::provider::model_reference(&target.provider, &model);
                 let request = SwitchRequest {
                     model: rho_protocol::ModelRef {
@@ -835,8 +857,17 @@ impl App {
                     ),
                 }
             }
-            Some(None) => format!(
-                "stored credentials for {}, but no cached models are available. Run /refresh-models before switching to it.",
+            Some(LoginModel::Choose) => {
+                self.show_setup_model_picker();
+                self.report_resting_herdr_state().await;
+                return Ok(());
+            }
+            Some(LoginModel::Missing) => format!(
+                "Signed in to {}, but couldn't load its models. Type /refresh-models, then /model.",
+                target.provider
+            ),
+            Some(LoginModel::Empty) => format!(
+                "Signed in to {}, but it lists no models. Type /login to use another provider.",
                 target.provider
             ),
             None if target.auth == rho_providers::provider::KEYLESS_AUTH => format!(

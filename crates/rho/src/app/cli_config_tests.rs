@@ -197,7 +197,7 @@ fn validate_cli_rejects_no_save_with_subcommands() {
 
 // Covers: --provider/--model/--auth resolve to one provider, model, and auth:
 // a qualified model picks its provider's auth, legacy provider ids normalize,
-// a bare --provider takes the cached or built-in default, slash-containing
+// a bare --provider takes the listed default, slash-containing
 // model ids stay whole under an explicit provider, an unqualified model keeps
 // the configured provider, and --auth wins (alone, it selects its provider).
 // An auth --auth or a retired provider name such as `xai-oauth` names is
@@ -241,12 +241,28 @@ fn cli_selection_overrides_resolve_provider_model_and_auth() {
             origin: AuthOrigin::Inferred,
         },
         Case {
-            name: "bare anthropic provider takes the built-in default",
-            cached: None,
+            name: "bare anthropic provider takes the listed default",
+            cached: Some(("anthropic", &["claude-sonnet-4-5"][..])),
             configured: None,
             args: &["--provider", "anthropic"],
             expected: ["anthropic", "claude-sonnet-4-5", "anthropic-api-key"],
             origin: AuthOrigin::Inferred,
+        },
+        Case {
+            name: "a key may serve an explicit id without listing it",
+            cached: None,
+            configured: None,
+            args: &["--provider", "mistral", "--model", "private-model"],
+            expected: ["mistral", "private-model", "mistral-api-key"],
+            origin: AuthOrigin::Inferred,
+        },
+        Case {
+            name: "legacy provider reference keeps its chosen auth for an unlisted id",
+            cached: None,
+            configured: None,
+            args: &["--model", "openrouter-oauth/private-model"],
+            expected: ["openrouter", "private-model", "openrouter-oauth"],
+            origin: AuthOrigin::Configured,
         },
         Case {
             name: "bare copilot provider takes the cached default",
@@ -405,6 +421,30 @@ fn cli_permission_mode_override_applies_without_reporting_change() {
     );
 }
 
+// Covers: the manual escape for restricted keys must not hide typos or
+// retired models when the provider actually supplied a model list.
+// Owner: CLI overrides
+#[test]
+fn fresh_list_rejects_unlisted_cli_models() {
+    use rho_providers::model::catalog::ModelSelectionError;
+    with_cached_provider_models("mistral", vec!["listed"], || {
+        for model in ["typo", "mistral-medium-latest"] {
+            let cli =
+                Cli::try_parse_from(["rho", "--provider", "mistral", "--model", model]).unwrap();
+            let err = apply_overrides(
+                &mut Config::default(),
+                &cli,
+                &MemoryCredentialStore::default(),
+            )
+            .unwrap_err();
+            assert!(matches!(
+                err.downcast_ref::<ModelSelectionError>(),
+                Some(ModelSelectionError::UnavailableModel { model: rejected, .. }) if rejected == model
+            ));
+        }
+    });
+}
+
 #[test]
 fn cli_github_copilot_provider_override_requires_cached_default() {
     let cache_dir = unique_cache_dir("github-copilot-empty");
@@ -417,7 +457,7 @@ fn cli_github_copilot_provider_override_requires_cached_default() {
 
         let err = apply_overrides(&mut cfg, &cli, &MemoryCredentialStore::default()).unwrap_err();
 
-        assert!(err.to_string().contains("no cached models"));
+        assert!(err.to_string().contains("--model"));
     });
     let _ = std::fs::remove_dir_all(cache_dir);
 }

@@ -197,13 +197,33 @@ pub(super) const FIRST_RUN_SETUP_STEPS: &[Step] = &[
     },
     Step::TypeText("sk-fixture-key"),
     Step::Key(Key::Enter),
-    // Matrix runs seed the fixture model cache, so the model step lists the
-    // fixture model and Enter confirms it before setup hands off.
+    // The matrix blocks external discovery. Its seeded cache must not stand
+    // in for a fresh login. Recover with a static catalog and pick explicitly.
+    Step::Phase("choose_another_provider_after_failed_discovery"),
+    Step::WaitText {
+        text: "Select provider to login",
+        timeout: SETTLE,
+    },
+    Step::Custom(assert_session_chrome_hidden),
+    Step::TypeIntoField("xai"),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "API Key",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "Enter save",
+        timeout: SETTLE,
+    },
+    Step::TypeText("fixture-key"),
+    Step::Key(Key::Enter),
     Step::Phase("choose_model"),
     Step::WaitText {
         text: "select model",
         timeout: SETTLE,
     },
+    Step::TypeIntoField("xai"),
     Step::Key(Key::Enter),
     Step::Phase("hand_off_to_session"),
     Step::WaitText {
@@ -223,71 +243,42 @@ pub(super) const FIRST_RUN_SETUP_STEPS: &[Step] = &[
     Step::ExitCommand,
 ];
 
-// Covers: signing in to a decision-model host, which has no chat models,
-// leaves setup on its sign-in step with the provider menu open, so a chat
-// provider can still finish setup.
+// Covers: a decision-only provider is available to /login, not chat setup.
 // Owner: interactive setup and login lifecycle.
 pub(super) const FIRST_RUN_DECISION_HOST_STEPS: &[Step] = &[
-    Step::Phase("setup_opens_on_sign_in"),
+    Step::Phase("setup_offers_only_chat_providers"),
     Step::WaitText {
         text: "Select provider to login",
         timeout: STARTUP,
     },
-    Step::Phase("sign_in_to_decision_host"),
+    Step::TypeIntoField("typesafe"),
+    Step::WaitText {
+        text: "no matches",
+        timeout: SETTLE,
+    },
+    Step::AssertTextGone("TypeSafe"),
+    Step::Custom(assert_session_chrome_hidden),
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "Type a message",
+        timeout: STARTUP,
+    },
+    Step::Phase("general_login_still_offers_decision_providers"),
+    Step::SubmitText("/login"),
+    Step::WaitText {
+        text: "Select provider to login",
+        timeout: SETTLE,
+    },
     Step::TypeIntoField("typesafe"),
     Step::WaitText {
         text: "TypeSafe",
         timeout: SETTLE,
     },
-    Step::Key(Key::Enter),
-    Step::WaitText {
-        text: "Local file",
-        timeout: SETTLE,
-    },
-    Step::Key(Key::Char('f')),
-    Step::WaitText {
-        text: "enter TypeSafe API key",
-        timeout: SETTLE,
-    },
-    Step::TypeText("ts-fixture-key"),
-    Step::Key(Key::Enter),
-    Step::Phase("provider_menu_reopens"),
-    Step::WaitText {
-        text: "Select provider to login",
-        timeout: SETTLE,
-    },
-    Step::AssertText("Sign in to a provider"),
-    Step::Custom(assert_session_chrome_hidden),
-    Step::Phase("sign_in_to_chat_provider"),
-    Step::TypeIntoField("openai"),
-    Step::WaitText {
-        text: "OpenAI",
-        timeout: SETTLE,
-    },
-    Step::Key(Key::Enter),
-    Step::WaitText {
-        text: "Select OpenAI login method",
-        timeout: SETTLE,
-    },
-    Step::Key(Key::Enter),
-    Step::WaitText {
-        text: "enter OpenAI API key",
-        timeout: SETTLE,
-    },
-    Step::TypeText("sk-fixture-key"),
-    Step::Key(Key::Enter),
-    Step::Phase("choose_model"),
-    Step::WaitText {
-        text: "select model",
-        timeout: SETTLE,
-    },
-    Step::Key(Key::Enter),
-    Step::Phase("hand_off_to_session"),
+    Step::Key(Key::Esc),
     Step::WaitText {
         text: "Type a message",
-        timeout: STARTUP,
+        timeout: SETTLE,
     },
-    Step::Phase("exit"),
     Step::ExitCommand,
 ];
 
