@@ -308,3 +308,47 @@ fn a_run_leaving_the_queue_keeps_its_start_time() {
         (RunState::Starting, Some(1))
     );
 }
+
+// Covers: after an early exit the parent's clock must stop at the saved finish.
+// Owner: run-artifact sink
+#[test]
+fn dropping_a_run_stops_the_live_clock_at_the_saved_finish() {
+    for (activity, expected) in [
+        (None, RunState::Stopped),
+        (Some("reading"), RunState::Error),
+    ] {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join(subagent::RESULT_FILE_NAME);
+        let started = test_identity().starting_status();
+        subagent::initialize_status(&path, &started).unwrap();
+        let (tx, rx) = watch::channel(started.clone());
+        let mut sink = RunArtifactSink::continue_from(
+            path.clone(),
+            started,
+            Some(AttachmentEvent::Prompt("prompt".into())),
+            Some(tx),
+            /*live_title*/ None,
+            JournalStart::New,
+        )
+        .unwrap();
+        if let Some(activity) = activity {
+            sink.mark_running(activity);
+        }
+        drop(sink);
+
+        let live = rx.borrow();
+        let saved = subagent::read_status(&path).unwrap();
+        assert_eq!(live.state, expected);
+        assert_eq!(saved.state, expected);
+        let end = saved.finished_at.unwrap();
+        let elapsed = saved.elapsed_duration(end).unwrap();
+        assert_eq!(
+            (
+                live.finished_at,
+                live.elapsed_duration(end + 1),
+                live.elapsed_duration(end + 2)
+            ),
+            (Some(end), Some(elapsed), Some(elapsed))
+        );
+    }
+}
