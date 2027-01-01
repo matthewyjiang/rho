@@ -506,15 +506,16 @@ impl UiPicker {
     /// Shows `message` in place of the selected row's detail until the
     /// selection moves.
     pub(super) fn show_error(&mut self, message: String) {
+        self.show_error_sheet(DetailSheet {
+            blocks: vec![DetailBlock::Error(message)],
+        });
+    }
+
+    pub(super) fn show_error_sheet(&mut self, sheet: DetailSheet) {
         // The person's change may be what failed.
         self.own_change = false;
         self.reset_detail_scroll();
-        self.error = Some(Box::new(
-            DetailSheet {
-                blocks: vec![DetailBlock::Error(message)],
-            }
-            .into(),
-        ));
+        self.error = Some(Box::new(sheet.into()));
     }
 
     pub(super) fn clear_error(&mut self) {

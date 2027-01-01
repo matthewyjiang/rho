@@ -140,8 +140,8 @@ pub(super) fn resolve(
 }
 
 fn reject_link(path: &Path) -> Result<()> {
-    let metadata =
-        fs::symlink_metadata(path).with_context(|| format!("could not read {path:?}"))?;
+    let metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("Couldn't read the source: {path:?}"))?;
     ensure!(
         !metadata.is_symlink(),
         "extension sources cannot use symlinks: {path:?}"

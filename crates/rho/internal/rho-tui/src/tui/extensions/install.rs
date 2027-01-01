@@ -171,11 +171,12 @@ impl App {
                 ExtensionAction::Update { id },
                 ExtensionsPrepareResponse::Edited { id: returned, path },
             ) if *id == returned => {
-                let location = path.to_string_lossy();
-                let detail = format!(
-                    "Move your copy out of the extensions folder, then add it again.\n\n{}",
-                    location.escape_debug()
-                );
+                let detail=DetailSheet {blocks:vec![
+                    DetailBlock::Error("You edited this copy, so Rho won't replace it.".into()),
+                    DetailBlock::Paragraph("To get the new version, move your file out of the extensions folder, then add the extension again.".into()),
+                    DetailBlock::Paragraph(String::new()),
+                    DetailBlock::Paragraph(path.to_string_lossy().escape_debug().to_string()),
+                ]};
                 self.show_update_problem(parent, "Local edits prevent this update", detail);
                 return;
             }
@@ -214,7 +215,9 @@ impl App {
             self.show_update_problem(
                 parent,
                 "Could not check for updates",
-                settings::plain(error),
+                DetailSheet {
+                    blocks: vec![DetailBlock::Error(settings::plain(error))],
+                },
             );
         } else {
             self.set_status("error");
@@ -222,8 +225,8 @@ impl App {
         }
     }
 
-    fn show_update_problem(&mut self, mut parent: UiPicker, note: &str, detail: String) {
-        parent.show_error(detail);
+    fn show_update_problem(&mut self, mut parent: UiPicker, note: &str, detail: DetailSheet) {
+        parent.show_error_sheet(detail);
         self.input_ui.set_composer(ComposerMode::Picker(
             parent.with_overlay_notes(/*subtitle*/ None, Some(note.into())),
         ));

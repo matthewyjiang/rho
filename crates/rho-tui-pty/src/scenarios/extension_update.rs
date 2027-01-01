@@ -131,7 +131,8 @@ fn update(h: &mut PtyHarness) -> Result<()> {
     h.inject_key(&Key::Enter)?;
     h.wait_for_text("Local edits prevent this update", SETTLE)?;
     h.assert_screen_contains("ACTIONS")?;
-    h.assert_screen_contains("Move your copy")?;
+    h.assert_screen_contains("You edited this copy")?;
+    h.assert_screen_contains("To get the new version")?;
     ensure!(fs::read_to_string(installed)? == edited, "local edit lost");
     h.set_phase("back");
     h.inject_key(&Key::Esc)?;
