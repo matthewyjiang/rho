@@ -615,11 +615,16 @@ fn a_workflow_without_jobs_yet_counts_as_checks_to_come() {
     let commit = &mut starting["data"]["r0"]["p0"]["commits"]["nodes"][0]["commit"];
     commit["statusCheckRollup"] = Value::Null;
     commit["checkSuites"] = json!({"totalCount": 1, "nodes": [null]});
+    let mut missing_lists = starting.clone();
+    let pull = &mut missing_lists["data"]["r0"]["p0"];
+    pull["reviews"] = Value::Null;
+    pull["commits"]["nodes"][0]["commit"]["checkSuites"]["nodes"] = Value::Null;
     let mut suites_past_page = done.clone();
     // 8 suites read of 101.
     suites_past_page["data"]["r0"]["p0"]["commits"]["nodes"][0]["commit"]["checkSuites"]
         ["totalCount"] = json!(101);
     let cases = [
+        ("null suite list and reviews", missing_lists, (0, 1, vec![])),
         ("a suite is not visible yet", starting, (0, 1, vec![])),
         (
             "CI queued with no job yet, docs done",
