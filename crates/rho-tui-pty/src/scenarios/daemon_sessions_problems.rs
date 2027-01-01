@@ -91,14 +91,9 @@ const REFUSED_STEPS: &[Step] = &[
         text: "Prompt  >",
         timeout: SETTLE,
     },
-    Step::TypeText("fixture provider diagnostic"),
-    Step::WaitText {
-        text: "provider diagnostic",
-        timeout: SETTLE,
-    },
-    Step::Key(Key::Enter),
-    Step::WaitText {
-        text: "+ New",
+    Step::SubmitText("fixture provider diagnostic"),
+    Step::WaitTextGone {
+        text: "Prompt  >",
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
