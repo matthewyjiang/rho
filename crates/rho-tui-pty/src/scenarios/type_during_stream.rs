@@ -68,7 +68,7 @@ pub(super) const TYPE_DURING_STREAM_STEPS: &[Step] = &[
         text: "draft while streaming",
         timeout: super::SETTLE,
     },
-    Step::Key(crate::keys::Key::Esc),
+    super::STOP_TURN,
     Step::WaitText {
         text: "model interrupted",
         timeout: STREAM,

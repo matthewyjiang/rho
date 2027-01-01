@@ -300,7 +300,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.set_phase("run_a_turn_here");
         harness.wait_for_text("gpt-5.5", STARTUP)?;
         harness.submit_text("fixture gated reply")?;
-        harness.wait_for_text("esc abort", STREAM)?;
+        harness.wait_for_text("Esc twice to stop", STREAM)?;
 
         harness.set_phase("list_beside_the_turn");
         harness.submit_text("/sessions")?;

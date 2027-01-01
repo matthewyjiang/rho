@@ -66,9 +66,9 @@ pub(super) const SUPERVISED_APPROVAL_STEPS: &[Step] = &[
     },
     Step::Key(Key::Esc),
     // Esc answers nothing: the approval waits above the message box, where
-    // a second Esc stops the turn as it does without an approval.
+    // Esc twice stops the turn as it does without an approval.
     Step::WaitText {
-        text: "esc abort",
+        text: "Esc twice to stop",
         timeout: SETTLE,
     },
     Step::AssertText("→ Deny"),
@@ -81,10 +81,10 @@ pub(super) const SUPERVISED_APPROVAL_STEPS: &[Step] = &[
     },
     Step::Key(Key::Esc),
     Step::WaitText {
-        text: "esc abort",
+        text: "Esc twice to stop",
         timeout: SETTLE,
     },
-    Step::Key(Key::Esc),
+    super::STOP_TURN,
     Step::WaitText {
         text: "model interrupted",
         timeout: STREAM,

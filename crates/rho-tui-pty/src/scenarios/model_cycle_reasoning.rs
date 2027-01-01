@@ -106,7 +106,7 @@ pub(super) const QUEUED: Scenario = Scenario::new(
             text: "handoff to poolside/laguna-m.1 after this turn",
             timeout: SETTLE,
         },
-        Step::Key(Key::Esc),
+        super::STOP_TURN,
         Step::WaitText {
             text: "model switched to poolside/laguna-m.1 with reasoning max",
             timeout: STREAM,

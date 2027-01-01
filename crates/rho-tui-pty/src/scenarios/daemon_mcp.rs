@@ -67,7 +67,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_text("enabled = false", SETTLE)?;
         harness.inject_key(&Key::Enter)?;
         harness.wait_for_text("reply waiting for release", SETTLE)?;
-        harness.inject_key(&Key::Esc)?;
+        harness.stop_turn()?;
         harness.wait_for_text("Supervised ·", STREAM)?;
         harness.wait_for_text("Type a message", SETTLE)?;
         ensure!(

@@ -305,6 +305,21 @@ const DEFAULT_SIZE: PtySize = PtySize {
 pub(super) const STARTUP: WaitTimeout = WaitTimeout::secs(20, "startup");
 pub(super) const STREAM: WaitTimeout = WaitTimeout::secs(20, "stream response");
 pub(super) const SETTLE: WaitTimeout = WaitTimeout::secs(10, "ui settle");
+impl crate::PtyHarness {
+    fn arm_stop(&mut self) -> anyhow::Result<()> {
+        self.inject_key(&Key::Esc)?;
+        self.wait_for_text("Press Escape again to stop", SETTLE)
+    }
+
+    /// Stop a running turn from the composer, waiting for the confirmation hint.
+    pub fn stop_turn(&mut self) -> anyhow::Result<()> {
+        self.arm_stop()?;
+        self.inject_key(&Key::Esc)
+    }
+}
+
+const STOP_TURN: Step = Step::Custom(crate::PtyHarness::stop_turn);
+
 /// Waits until the running turn ends, for a step after one that waited for
 /// its reply. Code waits with [`crate::PtyHarness::wait_for_turn_end`].
 pub(super) const TURN_IDLE: Step = Step::WaitText {
@@ -368,7 +383,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     ),
     Scenario::new(
         "type_during_stream",
-        "Keep composer input responsive; overlay Esc must not abort, empty Esc must",
+        "Keep composer input responsive; overlay Esc must not abort, Esc twice in the composer must",
         DEFAULT_SIZE,
         TYPE_DURING_STREAM_STEPS,
         true,

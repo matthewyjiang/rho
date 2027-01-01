@@ -131,7 +131,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.type_text("typed before")?;
         harness.wait_for_text("typed before", SETTLE)?;
         harness.settle_plain_text_input();
-        harness.inject_key(&Key::Esc)?;
+        harness.stop_turn()?;
         wait_for_list(&mut harness, HELD, &left)?;
         harness.wait_for_text("model interrupted", SETTLE)?;
 

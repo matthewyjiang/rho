@@ -10,7 +10,7 @@ use vt100::Parser;
 /// on them.
 const SCROLLBACK_ROWS: usize = 4096;
 
-/// What the empty composer says while no turn runs: `esc abort` replaces it
+/// What the empty composer says while no turn runs: `Esc twice to stop` replaces it
 /// during one. Not in vim insert mode, where Esc has another job and this
 /// text stays, so there it says nothing about the turn.
 pub(crate) const IDLE_COMPOSER: &str = "Type a message";

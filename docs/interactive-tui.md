@@ -17,7 +17,7 @@ flowchart TD
     start[rho in project root] --> prompt[Type a prompt]
     prompt --> run[Model and tool loop]
     run --> steer[enter steers]
-    run --> abort[esc aborts]
+    run --> abort[Esc twice stops the turn]
     run --> done[Idle again]
     steer --> run
     abort --> done
@@ -67,7 +67,7 @@ Use a multiline prompt when you need to paste or write a longer request. Type `@
 
 ### Interrupt, steer, reset, or quit
 
-- Press `esc` to abort the current response without closing Rho. The provider request and active tool receive the same cancellation signal, and partial assistant output remains in the session. Every steer the model has not read comes back to the message box with its attachments, above what you typed since, also those sent from another terminal or app. With none, the first [queued message](#queue-messages) does when the message box is empty. The others wait for your next message.
+- Press `Esc` twice within two seconds to stop the current response without closing Rho. The first press shows “Press Escape again to stop” in the status line. The provider request and active tool receive the same cancellation signal, and partial assistant output remains in the session. Every steer the model has not read comes back to the message box with its attachments, above what you typed since, also those sent from another terminal or app. With none, the first [queued message](#queue-messages) does when the message box is empty. The others wait for your next message.
 - Press `enter` while Rho is working to steer the run. Rho finishes every tool call from the current assistant turn, adds their results to context, then inserts the steering message before the next model request. Once applied, that text appears in the transcript as a user message. Until then the [daemon](/daemon#queued-messages) keeps it with the session: quitting, opening another session or a daemon restart doesn't lose it, except in a `--no-save` session, which ends with its daemon. Every terminal and app that shows the session lists it. If the turn completes first, or is a `/compact`, it runs as the next message; if the turn fails, it waits for your next message. A steer carries the images and files you attached during the run ([attachments](/interactive-tui/attachments)).
 - Press `alt-enter` while Rho is working to [queue a message](#queue-messages) that starts after the current turn, instead of steering the live run. `ctrl-enter` does the same thing for terminals that bind `alt-enter` to fullscreen.
 - Press `ctrl-r` to reset the conversation history. The next message starts a new [session](/sessions).
@@ -90,7 +90,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 
 | Key | Action |
 | --- | --- |
-| `esc` | Abort the current response, or hide the command palette when it is open |
+| `Esc` | Close the command palette if open. In the message box, press twice to stop the turn |
 | `/` at start | Open the command palette |
 | `/help` | Open the keyboard shortcuts overlay |
 | `@` | Open workspace file path autocomplete |
@@ -132,7 +132,7 @@ See [Mouse](#mouse) for clicking pickers, prompts, panels, and the status line.
 
 ### Vim mode
 
-Set `/config` → **Display** → **Editing mode** to vim, or set `editing_mode = "vim"` in [`~/.rho/clients/tui.toml`](/configuration/full-example), to edit the main composer with vim-style modes. The menu change applies immediately; a config file edit applies at the next start. The composer rule shows `INSERT` or `NORMAL`. Rho starts each draft in insert mode, where keys type as usual. `esc` switches to normal mode instead of cancelling or aborting; press `esc` again in normal mode for the usual cancel or abort.
+Set `/config` → **Display** → **Editing mode** to vim, or set `editing_mode = "vim"` in [`~/.rho/clients/tui.toml`](/configuration/full-example), to edit the main composer with vim-style modes. The menu change applies immediately; a config file edit applies at the next start. The composer rule shows `INSERT` or `NORMAL`. Rho starts each draft in insert mode, where keys type as usual. `Esc` switches to normal mode. In normal mode, press `Esc` twice to stop a running turn.
 
 Normal mode supports:
 
@@ -336,7 +336,7 @@ Rho 3 removed `/goal` and `/computer`. For `/goal`, state the outcome you want i
 
 A question, an approval, or a request for a secret can open while you write a message. The message stays as it is, attachments and undo included, and keeps the keyboard; the request shows above it. Press `Tab` to go to the request, and `Tab` again to come back to the message. In a form with several questions, `Tab` comes back from the last question and `Shift+Tab` from the first. In a `!` shell command `Tab` completes paths, so press `Esc` to leave shell mode first.
 
-`Esc` on a question or an approval also goes to the message box. It answers nothing: the request stays open above it, with what you chose, and `Tab` goes back. A second `Esc`, in the message box, stops the turn as usual, and the turn's requests close with it. In a request for a secret, `Esc` declines.
+`Esc` on a question or an approval also goes to the message box. It answers nothing: the request stays open above it, with what you chose, and `Tab` goes back. In the message box, press `Esc` twice more to stop the turn and close its requests. In a request for a secret, `Esc` declines.
 
 With an empty message box, a request takes the keyboard when it opens. It ignores keys for the first moment, and for as long as you go on typing, so an `Enter` meant for something else never answers it. Its key hints show once it takes keys. Text typed in that moment, or text the request has no field for, goes to the message box.
 

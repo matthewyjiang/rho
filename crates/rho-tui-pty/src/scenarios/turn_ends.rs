@@ -58,7 +58,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.set_phase("stopped");
         harness.submit_text("fixture delay")?;
         harness.wait_for_text("partial assistant before cancellation", STREAM)?;
-        harness.inject_key(&Key::Esc)?;
+        harness.stop_turn()?;
         // The cut-off turn's row may still show, which ends in its reason.
         harness.wait_for_screen("the stopped turn's row", STREAM, |screen| {
             screen

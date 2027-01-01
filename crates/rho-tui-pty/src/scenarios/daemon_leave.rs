@@ -183,7 +183,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.set_phase("quit_with_a_message_queued");
         harness.inject_key(&Key::AltEnter)?;
         harness.wait_for_text("1  hello later", SETTLE)?;
-        // Unlike quit_with_exit_command, do not send Esc: it cancels a turn.
+        // Unlike quit_with_exit_command, leave the running composer alone.
         harness.submit_text("/exit")?;
         let code = harness.wait_for_exit(STARTUP)?;
         ensure!(code == 0, "the busy session exited with code {code}");

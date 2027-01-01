@@ -84,7 +84,7 @@ Only try this if you already have access and accept the cost. Use a build that i
 
 1. Enter `/persistent on`. Check that the status line shows persistent reasoning. Submit: `Use the hosted clock once, then reply with just the current UTC time. Do not run local tools.`
 2. A successful response shows the endpoint accepted the request. Look separately for hosted clock activity. Text claiming a time is not evidence of a clock call. Record the route and any rejection, not account details.
-3. Press `Esc` to interrupt if needed. Enter `/persistent off` and check that the usual effort returns. Send `Reply only OK` to check ordinary mode.
+3. Press `Esc` twice to interrupt if needed. Enter `/persistent off` and check that the usual effort returns. Send `Reply only OK` to check ordinary mode.
 
 This short probe does not measure idle survival. That needs a separately timed gap of more than 120 seconds **without incoming frames**, followed by more output on the same connection. Time spent on tools, heartbeats, reconnects or a long total duration does not prove it.
 

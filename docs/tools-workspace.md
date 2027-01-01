@@ -186,7 +186,7 @@ The line under the surface names the keys that apply. The control that has the k
 | `Enter` / `Space` | Press a button, toggle a checkbox or a choice (again on the chosen one takes it back), open or close a modal or a `Collapsible`, or start editing a field |
 | `Left` / `Right` | Move a slider or switch tabs; on other controls, move to the previous or next one |
 | `Enter` / `Esc` while editing | Stop editing the field. `Tab` and `Shift+Tab` stop and move on |
-| `Esc` | Return the keyboard to the composer, or clear a [search](#long-lists) first. During a turn, a second `Esc` aborts the turn as usual |
+| `Esc` | Return the keyboard to the composer, or clear a [search](#long-lists) first. In the composer, press `Esc` twice more to stop the turn |
 
 Typing on a focused field starts editing it, and a paste goes into the field being edited. While a surface has the keyboard, keys it does not use never edit the composer's draft: only `Ctrl+C` and the chords that act on the app rather than the draft (search transcript, jump to bottom, toggle tool output, cycle streaming mode, cycle permission mode, open background work, cycle pinned model) go on to the rest of the TUI. Edits go to the surface's data model as you type, so its checks update at once and a button sends the values you entered. A check that fails shows its message under the control. For an empty required field, the message starts as a hint and becomes an error when you edit or leave the field. A button whose own check fails is disabled from the start. If it repeats the same required check and message, the message appears once, under the field. In a multiline field the newline key (`insert_newline`, `Ctrl+J` by default) adds a line.
 

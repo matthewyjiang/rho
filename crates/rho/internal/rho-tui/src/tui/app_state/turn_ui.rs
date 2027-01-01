@@ -43,6 +43,7 @@ impl SessionUiPhase {
 pub(in crate::tui) struct TurnUi {
     provider_attempt: ProviderAttempt,
     session_ui: SessionUiPhase,
+    stop_until: Option<Instant>,
     activity_phase: ActivityPhase,
     /// Whether the turn waits in line for a slot. Kept beside the phase,
     /// which goes on from where it was once the turn has its slot, and which
@@ -87,7 +88,21 @@ impl TurnUi {
     }
 
     pub(in crate::tui) fn end_busy(&mut self) {
+        self.disarm_stop();
         self.session_ui = SessionUiPhase::Idle;
+    }
+
+    pub(in crate::tui) fn arm_stop(&mut self, now: Instant) {
+        // Match the Escape confirmation window in Rho UI.
+        self.stop_until = Some(now + Duration::from_secs(2));
+    }
+
+    pub(in crate::tui) fn stop_armed(&self, now: Instant) -> bool {
+        self.stop_until.is_some_and(|until| now < until)
+    }
+
+    pub(in crate::tui) fn disarm_stop(&mut self) {
+        self.stop_until = None;
     }
 
     pub(in crate::tui) fn activity_phase(&self) -> ActivityPhase {

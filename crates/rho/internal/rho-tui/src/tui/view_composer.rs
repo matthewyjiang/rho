@@ -95,6 +95,16 @@ pub(super) fn editor_frame(prompt: &str, viewport: EditorViewport, width: usize)
 }
 
 impl App {
+    pub(super) fn composer_status_hint(&self) -> Option<Line<'static>> {
+        if self.turn.stop_armed(Instant::now()) {
+            return Some(Line::styled("Press Escape again to stop", Theme::warning()));
+        }
+        self.info
+            .runtime
+            .bot_talk_hint()
+            .map(|hint| Line::styled(hint, Theme::dim()))
+    }
+
     /// Called only by the session/setup paint paths, after resolving the real
     /// field width. Other frame consumers must not retain the proposed window,
     /// or count an approval's text as seen.
@@ -330,7 +340,11 @@ impl App {
         if self.input_ui.text().is_empty() && self.input_ui.shell_mode().is_none() {
             let row = &mut text_lines[0].spans;
             if self.composer_shows_abort_hint() {
-                row.push(Span::styled("esc abort", Theme::dim()));
+                if self.esc_cancels_command() {
+                    row.push(Span::styled("Esc cancel", Theme::dim()));
+                } else if !self.turn.stop_armed(Instant::now()) {
+                    row.push(Span::styled("Esc twice to stop", Theme::dim()));
+                }
             } else if let Some(suggestion) = self.offered_suggestion() {
                 row.extend(suggestion_spans(suggestion, content_width(width)));
             } else {

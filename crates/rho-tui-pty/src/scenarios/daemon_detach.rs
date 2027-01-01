@@ -66,7 +66,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
             |screen| turn_clock(screen).is_some_and(|clock| clock >= RUN_BEFORE_QUIT),
         )?;
         let (session_id, _) = config::find_latest_session(&home)?;
-        // Unlike quit_with_exit_command, do not send Esc: it cancels a turn.
+        // Unlike quit_with_exit_command, leave the running composer alone.
         harness.submit_text("/exit")?;
         let code = harness.wait_for_exit(STARTUP)?;
         ensure!(code == 0, "running session exited with code {code}");

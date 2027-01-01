@@ -1,5 +1,5 @@
 //! The TUI's prompts run in the daemon session: the reply and tool card
-//! stream into the transcript, Esc cancels a running turn, and the composer
+//! stream into the transcript, Esc twice cancels a running turn, and the composer
 //! is back once the session rests (#1667).
 
 use anyhow::Result;
@@ -13,7 +13,7 @@ use crate::{
 use super::{daemon_resume::write_daemon_config, DEFAULT_SIZE, SETTLE, STARTUP, STREAM};
 
 const ENV: &[(&str, &str)] = &[("OPENAI_API_KEY", "sk-test-matrix")];
-/// The idle composer's placeholder; a running turn shows `esc abort`.
+/// The idle composer's placeholder; a running turn shows `Esc twice to stop`.
 const IDLE_COMPOSER: &str = "Type a message";
 
 // Covers: a prompt sent from the daemon-hosted TUI shows its user row once
@@ -30,12 +30,12 @@ pub(super) const DAEMON_PROMPT_SCENARIO: Scenario = Scenario::new(
 .with_setup(write_daemon_config)
 .with_env(ENV);
 
-// Covers: Esc during a daemon turn cancels it in the daemon, the transcript
-// says the model was interrupted, and the next prompt runs normally.
+// Covers: typing disarms Escape, two fresh presses stop the daemon turn,
+// and the next prompt runs normally.
 // Owner: interactive TUI as a daemon client
 pub(super) const DAEMON_CANCEL_SCENARIO: Scenario = Scenario::new(
     "daemon_cancel",
-    "Cancel a running daemon turn with Esc, then prompt again",
+    "Cancel a running daemon turn with Esc twice, then prompt again",
     DEFAULT_SIZE,
     DAEMON_CANCEL_STEPS,
     /*smoke*/ false,
@@ -104,11 +104,22 @@ const DAEMON_CANCEL_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::WaitText {
-        text: "esc abort",
+        text: "Esc twice to stop",
         timeout: SETTLE,
     },
     Step::Phase("cancel"),
     Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "Press Escape again to stop",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Char('x')),
+    Step::WaitTextGone {
+        text: "Press Escape again to stop",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Backspace),
+    super::STOP_TURN,
     Step::WaitText {
         text: "model interrupted",
         timeout: STREAM,
@@ -149,7 +160,7 @@ fn stream_cost(harness: &mut PtyHarness) -> Result<()> {
     for cost in ["$1.000", "$2.000", "$3.000", "$4.000"] {
         harness.wait_for_text(cost, STREAM)?;
         anyhow::ensure!(
-            harness.screen().contains_text("esc abort"),
+            harness.screen().contains_text("Esc twice to stop"),
             "{cost} showed only after the response ended"
         );
         super::release_fixture(harness, RELEASE)?;

@@ -7,10 +7,10 @@
 use std::time::Instant;
 
 use crate::tui::DefaultTerminal;
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
 
 use super::{
-    activity::LoadingSpinner,
+    activity::{ActivityPhase, LoadingSpinner},
     command_palette::CommandPaletteKeyOutcome,
     commands::{CommandId, CommandInvocation},
     composer_buffer::ComposerEditKey,
@@ -516,6 +516,23 @@ impl App {
         first_event: Event,
         terminal: &mut DefaultTerminal,
     ) -> Result<StreamControl, RunningTerminalError> {
+        // Consume the first press even if a newly opened request or overlay
+        // takes the next key. Releases and auto-repeat are not presses.
+        let now = Instant::now();
+        let armed = self.turn.stop_armed(now);
+        match &first_event {
+            Event::Key(KeyEvent {
+                kind: KeyEventKind::Press,
+                ..
+            })
+            | Event::Paste(_)
+            | Event::FocusLost
+            | Event::Mouse(crossterm::event::MouseEvent {
+                kind: MouseEventKind::Down(_),
+                ..
+            }) => self.turn.disarm_stop(),
+            _ => {}
+        }
         self.observe_questionnaire_input(&first_event);
         self.notifier.observe_focus(&first_event);
         self.give_up_wanted(&first_event);
@@ -560,7 +577,11 @@ impl App {
                                     break 'event;
                                 }
                                 Some(RunningEscapeAction::AbortTurn) => {
-                                    return Ok(self.request_running_interrupt());
+                                    if armed || self.esc_cancels_command() {
+                                        return Ok(self.request_running_interrupt());
+                                    }
+                                    self.turn.arm_stop(now);
+                                    break 'event;
                                 }
                                 Some(RunningEscapeAction::FocusedComposer) | None => {}
                             }
@@ -654,6 +675,11 @@ impl App {
             || !self.message_focused()
             // Esc first returns the keyboard from a surface to the composer.
             || self.surfaces.has_keyboard()
+    }
+
+    pub(super) fn esc_cancels_command(&self) -> bool {
+        self.daemon_compact_turn.is_some()
+            || self.turn.activity_phase() == ActivityPhase::HandingOff
     }
 
     /// Empty-composer abort copy. Overlays, shells, and palettes are already

@@ -56,7 +56,7 @@ pub(super) const TURN_NOTIFICATIONS_SCENARIO: Scenario = Scenario::new(
             text: "partial assistant before cancellation",
             timeout: STREAM,
         },
-        Step::Key(crate::keys::Key::Esc),
+        super::STOP_TURN,
         Step::WaitText {
             text: "model interrupted",
             timeout: STREAM,

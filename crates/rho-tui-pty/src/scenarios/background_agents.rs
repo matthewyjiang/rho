@@ -296,7 +296,7 @@ const CANCEL_BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
     },
     // The composer offers to abort only while a turn runs.
     Step::WaitText {
-        text: "esc abort",
+        text: "Esc twice to stop",
         timeout: STREAM,
     },
     Step::Custom(assert_parent_turn_not_cancelled),

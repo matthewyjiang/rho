@@ -76,6 +76,6 @@ fn copy_outputs(harness: &mut PtyHarness) -> Result<()> {
     harness.inject_key(&Key::Enter)?;
     harness.wait_for_raw_sequence_occurrences(FIRST_OUTPUT, 2, SETTLE)?;
     harness.wait_for_text_gone("Copy output", SETTLE)?;
-    harness.inject_key(&Key::Esc)?;
+    harness.stop_turn()?;
     harness.wait_for_text("model interrupted", STREAM)
 }

@@ -6,7 +6,6 @@ use crate::{
     artifacts::ArtifactWriter,
     env::{IsolatedHome, RhoLaunchPlan},
     harness::{PtyHarness, WaitTimeout},
-    keys::Key,
     pty::PtySize,
     scenario::{ScenarioOutcome, ScenarioRunner},
     screen::ScreenModel,
@@ -101,7 +100,7 @@ fn run_session(harness: &mut PtyHarness) -> Result<()> {
     // Every row the answer grows by while the pane has no room must reach
     // scrollback; a lost row never shows.
     wait_for_history(harness, &format!("{FLOOD_ROW}{FLOOD_ROWS}"), STREAM)?;
-    harness.inject_key(&Key::Esc)?;
+    harness.stop_turn()?;
     wait_for_history(harness, "model interrupted", SETTLE)?;
     // Frames for the short screen must land before it grows, as a terminal
     // reads them in order; the idle composer is the cancelled turn's last.

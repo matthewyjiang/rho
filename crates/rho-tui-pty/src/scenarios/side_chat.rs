@@ -267,7 +267,7 @@ const SIDE_DURING_TURN_STEPS: &[Step] = &[
         text: "model interrupted",
         timeout: SETTLE,
     },
-    Step::Key(Key::Esc),
+    super::STOP_TURN,
     Step::WaitText {
         text: "model interrupted",
         timeout: STREAM,
