@@ -1,8 +1,12 @@
 //! Intent belongs to the reader. The page itself may finish after they
 //! leave search or cancel a jump, but must not take the keyboard back.
 use super::{
-    conversation::Conversation, daemon_events::DaemonView, daemon_session::Load,
-    turn_end::TurnReceipt, App, CardFold, Entry, HistoryScroll, ToolEntry,
+    bot_talk::{Reaction, Speaker},
+    conversation::Conversation,
+    daemon_events::DaemonView,
+    daemon_session::Load,
+    turn_end::TurnReceipt,
+    App, CardFold, Entry, HistoryScroll, ToolEntry,
 };
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseEventKind};
 use rho_protocol::display::Presentation;
@@ -42,6 +46,7 @@ impl App {
     pub(super) fn receive_history(
         &mut self,
         page: Result<Vec<DaemonView>, String>,
+        intent: Option<Load>,
     ) -> anyhow::Result<()> {
         let views = match page {
             Ok(page) => page,
@@ -51,19 +56,7 @@ impl App {
                 return Ok(());
             }
         };
-        let earlier = self.history_entries(views);
-        let surfaces = earlier
-            .iter()
-            .any(|entry| matches!(entry, Entry::Surface(_)));
-        self.turn
-            .provider_attempt_mut()
-            .entries_prepended(earlier.len());
-        self.chat.prepend_history_entries(earlier);
-        if surfaces {
-            self.sync_surfaces();
-        }
-        let intent = self.info.session.daemon.loading();
-        self.info.session.daemon.cancel_history();
+        self.prepend_page(views, self.has_earlier_history());
         match intent {
             Some(action @ (Load::Start | Load::Copy)) if self.has_earlier_history() => {
                 self.info.session.daemon.load_history(action)
@@ -75,14 +68,44 @@ impl App {
         Ok(())
     }
 
+    pub(super) fn prepend_page(&mut self, views: Vec<DaemonView>, more: bool) {
+        let earlier = self.history_entries(views, more);
+        let surfaces = earlier
+            .iter()
+            .any(|entry| matches!(entry, Entry::Surface(_)));
+        self.turn
+            .provider_attempt_mut()
+            .entries_prepended(earlier.len());
+        self.chat.prepend_history_entries(earlier);
+        if surfaces {
+            self.sync_surfaces();
+        }
+    }
+
     /// Only saved transcript rows. Never send older views through the live
     /// reducer: even finishing a tool there changes the running batch and phase.
-    fn history_entries(&mut self, views: Vec<DaemonView>) -> Vec<Entry> {
+    fn history_entries(&mut self, mut views: Vec<DaemonView>, earlier: bool) -> Vec<Entry> {
+        self.prepend_surfaces(&mut views);
         let mut rows = Conversation::default();
-        for view in views {
+        let reactions = std::mem::take(&mut self.chat.earlier_reactions)
+            .into_iter()
+            .map(|reaction| match reaction {
+                Reaction::OnPost(text, about) => DaemonView::About(text, about),
+                Reaction::FromBot(said) => DaemonView::Said(said),
+            });
+        for view in views.into_iter().chain(reactions) {
             let entry = match view {
                 DaemonView::User(text) => Entry::User(text),
-                DaemonView::Said(said) => Entry::Said(said),
+                DaemonView::Said(said) if said.by == Speaker::Reaction => {
+                    rows.insert_reaction(said, &self.info.runtime, earlier);
+                    continue;
+                }
+                DaemonView::Said(mut said) => {
+                    if let Some(post) = &mut said.post {
+                        post.queued(self.pending.queue());
+                    }
+                    Entry::Said(said)
+                }
                 DaemonView::Notice(text) => Entry::Notice(text),
                 DaemonView::Error(text) => Entry::Error(text),
                 DaemonView::Text {
@@ -101,7 +124,7 @@ impl App {
                     ..
                 } => kind.entry(text),
                 DaemonView::About(text, about) => {
-                    rows.show_about(text, *about, self.pending.queue());
+                    rows.show_about(text, *about, self.pending.queue(), earlier);
                     continue;
                 }
                 DaemonView::PastTurnEnd(past) => {
@@ -112,16 +135,12 @@ impl App {
                     });
                     continue;
                 }
-                DaemonView::Surface {
-                    call,
-                    surface,
-                    messages,
-                    ..
-                } => {
-                    let Some(entry) = self.earlier_surface(call, surface, &messages) else {
-                        continue;
-                    };
-                    entry
+                DaemonView::Surface { call, surface, .. } => {
+                    Entry::Surface(super::surface::SurfaceEntry {
+                        call,
+                        surface,
+                        view: None,
+                    })
                 }
                 DaemonView::LineCard(card) => Entry::Tool(
                     history_tool(Presentation::Notification(card)).folded(CardFold::Line),
@@ -147,6 +166,7 @@ impl App {
             };
             rows.record(entry);
         }
+        self.chat.earlier_reactions = std::mem::take(&mut rows.earlier_reactions);
         rows.into_entries()
     }
 }

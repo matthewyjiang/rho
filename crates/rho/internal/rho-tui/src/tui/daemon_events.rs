@@ -89,7 +89,10 @@ pub(in crate::tui) enum Moved {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum DaemonView {
     /// Saved rows only, above the start of the current document.
-    History(Result<Vec<DaemonView>, String>),
+    History {
+        page: Result<Vec<DaemonView>, String>,
+        intent: Option<super::daemon_session::Load>,
+    },
     /// Drop the transcript, live cards, and checklist: a reset replay
     /// starts the session over.
     Clear,

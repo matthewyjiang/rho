@@ -59,6 +59,7 @@ pub(in crate::tui) struct Conversation {
     pub(in crate::tui) turn_start: Option<usize>,
     closed_rows: Option<usize>,
     transcript: Vec<Entry>,
+    pub(super) earlier_reactions: Vec<super::bot_talk::Reaction>,
     lines: HistoryLineCache,
     images: markdown_image::MarkdownImageCache,
     images_dirty_from: Option<usize>,
@@ -154,6 +155,7 @@ impl Conversation {
     pub(in crate::tui) fn set_entries(&mut self, entries: Vec<Entry>) {
         self.retire_targets();
         self.transcript = entries;
+        self.earlier_reactions.clear();
         self.images_dirty_prefix = 0;
         self.removed_from = None;
         self.lines.mark_unmeasured(self.transcript.len());

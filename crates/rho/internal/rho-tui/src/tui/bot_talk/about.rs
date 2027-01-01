@@ -1,6 +1,13 @@
 use rho_protocol::{AboutAct, PromptAbout, SearchLocation, SessionQueue, ToolCallId};
 
-use super::{DaemonView, Entry, Said, Speaker};
+use super::{DaemonView, Entry, RuntimeModelView, Said, Spacing, Speaker, Transcript};
+
+/// The target may precede the loaded window. Try these against each older
+/// page, in order, so the last change to a post wins.
+pub(in crate::tui) enum Reaction {
+    OnPost(String, Box<PromptAbout>),
+    FromBot(Said),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::tui) struct Post {
@@ -93,11 +100,51 @@ impl crate::tui::conversation::Conversation {
         };
         said.post.as_deref_mut()
     }
+
+    /// The last message a person wrote, not necessarily the one that began the turn.
+    pub(in crate::tui) fn insert_reaction(
+        &mut self,
+        said: Said,
+        runtime: &RuntimeModelView,
+        earlier: bool,
+    ) {
+        self.finish_streams();
+        let entries = self.entries();
+        let len = entries.len();
+        let channel = runtime
+            .bot
+            .as_ref()
+            .is_some_and(|talk| talk.channel.is_some());
+        let asked = entries.iter().rposition(|entry| match entry {
+            Entry::User(_) => !channel,
+            Entry::Said(said) => channel && said.by == Speaker::Other,
+            _ => false,
+        });
+        if asked.is_none() && earlier {
+            self.earlier_reactions.push(Reaction::FromBot(said));
+            return;
+        }
+        let at = asked.map_or(len, |index| index + 1);
+        self.row_inserted(at);
+        self.change_entries(|entries| {
+            entries.insert(at, Entry::Said(said));
+            Some(at)
+        });
+        // Compact chat drops the spacer above the reaction. Only its cached
+        // layout changed: the message itself may already be in scrollback.
+        if let (Some(index), Transcript::Chat(Spacing::Compact)) = (asked, runtime.transcript()) {
+            self.lines_mut().invalidate_from(index);
+        }
+        // It no longer stands between the text before the call and after it.
+        self.close_rows();
+    }
+
     pub(in crate::tui) fn show_about(
         &mut self,
         text: String,
         about: PromptAbout,
         queue: &SessionQueue,
+        earlier: bool,
     ) {
         self.finish_streams();
         if let Some(post) = target(&about).and_then(|id| self.post_mut(id)) {
@@ -109,7 +156,12 @@ impl crate::tui::conversation::Conversation {
             return;
         }
         if is_reaction(&about) {
-            self.record(Entry::Notice(text));
+            if earlier && target(&about).is_some() {
+                self.earlier_reactions
+                    .push(Reaction::OnPost(text, Box::new(about)));
+            } else {
+                self.record(Entry::Notice(text));
+            }
             return;
         }
         if matches!(about.act, AboutAct::Reply) {

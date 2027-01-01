@@ -39,9 +39,18 @@ type Page = Pin<Box<dyn Future<Output = Result<SessionHistoryResponse, String>> 
 #[derive(Default)]
 pub(super) struct History {
     earlier: Option<EntryId>,
-    page: Option<Page>,
-    intent: Option<Load>,
-    failed: bool,
+    read: Read,
+}
+
+#[derive(Default)]
+enum Read {
+    #[default]
+    Idle,
+    Loading {
+        page: Page,
+        intent: Option<Load>,
+    },
+    Failed,
 }
 
 impl History {
@@ -53,13 +62,14 @@ impl History {
     }
 
     pub(super) async fn next(&mut self, live: &DaemonEvents) -> DaemonView {
-        let Some(page) = &mut self.page else {
+        let Read::Loading { page, intent } = &mut self.read else {
             return std::future::pending().await;
         };
         let answer = page.await;
-        self.page = None;
-        match answer {
+        let intent = *intent;
+        let page = match answer {
             Ok(response) => {
+                self.read = Read::Idle;
                 self.earlier = response.earlier;
                 let mut events = live.history_page();
                 let views = response
@@ -74,14 +84,14 @@ impl History {
                         )
                     })
                     .collect();
-                DaemonView::History(Ok(views))
+                Ok(views)
             }
             Err(error) => {
-                self.failed = true;
-                self.intent = None;
-                DaemonView::History(Err(error))
+                self.read = Read::Failed;
+                Err(error)
             }
-        }
+        };
+        DaemonView::History { page, intent }
     }
 }
 
@@ -92,12 +102,23 @@ impl DaemonSession {
     }
 
     pub(in crate::tui) fn loading(&self) -> Option<Load> {
-        self.attachment()?.history.intent
+        match &self.attachment()?.history.read {
+            Read::Loading { intent, .. } => *intent,
+            Read::Idle | Read::Failed => None,
+        }
+    }
+
+    pub(in crate::tui) fn history_failed(&self) -> bool {
+        self.attachment()
+            .is_some_and(|a| matches!(a.history.read, Read::Failed))
     }
 
     pub(in crate::tui) fn cancel_history(&mut self) {
-        if let Following::Attached(a) = &mut self.following {
-            a.history.intent = None;
+        let Following::Attached(a) = &mut self.following else {
+            return;
+        };
+        if let Read::Loading { intent, .. } = &mut a.history.read {
+            *intent = None;
         }
     }
 
@@ -110,24 +131,31 @@ impl DaemonSession {
         let Some(through) = &history.earlier else {
             return;
         };
-        if history.failed && intent == Load::Search {
-            return;
-        }
-        history.failed = false;
-        history.intent = Some(intent);
-        if history.page.is_some() {
-            return;
+        match &mut history.read {
+            Read::Failed if intent == Load::Search => return,
+            Read::Loading {
+                intent: current, ..
+            } => {
+                *current = Some(intent);
+                return;
+            }
+            Read::Idle | Read::Failed => {}
         }
         let params = SessionHistoryParams::new(a.id.clone(), through.clone(), PAGE_BYTES);
-        history.page = Some(Box::pin(async move {
-            ask_on::<SessionHistory>(&link, &params)
-                .await
-                .map_err(|error| match error.error_code() {
-                    Some(ErrorCode::ConversationMoved) => {
-                        "this chat was rewound; reopen it to see its current state".into()
-                    }
-                    _ => format!("could not load earlier messages: {error}; scroll up to retry"),
-                })
-        }));
+        history.read = Read::Loading {
+            intent: Some(intent),
+            page: Box::pin(async move {
+                ask_on::<SessionHistory>(&link, &params)
+                    .await
+                    .map_err(|error| match error.error_code() {
+                        Some(ErrorCode::ConversationMoved) => {
+                            "this chat was rewound; reopen it to see its current state".into()
+                        }
+                        _ => {
+                            format!("could not load earlier messages: {error}; scroll up to retry")
+                        }
+                    })
+            }),
+        };
     }
 }

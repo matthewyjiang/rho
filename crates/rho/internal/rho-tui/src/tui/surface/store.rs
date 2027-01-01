@@ -127,6 +127,26 @@ impl SurfaceStore {
         restored
     }
 
+    /// The daemon makes the first call for each surface on a page whole.
+    /// Keep later changes on that page, but never undo even a deletion in
+    /// the newer suffix. Leave that suffix last in keyboard order.
+    pub(super) fn prepend<'a>(
+        &mut self,
+        calls: impl Iterator<Item = (&'a ToolCallId, &'a str, &'a [Value])>,
+    ) -> BTreeSet<ToolCallId> {
+        let newer = self.shown.len();
+        let mut applied = BTreeSet::new();
+        for (call, surface, messages) in calls {
+            if !self.shown[..newer].iter().any(|(id, _)| id == surface)
+                && self.apply(call, surface, messages)
+            {
+                applied.insert(call.clone());
+            }
+        }
+        self.shown.rotate_left(newer);
+        applied
+    }
+
     /// Applies the `messages` call `call` carries about `surface`, unless
     /// it has them already, and says whether it applied them.
     pub(super) fn apply(&mut self, call: &ToolCallId, surface: &str, messages: &[Value]) -> bool {

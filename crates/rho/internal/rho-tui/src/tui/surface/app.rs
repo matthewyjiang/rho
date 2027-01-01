@@ -24,23 +24,27 @@ use rho_sessions::drafts::DraftOwner;
 const ANSWER_SENT: &str = "answer already sent";
 
 impl App {
-    /// A later call in the loaded suffix owns any surface it has redrawn.
-    pub(in crate::tui) fn earlier_surface(
+    pub(in crate::tui) fn prepend_surfaces(
         &mut self,
-        call: ToolCallId,
-        surface: String,
-        messages: &[Value],
-    ) -> Option<Entry> {
-        if self.surfaces.store.drawn_under(&surface).is_some()
-            || !self.surfaces.store.apply(&call, &surface, messages)
-        {
-            return None;
-        }
-        Some(Entry::Surface(SurfaceEntry {
-            call,
-            surface,
-            view: None,
-        }))
+        views: &mut Vec<crate::tui::daemon_events::DaemonView>,
+    ) {
+        use crate::tui::daemon_events::DaemonView;
+        let mut applied = self
+            .surfaces
+            .store
+            .prepend(views.iter().filter_map(|view| match view {
+                DaemonView::Surface {
+                    call,
+                    surface,
+                    messages,
+                    ..
+                } => Some((call, surface.as_str(), messages.as_slice())),
+                _ => None,
+            }));
+        views.retain(|view| match view {
+            DaemonView::Surface { call, .. } => applied.remove(call),
+            _ => true,
+        });
     }
 
     /// Shows the surface a `ui` call carries. Every update of the call
