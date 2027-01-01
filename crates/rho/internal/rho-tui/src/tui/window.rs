@@ -22,6 +22,7 @@ pub(super) enum Focus {
 
 pub(super) enum Area {
     Left,
+    Right,
     Main,
     Popup,
     Whole,
@@ -47,6 +48,10 @@ impl<V> Window<V> {
             Area::Left => {
                 self.left = Some(view);
                 self.focus = Focus::Left;
+            }
+            Area::Right => {
+                self.right = Some(view);
+                self.focus = Focus::Right;
             }
             Area::Main => self.main = view,
             Area::Popup => {

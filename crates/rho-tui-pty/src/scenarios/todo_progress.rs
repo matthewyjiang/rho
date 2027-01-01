@@ -1,4 +1,4 @@
-//! Covers: the checklist overlay must stay live during nested tool execution,
+//! Covers: the checklist tab must stay live during nested tool execution,
 //! focus the current item on a small screen, and not leak across /new.
 //! Owner: interactive UX; the card scenario only covers historical tool output.
 
@@ -25,7 +25,36 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Esc),
         Step::WaitTextGone {
-            text: "Task progress",
+            text: "←→ tab",
+            timeout: STREAM,
+        },
+        Step::Phase("draft_beside_tabs"),
+        Step::TypeText("keep my draft"),
+        Step::Key(Key::Alt('j')),
+        Step::WaitText {
+            text: "Nothing in the background",
+            timeout: STREAM,
+        },
+        Step::AssertText("keep my draft"),
+        Step::Key(Key::Right),
+        Step::WaitText {
+            text: "No tasks in this session",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Left),
+        Step::WaitText {
+            text: "Nothing in the background",
+            timeout: STREAM,
+        },
+        Step::Custom(close_by_mouse),
+        Step::WaitTextGone {
+            text: "Nothing in the background",
+            timeout: STREAM,
+        },
+        Step::AssertText("keep my draft"),
+        Step::Key(Key::Ctrl('c')),
+        Step::WaitTextGone {
+            text: "keep my draft",
             timeout: STREAM,
         },
         Step::SubmitText("fixture todo"),
@@ -41,7 +70,7 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
         },
         Step::SubmitText("/todo"),
         Step::WaitText {
-            text: "Task progress",
+            text: "←→ tab",
             timeout: STREAM,
         },
         Step::AssertText("▸ implement checklist"),
@@ -55,17 +84,22 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
         Step::AssertText("✓ finished step 1"),
         Step::Key(Key::Esc),
         Step::WaitTextGone {
-            text: "Task progress",
+            text: "←→ tab",
             timeout: STREAM,
         },
         Step::WaitText {
             text: "todo update complete",
             timeout: STREAM,
         },
+        Step::SubmitText("/todo"),
+        Step::WaitTextGone {
+            text: "Background",
+            timeout: STREAM,
+        },
         Step::Resize { rows: 14, cols: 52 },
         Step::SubmitText("/todo"),
         Step::WaitText {
-            text: "Task progress",
+            text: "←→ tab",
             timeout: STREAM,
         },
         Step::AssertText("▸ verify task retention"),
@@ -81,7 +115,7 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Esc),
         Step::WaitTextGone {
-            text: "Task progress",
+            text: "←→ tab",
             timeout: STREAM,
         },
         Step::SubmitText("/new"),
@@ -96,7 +130,7 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Esc),
         Step::WaitTextGone {
-            text: "Task progress",
+            text: "←→ tab",
             timeout: STREAM,
         },
         Step::ExitCommand,
@@ -119,5 +153,23 @@ fn assert_multiline_task(harness: &mut crate::harness::PtyHarness) -> anyhow::Re
                 .is_some_and(|row| row.contains("finish review")),
         "multiline task lost hard line boundaries: {screen}"
     );
+    Ok(())
+}
+
+fn close_by_mouse(harness: &mut crate::PtyHarness) -> anyhow::Result<()> {
+    use crate::keys::MouseButton;
+    let rows = harness.screen().rows_text();
+    let (row, header) = rows
+        .iter()
+        .enumerate()
+        .find(|(_, line)| line.contains("Background") && line.contains("Todo"))
+        .ok_or_else(|| anyhow::anyhow!("missing tab strip"))?;
+    let col = header
+        .chars()
+        .position(|c| c == '×')
+        .ok_or_else(|| anyhow::anyhow!("missing close button"))?;
+    for press in [true, false] {
+        harness.mouse(MouseButton::Left, col as u16 + 1, row as u16 + 1, press)?;
+    }
     Ok(())
 }

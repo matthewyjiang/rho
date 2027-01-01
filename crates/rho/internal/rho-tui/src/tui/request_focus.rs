@@ -90,9 +90,9 @@ enum Interrupted {
     /// `/side`, which comes back once the request closes, unless the person
     /// went to the message box since.
     Side,
-    /// The list of all sessions, which stays open. The request takes the
+    /// A dock, which stays open. The request takes the
     /// keyboard once it closes.
-    Sessions,
+    Dock,
     /// Any other prompt. Its text may be a key or a password, so it never
     /// reaches the message box.
     #[default]
@@ -164,7 +164,7 @@ impl InputUi {
         let waits = match interrupted {
             Interrupted::Message => self.message_has_content() || waits_beside(&request),
             // It shows the request too, and holds what is typed there.
-            Interrupted::Sessions | Interrupted::Cards => true,
+            Interrupted::Dock | Interrupted::Cards => true,
             Interrupted::Side | Interrupted::Other => false,
         };
         let beside = if waits {
@@ -176,7 +176,7 @@ impl InputUi {
         let left = waits && matches!(interrupted, Interrupted::Message | Interrupted::Cards);
         // The `/side` that a request answered in the list had interrupted.
         let interrupted = match (interrupted, self.request_focus().interrupted) {
-            (Interrupted::Sessions, Interrupted::Side) => Interrupted::Side,
+            (Interrupted::Dock, Interrupted::Side) => Interrupted::Side,
             (interrupted, _) => interrupted,
         };
         *self.request_focus_mut() = RequestFocus {
@@ -296,7 +296,7 @@ impl InputUi {
         }
         let from_message = matches!(
             self.request_focus().interrupted,
-            Interrupted::Message | Interrupted::Cards | Interrupted::Sessions
+            Interrupted::Message | Interrupted::Cards | Interrupted::Dock
         );
         let waits = self
             .request_focus()
@@ -339,7 +339,10 @@ impl App {
         self.request_band_visible()
             && !matches!(
                 self.input_ui.pointer_map(),
-                Some(super::pointer_map::PointerMap::Sessions(_))
+                Some(
+                    super::pointer_map::PointerMap::Sessions(_)
+                        | super::pointer_map::PointerMap::Right(_)
+                )
             )
             && self.input_ui.request_on_screen()
             && matches!(self.input_ui.request_focus().hold, KeyHold::Until(_))
@@ -366,8 +369,11 @@ impl App {
         // and so does a first Ctrl+C.
         self.flush_pending_paste_burst();
         self.ctrl_c_streak = 0;
-        let interrupted = if matches!(self.window.focused(), super::host_view::View::Sessions(_)) {
-            Interrupted::Sessions
+        let interrupted = if matches!(
+            self.window.focused(),
+            super::host_view::View::Right(_) | super::host_view::View::Sessions(_)
+        ) {
+            Interrupted::Dock
         } else if self.take_panel().is_some() || self.chat.focus.searching() {
             Interrupted::Other
         } else {
@@ -401,7 +407,10 @@ impl App {
         }
         if beside.is_some() {
             // `/side` comes back once the list of sessions closes.
-            if matches!(self.window.focused(), super::host_view::View::Sessions(_)) {
+            if matches!(
+                self.window.focused(),
+                super::host_view::View::Right(_) | super::host_view::View::Sessions(_)
+            ) {
                 self.input_ui.request_focus_mut().interrupted = interrupted;
             }
             return beside;
@@ -483,9 +492,7 @@ impl App {
             return TextTarget::Request;
         }
         match self.input_ui.request_focus().interrupted {
-            Interrupted::Message | Interrupted::Cards | Interrupted::Sessions => {
-                TextTarget::Message
-            }
+            Interrupted::Message | Interrupted::Cards | Interrupted::Dock => TextTarget::Message,
             Interrupted::Side | Interrupted::Other => TextTarget::Nowhere,
         }
     }

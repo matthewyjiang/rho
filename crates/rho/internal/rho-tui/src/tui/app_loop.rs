@@ -686,7 +686,7 @@ impl App {
         // The daemon's jobs and processes feed the rails as they arrive
         // (`daemon_jobs`).
         self.refresh_daemon_rail();
-        changed |= self.refresh_background_view(terminal);
+        changed |= self.refresh_background_view();
         changed |= self.refresh_triggers_view(terminal);
         self.refresh_pull_requests();
         self.tell_session_calls();

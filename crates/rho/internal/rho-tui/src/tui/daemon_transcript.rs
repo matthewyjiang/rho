@@ -301,7 +301,7 @@ impl App {
                 DaemonView::Processes { asked, result } => {
                     self.show_daemon_processes(asked, result);
                 }
-                DaemonView::Background(update) => self.show_background_update(update, terminal),
+                DaemonView::Background(update) => self.show_background_update(update),
                 DaemonView::Queue(queue) => self.show_queue(queue),
                 DaemonView::SettingsLoaded(Ok(settings)) => {
                     self.show_daemon_settings(SettingsUpdate::Loaded(settings));

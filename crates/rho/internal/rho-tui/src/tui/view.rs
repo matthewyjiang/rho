@@ -135,6 +135,11 @@ impl App {
             && self.window.panel().is_none()
             && matches!(self.input_ui.composer(), ComposerMode::Input)
         {
+            if let Some(right) = self.draw_right(frame, columns.right) {
+                self.input_ui
+                    .record_pointer_map(PointerMap::Right(right.into()));
+                return;
+            }
             if let Some(left) = self.draw_left(frame, columns.left, now) {
                 self.input_ui
                     .record_pointer_map(PointerMap::Sessions(left.into()));
@@ -216,11 +221,17 @@ impl App {
         } else {
             self.draw_left(frame, columns.left, now)
         };
+        let right = if columns.covers_main() {
+            None
+        } else {
+            self.draw_right(frame, columns.right)
+        };
         let map = self.draw_cursor(frame, surface).unwrap_or_else(|| {
             self.chat.record_hits(history);
             PointerMap::Session(
                 SessionHits {
                     columns,
+                    right,
                     left,
                     layout: ctx.layout,
                     settings: ctx.settings,
@@ -599,7 +610,10 @@ impl App {
         match popup_cursor {
             Some(Some(position)) => frame.set_cursor_position(position),
             Some(None) => {}
-            None if matches!(self.window.focused(), super::host_view::View::Sessions(_)) => {}
+            None if matches!(
+                self.window.focused(),
+                super::host_view::View::Right(_) | super::host_view::View::Sessions(_)
+            ) => {}
             None => caret.place(frame),
         }
         map

@@ -71,7 +71,8 @@ impl App {
         let left = match &map {
             PointerMap::Sessions(left) => Some(left.as_ref()),
             PointerMap::Session(ctx) => ctx.left.as_ref(),
-            PointerMap::Setup { .. }
+            PointerMap::Right(_)
+            | PointerMap::Setup { .. }
             | PointerMap::Picker(_)
             | PointerMap::Panel(_)
             | PointerMap::Side(_) => None,
@@ -79,6 +80,19 @@ impl App {
         if let PointerMap::Session(ctx) = &map {
             if self.window.divider(&ctx.columns, kind, column) {
                 return Ok(());
+            }
+        }
+        if let Some(hits) = map.right() {
+            if hits.area.contains(at) {
+                self.clear_hovered_copy_buttons();
+                self.clear_rail_pointer_state();
+                self.right_pointer(hits, at, kind);
+                return Ok(());
+            }
+            if kind == MouseEventKind::Down(MouseButton::Left)
+                && self.window.focus == super::window::Focus::Right
+            {
+                self.return_to_chat();
             }
         }
         if let Some(hits) = left {
@@ -147,7 +161,7 @@ impl App {
                 }
                 return Ok(());
             }
-            PointerMap::Sessions(_) => return Ok(()),
+            PointerMap::Right(_) | PointerMap::Sessions(_) => return Ok(()),
             PointerMap::Session(ctx) => ctx,
         };
         // A press on the message goes to it from the request above it.

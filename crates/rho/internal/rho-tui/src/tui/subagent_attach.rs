@@ -123,7 +123,8 @@ impl App {
             View::Attach {
                 parent_turn_armed, ..
             } => *parent_turn_armed,
-            View::Sessions(_)
+            View::Right(_)
+            | View::Sessions(_)
             | View::Session
             | View::Panel(_)
             | View::Setup(_)

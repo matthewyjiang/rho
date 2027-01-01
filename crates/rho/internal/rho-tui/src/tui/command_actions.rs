@@ -147,7 +147,7 @@ impl App {
                 Ok(())
             }
             CommandId::Spend => self.execute_spend_command(),
-            CommandId::Todo => self.execute_todo_command(terminal),
+            CommandId::Todo => self.execute_todo_command(),
             CommandId::RefreshModels => self.execute_refresh_models_command(terminal).await,
             CommandId::Workflow => self.execute_workflow_command(terminal).await,
             CommandId::Side => self.execute_side_command(invocation).await,

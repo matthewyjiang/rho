@@ -6,7 +6,7 @@
 //! keys. A process or a subagent opens over the list, which is there again
 //! once the person leaves it.
 
-use std::{borrow::Cow, ops::Range, time::Instant};
+use std::borrow::Cow;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
@@ -19,37 +19,29 @@ use super::{
     agent_rail::SubagentAttachTarget,
     daemon_background::{WorkId, WorkKind, WorkRow, WorkState},
     display_width,
-    overlay_panel::{reveal_panel_cursor, terminal_area, PanelBody, PanelKeyOutcome, PanelState},
     panel_text::indented_wrapped_lines,
     process_panel::command_identity,
     process_peek::Listed,
     render::truncate_one_line,
-    App, DefaultTerminal, PanelOverlay, Theme,
+    right_dock::{Dock, Target},
+    App, Theme,
+};
+use ratatui::{
+    layout::{Position, Rect},
+    Frame,
 };
 use rho_other_agents::subagent::format_elapsed_secs;
-use rho_sessions::keybindings::KeyBinding;
+use rho_tui_parts::{Hits, Scroll};
 
 /// What the last key asked of the app, which the view cannot do itself.
 #[derive(Debug)]
 enum Action {
-    Close,
     Open(WorkRow),
     Stop(WorkId),
 }
 
-/// What the latest rows changed of an open list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shown {
-    Same,
-    Changed,
-    /// The selection is on another line, which may be out of view.
-    SelectionMoved,
-}
-
-#[derive(Debug)]
+#[derive(Default)]
 pub(super) struct BackgroundView {
-    /// The key that opens the list closes it too.
-    toggle: Option<KeyBinding>,
     rows: Vec<WorkRow>,
     /// What ended is still on its way.
     loading: bool,
@@ -59,28 +51,15 @@ pub(super) struct BackgroundView {
     /// Why the last key did nothing, until the next.
     notice: Option<String>,
     action: Option<Action>,
-    panel: PanelState,
+    pub(super) scroll: Scroll,
 }
 
 impl BackgroundView {
-    fn new(toggle: Option<KeyBinding>) -> Self {
-        Self {
-            toggle,
-            rows: Vec::new(),
-            loading: true,
-            selected: None,
-            confirming: None,
-            notice: None,
-            action: None,
-            panel: PanelState::default(),
-        }
-    }
-
     /// Takes the latest rows, keeping the selection on its work. Returns
     /// what that changed.
-    fn show(&mut self, rows: Vec<WorkRow>, loading: bool) -> Shown {
+    fn show(&mut self, rows: Vec<WorkRow>, loading: bool) -> bool {
         if self.rows == rows && self.loading == loading {
-            return Shown::Same;
+            return false;
         }
         let selected_before = self.selected_index();
         self.rows = rows;
@@ -95,11 +74,10 @@ impl BackgroundView {
                 .iter()
                 .any(|row| row.id == asked.id && row.state.is_running())
         });
-        if self.selected_index() == selected_before {
-            Shown::Changed
-        } else {
-            Shown::SelectionMoved
+        if self.selected_index() != selected_before {
+            self.scroll.follow();
         }
+        true
     }
 
     fn selected_index(&self) -> Option<usize> {
@@ -122,19 +100,19 @@ impl BackgroundView {
         self.selected = self.rows.get(index.min(last)).map(|row| row.id.clone());
     }
 
-    fn confirm_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
+    fn confirm_key(&mut self, key: KeyEvent) -> bool {
         match (key.modifiers, key.code) {
-            (KeyModifiers::CONTROL, KeyCode::Char('c')) => return PanelKeyOutcome::Unhandled,
+            (KeyModifiers::CONTROL, KeyCode::Char('c')) => return false,
             (_, KeyCode::Enter) => {
                 self.action = self.confirming.take().map(|row| Action::Stop(row.id));
             }
             (_, KeyCode::Esc) => self.confirming = None,
             _ => {}
         }
-        PanelKeyOutcome::Handled
+        true
     }
 
-    fn browse_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
+    fn browse_key(&mut self, key: KeyEvent) -> bool {
         let at = self.selected_index().unwrap_or_default();
         match (key.modifiers, key.code) {
             (KeyModifiers::NONE, KeyCode::Up | KeyCode::Char('k')) => {
@@ -150,56 +128,63 @@ impl BackgroundView {
                 self.action = self.selected_row().cloned().map(Action::Open);
             }
             // Close and page keys.
-            _ => return PanelKeyOutcome::Unhandled,
+            _ => return false,
         }
-        PanelKeyOutcome::Handled
+        true
     }
 }
 
-impl PanelBody for BackgroundView {
-    fn state(&self) -> &PanelState {
-        &self.panel
-    }
-
-    fn state_mut(&mut self) -> &mut PanelState {
-        &mut self.panel
-    }
-
-    fn title(&self) -> &str {
-        "Background"
-    }
-
-    fn footer(&self, _width: usize) -> Cow<'_, str> {
+impl BackgroundView {
+    pub(super) fn footer(&self) -> &'static str {
         if self.confirming.is_some() {
             "Enter stop · Esc cancel"
         } else if self.stoppable().is_some() {
-            "Enter open · s stop · Esc close"
+            "Enter open · s stop · ←→ tab · Esc chat"
         } else if self.selected_row().is_some() {
-            "Enter open · Esc close"
+            "Enter open · ←→ tab · Esc chat"
         } else {
-            "Esc close"
+            "←→ tab · Esc chat"
         }
-        .into()
     }
 
-    fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {
+    pub(super) fn draw(
+        &mut self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        pointer: Option<Position>,
+        hits: &mut Hits<Target>,
+    ) {
+        let width = usize::from(area.width);
         if self.rows.is_empty() {
             let empty = if self.loading {
                 " Loading"
             } else {
                 " Nothing in the background"
             };
-            return vec![Line::styled(empty, Theme::dim())];
+            frame.render_widget(Line::styled(empty, Theme::dim()), area);
+            return;
         }
         let selected = self.selected_index();
-        self.rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| row_line(row, selected == Some(index), width))
-            .collect()
+        let visible = self.scroll.visible(
+            self.rows.len(),
+            usize::from(area.height),
+            selected.map(|at| at..at + 1),
+        );
+        for (y, index) in visible.enumerate() {
+            let row = &self.rows[index];
+            let rect = Rect::new(area.x, area.y + y as u16, area.width, 1);
+            let mut line = row_line(row, selected == Some(index), width);
+            if self.confirming.is_none() {
+                hits.push(rect, Target::Work(row.id.clone()));
+                if pointer.is_some_and(|at| rect.contains(at)) {
+                    line = line.style(Theme::list_hover());
+                }
+            }
+            frame.render_widget(line, rect);
+        }
     }
 
-    fn pinned_lines(&self, width: usize) -> Vec<Line<'static>> {
+    pub(super) fn pinned_lines(&self, width: usize) -> Vec<Line<'static>> {
         if let Some(row) = &self.confirming {
             let title = truncate_one_line(work_title(row), width.saturating_sub(7));
             return vec![
@@ -212,23 +197,15 @@ impl PanelBody for BackgroundView {
         })
     }
 
-    fn cursor_rows(&self, _width: usize) -> Option<Range<usize>> {
-        self.selected_index().map(|index| index..index + 1)
-    }
-
-    fn handle_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
+    pub(super) fn key(&mut self, key: KeyEvent) -> bool {
         self.notice = None;
-        if self
-            .toggle
-            .as_ref()
-            .is_some_and(|toggle| toggle.matches(key))
-        {
-            self.action = Some(Action::Close);
-            PanelKeyOutcome::Handled
-        } else if self.confirming.is_some() {
+        if self.confirming.is_some() {
             self.confirm_key(key)
+        } else if self.browse_key(key) {
+            self.scroll.follow();
+            true
         } else {
-            self.browse_key(key)
+            false
         }
     }
 }
@@ -297,50 +274,43 @@ impl WorkRow {
 }
 
 impl App {
-    /// Opens `/background`.
     pub(super) fn execute_background_command(&mut self) -> anyhow::Result<()> {
-        let toggle = self.info.runtime.keybindings.open_background.clone();
-        self.open_panel(PanelOverlay::Background(Box::new(BackgroundView::new(
-            toggle,
-        ))));
-        self.read_ended_background();
-        self.update_background_view();
-        self.set_status_quiet("background");
+        self.toggle_right(super::right_dock::Tab::Background);
         Ok(())
     }
 
     pub(super) fn background_view_mut(&mut self) -> Option<&mut BackgroundView> {
-        match self.window.panel_mut() {
-            Some(PanelOverlay::Background(view)) => Some(view),
-            _ => None,
+        match self.window.right_mut()? {
+            Dock::Background(view) => Some(view),
+            Dock::Todo(_) => None,
         }
     }
 
-    /// Brings an open `/background` up to date with the daemon's lists and
-    /// the rails' clocks, its selection in view. Returns whether it changed.
-    pub(super) fn refresh_background_view(&mut self, terminal: &DefaultTerminal) -> bool {
-        let shown = self.update_background_view();
-        if shown == Shown::SelectionMoved {
-            if let (Some(view), Some(area)) = (self.background_view_mut(), terminal_area(terminal))
-            {
-                reveal_panel_cursor(view, area);
-            }
-        }
-        shown != Shown::Same
-    }
-
-    fn update_background_view(&mut self) -> Shown {
+    pub(super) fn refresh_background_view(&mut self) -> bool {
         if !self.background_view_open() {
-            return Shown::Same;
+            return false;
         }
         let rows = self.background_rows();
         let loading = self.daemon_rail.background.ended_unread();
         self.background_view_mut()
-            .map_or(Shown::Same, |view| view.show(rows, loading))
+            .is_some_and(|view| view.show(rows, loading))
     }
 
     pub(super) fn background_view_open(&self) -> bool {
-        matches!(self.window.panel(), Some(PanelOverlay::Background(_)))
+        matches!(self.window.right(), Some(Dock::Background(_)))
+    }
+
+    pub(super) fn click_work(&mut self, id: &WorkId) {
+        let Some(view) = self.background_view_mut() else {
+            return;
+        };
+        if view.confirming.is_some() {
+            return;
+        }
+        if let Some(row) = view.rows.iter().find(|row| row.id == *id).cloned() {
+            view.selected = Some(id.clone());
+            self.open_background_work(&row);
+        }
     }
 
     /// The key that opens `/background`, as a hint names it.
@@ -357,7 +327,7 @@ impl App {
     }
 
     /// Does what the last key in `/background` asked for.
-    pub(super) fn act_on_background_view(&mut self, terminal: &DefaultTerminal) {
+    pub(super) fn act_on_background_view(&mut self) {
         let Some(action) = self
             .background_view_mut()
             .and_then(|view| view.action.take())
@@ -365,11 +335,10 @@ impl App {
             return;
         };
         match action {
-            Action::Close => self.close_panel_overlay(),
             Action::Open(row) => self.open_background_work(&row),
             Action::Stop(id) => {
                 self.stop_background(id);
-                self.refresh_background_view(terminal);
+                self.refresh_background_view();
             }
         }
     }
@@ -404,7 +373,7 @@ impl App {
                 "could not open workflow: a model turn is running".to_owned(),
             ),
             WorkKind::Workflow => {
-                self.close_panel_overlay();
+                self.close_right();
                 self.workflow_panel.request_watch(row.id.id.clone());
             }
         }

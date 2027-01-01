@@ -17,6 +17,7 @@ use super::{
 /// The session still keeps its transcript in `App` until it becomes a conversation view.
 pub(super) enum View {
     Session,
+    Right(super::right_dock::Dock),
     Sessions(Box<super::sessions_view::SessionsView>),
     Panel(Box<PanelOverlay>),
     Setup(SetupScreen),
@@ -33,6 +34,7 @@ impl Window<View> {
     pub(super) fn show(&mut self, view: View) {
         let area = match view {
             View::Session => Area::Main,
+            View::Right(_) => Area::Right,
             View::Sessions(_) => Area::Left,
             View::Panel(_) => Area::Popup,
             View::Setup(_) | View::Attach { .. } | View::Peek { .. } => Area::Whole,
@@ -50,7 +52,8 @@ impl Window<View> {
     pub(super) fn panel(&self) -> Option<&PanelOverlay> {
         match self.popup()? {
             View::Panel(panel) => Some(panel),
-            View::Sessions(_)
+            View::Right(_)
+            | View::Sessions(_)
             | View::Session
             | View::Setup(_)
             | View::Attach { .. }
@@ -61,7 +64,8 @@ impl Window<View> {
     pub(super) fn panel_mut(&mut self) -> Option<&mut PanelOverlay> {
         match self.popup_mut()? {
             View::Panel(panel) => Some(panel),
-            View::Sessions(_)
+            View::Right(_)
+            | View::Sessions(_)
             | View::Session
             | View::Setup(_)
             | View::Attach { .. }
@@ -73,7 +77,7 @@ impl Window<View> {
     pub(super) fn shows_session(&self, area: Rect) -> bool {
         super::screen_layout::terminal_meets_minimum(area)
             && match self.focused() {
-                View::Sessions(_) => !self.columns(area).covers_main(),
+                View::Right(_) | View::Sessions(_) => !self.columns(area).covers_main(),
                 View::Session | View::Panel(_) => true,
                 View::Setup(_) | View::Attach { .. } | View::Peek { .. } => false,
             }
@@ -84,7 +88,8 @@ impl View {
     pub(super) fn setup_step(&self) -> Option<SetupStep> {
         match self {
             Self::Setup(screen) => Some(screen.step()),
-            Self::Sessions(_)
+            Self::Right(_)
+            | Self::Sessions(_)
             | Self::Session
             | Self::Panel(_)
             | Self::Attach { .. }
@@ -103,7 +108,8 @@ impl View {
             Self::Attach {
                 parent_turn_armed, ..
             } => Some(*parent_turn_armed),
-            Self::Sessions(_)
+            Self::Right(_)
+            | Self::Sessions(_)
             | Self::Session
             | Self::Panel(_)
             | Self::Setup(_)
@@ -114,7 +120,8 @@ impl View {
     pub(super) fn attach_view(&self) -> Option<&AttachmentApp> {
         match self {
             Self::Attach { view, .. } => Some(view),
-            Self::Sessions(_)
+            Self::Right(_)
+            | Self::Sessions(_)
             | Self::Session
             | Self::Panel(_)
             | Self::Setup(_)
@@ -125,7 +132,8 @@ impl View {
     pub(super) fn attach_view_mut(&mut self) -> Option<&mut AttachmentApp> {
         match self {
             Self::Attach { view, .. } => Some(view),
-            Self::Sessions(_)
+            Self::Right(_)
+            | Self::Sessions(_)
             | Self::Session
             | Self::Panel(_)
             | Self::Setup(_)
@@ -136,7 +144,8 @@ impl View {
     pub(super) fn peek_view(&self) -> Option<&ProcessPeekView> {
         match self {
             Self::Peek { view } => Some(view),
-            Self::Sessions(_)
+            Self::Right(_)
+            | Self::Sessions(_)
             | Self::Session
             | Self::Panel(_)
             | Self::Setup(_)
@@ -147,7 +156,8 @@ impl View {
     pub(super) fn peek_view_mut(&mut self) -> Option<&mut ProcessPeekView> {
         match self {
             Self::Peek { view } => Some(view),
-            Self::Sessions(_)
+            Self::Right(_)
+            | Self::Sessions(_)
             | Self::Session
             | Self::Panel(_)
             | Self::Setup(_)
@@ -186,6 +196,7 @@ impl App {
         terminal: &mut super::DefaultTerminal,
     ) -> bool {
         if !self.handle_sessions_key(key)
+            && !self.handle_right_key(key)
             && !self.handle_paste_burst_key(key)
             && !self.handle_panel_overlay_key(key, terminal)
         {
@@ -205,7 +216,8 @@ impl App {
     pub(super) fn take_panel(&mut self) -> Option<PanelOverlay> {
         let panel = match self.window.take_popup()? {
             View::Panel(panel) => panel,
-            View::Sessions(_)
+            View::Right(_)
+            | View::Sessions(_)
             | View::Session
             | View::Setup(_)
             | View::Attach { .. }
@@ -226,7 +238,7 @@ impl App {
             }
             View::Attach { .. } => self.draw_attach_screen(frame),
             View::Peek { .. } => self.draw_peek_screen(frame),
-            View::Sessions(_) | View::Session | View::Panel(_) => false,
+            View::Right(_) | View::Sessions(_) | View::Session | View::Panel(_) => false,
         }
     }
 
@@ -246,7 +258,7 @@ impl App {
                 screen.observe(&event);
                 Err(event)
             }
-            View::Sessions(_) | View::Session | View::Panel(_) => Err(event),
+            View::Right(_) | View::Sessions(_) | View::Session | View::Panel(_) => Err(event),
         }
     }
 
@@ -267,7 +279,11 @@ impl App {
         match self.window.focused() {
             View::Attach { view, .. } => view.should_redraw(now),
             View::Peek { view } => view.should_redraw(now),
-            View::Sessions(_) | View::Session | View::Panel(_) | View::Setup(_) => false,
+            View::Right(_)
+            | View::Sessions(_)
+            | View::Session
+            | View::Panel(_)
+            | View::Setup(_) => false,
         }
     }
 
@@ -278,7 +294,11 @@ impl App {
                 Ok(changed || view.should_redraw(Instant::now()))
             }
             View::Peek { view } => Ok(view.refresh() || view.should_redraw(Instant::now())),
-            View::Sessions(_) | View::Session | View::Panel(_) | View::Setup(_) => Ok(false),
+            View::Right(_)
+            | View::Sessions(_)
+            | View::Session
+            | View::Panel(_)
+            | View::Setup(_) => Ok(false),
         }
     }
 }
