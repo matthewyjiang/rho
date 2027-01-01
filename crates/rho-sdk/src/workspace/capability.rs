@@ -311,7 +311,7 @@ pub struct ProcessExecution {
     environment: ProcessEnvironment,
     output_limits: ProcessOutputLimits,
     requested_command: Option<String>,
-    restriction: Option<CommandRestriction>,
+    restriction: Option<Arc<CommandRestriction>>,
 }
 
 impl PartialEq for ProcessExecution {
@@ -344,7 +344,7 @@ impl ProcessExecution {
     }
 
     pub fn with_restriction(mut self, restriction: Option<CommandRestriction>) -> Self {
-        self.restriction = restriction;
+        self.restriction = restriction.map(Arc::new);
         self
     }
 
@@ -550,7 +550,7 @@ pub struct CapabilityRequest {
 impl CapabilityRequest {
     pub fn command_restriction(&self) -> Option<&CommandRestriction> {
         match &self.operation {
-            CapabilityOperation::ExecuteProcess(process) => process.restriction.as_ref(),
+            CapabilityOperation::ExecuteProcess(process) => process.restriction.as_deref(),
             _ => None,
         }
     }

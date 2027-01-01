@@ -734,3 +734,65 @@ async fn unattended_shell_fails_closed_until_the_guard_is_disabled() {
     call().await.unwrap();
     assert!(root.path().join("ran").exists());
 }
+
+// Covers: a session answer silently authorizes a different guard, or hides a later stop.
+// Owner: the shell's request identity through the SDK approval session.
+#[tokio::test]
+async fn session_answers_cover_only_the_same_asking_guards() {
+    struct Person(Mutex<Vec<String>>);
+    impl ApprovalHandler for Person {
+        fn request<'a>(&'a self, request: ApprovalRequest) -> ApprovalFuture<'a> {
+            self.0.lock().unwrap().push(request.reason().into());
+            Box::pin(std::future::ready(ApprovalDecision::AllowForSession))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let first = "def guard_command(cmd):\n    return ask('First')\n";
+    let person = Arc::new(Person(Mutex::default()));
+    let host = ToolHost::builder()
+        .workspace(Workspace::new(&home).unwrap())
+        .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+        .approval_handler_shared(person.clone())
+        .tool_shared(shell_tool(
+            ShellToolOptions::new().command_hooks(hooks(&home, first)),
+        ))
+        .build()
+        .unwrap();
+    let call = || {
+        host.invoke(ToolHostCall::new(
+            "bash",
+            json!({"command":"printf x >> ran"}),
+        ))
+    };
+    call().await.unwrap();
+    call().await.unwrap();
+    let change = |filename: &str, body: &str| {
+        fs::write(
+            home.join("extensions").join(format!("{filename}.star")),
+            format!("{HEADER}{body}"),
+        )
+        .unwrap();
+        let entry = inventory::inspect(&home, None)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.name() == filename)
+            .unwrap();
+        set_enabled(&entry, /*enabled*/ true).unwrap();
+    };
+    change("demo", &format!("{first}# reviewed revision\n"));
+    call().await.unwrap();
+    change("lab", "def guard_command(cmd):\n    return ask('Second')\n");
+    call().await.unwrap();
+    change("lab", "def guard_command(cmd):\n    return stop('Busy')\n");
+    assert!(call().await.unwrap_err().to_string().contains("Busy"));
+    assert_eq!(fs::read_to_string(home.join("ran")).unwrap(), "xxxx");
+    assert_eq!(
+        *person.0.lock().unwrap(),
+        [
+            "Guard user/demo: First",
+            "Guard user/demo: First",
+            "Guard user/demo: First\nGuard user/lab: Second"
+        ]
+    );
+}
