@@ -238,7 +238,10 @@ fn read_entries(doc: &ConfigDocument) -> Result<Entries, Vec<ConfigError>> {
     let mut config = Config::default();
     let mut warnings = Vec::new();
     let file_only_keys = FILE_ONLY.map(|table| table.key);
-    let mut errors = unknown_keys(doc, AGENT_SETTINGS, &file_only_keys);
+    // Older files can keep the removed setting without advertising or rewriting it.
+    let mut non_registry_keys = Vec::from(file_only_keys);
+    non_registry_keys.push("behavior.rtk");
+    let mut errors = unknown_keys(doc, AGENT_SETTINGS, &non_registry_keys);
     load_settings(&registry_rows(), doc, &mut config, &mut errors);
 
     let mut internal_agents = None;

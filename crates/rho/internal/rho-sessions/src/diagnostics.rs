@@ -113,7 +113,6 @@ pub struct SanitizedConfig {
     pub agent_concurrency: Option<NonZeroUsize>,
     pub advisor_mode: bool,
     pub codemode_mode: String,
-    pub rtk: bool,
     pub source: String,
 }
 
@@ -150,7 +149,6 @@ impl From<&Config> for SanitizedConfig {
             agent_concurrency: config.agent_concurrency,
             advisor_mode: config.advisor_mode,
             codemode_mode: config.codemode.mode.as_str().into(),
-            rtk: config.rtk,
             source: "live values used by this process; restart-only settings may differ from saved config"
                 .into(),
         }

@@ -329,7 +329,7 @@ impl ProcessExecution {
     }
 
     /// Records the command the model asked for when the host rewrote it into
-    /// the invocation that runs, such as `git status` run as `rtk git status`.
+    /// the invocation that runs.
     /// Leave it unset when nothing was rewritten.
     pub fn with_requested_command(mut self, command: impl Into<String>) -> Self {
         self.requested_command = Some(command.into());

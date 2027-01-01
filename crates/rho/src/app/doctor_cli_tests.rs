@@ -1,5 +1,6 @@
 use clap::Parser;
 use pretty_assertions::assert_eq;
+use rho_other_agents::devin_runtime::auth::DevinStatus;
 use serde_json::json;
 
 use super::*;
@@ -98,23 +99,21 @@ fn json_document_carries_summary_and_sections() {
 // Owner: CLI (paused tokio clock, no child processes)
 #[tokio::test(start_paused = true)]
 async fn collect_probes_times_out_slow_tasks() {
-    let fast = tokio::spawn(async { DoctorProbeOutcome::Rtk { available: true } });
-    let slow = tokio::spawn(async {
-        // timing-ok: paused clock; the probe the deadline aborts
-        tokio::time::sleep(Duration::from_secs(60)).await;
-        DoctorProbeOutcome::Rtk { available: true }
+    let fast = tokio::spawn(async {
+        DoctorProbeOutcome::Devin(Ok(DevinStatus {
+            version: "1.0".into(),
+            signed_in: true,
+        }))
     });
+    let slow = tokio::spawn(std::future::pending::<DoctorProbeOutcome>());
 
     let outcomes = collect_probes(
-        vec![(DoctorProbeId::Rtk, fast), (DoctorProbeId::Claude, slow)],
+        vec![(DoctorProbeId::Devin, fast), (DoctorProbeId::Claude, slow)],
         Duration::from_secs(1),
     )
     .await;
 
-    assert!(matches!(
-        outcomes[0],
-        DoctorProbeOutcome::Rtk { available: true }
-    ));
+    assert!(matches!(outcomes[0], DoctorProbeOutcome::Devin(Ok(_))));
     assert!(matches!(
         outcomes[1],
         DoctorProbeOutcome::TimedOut(DoctorProbeId::Claude)

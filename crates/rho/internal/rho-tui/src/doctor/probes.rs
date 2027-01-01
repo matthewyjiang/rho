@@ -4,7 +4,7 @@
 //! when it finishes. Hosts spawn [`run_probe`] and poll the task; nothing here
 //! blocks the caller.
 
-use std::{process::Stdio, sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use rho_providers::{
     credentials::CredentialStore,
@@ -39,8 +39,6 @@ pub enum DoctorProbeId {
     Devin,
     /// `kiro-cli --version` and `kiro-cli whoami`.
     Kiro,
-    /// `rtk --version`.
-    Rtk,
     /// The running daemon's handshake and status, its socket, service, and
     /// environment, observed without starting one.
     Daemon,
@@ -56,9 +54,6 @@ pub enum DoctorProbeOutcome {
     Antigravity(Result<AntigravityStatus, AntigravityProbeError>),
     Devin(Result<DevinStatus, DevinProbeError>),
     Kiro(Result<KiroStatus, KiroExecutableError>),
-    Rtk {
-        available: bool,
-    },
     Daemon(super::daemon_observe::DaemonObservation),
     /// The task was aborted or panicked before producing a result.
     Failed(DoctorProbeId),
@@ -76,9 +71,9 @@ pub enum DoctorProbeGate {
 
 /// Probes this host should spawn: the active OpenAI-compatible endpoint when
 /// it is probeable, any other host the user configured an endpoint for, plus
-/// the Claude Code, Antigravity, Devin and Kiro binaries, rtk unless
-/// `[behavior].rtk` is off, and the daemon. Built-in defaults for unused keyless hosts are not
-/// probed; those would fail `rho doctor` on machines that never run them.
+/// the Claude Code, Antigravity, Devin and Kiro binaries and the daemon.
+/// Built-in defaults for unused keyless hosts are not probed; those would
+/// fail `rho doctor` on machines that never run them.
 ///
 /// `active_provider` is the host the session is using, empty when it names
 /// none. That can differ from the conversation model's provider when a
@@ -114,9 +109,6 @@ pub fn plan_probes(
     probes.push(DoctorProbeId::Antigravity);
     probes.push(DoctorProbeId::Devin);
     probes.push(DoctorProbeId::Kiro);
-    if config.rtk {
-        probes.push(DoctorProbeId::Rtk);
-    }
     probes.push(DoctorProbeId::Daemon);
     probes
 }
@@ -139,73 +131,8 @@ pub async fn run_probe(id: DoctorProbeId, store: Arc<dyn CredentialStore>) -> Do
         DoctorProbeId::Kiro => {
             DoctorProbeOutcome::Kiro(rho_other_agents::kiro_runtime::auth::query().await)
         }
-        DoctorProbeId::Rtk => DoctorProbeOutcome::Rtk {
-            available: probe_rtk().await,
-        },
         DoctorProbeId::Daemon => DoctorProbeOutcome::Daemon(super::daemon_observe::observe().await),
     }
-}
-
-/// Same budget as the `rho-agent-tools` RTK probe. A hung `--version` must not
-/// consume the whole `rho doctor` deadline.
-const RTK_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-
-async fn probe_rtk() -> bool {
-    let mut command = tokio::process::Command::new("rtk");
-    command.arg("--version");
-    probe_rtk_command(command, RTK_PROBE_TIMEOUT).await
-}
-
-async fn probe_rtk_command(mut command: tokio::process::Command, budget: Duration) -> bool {
-    use tokio::io::AsyncReadExt;
-
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let Ok(mut child) = command.spawn() else {
-        return false;
-    };
-    let mut stdout = child.stdout.take();
-    let collect = async {
-        let mut buf = Vec::new();
-        if let Some(pipe) = stdout.as_mut() {
-            let _ = pipe.read_to_end(&mut buf).await;
-        }
-        let status = child.wait().await.ok()?;
-        Some((status.success(), buf))
-    };
-    match tokio::time::timeout(budget, collect).await {
-        Ok(Some((true, buf))) => rtk_version_supports_rewrite(&String::from_utf8_lossy(&buf)),
-        Ok(_) => false,
-        Err(_) => {
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-            false
-        }
-    }
-}
-
-/// Keep in sync with the RTK version gate behind `ShellToolOptions::rtk` in
-/// `rho-agent-tools`, whose `rtk` module is private.
-fn rtk_version_supports_rewrite(version: &str) -> bool {
-    let version = version
-        .trim()
-        .strip_prefix("rtk ")
-        .unwrap_or(version.trim());
-    let mut parts = version.split('.');
-    let (Some(Ok(major)), Some(Ok(minor)), Some(Ok(_patch))) = (
-        parts.next().map(str::parse::<u64>),
-        parts.next().map(str::parse::<u64>),
-        parts
-            .next()
-            .and_then(|part| part.split_whitespace().next())
-            .map(str::parse::<u64>),
-    ) else {
-        return true;
-    };
-    major > 0 || minor >= 23
 }
 
 /// Rows a probe will fill in, as `Checking` placeholders until it finishes.
@@ -228,7 +155,6 @@ pub fn probe_checks(outcome: &DoctorProbeOutcome, active_provider: &str) -> Vec<
         DoctorProbeOutcome::Antigravity(status) => vec![checks::antigravity_check(status)],
         DoctorProbeOutcome::Devin(status) => vec![checks::devin_check(status)],
         DoctorProbeOutcome::Kiro(status) => vec![checks::kiro_check(status)],
-        DoctorProbeOutcome::Rtk { available } => vec![checks::rtk_check(*available)],
         DoctorProbeOutcome::Daemon(observation) => observation.rows(),
         DoctorProbeOutcome::Failed(id) => failed_rows(
             id,
@@ -246,9 +172,8 @@ pub fn probe_checks(outcome: &DoctorProbeOutcome, active_provider: &str) -> Vec<
 }
 
 /// Active endpoint timeouts and panics fail CI the same way `Unreachable`
-/// does. Unused configured hosts stay informational; Claude and rtk stay
-/// warnings because they are optional runtimes, and the daemon rows warn as
-/// they do for a daemon that does not answer.
+/// does. Unused configured hosts stay informational. Claude and daemon
+/// failures are warnings.
 fn failed_rows(
     id: &DoctorProbeId,
     active_provider: &str,
@@ -260,7 +185,7 @@ fn failed_rows(
             DoctorStatus::Fail
         }
         DoctorProbeId::ProviderEndpoint { .. } => DoctorStatus::Info,
-        DoctorProbeId::Claude | DoctorProbeId::Rtk | DoctorProbeId::Daemon => DoctorStatus::Warn,
+        DoctorProbeId::Claude | DoctorProbeId::Daemon => DoctorStatus::Warn,
         DoctorProbeId::Antigravity | DoctorProbeId::Devin | DoctorProbeId::Kiro => {
             DoctorStatus::Info
         }
@@ -291,7 +216,6 @@ fn probe_rows(id: &DoctorProbeId) -> Vec<(DoctorCheckId, String)> {
         }
         DoctorProbeId::Devin => vec![(DoctorCheckId::Devin, checks::devin_label())],
         DoctorProbeId::Kiro => vec![(DoctorCheckId::Kiro, checks::kiro_label())],
-        DoctorProbeId::Rtk => vec![(DoctorCheckId::Rtk, checks::RTK_LABEL.into())],
         DoctorProbeId::Daemon => super::daemon::ROWS
             .iter()
             .map(|(id, label)| (id.clone(), (*label).into()))

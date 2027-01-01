@@ -81,7 +81,7 @@ async fn saves(client: &Client, reads: &[(&'static str, Value)]) -> Vec<(&'stati
         "layer": ConfigLayer::Global,
         "revision": revision("settings"),
         "changes": [SettingChange::Set {
-            key: SettingKey::new("behavior.rtk"),
+            key: SettingKey::new("behavior.keep_cache_warm"),
             value: SettingValue::Bool(false),
         }],
     });

@@ -54,7 +54,6 @@ compact_target_percent = 30
 [behavior]
 enable_subagents = false
 permission_mode = "plan"
-rtk = false
 inline_shell = "zsh"
 "#,
         client_tui: "",

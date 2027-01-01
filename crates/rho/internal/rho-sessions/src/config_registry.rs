@@ -51,7 +51,6 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &MAX_OUTPUT_BYTES,
     &INLINE_SHELL,
     &EDIT_TOOL,
-    &RTK,
     &CODEMODE,
     &WEB_SEARCH_MODE,
     &WEB_SEARCH_BACKEND,
@@ -566,21 +565,6 @@ static EDIT_TOOL: Setting<Config, EditTool> = Setting {
     spec: (),
     get: |config| config.edit_tool,
     set: |config, tool| config.edit_tool = tool,
-    validate: any_value,
-};
-
-static RTK: Setting<Config, bool> = Setting {
-    key: "behavior.rtk",
-    meta: meta(
-        "tools",
-        None,
-        "RTK",
-        "Rewrite shell commands through rtk to compact their output, when rtk is installed.",
-        Apply::NextSession,
-    ),
-    spec: (),
-    get: |config| config.rtk,
-    set: |config, enabled| config.rtk = enabled,
     validate: any_value,
 };
 

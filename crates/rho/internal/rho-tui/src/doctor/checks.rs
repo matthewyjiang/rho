@@ -52,7 +52,6 @@ pub(super) fn kiro_label() -> String {
         .label()
         .into_owned()
 }
-pub(super) const RTK_LABEL: &str = "rtk";
 
 /// One row per signed-in auth mode, plus the active mode so a missing key
 /// warns. Unused providers without credentials are omitted; they are not
@@ -512,30 +511,6 @@ pub(super) fn clipboard_checks(clipboard: &ClipboardDoctorReport) -> Vec<DoctorC
         )
         .with_hint(clipboard.image_detail()),
     ]
-}
-
-pub(super) fn rtk_check(available: bool) -> DoctorCheck {
-    if available {
-        DoctorCheck::new(DoctorCheckId::Rtk, RTK_LABEL, DoctorStatus::Ok, "available")
-    } else {
-        DoctorCheck::new(
-            DoctorCheckId::Rtk,
-            RTK_LABEL,
-            DoctorStatus::Info,
-            "unavailable",
-        )
-        .with_hint("optional shell-command rewriting helper")
-    }
-}
-
-pub(super) fn rtk_disabled_check() -> DoctorCheck {
-    DoctorCheck::new(
-        DoctorCheckId::Rtk,
-        RTK_LABEL,
-        DoctorStatus::Info,
-        "disabled",
-    )
-    .with_hint("set [behavior].rtk = true to rewrite shell commands")
 }
 
 /// Herdr socket state as seen from this process.

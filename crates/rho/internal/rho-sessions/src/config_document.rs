@@ -29,7 +29,7 @@ pub struct ConfigDocument {
 impl ConfigDocument {
     /// Reads `path`, waiting out a save under way ([`crate::settled_file`]).
     /// A missing file is an empty document; reading never creates one.
-    pub(crate) fn read(path: &Path) -> anyhow::Result<Self> {
+    pub fn read(path: &Path) -> anyhow::Result<Self> {
         Self::settled(path, crate::settled_file::read(path))
     }
 

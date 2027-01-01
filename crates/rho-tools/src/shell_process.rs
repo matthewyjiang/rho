@@ -303,7 +303,7 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                 if cancellation.is_cancelled() {
                     continue;
                 }
-                let Some(HandOver { rule, command, title, note, after }) = hand_over.take() else {
+                let Some(HandOver { rule, command, title, after }) = hand_over.take() else {
                     continue;
                 };
                 // The host needs these same notes with the eventual completion.
@@ -336,7 +336,7 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                         timeout_sleep.deadline().saturating_duration_since(tokio::time::Instant::now())
                     }),
                     output: reads,
-                    note: note.or_else(|| notes.clone()),
+                    note: notes.clone(),
                 };
                 #[cfg(unix)]
                 supervisor.let_go();
@@ -833,9 +833,7 @@ pub fn parse_shell_content(content: &str) -> ShellContent {
         return parsed;
     }
 
-    // They are for the model, not about the command, and would hide the labels.
-    let content = crate::rtk::note::without_note(content);
-    let content = crate::rendered::without_dropped_data_note(content);
+    // Model-only notes, including the structured data warning, hide the stream labels.
     let content = shell_command_hooks::without_notes(content);
     if let Some((output, after)) = split_still_running(content) {
         parsed.running = true;

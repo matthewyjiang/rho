@@ -32,7 +32,7 @@ fn reset(key: &str) -> SettingChange {
 // Owner: config wire changes.
 #[test]
 fn agent_changes_write_by_setting_or_name_what_they_refuse() {
-    let head = "# mine\n[behavior]\nagent_concurrency = 4 # slots\nrtk = true\n\n";
+    let head = "# mine\n[behavior]\nagent_concurrency = 4 # slots\nworkspace_rewind = true\n\n";
     let model = "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\nauth = \"api-key\"\n";
     let advisor = "\n[internal_agents.advisor]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\nauth = \"api-key\"\nreasoning = \"high\"\n";
     let before = format!("{head}{model}{advisor}");
@@ -52,8 +52,8 @@ fn agent_changes_write_by_setting_or_name_what_they_refuse() {
         ),
         (
             "a reset removes the key",
-            vec![reset("behavior.rtk")],
-            Ok(before.replace("rtk = true\n", "")),
+            vec![reset("behavior.workspace_rewind")],
+            Ok(before.replace("workspace_rewind = true\n", "")),
         ),
         (
             "another provider names no auth",
@@ -85,14 +85,14 @@ fn agent_changes_write_by_setting_or_name_what_they_refuse() {
             vec![
                 set("behavior.agent_concurrency", SettingValue::Integer(513)),
                 set("behavior.permission_mode", SettingValue::Text("yolo".into())),
-                set("behavior.rtk", SettingValue::Integer(1)),
+                set("behavior.workspace_rewind", SettingValue::Integer(1)),
                 set("display.zen_mode", SettingValue::Bool(true)),
             ],
             Err(vec![
                 "`display.zen_mode`: no such setting",
                 "`behavior.agent_concurrency`: must be at most 512",
                 "`behavior.permission_mode`: must be one of bypass, auto, allow_edits, plan, supervised",
-                "`behavior.rtk`: takes true or false",
+                "`behavior.workspace_rewind`: takes true or false",
             ]),
         ),
     ];
@@ -303,7 +303,7 @@ fn agent_changes_touch_only_their_keys_and_can_repair_the_file() {
         (
             "a change elsewhere leaves the file to a hand edit",
             broken.to_owned(),
-            vec![set("behavior.rtk", SettingValue::Bool(false))],
+            vec![set("behavior.workspace_rewind", SettingValue::Bool(false))],
             Err(vec!["file: `output.max_output_bytes`: must be at least 1 (line 2, column 20)"]),
         ),
         (
@@ -393,7 +393,7 @@ fn compaction_numbers_clear_in_any_order() {
 #[test]
 fn agent_values_say_which_values_the_file_sets() {
     let doc = ConfigDocument::parse(
-        "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n\n[behavior]\nrtk = false\n\n[internal_agents.permission-classifier]\nruntime = \"claude-cli\"\nmodel = \"haiku\"\n",
+        "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n\n[behavior]\nworkspace_rewind = false\n\n[internal_agents.permission-classifier]\nruntime = \"claude-cli\"\nmodel = \"haiku\"\n",
     )
     .unwrap();
     let (config, _) = resolve(&doc).unwrap();
@@ -404,7 +404,7 @@ fn agent_values_say_which_values_the_file_sets() {
     };
     assert_eq!(
         [
-            entry("behavior.rtk"),
+            entry("behavior.workspace_rewind"),
             entry("behavior.enable_subagents"),
             entry("internal_agents.permission-classifier"),
         ],

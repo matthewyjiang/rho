@@ -99,7 +99,6 @@ pub(super) async fn run(json: bool, cli: &Cli) -> anyhow::Result<()> {
             .and_then(rho_sessions::config::InternalAgentModelConfig::rho),
         permission_screen: config
             .internal_agent_model(rho_sessions::config::agent_keys::DECISION_SCREEN_ID),
-        rtk_enabled: config.rtk,
         probes: &probes,
     });
     let handles = probes

@@ -538,7 +538,7 @@ fn next_turn_settings_take_only_what_changed_globally() {
         [
             take(&was.clone()),
             take(&parse(
-                "[behavior]\nrtk = false\n[compaction]\ncompact_threshold_percent = 70\n"
+                "[behavior]\nworkspace_rewind = false\n[compaction]\ncompact_threshold_percent = 70\n"
             )),
             take(&parse("[compaction]\ncompact_threshold_percent = 80\n")),
         ],

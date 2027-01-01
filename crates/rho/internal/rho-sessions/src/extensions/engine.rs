@@ -20,7 +20,6 @@ use starlark::{
 };
 use std::{
     cell::OnceCell,
-    path::PathBuf,
     sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
@@ -43,8 +42,13 @@ struct Call {
     log: OnceCell<Log>,
 }
 
+#[derive(Default)]
+pub(super) struct Reply {
+    pub text: Option<String>,
+    pub log_error: Option<anyhow::Error>,
+}
+
 struct Log {
-    root: PathBuf,
     directory: String,
     records: String,
 }
@@ -156,19 +160,6 @@ fn api(builder: &mut GlobalsBuilder) {
     ) -> anyhow::Result<NoneType> {
         let call = guest(eval)?;
         ensure!(call.result.is_some(), "append_log needs after_command");
-        let root = call
-            .script
-            .definition
-            .log_root(&call.input.command.environment)?;
-        for path in [root.to_string_lossy().as_ref(), directory] {
-            ensure!(
-                matches!(
-                    call.input.secrets.filter_str(path),
-                    std::borrow::Cow::Borrowed(_)
-                ),
-                "log path contains a session secret"
-            );
-        }
         let mut text = String::new();
         let limit = EngineLimits::default().max_heap_bytes;
         for value in ListRef::from_value(records)
@@ -185,7 +176,6 @@ fn api(builder: &mut GlobalsBuilder) {
         ensure!(
             call.log
                 .set(Log {
-                    root,
                     directory: directory.to_owned(),
                     records: text
                 })
@@ -193,6 +183,25 @@ fn api(builder: &mut GlobalsBuilder) {
             "append_log takes all records in one call"
         );
         Ok(NoneType)
+    }
+}
+
+impl Log {
+    fn write(&self, call: &Call) -> Result<()> {
+        let root = call
+            .script
+            .definition
+            .log_root(&call.input.command.environment)?;
+        for path in [root.to_string_lossy().as_ref(), &self.directory] {
+            ensure!(
+                matches!(
+                    call.input.secrets.filter_str(path),
+                    std::borrow::Cow::Borrowed(_)
+                ),
+                "log path contains a session secret"
+            );
+        }
+        log::append(&root, &self.directory, &self.records)
     }
 }
 
@@ -227,14 +236,14 @@ impl Loaded {
         changed: bool,
         result: Option<CommandResult>,
         deadline: Deadline,
-    ) -> Result<Option<String>> {
+    ) -> Result<Reply> {
         let (name, expected) = if result.is_some() {
             ("after_command", "note")
         } else {
             ("before_command", "change")
         };
         let Some(function) = self.module.get_option(name)? else {
-            return Ok(None);
+            return Ok(Reply::default());
         };
         let call = Call {
             input,
@@ -269,6 +278,10 @@ impl Loaded {
             };
             let cmd = h.alloc(AllocStruct([
                 ("text", h.alloc(text)),
+                (
+                    "shell",
+                    h.alloc(if cfg!(windows) { "powershell" } else { "bash" }),
+                ),
                 (
                     "cwd",
                     h.alloc(call.input.command.cwd.to_string_lossy().as_ref()),
@@ -314,9 +327,12 @@ impl Loaded {
             Ok(Some(text.to_owned()))
         })?;
         call.check()?;
-        if let Some(log) = call.log.get() {
-            log::append(&log.root, &log.directory, &log.records)?;
-        }
-        Ok(reply)
+        // A valid note describes a command that already ran. A failed log
+        // write must not suppress it or turn it into an invocation failure.
+        let log_error = call.log.get().and_then(|log| log.write(&call).err());
+        Ok(Reply {
+            text: reply,
+            log_error,
+        })
     }
 }

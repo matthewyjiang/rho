@@ -49,7 +49,11 @@ async fn project_grants_bind_path_and_bytes_and_never_run_during_inspection() {
     assert!(set_enabled(&reviewed, /*enabled*/ true).is_err());
     fs::write(&reviewed.path, &body).unwrap();
     set_enabled(&reviewed, /*enabled*/ true).unwrap();
-    assert!(inventory::active(&home, &other).unwrap().is_empty());
+    assert!(inventory::active(&home, &other)
+        .unwrap()
+        .current()
+        .unwrap()
+        .is_empty());
     let host = ToolHost::builder()
         .workspace(Workspace::new(&project).unwrap())
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
@@ -340,5 +344,134 @@ def after_command(cmd,result):
     assert_eq!(
         record,
         json!({"value":"[secret API_TOKEN]", "[secret API_TOKEN]":"[secret API_TOKEN]"})
+    );
+}
+
+// Covers: relying on RTK's presence instead of consent, missing live grant
+// changes, or logging command output instead of discover's size placeholder.
+// Owner: the shipped script through the command host, with a local RTK stand-in.
+#[tokio::test]
+async fn rtk_follows_live_grants_and_records_only_size_and_status() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap();
+    let cwd = home.join("project.with spaces");
+    fs::create_dir(&cwd).unwrap();
+    let bin = home.join("bin");
+    fs::create_dir(&bin).unwrap();
+    rho_tui_pty::write_program(
+        &bin.join("rtk"),
+        r#"#!/bin/sh
+[ "$1" = rewrite ] || exit 2
+printf 'printf shortened; exit 7'
+exit 3
+"#,
+    );
+    let env = rho_sdk::ProcessEnvironment::Explicit {
+        variables: [
+            (
+                "PATH".to_owned(),
+                format!("{}:/usr/bin:/bin", bin.display()),
+            ),
+            ("HOME".to_owned(), home.display().to_string()),
+            ("CLAUDE_CONFIG_DIR".to_owned(), home.display().to_string()),
+        ]
+        .into_iter()
+        .collect(),
+    };
+    let hooks = Extensions {
+        files: inventory::active(&home, &cwd).unwrap(),
+        secrets: Default::default(),
+    };
+    let host = ToolHost::builder()
+        .workspace(Workspace::new(&cwd).unwrap())
+        .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+        .tool_shared(shell_tool(
+            ShellToolOptions::new()
+                .environment(env)
+                .command_hooks(Arc::new(hooks)),
+        ))
+        .build()
+        .unwrap();
+    let invoke = |command: &str| host.invoke(ToolHostCall::new("bash", json!({"command":command})));
+    let command = "printf original";
+    assert_eq!(
+        invoke(command)
+            .await
+            .unwrap()
+            .process_result()
+            .unwrap()
+            .stdout(),
+        "original"
+    );
+    fs::create_dir(home.join("extensions")).unwrap();
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../extensions/rtk.star"),
+        home.join("extensions/rtk.star"),
+    )
+    .unwrap();
+    let entry = &inventory::inspect(&home, &cwd).unwrap()[0];
+    set_enabled(entry, /*enabled*/ true).unwrap();
+    let output = invoke(command).await.unwrap();
+    let process = output.process_result().unwrap();
+    assert_eq!(
+        (process.stdout(), process.exit_code()),
+        ("shortened", Some(7)),
+        "{:?}",
+        output.presentation().presentation_notices()
+    );
+    let (notice, text) = output.content().split_once('\n').unwrap();
+    assert!(notice.contains("RTK_DISABLED=1;"));
+    let projects = home.join("projects");
+    let project = fs::read_dir(&projects)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(project.to_string_lossy().ends_with("-project-with-spaces"));
+    let log = fs::read_dir(project.join("rho-sessions"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let records: Vec<serde_json::Value> = fs::read_to_string(log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let call = &records[0]["message"]["content"][0];
+    assert_eq!(call["input"]["command"], "printf shortened; exit 7");
+    assert_eq!(
+        records[1]["message"]["content"][0],
+        json!({"type":"tool_result","tool_use_id":call["id"],"is_error":true,"content":" ".repeat(text.len())})
+    );
+    assert_eq!(
+        invoke("RTK_DISABLED=1; printf original")
+            .await
+            .unwrap()
+            .process_result()
+            .unwrap()
+            .stdout(),
+        "original"
+    );
+    // The rewrite already happened even if the discovery log becomes unwritable.
+    fs::rename(&projects, home.join("saved-projects")).unwrap();
+    fs::write(&projects, "not a directory").unwrap();
+    let output = invoke(command).await.unwrap();
+    assert_eq!(
+        output.content().split_once('\n').map(|(note, _)| note),
+        Some(notice)
+    );
+    assert_eq!(output.presentation().presentation_notices().len(), 1);
+    set_enabled(entry, /*enabled*/ false).unwrap();
+    assert_eq!(
+        invoke(command)
+            .await
+            .unwrap()
+            .process_result()
+            .unwrap()
+            .stdout(),
+        "original"
     );
 }

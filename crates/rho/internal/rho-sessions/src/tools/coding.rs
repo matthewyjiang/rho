@@ -56,8 +56,7 @@ pub(super) fn sdk_bundles(
         let options = rho_tools::ShellToolOptions::new()
             .max_output_bytes(max_output_bytes)
             .environment(process_environment)
-            .mutation_observer(mutation_observer)
-            .rtk(config.rtk);
+            .mutation_observer(mutation_observer);
         let options = match command_hooks {
             Some(hooks) => options.command_hooks(hooks),
             None => options,

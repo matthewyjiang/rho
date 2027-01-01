@@ -26,10 +26,9 @@ use std::{
 pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Option<Arc<dyn CommandHooks>> {
     let home = rho_other_agents::paths::rho_dir().ok()?;
     match inventory::active(&home, cwd) {
-        Ok(files) if !files.is_empty() => Some(Arc::new(Extensions { files, secrets })),
-        Ok(_) => None,
+        Ok(files) => Some(Arc::new(Extensions { files, secrets })),
         Err(error) => {
-            tracing::warn!(%error,"could not load extensions");
+            tracing::warn!(%error, "could not load extensions");
             None
         }
     }
@@ -52,6 +51,12 @@ fn stamp(path: &Path) -> Result<Stamp> {
     let info = fs::symlink_metadata(path)?;
     ensure!(info.is_file(), "expected a regular extension file");
     Ok((info.modified()?, info.len()))
+}
+
+enum Issue {
+    Changed,
+    Skipped(anyhow::Error),
+    Log(anyhow::Error),
 }
 
 impl Source {
@@ -106,12 +111,13 @@ impl Source {
         Ok(current.as_ref().and_then(|version| version.script.clone()))
     }
 
-    fn warn(&self, notices: &Mutex<Vec<String>>, error: Option<anyhow::Error>) {
+    fn warn(&self, notices: &Mutex<Vec<String>>, issue: Issue) {
         self.warned.call_once(|| {
             let id = self.entry.id.escape_debug();
-            let message = match error {
-                Some(error) => format!("extension {id} skipped: {}", error.to_string().escape_debug()),
-                None => format!("extension {id} is off because it changed since you enabled it; run `rho extensions enable {id}` to review it"),
+            let message = match issue {
+                Issue::Log(error) => format!("extension {id} could not write log: {}", error.to_string().escape_debug()),
+                Issue::Skipped(error) => format!("extension {id} skipped: {}", error.to_string().escape_debug()),
+                Issue::Changed => format!("extension {id} is off because it changed since you enabled it; run `rho extensions enable {id}` to review it"),
             };
             notices.lock().unwrap().push(message);
         });
@@ -119,7 +125,7 @@ impl Source {
 }
 
 struct Extensions {
-    files: Vec<Arc<Source>>,
+    files: Arc<inventory::Active>,
     secrets: SecretFilter,
 }
 struct Invocation {
@@ -178,10 +184,15 @@ impl CommandHooks for Extensions {
                 callbacks: Vec::new(),
                 notices: Mutex::default(),
             };
-            for source in &self.files {
-                if !source.entry.grant.is_file() {
-                    continue;
+            let inventory = self.files.clone();
+            let files = match bounded(move |_| inventory.current()).await {
+                Ok(files) => files,
+                Err(error) => {
+                    tracing::warn!(%error, "could not load extensions");
+                    return CommandPlan::new(completion.text.clone(), Box::new(completion));
                 }
+            };
+            for source in files {
                 let file = source.clone();
                 let input = completion.input.clone();
                 let command = completion.text.clone();
@@ -192,7 +203,7 @@ impl CommandHooks for Extensions {
                     let change = script.invoke(
                         input, &command, /*changed*/ false, /*result*/ None, deadline,
                     )?;
-                    Ok(Some((script, change)))
+                    Ok(Some((script, change.text)))
                 })
                 .await;
                 match result {
@@ -202,13 +213,13 @@ impl CommandHooks for Extensions {
                             completion.text = new;
                         }
                         completion.callbacks.push(Pinned {
-                            source: source.clone(),
+                            source,
                             script,
                             changed,
                         });
                     }
-                    Ok(None) => source.warn(&completion.notices, None),
-                    Err(error) => source.warn(&completion.notices, Some(error)),
+                    Ok(None) => source.warn(&completion.notices, Issue::Changed),
+                    Err(error) => source.warn(&completion.notices, Issue::Skipped(error)),
                 }
             }
             CommandPlan::new(completion.text.clone(), Box::new(completion))
@@ -230,9 +241,13 @@ impl AfterCommand for Completion {
                 })
                 .await
                 {
-                    Ok(Some(note)) => notes.push(note),
-                    Ok(None) => {}
-                    Err(error) => pin.source.warn(&self.notices, Some(error)),
+                    Ok(reply) => {
+                        notes.extend(reply.text);
+                        if let Some(error) = reply.log_error {
+                            pin.source.warn(&self.notices, Issue::Log(error));
+                        }
+                    }
+                    Err(error) => pin.source.warn(&self.notices, Issue::Skipped(error)),
                 }
             }
             notes

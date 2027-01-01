@@ -801,7 +801,10 @@ async fn a_stale_or_refused_change_writes_nothing() {
         &client,
         ConfigNamespace::Agent,
         &state.revision,
-        vec![change("behavior.rtk", SettingValue::Bool(false))],
+        vec![change(
+            "behavior.keep_cache_warm",
+            SettingValue::Bool(false),
+        )],
     )
     .await
     .unwrap();
@@ -811,7 +814,7 @@ async fn a_stale_or_refused_change_writes_nothing() {
         &client,
         ConfigNamespace::Agent,
         &state.revision,
-        vec![change("behavior.rtk", SettingValue::Bool(true))],
+        vec![change("behavior.keep_cache_warm", SettingValue::Bool(true))],
     )
     .await;
     let refused = set(
@@ -876,7 +879,7 @@ async fn a_writers_quick_changes_do_not_conflict_with_each_other() {
 
     let mut sent = Vec::new();
     for (writer, key) in [
-        ("tui-a", "behavior.rtk"),
+        ("tui-a", "behavior.keep_cache_warm"),
         ("tui-a", "behavior.workspace_rewind"),
         ("tui-b", "behavior.inline_shell"),
     ] {
@@ -906,7 +909,7 @@ async fn a_writers_quick_changes_do_not_conflict_with_each_other() {
     assert_eq!(
         (
             sent,
-            value(&state, "behavior.rtk"),
+            value(&state, "behavior.keep_cache_warm"),
             value(&state, "behavior.workspace_rewind"),
             value(&get(&client, tui()).await, "zen_mode"),
         ),
@@ -1023,7 +1026,10 @@ async fn a_change_skips_a_held_file_and_a_no_op_writes_nothing() {
         &client,
         ConfigNamespace::Agent,
         &state.revision,
-        vec![change("behavior.rtk", SettingValue::Bool(false))],
+        vec![change(
+            "behavior.keep_cache_warm",
+            SettingValue::Bool(false),
+        )],
     )
     .await;
     assert_eq!(
@@ -1039,7 +1045,10 @@ async fn a_change_skips_a_held_file_and_a_no_op_writes_nothing() {
         &client,
         ConfigNamespace::Agent,
         &state.revision,
-        vec![change("behavior.rtk", SettingValue::Bool(false))],
+        vec![change(
+            "behavior.keep_cache_warm",
+            SettingValue::Bool(false),
+        )],
     )
     .await
     .unwrap();
@@ -1048,7 +1057,10 @@ async fn a_change_skips_a_held_file_and_a_no_op_writes_nothing() {
         &client,
         ConfigNamespace::Agent,
         &revision,
-        vec![change("behavior.rtk", SettingValue::Bool(false))],
+        vec![change(
+            "behavior.keep_cache_warm",
+            SettingValue::Bool(false),
+        )],
     )
     .await
     .unwrap();

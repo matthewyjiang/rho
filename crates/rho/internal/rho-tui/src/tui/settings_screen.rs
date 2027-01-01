@@ -869,7 +869,7 @@ fn lowered_prompt_history_limit(
 }
 
 /// `label` as status text names it: lowercase, unless its first word is a
-/// name: a search backend, or a word with an inner capital such as `RTK`.
+/// name: a search backend, or a word with an inner capital such as `MCP`.
 pub(super) fn status_label(label: &str) -> String {
     let first = label.split_whitespace().next().unwrap_or_default();
     if first.chars().skip(1).any(char::is_uppercase)

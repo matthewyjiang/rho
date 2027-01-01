@@ -161,3 +161,35 @@ async fn skips_relative_empty_and_working_directory_entries() {
     .unwrap();
     assert_eq!(output, (0, String::new()));
 }
+
+// Covers: a session opened at home or above it cannot find a helper installed
+// in the user's own bin directory. Owner: helper PATH policy.
+#[tokio::test]
+async fn helpers_in_home_bin_work_from_home_and_its_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = dir.path().canonicalize().unwrap();
+    let home = parent.join("home");
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    write_program(&bin.join("demo"), "#!/bin/sh\nprintf available\n");
+    let environment = ProcessEnvironment::Explicit {
+        variables: [
+            ("HOME".to_owned(), home.display().to_string()),
+            ("PATH".to_owned(), bin.display().to_string()),
+        ]
+        .into_iter()
+        .collect(),
+    };
+    for cwd in [&home, &parent] {
+        let output = run(
+            vec!["demo".into()],
+            cwd,
+            &environment,
+            DEADLINE,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output, (0, "available".to_owned()));
+    }
+}

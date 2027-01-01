@@ -7,8 +7,8 @@ use std::time::Duration;
 use tokio::process::Command;
 
 /// The application bash tool. It runs commands unchanged; agent hosts use
-/// [`crate::shell_tool`], which adds authorization and the optional RTK rewrite
-/// configured through [`crate::ShellToolOptions::rtk`].
+/// [`crate::shell_tool`], which adds authorization and optional
+/// [`crate::ShellToolOptions::command_hooks`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Bash;
 

@@ -288,7 +288,6 @@ pub struct Config {
     /// say. `None` until someone chose: no, but unlike `Some(false)` it
     /// takes nothing from a session Rho opens again by itself.
     pub trust_project_hooks: Option<bool>,
-    pub rtk: bool,
     pub inline_shell: String,
     pub prompt_templates: crate::prompt_templates::PromptTemplates,
     pub providers: ProviderConfigs,
@@ -336,7 +335,6 @@ impl Default for Config {
             permission_mode: PermissionMode::Bypass,
             credential_store: None,
             trust_project_hooks: None,
-            rtk: true,
             inline_shell: default_inline_shell(),
             prompt_templates: Default::default(),
             providers: ProviderConfigs::default(),

@@ -117,8 +117,8 @@ fn bad_client_settings_are_rejected() {
             "unknown key `theme` (line 1, column 1)",
         ),
         (
-            "[behavior]\nrtk = true\n",
-            "unknown key `behavior.rtk` (line 2, column 1)",
+            "[behavior]\ninline_shell = \"bash\"\n",
+            "unknown key `behavior.inline_shell` (line 2, column 1)",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();

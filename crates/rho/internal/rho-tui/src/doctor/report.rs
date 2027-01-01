@@ -82,7 +82,6 @@ pub enum DoctorCheckId {
     Antigravity,
     Devin,
     Kiro,
-    Rtk,
     Herdr,
     ConfigPath,
     ModelPrompts,
@@ -91,6 +90,7 @@ pub enum DoctorCheckId {
     ClipboardImage,
     Mcp,
     Plugins,
+    Rtk,
     DaemonProcess,
     DaemonSocket,
     DaemonService,
@@ -113,14 +113,13 @@ impl DoctorCheckId {
             | Self::Antigravity
             | Self::Devin
             | Self::Kiro
-            | Self::Rtk
             | Self::Herdr => DoctorSectionId::Runtimes,
             Self::ConfigPath
             | Self::ModelPrompts
             | Self::SessionRoot
             | Self::ClipboardText
             | Self::ClipboardImage => DoctorSectionId::Workspace,
-            Self::Mcp | Self::Plugins => DoctorSectionId::Extensions,
+            Self::Mcp | Self::Plugins | Self::Rtk => DoctorSectionId::Extensions,
             Self::DaemonProcess
             | Self::DaemonSocket
             | Self::DaemonService
