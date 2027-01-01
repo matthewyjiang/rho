@@ -24,7 +24,7 @@ use super::{
 use rho_sessions::{
     app::{credential_writes::ApiKeyAuth, endpoint_login::ProxyLogin, model_refresh},
     config::{Config, ProxySetup},
-    credential_store::{self, AppCredentialStore, StoreSelection, ENV_BACKEND},
+    credential_store::{self, AppCredentialStore},
 };
 
 pub(super) async fn get(
@@ -80,20 +80,7 @@ impl Draft {
                 .map_err(config_error)?;
         }
         let proxy = setup.destination();
-        let client = auth::client_credentials(environment)?.environment_variable(ENV_BACKEND);
-        let backend = credential_store::parse_environment(client.as_deref())
-            .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "invalid RHO_CREDENTIAL_STORE"))?;
-        let chosen = credential_store::chosen_backend(config.credential_store)
-            .map_err(|e| config_error(e.into()))?;
-        let selection = StoreSelection::resolve(backend.or(daemon), chosen);
-        // Pin the selected store across the async key check and discovery,
-        // even if another client changes the process default meanwhile.
-        let pinned = environment
-            .clone()
-            .into_iter()
-            .chain([(ENV_BACKEND.into(), selection.backend.as_str().into())])
-            .collect();
-        let credentials = auth::client_credentials(&pinned)?;
+        let (selection, credentials) = super::providers::pinned_store(config, environment, daemon)?;
         let key_state = match proxy.key_source(credentials.as_ref()) {
             Ok(CliProxyApiKey::Keyless) => CliProxyApiKeyState::Keyless,
             Ok(CliProxyApiKey::Stored) => CliProxyApiKeyState::Stored,

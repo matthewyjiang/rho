@@ -126,3 +126,70 @@ fn credential_methods_are_the_chat_profiles_rho_auth_list_offers() {
 
     assert_eq!(sorted(offered), sorted(listed));
 }
+
+// Covers: the first sign-in must be possible without a pre-existing profile.
+// Owner: the daemon's setup projection, including auth modes the older lists omit.
+#[test]
+fn setup_covers_the_provider_table_and_both_creation_routes() {
+    use rho_protocol::{SetupInput, SetupPurpose};
+    use rho_providers::credentials::MemoryCredentialStore;
+    use rho_sessions::{config::Config, credential_store::StoreSelection};
+    let config = Config::default();
+    let _scope = config.providers.thread_scope().unwrap();
+    let catalog = super::offers::Catalog {
+        config: &config,
+        store: &MemoryCredentialStore::default(),
+        selection: StoreSelection::resolve(None, None),
+    };
+    let entries = catalog.entries().unwrap();
+    let offers: Vec<_> = entries
+        .iter()
+        .map(|entry| entry.setup.as_ref().unwrap())
+        .collect();
+    for provider in provider::builtin_providers() {
+        for mode in provider.auth_modes() {
+            let routes = offers
+                .iter()
+                .flat_map(|offer| {
+                    offer
+                        .methods
+                        .iter()
+                        .map(move |method| (offer.purpose, method))
+                })
+                .filter(|(_, method)| {
+                    method.provider.as_deref() == Some(provider.name)
+                        && (method.auth.as_deref() == Some(mode.id)
+                            || (mode.id == provider::KEYLESS_AUTH
+                                && method.fields.iter().any(|field| {
+                                    !field.required && matches!(field.input, SetupInput::Key { .. })
+                                })))
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(routes.len(), 1, "{} / {}", provider.name, mode.id);
+            assert_eq!(
+                routes[0].0 == SetupPurpose::Conversation,
+                provider.serves_chat()
+            );
+        }
+    }
+    for (id, fields) in [
+        ("cliproxyapi", &["address", "api", "key"][..]),
+        ("+openai-compatible", &["name", "address", "api", "key"][..]),
+    ] {
+        let found = entries
+            .iter()
+            .filter(|entry| entry.id == id)
+            .collect::<Vec<_>>();
+        assert_eq!(found.len(), 1, "{id}");
+        assert!(found[0].methods.is_empty());
+        let method = &found[0].setup.as_ref().unwrap().methods[0];
+        assert_eq!(
+            method
+                .fields
+                .iter()
+                .map(|field| field.id.as_str())
+                .collect::<Vec<_>>(),
+            fields
+        );
+    }
+}

@@ -1,17 +1,18 @@
 //! The daemon's side of `rho/provider/list`: the providers a setup screen
 //! offers, as a person picks them, and how to sign in to each.
 //!
-//! An entry is one of the login groups the TUI's `/login` picker offers
-//! ([`catalog::login_groups`]), so OpenAI's API key and ChatGPT account are
-//! one entry, as Moonshot AI's key and Kimi Code's login, and OpenCode Zen
-//! and Go, are. Its methods are the profiles `rho/auth/list` offers, plus
-//! its providers' keyless modes, which that list leaves out: a local Ollama
-//! server, or a custom provider without a key, so a machine with only those
-//! can finish setup. Every such provider also takes a key, so it has a
-//! login group; one that took no credential at all would have none, and no
-//! entry. Decision-model hosts, which cannot hold a conversation, are left
-//! out.
+//! Legacy requests see credential groups plus local keyless modes. Setup
+//! also includes decision hosts and creation actions, without activating them.
 
+use rho_protocol::ClientEnvironment;
+use rho_providers::credentials::{CredentialStore, CredentialStoreBackend};
+use rho_sessions::{
+    config::Config,
+    credential_store::{self, StoreSelection, ENV_BACKEND},
+};
+use std::sync::Arc;
+mod fields;
+mod offers;
 use rho_protocol::{
     AuthKind, ErrorCode, ProviderEntry, ProviderListParams, ProviderListResponse, RpcError,
     SignInMethod,
@@ -29,7 +30,27 @@ const POPULAR: [&str; 4] = ["anthropic", "openai", "xai", "meta"];
 /// Answers `rho/provider/list` from the built-in providers and the custom
 /// providers of the daemon's config, which it publishes as `rho/auth/list`
 /// does. Config blocks, so it runs off the async workers.
-pub(super) async fn list(_: ProviderListParams) -> Result<ProviderListResponse, RpcError> {
+pub(super) async fn list(
+    params: ProviderListParams,
+    daemon: Option<CredentialStoreBackend>,
+) -> Result<ProviderListResponse, RpcError> {
+    if params.setup {
+        return off_workers(move || {
+            let config = repository().load().map_err(|_| config_error())?;
+            let _scope = config
+                .providers
+                .thread_scope()
+                .map_err(|_| config_error())?;
+            let (selection, store) = pinned_store(&config, &params.environment, daemon)?;
+            let catalog = offers::Catalog {
+                config: &config,
+                store: store.as_ref(),
+                selection,
+            };
+            Ok(ProviderListResponse::new(catalog.entries()?))
+        })
+        .await?;
+    }
     let providers = off_workers(|| -> anyhow::Result<_> {
         repository().load()?.providers.activate()?;
         Ok(entries())
@@ -49,8 +70,13 @@ pub(super) async fn list(_: ProviderListParams) -> Result<ProviderListResponse, 
 fn entries() -> Vec<ProviderEntry> {
     let mut entries: Vec<_> = catalog::login_groups()
         .into_iter()
-        .filter_map(entry)
+        .filter_map(|group| entry(&group))
         .collect();
+    sort(&mut entries);
+    entries
+}
+
+fn sort(entries: &mut [ProviderEntry]) {
     entries.sort_by_cached_key(|entry| {
         let popular = POPULAR.iter().position(|id| *id == entry.id);
         (
@@ -59,13 +85,12 @@ fn entries() -> Vec<ProviderEntry> {
             entry.id.clone(),
         )
     });
-    entries
 }
 
 /// `group` as a setup screen offers it: its methods that lead to chat
 /// models, with their providers' keyless modes, the leading ones of
 /// [`offer`] first. `None` when no method leads to chat models.
-fn entry(group: LoginGroup) -> Option<ProviderEntry> {
+fn entry(group: &LoginGroup) -> Option<ProviderEntry> {
     let mut providers: Vec<&'static ProviderDescriptor> = Vec::new();
     let mut methods = Vec::new();
     for login in &group.methods {
@@ -93,7 +118,7 @@ fn entry(group: LoginGroup) -> Option<ProviderEntry> {
     }
     methods.sort_by_key(|(leads, _)| !leads);
     let methods = methods.into_iter().map(|(_, method)| method).collect();
-    let entry = ProviderEntry::new(group.id, group.prompt, methods);
+    let entry = ProviderEntry::new(&group.id, &group.prompt, methods);
     Some(match POPULAR.contains(&entry.id.as_str()) {
         true => entry.with_popular(),
         false => entry,
@@ -152,6 +177,35 @@ fn offer(auth_kind: ProviderAuthKind) -> Offer {
         | ProviderAuthKind::BearerCredential { .. } => ("Account", false),
     };
     Offer { label, leads }
+}
+
+fn config_error() -> RpcError {
+    RpcError::new(
+        ErrorCode::InternalError,
+        "could not load provider configuration",
+    )
+}
+
+pub(super) fn pinned_store(
+    config: &Config,
+    environment: &ClientEnvironment,
+    daemon: Option<CredentialStoreBackend>,
+) -> Result<(StoreSelection, Arc<dyn CredentialStore>), RpcError> {
+    let client = auth::client_credentials(environment)?.environment_variable(ENV_BACKEND);
+    let backend = credential_store::parse_environment(client.as_deref())
+        .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "invalid RHO_CREDENTIAL_STORE"))?;
+    let chosen =
+        credential_store::chosen_backend(config.credential_store).map_err(|_| config_error())?;
+    let selection = StoreSelection::resolve(backend.or(daemon), chosen);
+    // Pin the selected store across the async key check and discovery,
+    // even if another client changes the process default meanwhile.
+    let pinned = environment
+        .clone()
+        .into_iter()
+        .chain([(ENV_BACKEND.into(), selection.backend.as_str().into())])
+        .collect();
+    let credentials = auth::client_credentials(&pinned)?;
+    Ok((selection, credentials))
 }
 
 #[cfg(test)]

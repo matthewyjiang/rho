@@ -464,7 +464,7 @@ impl Service for DaemonHost {
         &self,
         params: ProviderListParams,
     ) -> Result<ProviderListResponse, RpcError> {
-        providers::list(params).await
+        providers::list(params, self.store_environment).await
     }
 
     async fn fork_session(
