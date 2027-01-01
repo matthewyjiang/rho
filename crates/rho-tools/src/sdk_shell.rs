@@ -546,7 +546,7 @@ async fn timeout_noted(
             shell_command_hooks::on_top(notes, error.message().to_owned(), max_output_bytes);
         // An error has no result metadata. Keep any new diagnostic with it.
         for notice in after.callback.notices() {
-            if message.len() + notice.len() + 1 <= max_output_bytes {
+            if message.len() + notice.len() < max_output_bytes {
                 message.push('\n');
                 message.push_str(&notice);
             }
