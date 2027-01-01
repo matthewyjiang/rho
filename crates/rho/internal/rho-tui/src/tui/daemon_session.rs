@@ -78,7 +78,6 @@ mod commands;
 mod draft;
 mod follow;
 mod history;
-pub(super) use history::Load;
 mod initial_settings;
 mod leave;
 mod mcp;
@@ -107,6 +106,8 @@ const NOT_OPENED: &str = "the session opens with its first prompt";
 
 /// Shown while the TUI reconnects to a restarting daemon.
 const RECONNECTING: &str = "rho daemon restarting; reconnecting";
+
+pub(super) use history::Load;
 
 impl DaemonEvents {
     fn display(
@@ -760,7 +761,7 @@ async fn next_of(following: &mut Following) -> Next {
     }
     tokio::select! {
         biased;
-        page = attachment.history.next() => Next::History(Box::new(page)),
+        page = attachment.history.next(&attachment.events) => Next::History(Box::new(page)),
         routed = attachment.routed.recv() => Next::Routed(routed),
         () = tool_sources::loaded(&mut attachment.tool_source_watch) => {
             attachment.tool_sources = ToolSources::Loaded;

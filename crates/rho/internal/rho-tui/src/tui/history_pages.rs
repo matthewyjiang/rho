@@ -5,7 +5,7 @@ use super::{
     turn_end::TurnReceipt, App, CardFold, Entry, HistoryScroll, ToolEntry,
 };
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseEventKind};
-use rho_protocol::{display::Presentation, HistoryEvent};
+use rho_protocol::display::Presentation;
 use rho_sessions::presentation::view_model_event::{compact_finished_event, ViewModelEvent};
 
 impl App {
@@ -21,6 +21,7 @@ impl App {
             Load::Search => None,
         }
     }
+
     pub(super) fn cancel_history_action(&mut self, event: &Event) -> bool {
         if !matches!(
             self.info.session.daemon.loading(),
@@ -40,9 +41,9 @@ impl App {
 
     pub(super) fn receive_history(
         &mut self,
-        page: Result<Vec<HistoryEvent>, String>,
+        page: Result<Vec<DaemonView>, String>,
     ) -> anyhow::Result<()> {
-        let page = match page {
+        let views = match page {
             Ok(page) => page,
             Err(error) => {
                 self.chat.set_wanted(None);
@@ -50,7 +51,6 @@ impl App {
                 return Ok(());
             }
         };
-        let views = self.info.session.daemon.historical_views(page);
         let earlier = self.history_entries(views);
         let surfaces = earlier
             .iter()
@@ -80,36 +80,28 @@ impl App {
     fn history_entries(&mut self, views: Vec<DaemonView>) -> Vec<Entry> {
         let mut rows = Conversation::default();
         for view in views {
-            let presentation = match view {
-                DaemonView::User(text) => {
-                    rows.record(Entry::User(text));
-                    continue;
-                }
-                DaemonView::About(text, about) => {
-                    rows.show_about(text, *about, self.pending.queue());
-                    continue;
-                }
-                DaemonView::Said(said) => {
-                    rows.record(Entry::Said(said));
+            let entry = match view {
+                DaemonView::User(text) => Entry::User(text),
+                DaemonView::Said(said) => Entry::Said(said),
+                DaemonView::Notice(text) => Entry::Notice(text),
+                DaemonView::Error(text) => Entry::Error(text),
+                DaemonView::Text {
+                    kind,
+                    text,
+                    opens: true,
+                    ..
+                } => {
+                    rows.open_transcript_row(kind.entry(text));
                     continue;
                 }
                 DaemonView::Text {
-                    kind, text, opens, ..
-                } => {
-                    let entry = kind.entry(text);
-                    if opens {
-                        rows.open_transcript_row(entry)
-                    } else {
-                        rows.push_transcript_entry(entry)
-                    }
-                    continue;
-                }
-                DaemonView::Notice(text) => {
-                    rows.record(Entry::Notice(text));
-                    continue;
-                }
-                DaemonView::Error(text) => {
-                    rows.record(Entry::Error(text));
+                    kind,
+                    text,
+                    opens: false,
+                    ..
+                } => kind.entry(text),
+                DaemonView::About(text, about) => {
+                    rows.show_about(text, *about, self.pending.queue());
                     continue;
                 }
                 DaemonView::PastTurnEnd(past) => {
@@ -126,35 +118,39 @@ impl App {
                     messages,
                     ..
                 } => {
-                    if let Some(entry) = self.earlier_surface(call, surface, &messages) {
-                        rows.record(entry)
-                    }
-                    continue;
+                    let Some(entry) = self.earlier_surface(call, surface, &messages) else {
+                        continue;
+                    };
+                    entry
                 }
-                DaemonView::LineCard(card) => {
-                    rows.record(Entry::Tool(
-                        history_tool(Presentation::Notification(card)).folded(CardFold::Line),
-                    ));
-                    continue;
+                DaemonView::LineCard(card) => Entry::Tool(
+                    history_tool(Presentation::Notification(card)).folded(CardFold::Line),
+                ),
+                DaemonView::Card(card) => {
+                    Entry::Tool(history_tool(Presentation::Notification(card)))
                 }
-                DaemonView::Card(card) => Presentation::Notification(card),
-                DaemonView::ToolFinished { presentation, .. } => presentation,
-                DaemonView::HandoffEnded { end, .. } => end.presentation(/*still_on*/ None),
+                DaemonView::ToolFinished { presentation, .. } => {
+                    Entry::Tool(history_tool(presentation))
+                }
+                DaemonView::HandoffEnded { end, .. } => {
+                    Entry::Tool(history_tool(end.presentation(/*still_on*/ None)))
+                }
                 DaemonView::CompactionEnded { outcome, .. } => {
                     let ViewModelEvent::ToolFinished { presentation, .. } =
                         compact_finished_event(outcome)
                     else {
                         continue;
                     };
-                    presentation
+                    Entry::Tool(history_tool(presentation))
                 }
                 _ => continue,
             };
-            rows.record(Entry::Tool(history_tool(presentation)));
+            rows.record(entry);
         }
         rows.into_entries()
     }
 }
+
 fn history_tool(presentation: Presentation) -> ToolEntry {
     ToolEntry::new(
         presentation,

@@ -8,8 +8,8 @@ use super::{
 };
 use crate::tui::{daemon_failure::ask_on, TerminalScreen};
 use rho_protocol::{
-    methods::SessionHistory, EntryId, ErrorCode, JobState, Replay, ReplayWindow,
-    SessionHistoryParams, SessionHistoryResponse,
+    methods::SessionHistory, EntryId, ErrorCode, ReplayWindow, SessionHistoryParams,
+    SessionHistoryResponse,
 };
 
 // The window Rho UI uses: #2242 measured whole resets taking minutes on
@@ -52,7 +52,7 @@ impl History {
         }
     }
 
-    pub(super) async fn next(&mut self) -> DaemonView {
+    pub(super) async fn next(&mut self, live: &DaemonEvents) -> DaemonView {
         let Some(page) = &mut self.page else {
             return std::future::pending().await;
         };
@@ -61,7 +61,20 @@ impl History {
         match answer {
             Ok(response) => {
                 self.earlier = response.earlier;
-                DaemonView::History(Ok(response.events))
+                let mut events = live.history_page();
+                let views = response
+                    .events
+                    .into_iter()
+                    .flat_map(|item| {
+                        events.display(
+                            item.event,
+                            item.origin,
+                            item.notification.as_deref(),
+                            item.about,
+                        )
+                    })
+                    .collect();
+                DaemonView::History(Ok(views))
             }
             Err(error) => {
                 self.failed = true;
@@ -116,35 +129,5 @@ impl DaemonSession {
                     _ => format!("could not load earlier messages: {error}; scroll up to retry"),
                 })
         }));
-    }
-
-    /// Reuse replay's card and message translation without observing a live
-    /// sequence number, opening a request, or replacing a running tool.
-    pub(in crate::tui) fn historical_views(
-        &self,
-        page: Vec<rho_protocol::HistoryEvent>,
-    ) -> Vec<DaemonView> {
-        let Some(a) = self.attachment() else {
-            return Vec::new();
-        };
-        let mut events = DaemonEvents::of(&a.id, &a.workspace);
-        events.replay(Replay::Reset);
-        events.attached(
-            Vec::new(),
-            JobState::Idle,
-            /*turn*/ None,
-            /*turn_since*/ None,
-            /*launch*/ None,
-        );
-        page.into_iter()
-            .flat_map(|item| {
-                events.display(
-                    item.event,
-                    item.origin,
-                    item.notification.as_deref(),
-                    item.about,
-                )
-            })
-            .collect()
     }
 }
