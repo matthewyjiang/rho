@@ -5,7 +5,7 @@
 use super::{
     record::Ask,
     service::{Bots, Refused},
-    work::Told,
+    work::{Started, Told},
 };
 use rho_gateways::discord::ids::ChannelId;
 
@@ -64,10 +64,7 @@ impl Bots {
         let mut state = self.state();
         let discord = state.record.discord_mut().ok();
         let started = discord.and_then(|discord| discord.started_mut(session));
-        started.is_some_and(|started| {
-            started.ending = true;
-            started.stop
-        })
+        started.is_some_and(Started::seal)
     }
 
     /// The work of `session` ended, but that isn't recorded, as when it can't
@@ -76,7 +73,7 @@ impl Bots {
         let mut state = self.state();
         let discord = state.record.discord_mut().ok();
         if let Some(started) = discord.and_then(|discord| discord.started_mut(session)) {
-            started.ending = false;
+            started.reopen();
         }
     }
 
