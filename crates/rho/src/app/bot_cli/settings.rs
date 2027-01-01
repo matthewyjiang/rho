@@ -1,6 +1,6 @@
 //! The settings pages keep one selected bot. Each page rereads its values after an edit.
 
-use super::super::inline_rows::{pick, ConfigChoice};
+use super::super::inline_rows::{pick, Back, ConfigChoice};
 use anyhow::Context as _;
 use clap::ValueEnum as _;
 use rho_other_agents::permission::PermissionMode;
@@ -16,6 +16,10 @@ use super::{
     BotChannelCommand, BotCommand, BotFaceName, BotLooks, BotServiceName, Selected, RESTART,
 };
 use crate::cli::{BotApprovalName, BotModeName};
+
+fn back(error: anyhow::Error) -> anyhow::Result<()> {
+    error.downcast::<Back>().map(drop)
+}
 
 fn row(label: impl Into<String>) -> ConfigChoice {
     ConfigChoice {
@@ -118,7 +122,9 @@ pub(super) async fn run(
                     continue;
                 }
                 if !connected {
-                    add_discord(client.rpc, Some(client.clone()), notifications).await?;
+                    add_discord(client.rpc, Some(client.clone()), notifications)
+                        .await
+                        .or_else(back)?;
                     continue;
                 }
                 BotCommand::Rm {
@@ -134,7 +140,7 @@ pub(super) async fn run(
                 continue;
             }
         };
-        apply(client, command).await?;
+        apply(client, command).await.or_else(back)?;
     }
 }
 
@@ -210,7 +216,7 @@ async fn channel_settings(client: &Selected<'_>, id: &str) -> anyhow::Result<()>
         let command = match pick(&title, rows, &mut current).await? {
             None => return Ok(()),
             Some(Edit::People) => {
-                choose_access(client, id).await?;
+                choose_access(client, id).await.or_else(back)?;
                 continue;
             }
             Some(Edit::Approval(what, required)) => BotCommand::Approval {

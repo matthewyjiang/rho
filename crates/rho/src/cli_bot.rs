@@ -49,25 +49,49 @@ pub(crate) fn in_terminal() -> bool {
         && std::io::stdout().is_terminal()
 }
 
+enum Action<'a> {
+    Chat(Option<&'a str>),
+    Manage(Option<&'a str>),
+    Script,
+}
+
 impl BotArgs {
-    pub(crate) fn opens_chat(&self) -> bool {
-        match self.command {
-            Some(BotCommand::Open { .. }) => true,
-            None => !self.json && (self.name.is_some() || in_terminal()),
-            Some(_) => false,
+    fn action(&self) -> Action<'_> {
+        use BotCommand::*;
+        match &self.command {
+            None if !self.json && (self.name.is_some() || in_terminal()) => {
+                Action::Chat(self.name.as_deref())
+            }
+            Some(Open { name }) => Action::Chat(name.as_deref()),
+            Some(Settings { name } | Remove { name, .. }) => Action::Manage(name.as_deref()),
+            None | Some(New { .. } | List) => Action::Manage(None),
+            Some(
+                Add { .. }
+                | Set { .. }
+                | Rm { .. }
+                | Channel { .. }
+                | Access { .. }
+                | Lead { .. }
+                | Approval { .. }
+                | Mode { .. }
+                | Shell { .. }
+                | Web { .. }
+                | CanRead { .. },
+            ) => Action::Script,
         }
     }
 
+    pub(crate) fn opens_chat(&self) -> bool {
+        matches!(self.action(), Action::Chat(_))
+    }
+
     pub(crate) fn target(&self) -> anyhow::Result<Target<'_>> {
-        let name = match &self.command {
-            Some(
-                BotCommand::Open { name }
-                | BotCommand::Settings { name }
-                | BotCommand::Remove { name, .. },
-            ) => name,
-            _ => &self.name,
+        let name = match self.action() {
+            Action::Chat(name) | Action::Manage(name) => name,
+            Action::Script if self.id.is_none() => return Ok(Target::Script),
+            Action::Script => None,
         };
-        match (self.id.as_deref(), name.as_deref()) {
+        match (self.id.as_deref(), name) {
             (Some(_), Some(_)) => anyhow::bail!("Use a name or --id, not both."),
             (Some(id), None) => Ok(Target::Id(id)),
             (None, Some(name)) => Ok(Target::Name(name)),
@@ -79,6 +103,7 @@ impl BotArgs {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target<'a> {
     Any,
+    Script,
     Id(&'a str),
     Name(&'a str),
 }

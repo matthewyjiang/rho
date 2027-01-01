@@ -164,7 +164,7 @@ async fn ask(rho: &mut Connection, args: &BotArgs) -> anyhow::Result<()> {
     }
     | BotCommand::New { name, face } = command
     {
-        anyhow::ensure!(target == BotTarget::Any, "omit --id to create a new bot");
+        anyhow::ensure!(args.id.is_none(), "omit --id to create a new bot");
         let (new, name) = Selected::create(client, name, face).await?;
         let chat = if matches!(args.command, Some(BotCommand::Add { .. })) {
             println!("Added {name}");
@@ -197,7 +197,12 @@ async fn ask(rho: &mut Connection, args: &BotArgs) -> anyhow::Result<()> {
         );
         return add_discord(client, selected, &mut rho.notifications).await;
     }
-    let client = &selected.context("No bots yet. Run `rho bot new`.")?;
+    let client = &match target {
+        BotTarget::Script => selected.ok_or(Refused::NoBot)?,
+        BotTarget::Any | BotTarget::Id(_) | BotTarget::Name(_) => {
+            selected.context("No bots yet. Run `rho bot new`.")?
+        }
+    };
     match command {
         BotCommand::Open { .. } => anyhow::bail!("`rho bot open` needs a terminal."),
         BotCommand::Settings { .. } => {

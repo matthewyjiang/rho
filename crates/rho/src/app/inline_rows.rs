@@ -4,7 +4,7 @@ use std::io::{self, Write as _};
 
 use crossterm::{
     cursor,
-    event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
+    event::{Event, KeyCode, KeyEventKind, KeyModifiers},
     execute, queue,
     style::Stylize,
     terminal::{self, ClearType},
@@ -110,16 +110,19 @@ pub(super) async fn choose<T>(
                 .get_mut(on)
                 .into_iter()
                 .for_each(|row| turn(row, Turn::Right)),
-            _ if cancels(key) => anyhow::bail!("cancelled"),
+            KeyCode::Esc => return Err(Back.into()),
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                anyhow::bail!("cancelled")
+            }
             _ => {}
         }
     }
 }
 
-fn cancels(key: KeyEvent) -> bool {
-    key.code == KeyCode::Esc
-        || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
-}
+/// Esc goes back one page in settings and cancels a standalone prompt.
+#[derive(Debug, thiserror::Error)]
+#[error("cancelled")]
+pub(super) struct Back;
 
 /// As much of `text` as fits `width` columns, so that a row takes one line.
 fn cut(text: &str, width: usize) -> String {
