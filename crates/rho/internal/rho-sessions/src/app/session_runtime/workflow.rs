@@ -151,12 +151,7 @@ impl SessionRuntime {
         let workflow_name = run.graph.program.name.as_str().to_owned();
         let program_digest = run.manifest.program_digest.0.clone();
         let tracker = self.built.tools.workflow_tracker().clone();
-        if !tracker.register_start(
-            run_id.clone(),
-            workflow_name.clone(),
-            program_digest.clone(),
-            Some(self.built.session.id().to_string()),
-        ) {
+        if !tracker.register_stored(&run, Some(self.built.session.id().to_string())) {
             anyhow::bail!(
                 "could not start workflow {workflow_name}: run {run_id} is already running"
             );
