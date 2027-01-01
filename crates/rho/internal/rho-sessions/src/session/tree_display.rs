@@ -282,7 +282,14 @@ impl RowReader {
             .as_ref()
             .is_none_or(|(old, _)| !Arc::ptr_eq(old, record))
         {
-            *slot = Some((record.clone(), record.read(reader)?));
+            let payload = record.read(reader);
+            // A paused replay must not keep a Windows handle across a
+            // settings rename. The decoded record still serves its other rows.
+            #[cfg(windows)]
+            {
+                *reader = RecordReader::default();
+            }
+            *slot = Some((record.clone(), payload?));
         }
         Ok(&slot.as_ref().expect("record read").1)
     }

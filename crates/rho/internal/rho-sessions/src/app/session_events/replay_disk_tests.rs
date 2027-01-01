@@ -56,6 +56,12 @@ fn each_cold_page_matches_the_attached_turn_and_survives_a_changed_record() -> a
         let page: Vec<_> = cold.events_from(start).map(|event| event.event).collect();
         assert_eq!(page, expected[start..]);
     }
+    // A slow client keeps its iterator while another request replaces the
+    // file. Windows can refuse the rename if this reader still has it open.
+    let mut paused = cold.events_from(0).map(|event| event.event);
+    assert_eq!(paused.next().as_ref(), expected.first());
+    assert!(session.replace_session_metadata(&[("setting", "updated")])?);
+    assert_eq!(paused.collect::<Vec<_>>(), expected[1..]);
     assert_eq!(session.active_display_history()?, rows.rows);
     session.append_message(&Message::user_text("new turn"))?;
     let suffix = reader.feed_rows(live.replayed_through().as_ref())?;
