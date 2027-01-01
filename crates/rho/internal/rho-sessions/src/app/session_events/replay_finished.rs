@@ -157,7 +157,7 @@ impl<I: Iterator<Item = Result<FeedEvent, usize>>> Iterator for JoinedEvents<I> 
                 self.sent += 1;
                 return Some(
                     WireEvent::Notice {
-                        text: "This part of the session is no longer available.".into(),
+                        text: "could not show this part of the session: the saved messages are no longer available".into(),
                     }
                     .into(),
                 );
