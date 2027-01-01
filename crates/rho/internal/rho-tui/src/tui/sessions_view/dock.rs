@@ -290,7 +290,7 @@ impl SessionsView {
             let style = if focused && selected {
                 Theme::list_selection()
             } else if pointer.is_some_and(|point| viewport.contains(start, lines.len(), point)) {
-                Style::default().add_modifier(Modifier::UNDERLINED)
+                Theme::list_hover()
             } else {
                 Style::default()
             };
