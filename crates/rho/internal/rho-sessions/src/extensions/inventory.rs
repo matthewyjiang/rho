@@ -160,22 +160,26 @@ pub(super) fn parse(path: &Path, source: String) -> Result<(AstModule, Definitio
 }
 
 pub(super) struct Active {
-    roots: Roots,
+    roots: Result<Roots>,
     selection: Mutex<BTreeMap<String, Arc<Source>>>,
 }
 
-pub(super) fn active(home: &Path, cwd: &Path) -> Result<Arc<Active>> {
-    Ok(Arc::new(Active {
-        roots: Roots::new(home, Some(cwd))?,
-        selection: Mutex::default(),
-    }))
-}
-
 impl Active {
+    pub fn new(roots: Result<Roots>) -> Arc<Self> {
+        Arc::new(Self {
+            roots,
+            selection: Mutex::default(),
+        })
+    }
+
     /// Recheck membership on each command: folder contents and symlink targets
     /// can change without touching the install directory's timestamp.
     pub fn current(&self) -> Result<Vec<Arc<Source>>> {
-        let entries = self.roots.candidates()?;
+        let entries = self
+            .roots
+            .as_ref()
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+            .candidates()?;
         let mut previous = self
             .selection
             .lock()
@@ -221,6 +225,25 @@ pub(super) struct Root {
 }
 
 impl Root {
+    fn entry(&self, name: &str, path: PathBuf, status: Status) -> Entry {
+        Entry {
+            id: format!("{}/{name}", self.scope.prefix()),
+            ambiguous: false,
+            path,
+            status,
+            definition: None,
+            pending: Vec::new(),
+            settings_path: self.settings(name),
+            receipt: self.receipt(name),
+            install: None,
+            settings: None,
+            grant: self.grant(name),
+            guard: None,
+            scope: self.scope,
+            revision: None,
+        }
+    }
+
     pub fn grant(&self, name: &str) -> PathBuf {
         let key = hex::encode(Sha256::digest(
             self.dir.join(name).as_os_str().as_encoded_bytes(),
@@ -366,36 +389,11 @@ impl Roots {
                 let Some(name) = name.and_then(|n| n.to_str()) else {
                     continue;
                 };
-                let prefix = scope.prefix();
-                let id = format!("{prefix}/{name}");
-                // Both layouts have the same ID. Disable must revoke either layout,
-                // even when both are present and activation is refused.
-                let grant = location.grant(name);
-                // The user directory is scanned before the project directory.
-                let user = match scope {
-                    Scope::User => None,
-                    Scope::Project => entries.get_mut(&format!("user/{name}")),
-                };
-                let ambiguous = user.is_some();
-                if let Some(user) = user {
-                    user.ambiguous = true;
-                }
                 let entry = Entry {
-                    id: id.clone(),
-                    ambiguous,
-                    path: script,
-                    status,
-                    definition: None,
                     pending,
-                    settings_path: location.settings(name),
-                    receipt: location.receipt(name),
-                    install: None,
-                    settings: None,
-                    grant,
-                    guard: None,
-                    scope,
-                    revision: None,
+                    ..location.entry(name, script, status)
                 };
+                let id = entry.id.clone();
                 entries
                     .entry(id)
                     .and_modify(|other: &mut Entry| {
@@ -423,23 +421,24 @@ impl Roots {
                     continue;
                 }
                 let id = format!("{}/{name}", scope.prefix());
-                let entry = entries.entry(id.clone()).or_insert_with(|| Entry {
-                    id,
-                    ambiguous: true,
-                    path: root.join(&name),
-                    status: Status::Invalid("guard file is missing".into()),
-                    definition: None,
-                    pending: Vec::new(),
-                    settings_path: location.settings(&name),
-                    receipt: location.receipt(&name),
-                    install: None,
-                    settings: None,
-                    grant: path,
-                    guard: None,
-                    scope,
-                    revision: None,
+                let entry = entries.entry(id).or_insert_with(|| {
+                    location.entry(
+                        &name,
+                        root.join(&name),
+                        Status::Invalid("guard file is missing".into()),
+                    )
                 });
                 entry.guard = Some(digest);
+            }
+        }
+        let mut seen = BTreeMap::<&str, &mut bool>::new();
+        for entry in entries.values_mut() {
+            let name = entry.id.split_once('/').unwrap().1;
+            if let Some(other) = seen.remove(name) {
+                *other = true;
+                entry.ambiguous = true;
+            } else {
+                seen.insert(name, &mut entry.ambiguous);
             }
         }
         Ok(entries.into_values().collect())

@@ -16,7 +16,7 @@ use crate::session_secrets::SecretFilter;
 use anyhow::Result;
 pub use check::{check, Sample};
 pub use definition::Definition;
-use engine::{Loaded, Stage, DEADLINE};
+use engine::{Guard, Loaded, Stage, DEADLINE};
 pub use grant::Status;
 pub use install::{apply_install, prepare};
 pub use inventory::{inventory, set_enabled, Entry};
@@ -34,7 +34,7 @@ use std::{
     time::Instant,
 };
 
-pub const GUARD_SCOPE: &str = "Guards Rho's bash, PowerShell, and `process start` commands on this machine before launch (including codemode, `rho run`, and Rho subagents). Doesn't cover running jobs, inline `!`, channel sandboxes, workflow commands, extension helpers, other tools, or other runtimes' tools. Matches command text only, not shell semantics, aliases, or child processes. If this guard fails, changes, or is missing, affected commands won't run until you review or disable it.";
+pub const GUARD_SCOPE: &str = "Guards Rho's bash, PowerShell, and process start, not other tools or runtimes. Checks command text only; if it fails or changes, it blocks those commands.";
 
 pub(crate) static AUTHORING_SKILL: LazyLock<String> = LazyLock::new(|| {
     let (_, reference) = include_str!("../../../../../../docs/integrations/extensions.md")
@@ -47,15 +47,13 @@ pub(crate) static AUTHORING_SKILL: LazyLock<String> = LazyLock::new(|| {
     .concat()
 });
 
-pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Option<Arc<dyn CommandHooks>> {
-    let home = rho_other_agents::paths::rho_dir().ok()?;
-    match inventory::active(&home, cwd) {
-        Ok(files) => Some(Arc::new(Extensions { files, secrets })),
-        Err(error) => {
-            tracing::warn!(%error, "could not load extensions");
-            None
-        }
-    }
+pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Arc<dyn CommandHooks> {
+    let roots =
+        rho_other_agents::paths::rho_dir().and_then(|home| inventory::Roots::new(&home, Some(cwd)));
+    Arc::new(Extensions {
+        files: inventory::Active::new(roots),
+        secrets,
+    })
 }
 
 struct Source {
@@ -263,16 +261,23 @@ impl Completion {
                 Ok(reply) => reply,
                 Err(error) => return Some(pin.source.failed(&self.input, error)),
             };
-            let Some(reason) = reply.text else { continue };
             let id = pin.source.entry.id.escape_debug();
-            let reason = self.input.secrets.filter_str(&reason);
-            let reason = reason.escape_debug();
-            if !reply.ask {
-                return Some(CommandRestriction::Stop(format!(
-                    "Command stopped by guard {id}: {reason}"
-                )));
+            let plain = |reason: &str| {
+                rho_other_agents::control_chars::escape_controls(
+                    &self.input.secrets.filter_str(reason),
+                    rho_other_agents::control_chars::LineBreaks::Escape,
+                )
+            };
+            match reply.guard {
+                None => continue,
+                Some(Guard::Stop(reason)) => {
+                    return Some(CommandRestriction::Stop(format!(
+                        "Command stopped by guard {id}: {}",
+                        plain(&reason)
+                    )))
+                }
+                Some(Guard::Ask(reason)) => asks.push(format!("Guard {id}: {}", plain(&reason))),
             }
-            asks.push(format!("Guard {id}: {reason}"));
             key.update(digest);
             key.update(
                 serde_json::to_vec(&pin.script.settings).expect("serializable extension settings"),
@@ -328,7 +333,7 @@ impl CommandHooks for Extensions {
                         return Ok(None);
                     };
                     anyhow::ensure!(
-                        script.guard == file.entry.guard.is_some(),
+                        script.definition.guard == file.entry.guard.is_some(),
                         "review this guard before enabling it"
                     );
                     let script = script.configure(Some(&file.entry.settings_path))?;

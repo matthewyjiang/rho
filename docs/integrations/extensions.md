@@ -129,7 +129,7 @@ Use `stop(reason)` when a command shouldn't run at all, such as `return stop("Th
 
 ## Extension settings
 
-Declare settings in `extension()` as literals. For example, add this argument to the declaration above:
+Declare settings in `extension()` as literals. For example, add this argument to the command extension declaration:
 
 ```python
     settings = [

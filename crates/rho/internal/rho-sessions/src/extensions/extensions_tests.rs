@@ -11,6 +11,10 @@ use serde_json::json;
 
 const HEADER: &str = "extension(name='demo', api='experimental-1', version='1')\n";
 
+fn active(home: &Path, cwd: &Path) -> Arc<inventory::Active> {
+    inventory::Active::new(inventory::Roots::new(home, Some(cwd)))
+}
+
 pub(crate) fn hooks(home: &Path, body: &str) -> Arc<dyn CommandHooks> {
     let home = home.canonicalize().unwrap();
     let dir = home.join("extensions");
@@ -19,7 +23,7 @@ pub(crate) fn hooks(home: &Path, body: &str) -> Arc<dyn CommandHooks> {
     let entries = inventory::inspect(&home, Some(&home)).unwrap();
     set_enabled(&entries[0], /*enabled*/ true).unwrap();
     Arc::new(Extensions {
-        files: inventory::active(&home, &home).unwrap(),
+        files: active(&home, &home),
         secrets: Default::default(),
     })
 }
@@ -49,17 +53,13 @@ async fn project_grants_bind_path_and_bytes_and_never_run_during_inspection() {
     assert!(set_enabled(&reviewed, /*enabled*/ true).is_err());
     fs::write(&reviewed.path, &body).unwrap();
     set_enabled(&reviewed, /*enabled*/ true).unwrap();
-    assert!(inventory::active(&home, &other)
-        .unwrap()
-        .current()
-        .unwrap()
-        .is_empty());
+    assert!(active(&home, &other).current().unwrap().is_empty());
     let host = ToolHost::builder()
         .workspace(Workspace::new(&project).unwrap())
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: inventory::active(&home, &project).unwrap(),
+                files: active(&home, &project),
                 secrets: Default::default(),
             },
         ))))
@@ -215,7 +215,7 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: inventory::active(&home, &home).unwrap(),
+                files: active(&home, &home),
                 secrets: Default::default(),
             },
         ))))
@@ -372,7 +372,7 @@ def after_command(cmd,result):
     )
     .unwrap();
     let hooks = Extensions {
-        files: inventory::active(&home, &home).unwrap(),
+        files: active(&home, &home),
         secrets: environment.secrets_view().filter(),
     };
     let host = ToolHost::builder()
@@ -433,7 +433,7 @@ exit 3
         .collect(),
     };
     let hooks = Extensions {
-        files: inventory::active(&home, &cwd).unwrap(),
+        files: active(&home, &cwd),
         secrets: Default::default(),
     };
     let host = ToolHost::builder()
@@ -591,7 +591,7 @@ def after_command(cmd, result):
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: inventory::active(&home, &home).unwrap(),
+                files: active(&home, &home),
                 secrets: Default::default(),
             },
         ))))

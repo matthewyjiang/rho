@@ -19,6 +19,7 @@ impl Inputs {
         asker: &ChildAsker,
         request: ChildApproval,
     ) {
+        let guarded = matches!(&request, ChildApproval::Rho(r) if r.capability().command_restriction().is_some());
         let (mut ask, call) = match request {
             ChildApproval::Rho(request) => (
                 asks::approval(&request),
@@ -39,6 +40,7 @@ impl Inputs {
         );
         ask.reason = match ask.reason.as_str() {
             "" => scope,
+            reason if guarded => format!("{reason}\n{scope}"),
             reason => format!("{scope} {reason}"),
         };
         self.open(

@@ -1,5 +1,5 @@
 //! Evaluate a single file with a synthetic result and no ambient authority.
-use super::{bounded, inventory, Invocation, Loaded};
+use super::{bounded, engine::Guard, inventory, Invocation, Loaded};
 use anyhow::Result;
 use rho_sdk::ProcessEnvironment;
 use rho_tools::{CommandInput, CommandResult};
@@ -20,7 +20,7 @@ pub struct Sample {
     command: String,
     effective: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    guard: Option<serde_json::Value>,
+    guard: Option<Guard>,
     note: Option<String>,
     skipped_helper: Option<Vec<String>>,
     skipped_log: Option<String>,
@@ -64,12 +64,14 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
                 super::Stage::Guard,
                 deadline.clone(),
             );
-            if preview.helper.get().is_none() {
-                let guard = guard?;
-                if let Some(reason) = guard.text {
-                    let action = if guard.ask { "ask" } else { "stop" };
-                    sample.guard = Some(serde_json::json!({"action":action,"reason":reason}));
-                }
+            sample.effective = Some(text.clone());
+            if let Some(helper) = preview.helper.get() {
+                sample.skipped_helper = Some(helper.clone());
+                return Ok(sample);
+            }
+            sample.guard = guard?.guard;
+            if matches!(sample.guard, Some(Guard::Stop(_))) {
+                return Ok(sample);
             }
             let after = script.invoke(
                 input,
@@ -78,7 +80,6 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
                 super::Stage::After(result),
                 deadline,
             );
-            sample.effective = Some(text);
             if preview.helper.get().is_none() {
                 sample.note = after?.text;
             }

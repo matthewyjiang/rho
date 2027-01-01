@@ -35,6 +35,13 @@ def before_command(cmd):
     assert_eq!(fs::read_to_string(&answer).unwrap(), "changed");
     fs::remove_file(&answer).unwrap();
 
+    let guard = package.with_file_name("bench.star");
+    fs::write(&guard, "extension(api='experimental-1',name='Bench',version='1')\ndef guard_command(cmd):\n    return ask('Reserve the bench')\n").unwrap();
+    cli(&["extensions", "enable", "bench", "--yes"]);
+    cli(&["run", &command.to_string()]);
+    assert!(!answer.exists(), "unattended guard ran the command");
+    cli(&["extensions", "disable", "bench"]);
+
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
     let delegate = json!({"id":"delegate", "name":"agent", "arguments":{"agent_id":"default", "prompt": command.to_string()}});

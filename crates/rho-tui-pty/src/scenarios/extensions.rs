@@ -101,6 +101,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::WaitText {text:"Enter confirm",timeout:SETTLE},
         Step::AssertText("Allow for session"),
         Step::AssertText("→ Deny"),
+        Step::Phase("deny-training"),
         Step::Key(Key::Enter),
         Step::WaitText {text:"Type a message",timeout:SETTLE},
         Step::Custom(edit),

@@ -29,8 +29,7 @@ pub(super) const DEADLINE: Duration = Duration::from_secs(2);
 static GLOBALS: LazyLock<Globals> = LazyLock::new(|| GlobalsBuilder::standard().with(api).build());
 
 pub(super) struct Loaded {
-    pub guard: bool,
-    definition: Definition,
+    pub definition: Definition,
     module: FrozenModule,
 }
 
@@ -46,7 +45,7 @@ struct Call {
 #[derive(Default)]
 pub(super) struct Reply {
     pub text: Option<String>,
-    pub ask: bool,
+    pub guard: Option<Guard>,
     pub log_error: Option<anyhow::Error>,
 }
 
@@ -248,11 +247,7 @@ impl Loaded {
             }
             module.freeze().map_err(|e| anyhow::anyhow!("{e:?}"))
         })?;
-        Ok(Self {
-            guard: definition.guard,
-            definition,
-            module,
-        })
+        Ok(Self { definition, module })
     }
 
     pub fn configure(self: Arc<Self>, path: Option<&std::path::Path>) -> Result<Arc<Configured>> {
@@ -268,6 +263,13 @@ impl Loaded {
 pub(super) struct Configured {
     script: Arc<Loaded>,
     pub settings: settings::Snapshot,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "action", content = "reason", rename_all = "snake_case")]
+pub(super) enum Guard {
+    Ask(String),
+    Stop(String),
 }
 
 pub(super) enum Stage {
@@ -301,7 +303,7 @@ impl Configured {
             log: OnceCell::new(),
         };
         call.check()?;
-        let mut ask = false;
+        let mut guard = None;
         let reply = Module::with_temp_heap(|module| -> Result<_> {
             let mut eval = Evaluator::new(&module);
             bound(&mut eval)?;
@@ -375,24 +377,21 @@ impl Configured {
             let [tag, text] = tuple.content() else {
                 anyhow::bail!("expected {expected}(text)")
             };
-            if matches!(stage, Stage::Guard) {
-                ask = tag.unpack_str() == Some("ask");
-                ensure!(
-                    ask || tag.unpack_str() == Some("stop"),
-                    "guard_command must return ask(reason), stop(reason), or None"
-                );
-            } else {
-                ensure!(
-                    tag.unpack_str() == Some(expected),
-                    "expected {expected}(text)"
-                );
-            }
             let text = text.unpack_str().context("expected text")?;
             ensure!(
                 !text.trim().is_empty() && !text.contains('\0'),
                 "invalid {expected} text"
             );
-            Ok(Some(text.to_owned()))
+            match (stage, tag.unpack_str()) {
+                (Stage::Guard, Some("ask")) => guard = Some(Guard::Ask(text.to_owned())),
+                (Stage::Guard, Some("stop")) => guard = Some(Guard::Stop(text.to_owned())),
+                (Stage::Guard, _) => {
+                    anyhow::bail!("guard_command must return None, ask(reason) or stop(reason)")
+                }
+                (_, Some(tag)) if tag == expected => return Ok(Some(text.to_owned())),
+                _ => anyhow::bail!("expected {expected}(text)"),
+            }
+            Ok(None)
         })?;
         call.check()?;
         // A valid note describes a command that already ran. A failed log
@@ -412,7 +411,7 @@ impl Configured {
         };
         Ok(Reply {
             text: reply,
-            ask,
+            guard,
             log_error,
         })
     }
