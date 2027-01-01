@@ -196,10 +196,10 @@ impl SessionRuntime {
     /// What rewinding checkpoint `target` would do to the files as they are
     /// now, and so to the conversation, writing nothing. Refused as
     /// [`Self::rewind_workspace`] would be.
-    pub fn preview_rewind(&self, target: &NodeId) -> Result<RewindPreview, RewindError> {
+    pub async fn preview_rewind(&self, target: &NodeId) -> Result<RewindPreview, RewindError> {
         let PlannedWorkspaceRewind {
             planned, before, ..
-        } = self.plan_rewind(target, /*tip*/ None)?;
+        } = self.plan_rewind(target, /*tip*/ None).await?;
         let tip = planned.tip.clone();
         let returns_to = plans_full_restore(&planned.plan)
             .then(|| self.tree_row_of(&before))
@@ -234,7 +234,7 @@ impl SessionRuntime {
             workspace,
             planned,
             before,
-        } = self.plan_rewind(target, tip)?;
+        } = self.plan_rewind(target, tip).await?;
         // The row the preview said it returns to, read as the preview reads
         // it: before the conversation moves, and, failing, before a write.
         // A plan that keeps a path cannot restore fully, so needs none.
@@ -262,7 +262,7 @@ impl SessionRuntime {
     /// Plans the rewind of checkpoint `target` against the workspace as it
     /// is, refusing a session or checkpoint that cannot rewind, and, with
     /// `tip`, a conversation whose current node is no longer `tip`.
-    fn plan_rewind(
+    async fn plan_rewind(
         &self,
         target: &NodeId,
         tip: Option<&NodeId>,
@@ -319,7 +319,7 @@ impl SessionRuntime {
             .map_err(Failed)??;
         let before = planned.turns.before().clone();
         // The node must still be there to return to once files changed.
-        stored.history_for_node(&before).map_err(Refused)?;
+        stored.read_selection(&before).await.map_err(Refused)?;
         Ok(PlannedWorkspaceRewind {
             store,
             workspace,

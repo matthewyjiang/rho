@@ -37,6 +37,14 @@ pub(super) enum Interrupted {
     Panics,
 }
 
+/// An old model state read without the writer lock. Publish only against
+/// the file generation it came from, even after a runtime rebuild.
+pub(crate) struct Selection {
+    target: NodeId,
+    stamp: CacheStamp,
+    snapshot: SessionSnapshot,
+}
+
 impl Session {
     #[cfg(test)]
     pub(super) fn interrupt_next_append_for_tests(&self, how: Interrupted) {
@@ -404,11 +412,12 @@ impl Session {
         self.with_session_tree(|tree| Ok(tree.facts()))
     }
 
+    #[cfg(test)]
     pub(crate) fn history_for_node(&self, target_id: &NodeId) -> anyhow::Result<Vec<Message>> {
-        self.with_session_tree(|tree| {
-            let state = tree.state_for(target_id)?;
-            Ok(insert_interrupted_tool_placeholders(state.model))
-        })
+        let selected = self.prepare_selection(target_id)?;
+        Ok(insert_interrupted_tool_placeholders(
+            selected.snapshot.history().to_vec(),
+        ))
     }
 
     /// The display transcript loading this session now would replay, with
@@ -417,16 +426,45 @@ impl Session {
         self.with_session_tree(super::loaded_history::active_display_from_tree)
     }
 
-    pub(crate) fn snapshot_for_node(
+    fn prepare_selection(&self, target: &NodeId) -> anyhow::Result<Selection> {
+        let stamp = CacheStamp::of(&self.path);
+        let plan = self.with_session_tree(|tree| tree.restore_plan(target))?;
+        let snapshot = plan.read()?;
+        anyhow::ensure!(
+            stamp == CacheStamp::of(&self.path),
+            "the session file changed while reading this part of its history"
+        );
+        Ok(Selection {
+            target: target.clone(),
+            stamp,
+            snapshot,
+        })
+    }
+
+    pub(crate) async fn read_selection(&self, target: &NodeId) -> anyhow::Result<Selection> {
+        let source = self.clone();
+        let target = target.clone();
+        tokio::task::spawn_blocking(move || source.prepare_selection(&target)).await?
+    }
+
+    pub(crate) async fn snapshot_for_node(
         &self,
         target_id: &NodeId,
         provider: ModelIdentity,
         prompt_cache_key: String,
-    ) -> anyhow::Result<SessionSnapshot> {
-        self.with_session_tree(|tree| {
-            let state = tree.state_for(target_id)?;
-            self.snapshot_from_state(state, provider, prompt_cache_key, None)
-        })
+    ) -> anyhow::Result<(SessionSnapshot, Selection)> {
+        let selected = self.read_selection(target_id).await?;
+        let snapshot = &selected.snapshot;
+        let state = PersistedSessionState {
+            model: snapshot.history().to_vec(),
+            revision: snapshot.revision(),
+            compaction: snapshot.compaction().clone(),
+            snapshot: Some(snapshot.clone()),
+        };
+        Ok((
+            self.snapshot_from_state(state, provider, prompt_cache_key, None)?,
+            selected,
+        ))
     }
 
     /// Selects an existing valid node without changing any stored state.
@@ -439,19 +477,29 @@ impl Session {
         &self,
         target_id: &NodeId,
     ) -> anyhow::Result<Option<super::SessionIndexRecord>> {
-        let mut cursor = self
-            .write_lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut tree = cursor.take_tree(&self.path)?;
-        if tree.node(target_id).is_none() {
-            cursor.keep_tree(tree);
-            anyhow::bail!("cannot select missing session node '{target_id}'");
+        if self.with_session_tree(|tree| Ok(tree.active_leaf_id() == Some(target_id)))? {
+            return Ok(None);
         }
-        if tree.active_leaf_id() == Some(target_id) {
+        let selection = self.prepare_selection(target_id)?;
+        self.select_prepared(selection)
+    }
+
+    pub(crate) fn select_prepared(
+        &self,
+        selection: Selection,
+    ) -> anyhow::Result<Option<super::SessionIndexRecord>> {
+        let mut cursor = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
+        anyhow::ensure!(
+            selection.stamp == CacheStamp::of(&self.path),
+            "the session file changed before switching branches"
+        );
+        let mut tree = cursor.take_tree(&self.path)?;
+        let target_id = selection.target;
+        if tree.active_leaf_id() == Some(&target_id) {
             cursor.keep_tree(tree);
             return Ok(None);
         }
+        tree.select_saved(target_id.clone(), selection.snapshot)?;
         let ts = timestamp();
         let saving = self.lease.saving();
         self.commit_tree_entry(
@@ -459,7 +507,7 @@ impl Session {
             &mut tree,
             SessionEntry::SetLeaf {
                 timestamp: ts,
-                target_id: target_id.clone(),
+                target_id,
             },
         )?;
         let record = self.record_mirrored_index(&tree, saving);
@@ -485,11 +533,17 @@ impl Session {
         &self,
         entries: &[(&str, &str)],
     ) -> anyhow::Result<bool> {
-        let mut cursor = self
-            .write_lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let tree = cursor.take_tree(&self.path)?;
+        let stamp = CacheStamp::of(&self.path);
+        let (header, mut rest) = self.read_for_rewrite()?;
+        // This operation rewrites the file. Resolve inherited metadata from
+        // those very bytes, not from the append cache's record offsets.
+        let mut start = serde_json::to_vec(&header)?;
+        start.push(b'\n');
+        let tree = SessionTree::read(
+            std::io::Read::chain(start.as_slice(), rest.as_slice()),
+            Some(self.id()),
+            |_| Ok(()),
+        )?;
         let Some(newest) = tree.nodes_in_storage_order().last() else {
             return Ok(false);
         };
@@ -516,7 +570,6 @@ impl Session {
             })
             .cloned()
             .collect();
-        let (header, mut rest) = self.read_for_rewrite()?;
         let mut replacements = Vec::new();
         let mut start = rest.len();
         for line in rest.split_inclusive(|&byte| byte == b'\n').rev() {
@@ -575,6 +628,11 @@ impl Session {
         for (range, record) in replacements {
             rest.splice(range, record);
         }
+        let mut cursor = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
+        anyhow::ensure!(
+            stamp == CacheStamp::of(&self.path),
+            "session changed while saving child settings"
+        );
         self.replace_file(&mut cursor, &header, &rest)?;
         Ok(true)
     }

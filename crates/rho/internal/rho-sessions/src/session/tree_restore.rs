@@ -9,27 +9,16 @@ use super::super::{
 };
 
 use super::{
-    LoadedNode, NodeId, PersistedSessionState, SessionNode, SessionNodeKind, StoredDisplayMessage,
-    StoredSnapshotDelta, StoredStateTransition,
+    LoadedNode, NodeId, PersistedSessionState, SessionNode, SessionNodeKind, StoredSnapshotDelta,
+    StoredStateTransition,
 };
 
 #[cfg(test)]
 #[path = "tree_replay_tests.rs"]
 mod tests;
 
-#[derive(Clone, Debug)]
-pub(super) struct ReplayState {
-    snapshot: SnapshotReplay,
-    display: Vec<StoredDisplayMessage>,
-}
-
-/// What the active state keeps of `node`'s display rows.
-fn shown(node: &LoadedNode) -> impl Iterator<Item = StoredDisplayMessage> + '_ {
-    node.shown_rows().map(|(_, row)| row.clone())
-}
-
 impl StoredStateTransition {
-    fn restored_snapshot(&self) -> anyhow::Result<&SessionSnapshot> {
+    pub(super) fn restored_snapshot(&self) -> anyhow::Result<&SessionSnapshot> {
         match self {
             Self::Snapshot { snapshot } => Ok(snapshot),
             Self::SnapshotRefs(checkpoint) => checkpoint
@@ -52,12 +41,15 @@ impl super::SessionTree {
         // Before display rows and the active state copy the node's messages.
         self.share_with_parent(&mut node)?;
         let node = node.resolve_display(self.display_row_format())?;
-        let state = match (&node.parent_id, &node.transition) {
+        let state = match (
+            &node.parent_id,
+            node.transition.resident().expect("new node"),
+        ) {
             (None, StoredStateTransition::Snapshot { snapshot }) => {
                 if node.kind == SessionNodeKind::Compaction {
                     anyhow::bail!("root node '{}' cannot be a compaction", node.id);
                 }
-                self.state_from_snapshot(snapshot.as_ref().clone(), shown(&node).collect())?
+                self.state_from_snapshot(snapshot.as_ref().clone())?
             }
             (None, StoredStateTransition::SnapshotRefs(_)) => anyhow::bail!(
                 "snapshot references on '{}' require an earlier parent",
@@ -99,10 +91,7 @@ impl super::SessionTree {
                         node.id
                     );
                 }
-                let mut state = self.state_from_snapshot(snapshot, Vec::new())?;
-                state.display = self.display_from_parent(parent_id)?;
-                state.display.extend(shown(&node));
-                state
+                self.state_from_snapshot(snapshot)?
             }
         };
         self.insert_restored_node(node, state)
@@ -118,15 +107,21 @@ impl super::SessionTree {
         let Some(parent) = self.nodes.get(parent_id) else {
             return Ok(());
         };
-        match (&mut node.transition, parent.transition()) {
+        match (&mut node.transition, parent.record.transition.resident()) {
             (
                 StoredStateTransition::SnapshotDelta { delta },
-                StoredStateTransition::SnapshotDelta { delta: earlier },
+                Some(StoredStateTransition::SnapshotDelta { delta: earlier }),
             ) => delta.share_metadata(earlier),
-            (StoredStateTransition::SnapshotDelta { delta }, earlier) => {
+            (StoredStateTransition::SnapshotDelta { delta }, None) => {
+                delta.inherit_snapshot(self.parent_snapshot(parent_id)?.as_ref());
+            }
+            (StoredStateTransition::SnapshotDelta { delta }, Some(earlier)) => {
                 delta.inherit_snapshot(earlier.restored_snapshot()?)
             }
             (StoredStateTransition::SnapshotRefs(checkpoint), _) => {
+                if checkpoint.resolved.is_some() {
+                    return Ok(());
+                }
                 checkpoint.resolved = Some(self.expand_checkpoint(
                     parent_id,
                     &checkpoint.snapshot,
@@ -190,7 +185,7 @@ impl super::SessionTree {
         node: &LoadedNode,
         parent_id: &NodeId,
         delta: &StoredSnapshotDelta,
-    ) -> anyhow::Result<(super::NodeFacts, ReplayState)> {
+    ) -> anyhow::Result<(super::NodeFacts, SnapshotReplay)> {
         let parent = self.nodes.get(parent_id).ok_or_else(|| {
             anyhow::anyhow!("node '{}' names missing parent '{parent_id}'", node.id)
         })?;
@@ -217,32 +212,28 @@ impl super::SessionTree {
                 .snapshot
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("parent '{parent_id}' has no complete snapshot"))?;
-            replay = Some(ReplayState {
-                snapshot: SnapshotReplay::new(snapshot, state.model),
-                display: state.display,
-            });
+            replay = Some(SnapshotReplay::new(snapshot, state.model));
         }
         let mut replay = replay.expect("parent state initialized");
-        let changed = delta.apply(&mut replay.snapshot)?;
-        if changed && replay.snapshot.header.revision() <= parent_facts.revision {
+        let changed = delta.apply(&mut replay)?;
+        if changed && replay.header.revision() <= parent_facts.revision {
             anyhow::bail!(
                 "node '{}' changed state without advancing parent revision {}",
                 node.id,
                 parent_facts.revision
             );
         }
-        if replay.snapshot.header.compaction() != &parent_facts.compaction {
+        if replay.header.compaction() != &parent_facts.compaction {
             anyhow::bail!(
                 "node '{}' kind does not match its compaction state transition",
                 node.id
             );
         }
         let facts = super::NodeFacts {
-            revision: replay.snapshot.header.revision(),
-            model_len: replay.snapshot.history.len(),
-            compaction: replay.snapshot.header.compaction().clone(),
+            revision: replay.header.revision(),
+            model_len: replay.history.len(),
+            compaction: replay.header.compaction().clone(),
         };
-        replay.display.extend(shown(node));
         Ok((facts, replay))
     }
 
@@ -252,22 +243,13 @@ impl super::SessionTree {
     /// snapshot.
     pub(in crate::session) fn active_delta_base(&self) -> Option<SnapshotDeltaBase<'_>> {
         if let Some(replay) = &self.active_replay {
-            return Some(replay.snapshot.delta_base());
+            return Some(replay.delta_base());
         }
         self.active_state
             .as_ref()?
             .snapshot
             .as_ref()
             .map(SnapshotDeltaBase::from_snapshot)
-    }
-
-    /// The active leaf's display rows, whether materialized or pending.
-    pub(super) fn active_display(&self) -> Option<&[StoredDisplayMessage]> {
-        match (&self.active_replay, &self.active_state) {
-            (Some(replay), _) => Some(&replay.display),
-            (None, Some(state)) => Some(&state.display),
-            (None, None) => None,
-        }
     }
 
     /// Restores one node's full state. The active leaf copies its
@@ -279,26 +261,17 @@ impl super::SessionTree {
                 return Ok(state);
             }
             if let Some(replay) = &self.active_replay {
-                return self.state_from_replay(replay.clone());
+                return self.state_from_snapshot(replay.clone().into_snapshot());
             }
         }
         self.reconstruct_state(id)
-    }
-
-    fn state_from_replay(&self, replay: ReplayState) -> anyhow::Result<PersistedSessionState> {
-        let mut state = self.state_from_snapshot(replay.snapshot.into_snapshot(), Vec::new())?;
-        state.display = replay.display;
-        Ok(state)
     }
 
     pub(super) fn reconstruct_state(
         &self,
         target_id: &NodeId,
     ) -> anyhow::Result<PersistedSessionState> {
-        let snapshot = self.reconstruct_snapshot(target_id)?;
-        let mut state = self.state_from_snapshot(snapshot, Vec::new())?;
-        state.display = self.accumulated_display(target_id)?;
-        Ok(state)
+        self.state_from_snapshot(self.reconstruct_snapshot(target_id)?)
     }
 
     pub(crate) fn ensure_active_state(&mut self) -> anyhow::Result<()> {
@@ -307,7 +280,7 @@ impl super::SessionTree {
         };
         if self.active_state.is_none() {
             self.active_state = Some(if let Some(replay) = self.active_replay.take() {
-                self.state_from_replay(replay)?
+                self.state_from_snapshot(replay.into_snapshot())?
             } else {
                 self.reconstruct_state(&id)?
             });
@@ -333,57 +306,8 @@ impl super::SessionTree {
         Ok(Cow::Owned(self.reconstruct_snapshot(parent_id)?))
     }
 
-    /// Sequential load reuses the leaf display vec. Branches rebuild from tails.
-    pub(super) fn display_from_parent(
-        &mut self,
-        parent_id: &NodeId,
-    ) -> anyhow::Result<Vec<StoredDisplayMessage>> {
-        if self.active_leaf_id.as_ref() == Some(parent_id) {
-            if let Some(state) = self.active_state.as_mut() {
-                return Ok(std::mem::take(&mut state.display));
-            }
-        }
-        self.accumulated_display(parent_id)
-    }
-
-    fn accumulated_display(&self, target_id: &NodeId) -> anyhow::Result<Vec<StoredDisplayMessage>> {
-        let mut display = Vec::new();
-        for node in self.path_to(target_id)? {
-            display.extend(node.shown_rows().map(|(_, row)| row.clone()));
-        }
-        Ok(display)
-    }
-
     fn reconstruct_snapshot(&self, target_id: &NodeId) -> anyhow::Result<SessionSnapshot> {
-        let mut deltas: Vec<&StoredSnapshotDelta> = Vec::new();
-        let mut id = target_id;
-        let mut seen = HashSet::new();
-        loop {
-            if !seen.insert(id.clone()) {
-                anyhow::bail!("session tree contains a cycle at node '{id}'");
-            }
-            let node = self
-                .nodes
-                .get(id)
-                .ok_or_else(|| anyhow::anyhow!("session tree is missing node '{id}'"))?;
-            match node.transition() {
-                transition @ (StoredStateTransition::Snapshot { .. }
-                | StoredStateTransition::SnapshotRefs(_)) => {
-                    let snapshot = transition.restored_snapshot()?;
-                    let mut replay = SnapshotReplay::new(snapshot, snapshot.history().to_vec());
-                    for delta in deltas.into_iter().rev() {
-                        delta.apply(&mut replay)?;
-                    }
-                    return Ok(replay.into_snapshot());
-                }
-                StoredStateTransition::SnapshotDelta { delta } => {
-                    deltas.push(delta.as_ref());
-                    id = node.parent_id().ok_or_else(|| {
-                        anyhow::anyhow!("delta node '{id}' is missing a parent snapshot")
-                    })?;
-                }
-            }
-        }
+        self.restore_plan(target_id)?.read()
     }
 }
 

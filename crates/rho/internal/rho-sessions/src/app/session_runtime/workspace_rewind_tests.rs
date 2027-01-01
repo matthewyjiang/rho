@@ -82,7 +82,7 @@ async fn a_rewind_puts_the_turns_files_and_conversation_back() {
     tracker.after_mutation(&paths).await.unwrap();
     let turn = add(&mut runtime, "the turn");
     let told = runtime.finalize_workspace_checkpoint(CheckpointOutcome::Completed);
-    let previewed = runtime.preview_rewind(&turn).unwrap();
+    let previewed = runtime.preview_rewind(&turn).await.unwrap();
     let promised = (previewed.returns_to.clone(), previewed.turns.clone());
     let preview = planned(previewed);
 
@@ -150,11 +150,11 @@ async fn a_rewind_that_cannot_restore_every_file_keeps_the_conversation() {
 
     let mode = std::mem::replace(&mut runtime.permission.mode, PermissionMode::Plan);
     let planning = runtime.rewind_workspace(&turn, /*tip*/ None, &config).await;
-    let previewed_planning = runtime.preview_rewind(&turn);
+    let previewed_planning = runtime.preview_rewind(&turn).await;
     let after_refusal = fs::read_to_string(&file).unwrap();
     runtime.permission.mode = mode;
     fs::write(&file, "a later edit").unwrap();
-    let preview = planned(runtime.preview_rewind(&turn).unwrap());
+    let preview = planned(runtime.preview_rewind(&turn).await.unwrap());
     let conflicted = runtime
         .rewind_workspace(&turn, /*tip*/ None, &config)
         .await
@@ -223,7 +223,7 @@ async fn a_rewind_undoes_every_later_turn_and_refuses_another_branch() {
     )
     .await;
 
-    let preview = runtime.preview_rewind(&first).unwrap();
+    let preview = runtime.preview_rewind(&first).await.unwrap();
     let turns = preview.turns.clone();
     let rewind = runtime
         .rewind_workspace(&first, /*tip*/ None, &config)
@@ -301,7 +301,7 @@ async fn a_rewind_counts_the_later_turns_that_took_no_checkpoint() {
     add(&mut runtime, "third");
     end(&mut runtime);
 
-    let preview = runtime.preview_rewind(&first).unwrap();
+    let preview = runtime.preview_rewind(&first).await.unwrap();
 
     assert_eq!((preview.turns.len(), preview.plan.uncaptured_turns), (2, 1));
     runtime.shutdown().await;
@@ -327,7 +327,7 @@ async fn a_rewind_held_to_its_previewed_tip_refuses_once_the_conversation_moved(
         node
     };
     let first = turn(&mut runtime, "first");
-    let previewed = runtime.preview_rewind(&first).unwrap().tip;
+    let previewed = runtime.preview_rewind(&first).await.unwrap().tip;
     // A turn ends after the preview, writing the file.
     runtime.begin_workspace_checkpoint().unwrap();
     let tracker = runtime.built.tools.checkpoint_tracker().clone();

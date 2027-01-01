@@ -23,7 +23,7 @@ pub(crate) struct Checkpoint {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct HistoryRun {
     at: usize,
-    source: NodeId,
+    pub(super) source: NodeId,
     start: usize,
     count: usize,
 }
@@ -102,18 +102,17 @@ impl SessionTree {
         let mut tail = Vec::new();
         let mut origins = loop {
             let node = self.node(id).expect("active path exists");
-            let stored = node.transition();
-            let inline = (0..stored.model_messages().len()).map(|index| (node.id(), index));
-            match stored {
-                StoredStateTransition::SnapshotDelta { .. } => {
+            let (inline_len, checkpoint) = node.inline_sources();
+            let inline = (0..inline_len).map(|index| (node.id(), index));
+            match checkpoint {
+                None => {
                     tail.extend(inline.rev());
                     id = node.parent_id().expect("delta has a parent");
                 }
-                StoredStateTransition::Snapshot { .. } => break inline.collect::<Vec<_>>(),
-                StoredStateTransition::SnapshotRefs(checkpoint) => {
+                Some(runs) => {
                     let mut all = Vec::new();
                     let mut inline = inline;
-                    for run in &checkpoint.runs {
+                    for run in runs {
                         all.extend(inline.by_ref().take(run.at - all.len()));
                         all.extend(
                             (run.start..run.start + run.count).map(|index| (&run.source, index)),
@@ -159,7 +158,7 @@ impl SessionTree {
             snapshot: SnapshotReplay::new(snapshot, inline).into_snapshot(),
             history_len: snapshot.history().len(),
             runs,
-            resolved: None,
+            resolved: Some(snapshot.clone()),
         })))
     }
 }

@@ -207,7 +207,11 @@ impl StoredSnapshotDelta {
             self.provider.clone(),
             self.compaction.clone(),
         );
-        for (key, value) in self.metadata() {
+        for (key, value) in self
+            .metadata
+            .as_deref()
+            .unwrap_or_else(|| previous.metadata())
+        {
             snapshot = snapshot.with_metadata(key.clone(), value.clone());
         }
         if let Some(prompt_cache_key) = &self.prompt_cache_key {

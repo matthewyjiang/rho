@@ -421,6 +421,60 @@ fn a_quiet_compaction_is_no_activity() -> anyhow::Result<()> {
     Ok(())
 }
 
+// Covers: an old branch is read before a runtime rebuild. A later save
+// must not be lost by publishing that now-stale selection.
+// Owner: session persistence.
+#[test]
+fn a_branch_selection_cannot_overtake_a_save() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let first = snapshot(&session, 1, vec![Message::user_text("old")]);
+    session.save_snapshot(&first, &[])?;
+    let target = session.session_tree()?.active_leaf_id().unwrap().clone();
+    let next = snapshot(&session, 2, vec![Message::user_text("new")]);
+    session.save_snapshot(&next, &[])?;
+    let prepared = session.prepare_selection(&target)?;
+    let newest = snapshot(&session, 3, vec![Message::user_text("latest")]);
+    session.save_snapshot(&newest, &[])?;
+    assert!(session.select_prepared(prepared).is_err());
+    assert_eq!(
+        SessionTree::load(session.path())?
+            .active_state()
+            .unwrap()
+            .model,
+        newest.history()
+    );
+    session.set_leaf(&target)?;
+    assert_eq!(
+        session.session_tree()?.active_state().unwrap().model,
+        first.history()
+    );
+    Ok(())
+}
+
+// Covers: a saved row replaced in place between planning and reading must
+// not inject a different prompt under the same node id.
+// Owner: session record reader.
+#[test]
+fn a_changed_record_cannot_supply_an_old_branch() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let first = snapshot(&session, 1, vec![Message::user_text("first prompt")]);
+    session.save_snapshot(&first, &[])?;
+    let target = session.session_tree()?.active_leaf_id().unwrap().clone();
+    let next = snapshot(&session, 2, vec![Message::user_text("current prompt")]);
+    session.save_snapshot(&next, &[])?;
+    let tree = session.session_tree()?;
+    let plan = tree.restore_plan(&target)?;
+    let file = std::fs::read_to_string(session.path())?;
+    std::fs::write(session.path(), file.replace("first prompt", "other prompt"))?;
+    assert!(plan
+        .read()
+        .unwrap_err()
+        .to_string()
+        .contains("file changed"));
+    assert_eq!(tree.active_state().unwrap().model, next.history());
+    Ok(())
+}
+
 // Covers: saves leave the cached active state as a pending replay. Deltas,
 // rewritten prefixes, and compactions built on it, and readers after it, must
 // match a fresh reload, without depending on a stale disk parse.
@@ -807,9 +861,9 @@ fn a_saved_checklist_restatement_is_shown_nowhere() -> anyhow::Result<()> {
         kept
     );
     assert_eq!(
-        tree.state_for(tree.active_leaf_id().unwrap())?
-            .display
-            .len(),
+        tree.summary_record(session.path(), cwd.path())?
+            .summary
+            .message_count,
         3
     );
     // The last node shows no prompt of its own, so it has no row of its own.

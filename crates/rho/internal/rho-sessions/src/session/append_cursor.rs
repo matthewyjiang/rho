@@ -52,7 +52,9 @@ impl AppendCursor {
             Some(tree) => Ok(tree),
             None => {
                 self.cached_stamp = Some(stamp);
-                load(path)
+                let mut tree = load(path)?;
+                tree.index_records(path);
+                Ok(tree)
             }
         }
     }
@@ -73,6 +75,8 @@ impl AppendCursor {
     /// record.
     pub(super) fn seed_loaded_tree(&mut self, tree: SessionTree, stamp: CacheStamp, path: &Path) {
         let len = stamp.len();
+        let mut tree = tree;
+        tree.index_records(path);
         self.cached_stamp = Some(stamp);
         self.tree = Some(tree);
         if len == 0 || file_ends_with_newline(path) {
