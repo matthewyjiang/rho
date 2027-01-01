@@ -8136,6 +8136,23 @@
           "type": "object"
         },
         {
+          "description": "Check the installed copy against its recorded source, preserving its ref.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "update",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "id": {
               "description": "Scoped identifier of a managed entry in the listing.",
@@ -8368,6 +8385,17 @@
             "string",
             "null"
           ]
+        },
+        "update": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExtensionUpdate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present only for an update. Never confirm an update without this comparison."
         }
       },
       "required": [
@@ -8615,6 +8643,38 @@
       ],
       "description": "Only [`Self::Enabled`] means the current revision is approved."
     },
+    "ExtensionUpdate": {
+      "description": "The old side of a reviewed update. Compare its permissions first. Only\nan enabled copy receives approval for the new script on confirmation.",
+      "properties": {
+        "compare_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "previous": {
+          "$ref": "#/$defs/ExtensionDefinition"
+        },
+        "previous_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "script_changed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "previous",
+        "enabled",
+        "script_changed"
+      ],
+      "type": "object"
+    },
     "ExtensionsApplyParams": {
       "description": "Params of [`EXTENSIONS_APPLY`]. If the review is stale, prepare and confirm again.",
       "properties": {
@@ -8705,6 +8765,44 @@
           "required": [
             "kind",
             "names"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The entire package matches. No change or confirmation is needed.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "unchanged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Local edits must be kept. Do not offer to confirm or overwrite them.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "edited",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "path"
           ],
           "type": "object"
         },

@@ -59,7 +59,7 @@ pub(super) fn resolve(
         // itself before canonicalizing, even when spelled with a trailing /.
         let path: PathBuf = absolute.components().collect();
         reject_link(&path)?;
-        let path = path.canonicalize()?;
+        let path = rho_other_agents::paths::without_verbatim_prefix(path.canonicalize()?);
         let name = package_name(&path)?
             .context("expected a .star file or a folder with extension.star")?;
         let source = path

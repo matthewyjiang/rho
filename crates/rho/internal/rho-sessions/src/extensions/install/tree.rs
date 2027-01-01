@@ -10,13 +10,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Layout {
     File,
     Folder,
 }
 impl Layout {
+    pub fn other(self) -> Self {
+        match self {
+            Self::File => Self::Folder,
+            Self::Folder => Self::File,
+        }
+    }
     pub fn destination(self, dir: &Path, name: &str) -> PathBuf {
         match self {
             Self::File => dir.join(format!("{name}.star")),

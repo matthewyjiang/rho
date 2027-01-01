@@ -23,6 +23,21 @@ Review the source, location and permissions. Rho adds a **disabled copy** for yo
 
 To remove a copy Rho added, select **Remove** in its actions or run `rho extensions remove demo`. Rho checks the entire folder for edits, including extra files. If anything changed, move your work somewhere safe and remove the copy yourself. Removal revokes approval but keeps settings. Without a terminal, `add` and `remove` need `--yes` to confirm.
 
+## Update extensions
+
+```sh
+rho extensions update          # Check all copies Rho added; install nothing
+rho extensions update demo     # Review one update and decide whether to install it
+```
+
+Or open `/extensions`, select a copy Rho added and choose **Update**. Rho checks only when you ask. It uses the original file or folder, or the same Git repository, path and ref. A pinned commit stays pinned. If the package is identical, Rho reports it as up to date without rewriting it.
+
+Check the programs and log folders first. The review compares the versions and commits, links to the changes on GitHub when available, and tells you if only companion files changed. The version number alone doesn't decide whether there's an update.
+
+**Update** confirms the exact copy and, if the extension is on, approves its new permissions in the same step. An extension that's off stays off. Your settings stay in place. If the source, installed copy or approval changes during review, start again. Rho won't overwrite edits, including changes to other files in the folder. To keep your changes and get a fresh copy, move the file or folder out of the extensions directory and add the extension again. If an interrupted update left the previous copy in a temporary folder, `rho extensions list` shows where to find it. The temporary copy can't run.
+
+Without a terminal, use `rho extensions update demo --yes` to accept the update without prompting. You can't use `--yes` with the check-all command. Files you placed yourself and files shipped with Rho are not update targets.
+
 ## Install and enable
 
 To manage the files yourself, copy `demo.star` into `~/.rho/extensions/` (`$RHO_HOME/extensions/` if set). Or put the same file at `~/.rho/extensions/demo/extension.star`. Use one layout per name. User files and folders can be symlinks; the overview shows the resolved location. Project extensions cannot be symlinks. A project's extensions live under `.rho/extensions/` at its root.

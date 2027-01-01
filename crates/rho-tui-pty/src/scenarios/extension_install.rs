@@ -9,7 +9,7 @@ use crate::{
 };
 use anyhow::Result;
 
-fn setup(home: &IsolatedHome) -> Result<()> {
+pub(super) fn setup(home: &IsolatedHome) -> Result<()> {
     write_daemon_config(home)?;
     fs::write(
         home.workspace.join("build.star"),
@@ -111,7 +111,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::AssertText("Turn on"),
         Step::AssertText("Remove"),
         Step::Phase("remove"),
-        Step::Key(Key::Down),
+        Step::Key(Key::End),
         Step::Key(Key::Enter),
         Step::WaitText {
             text: "Remove build?",

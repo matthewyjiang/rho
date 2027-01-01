@@ -14,7 +14,7 @@ use rho_protocol::{
 };
 use uuid::Uuid;
 
-const WARNING: &str =
+pub(super) const WARNING: &str =
     "These programs run with your permissions before command approval. They are not sandboxed.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +47,7 @@ pub(in crate::tui) struct Selected {
 }
 
 pub(super) const ADD: &str = "add";
+pub(super) const UPDATE: &str = "update";
 pub(super) const REMOVE: &str = "remove";
 pub(super) const SETTINGS: &str = "settings";
 
@@ -77,6 +78,11 @@ impl Selected {
             });
         }
         if entry.install.is_some() {
+            items.push(PickerItem {
+                selection_verb: Some("check"),
+                detail: Some(details(entry).into()),
+                ..PickerItem::new("Update".into(), UPDATE.into())
+            });
             items.push(PickerItem {
                 selection_verb: Some("review"),
                 detail: Some(details(entry).into()),
@@ -224,12 +230,21 @@ struct Permission {
     previous: Option<String>,
 }
 
-fn review(status: Option<&Status>, definition: &ExtensionDefinition) -> [Permission; 2] {
-    let (runs, writes) = match status {
-        Some(Status::PermissionsChanged { runs, writes }) => {
+// An approval compares against the last grant; an update compares against
+// the installed copy, even when there has never been a grant.
+pub(super) enum Previous<'a> {
+    Approval(&'a Status),
+    Installed(&'a ExtensionDefinition),
+    None,
+}
+
+fn review(previous: Previous<'_>, definition: &ExtensionDefinition) -> [Permission; 2] {
+    let (runs, writes) = match previous {
+        Previous::Approval(Status::PermissionsChanged { runs, writes })
+        | Previous::Installed(ExtensionDefinition { runs, writes, .. }) => {
             (Some(runs.as_slice()), Some(writes.as_slice()))
         }
-        _ => (None, None),
+        Previous::Approval(_) | Previous::None => (None, None),
     };
     let row = |label, values: &[String], previous: Option<&[String]>| Permission {
         label,
@@ -250,7 +265,7 @@ pub(super) fn confirmation(
     definition: &ExtensionDefinition,
 ) -> anyhow::Result<InlineChoice> {
     let mut lines = Vec::new();
-    for row in review(Some(status), definition) {
+    for row in review(Previous::Approval(status), definition) {
         let mut line = format!("{}: {}", row.label, row.value);
         if let Some(note) = row.previous {
             line.push(' ');
@@ -297,10 +312,10 @@ pub(super) fn description(definition: &ExtensionDefinition) -> Option<DetailBloc
 
 pub(super) fn permission_fields(
     definition: &ExtensionDefinition,
-    status: Option<&Status>,
+    previous: Previous<'_>,
 ) -> DetailBlock {
     DetailBlock::Fields(
-        review(status, definition)
+        review(previous, definition)
             .into_iter()
             .map(|row| {
                 let field = DetailField::new(row.label, row.value, DetailTone::Normal);
@@ -354,7 +369,10 @@ fn details(entry: &ExtensionEntry) -> DetailSheet {
     }
     if let Some(definition) = &entry.definition {
         blocks.extend(description(definition));
-        blocks.push(permission_fields(definition, Some(&entry.status)));
+        blocks.push(permission_fields(
+            definition,
+            Previous::Approval(&entry.status),
+        ));
         if !definition.runs.is_empty() {
             blocks.push(DetailBlock::Warning(WARNING.into()));
         }

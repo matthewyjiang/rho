@@ -90,6 +90,7 @@ mod document_attachment;
 mod edit_diff;
 mod extension_install;
 mod extension_settings;
+mod extension_update;
 mod extensions;
 mod fast_discovery;
 #[cfg(unix)]
@@ -579,6 +580,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     extensions::SCENARIO,
     extension_install::SCENARIO,
     extension_settings::SCENARIO,
+    extension_update::SCENARIO,
     DOCTOR_MCP_SCENARIO,
     spend::SPEND_OVERLAY_SCENARIO,
     context_overlay::CONTEXT_OVERLAY_SCENARIO,

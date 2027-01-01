@@ -873,6 +873,13 @@ fn extension_install_and_remove() {
     assert_pass("extension_install");
 }
 
+// Covers: an update must show changed permissions before confirmation, default
+// to cancel, and leave an off extension off. Owner: the terminal update flow.
+#[test]
+fn extension_update_review() {
+    assert_pass("extension_update");
+}
+
 // Covers: editing a disabled extension must not grant access, lose selection
 // between saves, or leave a bad override impossible to reset.
 // Owner: the interactive extension settings editor.

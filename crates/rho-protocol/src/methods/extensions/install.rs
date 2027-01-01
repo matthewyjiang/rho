@@ -1,4 +1,4 @@
-//! Review a managed copy before adding or removing it on the daemon's machine.
+//! Review a managed copy before adding, updating or removing it on the daemon's machine.
 
 use std::path::PathBuf;
 
@@ -66,6 +66,8 @@ pub enum ExtensionAction {
         git_ref: Option<String>,
         origin: ExtensionOrigin,
     },
+    /// Check the installed copy against its recorded source, preserving its ref.
+    Update { id: String },
     Remove {
         /// Scoped identifier of a managed entry in the listing.
         id: String,
@@ -101,6 +103,15 @@ pub enum ExtensionsPrepareResponse {
     Select {
         names: Vec<String>,
     },
+    /// The entire package matches. No change or confirmation is needed.
+    Unchanged {
+        id: String,
+    },
+    /// Local edits must be kept. Do not offer to confirm or overwrite them.
+    Edited {
+        id: String,
+        path: PathBuf,
+    },
     Review {
         preview: Box<ExtensionReview>,
     },
@@ -108,6 +119,38 @@ pub enum ExtensionsPrepareResponse {
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
+}
+
+/// The old side of a reviewed update. Compare its permissions first. Only
+/// an enabled copy receives approval for the new script on confirmation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ExtensionUpdate {
+    pub previous: ExtensionDefinition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compare_url: Option<String>,
+    pub enabled: bool,
+    pub script_changed: bool,
+}
+
+impl ExtensionUpdate {
+    pub fn new(
+        previous: ExtensionDefinition,
+        previous_commit: Option<String>,
+        compare_url: Option<String>,
+        enabled: bool,
+        script_changed: bool,
+    ) -> Self {
+        Self {
+            previous,
+            previous_commit,
+            compare_url,
+            enabled,
+            script_changed,
+        }
+    }
 }
 
 /// The exact copy and destination to show before asking for confirmation.
@@ -120,6 +163,9 @@ pub struct ExtensionReview {
     pub definition: ExtensionDefinition,
     /// Opaque token for [`EXTENSIONS_APPLY`], not an approval revision.
     pub revision: String,
+    /// Present only for an update. Never confirm an update without this comparison.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<ExtensionUpdate>,
     /// Settings file left in place on removal, if present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings_path: Option<PathBuf>,
@@ -139,6 +185,7 @@ impl ExtensionReview {
             install,
             definition,
             revision,
+            update: None,
             settings_path: None,
         }
     }
