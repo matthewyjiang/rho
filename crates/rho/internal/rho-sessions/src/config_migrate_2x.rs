@@ -147,7 +147,6 @@ const MOVES: &[(&str, MigratedFile, &str)] = &[
         MigratedFile::Agent,
         "behavior.permission_mode",
     ),
-    ("rtk", MigratedFile::Agent, "behavior.rtk"),
     ("inline_shell", MigratedFile::Agent, "behavior.inline_shell"),
     (
         "web_search_provider",
@@ -174,6 +173,7 @@ const MOVES: &[(&str, MigratedFile, &str)] = &[
 
 /// 2.x settings rho no longer has.
 const RETIRED: &[&str] = &[
+    "rtk",
     "behavior.experimental_workspace_rewind",
     "display.cache_miss_notices",
 ];

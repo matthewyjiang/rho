@@ -64,18 +64,19 @@ fn writing_a_scalar_leaves_providers_byte_identical() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let original = r#"[behavior]
-rtk = true
+workspace_rewind = true
+rtk = true # removed setting
 
 [providers.custom.composer]   # local gateway
 base_url   =   "http://127.0.0.1:8787/v1"   # spacing kept
 "#;
     std::fs::write(&path, original).unwrap();
 
-    Config::edit(&path, |config| config.rtk = false).unwrap();
+    Config::edit(&path, |config| config.workspace_rewind = false).unwrap();
 
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
-        original.replace("rtk = true", "rtk = false")
+        original.replace("workspace_rewind = true", "workspace_rewind = false")
     );
 }
 
@@ -181,7 +182,7 @@ fn problems_name_a_line_and_never_quote_the_file() {
     let line_two = [
         "[behavior]\nedit_tool = \"{}\"\n",
         "[behavior]\nagent_concurrency = \"{}\"\n",
-        "[behavior]\nrtk = \"{}\"\n",
+        "[behavior]\nworkspace_rewind = \"{}\"\n",
         "[model]\nmodel = \"@{}\"\n",
         "[model.aliases]\ndeep = \"{}\"\n",
         "[model.aliases]\n\"{}\" = \"openai/gpt-5.5\"\n",
@@ -372,7 +373,6 @@ workspace_rewind = false
 keep_cache_warm = true
 inline_shell = "zsh"
 edit_tool = "apply_patch"
-rtk = false
 credential_store = "file"
 
 [internal_agents.advisor]

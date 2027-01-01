@@ -82,7 +82,6 @@ pub enum DoctorCheckId {
     Antigravity,
     Devin,
     Kiro,
-    Rtk,
     Herdr,
     ConfigPath,
     ModelPrompts,
@@ -113,7 +112,6 @@ impl DoctorCheckId {
             | Self::Antigravity
             | Self::Devin
             | Self::Kiro
-            | Self::Rtk
             | Self::Herdr => DoctorSectionId::Runtimes,
             Self::ConfigPath
             | Self::ModelPrompts

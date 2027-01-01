@@ -100,7 +100,6 @@ fn web_search_round_trips_mode_backend_endpoints_and_connections() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let mut config = Config {
-        rtk: false,
         web_search: WebSearchSettings {
             mode: WebSearchMode::Backend,
             backend: SearchBackend::Exa,

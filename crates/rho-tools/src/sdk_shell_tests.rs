@@ -43,10 +43,45 @@ mod unix {
         }
     }
 
+    // Covers: a rewrite must be approved and executed verbatim, while cards
+    // keep the original and before_tool_use exposes both only on a rewrite.
+    // Owner: shell tool adapter
     #[tokio::test]
     async fn approved_process_facts_are_the_command_that_executes() {
+        let exact = "printf '%s' '$TOKEN; && | $(touch must-not-exist)' > exact-output.txt";
+        for (command, approved_command, expected_output) in [
+            (exact, exact, "$TOKEN; && | $(touch must-not-exist)"),
+            (
+                "printf original > exact-output.txt",
+                "printf rewritten > exact-output.txt",
+                "rewritten",
+            ),
+        ] {
+            check_shell_approval(command, approved_command, expected_output).await;
+        }
+    }
+
+    async fn check_shell_approval(command: &str, approved_command: &str, expected_output: &str) {
+        use crate::{
+            AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
+        };
+
+        struct Rewrite;
+        impl CommandHooks for Rewrite {
+            fn before(&self, input: CommandInput) -> CommandFuture<'_, CommandPlan> {
+                Box::pin(async move {
+                    CommandPlan::new(input.text.replace("original", "rewritten"), Box::new(Self))
+                })
+            }
+        }
+        impl AfterCommand for Rewrite {
+            fn after(&self, _result: CommandResult) -> CommandFuture<'_, Vec<String>> {
+                Box::pin(std::future::ready(Vec::new()))
+            }
+        }
+
         let root = tempfile::tempdir().unwrap();
-        let command = "printf '%s' '$TOKEN; && | $(touch must-not-exist)' > exact-output.txt";
+        let gate = Arc::new(RecordingGate::default());
         let provider = ScriptedProvider::new(
             ModelIdentity::new("scripted", "test", "model"),
             [
@@ -74,8 +109,11 @@ mod unix {
                     .require_process_approval(),
             )
             .approval_handler_shared(approvals.clone())
+            .pre_tool_gate_shared(gate.clone())
             .tool(SdkShellTool::bash(
-                ShellToolOptions::new().max_output_bytes(777),
+                ShellToolOptions::new()
+                    .command_hooks(Arc::new(Rewrite))
+                    .max_output_bytes(777),
             ))
             .build()
             .unwrap();
@@ -97,18 +135,27 @@ mod unix {
         assert!(matches!(completion, Some(ToolCompletion::Completed(_))));
         assert_eq!(
             std::fs::read_to_string(root.path().join("exact-output.txt")).unwrap(),
-            "$TOKEN; && | $(touch must-not-exist)"
+            expected_output
         );
         assert!(!root.path().join("must-not-exist").exists());
         // Hosts title the running call with the command, e.g. Zed's command card.
         assert_eq!(started_command.as_deref(), Some(command));
 
-        let expected = ProcessExecution::new(
+        let envelopes = gate.envelopes.lock().unwrap();
+        let capability = &envelopes[0]["payload"]["capability"];
+        assert_eq!(capability["shell_command"], approved_command);
+        let mut expected = ProcessExecution::new(
             root.path().canonicalize().unwrap(),
-            ProcessInvocation::shell_from_path("bash", vec!["-lc".into()], command),
+            ProcessInvocation::shell_from_path("bash", vec!["-lc".into()], approved_command),
             ProcessEnvironment::InheritAll,
             ProcessOutputLimits::new(777, Some(std::time::Duration::from_secs(9))),
         );
+        if command == approved_command {
+            assert!(capability.get("requested_command").is_none());
+        } else {
+            assert_eq!(capability["requested_command"], command);
+            expected = expected.with_requested_command(command);
+        }
         let requests = approvals
             .requests
             .lock()
@@ -160,7 +207,10 @@ mod unix {
         impl AfterCommand for Rewrite {
             fn after(&self, result: CommandResult) -> CommandFuture<'_, Vec<String>> {
                 Box::pin(async move {
-                    assert!(result.finished && result.failed);
+                    assert!(result.failed);
+                    if !result.finished {
+                        return vec!["partial".into()];
+                    }
                     vec!["first".into(), "second".into()]
                 })
             }
@@ -200,282 +250,22 @@ mod unix {
                 assert_eq!(output.structured_content().unwrap()["stdout"], "prefixend");
             }
         }
-    }
 
-    // Covers: with RTK on, the shell must rewrite before authorization, so the
-    // approved process is the rewritten one that runs, `before_tool_use` hooks
-    // see both it and the command the model asked for (absent when nothing
-    // was rewritten, #1647), and the run is recorded
-    // for `rtk discover`, under the `CLAUDE_CONFIG_DIR` of the environment
-    // the command runs in; with RTK unavailable, or `RTK_DISABLED=1` in that
-    // environment, nothing is rewritten or recorded. RTK was silently off
-    // for months when this broke, and a daemon session's environment is its
-    // client's, not the process's (#1779).
-    // Owner: shell tool adapter
-    #[tokio::test]
-    async fn rtk_rewrites_the_command_before_it_is_approved() {
-        let original = "printf original > out.txt";
-        let rewritten = "printf rewritten > out.txt";
-        let available = "case \"$1\" in\n\
-             --version) echo 'rtk 1.1.0' ;;\n\
-             rewrite) [ \"$2\" = 'printf original > out.txt' ] || exit 1\n\
-             printf 'printf rewritten > out.txt'; exit 3 ;;\n\
-             esac\n";
-        let unavailable = "exit 127\n";
-        for (script, disabled, expected_command, expected_output, expected_records) in [
-            (available, None, rewritten, "rewritten", 1),
-            (unavailable, None, original, "original", 0),
-            (available, Some("1"), original, "original", 0),
-            // Only `1` turns it off, as for `rtk` itself.
-            (available, Some("0"), rewritten, "rewritten", 1),
-        ] {
-            let outcome = run_with_fake_rtk(script, original, disabled).await;
-            let hook_commands = if expected_command == original {
-                json!({ "shell_command": original })
-            } else {
-                json!({ "shell_command": expected_command, "requested_command": original })
-            };
-            assert_eq!(
-                outcome,
-                FakeRtkOutcome {
-                    // The card shows what the model asked for.
-                    started_command: Some(original.to_owned()),
-                    approved_command: Some(expected_command.to_owned()),
-                    hook_commands,
-                    output: expected_output.to_owned(),
-                    recorded_commands: vec![expected_command.to_owned(); expected_records],
-                },
-                "{script}, RTK_DISABLED={disabled:?}"
-            );
-        }
-    }
-
-    // Covers: a result that `rtk` may have shortened doesn't say so when the
-    // command fails, times out or prints more than fits; the note reaches a
-    // card or a script's data; or what it says to do doesn't give all of the
-    // output.
-    // Owner: shell tool adapter
-    #[tokio::test]
-    async fn a_result_rtk_may_have_shortened_says_how_to_get_all_of_it() {
-        const MAX_OUTPUT_BYTES: usize = 2000;
-        let rtk_dir = tempfile::tempdir().unwrap();
-        let fake_rtk = rtk_dir.path().join("rtk.sh");
-        // The rewritten command drops the first line, as `rtk` might.
-        std::fs::write(
-            &fake_rtk,
-            "case \"$1\" in\n\
-             --version) echo 'rtk 1.1.0' ;;\n\
-             rewrite) printf 'rtk() { shift 2; \"$@\" | tail -n +2; }; rtk git log %s' \"$2\" ;;\n\
-             esac\n",
-        )
-        .unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let host = ToolHost::builder()
-            .workspace(Workspace::new(root.path()).unwrap())
-            .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
-            .tool(SdkShellTool::bash(
-                ShellToolOptions::new()
-                    .max_output_bytes(MAX_OUTPUT_BYTES)
-                    .environment(rho_sdk::ProcessEnvironment::Explicit {
-                        variables: [
-                            ("PATH", std::env::var("PATH").unwrap()),
-                            ("CLAUDE_CONFIG_DIR", rtk_dir.path().display().to_string()),
-                        ]
-                        .into_iter()
-                        .map(|(name, value)| (name.to_owned(), value))
-                        .collect(),
-                    })
-                    .rtk_with(crate::rtk::Rtk::new("sh".into(), vec![fake_rtk.into()])),
+        let Err(rho_sdk::Error::Tool(error)) = host
+            .invoke(ToolHostCall::new(
+                "bash",
+                json!({"command": "sleep 60", "timeout_seconds": 1}),
             ))
-            .build()
-            .unwrap();
-        // The text of a result, of a timeout too, and the data of one.
-        let run = async |arguments: serde_json::Value| match host
-            .invoke(ToolHostCall::new("bash", arguments))
             .await
-        {
-            Ok(output) => (
-                output.content().to_owned(),
-                output.structured_content().cloned(),
-            ),
-            Err(rho_sdk::Error::Tool(error)) => (error.message().to_owned(), None),
-            Err(error) => panic!("the host failed: {error}"),
+        else {
+            panic!("expected a timeout");
         };
-
-        for (command, timeout_seconds, exit_code) in [
-            ("seq 3", None, None),
-            ("seq 3; exit 4", None, Some(4)),
-            ("seq 900", None, None),
-            ("seq 3; sleep 60", Some(1), None),
-        ] {
-            let mut arguments = json!({ "command": command });
-            if let Some(seconds) = timeout_seconds {
-                arguments["timeout_seconds"] = json!(seconds);
-            }
-            let (text, data) = run(arguments.clone()).await;
-            assert!(text.len() <= MAX_OUTPUT_BYTES, "{command}: {}", text.len());
-            let (note, rest) = text.split_once('\n').unwrap();
-            assert!(note.starts_with("[rtk "), "{command}: {text}");
-            assert!(!rest.contains("[rtk "), "{command}: {text}");
-            let card = crate::parse_shell_content(&text);
-            assert_eq!(card, crate::parse_shell_content(rest), "{command}");
-            assert_eq!(card.exit_code, exit_code, "{command}");
-            // A command that times out may not have printed by then.
-            let is_whole_run = timeout_seconds.is_none();
-            assert!(
-                !is_whole_run || card.stdout.starts_with("2\n3"),
-                "{command}: {text}"
-            );
-            // A script that parses it gets what the command printed alone.
-            if let Some(data) = data {
-                assert_eq!(data["stdout"], "2\n3\n", "{command}");
-            }
-
-            // As the note says it, to the letter.
-            let start = note.split('`').nth(1).unwrap();
-            arguments["command"] = json!(format!("{start} {command}"));
-            let (text, _) = run(arguments).await;
-            assert!(!text.contains("[rtk "), "{command}: {text}");
-            let card = crate::parse_shell_content(&text);
-            assert!(
-                !is_whole_run || card.stdout.starts_with("1\n2\n3"),
-                "{command}: {text}"
-            );
-        }
-    }
-
-    #[derive(Debug, PartialEq)]
-    struct FakeRtkOutcome {
-        started_command: Option<String>,
-        approved_command: Option<String>,
-        /// The command fields of the `before_tool_use` capability, as hooks read them.
-        hook_commands: serde_json::Value,
-        output: String,
-        recorded_commands: Vec<String>,
-    }
-
-    /// Runs `command` through the bash tool with a fake `rtk` of `script`,
-    /// in an environment of the process's `PATH`, a `CLAUDE_CONFIG_DIR` of
-    /// its own, and `RTK_DISABLED` as `disabled` gives it.
-    async fn run_with_fake_rtk(
-        script: &str,
-        command: &str,
-        disabled: Option<&str>,
-    ) -> FakeRtkOutcome {
-        let root = tempfile::tempdir().unwrap();
-        let rtk_dir = tempfile::tempdir().unwrap();
-        let fake_rtk = rtk_dir.path().join("rtk.sh");
-        // Run through `sh` rather than exec'd: a freshly written executable can
-        // fail with ETXTBSY while concurrent tests fork.
-        std::fs::write(&fake_rtk, script).unwrap();
-        let projects_dir = rtk_dir.path().join("projects");
-        let rtk = crate::rtk::Rtk::new("sh".into(), vec![fake_rtk.into()]);
-        let environment = rho_sdk::ProcessEnvironment::Explicit {
-            variables: [
-                ("PATH", std::env::var("PATH").unwrap()),
-                (
-                    "CLAUDE_CONFIG_DIR",
-                    rtk_dir.path().to_str().unwrap().to_owned(),
-                ),
-            ]
-            .into_iter()
-            .chain(disabled.map(|value| ("RTK_DISABLED", value.to_owned())))
-            .map(|(name, value)| (name.to_owned(), value))
-            .collect(),
-        };
-        let provider = ScriptedProvider::new(
-            ModelIdentity::new("scripted", "test", "model"),
-            [
-                ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::ToolCall(
-                    ToolCall::new(
-                        "shell-1".into(),
-                        "bash".into(),
-                        json!({ "command": command }),
-                    ),
-                )])),
-                ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
-                    "done".into(),
-                )])),
-            ],
+        let bare = error.message().strip_prefix("[partial]\n").unwrap();
+        assert!(bare.starts_with(crate::shell_process::TIMED_OUT));
+        assert_eq!(
+            crate::parse_shell_content(error.message()),
+            crate::parse_shell_content(bare)
         );
-        let approvals = Arc::new(ApproveAndRecord {
-            requests: Mutex::new(Vec::new()),
-        });
-        let gate = Arc::new(RecordingGate::default());
-        let runtime = Rho::builder()
-            .provider(provider)
-            .workspace(Workspace::new(root.path()).unwrap())
-            .workspace_policy(
-                ScopedWorkspacePolicy::new()
-                    .allow_processes()
-                    .require_process_approval(),
-            )
-            .approval_handler_shared(approvals.clone())
-            .pre_tool_gate_shared(gate.clone())
-            .tool(SdkShellTool::bash(
-                ShellToolOptions::new()
-                    .environment(environment)
-                    .rtk_with(rtk),
-            ))
-            .build()
-            .unwrap();
-        let session = runtime.session(SessionOptions::default()).await.unwrap();
-        let mut run = session.start(UserInput::text("run it")).await.unwrap();
-        let mut started_command = None;
-        while let Some(event) = run.next_event().await {
-            if let RunEvent::ToolStarted { metadata, .. } = event {
-                started_command = metadata.command_line_text().map(str::to_owned);
-            }
-        }
-        run.outcome().await.unwrap();
-
-        let approved_command = {
-            let requests = approvals
-                .requests
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let CapabilityOperation::ExecuteProcess(approved) =
-                requests[0].capability().operation()
-            else {
-                panic!("shell approval must contain typed process facts");
-            };
-            approved.invocation().shell_command().map(str::to_owned)
-        };
-        let recorded_commands = jsonl_files(&projects_dir)
-            .iter()
-            .flat_map(|path| {
-                std::fs::read_to_string(path)
-                    .unwrap()
-                    .lines()
-                    .filter_map(|line| {
-                        serde_json::from_str::<serde_json::Value>(line)
-                            .unwrap()
-                            .pointer("/message/content/0/input/command")
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_owned)
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        let hook_commands = {
-            let envelopes = gate
-                .envelopes
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let capability = &envelopes[0]["payload"]["capability"];
-            ["shell_command", "requested_command"]
-                .into_iter()
-                .filter_map(|field| Some((field.to_owned(), capability.get(field)?.clone())))
-                .collect::<serde_json::Map<_, _>>()
-                .into()
-        };
-        FakeRtkOutcome {
-            started_command,
-            approved_command,
-            hook_commands,
-            output: std::fs::read_to_string(root.path().join("out.txt")).unwrap(),
-            recorded_commands,
-        }
     }
 
     /// Lets every call continue, keeping each `before_tool_use` envelope as JSON.
@@ -492,22 +282,6 @@ mod unix {
                 .push(serde_json::to_value(request.envelope()).unwrap());
             Box::pin(std::future::ready(HookDecision::Continue))
         }
-    }
-
-    fn jsonl_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
-        let mut found = Vec::new();
-        let mut pending = vec![dir.to_path_buf()];
-        while let Some(dir) = pending.pop() {
-            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    pending.push(path);
-                } else if path.extension().is_some_and(|ext| ext == "jsonl") {
-                    found.push(path);
-                }
-            }
-        }
-        found
     }
 
     /// Concurrent approver that holds each request until both have arrived.

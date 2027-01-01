@@ -336,7 +336,7 @@ fn a_config_that_cannot_be_written_is_upgraded_in_memory() {
         assert_eq!(upgraded.notice(&path).len(), 1);
     }
     let config = Config::load(Some(path.clone())).unwrap();
-    let refused = Config::edit(&path, |config| config.rtk = false).is_err();
+    let refused = Config::edit(&path, |config| config.workspace_rewind = false).is_err();
     let unchanged = Config::edit(&path, |_| ()).is_ok();
     linked.set_mode(0o755);
     assert_eq!(
@@ -352,11 +352,11 @@ fn a_config_that_cannot_be_written_is_upgraded_in_memory() {
         Some(original.as_str())
     );
 
-    Config::edit(&path, |config| config.rtk = false).unwrap();
+    Config::edit(&path, |config| config.workspace_rewind = false).unwrap();
     assert!(upgrade(home).is_none());
     let config = Config::load(Some(path)).unwrap();
     assert_eq!(
-        (config.permission_mode, config.rtk),
+        (config.permission_mode, config.workspace_rewind),
         (PermissionMode::Plan, false)
     );
     assert_eq!(

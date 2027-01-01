@@ -84,8 +84,6 @@ pub struct DoctorInputs<'a> {
     pub permission_classifier: Option<&'a RhoInternalAgentModel>,
     /// The permission screen's configured model, when it is not the classifier's.
     pub permission_screen: Option<&'a InternalAgentModelConfig>,
-    /// `[behavior].rtk`. When off, the rtk row says so instead of probing.
-    pub rtk_enabled: bool,
     /// Probes the host will run, rendered as `Checking` rows until they finish.
     pub probes: &'a [DoctorProbeId],
 }
@@ -120,9 +118,6 @@ pub fn build_report(inputs: DoctorInputs<'_>) -> DoctorReport {
             .map(checks::permission_screen_check),
     );
     rows.push(checks::herdr_check(inputs.herdr));
-    if !inputs.rtk_enabled {
-        rows.push(checks::rtk_disabled_check());
-    }
     rows.push(checks::path_check(
         DoctorCheckId::ConfigPath,
         "Configuration",

@@ -84,7 +84,6 @@ fn runtime_updates_do_not_replace_restart_only_config() {
             "advisor_mode": false,
             "codemode_mode": "on",
             "edit_tool": "auto",
-            "rtk": true,
             "source": "live values used by this process; restart-only settings may differ from saved config"
         })
     );

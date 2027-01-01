@@ -270,6 +270,10 @@ impl Loaded {
             let cmd = h.alloc(AllocStruct([
                 ("text", h.alloc(text)),
                 (
+                    "shell",
+                    h.alloc(if cfg!(windows) { "powershell" } else { "bash" }),
+                ),
+                (
                     "cwd",
                     h.alloc(call.input.command.cwd.to_string_lossy().as_ref()),
                 ),

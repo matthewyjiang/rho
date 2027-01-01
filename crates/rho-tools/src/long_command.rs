@@ -68,8 +68,6 @@ pub(crate) struct HandOver {
     pub(crate) command: String,
     pub(crate) title: Option<String>,
     pub(crate) after: Option<Arc<crate::shell_command_hooks::Completion>>,
-    /// See [`LongCommand::note`].
-    pub(crate) note: Option<String>,
 }
 
 /// What ends a command's process tree once its supervisor let it go: nothing

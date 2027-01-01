@@ -34,19 +34,23 @@ async fn execute(
 ) -> Result<(i32, String)> {
     let path = rho_tools::process_variable(environment, "PATH")
         .filter(|path| !path.is_empty())
-        .context("no PATH for extension helpers")?;
+        .with_context(|| format!("could not find helper `{program}`: no PATH to search"))?;
     // Helpers start before approval. Filter the child's PATH as well: an
     // `env` shebang or a shim can do a second executable lookup.
     let cwd = cwd.canonicalize()?;
+    // A session at home or above it (including /) still needs the user's
+    // own install directories, such as ~/.local/bin and ~/.cargo/bin.
+    let above_home = rho_other_agents::paths::home_dir_from_env(|key| {
+        rho_tools::process_variable(environment, key)
+    })
+    .and_then(|home| home.canonicalize().ok())
+    .is_some_and(|home| home.starts_with(&cwd));
     let directories = std::env::split_paths(&path)
         .filter(|dir| dir.is_absolute())
         .filter_map(|dir| dir.canonicalize().ok())
-        .filter(|resolved| !resolved.starts_with(&cwd));
+        .filter(|dir| dir != &cwd && (above_home || !dir.starts_with(&cwd)));
     let path = std::env::join_paths(directories)?;
-    ensure!(
-        !path.is_empty(),
-        "no absolute directory in PATH outside the command directory; add one to run helpers"
-    );
+    ensure!(!path.is_empty(),"could not find helper `{program}`: no absolute directory in PATH outside the command directory; add one to run helpers");
     // Never retry with a bare name: that can search the daemon's PATH on Windows.
     #[cfg(unix)]
     let executable =
@@ -64,9 +68,13 @@ async fn execute(
             .map(|dir| dir.join(&name))
             .find(|candidate| candidate.is_absolute() && candidate.is_file())
     };
-    let mut command = Command::new(
-        executable.with_context(|| format!("could not resolve helper `{program}` on PATH"))?,
-    );
+    let mut command =
+        Command::new(executable.filter(|path| path.is_file()).with_context(|| {
+            format!(
+                "could not find helper `{program}`; searched {}",
+                path.to_string_lossy()
+            )
+        })?);
     rho_tools::apply_process_environment(&mut command, environment).map_err(anyhow::Error::msg)?;
     command
         .env("PATH", path)

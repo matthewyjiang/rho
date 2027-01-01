@@ -1,4 +1,5 @@
 use pretty_assertions::assert_eq;
+use rho_other_agents::devin_runtime::auth::DevinStatus;
 
 use super::*;
 use crate::doctor::DoctorCheckId;
@@ -51,7 +52,7 @@ async fn cancelling_doctor_probes_waits_for_task_to_stop() {
     let mut app = super::super::tests::test_app();
     let task_marker = std::sync::Arc::new(());
     let captured_marker = task_marker.clone();
-    app.spawn_doctor_probe(DoctorProbeId::Rtk, async move {
+    app.spawn_doctor_probe(DoctorProbeId::Devin, async move {
         let _marker = captured_marker;
         std::future::pending::<DoctorProbeOutcome>().await
     });
@@ -69,25 +70,25 @@ async fn apply_finished_probes(app: &mut super::super::App) -> bool {
     app.apply_finished_ui_tasks()
 }
 
-fn checking_rtk_row() -> DoctorCheck {
+fn checking_devin_row() -> DoctorCheck {
     DoctorCheck::new(
-        DoctorCheckId::Rtk,
-        "rtk",
+        DoctorCheckId::Devin,
+        "Devin",
         DoctorStatus::Checking,
         "checking",
     )
 }
 
-fn rtk_row(app: &mut super::super::App) -> DoctorCheck {
+fn devin_row(app: &mut super::super::App) -> DoctorCheck {
     let overlay = app
         .doctor_overlay_mut()
         .expect("doctor overlay should stay open");
     overlay
         .report
         .checks()
-        .find(|check| check.id == DoctorCheckId::Rtk)
+        .find(|check| check.id == DoctorCheckId::Devin)
         .cloned()
-        .expect("rtk row")
+        .expect("devin row")
 }
 
 // Covers: a finished probe replaces its Checking row and clears is_checking;
@@ -100,31 +101,34 @@ async fn poll_applies_finished_probe_and_failed_join() {
     app.doctor_overlay_mut()
         .unwrap()
         .report
-        .replace_checks(vec![checking_rtk_row()]);
+        .replace_checks(vec![checking_devin_row()]);
 
-    app.spawn_doctor_probe(DoctorProbeId::Rtk, async {
-        DoctorProbeOutcome::Rtk { available: true }
+    app.spawn_doctor_probe(DoctorProbeId::Devin, async {
+        DoctorProbeOutcome::Devin(Ok(DevinStatus {
+            version: "1.0".into(),
+            signed_in: true,
+        }))
     });
     assert!(apply_finished_probes(&mut app).await);
     assert!(!app.doctor_overlay_mut().unwrap().is_checking());
-    let rtk = rtk_row(&mut app);
+    let devin = devin_row(&mut app);
     assert_eq!(
-        (rtk.status, rtk.summary.as_str(), rtk.hint.as_deref()),
-        (DoctorStatus::Ok, "available", None)
+        (devin.status, devin.hint.as_deref()),
+        (DoctorStatus::Ok, None)
     );
 
     app.doctor_overlay_mut()
         .unwrap()
         .report
-        .replace_checks(vec![checking_rtk_row()]);
-    app.spawn_doctor_probe(DoctorProbeId::Rtk, async {
+        .replace_checks(vec![checking_devin_row()]);
+    app.spawn_doctor_probe(DoctorProbeId::Devin, async {
         panic!("probe task panicked");
     });
     assert!(apply_finished_probes(&mut app).await);
-    let rtk = rtk_row(&mut app);
+    let devin = devin_row(&mut app);
     assert_eq!(
-        (rtk.status, rtk.summary.as_str()),
-        (DoctorStatus::Warn, "probe failed")
+        (devin.status, devin.summary.as_str()),
+        (DoctorStatus::Info, "probe failed")
     );
 }
 
@@ -137,7 +141,7 @@ async fn replacing_doctor_overlay_aborts_probes() {
     app.start_doctor_command().unwrap();
     let task_marker = std::sync::Arc::new(());
     let captured_marker = task_marker.clone();
-    app.spawn_doctor_probe(DoctorProbeId::Rtk, async move {
+    app.spawn_doctor_probe(DoctorProbeId::Devin, async move {
         let _marker = captured_marker;
         std::future::pending::<DoctorProbeOutcome>().await
     });

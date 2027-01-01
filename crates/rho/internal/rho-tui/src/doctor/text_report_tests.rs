@@ -26,7 +26,12 @@ fn renders_aligned_sections_with_hints() {
             "missing",
         )
         .with_hint("run /login anthropic-api-key"),
-        DoctorCheck::new(DoctorCheckId::Rtk, "rtk", DoctorStatus::Info, "unavailable"),
+        DoctorCheck::new(
+            DoctorCheckId::Devin,
+            "Devin",
+            DoctorStatus::Info,
+            "unavailable",
+        ),
     ]);
 
     assert_eq!(
@@ -40,7 +45,7 @@ Authentication
         run /login anthropic-api-key
 
 Runtimes
-  info  rtk                unavailable
+  info  Devin              unavailable
 "
     );
 }

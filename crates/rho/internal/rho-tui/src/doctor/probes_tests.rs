@@ -5,9 +5,9 @@ use super::*;
 
 // Covers: the disabled gate plans nothing; the live gate plans an endpoint
 // probe only for the active provider or a user-configured host, then the
-// binaries. Unused built-in defaults are not probed, nor is rtk when
-// `[behavior].rtk` is off. The active host is the argument, not the
-// conversation model's, so an unsaved session provider is still planned.
+// binaries and daemon. Unused built-in defaults are not probed. The
+// active host comes from the argument so an unsaved session provider
+// is still planned.
 // Owner: pure unit
 #[test]
 fn plan_follows_gate_and_selected_or_configured_hosts() {
@@ -26,25 +26,9 @@ fn plan_follows_gate_and_selected_or_configured_hosts() {
             DoctorProbeId::Antigravity,
             DoctorProbeId::Devin,
             DoctorProbeId::Kiro,
-            DoctorProbeId::Rtk,
             DoctorProbeId::Daemon,
         ]
     );
-    let rtk_off = Config {
-        rtk: false,
-        ..Config::default()
-    };
-    assert_eq!(
-        plan_probes(&rtk_off, /*active_provider*/ "", DoctorProbeGate::Live),
-        vec![
-            DoctorProbeId::Claude,
-            DoctorProbeId::Antigravity,
-            DoctorProbeId::Devin,
-            DoctorProbeId::Kiro,
-            DoctorProbeId::Daemon,
-        ]
-    );
-
     let active = Config::with_model("ollama", "local-model", "none");
     assert_endpoint_then_binaries(
         &active,
@@ -89,7 +73,6 @@ fn assert_endpoint_then_binaries(config: &Config, active_provider: &str, provide
             DoctorProbeId::Antigravity,
             DoctorProbeId::Devin,
             DoctorProbeId::Kiro,
-            DoctorProbeId::Rtk,
             DoctorProbeId::Daemon,
         ]
     );
@@ -123,8 +106,8 @@ fn placeholders_and_results_cover_the_same_rows() {
         .iter()
         .all(|check| check.status == DoctorStatus::Warn && check.summary == "timed out"));
 
-    let failed = probe_checks(&DoctorProbeOutcome::Failed(DoctorProbeId::Rtk), "openai");
-    assert_eq!(ids(&failed), vec![DoctorCheckId::Rtk]);
+    let failed = probe_checks(&DoctorProbeOutcome::Failed(DoctorProbeId::Claude), "openai");
+    assert_eq!(ids(&failed), claude_ids);
     assert_eq!(
         (failed[0].status, failed[0].summary.as_str()),
         (DoctorStatus::Warn, "probe failed")
@@ -176,52 +159,20 @@ fn timed_out_or_failed_active_endpoint_fails_ci() {
 // with the status each outcome implies.
 // Owner: pure unit
 #[test]
-fn outcomes_map_to_rows() {
-    let rows = |checks: Vec<DoctorCheck>| {
-        checks
-            .into_iter()
-            .map(|check| (check.id, check.status))
-            .collect::<Vec<_>>()
+fn reachable_active_endpoint_maps_to_healthy_row() {
+    let outcome = DoctorProbeOutcome::ProviderEndpoint {
+        provider: "ollama".into(),
+        health: ProviderModelHealth::ReachableWithModels { model_count: 1 },
     };
-    for (case, outcome, expected) in [
-        (
-            "rtk unavailable",
-            DoctorProbeOutcome::Rtk { available: false },
-            vec![(DoctorCheckId::Rtk, DoctorStatus::Info)],
-        ),
-        (
-            "active endpoint reachable",
-            DoctorProbeOutcome::ProviderEndpoint {
-                provider: "ollama".into(),
-                health: ProviderModelHealth::ReachableWithModels { model_count: 1 },
-            },
-            vec![(
-                DoctorCheckId::ProviderEndpoint {
-                    provider: "ollama".into(),
-                },
-                DoctorStatus::Ok,
-            )],
-        ),
-    ] {
-        assert_eq!(rows(probe_checks(&outcome, "ollama")), expected, "{case}");
-    }
-}
-
-// Covers: a hung `rtk --version` child must be killed and reaped instead of
-// pinning doctor past the 2s probe budget.
-// Owner: OS or process
-#[cfg(unix)]
-#[tokio::test]
-async fn hung_rtk_probe_is_killed_within_budget() {
-    let mut command = tokio::process::Command::new("sh");
-    command.args(["-c", "sleep 30"]);
-    // The budget is injected so the test need not wait out the real 2 s one.
-    // Without the kill the probe would wait out the 30 s child; the 10 s
-    // tripwire fails loud first. Locally the probe returns in about 58 ms.
-    let budget = std::time::Duration::from_millis(50);
-    let tripwire = std::time::Duration::from_secs(10);
-    let probed = tokio::time::timeout(tripwire, super::probe_rtk_command(command, budget))
-        .await
-        .unwrap_or_else(|_| panic!("hung probe outlived the {tripwire:?} tripwire"));
-    assert!(!probed);
+    let checks = probe_checks(&outcome, "ollama");
+    let [check] = checks.as_slice() else {
+        panic!("expected one endpoint row, got {checks:?}");
+    };
+    assert_eq!(
+        check.id,
+        DoctorCheckId::ProviderEndpoint {
+            provider: "ollama".into(),
+        }
+    );
+    assert_eq!(check.status, DoctorStatus::Ok);
 }

@@ -26,8 +26,7 @@ use std::{
 pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Option<Arc<dyn CommandHooks>> {
     let home = rho_other_agents::paths::rho_dir().ok()?;
     match inventory::active(&home, cwd) {
-        Ok(files) if !files.is_empty() => Some(Arc::new(Extensions { files, secrets })),
-        Ok(_) => None,
+        Ok(files) => Some(Arc::new(Extensions { files, secrets })),
         Err(error) => {
             tracing::warn!(%error,"could not load extensions");
             None
@@ -119,7 +118,7 @@ impl Source {
 }
 
 struct Extensions {
-    files: Vec<Arc<Source>>,
+    files: Arc<inventory::Active>,
     secrets: SecretFilter,
 }
 struct Invocation {
@@ -178,7 +177,15 @@ impl CommandHooks for Extensions {
                 callbacks: Vec::new(),
                 notices: Mutex::default(),
             };
-            for source in &self.files {
+            let inventory = self.files.clone();
+            let files = match bounded(move |_| inventory.current()).await {
+                Ok(files) => files,
+                Err(error) => {
+                    tracing::warn!(%error,"could not load extensions");
+                    return CommandPlan::new(completion.text.clone(), Box::new(completion));
+                }
+            };
+            for source in files.iter() {
                 if !source.entry.grant.is_file() {
                     continue;
                 }

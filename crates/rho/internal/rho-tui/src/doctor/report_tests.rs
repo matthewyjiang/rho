@@ -74,7 +74,7 @@ fn sections_follow_canonical_order_and_skip_empty() {
             },
             DoctorStatus::Ok,
         ),
-        check(DoctorCheckId::Rtk, DoctorStatus::Ok),
+        check(DoctorCheckId::Devin, DoctorStatus::Ok),
     ]);
 
     assert_eq!(
@@ -120,14 +120,14 @@ fn replace_checks_swaps_placeholders_by_id_and_appends_new_ids() {
         DoctorStatus::Ok,
         "2.0.0",
     );
-    let rtk = DoctorCheck::new(DoctorCheckId::Rtk, "rtk", DoctorStatus::Ok, "available");
-    report.replace_checks(vec![signed_in.clone(), binary.clone(), rtk.clone()]);
+    let devin = DoctorCheck::new(DoctorCheckId::Devin, "Devin", DoctorStatus::Ok, "available");
+    report.replace_checks(vec![signed_in.clone(), binary.clone(), devin.clone()]);
 
     assert_eq!(
         report.sections[1],
         DoctorSection {
             id: DoctorSectionId::Runtimes,
-            checks: vec![signed_in, binary, rtk],
+            checks: vec![signed_in, binary, devin],
         }
     );
     assert_eq!(
