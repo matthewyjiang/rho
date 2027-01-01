@@ -203,14 +203,18 @@ pub(super) async fn refresh_model_cache(
             )
         }
     };
-    let attempted = refresh_model_list_for_provider(
-        provider,
-        &auth,
-        selected_model.as_deref(),
-        store,
-        model_endpoint,
-    )
-    .await?;
+    // A saved model needs no default discovery. Keep this separate from
+    // automation's decision to wait for an explicitly requested custom model.
+    let selected_model = selected_model.as_deref().or_else(|| {
+        config
+            .conversation_model
+            .as_ref()
+            .filter(|chosen| chosen.provider == provider)
+            .map(|chosen| chosen.model.as_str())
+    });
+    let attempted =
+        refresh_model_list_for_provider(provider, &auth, selected_model, store, model_endpoint)
+            .await?;
     Ok(if attempted {
         ProviderRefreshStatus::Attempted {
             provider: provider.to_string(),
@@ -239,7 +243,7 @@ fn forget_models_awaiting_endpoint_login(config: &Config) {
 struct CliTarget {
     /// `None` when no flag names one and no model is set up.
     provider: Option<String>,
-    /// The requested id or the saved model of this same provider.
+    /// An explicit id, or the configured model when no provider was named.
     model: Option<String>,
 }
 
@@ -284,11 +288,7 @@ fn cli_target(cli: &Cli, config: &Config) -> anyhow::Result<CliTarget> {
                 .conversation_model
                 .as_ref()
                 .filter(|chosen| {
-                    provider.is_some_and(|name| {
-                        let canonical =
-                            provider::legacy_provider_alias(name).map_or(name, |(id, _)| id);
-                        chosen.provider == canonical
-                    })
+                    cli.provider.is_none() && Some(chosen.provider.as_str()) == provider
                 })
                 .map(|chosen| chosen.model.clone())
         });
@@ -583,7 +583,10 @@ fn apply_provider_override(
                     // Both --model and the saved config interpret a leading @ as an alias.
                     .filter(|id| !id.starts_with('@') && !id.contains(char::is_control))
                     .collect();
-            anyhow::ensure!(!models.is_empty(), "{provider} lists no usable model names");
+            anyhow::ensure!(
+                !models.is_empty(),
+                "{provider} lists no usable model names; choose another provider"
+            );
             return Err(ModelChoices {
                 provider: profile.provider,
                 models,
