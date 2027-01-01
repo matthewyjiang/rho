@@ -32235,12 +32235,12 @@
       "anyOf": [
         {
           "const": "person",
-          "description": "A person, including on Discord, or a prompt saved without an origin.",
+          "description": "A person, including on Discord, or an unmarked prompt not recognized as Rho’s.",
           "type": "string"
         },
         {
           "const": "agent",
-          "description": "Another session sent it.",
+          "description": "Another session or a Discord bot sent it.",
           "type": "string"
         },
         {
