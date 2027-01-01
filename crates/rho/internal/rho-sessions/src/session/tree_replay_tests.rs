@@ -151,8 +151,10 @@ fn a_loaded_session_shares_what_its_nodes_repeat() {
         let restored = tree.state_for(node.id()).unwrap().snapshot.unwrap();
         pretty_assertions::assert_eq!(restored.to_json().unwrap(), saved.to_json().unwrap());
     }
-    let [StoredStateTransition::Snapshot { snapshot: first }, StoredStateTransition::SnapshotDelta { delta: second }, StoredStateTransition::SnapshotDelta { delta: third }, StoredStateTransition::Snapshot { snapshot: last }] =
-        [0, 1, 2, 3].map(|index| nodes[index].transition())
+    let [StoredStateTransition::Snapshot { snapshot: first }, StoredStateTransition::SnapshotDelta { delta: second }, StoredStateTransition::SnapshotDelta { delta: third }, StoredStateTransition::SnapshotRefs {
+        resolved: Some(last),
+        ..
+    }] = [0, 1, 2, 3].map(|index| nodes[index].transition())
     else {
         panic!("unexpected transitions");
     };

@@ -227,21 +227,14 @@ impl Session {
             None => None,
         };
         // A compacted baseline shares no delta continuity with its predecessor.
-        let transition = if compaction_changed {
-            StoredStateTransition::Snapshot {
-                snapshot: Box::new(snapshot.clone()),
-            }
-        } else {
-            parent
-                .and_then(|parent| StoredSnapshotDelta::after(&parent, snapshot))
-                .map_or_else(
-                    || StoredStateTransition::Snapshot {
-                        snapshot: Box::new(snapshot.clone()),
-                    },
-                    |delta| StoredStateTransition::SnapshotDelta {
-                        delta: Box::new(delta),
-                    },
-                )
+        let transition = match parent
+            .filter(|_| !compaction_changed)
+            .and_then(|parent| StoredSnapshotDelta::after(&parent, snapshot))
+        {
+            Some(delta) => StoredStateTransition::SnapshotDelta {
+                delta: Box::new(delta),
+            },
+            None => tree.checkpoint(snapshot)?,
         };
         let saving = self.lease.saving();
         let node_timestamp = timestamp();
@@ -540,17 +533,14 @@ impl Session {
             } else {
                 continue;
             };
-            match node.transition {
-                StoredStateTransition::Snapshot { snapshot } => {
-                    let mut snapshot = *snapshot;
+            match &mut node.transition {
+                StoredStateTransition::Snapshot { snapshot }
+                | StoredStateTransition::SnapshotRefs { snapshot, .. } => {
                     for &(key, value) in entries {
-                        snapshot = snapshot.with_metadata(key, value);
+                        **snapshot = snapshot.as_ref().clone().with_metadata(key, value);
                     }
-                    node.transition = StoredStateTransition::Snapshot {
-                        snapshot: Box::new(snapshot),
-                    };
                 }
-                StoredStateTransition::SnapshotDelta { ref mut delta } => {
+                StoredStateTransition::SnapshotDelta { delta } => {
                     let Some(StoredStateTransition::SnapshotDelta { delta: original }) =
                         tree.node(&node.id).map(|stored| stored.transition())
                     else {

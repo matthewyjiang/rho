@@ -49,6 +49,7 @@ mod search_window;
 pub(crate) mod seen_files;
 pub mod settled_turn;
 mod snapshot_delta;
+mod snapshot_refs;
 mod snapshot_store;
 #[cfg(test)]
 #[path = "session_summary_tests.rs"]

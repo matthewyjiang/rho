@@ -16,6 +16,7 @@ mod items;
 mod projection;
 #[path = "tree_restore.rs"]
 mod restore;
+pub(super) use restore::matching_messages;
 
 pub use items::{RowPrompt, SessionTreeItem, SessionTreeItemContent, TreePrompts};
 
@@ -93,16 +94,27 @@ pub(crate) enum SessionNodeKind {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum StoredStateTransition {
-    Snapshot { snapshot: Box<SessionSnapshot> },
-    SnapshotDelta { delta: Box<StoredSnapshotDelta> },
+    Snapshot {
+        snapshot: Box<SessionSnapshot>,
+    },
+    SnapshotDelta {
+        delta: Box<StoredSnapshotDelta>,
+    },
+    SnapshotRefs {
+        snapshot: Box<SessionSnapshot>,
+        history_len: usize,
+        runs: Vec<super::snapshot_refs::HistoryRun>,
+        #[serde(skip)]
+        resolved: Option<Box<SessionSnapshot>>,
+    },
 }
 
 impl StoredStateTransition {
     /// Model messages this record stores itself, which `StoredDisplayRow::Model`
-    /// indexes: a delta's appended history or a snapshot's full history.
+    /// indexes: a delta's appended history or a snapshot's inline history.
     pub(crate) fn model_messages(&self) -> &[rho_providers::model::Message] {
         match self {
-            Self::Snapshot { snapshot } => snapshot.history(),
+            Self::Snapshot { snapshot } | Self::SnapshotRefs { snapshot, .. } => snapshot.history(),
             Self::SnapshotDelta { delta } => delta.appended_history(),
         }
     }
@@ -484,7 +496,8 @@ impl SessionTree {
     pub(super) fn newest_metadata(&self) -> Option<&BTreeMap<String, String>> {
         let node = self.order.last().and_then(|id| self.nodes.get(id))?;
         Some(match node.transition() {
-            StoredStateTransition::Snapshot { snapshot } => snapshot.metadata(),
+            StoredStateTransition::Snapshot { snapshot }
+            | StoredStateTransition::SnapshotRefs { snapshot, .. } => snapshot.metadata(),
             StoredStateTransition::SnapshotDelta { delta } => delta.metadata(),
         })
     }
