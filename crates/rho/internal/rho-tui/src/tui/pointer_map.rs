@@ -36,9 +36,8 @@ pub(super) enum PointerMap {
 }
 
 pub(super) struct SessionHits {
-    pub(super) screen: Rect,
+    pub(super) columns: super::window::Columns,
     pub(super) left: Option<super::sessions_view::DockHits>,
-    pub(super) area: Rect,
     pub(super) layout: ScreenLayout,
     pub(super) settings: HistoryRenderSettings,
     pub(super) history_start: usize,

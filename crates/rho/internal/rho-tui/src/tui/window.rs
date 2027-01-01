@@ -3,8 +3,10 @@
 
 pub(super) struct Window<V> {
     main: V,
-    width: u16,
-    guide: Option<u16>,
+    left_width: u16,
+    right_width: u16,
+    guide: Option<(Side, u16)>,
+    pub(super) right: Option<V>,
     pub(super) left: Option<V>,
     pub(super) focus: Focus,
     popup: Option<V>,
@@ -15,6 +17,7 @@ pub(super) struct Window<V> {
 pub(super) enum Focus {
     Main,
     Left,
+    Right,
 }
 
 pub(super) enum Area {
@@ -28,7 +31,9 @@ impl<V> Window<V> {
     pub(super) fn new(main: V) -> Self {
         Self {
             main,
-            width: DEFAULT_LEFT,
+            left_width: DEFAULT_LEFT,
+            right_width: DEFAULT_RIGHT,
+            right: None,
             guide: None,
             left: None,
             focus: Focus::Main,
@@ -60,6 +65,7 @@ impl<V> Window<V> {
             .as_ref()
             .or(self.popup.as_ref())
             .or(self.left.as_ref().filter(|_| self.focus == Focus::Left))
+            .or(self.right.as_ref().filter(|_| self.focus == Focus::Right))
             .unwrap_or(&self.main)
     }
 
@@ -68,6 +74,7 @@ impl<V> Window<V> {
             .as_mut()
             .or(self.popup.as_mut())
             .or(self.left.as_mut().filter(|_| self.focus == Focus::Left))
+            .or(self.right.as_mut().filter(|_| self.focus == Focus::Right))
             .unwrap_or(&mut self.main)
     }
 
@@ -92,104 +99,166 @@ use ratatui::{layout::Rect, style::Style, Frame};
 const DEFAULT_LEFT: u16 = 34;
 // The prompt and worktree hints take 29 cells; both must stay visible.
 const MIN_LEFT: u16 = 29 + 2 + 1;
-// Two status fields and a gutter at each edge.
+// The approved 148-column layout: 34 for Sessions, 64 for chat, 50 for a panel.
+const DEFAULT_RIGHT: u16 = 50;
+// At 100 columns the compact tab strip and the 38-cell PR footer fit in
+// 44 columns including the divider and padding. The rest belongs to chat.
+const MIN_RIGHT: u16 = 44;
+const MIN_CHAT: u16 = 100 - MIN_RIGHT;
 const MIN_MAIN: u16 = 2 * 32 + 2;
+
+#[derive(Clone, Copy)]
+enum Side {
+    Left,
+    Right,
+}
 
 pub(super) struct Columns {
     pub(super) main: Rect,
     pub(super) left: Rect,
-}
-
-impl<V> Window<V> {
-    pub(super) fn columns(&self, area: Rect) -> Columns {
-        if self.left.is_none()
-            || (area.width < DEFAULT_LEFT + MIN_MAIN && self.focus == Focus::Main)
-        {
-            return Columns {
-                main: area,
-                left: Rect::default(),
-            };
-        }
-        let (width, main) = if area.width < DEFAULT_LEFT + MIN_MAIN {
-            (area.width, area)
-        } else {
-            let width = self.width.min(area.width - MIN_MAIN);
-            (
-                width,
-                Rect::new(
-                    area.x + width + 1,
-                    area.y,
-                    area.width - width - 2,
-                    area.height,
-                ),
-            )
-        };
-        Columns {
-            main,
-            left: Rect::new(area.x, area.y, width, area.height),
-        }
-    }
+    pub(super) right: Rect,
 }
 
 impl Columns {
     pub(super) fn covers_main(&self) -> bool {
-        self.left.width != 0 && self.left.x == self.main.x
+        self.left == self.main || self.right == self.main
     }
 }
 
 impl<V> Window<V> {
+    pub(super) fn columns(&self, area: Rect) -> Columns {
+        let mut cols = Columns {
+            main: area,
+            left: Rect::default(),
+            right: Rect::default(),
+        };
+        if self.left.is_none() && self.right.is_none() {
+            return cols;
+        }
+        if area.width < DEFAULT_LEFT + MIN_MAIN {
+            match self.focus {
+                Focus::Left => cols.left = area,
+                Focus::Right => cols.right = area,
+                Focus::Main => {}
+            }
+            return cols;
+        }
+        let both = area.width >= DEFAULT_LEFT + MIN_CHAT + MIN_RIGHT;
+        let show_left =
+            self.left.is_some() && (both || self.right.is_none() || self.focus == Focus::Left);
+        let show_right = self.right.is_some() && (both || !show_left);
+        let left = if show_left {
+            let reserve = if show_right {
+                MIN_CHAT + MIN_RIGHT
+            } else {
+                MIN_MAIN
+            };
+            self.left_width.min(area.width - reserve)
+        } else {
+            0
+        };
+        let right = if show_right {
+            self.right_width.min(area.width - left - MIN_CHAT)
+        } else {
+            0
+        };
+        cols.left = Rect::new(area.x, area.y, left, area.height);
+        cols.right = Rect::new(area.right() - right, area.y, right, area.height);
+        if show_left || show_right {
+            cols.main = Rect::new(
+                area.x + left + 1,
+                area.y,
+                area.width - left - right - 2,
+                area.height,
+            );
+        }
+        cols
+    }
+
     pub(super) fn close_left(&mut self) -> Option<V> {
-        self.focus = Focus::Main;
+        if self.focus == Focus::Left {
+            self.focus = Focus::Main;
+        }
         self.guide = None;
         self.left.take()
     }
 
-    // Keep the measured chat width stable until the drag ends.
-    pub(super) fn divider(
-        &mut self,
-        left: Rect,
-        screen: Rect,
-        kind: MouseEventKind,
-        column: u16,
-    ) -> bool {
-        let Some(max) = screen
-            .width
-            .checked_sub(MIN_MAIN)
-            .filter(|max| *max >= MIN_LEFT)
-        else {
+    /// Capture the divider at press time. Moving only paints a guide; the
+    /// transcript changes width once, on release.
+    pub(super) fn divider(&mut self, cols: &Columns, kind: MouseEventKind, column: u16) -> bool {
+        if cols.covers_main() {
             self.guide = None;
             return false;
-        };
-        let width = column
-            .saturating_sub(left.x)
-            .saturating_add(1)
-            .clamp(MIN_LEFT, max);
-        match kind {
-            MouseEventKind::Down(MouseButton::Left) if column == left.right() - 1 => {
-                self.guide = Some(left.width)
+        }
+        let side = match kind {
+            MouseEventKind::Down(MouseButton::Left)
+                if !cols.left.is_empty() && column == cols.left.right() - 1 =>
+            {
+                Side::Left
             }
-            MouseEventKind::Drag(MouseButton::Left) if self.guide.is_some() => {
-                self.guide = Some(width)
+            MouseEventKind::Down(MouseButton::Left)
+                if !cols.right.is_empty() && column == cols.right.x =>
+            {
+                Side::Right
             }
-            MouseEventKind::Up(MouseButton::Left) if self.guide.take().is_some() => {
-                self.width = width
+            MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
+                let Some((side, _)) = self.guide else {
+                    return false;
+                };
+                side
             }
             _ => return false,
+        };
+        let (width, guide, saved) = match side {
+            Side::Left if !cols.left.is_empty() => {
+                let min = if cols.right.is_empty() {
+                    MIN_MAIN
+                } else {
+                    MIN_CHAT
+                };
+                let max = cols.right.x - cols.left.x - min;
+                let width = column
+                    .saturating_sub(cols.left.x)
+                    .saturating_add(1)
+                    .clamp(MIN_LEFT, max);
+                (width, cols.left.x + width - 1, &mut self.left_width)
+            }
+            Side::Right if !cols.right.is_empty() => {
+                let max = cols.right.right() - cols.left.right() - MIN_CHAT;
+                let width = cols
+                    .right
+                    .right()
+                    .saturating_sub(column)
+                    .clamp(MIN_RIGHT, max);
+                (width, cols.right.right() - width, &mut self.right_width)
+            }
+            Side::Left | Side::Right => {
+                self.guide = None;
+                return false;
+            }
+        };
+        if kind == MouseEventKind::Up(MouseButton::Left) {
+            *saved = width;
+            self.guide = None;
+        } else {
+            self.guide = Some((side, guide));
         }
         true
     }
 
     pub(super) fn paint_guide(&self, frame: &mut Frame<'_>, style: Style) {
-        if let Some(width) = self.guide {
+        if let Some((_, x)) = self.guide {
             let area = frame.area();
-            if width > area.width {
+            if x < area.left() || x >= area.right() {
                 return;
             }
             for y in area.top()..area.bottom() {
-                frame.buffer_mut()[(area.x + width - 1, y)]
-                    .set_symbol("│")
-                    .set_style(style);
+                frame.buffer_mut()[(x, y)].set_symbol("│").set_style(style);
             }
         }
     }
 }
+
+#[cfg(test)]
+#[path = "window_tests.rs"]
+mod tests;

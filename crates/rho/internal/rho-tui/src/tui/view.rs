@@ -220,9 +220,8 @@ impl App {
             self.chat.record_hits(history);
             PointerMap::Session(
                 SessionHits {
-                    screen: frame.area(),
+                    columns,
                     left,
-                    area,
                     layout: ctx.layout,
                     settings: ctx.settings,
                     history_start,

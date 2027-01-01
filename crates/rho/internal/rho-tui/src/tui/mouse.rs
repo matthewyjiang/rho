@@ -76,12 +76,12 @@ impl App {
             | PointerMap::Panel(_)
             | PointerMap::Side(_) => None,
         };
-        if let Some(hits) = left {
-            if let PointerMap::Session(ctx) = &map {
-                if self.window.divider(hits.area, ctx.screen, kind, column) {
-                    return Ok(());
-                }
+        if let PointerMap::Session(ctx) = &map {
+            if self.window.divider(&ctx.columns, kind, column) {
+                return Ok(());
             }
+        }
+        if let Some(hits) = left {
             if hits.area.contains(at) {
                 self.clear_hovered_copy_buttons();
                 self.clear_rail_pointer_state();
@@ -163,7 +163,7 @@ impl App {
         if self.handle_choice_composer_mouse(kind, ctx, column, row, now) {
             return Ok(());
         }
-        let screen = ctx.area;
+        let screen = ctx.columns.main;
         let layout = ctx.layout;
         let settings = ctx.settings;
         let width = settings.width;
