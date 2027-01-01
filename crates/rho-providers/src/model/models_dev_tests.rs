@@ -2378,3 +2378,45 @@ fn cliproxyapi_requires_an_exact_pair_or_unique_canonical_model() {
     });
     crate::provider::reset_custom_openai_compatible_providers_for_tests();
 }
+
+// Covers: an absent row loses context and pricing, but a permanent override
+// would keep charging beta rates after models.dev publishes the model.
+// Owner: models.dev metadata resolution.
+#[test]
+fn grok_5_beta_uses_promotional_tiers_only_until_catalog_publication() {
+    let cache = tempfile::tempdir().unwrap();
+    with_models_dev_cache_dir(cache.path().to_path_buf(), || {
+        let model = "grok-5-beta";
+        let metadata = cached_model_metadata("xai", model).unwrap();
+        assert_eq!(metadata.display_context_window(), Some(576_000));
+        assert_eq!(metadata.max_output_tokens, Some(128_000));
+        assert_eq!(metadata.image_input, ImageInput::Supported);
+        assert_eq!(
+            metadata.reasoning_capabilities(),
+            ReasoningCapabilities::Levels(ReasoningLevelSet::new(vec![
+                ReasoningLevel::Low,
+                ReasoningLevel::Medium,
+                ReasoningLevel::High,
+                ReasoningLevel::Max,
+            ]))
+        );
+        for (prompt, scale) in [(255_999, 1), (256_000, 2)] {
+            assert_eq!(
+                metadata.cost_for_input_tokens(prompt),
+                Some(ModelCost {
+                    input_micros_per_m: Some(scale * 1_000_000),
+                    cache_read_micros_per_m: Some(scale * 100_000),
+                    output_micros_per_m: Some(scale * 3_000_000),
+                    cache_write_micros_per_m: None,
+                })
+            );
+        }
+        let published = ModelMetadata {
+            advertised_context_window: Some(600_000),
+            reasoning_metadata_complete: true,
+            ..ModelMetadata::default()
+        };
+        write_cached_upstream_model_metadata("xai", model, &published);
+        assert_eq!(current_model_metadata("xai", model), Some(published));
+    });
+}

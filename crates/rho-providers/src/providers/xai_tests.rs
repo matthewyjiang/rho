@@ -231,8 +231,10 @@ fn compact_body_is_model_and_full_input_only() {
     );
 }
 
+// Covers: a missing catalog row must not drop max effort on the wire.
+// Owner: xAI Responses transport.
 #[tokio::test]
-async fn provider_posts_to_responses_and_collects_stream() {
+async fn grok_5_beta_posts_max_effort_to_responses_and_collects_stream() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api_base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
@@ -262,7 +264,8 @@ async fn provider_posts_to_responses_and_collects_stream() {
         assert!(request.starts_with("POST /responses HTTP/1.1\r\n"));
         assert!(request.contains("authorization: Bearer access-token\r\n"));
         let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-        assert_eq!(body["reasoning"], json!({"effort": "medium"}));
+        assert_eq!(body["model"], "grok-5-beta");
+        assert_eq!(body["reasoning"], json!({"effort": "max"}));
 
         let event = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"response-1\"}}\n\ndata: [DONE]\n\n";
         let response = format!(
@@ -283,14 +286,14 @@ async fn provider_posts_to_responses_and_collects_stream() {
         },
     )
     .unwrap();
-    let provider = XaiProvider::new_with_api_base("grok-4.5".into(), store, api_base).unwrap();
+    let provider = XaiProvider::new_with_api_base("grok-5-beta".into(), store, api_base).unwrap();
 
     let response = provider
         .complete_turn(ModelRequest {
             messages: &[Message::user_text("hello")],
             tools: &[],
             cancellation: Default::default(),
-            reasoning_level: ReasoningLevel::Medium,
+            reasoning_level: ReasoningLevel::Max,
             prompt_cache_key: None,
         })
         .await
