@@ -12,6 +12,7 @@ mod daemon_cli;
 mod daemon_start_report;
 mod detach;
 mod doctor_cli;
+mod extensions_cli;
 mod forge_cli;
 mod inline_rows;
 mod interactive;

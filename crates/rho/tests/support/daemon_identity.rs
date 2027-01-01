@@ -23,10 +23,11 @@ use super::{
 };
 
 /// Every variable that grants a workspace's project files.
-const TRUST: [(&str, &str); 4] = [
+const TRUST: [(&str, &str); 5] = [
     ("RHO_TRUST_PROJECT_HOOKS", "1"),
     ("RHO_TRUST_PROJECT_AGENTS", "1"),
     ("RHO_TRUST_PROJECT_PLUGINS", "1"),
+    ("RHO_TRUST_PROJECT_EXTENSIONS", "1"),
     ("RHO_TRUST_PROJECT_OPENAPI", "1"),
 ];
 

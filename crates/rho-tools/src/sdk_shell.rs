@@ -7,16 +7,17 @@ use rho_sdk::{
         ToolProgress, ToolSecurity,
     },
     CapabilityKind, CapabilityRequest, CapabilitySource, ProcessEnvironment, ProcessExecution,
-    ProcessInvocation, ProcessOutputLimits, ResolvedWorkspacePath, Workspace,
+    ProcessInvocation, ProcessOutputLimits, ResolvedWorkspacePath,
 };
 use serde_json::Value;
 
 use crate::{
     cancellation::RunCancellation,
     long_command::{HandOver, HandOverRule},
+    shell_command_hooks,
     shell_process::{ShellArgs, TIMED_OUT},
     tool::ToolError as AppToolError,
-    DEFAULT_MAX_OUTPUT_BYTES,
+    AfterCommand, CommandHooks, CommandInput, CommandResult, DEFAULT_MAX_OUTPUT_BYTES,
 };
 
 use super::{
@@ -34,6 +35,7 @@ pub struct ShellToolOptions {
     environment: crate::SharedProcessEnvironment,
     mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     host_terminals: Option<Arc<dyn crate::HostTerminals>>,
+    command_hooks: Option<Arc<dyn CommandHooks>>,
     rtk: Option<Rtk>,
     hand_over: Option<HandOverRule>,
 }
@@ -45,6 +47,7 @@ impl Default for ShellToolOptions {
             environment: ProcessEnvironment::InheritAll.into(),
             mutation_observer: None,
             host_terminals: None,
+            command_hooks: None,
             rtk: None,
             hand_over: None,
         }
@@ -93,6 +96,13 @@ impl ShellToolOptions {
         self
     }
 
+    /// Prepare each command before authorization and annotate its result.
+    /// When supplied, these hooks replace the built-in RTK integration.
+    pub fn command_hooks(mut self, hooks: Arc<dyn CommandHooks>) -> Self {
+        self.command_hooks = Some(hooks);
+        self
+    }
+
     /// Rewrite commands through [RTK](https://github.com/rtk-ai/rtk) when an
     /// `rtk` 0.23+ binary is on `PATH`. Off by default, and off for a
     /// command whose environment has `RTK_DISABLED=1` or that starts with it.
@@ -130,6 +140,7 @@ struct SdkShellTool {
     environment: crate::SharedProcessEnvironment,
     mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     host_terminals: Option<Arc<dyn crate::HostTerminals>>,
+    command_hooks: Option<Arc<dyn CommandHooks>>,
     rtk: Option<Rtk>,
     hand_over: Option<HandOverRule>,
 }
@@ -146,6 +157,7 @@ impl SdkShellTool {
                 .hand_over
                 .filter(|_| options.host_terminals.is_none()),
             host_terminals: options.host_terminals,
+            command_hooks: options.command_hooks,
             rtk: options.rtk,
         }
     }
@@ -159,6 +171,7 @@ impl SdkShellTool {
             mutation_observer: options.mutation_observer,
             // Host terminals run `bash` scripts; PowerShell stays local.
             host_terminals: None,
+            command_hooks: options.command_hooks,
             rtk: options.rtk,
             hand_over: options.hand_over,
         }
@@ -171,6 +184,7 @@ struct ShellPlan {
     title: Option<String>,
     execution: ProcessExecution,
     resolved_cwd: ResolvedWorkspacePath,
+    after: Option<Arc<dyn AfterCommand>>,
     /// Set when RTK changed the command, whose result may then need a note.
     rewrite: Option<Rewrite>,
     /// Written for `rtk discover` once the call returns.
@@ -178,19 +192,15 @@ struct ShellPlan {
 }
 
 impl ShellPlan {
-    /// Validates the call, then applies any RTK rewrite, so the approved
-    /// execution is the one that runs.
+    /// Prepare once: the execution approved here is the one that runs.
     async fn parse(
-        kind: ShellKind,
+        tool: &SdkShellTool,
         arguments: Value,
-        workspace: Option<&Workspace>,
-        max_output_bytes: usize,
-        environment: ProcessEnvironment,
-        rtk: Option<&Rtk>,
+        context: &ToolPreparationContext,
     ) -> Result<Self, ToolError> {
         let arguments = ShellArgs::parse(arguments).map_err(map_invalid_app_error)?;
         let timeout = arguments.timeout().map_err(map_invalid_app_error)?;
-        let workspace = workspace.ok_or_else(|| {
+        let workspace = context.workspace().ok_or_else(|| {
             ToolError::new(
                 ToolErrorKind::Execution,
                 "workspace is required for shell tools",
@@ -200,17 +210,33 @@ impl ShellPlan {
             .resolve_for_read(workspace.root())
             .map_err(|error| ToolError::new(ToolErrorKind::PolicyDenied, error.to_string()))?;
         let requested = arguments.command;
-        let Prepared {
-            command,
-            rewrite,
-            record,
-        } = match rtk {
-            Some(rtk) => {
-                rtk.prepare(requested.clone(), resolved_cwd.path(), &environment)
-                    .await
-            }
-            None => Prepared::unchanged(requested.clone()),
+        let environment = tool.environment.current();
+        let (command, after, rewrite, record) = if let Some(hooks) = &tool.command_hooks {
+            let plan = hooks
+                .before(CommandInput {
+                    text: requested.clone(),
+                    cwd: resolved_cwd.path().to_owned(),
+                    environment: environment.clone(),
+                    cancellation: context.cancellation().clone(),
+                })
+                .await;
+            (plan.text, Some(Arc::from(plan.after)), None, None)
+        } else {
+            let Prepared {
+                command,
+                rewrite,
+                record,
+            } = match &tool.rtk {
+                Some(rtk) => {
+                    rtk.prepare(requested.clone(), resolved_cwd.path(), &environment)
+                        .await
+                }
+                None => Prepared::unchanged(requested.clone()),
+            };
+            (command, None, rewrite, record)
         };
+        let changed = command != requested;
+        let max_output_bytes = tool.max_output_bytes;
         // The note goes on top of a result that is already cut to size.
         let max_output_bytes = match rewrite {
             Some(_) => max_output_bytes.saturating_sub(note::MAX_BYTES).max(1),
@@ -218,12 +244,12 @@ impl ShellPlan {
         };
         let execution = ProcessExecution::new(
             resolved_cwd.path(),
-            kind.invocation(command),
+            tool.kind.invocation(command),
             environment,
             ProcessOutputLimits::new(max_output_bytes, timeout),
         );
         // Hooks see what the model asked for next to what runs.
-        let execution = if rewrite.is_some() {
+        let execution = if changed {
             execution.with_requested_command(requested.clone())
         } else {
             execution
@@ -233,6 +259,7 @@ impl ShellPlan {
             requested,
             execution,
             resolved_cwd,
+            after,
             rewrite,
             discover_record: record,
         })
@@ -260,6 +287,7 @@ impl ShellPlan {
             requested,
             execution,
             resolved_cwd,
+            after,
             rewrite,
             discover_record,
         } = self;
@@ -273,7 +301,7 @@ impl ShellPlan {
             .revalidate(&resolved_cwd)
             .map_err(|error| ToolError::new(ToolErrorKind::PolicyDenied, error.to_string()))?;
         let max_output_bytes = execution.output_limits().max_output_bytes();
-        let mut metadata = ToolMetadata::new().operation(OperationKind::Execute);
+        let metadata = ToolMetadata::new().operation(OperationKind::Execute);
         // Only `bash` runs in host terminals; there it must, see `host_command`.
         let hosted = match (kind, host_terminals) {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -284,24 +312,22 @@ impl ShellPlan {
             _ => None,
         };
         let run = match hosted {
-            Some((terminals, command)) => {
-                let (run, terminal) = crate::host_terminals::run(
-                    terminals,
-                    command,
-                    execution.output_limits().timeout(),
-                    context.cancellation(),
-                    context.progress(),
-                )
-                .await
-                .map_err(|error| timeout_noted(map_app_error(error), rewrite.as_ref()))?;
-                metadata = metadata.host_terminal(terminal);
-                run
-            }
+            Some((terminals, command)) => crate::host_terminals::run(
+                terminals,
+                command,
+                execution.output_limits().timeout(),
+                context.cancellation(),
+                context.progress(),
+            )
+            .await
+            .map(|(run, terminal)| (run, metadata.host_terminal(terminal)))
+            .map_err(map_app_error),
             None => {
                 let hand_over = hand_over.map(|rule| HandOver {
                     rule,
                     command: requested,
                     title,
+                    after: after.clone(),
                     // Its end isn't known yet, nor is all of its output.
                     note: rewrite
                         .as_ref()
@@ -309,7 +335,19 @@ impl ShellPlan {
                 });
                 execute_with_progress(kind, execution, hand_over, context)
                     .await
-                    .map_err(|error| timeout_noted(error, rewrite.as_ref()))?
+                    .map(|run| (run, metadata))
+            }
+        };
+        let (run, metadata) = match run {
+            Ok(run) => run,
+            Err(error) => {
+                return Err(timeout_noted(
+                    error,
+                    rewrite.as_ref(),
+                    after.as_deref(),
+                    max_output_bytes,
+                )
+                .await)
             }
         };
         if let Some(record) = discover_record {
@@ -321,10 +359,28 @@ impl ShellPlan {
         }
         // Taken before `limit_data`, which may drop the structured view.
         let process = run.data().and_then(|outcome| outcome.process.clone());
+        // Handover already ran the callback so the host could take the same notes.
+        let notes = match (after, &process) {
+            (Some(after), Some(_)) => {
+                shell_command_hooks::notes(
+                    after.as_ref(),
+                    CommandResult {
+                        output_bytes: run.text().len(),
+                        failed: run.is_failure(),
+                        finished: true,
+                    },
+                    max_output_bytes,
+                )
+                .await
+            }
+            _ => None,
+        };
         let note = rewrite.and_then(|rewrite| rewrite.note(process.as_ref()));
         let mut output = run
             .limit_data(max_output_bytes)?
-            .map_text(|text| note::on_top(note, text))
+            .map_text(|text| {
+                shell_command_hooks::on_top(notes, note::on_top(note, text), max_output_bytes)
+            })
             .into_tool_output(metadata)?;
         if let Some(process) = process {
             output = output.with_process_result(process);
@@ -423,15 +479,7 @@ impl Tool for SdkShellTool {
                 return Err(ToolError::cancelled());
             }
             let metadata = self.start_metadata(invocation.arguments());
-            let plan = ShellPlan::parse(
-                self.kind,
-                invocation.into_arguments(),
-                context.workspace(),
-                self.max_output_bytes,
-                self.environment.current(),
-                self.rtk.as_ref(),
-            )
-            .await?;
+            let plan = ShellPlan::parse(self, invocation.into_arguments(), &context).await?;
             Ok(PreparedToolInvocation::exclusive_with_capabilities(
                 [plan.capability(self.kind)],
                 metadata,
@@ -459,9 +507,29 @@ impl Tool for SdkShellTool {
 
 /// A timeout with the note its partial output needs. Other errors hold none.
 // NEXT_MAJOR(rho-tools): add a TimedOut variant to tool::ToolError and match it here instead of the text.
-fn timeout_noted(error: ToolError, rewrite: Option<&Rewrite>) -> ToolError {
+async fn timeout_noted(
+    error: ToolError,
+    rewrite: Option<&Rewrite>,
+    after: Option<&dyn AfterCommand>,
+    max_output_bytes: usize,
+) -> ToolError {
     if !error.message().starts_with(TIMED_OUT) {
         return error;
+    }
+    if let Some(after) = after {
+        let notes = shell_command_hooks::notes(
+            after,
+            CommandResult {
+                output_bytes: error.message().len(),
+                failed: true,
+                finished: false,
+            },
+            max_output_bytes,
+        )
+        .await;
+        let message =
+            shell_command_hooks::on_top(notes, error.message().to_owned(), max_output_bytes);
+        return ToolError::new(error.kind(), message);
     }
     let note = rewrite.and_then(|rewrite| rewrite.note(/*finished*/ None));
     let message = note::on_top(note, error.message().to_owned());

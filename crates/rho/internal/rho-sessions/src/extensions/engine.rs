@@ -1,0 +1,231 @@
+use super::{log, run, Definition};
+use crate::{starlark_json::to_json_text, starlark_limits::EngineLimits};
+use anyhow::{ensure, Context, Result};
+use rho_sdk::ProcessEnvironment;
+use rho_tools::{CommandInput, CommandResult};
+use starlark::{
+    any::ProvidesStaticType,
+    environment::{FrozenModule, Globals, GlobalsBuilder, Module},
+    eval::Evaluator,
+    starlark_module,
+    syntax::AstModule,
+    values::{
+        dict::{AllocDict, DictRef},
+        list::ListRef,
+        none::NoneType,
+        structs::AllocStruct,
+        tuple::TupleRef,
+        Value,
+    },
+};
+use std::{
+    sync::{Arc, LazyLock},
+    time::{Duration, Instant},
+};
+
+// Same tripwire as the rewrite hook: RTK 1.1 took 29–42 ms per invocation.
+pub(super) const DEADLINE: Duration = Duration::from_secs(2);
+static GLOBALS: LazyLock<Globals> = LazyLock::new(|| GlobalsBuilder::standard().with(api).build());
+
+pub(super) struct Loaded {
+    definition: Definition,
+    module: FrozenModule,
+}
+
+#[derive(ProvidesStaticType)]
+struct Call {
+    input: Arc<CommandInput>,
+    script: Arc<Loaded>,
+    deadline: Instant,
+    result: Option<CommandResult>,
+}
+
+fn guest<'a>(eval: &'a Evaluator<'_, '_, '_>) -> Result<&'a Call> {
+    eval.extra
+        .and_then(|v| v.downcast_ref::<Call>())
+        .context("only a callback can use this function")
+}
+
+#[starlark_module]
+fn api(builder: &mut GlobalsBuilder) {
+    fn extension<'v>(
+        #[starlark(kwargs)] fields: DictRef<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let _ = fields;
+        ensure!(
+            eval.extra.is_none(),
+            "extension() must come first in the file"
+        );
+        Ok(NoneType)
+    }
+    fn change<'v>(text: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
+        Ok(eval.heap().alloc(("change", text)))
+    }
+    fn note<'v>(text: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
+        Ok(eval.heap().alloc(("note", text)))
+    }
+    fn run<'v>(
+        argv: Value<'v>,
+        timeout: i32,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        let call = guest(eval)?;
+        let argv = ListRef::from_value(argv)
+            .context("run needs an argument list")?
+            .iter()
+            .map(|arg| arg.unpack_str().context("expected a string argument"))
+            .collect::<Result<Vec<_>>>()?;
+        let program = argv.first().context("missing program name")?;
+        ensure!(
+            call.script
+                .definition
+                .runs
+                .iter()
+                .any(|name| name == program),
+            "{program} is not in runs"
+        );
+        ensure!(
+            timeout > 0 && timeout as u64 <= DEADLINE.as_secs(),
+            "timeout must be positive and at most {} s, got {timeout}",
+            DEADLINE.as_secs()
+        );
+        let remaining = call.deadline.saturating_duration_since(Instant::now());
+        ensure!(!remaining.is_zero(), "extension deadline exceeded");
+        let input = &call.input;
+        let (code, out) = tokio::runtime::Handle::current().block_on(run::run(
+            argv.into_iter().map(str::to_owned).collect(),
+            &input.cwd,
+            &input.environment,
+            remaining.min(Duration::from_secs(timeout as u64)),
+            &input.cancellation,
+        ))?;
+        let heap = eval.heap();
+        Ok(heap.alloc(AllocStruct([
+            ("code", heap.alloc(code)),
+            ("out", heap.alloc(out)),
+        ])))
+    }
+    fn append_log<'v>(
+        directory: &str,
+        records: Value<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let call = guest(eval)?;
+        ensure!(call.result.is_some(), "append_log needs after_command");
+        let root = call.script.definition.log_root(&call.input.environment)?;
+        let mut text = String::new();
+        let limit = EngineLimits::default().max_heap_bytes;
+        for value in ListRef::from_value(records)
+            .context("expected a list of log records")?
+            .iter()
+        {
+            text.push_str(&to_json_text(value, limit.saturating_sub(text.len()))?);
+            text.push('\n');
+        }
+        log::append(&root, directory, &text)?;
+        Ok(NoneType)
+    }
+}
+
+fn bound(eval: &mut Evaluator<'_, '_, '_>) -> Result<()> {
+    let limits = EngineLimits::default();
+    eval.set_max_tick_count(limits.max_ticks)?;
+    eval.set_max_heap_size(limits.max_heap_bytes)?;
+    eval.set_max_callstack_size(limits.max_callstack)?;
+    Ok(())
+}
+
+impl Loaded {
+    pub fn load(ast: AstModule, definition: Definition) -> Result<Self> {
+        let module = Module::with_temp_heap(|module| -> Result<_> {
+            let deadline = Instant::now() + DEADLINE;
+            {
+                let mut eval = Evaluator::new(&module);
+                bound(&mut eval)?;
+                eval.set_check_cancelled(Box::new(move || Instant::now() >= deadline));
+                eval.eval_module(ast, &GLOBALS)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }
+            module.freeze().map_err(|e| anyhow::anyhow!("{e:?}"))
+        })?;
+        Ok(Self { definition, module })
+    }
+
+    pub fn invoke(
+        self: &Arc<Self>,
+        input: Arc<CommandInput>,
+        text: &str,
+        changed: bool,
+        result: Option<CommandResult>,
+    ) -> Result<Option<String>> {
+        let (name, expected) = if result.is_some() {
+            ("after_command", "note")
+        } else {
+            ("before_command", "change")
+        };
+        let Some(function) = self.module.get_option(name)? else {
+            return Ok(None);
+        };
+        let call = Call {
+            input,
+            script: self.clone(),
+            deadline: Instant::now() + DEADLINE,
+            result,
+        };
+        Module::with_temp_heap(|module| {
+            let mut eval = Evaluator::new(&module);
+            bound(&mut eval)?;
+            eval.extra = Some(&call);
+            eval.set_check_cancelled(Box::new(|| {
+                call.input.cancellation.is_cancelled() || Instant::now() >= call.deadline
+            }));
+            let h = module.heap();
+            let env = &call.input.environment;
+            let vars = match env {
+                ProcessEnvironment::Explicit { variables } => h.alloc(AllocDict(variables.iter())),
+                _ => h.alloc(AllocDict(std::env::vars_os().filter_map(|(k, _)| {
+                    let key = k.into_string().ok()?;
+                    let value = rho_tools::process_variable(env, &key)?.into_string().ok()?;
+                    Some((key, value))
+                }))),
+            };
+            let cmd = h.alloc(AllocStruct([
+                ("text", h.alloc(text)),
+                ("cwd", h.alloc(call.input.cwd.to_string_lossy().as_ref())),
+                ("env", vars),
+                ("changed", h.alloc(changed)),
+            ]));
+            let mut args = vec![cmd];
+            if let Some(r) = result {
+                args.push(h.alloc(AllocStruct([
+                    ("output_bytes", h.alloc(r.output_bytes as u64)),
+                    ("failed", h.alloc(r.failed)),
+                    ("finished", h.alloc(r.finished)),
+                    ("id", h.alloc(uuid::Uuid::new_v4().to_string())),
+                ])));
+            }
+            let value = eval
+                .eval_function(h.access_owned_frozen_value(&function), &args, &[])
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            if value.is_none() {
+                return Ok(None);
+            }
+            let tuple = TupleRef::from_value(value)
+                .with_context(|| format!("{name} must return {expected}(text) or None"))?;
+            let [tag, text] = tuple.content() else {
+                anyhow::bail!("expected {expected}(text)")
+            };
+            ensure!(
+                tag.unpack_str() == Some(expected),
+                "expected {expected}(text)"
+            );
+            let text = text.unpack_str().context("expected text")?;
+            ensure!(
+                !text.trim().is_empty() && !text.contains('\0'),
+                "invalid {expected} text"
+            );
+            Ok(Some(text.to_owned()))
+        })
+    }
+}

@@ -140,6 +140,68 @@ mod unix {
         );
     }
 
+    // Covers: a per-call rewrite runs twice or its notes leak into the card
+    // or structured output, especially when a large result fills the budget.
+    // Owner: shell tool adapter
+    #[tokio::test]
+    async fn command_hooks_annotate_only_model_text_once() {
+        use crate::{
+            AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
+        };
+
+        struct Rewrite;
+        impl CommandHooks for Rewrite {
+            fn before(&self, input: CommandInput) -> CommandFuture<'_, CommandPlan> {
+                Box::pin(async move {
+                    CommandPlan::new(format!("printf prefix; {}", input.text), Box::new(Self))
+                })
+            }
+        }
+        impl AfterCommand for Rewrite {
+            fn after(&self, result: CommandResult) -> CommandFuture<'_, Vec<String>> {
+                Box::pin(async move {
+                    assert!(result.finished && result.failed);
+                    vec!["first".into(), "second".into()]
+                })
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let budget = 512;
+        let host = ToolHost::builder()
+            .workspace(Workspace::new(root.path()).unwrap())
+            .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+            .tool(SdkShellTool::bash(
+                ShellToolOptions::new()
+                    .command_hooks(Arc::new(Rewrite))
+                    .max_output_bytes(budget),
+            ))
+            .build()
+            .unwrap();
+        for command in [
+            "printf end; exit 7",
+            "printf '%4096s' x; printf end; exit 7",
+        ] {
+            let output = host
+                .invoke(ToolHostCall::new("bash", json!({"command": command})))
+                .await
+                .unwrap();
+            let text = output.content();
+            assert!(text.len() <= budget, "{text}");
+            let bare = text.strip_prefix("[first]\n[second]\n").unwrap();
+            let card = crate::parse_shell_content(text);
+            assert_eq!(card, crate::parse_shell_content(bare));
+            assert_eq!(card.exit_code, Some(7));
+            assert!(
+                card.stdout.starts_with("prefix") && card.stdout.ends_with("end"),
+                "{text}"
+            );
+            if command == "printf end; exit 7" {
+                assert_eq!(output.structured_content().unwrap()["stdout"], "prefixend");
+            }
+        }
+    }
+
     // Covers: with RTK on, the shell must rewrite before authorization, so the
     // approved process is the rewritten one that runs, `before_tool_use` hooks
     // see both it and the command the model asked for (absent when nothing

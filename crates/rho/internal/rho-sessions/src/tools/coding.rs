@@ -18,6 +18,7 @@ pub(super) fn sdk_bundles(
     mutation_observer: Arc<dyn rho_tools::WorkspaceMutationObserver>,
     seen_files: rho_tools::SeenFiles,
     processes: Option<ProcessManager>,
+    command_hooks: Option<Arc<dyn rho_tools::CommandHooks>>,
 ) -> Vec<super::sdk_registry::StaticToolBundle> {
     use super::sdk_registry::StaticToolBundle;
     use rho_tools::CodingToolKind;
@@ -57,6 +58,10 @@ pub(super) fn sdk_bundles(
             .environment(process_environment)
             .mutation_observer(mutation_observer)
             .rtk(config.rtk);
+        let options = match command_hooks {
+            Some(hooks) => options.command_hooks(hooks),
+            None => options,
+        };
         let tool = rho_tools::shell_tool(match processes {
             Some(processes) => options.long_commands(HAND_OVER_AFTER, Arc::new(processes)),
             None => options,

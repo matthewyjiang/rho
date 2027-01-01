@@ -27,6 +27,7 @@ fn an_auto_started_daemon_keeps_only_allowed_variables() {
         ("RHO_TRUST_PROJECT_HOOKS", "1"),
         ("RHO_TRUST_PROJECT_AGENTS", "1"),
         ("RHO_TRUST_PROJECT_PLUGINS", "1"),
+        ("RHO_TRUST_PROJECT_EXTENSIONS", "1"),
         ("RHO_TRUST_PROJECT_OPENAPI", "1"),
         ("RHO_IN_HOOK", "1"),
         ("RHO_SESSION_DEPTH", "2"),

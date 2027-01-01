@@ -25,22 +25,7 @@ const CODEMODE_DIALECT: Dialect = Dialect {
     ..Dialect::Standard
 };
 
-#[derive(Debug, Clone)]
-pub(super) struct EngineLimits {
-    pub max_ticks: u64,
-    pub max_heap_bytes: usize,
-    pub max_callstack: usize,
-}
-
-impl Default for EngineLimits {
-    fn default() -> Self {
-        Self {
-            max_ticks: 100_000,
-            max_heap_bytes: 8 * 1024 * 1024,
-            max_callstack: 64,
-        }
-    }
-}
+pub(super) use crate::starlark_limits::EngineLimits;
 
 /// Structured result of one script. The model receives only the text from
 /// [`format_engine_output`]; `calls` feeds the interactive card's header. The

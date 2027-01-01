@@ -38,8 +38,7 @@ pub struct LongCommand {
     /// What is left of the time the model gave it.
     pub timeout: Option<Duration>,
     pub output: LongCommandOutput,
-    /// What the agent must know of all of the output, to read with its end:
-    /// that `rtk` may have shortened it.
+    /// Model-only notes about the output, to read again with its end.
     pub note: Option<String>,
 }
 
@@ -68,6 +67,7 @@ pub(crate) struct HandOver {
     /// The command as the model wrote it.
     pub(crate) command: String,
     pub(crate) title: Option<String>,
+    pub(crate) after: Option<Arc<dyn crate::AfterCommand>>,
     /// See [`LongCommand::note`].
     pub(crate) note: Option<String>,
 }

@@ -38,6 +38,7 @@ use super::{
 
 #[derive(Clone)]
 pub struct ToolSetOptions {
+    pub(crate) command_hooks: Option<Arc<dyn rho_tools::CommandHooks>>,
     capabilities: AgentCapabilities,
     /// Those of `capabilities` reached only through `codemode`.
     scripts_only: AgentCapabilities,
@@ -68,6 +69,7 @@ impl ToolSetOptions {
         Self {
             capabilities,
             scripts_only: AgentCapabilities::default(),
+            command_hooks: None,
             advisor: None,
             delegation: None,
             workflow: None,
@@ -329,6 +331,7 @@ impl AppToolSet {
         options: ToolSetOptions,
     ) -> Self {
         let ToolSetOptions {
+            command_hooks,
             capabilities,
             scripts_only,
             advisor,
@@ -376,6 +379,7 @@ impl AppToolSet {
             tool_set.checkpoint_tracker.clone(),
             tool_set.seen_files.clone(),
             tool_set.processes.clone(),
+            command_hooks,
         ) {
             tool_set.add_bundle(bundle);
         }

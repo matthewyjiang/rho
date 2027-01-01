@@ -10,6 +10,8 @@ use rho_other_agents::permission::{PermissionMode, PermissionModeParseError};
 mod bot;
 #[path = "cli_daemon.rs"]
 mod daemon;
+#[path = "cli_extensions.rs"]
+mod extensions;
 #[path = "cli_forge.rs"]
 mod forge;
 #[path = "cli_machines.rs"]
@@ -27,6 +29,7 @@ pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
     DaemonServiceCommand, DaemonTokenCommand, ProxyMonitorCommand,
 };
+pub use extensions::ExtensionsCommand;
 pub use forge::ForgeCommand;
 pub use machines::{MachinesCommand, SyncCommand, VouchSetting};
 pub use mcp::{
@@ -393,6 +396,11 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
     Mcp {
         #[command(subcommand)]
         command: McpCommand,
+    },
+    /// Manage local extensions. Extensions are disabled by default.
+    Extensions {
+        #[command(subcommand)]
+        command: ExtensionsCommand,
     },
     /// List, inspect, install, and activate local Agent Plugin packages.
     Plugins {
