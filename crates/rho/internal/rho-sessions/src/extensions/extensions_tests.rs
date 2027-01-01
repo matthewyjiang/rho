@@ -83,7 +83,7 @@ async fn project_grants_bind_path_and_bytes_and_never_run_during_inspection() {
         .unwrap()
         .set_modified(before)
         .unwrap();
-    assert_eq!(entry().status, Status::Changed);
+    assert_eq!(entry().status, Status::CodeChanged);
     for count in [1, 0] {
         let output = invoke().await.unwrap();
         assert_eq!(output.process_result().unwrap().stdout(), "original");
@@ -227,7 +227,6 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
     // Replacing a grant must take effect even when its module is still cached.
     fs::write(&entry().grant, br#"["experimental-1",[],[]]"#).unwrap();
     assert_eq!(entry().status, Status::NeedsApproval);
-    assert!(matches!(entry().review, Some(super::Review::Unpinned)));
     let old = invoke().await.unwrap();
     assert_eq!(old.process_result().unwrap().stdout(), "first");
     assert!(old
@@ -252,7 +251,7 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
         .unwrap()
         .set_modified(previous)
         .unwrap();
-    assert!(matches!(entry().review, Some(super::Review::CodeChanged)));
+    assert_eq!(entry().status, Status::CodeChanged);
     let refused = invoke().await.unwrap();
     assert_eq!(refused.process_result().unwrap().stdout(), "first");
     assert_eq!(refused.presentation().presentation_notices().len(), 1);
@@ -286,10 +285,7 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
             invoke().await.unwrap().process_result().unwrap().stdout(),
             "first"
         );
-        assert!(matches!(
-            entry().review,
-            Some(super::Review::PermissionsChanged { .. })
-        ));
+        assert!(matches!(entry().status, Status::PermissionsChanged { .. }));
     }
 }
 

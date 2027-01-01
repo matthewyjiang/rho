@@ -10,13 +10,18 @@ pub(super) struct Grant {
     writes: Vec<String>,
 }
 
-pub enum Review {
+#[derive(Debug, PartialEq, Eq)]
+pub enum Status {
+    Disabled,
+    Enabled,
+    NeedsApproval,
+    /// An earlier project grant recorded only a digest, not permissions.
+    Changed,
     CodeChanged,
     PermissionsChanged {
         runs: Vec<String>,
         writes: Vec<String>,
     },
-    Unpinned,
 }
 
 impl Grant {
@@ -28,9 +33,9 @@ impl Grant {
         }
     }
 
+    /// Only exact grants can authorize execution. Early project grants were
+    /// raw digests. Early user grants compared permissions, not source.
     pub fn approved_digest(scope: Scope, bytes: &[u8]) -> Option<[u8; 32]> {
-        // Earlier project grants were the raw digest; user grants were not
-        // bound to source and must never authorize a command.
         if matches!(scope, Scope::Project) && bytes.len() == 32 {
             return bytes.try_into().ok();
         }
@@ -39,23 +44,28 @@ impl Grant {
             .map(|grant| grant.digest)
     }
 
-    pub fn review(bytes: &[u8], definition: &Definition) -> Review {
+    pub fn status(scope: Scope, bytes: &[u8], digest: [u8; 32], definition: &Definition) -> Status {
+        let approved = Self::approved_digest(scope, bytes);
+        if approved == Some(digest) {
+            return Status::Enabled;
+        }
         let (runs, writes) = if let Ok(grant) = serde_json::from_slice::<Self>(bytes) {
             (grant.runs, grant.writes)
         } else if let Ok((_, runs, writes)) =
             serde_json::from_slice::<(String, Vec<String>, Vec<String>)>(bytes)
         {
-            if runs == definition.runs && writes == definition.writes {
-                return Review::Unpinned;
-            }
             (runs, writes)
+        } else if approved.is_some() {
+            return Status::Changed;
         } else {
-            return Review::Unpinned;
+            return Status::NeedsApproval;
         };
-        if runs == definition.runs && writes == definition.writes {
-            Review::CodeChanged
+        if runs != definition.runs || writes != definition.writes {
+            Status::PermissionsChanged { runs, writes }
+        } else if approved.is_some() {
+            Status::CodeChanged
         } else {
-            Review::PermissionsChanged { runs, writes }
+            Status::NeedsApproval
         }
     }
 }

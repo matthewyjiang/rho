@@ -1,7 +1,7 @@
 use std::io::{self, IsTerminal, Write};
 
 use anyhow::{ensure, Context, Result};
-use rho_sessions::extensions::{check, inventory, set_enabled, Entry, Review};
+use rho_sessions::extensions::{check, inventory, set_enabled, Entry, Status};
 
 use crate::cli::ExtensionsCommand;
 
@@ -42,14 +42,14 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
         ExtensionsCommand::Enable { id, yes } => {
             let entry = find(id)?;
             overview(&mut out, &entry)?;
-            match &entry.review {
-                Some(Review::CodeChanged) => writeln!(out, "Code changed, permissions unchanged")?,
-                Some(Review::PermissionsChanged { runs, writes }) => {
+            match &entry.status {
+                Status::CodeChanged => writeln!(out, "Code changed, permissions unchanged")?,
+                Status::PermissionsChanged { runs, writes } => {
                     writeln!(out, "Previously allowed programs: {runs:?}")?;
                     writeln!(out, "Previously allowed log folders: {writes:?}")?;
                 }
-                Some(Review::Unpinned) => writeln!(out, "Enable again to approve this exact file")?,
-                None => {}
+                Status::NeedsApproval => writeln!(out, "Enable again to approve this exact file")?,
+                Status::Enabled | Status::Disabled | Status::Changed => {}
             }
             out.flush()?;
             if !yes {
@@ -76,10 +76,12 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
 
 fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
     let status = match entry.status {
-        rho_sessions::extensions::Status::Enabled => "enabled",
-        rho_sessions::extensions::Status::Disabled => "disabled",
-        rho_sessions::extensions::Status::NeedsApproval => "needs approval again",
-        rho_sessions::extensions::Status::Changed => "changed since you enabled it",
+        Status::Enabled => "enabled",
+        Status::Disabled => "disabled",
+        Status::NeedsApproval => "needs approval again",
+        Status::Changed | Status::CodeChanged | Status::PermissionsChanged { .. } => {
+            "changed since you enabled it"
+        }
     };
     // A project's declaration can contain terminal controls or fake prompt lines.
     writeln!(out, "{} ({status})", entry.id.escape_debug())?;

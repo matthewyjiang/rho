@@ -13,8 +13,8 @@ use anyhow::Result;
 pub use check::{check, Sample};
 pub use definition::Definition;
 use engine::{Loaded, DEADLINE};
-pub use grant::Review;
-pub use inventory::{inventory, set_enabled, Entry, Status};
+pub use grant::Status;
+pub use inventory::{inventory, set_enabled, Entry};
 use rho_tools::{
     AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
 };

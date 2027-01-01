@@ -1,6 +1,6 @@
 //! Only the user home can grant execution. A project's own files are never
 //! evidence of approval, even if they include a copy of another home's grant.
-use super::{grant::Grant, Definition, Review, Source};
+use super::{grant::Grant, Definition, Source, Status};
 use crate::workspace::known_project_root;
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
@@ -13,14 +13,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status {
-    Disabled,
-    Enabled,
-    Changed,
-    NeedsApproval,
-}
-
 #[derive(Clone, Copy)]
 pub(super) enum Scope {
     User,
@@ -32,7 +24,6 @@ pub struct Entry {
     pub path: PathBuf,
     pub status: Status,
     pub definition: Option<Definition>,
-    pub review: Option<Review>,
     pub pending: Vec<String>,
     pub error: Option<String>,
     pub(super) grant: PathBuf,
@@ -51,27 +42,20 @@ pub(super) fn inspect(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
             continue;
         }
         let grant = fs::read(&entry.grant).ok();
-        let approved = grant
-            .as_deref()
-            .and_then(|bytes| Grant::approved_digest(entry.scope, bytes));
-        entry.status = match (&grant, approved) {
-            (None, _) => Status::Disabled,
-            (Some(_), None) => Status::NeedsApproval,
-            (Some(_), Some(_)) => Status::Changed,
-        };
         match entry.read() {
             Ok((digest, definition)) => {
                 if let Some(bytes) = grant {
-                    if approved == Some(digest) {
-                        entry.status = Status::Enabled;
-                    } else {
-                        entry.review = Some(Grant::review(&bytes, &definition));
-                    }
+                    entry.status = Grant::status(entry.scope, &bytes, digest, &definition);
                 }
                 entry.reviewed = Some(digest);
                 entry.definition = Some(definition);
             }
-            Err(error) => entry.error = Some(error.to_string()),
+            Err(error) => {
+                if grant.is_some() {
+                    entry.status = Status::NeedsApproval;
+                }
+                entry.error = Some(error.to_string());
+            }
         }
     }
     Ok(entries)
@@ -258,7 +242,6 @@ impl Roots {
                     path: script,
                     status: Status::Disabled,
                     definition: None,
-                    review: None,
                     pending,
                     error,
                     grant,
