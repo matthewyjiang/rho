@@ -24,7 +24,7 @@ use crate::{
     prompt::model_prompts::ModelPromptProblem,
     session::{
         read_saved_tree,
-        tree::{NodeId, SessionTreeItem},
+        tree::{DisplayRowOrigin, MessageKey, NodeId, ProjectedMessage, SessionTreeItem},
         workspace_checkpoint::WorkspaceCheckpointSummary,
         KeptByAgent, Session as StoredSession, TreeReader,
     },
@@ -75,6 +75,18 @@ impl SavedTree {
     /// Reads `stored` from now on, which the session's first save made.
     pub(super) fn saved_as(&self, stored: &StoredSession) {
         self.0.get_or_init(|| TreeReader::of(stored));
+    }
+
+    /// The saved prefix of a running turn, ending before a known model reply.
+    pub async fn before_reply(
+        &self,
+        after: Option<DisplayRowOrigin>,
+        reply: MessageKey,
+    ) -> anyhow::Result<Option<Vec<ProjectedMessage>>> {
+        let Some(reader) = self.0.get().cloned() else {
+            return Ok(None);
+        };
+        tokio::task::spawn_blocking(move || reader.before_reply(after.as_ref(), &reply)).await?
     }
 
     /// The tree, one row for each prompt, each with the workspace

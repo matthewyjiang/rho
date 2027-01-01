@@ -70,7 +70,7 @@ pub use plan::SentPlan;
 pub use replay::row_locations;
 pub use replay::{
     newest_fitting, past_turn_end, row_user_message_id, Boundary, NewestTurns, OwedSurfaces,
-    SavedSurfaces, SavedTranscript, SavedTurn, WholeSurfaces,
+    ReplayTools, SavedSurfaces, SavedTranscript, SavedTurn, WholeSurfaces,
 };
 pub use script_surfaces::{ScriptSurface, ScriptSurfaceState, ScriptSurfaces};
 pub use tools::{Link, LinkSources};
