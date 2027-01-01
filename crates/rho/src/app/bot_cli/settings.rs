@@ -1,5 +1,6 @@
 //! The settings pages keep one selected bot. Each page rereads its values after an edit.
 
+use super::super::inline_rows::{pick, ConfigChoice};
 use anyhow::Context as _;
 use clap::ValueEnum as _;
 use rho_other_agents::permission::PermissionMode;
@@ -8,7 +9,6 @@ use rho_protocol::{
     PermissionMode as Wire, SessionId, SessionListParams,
 };
 use rho_sessions::agent::LEAD_AGENT_ID;
-use rho_tui::{pick_config, ConfigChoice};
 use std::{collections::BTreeSet, path::PathBuf};
 
 use super::{
@@ -29,19 +29,6 @@ fn value(label: &str, current: impl Into<String>) -> ConfigChoice {
         value: Some(current.into()),
         ..row(label)
     }
-}
-
-async fn pick<T>(
-    title: &str,
-    choices: Vec<(ConfigChoice, T)>,
-    current: &mut usize,
-) -> anyhow::Result<Option<T>> {
-    let (rows, mut actions): (Vec<_>, Vec<_>) = choices.into_iter().unzip();
-    let Some(index) = pick_config(title, rows, *current).await? else {
-        return Ok(None);
-    };
-    *current = index;
-    Ok(Some(actions.swap_remove(index)))
 }
 
 enum Setting {
@@ -124,7 +111,7 @@ pub(super) async fn run(
                 } else {
                     "Connect Discord"
                 };
-                if pick_config("Discord", vec![row(action)], /*selected*/ 0)
+                if pick("Discord", vec![(row(action), ())], &mut 0)
                     .await?
                     .is_none()
                 {

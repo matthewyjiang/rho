@@ -193,6 +193,7 @@ pub(super) const SETTINGS: Scenario = Scenario::new(
             text: "Ask before posting",
             timeout: STARTUP,
         },
+        Step::Phase("back"),
         Step::Key(Key::Esc),
         Step::WaitText {
             text: "embot · Settings",

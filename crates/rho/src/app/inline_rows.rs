@@ -1,5 +1,4 @@
-//! Rows to choose from in the middle of a command's output, with the arrow
-//! keys.
+//! Terminal choices for commands: a settings page or rows inline with their output.
 
 use std::io::{self, Write as _};
 
@@ -13,7 +12,22 @@ use crossterm::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use rho_tui::InlinePromptInput;
+pub(super) use rho_tui::ConfigChoice;
+use rho_tui::{pick_config, InlinePromptInput};
+
+/// Open a config page and keep its selection when returning from a nested page.
+pub(super) async fn pick<T>(
+    title: &str,
+    choices: Vec<(ConfigChoice, T)>,
+    current: &mut usize,
+) -> anyhow::Result<Option<T>> {
+    let (rows, mut actions): (Vec<_>, Vec<_>) = choices.into_iter().unzip();
+    let Some(index) = pick_config(title, rows, *current).await? else {
+        return Ok(None);
+    };
+    *current = index;
+    Ok(Some(actions.swap_remove(index)))
+}
 
 /// Which way a row is turned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
