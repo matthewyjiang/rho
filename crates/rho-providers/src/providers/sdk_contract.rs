@@ -157,6 +157,11 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
                     "provider reported a temporary failure".to_string(),
                     Retryability::Retryable,
                 ),
+                crate::model::ProviderReportedErrorKind::InvalidResponse if error_type == "invalid_request_error" => (
+                    ProviderErrorKind::Other,
+                    "provider rejected the request".to_string(),
+                    Retryability::Permanent,
+                ),
                 crate::model::ProviderReportedErrorKind::InvalidResponse => (
                     ProviderErrorKind::InvalidResponse,
                     "provider reported an invalid response".to_string(),

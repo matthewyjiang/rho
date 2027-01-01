@@ -140,7 +140,7 @@ impl Sessions {
         // Under the turn lock, which every turn starts under: only a turn
         // takes a result, so one that waits now is this turn's to deliver.
         // A turn starting releases held results, so the hold is read here.
-        if session.wake_held() || !background.has_result() {
+        if slot.rejected || session.wake_held() || !background.has_result() {
             return None;
         }
         // A turn the restart interrupted continues first, here when its
@@ -342,3 +342,7 @@ pub(super) fn try_give_up(
     }
     gives_up
 }
+
+#[cfg(test)]
+#[path = "idle_wake_tests.rs"]
+mod tests;

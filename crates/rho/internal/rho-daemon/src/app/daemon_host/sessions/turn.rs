@@ -38,8 +38,8 @@ use rho_sessions::{
         session_commands::{self, CommandScope, PromptCommand},
         session_events::outcome,
         session_runtime::{
-            model_scoped_config, turn_error, CancelCause, SessionRuntime, Turn, TurnOutcome,
-            TurnStart, UnsavedCompaction, REASONING_DEADLINE_REACHED,
+            failure_kind, model_scoped_config, turn_error, CancelCause, SessionRuntime, Turn,
+            TurnOutcome, TurnStart, UnsavedCompaction, REASONING_DEADLINE_REACHED,
         },
     },
     config::Config,
@@ -387,7 +387,13 @@ impl TurnTask {
                 // The turn may have left new skills, prompts, or MCP prompts
                 // behind; clients see them before they see the turn end.
                 session.refresh_options(runtime, &available_auths(runtime.credentials()).await);
-                if !session.wake_held() {
+                if rejected_exchange(&ended) {
+                    // Unlike a client closing the session, don't let idle
+                    // unload stop work that hasn't finished yet.
+                    session.turn().rejected = true;
+                    session.background.set_held(true);
+                    session.mark_wake_given_up();
+                } else if !session.wake_held() {
                     wake::prompt_ended(&session, runtime, &stopping).await;
                 }
                 (
@@ -437,6 +443,34 @@ impl TurnTask {
             tokio::spawn(branches.read(ended, stopping));
         }
         end
+    }
+}
+
+/// A late result must not send a rejected exchange again. A malformed
+/// response can end SDK retries too, but a later turn may still succeed.
+fn rejected_exchange(ended: &anyhow::Result<Ran>) -> bool {
+    use rho_sdk::ProviderErrorKind;
+
+    match ended {
+        Ok(Ran::Completed(wire::TurnOutcome::Answered { stop, .. })) => {
+            *stop == wire::AnswerStop::Refusal
+        }
+        Ok(_) => false,
+        Err(error) => {
+            if failure_kind(error) == wire::TurnErrorKind::Authentication {
+                return true;
+            }
+            let provider = error
+                .chain()
+                .find_map(|cause| cause.downcast_ref::<rho_sdk::ProviderError>());
+            provider.is_some_and(|error| {
+                error.is_content_filtered()
+                    || matches!(
+                        error.kind(),
+                        ProviderErrorKind::ContextOverflow | ProviderErrorKind::Other
+                    ) && !error.is_retryable()
+            })
+        }
     }
 }
 

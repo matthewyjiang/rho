@@ -374,11 +374,7 @@ mod tests {
             ("api_error", ProviderErrorKind::Unavailable, true),
             ("rate_limit_error", ProviderErrorKind::RateLimit, true),
             ("timeout_error", ProviderErrorKind::Timeout, true),
-            (
-                "invalid_request_error",
-                ProviderErrorKind::InvalidResponse,
-                false,
-            ),
+            ("invalid_request_error", ProviderErrorKind::Other, false),
         ];
 
         for (error_type, expected_kind, retryable) in cases {
