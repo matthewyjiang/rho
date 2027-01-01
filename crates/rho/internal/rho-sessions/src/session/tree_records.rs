@@ -100,6 +100,9 @@ impl SessionTree {
     }
 
     pub(in crate::session) fn index_records(&mut self, path: &Path) {
+        if self.source.is_some() {
+            return;
+        }
         if self.order.last() != self.active_leaf_id.as_ref() {
             self.off_branch_metadata = self.newest_metadata().cloned();
         }
@@ -153,9 +156,22 @@ pub(in crate::session) struct RestorePlan {
     sources: HashMap<NodeId, Span>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Restore {
+    Header,
+    Model,
+}
+
 impl RestorePlan {
     pub(in crate::session) fn read(self) -> anyhow::Result<SessionSnapshot> {
-        let mut reader = RecordReader::default();
+        self.read_with(&mut RecordReader::default(), Restore::Model)
+    }
+
+    pub(super) fn read_with(
+        self,
+        reader: &mut RecordReader,
+        restore: Restore,
+    ) -> anyhow::Result<SessionSnapshot> {
         let mut replay = None;
         for (id, body) in self.records.into_iter().rev() {
             let mut read;
@@ -164,7 +180,9 @@ impl RestorePlan {
                 NodeBody::Stored { span, .. } => {
                     let path = self.path.as_deref().context("missing session file")?;
                     read = reader.read(path, span, &id)?;
-                    if let StoredStateTransition::SnapshotRefs(checkpoint) = &mut read.transition {
+                    if let (Restore::Model, StoredStateTransition::SnapshotRefs(checkpoint)) =
+                        (restore, &mut read.transition)
+                    {
                         checkpoint.resolved = Some(snapshot_refs::expand(
                             &checkpoint.snapshot,
                             checkpoint.history_len,
@@ -184,12 +202,23 @@ impl RestorePlan {
                 }
             };
             match value {
+                StoredStateTransition::SnapshotRefs(checkpoint) if restore == Restore::Header => {
+                    replay = Some(SnapshotReplay::new(&checkpoint.snapshot, Vec::new()));
+                }
                 StoredStateTransition::Snapshot { .. } | StoredStateTransition::SnapshotRefs(_) => {
                     let snapshot = value.restored_snapshot()?;
-                    replay = Some(SnapshotReplay::new(snapshot, snapshot.history().to_vec()));
+                    let history = match restore {
+                        Restore::Model => snapshot.history().to_vec(),
+                        Restore::Header => Vec::new(),
+                    };
+                    replay = Some(SnapshotReplay::new(snapshot, history));
                 }
                 StoredStateTransition::SnapshotDelta { delta } => {
-                    delta.apply(replay.as_mut().context("missing checkpoint")?)?;
+                    let replay = replay.as_mut().context("missing checkpoint")?;
+                    match restore {
+                        Restore::Model => delta.apply(replay)?,
+                        Restore::Header => delta.apply_header(&mut replay.header)?,
+                    };
                 }
             }
         }
@@ -198,13 +227,18 @@ impl RestorePlan {
 }
 
 #[derive(Default)]
-struct RecordReader {
+pub(super) struct RecordReader {
     file: Option<File>,
     bytes: Vec<u8>,
 }
 
 impl RecordReader {
-    fn read(&mut self, path: &Path, span: Span, id: &NodeId) -> anyhow::Result<super::SessionNode> {
+    pub(super) fn read(
+        &mut self,
+        path: &Path,
+        span: Span,
+        id: &NodeId,
+    ) -> anyhow::Result<super::SessionNode> {
         let bytes = &mut self.bytes;
         let file = match &mut self.file {
             Some(file) => file,

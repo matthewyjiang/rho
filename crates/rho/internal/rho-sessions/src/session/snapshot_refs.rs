@@ -35,69 +35,101 @@ pub(super) fn expand(
     runs: &[HistoryRun],
     mut source: impl FnMut(&NodeId) -> anyhow::Result<Vec<Message>>,
 ) -> anyhow::Result<SessionSnapshot> {
-    let mut sources = HashMap::new();
+    // Read a source once and keep only the runs we need, not every message
+    // from every checkpoint that contributed to this one.
+    let mut copied = HashMap::new();
+    for (id, group) in layout(inline.history().len(), history_len, runs)? {
+        let messages = source(id)?;
+        for run in group {
+            let range = run.range(messages.len())?;
+            copied.insert(run.at, messages[range].to_vec());
+        }
+    }
     let mut history = Vec::new();
     let mut rest = inline.history();
     for run in runs {
-        let Some((before, after)) = run
-            .at
-            .checked_sub(history.len())
-            .and_then(|gap| rest.split_at_checked(gap))
-        else {
-            anyhow::bail!("invalid snapshot history run at {}", run.at);
-        };
+        let (before, after) = rest.split_at(run.at - history.len());
         history.extend_from_slice(before);
+        history.extend(copied.remove(&run.at).expect("validated run"));
         rest = after;
-        let (messages, used) = match sources.entry(&run.source) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert((source(&run.source)?, 0))
-            }
-        };
-        anyhow::ensure!(
-            run.start >= *used,
-            "snapshot repeats messages from '{}'",
-            run.source
-        );
-        let Some(copy) = messages
-            .get(run.start..)
-            .and_then(|tail| tail.get(..run.count))
-            .filter(|slice| !slice.is_empty())
-        else {
-            anyhow::bail!(
-                "snapshot source '{}' has {} inline messages, cannot copy {} from {}",
-                run.source,
-                messages.len(),
-                run.count,
-                run.start
-            );
-        };
-        *used = run.start + run.count;
-        history.extend_from_slice(copy);
     }
     history.extend_from_slice(rest);
-    anyhow::ensure!(
-        history.len() == history_len,
-        "snapshot expects {history_len} messages, found {}",
-        history.len()
-    );
     Ok(SnapshotReplay::new(inline, history).into_snapshot())
 }
 
+/// Check ancestry and ranges without loading any source messages.
+pub(super) fn validate(
+    inline_len: usize,
+    history_len: usize,
+    runs: &[HistoryRun],
+    mut source_len: impl FnMut(&NodeId) -> anyhow::Result<usize>,
+) -> anyhow::Result<()> {
+    for (id, group) in layout(inline_len, history_len, runs)? {
+        let available = source_len(id)?;
+        for run in group {
+            run.range(available)?;
+        }
+    }
+    Ok(())
+}
+
+impl HistoryRun {
+    fn range(&self, available: usize) -> anyhow::Result<std::ops::Range<usize>> {
+        anyhow::ensure!(
+            self.count != 0
+                && self
+                    .start
+                    .checked_add(self.count)
+                    .is_some_and(|end| end <= available),
+            "snapshot source '{}' has {available} inline messages, cannot copy {} from {}",
+            self.source,
+            self.count,
+            self.start
+        );
+        Ok(self.start..self.start + self.count)
+    }
+}
+
+fn layout(
+    inline_len: usize,
+    history_len: usize,
+    runs: &[HistoryRun],
+) -> anyhow::Result<HashMap<&NodeId, Vec<&HistoryRun>>> {
+    let mut sources: HashMap<&NodeId, Vec<&HistoryRun>> = HashMap::new();
+    let mut len = inline_len;
+    let mut end = 0;
+    for run in runs {
+        anyhow::ensure!(
+            run.at >= end && run.at <= len,
+            "invalid snapshot history run at {}",
+            run.at
+        );
+        let group = sources.entry(&run.source).or_default();
+        if let Some(previous) = group.last() {
+            anyhow::ensure!(
+                run.start
+                    .checked_sub(previous.start)
+                    .is_some_and(|gap| gap >= previous.count),
+                "snapshot repeats messages from '{}'",
+                run.source
+            );
+        }
+        group.push(run);
+        len = len
+            .checked_add(run.count)
+            .ok_or_else(|| anyhow::anyhow!("snapshot history length overflow"))?;
+        end = run.at + run.count;
+    }
+    anyhow::ensure!(
+        len == history_len,
+        "snapshot expects {history_len} messages, found {len}"
+    );
+    Ok(sources)
+}
+
 impl SessionTree {
-    /// Reconstruct the origins of just the current model context, stopping at
-    /// the nearest checkpoint. Deltas already name their own inline tail.
-    pub(super) fn checkpoint(
-        &mut self,
-        snapshot: &SessionSnapshot,
-    ) -> anyhow::Result<StoredStateTransition> {
-        let full = || StoredStateTransition::Snapshot {
-            snapshot: Box::new(snapshot.clone()),
-        };
-        self.ensure_active_state()?;
-        let Some(parent) = self.active_leaf_id() else {
-            return Ok(full());
-        };
+    /// Inline locations in a validated model, without expanding any checkpoint.
+    pub(super) fn history_origins<'a>(&'a self, parent: &'a NodeId) -> Vec<(&'a NodeId, usize)> {
         let mut id = parent;
         let mut tail = Vec::new();
         let mut origins = loop {
@@ -124,6 +156,23 @@ impl SessionTree {
             }
         };
         origins.extend(tail.into_iter().rev());
+        origins
+    }
+
+    /// Reconstruct the origins of just the current model context, stopping at
+    /// the nearest checkpoint. Deltas already name their own inline tail.
+    pub(super) fn checkpoint(
+        &mut self,
+        snapshot: &SessionSnapshot,
+    ) -> anyhow::Result<StoredStateTransition> {
+        let full = || StoredStateTransition::Snapshot {
+            snapshot: Box::new(snapshot.clone()),
+        };
+        self.ensure_active_state()?;
+        let Some(parent) = self.active_leaf_id() else {
+            return Ok(full());
+        };
+        let origins = self.history_origins(parent);
         let mut runs: Vec<HistoryRun> = Vec::new();
         let mut inline = Vec::new();
         let previous = self.active_state().expect("materialized parent");

@@ -10,6 +10,8 @@ use rho_protocol::MessageOrigin;
 use rho_sdk::{CompactionState, Revision, SessionSnapshot};
 use serde::{Deserialize, Serialize};
 
+#[path = "tree_index.rs"]
+mod index;
 #[path = "tree_records.rs"]
 mod records;
 use records::NodeBody;
@@ -429,38 +431,17 @@ impl SessionTree {
     }
 
     pub(super) fn read(
-        mut reader: impl BufRead,
+        reader: impl BufRead,
         expected_session_id: Option<&str>,
-        mut visit: impl FnMut(&SessionEntry) -> anyhow::Result<()>,
+        visit: impl FnMut(&SessionEntry) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
         let mut tree = Self::default();
-        // Bytes: a save cut off within a character is no text yet.
-        let mut line = Vec::new();
-        let mut offset = 0;
-
-        loop {
-            line.clear();
-            if reader.read_until(b'\n', &mut line)? == 0 {
-                break;
-            }
-            let start = offset;
-            offset += line.len() as u64;
-            if line.trim_ascii().is_empty() {
-                continue;
-            }
-            let terminated = line.ends_with(b"\n");
-            let entry = match serde_json::from_slice::<SessionEntry>(&line) {
-                Ok(entry) => entry,
-                Err(error) if !terminated && error.is_eof() => break,
-                Err(error) => return Err(error.into()),
-            };
-            visit(&entry)?;
-            let inserted = matches!(entry, SessionEntry::Node { .. });
-            tree.apply_entry(entry, expected_session_id)?;
-            if inserted {
-                tree.note_record(Span::new(start, &line));
-            }
-        }
+        tree.scan(
+            reader,
+            expected_session_id,
+            visit,
+            Self::insert_explicit_node,
+        )?;
         tree.ensure_active_state()?;
         tree.validate_active_leaf()?;
         Ok(tree)
@@ -815,6 +796,7 @@ impl SessionTree {
         &mut self,
         entry: SessionEntry,
         expected_session_id: Option<&str>,
+        insert: impl FnOnce(&mut Self, SessionNode) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         if let Some(ts) = entry.active_at().and_then(parse_timestamp) {
             self.observe_timestamp(ts);
@@ -856,7 +838,7 @@ impl SessionTree {
             }
             SessionEntry::Node { node } => {
                 self.require_header("node")?;
-                self.insert_explicit_node(node)?;
+                insert(self, node)?;
             }
             SessionEntry::SetLeaf { target_id, .. } => {
                 self.require_header("set_leaf")?;
@@ -877,6 +859,16 @@ impl SessionTree {
         &self,
         snapshot: SessionSnapshot,
     ) -> anyhow::Result<PersistedSessionState> {
+        self.check_session(&snapshot)?;
+        Ok(PersistedSessionState {
+            model: snapshot.history().to_vec(),
+            revision: snapshot.revision(),
+            compaction: snapshot.compaction().clone(),
+            snapshot: Some(snapshot),
+        })
+    }
+
+    fn check_session(&self, snapshot: &SessionSnapshot) -> anyhow::Result<()> {
         let session_id = self
             .session_id
             .as_deref()
@@ -888,12 +880,7 @@ impl SessionTree {
                 session_id
             );
         }
-        Ok(PersistedSessionState {
-            model: snapshot.history().to_vec(),
-            revision: snapshot.revision(),
-            compaction: snapshot.compaction().clone(),
-            snapshot: Some(snapshot),
-        })
+        Ok(())
     }
 
     fn insert_restored_node(

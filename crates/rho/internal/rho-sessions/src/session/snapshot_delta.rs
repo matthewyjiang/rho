@@ -177,7 +177,13 @@ impl StoredSnapshotDelta {
     /// Validates even no-op deltas before appending. Returns whether any state
     /// changed, including provider, metadata and cache identity at equal revision.
     pub(super) fn apply(&self, replay: &mut SnapshotReplay) -> anyhow::Result<bool> {
-        let previous = &replay.header;
+        let changed = self.apply_header(&mut replay.header)?;
+        replay.history.extend_from_slice(&self.appended_history);
+        Ok(changed)
+    }
+
+    /// Validate and advance the header without retaining the appended messages.
+    pub(super) fn apply_header(&self, previous: &mut SessionSnapshot) -> anyhow::Result<bool> {
         if previous.session_id() != &self.session_id {
             anyhow::bail!(
                 "snapshot delta session id '{}' does not match base session id '{}'",
@@ -217,9 +223,8 @@ impl StoredSnapshotDelta {
         if let Some(prompt_cache_key) = &self.prompt_cache_key {
             snapshot = snapshot.with_prompt_cache_key(prompt_cache_key);
         }
-        let changed = snapshot != replay.header || !self.appended_history.is_empty();
-        replay.history.extend_from_slice(&self.appended_history);
-        replay.header = snapshot;
+        let changed = snapshot != *previous || !self.appended_history.is_empty();
+        *previous = snapshot;
         Ok(changed)
     }
 }

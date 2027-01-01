@@ -30,14 +30,34 @@ impl StoredStateTransition {
     }
 }
 
+impl super::NodeFacts {
+    pub(super) fn check_child(
+        &self,
+        node: &LoadedNode,
+        snapshot: &SessionSnapshot,
+        changed: bool,
+    ) -> anyhow::Result<()> {
+        if changed && snapshot.revision() <= self.revision {
+            anyhow::bail!(
+                "node '{}' changed state without advancing parent revision {}",
+                node.id,
+                self.revision
+            );
+        }
+        let compaction_changed = snapshot.compaction() != &self.compaction;
+        if compaction_changed != (node.kind == SessionNodeKind::Compaction) {
+            anyhow::bail!(
+                "node '{}' kind does not match its compaction state transition",
+                node.id
+            );
+        }
+        Ok(())
+    }
+}
+
 impl super::SessionTree {
     pub(super) fn insert_explicit_node(&mut self, mut node: SessionNode) -> anyhow::Result<()> {
-        if node.kind == SessionNodeKind::Commit && node.compaction_facts.is_some() {
-            anyhow::bail!("commit node '{}' cannot store compaction facts", node.id);
-        }
-        if node.parent_id.is_none() && !self.nodes.is_empty() {
-            anyhow::bail!("session node '{}' creates a disconnected root", node.id);
-        }
+        self.check_node(&node)?;
         // Before display rows and the active state copy the node's messages.
         self.share_with_parent(&mut node)?;
         let node = node.resolve_display(self.display_row_format())?;
@@ -46,9 +66,6 @@ impl super::SessionTree {
             node.transition.resident().expect("new node"),
         ) {
             (None, StoredStateTransition::Snapshot { snapshot }) => {
-                if node.kind == SessionNodeKind::Compaction {
-                    anyhow::bail!("root node '{}' cannot be a compaction", node.id);
-                }
                 self.state_from_snapshot(snapshot.as_ref().clone())?
             }
             (None, StoredStateTransition::SnapshotRefs(_)) => anyhow::bail!(
@@ -77,24 +94,29 @@ impl super::SessionTree {
                     .clone();
                 let snapshot = transition.restored_snapshot()?.clone();
                 let state_changed = snapshot != *self.parent_snapshot(parent_id)?;
-                if state_changed && snapshot.revision() <= parent_facts.revision {
-                    anyhow::bail!(
-                        "node '{}' changed state without advancing parent revision {}",
-                        node.id,
-                        parent_facts.revision
-                    );
-                }
-                let compaction_changed = snapshot.compaction() != &parent_facts.compaction;
-                if compaction_changed != (node.kind == SessionNodeKind::Compaction) {
-                    anyhow::bail!(
-                        "node '{}' kind does not match its compaction state transition",
-                        node.id
-                    );
-                }
+                parent_facts.check_child(&node, &snapshot, state_changed)?;
                 self.state_from_snapshot(snapshot)?
             }
         };
         self.insert_restored_node(node, state)
+    }
+
+    pub(super) fn check_node(&self, node: &SessionNode) -> anyhow::Result<()> {
+        if node.kind == SessionNodeKind::Commit && node.compaction_facts.is_some() {
+            anyhow::bail!("commit node '{}' cannot store compaction facts", node.id);
+        }
+        if node.parent_id.is_none() && !self.nodes.is_empty() {
+            anyhow::bail!("session node '{}' creates a disconnected root", node.id);
+        }
+        if node.kind == SessionNodeKind::Compaction {
+            if node.parent_id.is_none() {
+                anyhow::bail!("root node '{}' cannot be a compaction", node.id);
+            }
+            if matches!(node.transition, StoredStateTransition::SnapshotDelta { .. }) {
+                anyhow::bail!("compaction node '{}' must store a full snapshot", node.id);
+            }
+        }
+        Ok(())
     }
 
     /// Lets `node` share the memory of what it repeats from its parent. Read
@@ -149,6 +171,16 @@ impl super::SessionTree {
         history_len: usize,
         runs: &[HistoryRun],
     ) -> anyhow::Result<SessionSnapshot> {
+        let source = self.checkpoint_sources(parent)?;
+        snapshot_refs::expand(snapshot, history_len, runs, |id| {
+            Ok(source(id)?.transition().model_messages().to_vec())
+        })
+    }
+
+    pub(super) fn checkpoint_sources<'a>(
+        &'a self,
+        parent: &NodeId,
+    ) -> anyhow::Result<impl Fn(&NodeId) -> anyhow::Result<&'a super::RestoredNode> + 'a> {
         // On a straight line ending at the parent every prior node is an
         // ancestor. A rewind can create the first branch, so check the tip too.
         let linear = self.branch_count == 0 && self.order.last() == Some(parent);
@@ -162,16 +194,14 @@ impl super::SessionTree {
                     .collect::<HashSet<_>>(),
             )
         };
-        snapshot_refs::expand(snapshot, history_len, runs, |id| {
-            let source = self
-                .node(id)
+        Ok(move |id| {
+            self.node(id)
                 .filter(|_| ancestors.as_ref().is_none_or(|path| path.contains(id)))
                 .ok_or_else(|| {
                     anyhow::anyhow!(
                         "snapshot source '{id}' is missing or not an ancestor of this checkpoint"
                     )
-                })?;
-            Ok(source.transition().model_messages().to_vec())
+                })
         })
     }
 
@@ -189,9 +219,6 @@ impl super::SessionTree {
             anyhow::anyhow!("node '{}' names missing parent '{parent_id}'", node.id)
         })?;
         let parent_facts = parent.facts().clone();
-        if node.kind == SessionNodeKind::Compaction {
-            anyhow::bail!("compaction node '{}' must store a full snapshot", node.id);
-        }
         let mut replay = if self.active_leaf_id.as_ref() == Some(parent_id) {
             self.active_replay.take()
         } else {
@@ -215,24 +242,8 @@ impl super::SessionTree {
         }
         let mut replay = replay.expect("parent state initialized");
         let changed = delta.apply(&mut replay)?;
-        if changed && replay.header.revision() <= parent_facts.revision {
-            anyhow::bail!(
-                "node '{}' changed state without advancing parent revision {}",
-                node.id,
-                parent_facts.revision
-            );
-        }
-        if replay.header.compaction() != &parent_facts.compaction {
-            anyhow::bail!(
-                "node '{}' kind does not match its compaction state transition",
-                node.id
-            );
-        }
-        let facts = super::NodeFacts {
-            revision: replay.header.revision(),
-            model_len: replay.history.len(),
-            compaction: replay.header.compaction().clone(),
-        };
+        parent_facts.check_child(node, &replay.header, changed)?;
+        let facts = super::NodeFacts::from_header(&replay.header, replay.history.len());
         Ok((facts, replay))
     }
 

@@ -38,7 +38,7 @@ impl AppendCursor {
     /// parsed from, or loads it. An unchanged one goes back with
     /// [`Self::keep_tree`].
     pub(super) fn take_tree(&mut self, path: &Path) -> anyhow::Result<SessionTree> {
-        self.take_tree_or(path, SessionTree::load)
+        self.take_tree_or(path, SessionTree::load_indexed)
     }
 
     fn take_tree_or(
