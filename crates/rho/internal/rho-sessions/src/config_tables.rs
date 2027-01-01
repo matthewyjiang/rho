@@ -205,8 +205,12 @@ fn apply(
         }
         (EditableTable::RuntimeDefaults, TableChange::Put { key, value }) => {
             let item = entries::to_item(value)?;
-            decode_table::<super::RuntimeDefaults>(&item)?.check_edit(key)?;
-            doc.set_item_at(&table.entry_path(key), Some(item));
+            let path = table.entry_path(key);
+            // A malformed entry can still be replaced, but none of its fields
+            // qualify as unchanged.
+            let previous = doc.get_at(&path).and_then(|old| decode_table(old).ok());
+            decode_table::<super::RuntimeDefaults>(&item)?.check_edit(key, previous.as_ref())?;
+            doc.set_item_at(&path, Some(item));
             Ok(())
         }
         (EditableTable::Forges, TableChange::Put { key, value }) => {

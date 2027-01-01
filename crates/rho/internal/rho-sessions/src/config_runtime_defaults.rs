@@ -13,7 +13,7 @@ pub struct RuntimeDefaults {
     pub options: BTreeMap<String, String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DefaultModel {
     pub provider: String,
@@ -21,7 +21,7 @@ pub struct DefaultModel {
 }
 
 impl RuntimeDefaults {
-    pub(super) fn check_edit(&self, key: &str) -> Result<(), String> {
+    pub(super) fn check_edit(&self, key: &str, previous: Option<&Self>) -> Result<(), String> {
         let runtime: AgentRuntime = key
             .parse()
             .map_err(|_| format!(r#"unknown runtime "{key}""#))?;
@@ -30,8 +30,11 @@ impl RuntimeDefaults {
         }
         let choices = RuntimeChoices::listed(runtime);
         let name = runtime.display_name();
+        let previous_model = previous.and_then(|entry| entry.model.as_ref());
         if let Some(model) = &self.model {
-            if choices.offers_model(&model.provider, &model.model) != Some(true) {
+            if previous_model != Some(model)
+                && choices.offers_model(&model.provider, &model.model) != Some(true)
+            {
                 return Err(format!(
                     r#"model "{}/{}" is not offered by {name}"#,
                     model.provider, model.model
@@ -39,6 +42,9 @@ impl RuntimeDefaults {
             }
         }
         for (id, value) in &self.options {
+            if previous.and_then(|entry| entry.options.get(id)) == Some(value) {
+                continue;
+            }
             let Some(option) = choices.option(id) else {
                 return Err(format!(r#"unknown option "{id}" for {name}"#));
             };

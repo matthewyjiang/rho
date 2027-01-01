@@ -1087,7 +1087,7 @@ options = { other = "keep" }
         put("absent", json!({})),
         put("devin", json!({"options":{"repos":"x"}})),
         put("devin", json!({"options":{"platform":"gone"}})),
-        put("devin", json!({"model":devin("gone")})),
+        put("devin", json!({"model":devin("also-gone")})),
         put("devin", json!({"permission_mode":"bypass"})),
     ] {
         assert_eq!(
@@ -1099,7 +1099,10 @@ options = { other = "keep" }
         &client,
         table,
         &before.revision,
-        vec![put("devin", json!({"model":devin("devin-ultra")}))],
+        vec![
+            put("devin", json!({"model":devin("gone")})),
+            put("devin", json!({"model":devin("devin-ultra")})),
+        ],
     )
     .await
     .unwrap();
