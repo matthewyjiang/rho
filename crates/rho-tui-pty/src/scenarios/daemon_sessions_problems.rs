@@ -105,7 +105,7 @@ const REFUSED_STEPS: &[Step] = &[
     Step::AssertText("✗ "),
     // Too long for a small window, whose last line says so until its end
     // shows.
-    Step::Resize { rows: 11, cols: 40 },
+    Step::Resize { rows: 11, cols: 26 },
     Step::WaitText {
         text: "PgDn for",
         timeout: SETTLE,
