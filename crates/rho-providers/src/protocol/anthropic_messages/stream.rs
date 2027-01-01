@@ -15,6 +15,7 @@ const MAX_STREAM_BLOCK_INDEX: usize = 4096;
 #[derive(Default)]
 pub(crate) struct AnthropicSseState {
     blocks: Vec<StreamedBlock>,
+    message_stopped: bool,
     last_output_tokens: u64,
     last_reported_cost_usd_micros: u64,
 }
@@ -81,6 +82,9 @@ pub(crate) async fn collect_anthropic_sse_response(
         handle_anthropic_stream_line(line, &mut state, on_event)
     })
     .await?;
+    if !state.message_stopped {
+        return Err(ModelError::stream_ended_before("message_stop"));
+    }
     state.into_response()
 }
 
@@ -299,8 +303,8 @@ pub(crate) fn handle_anthropic_stream_line(
                 })?;
             }
         }
-        Some("message_stop") | Some("ping") | None => {}
-        Some(_) => {}
+        Some("message_stop") => state.message_stopped = true,
+        Some(_) | None => {}
     }
     Ok(true)
 }
@@ -316,9 +320,9 @@ fn anthropic_stop_reason(stop_reason: &str) -> Option<ModelStopReason> {
 
 /// Map an Anthropic error code/type to the retryability-kind surface.
 ///
-/// The OpenAI Responses transports have their own error-code vocabulary and
+/// The OpenAI transports have their own error-code vocabulary and
 /// their own mapper: `provider_reported_kind` in
-/// `protocol/openai_shared/codex_sse_terminal.rs`. Keep the two in sync in spirit
+/// `protocol/openai_shared/stream_error.rs`. Keep the two in sync in spirit
 /// (rate limit / unavailable / timeout are retryable, everything else is
 /// permanent) but do not merge them; the code strings differ per provider.
 fn anthropic_error_kind(error_type: &str) -> ProviderReportedErrorKind {

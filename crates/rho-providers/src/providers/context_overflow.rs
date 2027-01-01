@@ -18,6 +18,7 @@
 /// - Gemini: "The input token count (N) exceeds the maximum number of tokens allowed (M)".
 const CONTEXT_OVERFLOW_FRAGMENTS: &[&str] = &[
     "context_length_exceeded",
+    "context length exceeded",
     "maximum context length",
     "exceeds the context window",
     "prompt is too long",

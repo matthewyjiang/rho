@@ -45,6 +45,7 @@ pub(crate) async fn collect_codex_sse_output_items(
     })
     .await?;
     // Output that ended early cannot replace the history.
+    state.require_terminal_event()?;
     if let Some(error) = state.early_stop_error() {
         return Err(error);
     }

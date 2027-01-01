@@ -4,7 +4,9 @@ title: Custom OpenAI-compatible hosts
 
 You can point Rho at any local or remote host that speaks OpenAI Chat Completions or the OpenAI Responses API. Add a name and a base URL in config, or create a host from `/login` with **Custom · Chat Completions** or **Custom · Responses**. Requests send an `Authorization` header only when you store an API key.
 
-This is not the first-party [OpenAI](/providers/openai) provider. First-party OpenAI API-key requests currently use Chat Completions. Custom hosts that set `api = "responses"` use the same `{base}/responses` HTTP contract as OpenAI's Responses API (not Codex WebSocket). If you know Codex's `wire_api` setting, that is a different surface; here the key is `api`.
+This is not the first-party [OpenAI](/providers/openai) provider. Custom hosts that set `api = "responses"` use the same `{base}/responses` HTTP contract as OpenAI's Responses API (not Codex WebSocket). If you know Codex's `wire_api` setting, that is a different surface; here the key is `api`.
+
+For streamed replies, closing the connection is not a completion signal. Chat Completions hosts must send a nonempty `finish_reason` or `data: [DONE]`. Responses hosts must send `response.completed`, `response.incomplete`, or `response.failed`; `[DONE]` alone does not count. If Rho keeps reporting that the connection ended before the answer was complete, check that your host sends the final event and any proxy forwards it. Rho retries a cut stream rather than using the partial answer or running its tool calls.
 
 ## CLIProxyAPI
 

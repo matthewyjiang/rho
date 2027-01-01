@@ -14,24 +14,6 @@ const MAX_OUTPUT_TOKENS: &str = "max_output_tokens";
 pub(super) const UNKNOWN_REASON: &str = "unknown";
 const REASON_PREFIX: &str = "incomplete response returned, reason: ";
 
-/// Map an OpenAI Responses error code/type to the retryability-kind surface.
-///
-/// The Anthropic transport has its own error-code vocabulary and its own
-/// mapper: `anthropic_error_kind` in `protocol/anthropic_messages/stream.rs`.
-/// Keep the two in sync in spirit (rate limit / unavailable / timeout are
-/// retryable, everything else is permanent) but do not merge them; the code
-/// strings differ per provider.
-pub(super) fn provider_reported_kind(error_type: &str) -> ProviderReportedErrorKind {
-    match error_type {
-        "rate_limit_exceeded" => ProviderReportedErrorKind::RateLimit,
-        "server_error" | "service_unavailable" | "websocket_error" | "server_is_overloaded" => {
-            ProviderReportedErrorKind::Unavailable
-        }
-        "timeout" | "request_timeout" => ProviderReportedErrorKind::Timeout,
-        _ => ProviderReportedErrorKind::InvalidResponse,
-    }
-}
-
 pub(super) fn incomplete_reason(value: &Value) -> Option<&str> {
     value["response"]["incomplete_details"]["reason"].as_str()
 }

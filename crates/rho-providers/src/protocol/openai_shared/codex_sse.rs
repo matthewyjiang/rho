@@ -19,14 +19,12 @@ use super::image_generation::{
     image_from_generation_call, is_image_generation_call, slim_image_generation_item,
 };
 use super::stream::{line_decode_error, sse_data};
+use super::stream_error::{error_fields, provider_reported_kind};
 use super::usage::{extract_usage_report, GenerationTokenContext, HiddenReasoningRisk};
 
 #[path = "codex_sse_terminal.rs"]
 mod terminal;
-use terminal::{
-    early_stop, incomplete_reason, is_cut_off, is_steered_incomplete, provider_reported_kind,
-    UNKNOWN_REASON,
-};
+use terminal::{early_stop, incomplete_reason, is_cut_off, is_steered_incomplete, UNKNOWN_REASON};
 pub(crate) use terminal::{public_incomplete_message, RESPONSE_INCOMPLETE};
 
 #[path = "codex_sse_search_detail.rs"]
@@ -69,55 +67,11 @@ fn codex_terminal_failure(
 ) -> Option<(String, String)> {
     let event_type = value.get("type").and_then(|v| v.as_str())?;
     match event_type {
-        "error" => {
-            let (fallback_error_type, fallback_message) = transport.bare_error_fallback();
-            // The provider may nest fields under `error` or place `code` and
-            // `message` at the event level. A bare `{type: "error"}` event has
-            // neither, so it falls back to the transport's naming. The
-            // top-level `type` is the event discriminator and must never be
-            // read as an error code.
-            let nested = value.get("error").filter(|error| error.is_object());
-            Some((
-                nested
-                    .and_then(|error| error.get("code"))
-                    .and_then(|v| v.as_str())
-                    .or_else(|| {
-                        nested
-                            .and_then(|error| error.get("type"))
-                            .and_then(|v| v.as_str())
-                    })
-                    .or_else(|| value.get("code").and_then(|v| v.as_str()))
-                    .unwrap_or(fallback_error_type)
-                    .to_string(),
-                nested
-                    .and_then(|error| error.get("message"))
-                    .and_then(|v| v.as_str())
-                    .or_else(|| value.get("message").and_then(|v| v.as_str()))
-                    .unwrap_or(fallback_message)
-                    .to_string(),
-            ))
-        }
-        "response.failed" => {
-            let error = value
-                .get("response")
-                .and_then(|response| response.get("error"));
-            Some((
-                error
-                    .and_then(|error| {
-                        error
-                            .get("code")
-                            .and_then(|v| v.as_str())
-                            .or_else(|| error.get("type").and_then(|v| v.as_str()))
-                    })
-                    .unwrap_or("response_failed")
-                    .to_string(),
-                error
-                    .and_then(|error| error.get("message"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("response.failed event received")
-                    .to_string(),
-            ))
-        }
+        "error" => Some(error_fields(value, transport.bare_error_fallback())),
+        "response.failed" => Some(error_fields(
+            &value["response"],
+            ("response_failed", "response.failed event received"),
+        )),
         "response.incomplete" if !is_codex_turn_complete(value) => {
             match incomplete_reason(value).unwrap_or(UNKNOWN_REASON) {
                 REASONING_DEADLINE_EXCEEDED => Some((
@@ -168,11 +122,6 @@ pub(crate) async fn collect_codex_sse_response(
         handle_codex_sse_line(line, &mut state, on_event)
     })
     .await?;
-    if turn.is_some() && !state.completed {
-        return Err(ModelError::InvalidResponse(
-            "persistent stream ended before response.completed".into(),
-        ));
-    }
     state.into_response()
 }
 
@@ -277,7 +226,17 @@ impl CodexSseState {
                 )
     }
 
+    pub(crate) fn require_terminal_event(&self) -> Result<(), ModelError> {
+        if !self.completed {
+            return Err(ModelError::stream_ended_before(
+                "a terminal Responses event",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn into_response(self) -> Result<CodexSseResponse, ModelError> {
+        self.require_terminal_event()?;
         let has_text = !self.text.is_empty()
             || self
                 .completed_text
@@ -320,9 +279,8 @@ impl CodexSseState {
     /// assistant turn (models do this when told to end their turn and wait),
     /// so it is retryable like every other protocol's empty turn. A steered
     /// `response.incomplete` stays permanent because a retry would replay the
-    /// pre-steer request, as does a stream with no terminal event. An answer
-    /// the provider ended before it held anything fails with that reason: the
-    /// same request would end the same way.
+    /// pre-steer request. An answer the provider ended before it held anything
+    /// fails with that reason: the same request would end the same way.
     ///
     /// Includes only structural fields (ids, statuses, item/event types). Does
     /// not attach raw SSE payloads or item bodies, which may carry user data.
@@ -334,7 +292,7 @@ impl CodexSseState {
             "missing response content in SSE ({})",
             self.empty_content_diagnostic()
         );
-        if self.completed && !self.steered {
+        if !self.steered {
             ModelError::empty_assistant_because(message)
         } else {
             ModelError::InvalidResponse(message)

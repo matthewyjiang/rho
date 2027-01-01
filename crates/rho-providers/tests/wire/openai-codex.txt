@@ -261,7 +261,7 @@ x-codex-routing-hint: model=gpt-6.2-astra
 {"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"parallel_tool_calls":true,"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"],"type":"response.create"}
 => Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("medium"), replay: Never })
 Model(OutputDelta("hello"))
-{"kind":"InvalidResponse","message":"provider stream failed after emitting output","detail":"websocket closed before response.completed","retryable":true,"retry_after":null,"status":null}
+{"kind":"InvalidResponse","message":"the provider connection ended before the answer was complete","detail":"websocket closed before response.completed","retryable":true,"retry_after":null,"status":null}
 
 == openai-codex/codex gpt-6.2-astra Compact ==
 POST https://chatgpt.com/backend-api/codex/responses

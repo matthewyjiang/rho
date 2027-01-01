@@ -101,6 +101,12 @@ impl ModelError {
         Self::Request(super::TransportError::from_reqwest(error))
     }
 
+    pub(crate) fn stream_ended_before(terminal: &str) -> Self {
+        Self::StreamFailedAfterOutput {
+            message: format!("stream ended before {terminal}"),
+        }
+    }
+
     /// Empty assistant turns are transient: a later attempt often produces
     /// text or tool calls. Permanent classification kills the run on the
     /// first thinking-only or blank completion.

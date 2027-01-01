@@ -138,4 +138,4 @@ x-api-key: <minimax-api-key>
 {"model":"MiniMax-M3","max_tokens":4096,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":3072},"stream":true}
 => Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
 Model(OutputDelta("hello"))
-{"assistant":[{"Text":"hello"}]}
+{"kind":"InvalidResponse","message":"the provider connection ended before the answer was complete","detail":"stream ended before message_stop","retryable":true,"retry_after":null,"status":null}

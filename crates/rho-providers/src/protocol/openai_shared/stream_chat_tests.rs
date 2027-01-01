@@ -29,7 +29,7 @@ fn chat_stream_emits_reasoning_content_provider_context() {
         .unwrap();
     chat_stream
         .handle_line(
-            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"pwd\"}"}}]}}]}"#,
+            r#"data: {"choices":[{"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"pwd\"}"}}]}}]}"#,
             &mut on_event,
         )
         .unwrap();
@@ -72,7 +72,7 @@ fn accumulates_streamed_tool_call_deltas() {
     chat_stream
         .handle_line(
             // Some hosts repeat a literal "null" id on continuation fragments.
-            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"null","function":{"arguments":"\"pwd\"}"}}]}}]}"#,
+            r#"data: {"choices":[{"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":0,"id":"null","function":{"arguments":"\"pwd\"}"}}]}}]}"#,
             &mut |_| Ok(()),
         )
         .unwrap();
@@ -142,7 +142,7 @@ fn partial_final_usage_snapshot_keeps_input_buckets_disjoint() {
 
     chat_stream
         .handle_line(
-            r#"data: {"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":50},"completion_tokens":1},"choices":[{"delta":{"content":"a"}}]}"#,
+            r#"data: {"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":50},"completion_tokens":1},"choices":[{"finish_reason":"stop","delta":{"content":"a"}}]}"#,
             &mut on_event,
         )
         .unwrap();
@@ -177,7 +177,7 @@ fn streamed_tool_calls_tolerate_qwen_style_quirks() {
         .unwrap();
     chat_stream
         .handle_line(
-            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":2,"id":"dup","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.rs\"}"}}]}}]}"#,
+            r#"data: {"choices":[{"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":2,"id":"dup","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.rs\"}"}}]}}]}"#,
             &mut |_| Ok(()),
         )
         .unwrap();
@@ -207,7 +207,7 @@ fn chat_tool_calls_reject_non_object_arguments() {
     let mut chat_stream = ChatStreamAccumulator::default();
     chat_stream
         .handle_line(
-            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"bash","arguments":"42"}}]}}]}"#,
+            r#"data: {"choices":[{"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"bash","arguments":"42"}}]}}]}"#,
             &mut |_| Ok(()),
         )
         .unwrap();
@@ -370,4 +370,59 @@ fn chat_finish_reason_error_fails_retryably() {
         ),
         "{error:?}"
     );
+}
+
+// Covers: complete JSON arguments alone must not authorize a tool from a broken stream.
+// Owner: Chat Completions stream assembly.
+#[test]
+fn chat_interrupted_tool_call_is_not_executable() {
+    use rho_sdk::ProviderErrorKind::{ContextOverflow, InvalidResponse, RateLimit, Unavailable};
+    for (tail, kind, retryable) in [
+        (None, InvalidResponse, true),
+        (
+            Some(json!({"error":{"message":"upstream disconnected"}})),
+            Unavailable,
+            true,
+        ),
+        (
+            Some(json!({"error":{"type":"server_error"}})),
+            Unavailable,
+            true,
+        ),
+        (
+            Some(json!({"error":{"code":503,"type":"internal_server_error"}})),
+            Unavailable,
+            true,
+        ),
+        (Some(json!({"type":"error","code":429})), RateLimit, true),
+        (
+            Some(json!({"error":{"code":400,"type":"exceed_context_size_error"}})),
+            ContextOverflow,
+            false,
+        ),
+        (
+            Some(json!({"error":{"code":"model_not_found"}})),
+            InvalidResponse,
+            false,
+        ),
+    ] {
+        let mut stream = ChatStreamAccumulator::default();
+        let call = r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"write","arguments":"{}"}}]}}]}"#;
+        stream.handle_line(call, &mut |_| Ok(())).unwrap();
+        let result = tail
+            .as_ref()
+            .map_or(Ok(()), |frame| {
+                stream.handle_line(&format!("data: {frame}"), &mut |_| Ok(()))?;
+                stream.handle_line("data: [DONE]", &mut |_| Ok(()))?;
+                Ok(())
+            })
+            .and_then(|()| stream.finish(&mut |_| Ok(())));
+        let error =
+            crate::providers::sdk_contract::provider_error_from_model_error(result.unwrap_err());
+        assert_eq!(
+            (error.kind(), error.is_retryable()),
+            (kind, retryable),
+            "{tail:?}"
+        );
+    }
 }
