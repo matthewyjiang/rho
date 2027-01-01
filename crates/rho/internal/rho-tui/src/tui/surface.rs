@@ -131,7 +131,7 @@ impl Surfaces {
     /// themselves are hidden. Their focus rows are relative to the feed.
     pub(super) fn append_live(
         &self,
-        live: &mut super::live_history::LiveHistory,
+        live: &mut super::conversation::LiveHistory,
         width: usize,
         max_image_height: u16,
         layout: impl Fn(&SurfaceView, usize, u16) -> Block,
@@ -195,7 +195,7 @@ impl Surfaces {
 impl super::App {
     pub(super) fn reveal_surface_focus(
         &mut self,
-        live: &super::live_history::LiveHistory,
+        live: &super::conversation::LiveHistory,
         history_len: usize,
         height: usize,
         settings: super::history_cache::HistoryRenderSettings,

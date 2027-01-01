@@ -83,9 +83,10 @@ impl KeyHold {
 /// What had the keyboard when the request opened.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Interrupted {
-    /// The message box, or the cards above it: text not meant for the request
-    /// is the message's.
+    /// Text not meant for the request is the message's.
     Message,
+    /// The cards keep the keyboard even with an empty draft.
+    Cards,
     /// `/side`, which comes back once the request closes, unless the person
     /// went to the message box since.
     Side,
@@ -160,13 +161,10 @@ fn waits_beside(request: &ComposerMode) -> bool {
 
 impl InputUi {
     fn open_request(&mut self, request: ComposerMode, interrupted: Interrupted) {
-        let on_cards = matches!(self.composer(), ComposerMode::Cards(_));
         let waits = match interrupted {
-            Interrupted::Message => {
-                on_cards || self.message_has_content() || waits_beside(&request)
-            }
+            Interrupted::Message => self.message_has_content() || waits_beside(&request),
             // It shows the request too, and holds what is typed there.
-            Interrupted::Sessions => true,
+            Interrupted::Sessions | Interrupted::Cards => true,
             Interrupted::Side | Interrupted::Other => false,
         };
         let beside = if waits {
@@ -175,7 +173,7 @@ impl InputUi {
             self.set_composer(request);
             None
         };
-        let left = waits && interrupted == Interrupted::Message;
+        let left = waits && matches!(interrupted, Interrupted::Message | Interrupted::Cards);
         // The `/side` that a request answered in the list had interrupted.
         let interrupted = match (interrupted, self.request_focus().interrupted) {
             (Interrupted::Sessions, Interrupted::Side) => Interrupted::Side,
@@ -214,7 +212,7 @@ impl InputUi {
     /// has the rows and the clicks to itself until it closes.
     pub(in crate::tui) fn request_above_message(&self) -> Option<&ComposerMode> {
         match self.composer() {
-            composer if composer.lets_request_wait() => self.request_focus().beside.as_ref(),
+            ComposerMode::Input => self.request_focus().beside.as_ref(),
             composer => self.message_below_request().then_some(composer),
         }
     }
@@ -280,7 +278,7 @@ impl InputUi {
 
     /// Moves the keyboard from the message box to the request beside it.
     fn focus_request(&mut self) {
-        if !self.composer().lets_request_wait() {
+        if !matches!(self.composer(), ComposerMode::Input) {
             return;
         }
         let Some(mut request) = self.request_focus_mut().beside.take() else {
@@ -304,7 +302,7 @@ impl InputUi {
         }
         let from_message = matches!(
             self.request_focus().interrupted,
-            Interrupted::Message | Interrupted::Sessions
+            Interrupted::Message | Interrupted::Cards | Interrupted::Sessions
         );
         let waits = self
             .request_focus()
@@ -364,14 +362,14 @@ impl App {
         self.ctrl_c_streak = 0;
         let interrupted = if self.sessions_view_open() {
             Interrupted::Sessions
-        } else if self.take_panel().is_some() {
+        } else if self.take_panel().is_some() || self.chat.focus.searching() {
             Interrupted::Other
         } else {
             match self.input_ui.composer() {
+                ComposerMode::Input if self.chat.focus.on_cards() => Interrupted::Cards,
                 ComposerMode::Input if !self.surfaces.has_keyboard() || waits_beside(&request) => {
                     Interrupted::Message
                 }
-                ComposerMode::Cards(_) => Interrupted::Message,
                 ComposerMode::Side => Interrupted::Side,
                 _ => Interrupted::Other,
             }
@@ -476,7 +474,9 @@ impl App {
             return TextTarget::Request;
         }
         match self.input_ui.request_focus().interrupted {
-            Interrupted::Message | Interrupted::Sessions => TextTarget::Message,
+            Interrupted::Message | Interrupted::Cards | Interrupted::Sessions => {
+                TextTarget::Message
+            }
             Interrupted::Side | Interrupted::Other => TextTarget::Nowhere,
         }
     }

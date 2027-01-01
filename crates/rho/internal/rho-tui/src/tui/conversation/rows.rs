@@ -100,6 +100,8 @@ impl Conversation {
         cwd: &'a Path,
         header: Header<'_>,
     ) -> Rows<'a> {
+        self.lines
+            .set_open_stream_tail(self.open_stream_tail(settings.shows_work()));
         Rows {
             header: if self.has_unmeasured_prefix() {
                 &[]

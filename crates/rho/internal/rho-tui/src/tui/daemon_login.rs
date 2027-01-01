@@ -579,7 +579,9 @@ impl App {
         // and the command shows the prompt again, where Esc cancels it.
         let composer_free = match self.input_ui.composer() {
             ComposerMode::Input => {
-                self.window.panel().is_none() && !self.input_ui.has_pending_draft()
+                self.window.panel().is_none()
+                    && self.chat.focus.on_composer()
+                    && !self.input_ui.has_pending_draft()
             }
             ComposerMode::InteractivePending(PendingLoginComposer { stage, .. }) => {
                 matches!(stage, PendingLoginStage::Preparing)

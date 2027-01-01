@@ -6,6 +6,7 @@ use crate::tui::{
     ReasoningEntry, StreamKind,
 };
 use std::time::Instant;
+
 impl Conversation {
     pub(in crate::tui) fn open_stream_tail(&self, show_reasoning: bool) -> bool {
         match self.streams.current_stream_kind {
@@ -27,6 +28,7 @@ impl Conversation {
     pub(in crate::tui) fn reopen_rows(&mut self) {
         self.closed_rows = None;
     }
+
     pub(in crate::tui) fn reset_streams(&mut self) {
         self.flush_pending_notices();
         self.streams.reset();
@@ -125,6 +127,7 @@ impl Conversation {
         self.invalidate_from(self.len());
         self.transcript.push(entry);
     }
+
     pub(in crate::tui) fn push_transcript_entry(&mut self, entry: Entry) {
         let len = self.len();
         let index = len.saturating_sub(1);
@@ -170,6 +173,7 @@ impl Conversation {
             }
         }
     }
+
     pub(in crate::tui) fn finish_streams(&mut self) -> bool {
         let text_finished = self.finish_stream_text();
         let notices_finished = self.flush_pending_notices();
@@ -212,28 +216,15 @@ impl Conversation {
     /// backward from the turn tail. Missing `turn_start` never scans
     /// earlier history.
     pub(in crate::tui) fn attach_turn_receipt(&mut self, receipt: TurnReceipt) {
-        let Some(start) = self.turn_start else {
-            self.record(Entry::Assistant(AssistantEntry::receipt_only(receipt)));
-            return;
-        };
-        let start = start.min(self.len());
-        if let Some(index) =
-            self.entries()[start..]
-                .iter()
-                .enumerate()
-                .rev()
-                .find_map(|(offset, entry)| match entry {
-                    Entry::Assistant(assistant) if assistant.receipt.is_none() => {
-                        Some(start + offset)
-                    }
-                    _ => None,
-                })
-        {
-            if let Entry::Assistant(assistant) = &mut self.entries_mut()[index] {
-                assistant.receipt = Some(receipt);
+        let start = self.turn_start.unwrap_or(self.len());
+        for (index, entry) in self.transcript.iter_mut().enumerate().skip(start).rev() {
+            if let Entry::Assistant(assistant) = entry {
+                if assistant.receipt.is_none() {
+                    assistant.receipt = Some(receipt);
+                    self.lines.invalidate_from(index);
+                    return;
+                }
             }
-            self.lines.invalidate_from(index);
-            return;
         }
         self.record(Entry::Assistant(AssistantEntry::receipt_only(receipt)));
     }

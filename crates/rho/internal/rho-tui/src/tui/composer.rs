@@ -10,6 +10,7 @@ use super::{
     composer_history::{history_step, HistoryStep},
     composer_layout::{content_width, prompt_width},
     composer_vim::{TextChange, VimMode, VimOutcome},
+    conversation::Focus,
     daemon_gate::{command_route, CommandRoute},
     login::SecretInput,
     paste_burst::{collapsed_paste_for, normalize_paste},
@@ -78,7 +79,8 @@ impl App {
             return self.insert_paste("\n");
         }
         match self.input_ui.composer_mut() {
-            ComposerMode::Input => self.insert_input_char('\n'),
+            ComposerMode::Input if self.chat.focus.on_composer() => self.insert_input_char('\n'),
+            ComposerMode::Input => {}
             ComposerMode::Side => self.insert_side_paste_newline(),
             ComposerMode::Questionnaire(questionnaire) => {
                 questionnaire.insert_char('\n');
@@ -88,8 +90,6 @@ impl App {
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
-            | ComposerMode::TranscriptSearch(_)
-            | ComposerMode::Cards(_)
             | ComposerMode::Picker(_)
             | ComposerMode::InlineChoice(_)
             | ComposerMode::InteractivePending(_) => {}
@@ -118,7 +118,9 @@ impl App {
         }
         match self.input_ui.composer() {
             ComposerMode::Input => {
-                !self.surfaces.has_keyboard() && self.composer_vim_mode() != Some(VimMode::Normal)
+                self.message_focused()
+                    && !self.surfaces.has_keyboard()
+                    && self.composer_vim_mode() != Some(VimMode::Normal)
             }
             ComposerMode::Side => true,
             ComposerMode::Questionnaire(questionnaire) => {
@@ -129,8 +131,6 @@ impl App {
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
-            | ComposerMode::TranscriptSearch(_)
-            | ComposerMode::Cards(_)
             | ComposerMode::Picker(_)
             | ComposerMode::InlineChoice(_)
             | ComposerMode::InteractivePending(_) => false,
@@ -142,7 +142,7 @@ impl App {
             return matches!(panel, PanelOverlay::PullRequest(view) if view.is_typing());
         }
         match self.input_ui.composer() {
-            ComposerMode::Input => !self.surfaces.has_keyboard(),
+            ComposerMode::Input => self.message_focused() && !self.surfaces.has_keyboard(),
             ComposerMode::Side => true,
             ComposerMode::Questionnaire(questionnaire) => {
                 questionnaire.active_text_entry_active()
@@ -154,8 +154,6 @@ impl App {
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
-            | ComposerMode::TranscriptSearch(_)
-            | ComposerMode::Cards(_)
             | ComposerMode::Picker(_)
             | ComposerMode::InlineChoice(_)
             | ComposerMode::InteractivePending(_) => false,
@@ -562,18 +560,20 @@ impl App {
             return;
         }
         match self.input_ui.composer_mut() {
-            ComposerMode::Input => self.insert_pasted_input_text(text),
+            ComposerMode::Input => match &mut self.chat.focus {
+                Focus::Composer => self.insert_pasted_input_text(text),
+                Focus::Search(search) => search.insert_text(text),
+                Focus::Cards(_) => {}
+            },
             ComposerMode::SecretInput(secret) => secret.editor.insert_text(text),
             ComposerMode::ProxyMonitor(wizard) => wizard.paste(text),
             ComposerMode::SecretAsk(ask) => ask.insert_text(text),
             ComposerMode::TextInput(input) => input.editor.insert_text(text),
-            ComposerMode::TranscriptSearch(search) => search.insert_text(text),
             ComposerMode::Questionnaire(questionnaire) => {
                 questionnaire.insert_text(text);
             }
             ComposerMode::Side => {}
-            ComposerMode::Cards(_)
-            | ComposerMode::Approval(_)
+            ComposerMode::Approval(_)
             | ComposerMode::Picker(_)
             | ComposerMode::InteractivePending(_)
             | ComposerMode::InlineChoice(_) => {}

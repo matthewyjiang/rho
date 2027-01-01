@@ -361,8 +361,7 @@ impl App {
                     }
                     if selection.has_moved() {
                         let selected_lines = selection.selected_line_range();
-                        let live_history =
-                            self.live_history_layout(width, settings.max_image_height);
+                        let live_history = self.live_history_layout(settings);
                         let lines = self.history_rows(settings).visible(
                             HistoryLineSlice {
                                 start: selected_lines.start,
@@ -432,7 +431,7 @@ impl App {
 
     fn rail_enabled(&self, target: &SessionRailPointer) -> bool {
         match self.input_ui.composer() {
-            ComposerMode::Input => {
+            ComposerMode::Input if self.message_focused() => {
                 !matches!(target, SessionRailPointer::Workflow(_))
                     || self.can_open_workflow_watch_from_rail()
             }

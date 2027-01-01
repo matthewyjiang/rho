@@ -87,8 +87,6 @@ impl App {
             ComposerMode::TextInput(_) => self.handle_text_input_key(key, terminal).await,
             ComposerMode::Picker(_) => self.handle_picker_key(key, terminal).await,
             ComposerMode::Side => Ok(self.handle_side_chat_key(key, terminal)),
-            ComposerMode::TranscriptSearch(_) => Ok(self.handle_transcript_search_key(key)),
-            ComposerMode::Cards(_) => Ok(self.handle_card_key(key, terminal)?),
             ComposerMode::Approval(_) => self.handle_approval_key_on(key, terminal),
         }
     }
@@ -118,6 +116,9 @@ impl App {
             return Ok(());
         }
 
+        if self.handle_transcript_search_key(key) || self.handle_card_key(key, terminal)? {
+            return Ok(());
+        }
         if self.handle_surface_key(key).await {
             return Ok(());
         }
@@ -405,8 +406,7 @@ impl App {
     ) -> anyhow::Result<bool> {
         // The session may be running a turn another client or a background
         // result started; the held one waits for it to end.
-        if self.window.panel().is_some()
-            || self.input_ui.composer().blocks_held_turn_start()
+        if !self.lets_request_wait()
             || self.is_ui_busy()
             || self.tool_sources_pending()
             || self.launch_switch_waits()

@@ -251,13 +251,16 @@ impl InputUi {
 
     pub(in crate::tui) fn set_composer(&mut self, composer: ComposerMode) {
         self.composer = composer;
+        self.reset_paint();
+    }
+
+    pub(in crate::tui) fn reset_paint(&mut self) {
         self.buffer.reset_view_start();
         self.pointer = ComposerPointerState::default();
     }
 
     pub(in crate::tui) fn take_composer(&mut self) -> ComposerMode {
-        self.buffer.reset_view_start();
-        self.pointer = ComposerPointerState::default();
+        self.reset_paint();
         std::mem::replace(&mut self.composer, ComposerMode::Input)
     }
 

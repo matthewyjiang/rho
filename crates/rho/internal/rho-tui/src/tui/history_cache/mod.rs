@@ -104,6 +104,10 @@ pub(crate) struct HistoryRenderSettings {
 }
 
 impl HistoryRenderSettings {
+    pub(super) fn shows_work(self) -> bool {
+        !self.zen_mode && !self.transcript.only_messages()
+    }
+
     /// Hidden entries keep their indices without contributing transcript lines.
     /// Zen hides tool cards and reasoning. Hiding reasoning output alone drops
     /// only reasoning that has no duration receipt left to show.

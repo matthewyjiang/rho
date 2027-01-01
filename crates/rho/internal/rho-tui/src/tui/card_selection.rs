@@ -19,6 +19,7 @@ use rho_sdk::ToolCallId;
 
 use super::{
     composer_chrome::join_footer_parts,
+    conversation::Focus,
     frame_context::FrameContext,
     older_rows::Wanted,
     render::{styled_line, truncate_one_line, LineFill},
@@ -26,7 +27,7 @@ use super::{
     tool_output_ui::{card_has_output, card_output, tool_output_toggleable},
     transcript_search::TranscriptSearch,
     view_composer::ComposerFrame,
-    App, ComposerMode, Entry, HistoryScroll, Theme,
+    App, Entry, HistoryScroll, Theme,
 };
 
 /// The mark beside the selected card, in the transcript's empty first column.
@@ -108,7 +109,7 @@ impl Reveal {
     }
 }
 
-/// Composer state while the keyboard is on the cards.
+/// Selection while the keyboard is on the cards.
 #[derive(Clone, Debug)]
 pub(super) struct CardSelection {
     target: CardTarget,
@@ -205,11 +206,11 @@ impl App {
     pub(super) fn reach_older_card(&mut self, ctx: &FrameContext, area: Rect) -> bool {
         // What happened since the last frame may have moved it.
         self.sync_card_selection(ctx);
-        let ComposerMode::Cards(CardSelection {
+        let Focus::Cards(CardSelection {
             place: Some(place),
             follow_end,
             ..
-        }) = self.input_ui.composer()
+        }) = &self.chat.focus
         else {
             return true;
         };
@@ -224,8 +225,7 @@ impl App {
     }
 
     fn show_card(&mut self, card: Card, follow_end: bool, area: Rect) {
-        self.input_ui
-            .set_composer(ComposerMode::Cards(CardSelection::new(card, follow_end)));
+        self.focus_conversation(Focus::Cards(CardSelection::new(card, follow_end)));
         let ctx = self.frame_context(area);
         self.sync_card_selection(&ctx);
     }
@@ -239,7 +239,7 @@ impl App {
         key: KeyEvent,
         terminal: &mut Terminal<B>,
     ) -> Result<bool, B::Error> {
-        if !matches!(self.input_ui.composer(), ComposerMode::Cards(_)) {
+        if !self.chat.focus.on_cards() {
             return Ok(false);
         }
         let plain = !key
@@ -280,7 +280,7 @@ impl App {
     /// them in place. Returns true when that moved the view or changed the
     /// key hints, so the caller must rebuild the frame context.
     pub(super) fn sync_card_selection(&mut self, ctx: &FrameContext) -> bool {
-        let ComposerMode::Cards(selection) = self.input_ui.composer() else {
+        let Focus::Cards(selection) = &self.chat.focus else {
             return false;
         };
         let mut selection = selection.clone();
@@ -349,14 +349,14 @@ impl App {
         });
         selection.follow_end |= start.saturating_add(height) >= ctx.history_len;
         let changed = moved || selection.toggle != hinted;
-        *self.input_ui.composer_mut() = ComposerMode::Cards(selection);
+        self.chat.focus = Focus::Cards(selection);
         changed
     }
 
     /// The row of the selected code block's `COPY`, which shows as hovered.
     pub(super) fn selected_code_block(&self) -> Option<usize> {
-        match self.input_ui.composer() {
-            ComposerMode::Cards(CardSelection {
+        match &self.chat.focus {
+            Focus::Cards(CardSelection {
                 target: CardTarget::Block { .. },
                 place: Some(place),
                 ..
@@ -367,8 +367,8 @@ impl App {
 
     /// The transcript entry of the selected card.
     pub(super) fn selected_entry(&self) -> Option<usize> {
-        match self.input_ui.composer() {
-            ComposerMode::Cards(CardSelection {
+        match &self.chat.focus {
+            Focus::Cards(CardSelection {
                 target:
                     CardTarget::Tool(ToolCardTarget::Transcript(entry))
                     | CardTarget::Block { entry, .. },
@@ -381,9 +381,9 @@ impl App {
     /// Moves the selected card's place by `rows`, and the view it was in by
     /// `view`.
     pub(super) fn move_selected_card(&mut self, rows: isize, view: isize) {
-        if let ComposerMode::Cards(CardSelection {
+        if let Focus::Cards(CardSelection {
             place: Some(place), ..
-        }) = self.input_ui.composer_mut()
+        }) = &mut self.chat.focus
         {
             place.lines.start = place.lines.start.saturating_add_signed(rows);
             place.lines.end = place.lines.end.saturating_add_signed(rows);
@@ -397,16 +397,16 @@ impl App {
     /// since the last frame, which its old place still tells.
     pub(super) fn let_go_of_card_above_view(&mut self) {
         let scroll = self.chat.scroll();
-        if let ComposerMode::Cards(selection) = self.input_ui.composer_mut() {
+        if let Focus::Cards(selection) = &mut self.chat.focus {
             (selection.place).take_if(|place| place.row < 0 && place.scroll == scroll);
         }
     }
 
     /// Marks the selected card's rows.
     pub(super) fn paint_selected_card(&self, buffer: &mut Buffer, area: Rect, first_line: usize) {
-        let ComposerMode::Cards(CardSelection {
+        let Focus::Cards(CardSelection {
             place: Some(place), ..
-        }) = self.input_ui.composer()
+        }) = &self.chat.focus
         else {
             return;
         };
@@ -442,12 +442,12 @@ impl App {
 
     /// Keeps the selection, and the card find opened, on a card that moves.
     pub(super) fn card_moved(&mut self, from: &ToolCardTarget, to: ToolCardTarget) {
-        match self.input_ui.composer_mut() {
-            ComposerMode::Cards(CardSelection {
+        match &mut self.chat.focus {
+            Focus::Cards(CardSelection {
                 target: CardTarget::Tool(target),
                 ..
             })
-            | ComposerMode::TranscriptSearch(TranscriptSearch {
+            | Focus::Search(TranscriptSearch {
                 opened: Some(target),
                 ..
             }) if target == from => *target = to,
@@ -458,14 +458,14 @@ impl App {
     /// Keeps the selection, and the card find opened, on theirs as a row is
     /// inserted in the transcript `at`.
     pub(super) fn row_inserted(&mut self, at: usize) {
-        let row = match self.input_ui.composer_mut() {
-            ComposerMode::Cards(CardSelection {
+        let row = match &mut self.chat.focus {
+            Focus::Cards(CardSelection {
                 target:
                     CardTarget::Tool(ToolCardTarget::Transcript(row))
                     | CardTarget::Block { entry: row, .. },
                 ..
             })
-            | ComposerMode::TranscriptSearch(TranscriptSearch {
+            | Focus::Search(TranscriptSearch {
                 opened: Some(ToolCardTarget::Transcript(row)),
                 ..
             }) => row,
@@ -479,11 +479,11 @@ impl App {
     /// Moves the keyboard from the cards, if it is on them, to the message
     /// box.
     pub(super) fn leave_cards(&mut self) {
-        let ComposerMode::Cards(selection) = self.input_ui.composer() else {
+        let Focus::Cards(selection) = &self.chat.focus else {
             return;
         };
         let follow_end = selection.follow_end;
-        self.input_ui.set_composer(ComposerMode::Input);
+        self.focus_conversation(Focus::Composer);
         if follow_end {
             self.scroll_history_to_bottom();
         }
@@ -493,11 +493,11 @@ impl App {
         let ctx = self.frame_context(area);
         // What happened since the last frame may have moved it.
         self.sync_card_selection(&ctx);
-        let ComposerMode::Cards(CardSelection {
+        let Focus::Cards(CardSelection {
             place: Some(place),
             follow_end,
             ..
-        }) = self.input_ui.composer()
+        }) = &self.chat.focus
         else {
             return;
         };
@@ -511,13 +511,13 @@ impl App {
     /// Leaving the cards, if the keyboard is on them, keeps the view where it
     /// is instead of following the end again.
     pub(super) fn stay_after_cards(&mut self) {
-        if let ComposerMode::Cards(selection) = self.input_ui.composer_mut() {
+        if let Focus::Cards(selection) = &mut self.chat.focus {
             selection.follow_end = false;
         }
     }
 
     fn toggle_selected_card(&mut self) {
-        let ComposerMode::Cards(selection) = self.input_ui.composer_mut() else {
+        let Focus::Cards(selection) = &mut self.chat.focus else {
             return;
         };
         if selection.toggle == Toggle::Nothing {
@@ -534,7 +534,7 @@ impl App {
         &mut self,
         terminal: &mut Terminal<B>,
     ) -> Result<(), B::Error> {
-        let ComposerMode::Cards(selection) = self.input_ui.composer() else {
+        let Focus::Cards(selection) = &self.chat.focus else {
             return Ok(());
         };
         let text = match selection.target.clone() {

@@ -68,7 +68,7 @@ impl App {
         height: usize,
         message_rows: usize,
     ) -> Option<ComposerFrame> {
-        if self.window.panel().is_some() {
+        if self.window.panel().is_some() || self.chat.focus.searching() {
             return None;
         }
         let request = self.input_ui.request_above_message()?;

@@ -41,7 +41,7 @@ impl super::App {
         selection: TextSelection,
         lines: &[Line<'_>],
         width: usize,
-        live: &super::live_history::LiveHistory,
+        live: &super::conversation::LiveHistory,
     ) -> Option<String> {
         let header = self.visible_session_header_len(width);
         let cache = self.chat.lines();

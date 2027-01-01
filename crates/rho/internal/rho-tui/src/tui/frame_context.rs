@@ -6,8 +6,8 @@
 use ratatui::layout::Rect;
 
 use super::{
+    conversation::LiveHistory,
     history_cache::HistoryRenderSettings,
-    live_history::LiveHistory,
     palette::PaletteFrame,
     request_band::desired_rows,
     screen_layout::{interactive_chrome, ChromeRails, ScreenLayout},
@@ -60,7 +60,7 @@ impl App {
         let content_height = self.history_content_height(chrome.history_height());
         let budget = super::feed_image::ImageRowBudget::feed(height, content_height).get();
         let settings = self.info.runtime.history_render_settings(width, budget);
-        let live_history = self.live_history_layout(width, settings.max_image_height);
+        let live_history = self.live_history_layout(settings);
         self.ensure_measured_history_suffix(settings, content_height);
         let mut rows = self.history_rows(settings);
         let header_len = rows.header.len();

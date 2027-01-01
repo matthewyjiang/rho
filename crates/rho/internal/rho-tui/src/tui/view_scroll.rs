@@ -79,7 +79,7 @@ impl App {
     ) -> Result<(), B::Error> {
         // The next frame holds the selected card in place, within the
         // transcript's new length. Clamping first could let go of it.
-        if matches!(self.input_ui.composer(), ComposerMode::Cards(_)) {
+        if self.chat.focus.on_cards() {
             return Ok(());
         }
         let size = terminal.size()?;

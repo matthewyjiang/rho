@@ -14,6 +14,7 @@ use super::{
     composer_layout::{content_width, prompt_width, PROMPT_PREFIX},
     composer_pointer::{ComposerChoice, ComposerHit},
     composer_vim::{normal_cursor, VimMode},
+    conversation::Focus,
     copy_interaction::CopyHit,
     display_width,
     divider::{labeled_divider_line, DividerCaption},
@@ -118,11 +119,13 @@ impl App {
         let Some(window) = frame.editor_window else {
             return;
         };
+        if let Focus::Search(search) = &mut self.chat.focus {
+            return search.editor.retain_window(window);
+        }
         match self.input_ui.composer_mut() {
             ComposerMode::SecretInput(input) => input.editor.retain_window(window),
             ComposerMode::SecretAsk(ask) => ask.editor.retain_window(window),
             ComposerMode::TextInput(input) => input.editor.retain_window(window),
-            ComposerMode::TranscriptSearch(search) => search.editor.retain_window(window),
             ComposerMode::Input
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::Picker(_)
@@ -130,7 +133,6 @@ impl App {
             | ComposerMode::InlineChoice(_)
             | ComposerMode::Questionnaire(_)
             | ComposerMode::Approval(_)
-            | ComposerMode::Cards(_)
             | ComposerMode::Side => {}
         }
     }
@@ -140,7 +142,9 @@ impl App {
         let style = match self.input_ui.composer() {
             // The message's own rules, while the request above it has the
             // keyboard.
-            _ if self.window.panel().is_some() => Theme::input_prompt(),
+            _ if self.window.panel().is_some() || !self.chat.focus.on_composer() => {
+                Theme::input_prompt()
+            }
             _ if self.input_ui.message_below_request() => Theme::dim(),
             ComposerMode::Input => Theme::reasoning_input_border(self.info.runtime.reasoning),
             ComposerMode::Picker(_)
@@ -148,9 +152,7 @@ impl App {
             | ComposerMode::Questionnaire(_)
             | ComposerMode::Approval(_)
             | ComposerMode::SecretAsk(_)
-            | ComposerMode::InlineChoice(_)
-            | ComposerMode::TranscriptSearch(_)
-            | ComposerMode::Cards(_) => Theme::input_prompt(),
+            | ComposerMode::InlineChoice(_) => Theme::input_prompt(),
             ComposerMode::SecretInput(_)
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
@@ -233,7 +235,11 @@ impl App {
             return self.message_frame(width);
         }
         match self.input_ui.composer() {
-            ComposerMode::Input => self.message_frame(width),
+            ComposerMode::Input => match &self.chat.focus {
+                Focus::Composer => self.message_frame(width),
+                Focus::Search(search) => transcript_search_frame(search, width),
+                Focus::Cards(selection) => selection.frame(width),
+            },
             // Overlay pickers paint over the composer, so they own no rows here.
             ComposerMode::Picker(picker) => {
                 let cursor = Position {
@@ -265,8 +271,6 @@ impl App {
             ComposerMode::SecretInput(secret) => secret_input_frame(secret, width),
             ComposerMode::ProxyMonitor(wizard) => wizard.frame(width),
             ComposerMode::TextInput(input) => text_input_frame(input, width),
-            ComposerMode::TranscriptSearch(search) => transcript_search_frame(search, width),
-            ComposerMode::Cards(selection) => selection.frame(width),
             ComposerMode::InteractivePending(pending) => {
                 let view =
                     login_composer_view(pending, width, /*hovered*/ composer_copy_hovered);
@@ -387,8 +391,6 @@ impl App {
             | ComposerMode::TextInput(_)
             | ComposerMode::InteractivePending(_)
             | ComposerMode::InlineChoice(_)
-            | ComposerMode::TranscriptSearch(_)
-            | ComposerMode::Cards(_)
             | ComposerMode::Side => None,
         }
     }

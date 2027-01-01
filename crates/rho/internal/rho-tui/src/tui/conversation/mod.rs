@@ -1,7 +1,12 @@
 //! A conversation’s transcript, live output, scroll and selection.
 
+mod folded;
+mod live;
 mod rows;
 mod stream;
+
+pub(super) use folded::FoldedRows;
+pub(super) use live::LiveHistory;
 pub(super) use rows::{Header, Rows};
 
 use std::time::{Duration, Instant};
@@ -17,12 +22,36 @@ use crate::tui::{
     Entry, HistoryScroll,
 };
 
+/// Which part of a conversation takes keys when the window gives it focus.
+#[derive(Default)]
+pub(super) enum Focus {
+    #[default]
+    Composer,
+    Cards(crate::tui::card_selection::CardSelection),
+    Search(crate::tui::transcript_search::TranscriptSearch),
+}
+
+impl Focus {
+    pub(super) fn on_composer(&self) -> bool {
+        matches!(self, Self::Composer)
+    }
+
+    pub(super) fn searching(&self) -> bool {
+        matches!(self, Self::Search(_))
+    }
+
+    pub(super) fn on_cards(&self) -> bool {
+        matches!(self, Self::Cards(_))
+    }
+}
+
 /// A conversation’s transcript, live output, scroll and selection.
 ///
 /// Fields stay private so transcript and cache updates go through methods that
 /// keep line/image invalidation consistent.
 #[derive(Default)]
 pub(in crate::tui) struct Conversation {
+    pub(super) focus: Focus,
     pub(in crate::tui) streams: crate::tui::StreamUi,
     pub(in crate::tui) tools: crate::tui::tool_call_batch::ToolCallBatch,
     pub(in crate::tui) reasoning: crate::tui::reasoning_phase::ReasoningPhase,
@@ -59,6 +88,14 @@ impl Conversation {
             },
             ..Default::default()
         }
+    }
+
+    /// A shortcut overrides the saved streaming preference across sessions.
+    /// Rows, focus, scroll position and live tools belong to the old one.
+    pub(in crate::tui) fn next_session(&self) -> Self {
+        let mut next = Self::new(self.streams.mode);
+        next.streams.mode_from_shortcut = self.streams.mode_from_shortcut;
+        next
     }
 
     pub(in crate::tui) fn close_rows(&mut self) {
@@ -288,10 +325,6 @@ impl Conversation {
 
     pub(in crate::tui) fn take_images_dirty_from(&mut self) -> Option<usize> {
         self.images_dirty_from.take()
-    }
-
-    pub(in crate::tui) fn set_images_dirty_from(&mut self, index: Option<usize>) {
-        self.images_dirty_from = index;
     }
 
     pub(in crate::tui) fn hovered_code_block_copy(&self) -> Option<usize> {

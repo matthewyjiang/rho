@@ -16,7 +16,7 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<bool> {
         if !matches!(self.window.focused(), View::Session)
-            || self.input_ui.composer().blocks_held_turn_start()
+            || !self.lets_request_wait()
             || self.is_ui_busy()
             || self.launch_switch_waits()
             || self.input_ui.has_pending_attachments()

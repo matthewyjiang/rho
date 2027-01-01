@@ -3,7 +3,7 @@
 use ratatui::{backend::Backend, Terminal};
 
 use super::{
-    render::padded_content_width, tool_call_batch::LiveToolKey, tool_card_hover::ToolCardTarget,
+    render::padded_content_width, tool_card_hover::ToolCardTarget,
     tool_card_render::card_is_toggleable, App, Entry,
 };
 
@@ -87,7 +87,7 @@ impl App {
         if let ToolCardTarget::Transcript(index) = target {
             return self.toggle_transcript_tool_output(index);
         }
-        let expanded = self.live_card_mut(&target).is_some_and(|pending| {
+        let expanded = self.chat.live_card_mut(&target).is_some_and(|pending| {
             pending.expanded = !pending.expanded;
             pending.expanded
         });
@@ -96,33 +96,6 @@ impl App {
         } else {
             "tool output collapsed"
         });
-    }
-
-    /// The card at `target` while its call has not ended.
-    pub(super) fn live_card_mut(
-        &mut self,
-        target: &ToolCardTarget,
-    ) -> Option<&mut super::ToolEntry> {
-        let key = match target {
-            ToolCardTarget::Transcript(_) => return None,
-            ToolCardTarget::Preview(index) => LiveToolKey::Preview(*index),
-            ToolCardTarget::Running(call_id) => LiveToolKey::Running(call_id.clone()),
-        };
-        self.chat.tools.get_mut(&key)
-    }
-
-    /// Opens or folds the card at `target` and no other, for find.
-    pub(super) fn set_card_open(&mut self, target: &ToolCardTarget, open: bool) {
-        if let ToolCardTarget::Transcript(index) = target {
-            if let Some(Entry::Tool(tool)) = self.chat.entries_mut().get_mut(*index) {
-                if tool.expanded != open {
-                    tool.expanded = open;
-                    self.chat.lines_mut().resplice_entries([*index]);
-                }
-            }
-        } else if let Some(tool) = self.live_card_mut(target) {
-            tool.expanded = open;
-        }
     }
 
     pub(super) fn toggle_latest_tool_output<B: Backend>(

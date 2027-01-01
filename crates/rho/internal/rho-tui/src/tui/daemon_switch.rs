@@ -31,27 +31,20 @@ use rho_sessions::{
 impl App {
     /// Clears what the screen holds of the session it showed, for one that
     /// starts empty or is about to replay.
-    pub(super) fn reset_session_view(
-        &mut self,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<()> {
+    fn reset_session_view(&mut self) {
+        self.chat.reset_streams();
+        self.retire_scrollback_document();
+        self.chat = self.chat.next_session();
         self.input_ui.set_composer(ComposerMode::Input);
         *self.input_ui.request_focus_mut() = RequestFocus::default();
         self.clear_message_box();
         self.input_ui.set_command_palette_dismissed(false);
         self.clamp_command_selection();
         self.pending_input_changed();
-        self.chat.reset_streams();
         self.end_busy_ui();
         self.turn = TurnUi::default();
         self.reset_usage();
         self.usage.current_context = None;
-        self.set_history_entries(Vec::new());
-        self.chat.set_images_dirty_from(None);
-        self.chat.lines_mut().invalidate_from(0);
-        self.scroll_history_to_bottom();
-        self.clamp_history_scroll_for_terminal(terminal)?;
-        Ok(())
     }
 
     pub(super) fn clear_message_box(&mut self) {
@@ -202,7 +195,7 @@ impl App {
         self.clear_tool_sources_loading_activity();
         self.reset_daemon_rail();
         self.drop_daemon_login();
-        self.reset_session_view(terminal)?;
+        self.reset_session_view();
         // A new session sends no reset replay to clear what the old one
         // left, such as its checklist, until its first prompt opens it.
         self.clear_daemon_transcript();

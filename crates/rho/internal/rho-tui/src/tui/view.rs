@@ -8,9 +8,7 @@ use ratatui::{
     Frame,
 };
 
-use super::live_history::{LiveCard, LiveHistory};
-use super::tool_card_hover::ToolCardTarget;
-use super::tool_output_ui::{card_has_output, tool_output_toggleable};
+use super::conversation::LiveHistory;
 use super::{
     composer_chrome::ComposerDividerSlot,
     composer_pointer::lift_hovered_hit,
@@ -20,7 +18,7 @@ use super::{
     palette::PaletteFrame,
     picker::picker_overlay_frame,
     pointer_map::{Hits, PointerMap, SessionHits},
-    render::{pad_display_line, padded_content_width, truncate_one_line},
+    render::truncate_one_line,
     render_copy_notice,
     request_band::TextCaret,
     screen_layout::{terminal_meets_minimum, StackedBand, MIN_TERMINAL_HEIGHT, MIN_TERMINAL_WIDTH},
@@ -29,7 +27,7 @@ use super::{
 };
 use super::{
     history_cache::{HistoryLineSlice, HistoryRenderSettings},
-    App, ComposerMode, LineFill, ReasoningChrome, StreamKind, Theme,
+    App, ComposerMode, LineFill, Theme,
 };
 #[cfg(test)]
 use super::{ActiveFrame, DEFAULT_TUI_HEIGHT};
@@ -165,7 +163,11 @@ impl App {
             layout: &ctx.layout,
             caret: self.text_caret(&ctx),
         };
-        let history = self.history_hits(&ctx, history_start);
+        let history = if self.terminal_owns_scrollback() {
+            Default::default()
+        } else {
+            self.chat.history_hits(&ctx, history_start)
+        };
         self.draw_history(
             frame,
             ctx.settings,
@@ -206,7 +208,7 @@ impl App {
             )
         });
         self.input_ui.record_pointer_map(map);
-        if self.window.panel().is_none() {
+        if self.window.panel().is_none() && !self.chat.focus.searching() {
             self.input_ui.mark_request_drawn(now);
         }
         if let Some(selection) = self.screen_selection {
@@ -532,7 +534,8 @@ impl App {
         } else {
             match self.input_ui.composer() {
                 // The choice cursor tracks scrolling focus, not a text insertion point.
-                ComposerMode::InlineChoice(_) | ComposerMode::Cards(_) => Some(None),
+                ComposerMode::InlineChoice(_) => Some(None),
+                ComposerMode::Input if self.chat.focus.on_cards() => Some(None),
                 ComposerMode::Picker(picker) => picker_overlay_frame(picker, area).map(|overlay| {
                     // Clear punches host defaults; fixed themes must repaint their surface
                     // or light schemes leave dark holes under dark body ink.
@@ -675,10 +678,6 @@ impl App {
 
     pub(super) fn history_rows(&mut self, settings: HistoryRenderSettings) -> Rows<'_> {
         let header = self.info.history_header(self.setup_state());
-        let open = self
-            .chat
-            .open_stream_tail(self.info.runtime.shows_work_chrome());
-        self.chat.lines_mut().set_open_stream_tail(open);
         self.chat.rows(settings, &self.info.runtime.cwd, header)
     }
 
@@ -689,101 +688,34 @@ impl App {
         self.frame_context(area).live_history.lines
     }
 
-    pub(super) fn live_history_layout(
-        &mut self,
-        width: usize,
-        max_image_height: u16,
-    ) -> LiveHistory {
-        let mut live = LiveHistory::default();
-        let show_tools = self.info.runtime.shows_work_chrome();
-        let max_tool_output_lines = self.info.runtime.max_tool_output_lines;
-        let show_shells = show_tools || self.info.runtime.shows_only_messages();
-        let shell_count = if show_shells {
-            self.pending_inline_shells.len()
-        } else {
-            0
-        };
-        let has_pending_tools =
-            shell_count > 0 || (show_tools && self.chat.tools.live_entries().next().is_some());
-        // Open stream tails omit the history trailing blank so previews can abut
-        // committed text. Live tools still need one row of separation above them.
-        if has_pending_tools && self.chat.open_stream_tail(/*show_reasoning*/ true) {
-            live.lines.push(Line::raw(""));
-        }
-        if show_shells {
-            // Each cached render owns the trailing spacer under its card.
+    pub(super) fn live_history_layout(&mut self, settings: HistoryRenderSettings) -> LiveHistory {
+        let mut live = self
+            .chat
+            .live_rows(settings, self.pending_inline_shells.len());
+        if !settings.zen_mode {
             for task in &mut self.pending_inline_shells {
-                let rendered = task.rendered_lines(width, max_tool_output_lines, max_image_height);
-                live.lines.extend(rendered.iter().cloned());
+                let rendered = task.rendered_lines(
+                    settings.width,
+                    settings.max_tool_output_lines,
+                    settings.max_image_height,
+                );
+                live.lines.extend_from_slice(rendered);
             }
         }
-        if show_tools {
-            self.chat.tools.for_each_live_mut(|key, pending| {
-                let start = live.lines.len();
-                live.lines.extend(
-                    pending
-                        .rendered_lines(width, max_tool_output_lines, max_image_height)
-                        .iter()
-                        .cloned(),
-                );
-                let end = live.lines.len();
-                live.cards.push(LiveCard {
-                    target: ToolCardTarget::from(key),
-                    lines: start..end,
-                    openable: tool_output_toggleable(pending, max_tool_output_lines, width),
-                    has_output: card_has_output(pending),
-                    expanded: pending.expanded,
-                });
-            });
-        }
-        let transcript = self.info.runtime.transcript();
+        self.chat.append_live_tools(&mut live, settings);
         self.surfaces.append_live(
             &mut live,
-            width,
-            max_image_height,
-            transcript.surface_renderer(),
+            settings.width,
+            settings.max_image_height,
+            settings.transcript.surface_renderer(),
         );
         if self.bot_typing() {
             live.lines.push(super::bot_talk::render::typing(
                 self.turn.elapsed_at(Instant::now()).unwrap_or_default(),
             ));
         }
-        if let Some(kind) = self
-            .chat
-            .streams
-            .live_stream_preview
-            .as_ref()
-            .map(|preview| preview.kind)
-        {
-            let show_preview = match kind {
-                StreamKind::Assistant => !self.info.runtime.shows_only_messages(),
-                StreamKind::Reasoning => self.info.runtime.displays_reasoning_output(),
-            };
-            if show_preview {
-                live.lines.extend(
-                    self.chat
-                        .streams
-                        .cached_preview_lines(width)
-                        .iter()
-                        .cloned(),
-                );
-            }
-        }
-        if self.chat.reasoning.is_open()
-            && matches!(
-                self.info.runtime.reasoning_chrome(),
-                ReasoningChrome::ThinkingPlaceholder
-            )
-        {
-            // Prior entries already own the separator blank. A live leading
-            // blank here sits Thinking... one row below where Thought for lands.
-            live.lines.push(pad_display_line(styled_line(
-                "Thinking...".into(),
-                padded_content_width(width),
-                StreamKind::Reasoning.style(),
-                LineFill::Natural,
-            )));
-        }
+        self.chat
+            .append_preview(&mut live, settings, self.info.runtime.reasoning_chrome());
         live
     }
 

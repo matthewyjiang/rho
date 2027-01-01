@@ -17,7 +17,7 @@ use ratatui::layout::Rect;
 use super::{
     frame_context::FrameContext,
     history_cache::{HistoryLineCache, HistoryRenderSettings},
-    App, ComposerMode, HistoryScroll,
+    App, HistoryScroll,
 };
 
 /// Measuring time per frame while older rows are missing: one 60 Hz frame, so
@@ -79,7 +79,7 @@ impl App {
         let held = self.chat.take_held_anchor();
         if !self.chat.lines().starts_over(settings)
             // Its matches count rows: the measured ones are measured again.
-            || matches!(self.input_ui.composer(), ComposerMode::TranscriptSearch(_))
+            || self.chat.focus.searching()
         {
             self.measure_older_rows(settings, enough(needed_entry));
             return;

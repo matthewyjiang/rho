@@ -249,10 +249,7 @@ fn tab_on_the_cards_goes_to_the_form_or_nowhere() {
 
             let composer = app.input_ui.composer();
             assert_eq!(
-                (
-                    composer.is_request(),
-                    matches!(composer, ComposerMode::Cards(_)),
-                ),
+                (composer.is_request(), app.chat.focus.on_cards()),
                 (answers, !answers),
                 "draft {draft:?}, shown for {shown_for:?}"
             );
