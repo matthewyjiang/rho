@@ -34,7 +34,7 @@ use std::{
     time::Instant,
 };
 
-pub const GUARD_SCOPE: &str = "Covers Rho's bash, PowerShell, and process start command text only; if it fails or changes, it blocks them.";
+pub const GUARD_SCOPE: &str = "Reads each shell command Rho is about to run, not other tools. If it breaks or its file changes, those commands are blocked until you review it or turn it off.";
 pub const GUARD_ACTION: &str = "can stop them or ask you";
 
 pub(crate) static AUTHORING_SKILL: LazyLock<String> = LazyLock::new(|| {
