@@ -545,7 +545,16 @@ impl App {
             match panel {
                 PanelOverlay::PullRequest(view) => view.paste(text),
                 PanelOverlay::Sessions(view) => view.paste(text),
-                _ => {}
+                PanelOverlay::Limits(_)
+                | PanelOverlay::Doctor(_)
+                | PanelOverlay::Hooks(_)
+                | PanelOverlay::TextView(_)
+                | PanelOverlay::Info(_)
+                | PanelOverlay::Context(_)
+                | PanelOverlay::Spend(_)
+                | PanelOverlay::Todo(_)
+                | PanelOverlay::Background(_)
+                | PanelOverlay::Triggers(_) => {}
             }
             return;
         }

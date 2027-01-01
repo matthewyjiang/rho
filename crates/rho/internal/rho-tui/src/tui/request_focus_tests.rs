@@ -449,11 +449,11 @@ async fn a_look_at_the_list_of_sessions_still_leads_back_to_side() {
 }
 
 // Covers: Ctrl+C that closes a view over the session is the first of the two
-// that quit only while the message box has the keyboard. With a form open
-// underneath, the next one must not dismiss it.
+// that quit only while the message box has the keyboard. A form or panel
+// underneath must not inherit the first press.
 // Owner: pure key policy across a focus change.
 #[test]
-fn ctrl_c_out_of_a_view_does_not_count_for_a_form_underneath() {
+fn ctrl_c_out_of_a_view_counts_only_over_the_message_box() {
     let mut app = test_app();
     let leave_view = |app: &mut App| {
         app.open_listed_process(
@@ -476,5 +476,20 @@ fn ctrl_c_out_of_a_view_does_not_count_for_a_form_underneath() {
     app.open_request(confirm_form());
     let over_form = leave_view(&mut app);
 
-    assert_eq!((over_message, over_form), (1, 0));
+    let mut app = test_app();
+    app.execute_background_command().unwrap();
+    let over_panel = leave_view(&mut app);
+    assert_eq!((over_message, over_form, over_panel), (1, 0, 0));
+}
+
+// Covers: a running turn checks the editor shortcut before dispatching panel
+// keys. A popup must not let the editor take over the hidden draft.
+// Owner: shortcut policy, without spawning an external process.
+#[test]
+fn a_panel_keeps_the_editor_shortcut_from_the_draft() {
+    let mut app = test_app();
+    let key = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+    assert!(app.external_editor_shortcut_matches(key));
+    app.execute_background_command().unwrap();
+    assert!(!app.external_editor_shortcut_matches(key));
 }

@@ -11,10 +11,8 @@ use crate::external_editor::{editor_command, resolve_editor};
 
 impl App {
     pub(super) fn external_editor_shortcut_matches(&self, key: crossterm::event::KeyEvent) -> bool {
-        matches!(
-            self.input_ui.composer(),
-            ComposerMode::Input | ComposerMode::Side
-        ) && self.info.runtime.keybindings.open_editor.matches(key)
+        (self.message_focused() || matches!(self.input_ui.composer(), ComposerMode::Side))
+            && self.info.runtime.keybindings.open_editor.matches(key)
     }
 
     pub(super) async fn open_composer_in_editor(
