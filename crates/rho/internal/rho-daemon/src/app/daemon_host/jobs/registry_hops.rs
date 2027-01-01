@@ -43,8 +43,7 @@ impl JobRegistry {
             .map_or(0, |record| sent_to(record, to))
     }
 
-    /// The linked machine's session that started job `id`'s session, if
-    /// one did.
+    /// The starter of job `id`'s session, if it has no job here.
     pub(in crate::app::daemon_host) fn parent_address_of(&self, id: &JobId) -> Option<Addressed> {
         self.lock()
             .get(id)

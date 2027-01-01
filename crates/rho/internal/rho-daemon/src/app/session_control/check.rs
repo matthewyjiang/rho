@@ -17,8 +17,8 @@ use super::{
     lead_folder::{self, Asked, LeadFolder, NewWorkspace},
     prompt_content,
     router::{elsewhere, starts_nothing_there, MachineError, Routed, Target},
-    Action, AnswerParams, Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams,
-    ReadParams, SessionControl, SteerParams, WaitParams,
+    Action, AnswerParams, Caller, ControlError, ListParams, NamedSessionParams, NewParams,
+    PromptParams, ReadParams, SessionControl, SteerParams, WaitParams,
 };
 use rho_sessions::session::command::parse_arguments;
 
@@ -48,6 +48,10 @@ pub(super) enum CheckedCall {
     Steer {
         params: SteerParams,
         at: Routed,
+    },
+    Done {
+        at: Routed,
+        by: SessionId,
     },
     Cancel {
         at: Routed,
@@ -102,6 +106,7 @@ impl Checked {
             CheckedCall::Read { at, .. }
             | CheckedCall::Prompt { at, .. }
             | CheckedCall::Steer { at, .. }
+            | CheckedCall::Done { at, .. }
             | CheckedCall::Cancel { at }
             | CheckedCall::Wait { at, .. }
             | CheckedCall::Answer { at, .. } => &at.target,
@@ -235,12 +240,22 @@ impl SessionControl {
                 let acted_on = acted_on(&at, workspace, Some(params.prompt.clone()));
                 (CheckedCall::Steer { params, at }, acted_on)
             }
-            Action::Cancel => {
-                let params: CancelParams = parse_arguments(action.name(), arguments)?;
+            Action::Cancel | Action::Done => {
+                let params: NamedSessionParams = parse_arguments(action.name(), arguments)?;
                 let at = self.routed(caller, &params.session)?;
                 let workspace = self.reach_session(caller, &at).await?;
                 let acted_on = acted_on(&at, workspace, None);
-                (CheckedCall::Cancel { at }, acted_on)
+                let call = if action == Action::Done {
+                    let by = caller.session.clone().ok_or_else(|| {
+                        ControlError::Invalid(
+                            "only a calling session can mark its work done".into(),
+                        )
+                    })?;
+                    CheckedCall::Done { at, by }
+                } else {
+                    CheckedCall::Cancel { at }
+                };
+                (call, acted_on)
             }
             Action::Answer => {
                 let params: AnswerParams = parse_arguments(action.name(), arguments)?;

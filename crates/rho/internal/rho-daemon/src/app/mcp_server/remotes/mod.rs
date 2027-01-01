@@ -225,6 +225,7 @@ fn for_any_release(
         Action::List
         | Action::Read
         | Action::New
+        | Action::Done
         | Action::Cancel
         | Action::Wait
         | Action::Answer => {}
@@ -360,6 +361,7 @@ impl Naming {
                 | Action::New
                 | Action::Prompt
                 | Action::Steer
+                | Action::Done
                 | Action::Cancel
                 | Action::Wait
                 | Action::Answer,

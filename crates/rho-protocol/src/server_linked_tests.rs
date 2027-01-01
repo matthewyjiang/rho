@@ -43,6 +43,15 @@ impl LinkedService for Named {
         named(SESSION_STEER)
     }
 
+    fn done(
+        &self,
+        _: &DaemonIdentity,
+        _: SessionId,
+        _: SessionId,
+    ) -> impl Future<Output = Result<SessionMarkResponse, RpcError>> + Send {
+        named(SESSION_MARK)
+    }
+
     fn cancel(
         &self,
         _: &DaemonIdentity,
@@ -132,7 +141,7 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
         "mac",
     );
     let answer = json!({"kind": "answers", "answers": {"q": ["yes"]}});
-    let calls: [(&str, Value, Went); 22] = [
+    let calls: [(&str, Value, Went); 24] = [
         (
             SESSION_NEW,
             json!({"cwd": "/", "environment": {}}),
@@ -147,6 +156,16 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
             SESSION_STEER,
             json!({"session": "s", "text": "hi"}),
             Went::Linked(SESSION_STEER.to_owned()),
+        ),
+        (
+            SESSION_MARK,
+            json!({"session": "s", "mark": {"kind": "done_by", "by": "p"}}),
+            Went::Linked(SESSION_MARK.to_owned()),
+        ),
+        (
+            SESSION_MARK,
+            json!({"session": "s", "mark": {"kind": "done"}}),
+            Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
         ),
         (
             SESSION_CANCEL,

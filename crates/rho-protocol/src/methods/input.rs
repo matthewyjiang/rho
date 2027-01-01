@@ -407,6 +407,8 @@ pub enum SessionControlAction {
     /// Answer a question the session, one the caller started, asks
     /// ([`SESSION_ANSWER_QUESTION`]).
     Answer,
+    /// Mark an inactive session under the caller as done.
+    Done,
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -422,6 +424,7 @@ impl SessionControlAction {
             Self::Steer => "steer",
             Self::Cancel => "cancel",
             Self::Answer => "answer",
+            Self::Done => "done",
             Self::Unknown => "unknown",
         }
     }

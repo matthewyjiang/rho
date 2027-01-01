@@ -29,6 +29,9 @@ pub(super) enum Hold {
         /// waits for it.
         switch: bool,
     },
+    /// A starter is putting an idle session away. No turn may start until
+    /// the mark has its timestamp.
+    Marking,
     /// A delete is unloading the session to delete its files; no turn
     /// starts and no change queues meanwhile.
     Deleting,
@@ -41,9 +44,17 @@ impl Hold {
         match hold {
             None | Some(Self::Configuring { switch: false, .. }) => Ok(()),
             Some(Self::Configuring { switch: true, .. }) => Err(switching()),
+            Some(Self::Marking) => Err(marking()),
             Some(Self::Deleting) => Err(being_deleted()),
         }
     }
+}
+
+pub(super) fn marking() -> RpcError {
+    RpcError::new(
+        rho_protocol::ErrorCode::SessionBusy,
+        "the session is being marked done; try again",
+    )
 }
 
 /// A request's part of a session's [`Hold`], freed when dropped, whether
@@ -88,12 +99,28 @@ impl Held {
                 .checked_add(1)
                 .expect("each queued change is a request in flight"),
             Some(Hold::Configuring { switch: true, .. }) => return Err(switching()),
+            Some(Hold::Marking) => return Err(marking()),
             Some(Hold::Deleting) => return Err(being_deleted()),
         };
         turn.hold = Some(Hold::Configuring { queued, switch });
         Ok(Self {
             session: Arc::clone(session),
             switch,
+        })
+    }
+
+    pub(super) fn mark(session: &Arc<LoadedSession>) -> Result<Self, RpcError> {
+        let mut turn = session.turn();
+        if turn.hold.is_some() {
+            return Err(RpcError::new(
+                rho_protocol::ErrorCode::SessionBusy,
+                "the session is changing; try again",
+            ));
+        }
+        turn.hold = Some(Hold::Marking);
+        Ok(Self {
+            session: Arc::clone(session),
+            switch: false,
         })
     }
 
@@ -116,6 +143,7 @@ impl Drop for Held {
         let mut turn = self.session.turn();
         // Changes and a delete exclude each other, so the hold in place is
         // the kind this one is part of; only the switch sets `switch`.
+        let wake = self.switch || turn.hold == Some(Hold::Marking);
         let hold = match turn.hold {
             Some(Hold::Configuring { queued, switch }) => {
                 NonZeroUsize::new(queued.get() - 1).map(|queued| Hold::Configuring {
@@ -123,7 +151,7 @@ impl Drop for Held {
                     switch: switch && !self.switch,
                 })
             }
-            Some(Hold::Deleting) | None => None,
+            Some(Hold::Marking | Hold::Deleting) | None => None,
         };
         turn.hold = hold;
         drop(turn);
@@ -131,7 +159,7 @@ impl Drop for Held {
         // for again: on the session, which stays on Rho's loop, when the
         // switch was refused or failed; the evicted session of one that moved
         // it starts none.
-        if let (true, Some(wake)) = (self.switch, &self.session.idle_wake) {
+        if let (true, Some(wake)) = (wake, &self.session.idle_wake) {
             wake.look_again();
         }
         self.session.look_at_queue();

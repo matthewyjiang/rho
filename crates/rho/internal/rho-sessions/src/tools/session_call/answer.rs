@@ -5,7 +5,7 @@
 
 use crate::session::command::{
     params::{
-        CancelResult, ListResult, NewResult, PromptResult, ReadResult, SteerResult, Titled,
+        ListResult, NamedSessionResult, NewResult, PromptResult, ReadResult, SteerResult, Titled,
         WaitResult,
     },
     Action, News,
@@ -85,7 +85,7 @@ pub fn schema() -> Value {
         of::<Titled<WaitResult>>("wait"),
         of::<Titled<PromptResult>>("prompt"),
         of::<Titled<SteerResult>>("steer"),
-        of::<Titled<CancelResult>>("cancel, answer"),
+        of::<Titled<NamedSessionResult>>("cancel, done, answer"),
     ]})
 }
 

@@ -14,6 +14,9 @@ pub fn asked_act(
     text: Option<&str>,
 ) -> String {
     use SessionControlAction::{Answer, New, Prompt, Steer};
+    if let (SessionControlAction::Done, Some(session)) = (action, session) {
+        return format!("mark session {session} done");
+    }
     let sends_nothing = text.is_none() && matches!(action, New | Prompt | Steer | Answer);
     match (sends_nothing, session) {
         (true, Some(session)) => format!("act on session {}", session.as_str()),

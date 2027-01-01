@@ -17,8 +17,8 @@ use super::{body, child_card, quoted_first_line, result, session_arg, short_id, 
 use crate::agent::agent_display_name_on;
 use crate::session::command::{
     params::{
-        AnswerResult, CancelResult, ListResult, NewResult, PromptResult, PromptedTurn, ReadResult,
-        SteerResult, Titled, WaitResult,
+        AnswerResult, ListResult, NamedSessionResult, NewResult, PromptResult, PromptedTurn,
+        ReadResult, SteerResult, Titled, WaitResult,
     },
     Action,
 };
@@ -36,6 +36,7 @@ fn verb(action: Action) -> Verb {
         Action::New => Verb::new("starting", "started"),
         Action::Prompt => Verb::new("prompting", "prompted"),
         Action::Steer => Verb::new("steering", "steered"),
+        Action::Done => Verb::new("marking done", "marked done"),
         Action::Cancel => Verb::new("cancelling", "cancelled"),
         Action::Wait => Verb::new("waiting on", "waited"),
         Action::Answer => Verb::new("answering", "answered"),
@@ -58,6 +59,7 @@ pub(super) fn preview_card(action: Action, arguments: &Value, status: ToolCardSt
         Action::Read
         | Action::Prompt
         | Action::Steer
+        | Action::Done
         | Action::Cancel
         | Action::Wait
         | Action::Answer => named(session_arg(arguments)),
@@ -107,6 +109,7 @@ pub(super) fn title_target(action: Action, arguments: &Value) -> Option<String> 
         | Action::Read
         | Action::Prompt
         | Action::Steer
+        | Action::Done
         | Action::Cancel
         | Action::Wait
         | Action::Answer => None,
@@ -193,8 +196,10 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
             push_message_body(&mut card, message);
             card
         }
+        Action::Done => card(titled(content, |done: &NamedSessionResult| &done.session)?.0),
         Action::Cancel => {
-            let mut card = card(titled(content, |cancelled: &CancelResult| &cancelled.session)?.0);
+            let mut card =
+                card(titled(content, |cancelled: &NamedSessionResult| &cancelled.session)?.0);
             card.push_fact(meta("its turn was asked to stop".to_owned()));
             card
         }

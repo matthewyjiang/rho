@@ -60,6 +60,7 @@ impl Route {
                 Control::Read
                 | Control::Prompt
                 | Control::Steer
+                | Control::Done
                 | Control::Cancel
                 | Control::Wait
                 | Control::Answer,

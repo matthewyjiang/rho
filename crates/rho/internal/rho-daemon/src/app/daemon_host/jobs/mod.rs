@@ -175,10 +175,8 @@ pub(super) struct JobRecord {
     /// The job that started this one, such as a subagent run's parent; `None`
     /// for a job a client started.
     pub(super) parent: Option<JobId>,
-    /// The session of a linked machine that started a session job's
-    /// session through session control, built with
-    /// [`ThisMachine::addressed`](crate::app::mesh::identity::ThisMachine::addressed);
-    /// `parent` is then `None`. `None` for every other job.
+    /// The starter when it has no job here: a session on a linked machine
+    /// or one running in-process. `parent` is then `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) parent_address: Option<Addressed>,
     /// The linked machine that started a session job's session through

@@ -701,6 +701,10 @@ pub enum DaemonFeature {
     ///
     /// NEXT_MAJOR(rho-protocol): drop the SwitchKeepsAgent feature gate.
     SwitchKeepsAgent,
+    /// Accepts [`super::NewSessionMark::DoneBy`] locally and over a link.
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the AgentDone gate when all daemons check the starter.
+    AgentDone,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

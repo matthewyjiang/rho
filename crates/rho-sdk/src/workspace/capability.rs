@@ -441,6 +441,8 @@ pub enum SessionControlAction {
     /// Answer a question the session asks, for the session that started
     /// it. Never an approval: those wait for a person.
     Answer,
+    /// Mark an inactive session under the caller as done.
+    Done,
 }
 
 impl SessionControlAction {
@@ -452,6 +454,7 @@ impl SessionControlAction {
             Self::Steer => "steer",
             Self::Cancel => "cancel",
             Self::Answer => "answer",
+            Self::Done => "done",
         }
     }
 }

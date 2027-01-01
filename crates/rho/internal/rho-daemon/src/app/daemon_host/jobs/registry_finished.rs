@@ -113,12 +113,18 @@ impl JobRecord {
     }
 }
 
+impl JobRecord {
+    pub(in crate::app::daemon_host) fn waits_for_answer(&self) -> bool {
+        !self.questions.is_empty() || self.waiting.wire().is_some()
+    }
+}
+
 impl Work {
     pub(super) fn of(record: &JobRecord, started_runs: bool, cut_off_at: Option<u64>) -> Self {
         Self {
             facts: record.work,
             turn_under_way: record.state.in_progress(),
-            waits: !record.questions.is_empty() || record.waiting.wire().is_some(),
+            waits: record.waits_for_answer(),
             started_runs,
             cut_off_at,
         }

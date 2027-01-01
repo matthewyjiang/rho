@@ -29,14 +29,15 @@ use super::{
     pull_requests::worktree_of,
     reopen::{not_found, parse_session},
     store::store_blocking,
-    LoadedSession, Sessions,
+    Held, LoadedSession, Sessions,
 };
-use crate::app::daemon_host::jobs::{JobId, JobListing, JobRegistry, Left, TurnEnd};
+use crate::app::daemon_host::jobs::{JobId, JobListing, JobRegistry, JobState, Left, TurnEnd};
 use rho_pull_requests::{
     checkout::{Checkout, Worktree},
     LINKED_POLL,
 };
 use rho_sessions::app::served_tools::ServedTools;
+use rho_sessions::app::session_address::Addressed;
 use rho_sessions::{
     app::{
         peer_sessions::PeerTurnEnd,
@@ -53,11 +54,63 @@ impl Sessions {
         &self,
         params: wire::SessionMarkParams,
     ) -> Result<wire::SessionMarkResponse, RpcError> {
-        let id = parse_session(&params.session)?;
-        let _telling = self.telling_marks.lock(&id).await;
+        if let (Some(wire::NewSessionMark::DoneBy { by }), None) = (&params.mark, &params.place) {
+            return self
+                .done_by(&params.session, Addressed::Here(parse_session(by)?))
+                .await;
+        }
+        self.save_mark(&parse_session(&params.session)?, params.mark, params.place)
+            .await
+    }
+
+    pub(in crate::app::daemon_host) async fn done_by(
+        &self,
+        session: &wire::SessionId,
+        by: Addressed,
+    ) -> Result<wire::SessionMarkResponse, RpcError> {
+        // Keep an unloaded session closed, and exclude a turn start on a
+        // loaded one from the activity check through the store's timestamp.
+        let id = parse_session(session)?;
+        let _reopening = self.reopening.lock(&id).await;
+        let loaded = self.loaded().get(&id).cloned();
+        let job = match &loaded {
+            Some(session) => Some(session.job.clone()),
+            None => self.job_writing(&id),
+        };
+        let Some(job) = job.filter(|job| self.jobs.under_starter(job, &by)) else {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "you can only mark a session you started or one started under it as done",
+            ));
+        };
+        let _held = loaded.as_ref().map(Held::mark).transpose()?;
+        let job = self.jobs.get(&job).ok_or_else(|| not_found(&id))?;
+        if job.state == JobState::WaitingForInput || job.waits_for_answer() {
+            return Err(RpcError::new(
+                ErrorCode::SessionBusy,
+                "the session is waiting for an answer",
+            ));
+        }
+        if job.state.in_progress() || self.queues.waits(&id) {
+            return Err(RpcError::new(
+                ErrorCode::SessionBusy,
+                "the session is still running or has a message waiting",
+            ));
+        }
+        self.save_mark(&id, Some(wire::NewSessionMark::Done), None)
+            .await
+    }
+
+    async fn save_mark(
+        &self,
+        id: &SessionId,
+        mark: Option<wire::NewSessionMark>,
+        place: Option<wire::Place>,
+    ) -> Result<wire::SessionMarkResponse, RpcError> {
+        let _telling = self.telling_marks.lock(id).await;
         // Clearing the mark of a finished session puts it back.
-        let asked = match new_mark(params.mark, params.place)? {
-            None => self.finished_at(&id).map(|_| NewMark::Kept),
+        let asked = match new_mark(mark, place)? {
+            None => self.finished_at(id).map(|_| NewMark::Kept),
             asked => asked,
         };
         let (rho_home, saved) = (self.rho_home.clone(), id.clone());
@@ -65,9 +118,9 @@ impl Sessions {
             let mark = |before: Option<_>, now| asked.map(|mark| mark.at(before.as_ref(), now));
             StoredSession::change_mark_of(&rho_home, saved.as_str(), mark)
         });
-        let change = change.await?.ok_or_else(|| not_found(&id))?;
+        let change = change.await?.ok_or_else(|| not_found(id))?;
         if change.before != change.after {
-            self.tell_mark(&id, change.after.clone());
+            self.tell_mark(id, change.after.clone());
         }
         Ok(wire::SessionMarkResponse::new(
             change.after.map(mark_to_wire),

@@ -284,6 +284,7 @@ fn wire_action(action: Action) -> ControlAction {
         Action::New => ControlAction::New,
         Action::Prompt => ControlAction::Prompt,
         Action::Steer => ControlAction::Steer,
+        Action::Done => unreachable!("outside callers have no session of their own"),
         Action::Cancel => ControlAction::Cancel,
         Action::Wait => ControlAction::Wait,
         Action::Answer => ControlAction::Answer,

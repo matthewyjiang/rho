@@ -374,6 +374,18 @@ impl LinkedService for Mesh {
         sessions.steer_within(query, Some(&limit)).await
     }
 
+    async fn done(
+        &self,
+        peer: &DaemonIdentity,
+        session: SessionId,
+        by: SessionId,
+    ) -> Result<rho_protocol::SessionMarkResponse, RpcError> {
+        let (sessions, limit) = self.driving(peer, rho_protocol::SESSION_MARK).await?;
+        sessions.reached_by(&session, &limit).await?;
+        let by = self.peers_session(peer, SessionAddress::new(peer.id.clone(), by))?;
+        sessions.done_by(&session, by).await
+    }
+
     async fn cancel(
         &self,
         peer: &DaemonIdentity,

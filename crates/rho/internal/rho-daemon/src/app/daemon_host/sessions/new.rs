@@ -674,8 +674,9 @@ impl Sessions {
         let cap = with.grant.scope.max_mode;
         let record = JobRecord {
             admission: opener.admission(/*parented*/ parent.is_some()),
+            parent_address: started_by
+                .or_else(|| parent.filter(|_| parent_job.is_none()).map(Addressed::Here)),
             parent: parent_job,
-            parent_address: started_by,
             started_by_machine,
             keeping: match opened.engine.persistence() {
                 rho_sessions::session::SessionPersistence::Saved => Keeping::Stored,

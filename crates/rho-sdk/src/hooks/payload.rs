@@ -518,7 +518,7 @@ pub(crate) fn summarize_capability(
                 .text
                 .as_deref()
                 .or_else(|| match target.action {
-                    SessionControlAction::Cancel => None,
+                    SessionControlAction::Cancel | SessionControlAction::Done => None,
                     SessionControlAction::New
                     | SessionControlAction::Prompt
                     | SessionControlAction::Steer
