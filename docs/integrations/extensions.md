@@ -52,7 +52,7 @@ def after_command(cmd, result):
         return note("Git status includes the branch")
 ```
 
-Return nothing to leave the command or result alone. `cmd` has `text`, `shell` (`bash` or `powershell`), `cwd`, `env` and `changed`. `result` has `id`, `output_bytes` (result text before notes), `failed` and `finished`. Notes appear above the model's result, not in the card or structured stdout. If a command [moves to the background](/tools-workspace/background-processes), `finished` is false and its note travels with it. The callback runs once, not again at completion.
+Return nothing to leave the command or result alone. `cmd` has `text`, `shell` (`bash` or `powershell`), `cwd`, `env` and `changed`. `result` has `id`, `output_bytes` (result text before notes), `failed` and `finished`. Notes appear above the model's result, not in the card or structured stdout. If a command [moves to the background](/tools-workspace/background-processes), `finished` is false and its note travels with it. The callback runs once, not again at completion. For a success-only note, check `result.finished and not result.failed`: a command handed to the background has not failed, but has not succeeded yet.
 
 These callbacks apply to `bash` and `powershell`, including calls from [codemode](/tools-workspace/codemode). They do not apply to `process start` or commands you type in inline shell mode. See the [RTK extension](/integrations/rtk) for a working example.
 
