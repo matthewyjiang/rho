@@ -10,15 +10,10 @@ use rho_sessions::{app::session_runtime::LeftOut, session::SessionPersistence};
 // Owner: daemon sessions on another runtime.
 #[test]
 fn an_agent_is_refused_what_its_runtime_does_not_take() {
-    let none = RhoOnly {
-        left_out: LeftOut::default(),
-        added_dirs: false,
-        client_mcp: false,
-        client_prompt: false,
-        persistence: SessionPersistence::Saved,
-    };
+    let folder = tempfile::tempdir().unwrap();
+    let none = || RhoOnly::NOTHING;
     let cases = [
-        ("nothing", none, None),
+        ("nothing", none(), None),
         (
             "left-out tools",
             RhoOnly {
@@ -26,23 +21,31 @@ fn an_agent_is_refused_what_its_runtime_does_not_take() {
                     tools: true,
                     ..LeftOut::default()
                 },
-                ..none
+                ..none()
             },
             Some(Refused::LeftOut),
         ),
         (
             "added directories",
             RhoOnly {
-                added_dirs: true,
-                ..none
+                added_dirs: vec![folder.path().to_owned()],
+                ..none()
             },
             Some(Refused::AddedDirs),
+        ),
+        (
+            "an added directory that is gone",
+            RhoOnly {
+                added_dirs: vec![folder.path().join("gone")],
+                ..none()
+            },
+            None,
         ),
         (
             "client MCP servers",
             RhoOnly {
                 client_mcp: true,
-                ..none
+                ..none()
             },
             Some(Refused::ClientMcp),
         ),
@@ -50,7 +53,7 @@ fn an_agent_is_refused_what_its_runtime_does_not_take() {
             "a client system prompt",
             RhoOnly {
                 client_prompt: true,
-                ..none
+                ..none()
             },
             Some(Refused::ClientPrompt),
         ),
@@ -58,7 +61,7 @@ fn an_agent_is_refused_what_its_runtime_does_not_take() {
             "an unsaved session",
             RhoOnly {
                 persistence: SessionPersistence::Ephemeral,
-                ..none
+                ..none()
             },
             Some(Refused::Unsaved),
         ),

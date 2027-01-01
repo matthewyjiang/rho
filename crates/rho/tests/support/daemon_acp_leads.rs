@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionConfigure, SessionListDetailed, SessionNewQueried},
+    methods::{JobList, SessionAttach, SessionConfigure, SessionListDetailed, SessionNewQueried},
     Client, ClientEnvironment, ClientError, ErrorCode, IdleWake, JobListParams, JobState,
-    JobSummary, SessionChange, SessionConfigureParams, SessionId, SessionListParams,
-    SessionOptions, SessionSetup,
+    JobSummary, SessionAttachParams, SessionChange, SessionConfigureParams, SessionId,
+    SessionListParams, SessionOptions, SessionSetup,
 };
 use serde_json::{json, Value};
 
@@ -25,6 +25,9 @@ use super::{
 mod dirs;
 #[path = "daemon_acp_leads_outage.rs"]
 mod outage;
+#[cfg(unix)]
+#[path = "daemon_acp_leads_processes.rs"]
+mod processes;
 #[path = "daemon_acp_leads_reports.rs"]
 mod reports;
 #[path = "daemon_acp_leads_runtimes.rs"]
@@ -297,6 +300,21 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
     async fn turn(&self, client: &Client, session: &SessionId) -> JobState {
         prompt(client, session, "Run the goal.", &self.environment).await;
         settled_job(&self.sandbox, client, session).await.state
+    }
+
+    /// Attaches `client` to `session`, opening it if it isn't loaded, as a
+    /// person's client that finds the scripted adapter and takes the daemon's
+    /// turns.
+    async fn attach(&self, client: &Client, session: &SessionId) {
+        client
+            .request::<SessionAttach>(&SessionAttachParams {
+                session: session.clone(),
+                after: None,
+                environment: self.environment.clone(),
+                setup: taking_turns(),
+            })
+            .await
+            .expect("the client attaches");
     }
 
     /// The agent and engine the session list reports of `session`.

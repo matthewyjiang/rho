@@ -11,8 +11,9 @@ outlive a single foreground `bash` or `powershell` call.
 
 The [daemon](/daemon) owns these processes, so they run on after you quit the
 terminal UI. `rho daemon stop` stops them. On Linux and macOS, tasks and services started
-with `process` in a saved session running Rho’s own agent survive a daemon
-restart, update or crash. They keep the same id and output cursor. Without a
+with `process` in a saved session survive a daemon restart, update or crash,
+also when the session runs on Claude Code or another runtime that is served the
+tool, and a switch from Rho to Claude Code. They keep the same id and output cursor. Without a
 [daemon](/daemon) for 30 minutes, the helper stops the command. A shorter
 command timeout still applies. Output stays in memory, not in a log file.
 

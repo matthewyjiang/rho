@@ -383,6 +383,8 @@ struct LoadedSession {
     workspace: PathBuf,
     /// The setup it opened with, kept to reopen it (see [`unattended`]).
     setup: rho_protocol::SessionSetup,
+    /// What it opened with that only Rho's loop takes.
+    rho_only: agent_fit::RhoOnly,
     /// The session whose delete takes it, which unloads it first, so the
     /// store can delete its file too.
     owner: Option<Owner>,
@@ -507,6 +509,7 @@ impl LoadedSession {
             global,
             environment,
             setup,
+            rho_only,
             owner,
             held_context,
             browser,
@@ -590,6 +593,7 @@ impl LoadedSession {
             settings: Arc::clone(settings),
             environment,
             setup,
+            rho_only,
             owner,
             retry_wait: make_way::RetryWait::default(),
             turn: Mutex::new(TurnSlot::new(keys)),

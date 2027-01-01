@@ -23,6 +23,8 @@ use rho_sessions::{
     app::{background_delivery::CountedWork, session_runtime::SessionRuntime},
     session::SessionPersistence,
 };
+#[cfg(unix)]
+use rho_sessions::{session::Session as StoredSession, tools::process::ProcessManager};
 
 pub(super) enum Engine {
     Rho(Box<SessionRuntime>),
@@ -125,6 +127,25 @@ impl Engine {
         match self {
             Self::Rho(runtime) => Ok(runtime),
             Self::Acp(turns) => Err(capabilities::rho_only(turns.runtime(), capability)),
+        }
+    }
+
+    /// The manager of the background processes the session's tools start, if
+    /// it has any.
+    #[cfg(unix)]
+    pub(super) fn processes(&self) -> Option<&ProcessManager> {
+        match self {
+            Self::Rho(runtime) => runtime.tools().processes(),
+            Self::Acp(turns) => turns.served()?.set().processes(),
+        }
+    }
+
+    /// The session's file, once it is saved.
+    #[cfg(unix)]
+    pub(super) fn saved_file(&self) -> Option<&StoredSession> {
+        match self {
+            Self::Rho(runtime) => runtime.saved_file(),
+            Self::Acp(turns) => Some(turns.file()),
         }
     }
 

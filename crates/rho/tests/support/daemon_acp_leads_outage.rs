@@ -9,9 +9,10 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionCancel, SessionPrompt},
+    methods::{SessionCancel, SessionNewQueried, SessionPrompt},
     Client, ContentBlock, ErrorCode, JobState, ModelRef, PermissionMode, SessionCancelParams,
-    SessionChange, SessionEvent, SessionId, SessionPromptParams,
+    SessionChange, SessionEvent, SessionId, SessionNewParams, SessionNewQuery, SessionPromptParams,
+    SessionSetup, SystemPrompt, SystemPromptMode,
 };
 use serde_json::{json, Value};
 
@@ -24,7 +25,9 @@ use super::{
     reports::{saved_notices, told_kind},
     say,
     switch::{on_rho, opened_on_rho, switch},
-    taking_turns, Stage,
+    taking_turns,
+    workers::starts_a_subagent,
+    Stage,
 };
 
 /// What Claude answers when it is asked for the summary.
@@ -356,6 +359,122 @@ async fn a_turn_at_work_ends_before_the_switch() {
         ),
         (Ok(PermissionMode::Bypass), true, JobState::Completed, 0),
         "log:\n{}",
+        stage.sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a switch no wait can help, to a program that isn't there or of a
+// session with a system prompt of its client's, is refused while a turn is at
+// work, which goes on. A switch that is to follow a `/compact` nobody sent is
+// dropped as any other, not refused.
+// Kills: a person who hears only after a long turn that nothing will change.
+// Owner: daemon runtime switch (runtime_switch.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_switch_that_can_never_be_is_refused_behind_a_turn_at_work() {
+    for (installed, system_prompt, expected) in [
+        (false, None, "claude-agent-acp not found"),
+        (true, Some("Speak of birds."), "system prompt"),
+    ] {
+        let mut stage = Stage::new();
+        if !installed {
+            let bin = stage.root.join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            for program in ["bash", "sleep"] {
+                std::os::unix::fs::symlink(Path::new("/bin").join(program), bin.join(program))
+                    .unwrap();
+            }
+            stage.environment = std::mem::take(&mut stage.environment)
+                .into_iter()
+                .filter(|(name, _)| name != "PATH")
+                .chain([("PATH".to_owned(), bin.display().to_string())])
+                .collect();
+        }
+        let (_daemon, client) = daemon_in(&stage, "tool-call").await;
+        let opening = SessionNewQuery::new(
+            SessionNewParams {
+                cwd: stage.sandbox.workspace.clone(),
+                environment: stage.environment.clone(),
+                agent: None,
+                setup: SessionSetup {
+                    system_prompt: system_prompt
+                        .map(|text| SystemPrompt::new(SystemPromptMode::Append, text)),
+                    ..taking_turns()
+                },
+                parent: None,
+                grant: None,
+                worktree: false,
+            },
+            /*runtime*/ None,
+        );
+        let session = client
+            .request::<SessionNewQueried>(&opening)
+            .await
+            .unwrap()
+            .session;
+        let blocked = json!([{"id": "blocked", "name": "bash",
+            "arguments": {"command": ": > began; while [ ! -e go ]; do sleep 0.02; done"}}]);
+        let workspace = &stage.sandbox.workspace;
+        prompt(&client, &session, &blocked.to_string(), &stage.environment).await;
+        stage
+            .sandbox
+            .poll_until("the tool to run", async || {
+                workspace.join("began").exists().then_some(())
+            })
+            .await;
+
+        let refused = switch(&client, &session).await;
+        std::fs::write(workspace.join("go"), "").unwrap();
+        let state = settled_job(&stage.sandbox, &client, &session).await.state;
+        let dropped = configure(
+            &client,
+            &session,
+            SessionChange::ModelAfterCompaction {
+                model: ModelRef {
+                    provider: "claude-code".to_owned(),
+                    model: "haiku".to_owned(),
+                },
+                auth: None,
+            },
+        )
+        .await
+        .map(drop);
+
+        let (code, why) = refused.expect_err("the session can't move");
+        assert_eq!(
+            (code, why.contains(expected), state, dropped),
+            (
+                Some(ErrorCode::InvalidParams),
+                true,
+                JobState::Completed,
+                Ok(())
+            ),
+            "{why}; log:\n{}",
+            stage.sandbox.isolated.daemon_log()
+        );
+    }
+}
+
+// Covers: while a turn only waits to ask its model again, a switch refused
+// for a running subagent says so at once, and the turn waits on.
+// Kills: a silent menu until every retry is over, and a turn cut for nothing.
+// Owner: daemon runtime switch (make_way.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_switch_does_not_wait_out_the_retries() {
+    let stage = Stage::new();
+    let (_daemon, client) = daemon_in(&stage, "tool-call").await;
+    let session = on_rho(&stage, &client, "default").await;
+    starts_a_subagent(&stage, &client, &session).await;
+    waits_to_retry(&stage, &client, &session, "Fix the giraffe.").await;
+
+    let refused = switch(&client, &session).await;
+    let state = stage.job(&client, &session).await.state;
+    std::fs::write(stage.sandbox.workspace.join("go"), "").unwrap();
+
+    let (code, why) = refused.expect_err("a running subagent refuses the switch");
+    assert_eq!(
+        (code, why.contains("1 subagent;"), state),
+        (Some(ErrorCode::InvalidParams), true, JobState::Running),
+        "{why}; log:\n{}",
         stage.sandbox.isolated.daemon_log()
     );
 }

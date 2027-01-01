@@ -16,7 +16,9 @@
 //! A turn that only waits to send a request again makes way for the switch,
 //! and goes on where that leaves the session (`make_way.rs`).
 //!
-//! Everything that refuses the switch is checked before anything changes.
+//! Everything that refuses the switch is checked before anything changes,
+//! and what the turn under way can't change as the request arrives
+//! ([`Sessions::can_ever_switch`]).
 //! Commit order, so a restart at any point converges (§3.4): the agent's
 //! folder is readied first, then the handoff's node saved, then the session
 //! reopened. A restart before the node finds the session on Rho's loop,
@@ -114,14 +116,8 @@ impl Sessions {
             // Only the daemon's stop takes the runtime of a session in use.
             None => return Err(stopping()),
         };
-        let could_not = |code: ErrorCode, why: &str| {
-            RpcError::new(
-                code,
-                format!("could not switch to {}: {why}", to.display_name()),
-            )
-        };
-        self.may_switch(session, to)
-            .map_err(|why| could_not(ErrorCode::InvalidParams, &why))?;
+        let could_not = |code, why: &str| could_not_switch(to, code, why);
+        self.may_switch(session, to)?;
         let unswitchable = |why| match why {
             Unswitchable::Refused(why) => could_not(ErrorCode::InvalidParams, &why),
             Unswitchable::Failed(error) => error,
@@ -218,41 +214,58 @@ impl Sessions {
         Ok(options)
     }
 
-    /// Why `session` can't move to an agent of runtime `to`, as far as it
-    /// shows without the session's runtime, which a turn holds.
+    /// Refuses to move `session` to an agent of runtime `to` for what the
+    /// turn under way can't change, so nobody waits for its end to hear it.
+    pub(super) fn can_ever_switch(
+        &self,
+        session: &LoadedSession,
+        to: AgentRuntime,
+    ) -> Result<(), RpcError> {
+        let refused = |why: &str| Err(could_not_switch(to, ErrorCode::InvalidParams, why));
+        if session.bot.is_some() {
+            // Its own tools would come with it.
+            return refused("the session is the machine's bot's, which runs on rho alone");
+        }
+        // What it opened with; `switchable` adds what came since.
+        if let Some(why) = session.rho_only.refusal(to) {
+            return refused(&why.to_string());
+        }
+        // As `rho/session/new` refuses an agent session, from the
+        // environment the reopen opens it in.
+        match runtimes::unavailable(to, &session.environment.current()) {
+            Some(why) => refused(&why),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuses to move `session` to an agent of runtime `to`, as it is now
+    /// and as far as it shows without the session's runtime, which a turn
+    /// holds.
     pub(super) fn may_switch(
         &self,
         session: &LoadedSession,
         to: AgentRuntime,
-    ) -> Result<(), String> {
-        if session.bot.is_some() {
-            // Its own tools would come with it.
-            return Err("the session is the machine's bot's, which runs on rho alone".to_owned());
-        }
-        // As `rho/session/new` refuses an agent session, from the
-        // environment the reopen opens it in.
-        if let Some(why) = runtimes::unavailable(to, &session.environment.current()) {
-            return Err(why);
-        }
+    ) -> Result<(), RpcError> {
+        self.can_ever_switch(session, to)?;
+        let refused = |why: &str| Err(could_not_switch(to, ErrorCode::InvalidParams, why));
         // They live in the old engine, which the switch ends.
         if let Some(runs) = self.jobs.runs_of(&session.id).listed() {
-            return Err(format!(
+            return refused(&format!(
                 "it still runs {runs}; switch once that has ended, or stop it first"
             ));
         }
         session.word_keeps().try_for_each(|word| match word {
             // It moves with the session (see `peer_links`), to an agent that
             // is served the tools that hear it.
-            KeptBy::AwaitedWord if to == AgentRuntime::Devin => Err(
-                "it waits to hear from a session it started or prompted, which Devin can't; switch once it has"
-                    .to_owned(),
+            KeptBy::AwaitedWord if to == AgentRuntime::Devin => refused(
+                "it waits to hear from a session it started or prompted, which Devin can't; switch once it has",
             ),
-            KeptBy::OwnQuestion => Err(
-                "it waits for the answer to a question it asked; answer it, then switch".to_owned(),
-            ),
-            KeptBy::BotApproval => Err(
-                "it waits for an approval the bot asked for; answer it, then switch".to_owned(),
-            ),
+            KeptBy::OwnQuestion => {
+                refused("it waits for the answer to a question it asked; answer it, then switch")
+            }
+            KeptBy::BotApproval => {
+                refused("it waits for an approval the bot asked for; answer it, then switch")
+            }
             // They move with it too.
             KeptBy::AwaitedWord | KeptBy::OwedWord => Ok(()),
             // None is word it waits on: a turn or a change runs first, its
@@ -291,7 +304,15 @@ impl Sessions {
         if let Some(why) = RhoOnly::of(&setup).refusal(to) {
             return refused(&why.to_string());
         }
-        if runtime.has_background_work(CountedWork::Results) {
+        // Claude Code gets the tools that hear of a process on its own.
+        let counted = match to {
+            AgentRuntime::ClaudeCli => CountedWork::Unmovable,
+            AgentRuntime::Rho
+            | AgentRuntime::Antigravity
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro => CountedWork::Results,
+        };
+        if runtime.has_background_work(counted) {
             return refused(
                 "background work it started still runs or has a result it hasn't read; wait for it or stop it, then switch",
             );
@@ -406,6 +427,8 @@ impl Sessions {
         drop(engine);
         drop(held);
         if let Some(rho) = rho {
+            #[cfg(unix)]
+            self.hand_over_processes(id, &rho);
             rho.shutdown().await;
         }
         // To its clients it never closed.
@@ -428,6 +451,12 @@ impl Sessions {
         session.feed.close(told);
         Ok(reopened?.feed.options())
     }
+}
+
+/// The answer to a switch to `runtime` that did not happen, for `why`.
+fn could_not_switch(runtime: AgentRuntime, code: ErrorCode, why: &str) -> RpcError {
+    let to = runtime.display_name();
+    RpcError::new(code, format!("could not switch to {to}: {why}"))
 }
 
 /// The refusal of a switch to `runtime` of a session in `mode`, which takes

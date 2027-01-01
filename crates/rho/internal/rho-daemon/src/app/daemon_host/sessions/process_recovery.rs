@@ -7,8 +7,8 @@ use rho_protocol::RpcError;
 use rho_sdk::SessionId;
 
 use super::{
-    super::jobs::SessionJob, open_failed, unattended::OpenedFor, LoadedSession, OpenedSession,
-    Sessions,
+    super::jobs::SessionJob, engine::Engine, open_failed, unattended::OpenedFor, LoadedSession,
+    OpenedSession, Sessions,
 };
 use rho_sessions::{
     app::triggers::START_GAP,
@@ -74,22 +74,20 @@ impl Sessions {
 
     pub(super) async fn bind_processes(&self, opened: &OpenedSession) -> Result<(), RpcError> {
         let home = &self.rho_home;
-        let (Some(owners), Some(runtime)) = (
+        let engine = &opened.engine;
+        let (Some(owners), Some(manager)) = (
             self.background_history.processes().get(),
-            opened.engine.as_rho(),
+            engine.processes(),
         ) else {
             return Ok(());
         };
-        let Some(manager) = runtime.tools().processes() else {
-            return Ok(());
-        };
-        if runtime.persistence() == SessionPersistence::Ephemeral {
+        if engine.persistence() == SessionPersistence::Ephemeral {
             return Ok(());
         }
-        let id = runtime.session_id();
+        let id = engine.session_id();
         let (receipts, consumed) = super::in_place(|| -> anyhow::Result<_> {
             let receipts = owners.read(home, id)?;
-            let consumed = match runtime.saved_file() {
+            let consumed = match engine.saved_file() {
                 Some(saved) if !receipts.is_empty() => {
                     saved.consumed_processes(|process| receipts.iter().any(|r| r.id == process))?
                 }
@@ -102,6 +100,25 @@ impl Sessions {
             .bind_helpers(home, id, receipts, &consumed)
             .await
             .map_err(|error| open_failed(anyhow::Error::msg(error)))
+    }
+
+    /// Has the background processes a helper runs for `engine`, of session
+    /// `id`, go on without it, for the session's next engine to connect to
+    /// ([`Self::bind_processes`]).
+    pub(super) fn hand_over_processes(&self, id: &SessionId, engine: &Engine) {
+        let (Some(inventory), Some(manager)) = (
+            self.background_history.processes().get(),
+            engine.processes(),
+        ) else {
+            return;
+        };
+        // One just started may not be tracked yet.
+        for kept in manager.kept_summaries() {
+            if kept.helper && !kept.told {
+                inventory.track(id, &kept.summary.process_id);
+            }
+        }
+        manager.detach_helpers();
     }
 
     pub(in crate::app::daemon_host) fn unbound_processes(&self) -> Vec<SessionId> {

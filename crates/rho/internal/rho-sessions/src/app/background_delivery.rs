@@ -86,14 +86,22 @@ impl<'a> BackgroundSources<'a> {
     /// request news, triggers' runs and lost work: they are saved, so
     /// an unloaded session or a restarted daemon still delivers them.
     pub(crate) fn has_work(&self, session_id: &str) -> bool {
+        self.has_unmovable_work(session_id)
+            || self
+                .processes
+                .is_some_and(|processes| processes.has_live() || processes.has_task_result())
+    }
+
+    /// Of [`Self::has_work`], what ends with the engine that runs the
+    /// session: all but the processes a helper runs, which the session's
+    /// next engine connects to.
+    fn has_unmovable_work(&self, session_id: &str) -> bool {
         self.subagents
             .is_some_and(|manager| manager.has_active_or_pending_notification(session_id))
             || self
                 .workflows
                 .has_active_or_pending_notification(session_id)
-            || self
-                .processes
-                .is_some_and(|processes| processes.has_live() || processes.has_task_result())
+            || self.processes.is_some_and(ProcessManager::has_unmovable)
             || self.surfaces.is_some_and(SurfaceHost::has_action)
     }
 
@@ -129,6 +137,9 @@ pub enum CountedWork {
     /// will deliver a result, as for a session no waker wakes, or one whose
     /// waker gave up on the result it holds.
     Live,
+    /// Of [`Self::Results`], what another engine of the session could not
+    /// take over: all but the processes a helper runs.
+    Unmovable,
 }
 
 /// Whether work of session `session_id` from `sources`, or a child's
@@ -145,6 +156,9 @@ pub fn has_work(
             sources.has_work(session_id) || held.is_some_and(HeldNotices::has_undelivered)
         }
         CountedWork::Live => sources.has_live_work(session_id),
+        CountedWork::Unmovable => {
+            sources.has_unmovable_work(session_id) || held.is_some_and(HeldNotices::has_undelivered)
+        }
     }
 }
 

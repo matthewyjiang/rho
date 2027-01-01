@@ -114,6 +114,16 @@ impl TurnMark {
         }
     }
 
+    /// The mark of a save outside Rho's own turns, by when the agent got the
+    /// ends of `processes`.
+    pub(crate) fn heard(#[cfg_attr(not(unix), allow(unused))] processes: Vec<String>) -> Self {
+        Self {
+            #[cfg(unix)]
+            consumed_processes: processes,
+            ..Self::default()
+        }
+    }
+
     /// A cut-off script can lose its calls' answers. Step checkpoints and
     /// normal turn completions include them.
     #[cfg(unix)]

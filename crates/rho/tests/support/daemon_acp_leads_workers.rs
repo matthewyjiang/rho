@@ -21,7 +21,7 @@ use super::{
     reports::{prompts, reports_done, told, told_kind, REPORTED},
     say,
     switch::{on_rho, switch},
-    taking_turns, Stage,
+    Stage,
 };
 
 /// The step that asks the session's starter a question.
@@ -256,8 +256,7 @@ async fn a_lead_that_could_not_open_on_claude_code_loses_nothing() {
     for turn in [2, 3, 4] {
         stage.script(turn, vec![end()]);
     }
-    let _attached =
-        Follower::attach_with_setup(&stage.sandbox, &lead, Vec::new(), None, taking_turns()).await;
+    stage.attach(&client, &lead).await;
     send(&stage, &client, &lead, "Mind the zebra.").await;
     let next = stage.prompt_of(&workspace, 2).await;
     let waited = stage.prompt_of(&workspace, 3).await;
@@ -288,6 +287,32 @@ async fn a_lead_that_could_not_open_on_claude_code_loses_nothing() {
     );
 }
 
+/// Has `session`, whose daemon's fixture plays tool calls, start a subagent
+/// that runs until the workspace holds `go`.
+pub(super) async fn starts_a_subagent(stage: &Stage, client: &Client, session: &SessionId) {
+    let sandbox = &stage.sandbox;
+    let agents = sandbox.isolated.home.join(".agents/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        agents.join("helper.md"),
+        "---\ndescription: Helps\ntools: [bash]\n---\nHelp.\n",
+    )
+    .unwrap();
+    let blocked = json!([{"id": "blocked", "name": "bash",
+        "arguments": {"command": "touch began; while [ ! -e go ]; do sleep 0.02; done"}}]);
+    let delegates = json!({"id": "delegate", "name": "agent",
+        "arguments": {"agent_id": "helper", "prompt": blocked.to_string()}});
+    sandbox
+        .prompt_tool_call_with_environment(client, session, &delegates, stage.environment.clone())
+        .await;
+    settled_job(sandbox, client, session).await;
+    sandbox
+        .poll_until("the subagent to run", async || {
+            sandbox.workspace.join("began").exists().then_some(())
+        })
+        .await;
+}
+
 // Covers: a session whose own subagent runs doesn't switch, since the subagent
 // lives in the engine it would leave: the refusal says how many run and what
 // to do, and once the session heard of its end the switch goes through.
@@ -297,28 +322,9 @@ async fn a_lead_that_could_not_open_on_claude_code_loses_nothing() {
 async fn a_session_whose_subagent_runs_switches_once_it_ended() {
     let stage = Stage::new();
     let sandbox = &stage.sandbox;
-    let agents = sandbox.isolated.home.join(".agents/agents");
-    std::fs::create_dir_all(&agents).unwrap();
-    std::fs::write(
-        agents.join("helper.md"),
-        "---\ndescription: Helps\ntools: [bash]\n---\nHelp.\n",
-    )
-    .unwrap();
     let (_daemon, client) = daemon_in(&stage, "tool-call").await;
     let session = on_rho(&stage, &client, "default").await;
-    let blocked = json!([{"id": "blocked", "name": "bash",
-        "arguments": {"command": "touch began; while [ ! -e go ]; do sleep 0.02; done"}}]);
-    let delegates = json!({"id": "delegate", "name": "agent",
-        "arguments": {"agent_id": "helper", "prompt": blocked.to_string()}});
-    sandbox
-        .prompt_tool_call_with_environment(&client, &session, &delegates, stage.environment.clone())
-        .await;
-    settled_job(sandbox, &client, &session).await;
-    sandbox
-        .poll_until("the subagent to run", async || {
-            sandbox.workspace.join("began").exists().then_some(())
-        })
-        .await;
+    starts_a_subagent(&stage, &client, &session).await;
 
     let refused = switch(&client, &session).await;
     std::fs::write(sandbox.workspace.join("go"), "").unwrap();
