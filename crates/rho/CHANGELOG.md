@@ -1,5 +1,29 @@
 # Changelog
 
+## [3.43.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.42.0...rho-coding-agent-v3.43.0) (2027-01-01)
+
+
+### Features
+
+* **daemon:** keep a session's agent when it switches to Claude Code ([#3439](https://github.com/matthewyjiang/rho/issues/3439)) ([958c54d](https://github.com/matthewyjiang/rho/commit/958c54d12d92c34906010c284832f0e503879a4a))
+* **daemon:** keep background commands through a switch and on claude code ([#3444](https://github.com/matthewyjiang/rho/issues/3444)) ([2b3eb24](https://github.com/matthewyjiang/rho/commit/2b3eb240196cd6678b119cafb35a04af4b6752b4))
+* **daemon:** switch a lead to claude code while its workers keep running ([#3443](https://github.com/matthewyjiang/rho/issues/3443)) ([e857071](https://github.com/matthewyjiang/rho/commit/e857071cba3b2305324652747eb0b1156f043eb0))
+* **daemon:** switch a session from claude code back to rho ([#3445](https://github.com/matthewyjiang/rho/issues/3445)) ([2868d2b](https://github.com/matthewyjiang/rho/commit/2868d2b105c3790ef8c4472823bd52d0c044dd4e))
+* **daemon:** switch a session to claude code when its model is out of usage ([#3442](https://github.com/matthewyjiang/rho/issues/3442)) ([8a08b01](https://github.com/matthewyjiang/rho/commit/8a08b01686704bf8bb61a958cf2df3b17619e6ef))
+
+
+### Bug Fixes
+
+* **tui:** keep unmarked pastes together without drawing every key ([#3446](https://github.com/matthewyjiang/rho/issues/3446)) ([bde8994](https://github.com/matthewyjiang/rho/commit/bde8994d523f53fbaf113351b482c4ad53729db2))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.23.3 to 3.24.0
+    * rho-protocol bumped from 1.41.0 to 1.42.0
+
 ## [3.42.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.41.0...rho-coding-agent-v3.42.0) (2026-12-31)
 
 
