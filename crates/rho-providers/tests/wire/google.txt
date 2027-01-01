@@ -132,6 +132,18 @@ x-goog-api-key: <google-api-key>
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
 {"kind":"InvalidResponse","message":"the provider connection ended before the answer was complete","detail":"stream ended before finishReason","retryable":true,"retry_after":null,"status":null}
 
+== google/google-api-key gemini-2.5-flash BlockedPrompt ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 192
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> Model(Usage(ModelUsage { input_tokens: None, output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(4), context_window: None, cost_usd_micros: None }))
+Model(Stopped(Refusal))
+{"kind":"InvalidResponse","message":"provider returned an invalid response","detail":"Gemini blocked the prompt: SAFETY","retryable":false,"retry_after":null,"status":null}
+
 == google/google-api-key gemini-2.5-flash Thinking(Off) ==
 POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
 accept: text/event-stream
