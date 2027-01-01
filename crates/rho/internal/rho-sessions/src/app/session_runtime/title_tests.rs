@@ -132,15 +132,11 @@ async fn the_first_saved_prompt_asks_for_a_title_once() {
     runtime.shutdown().await;
 }
 
-// Covers: what fails a first turn, such as an outage or an expired
-// sign-in, can fail the title model with it, so the prompt after a failed
-// turn asks again; without that the session stayed unnamed until reloaded.
-// It names the session from the first message its transcript shows, as a
-// session reloaded untitled does, not from the prompt that came after,
-// such as "try again" or "continue".
+// Covers: a failed turn does not start a second title job while the first
+// one is still running. The title agent can succeed even if the turn fails.
 // Owner: session runtime titles
 #[tokio::test]
-async fn the_prompt_after_a_failed_turn_asks_to_name_the_first_message_again() {
+async fn a_failed_turn_does_not_duplicate_a_pending_title_request() {
     let config = config();
     let root = tempfile::tempdir().unwrap();
     let mut runtime = idle_runtime(root.path(), &config).await;
@@ -151,11 +147,7 @@ async fn the_prompt_after_a_failed_turn_asks_to_name_the_first_message_again() {
     ];
     assert_eq!(
         named_from(shown),
-        [
-            first_message("name this session"),
-            first_message("name this session"),
-            None
-        ]
+        [first_message("name this session"), None, None]
     );
     runtime.shutdown().await;
 }

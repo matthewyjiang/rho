@@ -1184,9 +1184,9 @@ async fn an_untitled_session_retries_from_its_first_message() {
         sandbox
             .poll_until("the title failure", async || {
                 let log = sandbox.isolated.daemon_log();
-                let warnings = log
-                    .lines()
-                    .filter(|line| line.contains("could not title session"));
+                let warnings = log.lines().filter(|line| {
+                    line.contains("could not title session") && line.contains(session.as_str())
+                });
                 (warnings.count() >= attempt).then_some(())
             })
             .await;

@@ -27,8 +27,8 @@
 //! message, as a session of rho's is named (see `session_runtime/title.rs`):
 //! asked at the first prompt of a person's that the session saves while
 //! loaded, on rho's model and the session's credentials, and never at a
-//! turn the daemon starts. A failed turn does not ask again, as a session
-//! of rho's does: what failed it was the agent, not rho's model.
+//! turn the daemon starts. A failed title job leaves the next prompt to
+//! ask again.
 
 use std::{
     path::{Path, PathBuf},
@@ -253,7 +253,7 @@ impl AcpTurns {
             allowed: AllowedForSession::default(),
             tools: None,
             children: None,
-            title: TitleState::Unasked,
+            title: TitleState::default(),
             handed_over: None,
             earlier: Vec::new(),
         })
@@ -331,7 +331,7 @@ impl AcpTurns {
             allowed: AllowedForSession::default(),
             tools: None,
             children: None,
-            title: TitleState::Unasked,
+            title: TitleState::default(),
             handed_over,
             earlier,
         })
@@ -670,7 +670,7 @@ impl AcpTurns {
     /// is now, whose model is rho's. The job costs no model call once the
     /// session has a title.
     async fn request_title(&mut self, session: &LoadedSession) -> Option<TitleJob> {
-        if !self.title.ask() {
+        if self.title.asked() {
             return None;
         }
         let first = first_user_message(&self.history)?;
@@ -680,7 +680,7 @@ impl AcpTurns {
         if let Some(chosen) = &mut config.conversation_model {
             chosen.settle_inferred_auth(&available_auths(session.environment.credentials()).await);
         }
-        Some(TitleJob::new(
+        Some(self.title.request(
             TitleRequest {
                 session_host: crate::tools::sessions::host(crate::usage::ledger(cfg!(test))),
                 config,
