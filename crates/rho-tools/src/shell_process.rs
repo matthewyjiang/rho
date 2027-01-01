@@ -117,7 +117,7 @@ Output beyond the tool-output limit loses its middle."
     };
     if hand_over_after.is_some() {
         spec.input_schema["properties"]["title"] = serde_json::json!({
-            "type": "string", "description": "A few words if backgrounded, e.g. Build Rho UI."
+            "type": "string", "description": "Short name if backgrounded"
         });
     }
     spec

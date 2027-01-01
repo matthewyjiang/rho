@@ -170,7 +170,7 @@ impl Tool for Process {
             "properties": {
                 "action": {"type": "string", "enum": ["start", "poll", "stop"]},
                 "command": {"type": "string"},
-                "title": {"type": "string", "description": "A few words on start, e.g. Build Rho UI."},
+                "title": {"type": "string", "description": "Short name on start"},
                 "kind": {"type": "string", "enum": ["task", "service"]},
                 "timeout_seconds": {"type": "integer", "minimum": 1},
                 "process_id": {"type": "string"},
