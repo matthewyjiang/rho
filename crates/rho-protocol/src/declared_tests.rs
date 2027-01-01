@@ -84,6 +84,7 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             GUEST_STATUS,
             GUEST_REVOKE,
             EXTENSIONS_SET_ENABLED,
+            EXTENSIONS_SET_SETTING,
             PLUGINS_INSTALL,
             PLUGINS_REMOVE,
             PLUGINS_SET_ENABLED,

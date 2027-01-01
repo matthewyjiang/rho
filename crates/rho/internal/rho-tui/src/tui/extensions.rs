@@ -2,10 +2,11 @@
 //! A response belongs to one opening of the picker, not a later visit.
 
 mod pages;
+mod settings;
 
 use rho_daemon_link::daemon_client::Daemon;
 use rho_protocol::{
-    methods::{ExtensionsList, ExtensionsSetEnabled},
+    methods::{ExtensionsList, ExtensionsSetEnabled, ExtensionsSetSetting},
     ExtensionsListParams, ExtensionsListResponse, ExtensionsSetEnabledParams,
 };
 use tokio::sync::watch;
@@ -18,6 +19,7 @@ use super::{
     App, ComposerMode, Entry, InlineChoicePending, UiPicker,
 };
 pub(super) use pages::Page;
+pub(super) use settings::Edit;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Change {
@@ -47,6 +49,7 @@ impl Change {
 pub(super) enum Request {
     List(ExtensionsListParams),
     Set(Change),
+    Setting(Box<Edit>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +70,7 @@ impl Request {
         let answer = on_connection(target, daemon, |link| async move {
             match request {
                 Self::List(params) => ask_on::<ExtensionsList>(&link, params).await,
+                Self::Setting(edit) => ask_on::<ExtensionsSetSetting>(&link, &edit.params).await,
                 Self::Set(change) => ask_on::<ExtensionsSetEnabled>(&link, &change.params).await,
             }
         })
@@ -85,6 +89,7 @@ impl Request {
     fn failure(&self, error: &str) -> Entry {
         let action = match self {
             Self::List(_) => "load extensions".to_owned(),
+            Self::Setting(edit) => format!("save {}", edit.params.key.escape_debug()),
             Self::Set(change) => format!("{} extension {}", change.verb(), change.name),
         };
         Entry::Error(format!("could not {action}: {error}"))
@@ -113,6 +118,7 @@ impl App {
             Request::List(_) => "Loading extensions…",
             Request::Set(change) if change.params.enabled => "Turning on…",
             Request::Set(_) => "Turning off…",
+            Request::Setting(_) => "Saving…",
         };
         self.input_ui.set_composer(ComposerMode::Picker(
             UiPicker::extensions("Extensions", Vec::new(), Page::Pending(ticket))
@@ -144,6 +150,18 @@ impl App {
                 self.set_status_quiet("Extensions");
                 pages::list(params.workspace, response.entries)
             }
+            Request::Setting(edit) => {
+                let verb = if edit.params.value.is_some() {
+                    "saved"
+                } else {
+                    "reset"
+                };
+                self.set_status(format!("{verb} {}", edit.params.key.escape_debug()));
+                if !open {
+                    return;
+                }
+                edit.restore(response.entries)
+            }
             Request::Set(change) => {
                 let state = if change.params.enabled { "on" } else { "off" };
                 self.set_status(format!("extension {} is {state}", change.name));
@@ -159,18 +177,49 @@ impl App {
     }
 
     pub(super) fn commit_extension(&mut self, page: Page, value: &str) -> anyhow::Result<()> {
-        let Page::List { workspace, entries } = page else {
+        let ComposerMode::Picker(picker) = self.input_ui.composer() else {
             return Ok(());
         };
-        let ComposerMode::Picker(list) = self.input_ui.composer() else {
-            return Ok(());
+        let selected = match page {
+            Page::Pending(_) => return Ok(()),
+            Page::List { workspace, entries } => {
+                let Some(entry) = entries.iter().find(|item| item.id == value) else {
+                    return Ok(());
+                };
+                let selected = pages::Selected {
+                    workspace,
+                    entry: entry.clone().into(),
+                    filter: picker.filter.clone(),
+                };
+                if settings::has_page(entry) {
+                    self.open_child_picker(selected.manage());
+                    return Ok(());
+                }
+                selected
+            }
+            Page::Manage(selected) if value == pages::SETTINGS => {
+                self.open_child_picker(selected.settings());
+                return Ok(());
+            }
+            Page::Manage(selected) => selected,
+            Page::Settings(selected) => {
+                self.edit_extension_setting(selected, value, picker.filter.clone());
+                return Ok(());
+            }
+            Page::Choices { edit, options } => {
+                if let Some(choice) = options.get(picker.selected) {
+                    self.request_extensions(edit.save(Some(choice.clone())));
+                }
+                return Ok(());
+            }
         };
-        let Some(entry) = entries.iter().find(|item| item.id == value) else {
-            return Ok(());
-        };
+        let pages::Selected {
+            workspace,
+            entry,
+            filter,
+        } = selected;
         let name = entry.display_name.escape_debug().to_string();
-        let filter = list.filter.clone();
-        match pages::Action::for_entry(entry) {
+        match pages::Action::for_entry(&entry) {
             pages::Action::Close => {
                 self.input_ui.set_composer(ComposerMode::Input);
                 self.set_status(self.busy_status_label());

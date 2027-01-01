@@ -234,7 +234,7 @@ enum Control {
 /// A control request that may change something, or reads what one may.
 enum Change {
     ChildSessions(Edit),
-    Extension(uuid::Uuid, extensions::Change),
+    Extension(uuid::Uuid, extensions::Request),
     /// Reloads the session's MCP servers, for `/mcp reload`.
     ReloadMcp,
     /// Changes which tools of the MCP server `identity` the user says only
@@ -372,10 +372,8 @@ impl DaemonRequests {
                 .await
             {
                 match change {
-                    Change::Extension(ticket, change) => {
-                        let update = extensions::Request::Set(change)
-                            .answer(ticket, &mut control_target, &daemon)
-                            .await;
+                    Change::Extension(ticket, request) => {
+                        let update = request.answer(ticket, &mut control_target, &daemon).await;
                         let _ = control_views.send(update);
                     }
                     Change::Sync(change) => {
@@ -601,7 +599,9 @@ impl DaemonRequests {
     ) -> anyhow::Result<()> {
         let control = match request {
             extensions::Request::List(params) => Control::Read(Read::Extensions(ticket, params)),
-            extensions::Request::Set(change) => Control::Change(Change::Extension(ticket, change)),
+            extensions::Request::Set(_) | extensions::Request::Setting(_) => {
+                Control::Change(Change::Extension(ticket, request))
+            }
         };
         self.control
             .send(control)

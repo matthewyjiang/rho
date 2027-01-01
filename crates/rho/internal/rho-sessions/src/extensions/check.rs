@@ -41,7 +41,7 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
     bounded(move |deadline| {
         let source = inventory::source(&path)?;
         let (ast, definition) = inventory::parse(&path, source)?;
-        let script = Arc::new(Loaded::load(ast, definition)?);
+        let script = Arc::new(Loaded::load(ast, definition)?).configure(/*path*/ None)?;
         let mut sample = Sample {
             command,
             ..Sample::default()

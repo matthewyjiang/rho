@@ -229,6 +229,10 @@ def cap_twice(document: dict) -> None:
     text["allOf"] = [{"maxLength": 3}]
 
 
+def add_setting_value(document: dict) -> None:
+    defs(document)["ExtensionSettingValue"]["anyOf"].insert(-1, {"type": "number"})
+
+
 def narrow_other(document: dict) -> None:
     """The open enum's catch-all back to the literal it replaces."""
     enum = defs(document)["DetachReason"]
@@ -257,6 +261,7 @@ class CompatibilityTests(unittest.TestCase):
             ("an optional field", add_optional_field),
             ("a method", add_method),
             ("a value of an open enum", add_value("DetachReason")),
+            ("an untagged extension setting value", add_setting_value),
             # A client sends these only to a daemon that knows them.
             ("a value of a closed enum in params", add_param_variant),
             ("a field of params that refuse unknown ones", add_field_to_closed_params),
@@ -417,19 +422,19 @@ class CompatibilityTests(unittest.TestCase):
                 "an open enum's catch-all narrowed",
                 narrow_other,
                 "notification rho/session/detached params.reason: its x-rho-other variant must be "
-                "any string or any tagged object, under anyOf",
+                "any value, any string or any tagged object, under anyOf",
             ),
             (
                 "an open enum under oneOf",
                 other_under_one_of,
                 'method rho/job/list result.jobs[].kind: its x-rho-other variant must be '
-                "any string or any tagged object, under anyOf",
+                "any value, any string or any tagged object, under anyOf",
             ),
             (
                 "an open tagged enum's catch-all tag narrowed",
                 narrow_other_tag,
                 'method rho/session/history result.events[].event <type="tool_call">.content[]: its '
-                "x-rho-other variant must be any string or any tagged object, under anyOf",
+                "x-rho-other variant must be any value, any string or any tagged object, under anyOf",
             ),
             (
                 "a recursive type",

@@ -52,6 +52,18 @@ pub fn apply(params: ExtensionsSetEnabledParams) -> Result<ExtensionsListRespons
     list(workspace)
 }
 
+pub fn set_setting(
+    params: rho_protocol::ExtensionsSetSettingParams,
+) -> Result<ExtensionsListResponse> {
+    let workspace = params.workspace.clone();
+    let entry = entries(workspace.as_deref())?
+        .into_iter()
+        .find(|entry| entry.id == params.id)
+        .with_context(|| format!("unknown extension {:?}", params.id))?;
+    super::settings::save(&entry, params)?;
+    list(workspace.as_deref())
+}
+
 fn wire_entry(entry: Entry) -> ExtensionEntry {
     let display_name = entry.name().to_owned();
     let origin = match entry.scope {
@@ -79,6 +91,7 @@ fn wire_entry(entry: Entry) -> ExtensionEntry {
     wire.path = Some(entry.path);
     wire.definition = definition;
     wire.pending = entry.pending;
+    wire.settings = entry.settings;
     wire.revision = entry.revision;
     wire
 }

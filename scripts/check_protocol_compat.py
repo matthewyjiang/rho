@@ -277,7 +277,7 @@ def walk_children(
 
 def check_other(node: dict, variant: dict, path: Where) -> None:
     """Fails unless `variant` matches every value its enum does not list:
-    any string, or any object with a string tag, beside the other variants
+    any JSON value, any string, or any object with a string tag, beside the other variants
     under `anyOf` (under `oneOf`, a listed value would match twice)."""
     shape = {key: value for key, value in variant.items() if key not in ANNOTATIONS | {OTHER}}
     properties = shape.get("properties", {})
@@ -288,9 +288,9 @@ def check_other(node: dict, variant: dict, path: Where) -> None:
         and list(properties.values()) == [{"type": "string"}]
         and shape["required"] == list(properties)
     )
-    if "anyOf" not in node or not (any_string or any_tag):
+    if "anyOf" not in node or (shape and not (any_string or any_tag)):
         raise ValueError(
-            f"{render(path)}: its {OTHER} variant must be any string or any tagged object, "
+            f"{render(path)}: its {OTHER} variant must be any value, any string or any tagged object, "
             "under anyOf"
         )
 

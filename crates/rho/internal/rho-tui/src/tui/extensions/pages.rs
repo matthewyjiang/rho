@@ -2,6 +2,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
+use super::settings;
 use crate::tui::{
     picker::{DetailBlock, DetailField, DetailSheet, DetailTone, OverlayChrome, OverlayShape},
     InlineChoice, InlineChoiceOption, PickerBadge, PickerBadgeTone as Tone, PickerItem,
@@ -22,6 +23,70 @@ pub(in crate::tui) enum Page {
         workspace: Option<PathBuf>,
         entries: Arc<[ExtensionEntry]>,
     },
+    Manage(Selected),
+    Settings(Selected),
+    Choices {
+        edit: Box<super::Edit>,
+        options: Vec<rho_protocol::ExtensionSettingValue>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::tui) struct Selected {
+    pub(super) workspace: Option<PathBuf>,
+    pub(super) entry: Arc<ExtensionEntry>,
+    pub(super) filter: String,
+}
+
+pub(super) const SETTINGS: &str = "settings";
+
+impl Selected {
+    pub(super) fn manage(self) -> UiPicker {
+        let entry = &self.entry;
+        let action = Action::for_entry(entry);
+        let mut items = Vec::new();
+        let label = match action {
+            Action::Enable => Some("Turn on"),
+            Action::Disable => Some("Turn off"),
+            Action::Review => Some("Review"),
+            Action::Close => None,
+        };
+        if let Some(label) = label {
+            items.push(PickerItem {
+                selection_verb: Some(action.verb()),
+                detail: Some(details(entry).into()),
+                ..PickerItem::new(label.into(), "approval".into())
+            });
+        }
+        items.push(PickerItem {
+            selection_verb: Some("open"),
+            badge: settings::invalid_badge(entry),
+            detail: Some(details(entry).into()),
+            ..PickerItem::new("Settings".into(), SETTINGS.into())
+        });
+        overlay(
+            "actions",
+            entry.display_name.escape_debug().to_string(),
+            items,
+            Page::Manage(self),
+        )
+    }
+}
+
+pub(super) fn overlay(
+    nav: &str,
+    title: impl Into<String>,
+    items: Vec<PickerItem>,
+    page: Page,
+) -> UiPicker {
+    UiPicker::extensions(title, items, page)
+        .with_layout(PickerLayout::Overlay)
+        .with_overlay_shape(OverlayShape::Viewer)
+        .with_overlay_chrome(OverlayChrome {
+            nav_label: format!(" {}", nav.to_uppercase()),
+            detail_label: None,
+            nav_keys_hint: format!("↑↓ {nav}"),
+        })
 }
 
 pub(super) enum Action {
@@ -70,8 +135,12 @@ pub(super) fn list(workspace: Option<PathBuf>, entries: Vec<ExtensionEntry>) -> 
                 ExtensionOrigin::Project => Some("Project".into()),
                 _ => None,
             },
-            selection_verb: Some(Action::for_entry(item).verb()),
-            badge: Some(badge(&item.status)),
+            selection_verb: Some(if settings::has_page(item) {
+                "open"
+            } else {
+                Action::for_entry(item).verb()
+            }),
+            badge: Some(settings::invalid_badge(item).unwrap_or_else(|| badge(&item.status))),
             detail: Some(details(item).into()),
             ..PickerItem::new(
                 item.display_name.escape_debug().to_string(),
@@ -79,7 +148,8 @@ pub(super) fn list(workspace: Option<PathBuf>, entries: Vec<ExtensionEntry>) -> 
             )
         })
         .collect();
-    UiPicker::extensions(
+    overlay(
+        "extensions",
         "Extensions",
         items,
         Page::List {
@@ -87,13 +157,6 @@ pub(super) fn list(workspace: Option<PathBuf>, entries: Vec<ExtensionEntry>) -> 
             entries: entries.into(),
         },
     )
-    .with_layout(PickerLayout::Overlay)
-    .with_overlay_shape(OverlayShape::Viewer)
-    .with_overlay_chrome(OverlayChrome {
-        nav_label: " EXTENSIONS".into(),
-        detail_label: Some(" DETAILS".into()),
-        nav_keys_hint: "↑↓ extensions".into(),
-    })
 }
 
 fn badge(status: &Status) -> PickerBadge {
@@ -210,6 +273,28 @@ fn details(entry: &ExtensionEntry) -> DetailSheet {
     if let Status::Invalid { error, .. } = &entry.status {
         blocks.push(DetailBlock::Error(error.escape_debug().to_string()));
     }
+    if let Some(settings) = &entry.settings {
+        if let Some(error) = &settings.error {
+            if settings.fields.is_empty() {
+                blocks.push(DetailBlock::Muted(format!(
+                    "{}: {}",
+                    settings.path.to_string_lossy().escape_debug(),
+                    settings::plain(error)
+                )));
+            } else {
+                blocks.push(DetailBlock::Error(settings::plain(error)));
+            }
+        }
+        for field in &settings.fields {
+            if let Some(error) = &field.error {
+                blocks.push(DetailBlock::Error(format!(
+                    "{} {}",
+                    field.name.escape_debug(),
+                    settings::plain(error)
+                )));
+            }
+        }
+    }
     if let Some(definition) = &entry.definition {
         if !definition.description.is_empty() {
             blocks.push(DetailBlock::Paragraph(
@@ -254,6 +339,9 @@ fn details(entry: &ExtensionEntry) -> DetailSheet {
             "Not yet supported: {}",
             entry.pending.join(", ")
         )));
+    }
+    if let Some(note) = entry.settings.as_ref().and_then(settings::unused) {
+        blocks.push(DetailBlock::Muted(note));
     }
     DetailSheet { blocks }
 }

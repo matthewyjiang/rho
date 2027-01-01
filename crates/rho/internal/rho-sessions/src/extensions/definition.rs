@@ -16,13 +16,35 @@ pub struct Definition {
     pub description: String,
     pub runs: Vec<String>,
     pub writes: Vec<String>,
+    pub(super) settings: Vec<rho_protocol::ExtensionSetting>,
 }
 
-fn literal(expr: &AstExpr) -> Result<&str> {
+pub(super) fn literal(expr: &AstExpr) -> Result<&str> {
     let Expr::Literal(AstLiteral::String(value)) = &expr.node else {
         bail!("expected a string literal in extension()")
     };
     Ok(&value.node)
+}
+
+pub(super) fn named_call<'a>(expr: &'a AstExpr, name: &str) -> Result<Vec<(&'a str, &'a AstExpr)>> {
+    let Expr::Call(function, args) = &expr.node else {
+        bail!("expected {name}()")
+    };
+    ensure!(
+        matches!(&function.node, Expr::Identifier(id) if id.ident == name),
+        "expected {name}()"
+    );
+    let mut seen = std::collections::HashSet::new();
+    let mut fields = Vec::new();
+    for arg in &args.args {
+        let Argument::Named(key, value) = &arg.node else {
+            bail!("{name}() takes named arguments")
+        };
+        let key = key.node.as_str();
+        ensure!(seen.insert(key), "duplicate {name} field {key}");
+        fields.push((key, value));
+    }
+    Ok(fields)
 }
 
 impl Definition {
@@ -34,26 +56,14 @@ impl Definition {
         let Some(Stmt::Expression(expr)) = statements.first().map(|s| &s.node) else {
             bail!("start the file with extension()")
         };
-        let Expr::Call(function, args) = &expr.node else {
-            bail!("expected extension()")
-        };
-        ensure!(
-            matches!(&function.node, Expr::Identifier(id) if id.ident == "extension"),
-            "expected extension()"
-        );
         let mut definition = Self::default();
-        let mut seen = std::collections::HashSet::new();
-        for arg in &args.args {
-            let Argument::Named(key, value) = &arg.node else {
-                bail!("extension() takes named arguments")
-            };
-            let key = key.node.as_str();
-            ensure!(seen.insert(key), "duplicate extension field {key}");
+        for (key, value) in named_call(expr, "extension")? {
             match key {
                 "api" => definition.api = literal(value)?.into(),
                 "name" => definition.name = literal(value)?.into(),
                 "version" => definition.version = literal(value)?.into(),
                 "description" => definition.description = literal(value)?.into(),
+                "settings" => definition.settings = super::settings::declarations(value)?,
                 "runs" | "writes" => {
                     let Expr::List(items) = &value.node else {
                         bail!("{key} must be a list of strings")

@@ -8184,6 +8184,17 @@
             "null"
           ]
         },
+        "settings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExtensionSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present for declared settings, unused overrides or settings errors."
+        },
         "status": {
           "$ref": "#/$defs/ExtensionStatus"
         }
@@ -8213,6 +8224,113 @@
         }
       ],
       "description": "Where the daemon found the extension."
+    },
+    "ExtensionSetting": {
+      "description": "A declared setting and its saved override, if any.",
+      "properties": {
+        "choices": {
+          "description": "Allowed strings, empty unless this is a constrained string setting.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "default": {
+          "$ref": "#/$defs/ExtensionSettingValue",
+          "description": "The default also determines the accepted value type."
+        },
+        "description": {
+          "type": "string"
+        },
+        "error": {
+          "description": "Invalid type or choice. There is no effective value; the user can reset it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExtensionSettingValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Valid explicit override. If both this and `error` are absent, use `default`."
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "default",
+        "choices"
+      ],
+      "type": "object"
+    },
+    "ExtensionSettingValue": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "format": "int64",
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "description": "A value from a newer daemon. Show the setting read-only: serializing\na unit variant as null would silently turn it into a reset.",
+          "x-rho-other": true
+        }
+      ],
+      "description": "A scalar declared or saved for an extension setting."
+    },
+    "ExtensionSettings": {
+      "description": "One extension's settings, stored separately from the daemon configuration.",
+      "properties": {
+        "error": {
+          "description": "File problem that prevents editing any setting.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fields": {
+          "description": "Settings in declaration order.",
+          "items": {
+            "$ref": "#/$defs/ExtensionSetting"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "Override file on the daemon's machine.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "Opaque token to send back when changing a setting.",
+          "type": "string"
+        },
+        "unused": {
+          "description": "Names of undeclared overrides, retained but not editable.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "revision",
+        "fields",
+        "unused"
+      ],
+      "type": "object"
     },
     "ExtensionStatus": {
       "anyOf": [
@@ -8357,7 +8475,7 @@
       "type": "object"
     },
     "ExtensionsListResponse": {
-      "description": "Result of [`EXTENSIONS_LIST`] and [`EXTENSIONS_SET_ENABLED`].",
+      "description": "Result of [`EXTENSIONS_LIST`], [`EXTENSIONS_SET_ENABLED`] and [`EXTENSIONS_SET_SETTING`].",
       "properties": {
         "entries": {
           "items": {
@@ -8399,6 +8517,48 @@
       "required": [
         "id",
         "enabled"
+      ],
+      "type": "object"
+    },
+    "ExtensionsSetSettingParams": {
+      "description": "Params of [`EXTENSIONS_SET_SETTING`].",
+      "properties": {
+        "id": {
+          "description": "The listed [`ExtensionEntry::id`].",
+          "type": "string"
+        },
+        "key": {
+          "description": "The declared [`ExtensionSetting::name`].",
+          "type": "string"
+        },
+        "revision": {
+          "description": "The listed [`ExtensionSettings::revision`], not the approval revision.",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExtensionSettingValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The override, or explicit `null` to reset. Omission is not a reset."
+        },
+        "workspace": {
+          "description": "The workspace of the listing the user reviewed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "key",
+        "value"
       ],
       "type": "object"
     },
@@ -36671,6 +36831,14 @@
     "rho/extensions/setEnabled": {
       "params": {
         "$ref": "#/$defs/ExtensionsSetEnabledParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ExtensionsListResponse"
+      }
+    },
+    "rho/extensions/setSetting": {
+      "params": {
+        "$ref": "#/$defs/ExtensionsSetSettingParams"
       },
       "result": {
         "$ref": "#/$defs/ExtensionsListResponse"

@@ -1,4 +1,4 @@
-//! Review and approve extensions on the daemon's machine. Listing reads
+//! Review, approve and configure extensions on the daemon's machine. Listing reads
 //! declarations without executing the extensions.
 
 use std::path::PathBuf;
@@ -11,6 +11,8 @@ pub const EXTENSIONS_LIST: &str = "rho/extensions/list";
 /// Approve the reviewed revision or revoke approval, then return a fresh
 /// listing. Needs `answer`: an extension can run programs as the user.
 pub const EXTENSIONS_SET_ENABLED: &str = "rho/extensions/setEnabled";
+/// Set or reset one override, then return a fresh listing. Needs `answer`.
+pub const EXTENSIONS_SET_SETTING: &str = "rho/extensions/setSetting";
 
 /// Params of [`EXTENSIONS_LIST`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -64,7 +66,44 @@ impl ExtensionsSetEnabledParams {
     }
 }
 
-/// Result of [`EXTENSIONS_LIST`] and [`EXTENSIONS_SET_ENABLED`].
+/// Params of [`EXTENSIONS_SET_SETTING`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ExtensionsSetSettingParams {
+    /// The workspace of the listing the user reviewed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<PathBuf>,
+    /// The listed [`ExtensionEntry::id`].
+    pub id: String,
+    /// The listed [`ExtensionSettings::revision`], not the approval revision.
+    pub revision: String,
+    /// The declared [`ExtensionSetting::name`].
+    pub key: String,
+    /// The override, or explicit `null` to reset. Omission is not a reset.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schemars(schema_with = "Option::<ExtensionSettingValue>::json_schema")]
+    pub value: Option<ExtensionSettingValue>,
+}
+
+impl ExtensionsSetSettingParams {
+    pub fn new(
+        workspace: Option<PathBuf>,
+        id: String,
+        revision: String,
+        key: String,
+        value: Option<ExtensionSettingValue>,
+    ) -> Self {
+        Self {
+            workspace,
+            id,
+            revision,
+            key,
+            value,
+        }
+    }
+}
+
+/// Result of [`EXTENSIONS_LIST`], [`EXTENSIONS_SET_ENABLED`] and [`EXTENSIONS_SET_SETTING`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ExtensionsListResponse {
@@ -97,6 +136,9 @@ pub struct ExtensionEntry {
     /// Opaque token to send back to enable this revision. Absent if invalid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
+    /// Present for declared settings, unused overrides or settings errors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<ExtensionSettings>,
 }
 
 impl ExtensionEntry {
@@ -115,6 +157,7 @@ impl ExtensionEntry {
             definition: None,
             pending: Vec::new(),
             revision: None,
+            settings: None,
         }
     }
 }
@@ -193,4 +236,97 @@ impl ExtensionDefinition {
             writes,
         }
     }
+}
+
+/// One extension's settings, stored separately from the daemon configuration.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ExtensionSettings {
+    /// Override file on the daemon's machine.
+    pub path: PathBuf,
+    /// Opaque token to send back when changing a setting.
+    pub revision: String,
+    /// Settings in declaration order.
+    pub fields: Vec<ExtensionSetting>,
+    /// Names of undeclared overrides, retained but not editable.
+    pub unused: Vec<String>,
+    /// File problem that prevents editing any setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl ExtensionSettings {
+    pub fn new(path: PathBuf, revision: String, fields: Vec<ExtensionSetting>) -> Self {
+        Self {
+            path,
+            revision,
+            fields,
+            unused: Vec::new(),
+            error: None,
+        }
+    }
+}
+
+/// A declared setting and its saved override, if any.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ExtensionSetting {
+    pub name: String,
+    pub description: String,
+    /// The default also determines the accepted value type.
+    pub default: ExtensionSettingValue,
+    /// Allowed strings, empty unless this is a constrained string setting.
+    pub choices: Vec<String>,
+    /// Valid explicit override. If both this and `error` are absent, use `default`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<ExtensionSettingValue>,
+    /// Invalid type or choice. There is no effective value; the user can reset it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl ExtensionSetting {
+    pub fn new(
+        name: String,
+        description: String,
+        default: ExtensionSettingValue,
+        choices: Vec<String>,
+    ) -> Self {
+        Self {
+            name,
+            description,
+            default,
+            choices,
+            value: None,
+            error: None,
+        }
+    }
+}
+
+/// A scalar declared or saved for an extension setting.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+#[non_exhaustive]
+pub enum ExtensionSettingValue {
+    Bool(bool),
+    Int(i64),
+    String(String),
+    /// A value from a newer daemon. Show the setting read-only: serializing
+    /// a unit variant as null would silently turn it into a reset.
+    #[serde(
+        deserialize_with = "discard_unknown",
+        serialize_with = "reject_unknown"
+    )]
+    #[schemars(with = "serde_json::Value", extend("x-rho-other" = true))]
+    Unknown,
+}
+
+fn discard_unknown<'de, D: serde::Deserializer<'de>>(input: D) -> Result<(), D::Error> {
+    serde::de::IgnoredAny::deserialize(input).map(|_| ())
+}
+
+fn reject_unknown<S: serde::Serializer>(_: S) -> Result<S::Ok, S::Error> {
+    Err(serde::ser::Error::custom(
+        "cannot send an unknown extension setting value",
+    ))
 }

@@ -8,6 +8,7 @@ mod inventory;
 mod log;
 mod management;
 mod run;
+mod settings;
 
 use crate::session_secrets::SecretFilter;
 use anyhow::Result;
@@ -16,7 +17,7 @@ pub use definition::Definition;
 use engine::{Loaded, DEADLINE};
 pub use grant::Status;
 pub use inventory::{inventory, set_enabled, Entry};
-pub use management::{apply, list};
+pub use management::{apply, list, set_setting};
 use rho_tools::{
     AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
 };
@@ -183,7 +184,7 @@ struct Invocation {
 }
 struct Pinned {
     source: Arc<Source>,
-    script: Arc<Loaded>,
+    script: Arc<engine::Configured>,
     changed: bool,
 }
 struct Completion {
@@ -250,6 +251,7 @@ impl CommandHooks for Extensions {
                     let Some(script) = file.load(&input.notices)? else {
                         return Ok(None);
                     };
+                    let script = script.configure(Some(&file.entry.settings_path))?;
                     let change = script.invoke(
                         input, &command, /*changed*/ false, /*result*/ None, deadline,
                     )?;

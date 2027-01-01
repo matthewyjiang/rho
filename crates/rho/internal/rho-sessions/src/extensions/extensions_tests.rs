@@ -553,3 +553,130 @@ async fn undeclared_log_is_diagnosed_without_suppressing_the_live_note() {
     .await
     .is_err());
 }
+
+// Covers: commands must not switch settings halfway through, reuse old values
+// on the next command, or run with defaults after a bad hand edit.
+// Owner: the live command extension host and its isolated sample evaluator.
+#[tokio::test]
+async fn a_command_pins_validated_settings_for_both_callbacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    fs::create_dir(home.join("extensions")).unwrap();
+    let script = home.join("extensions/demo.star");
+    fs::write(&script,r#"extension(api="experimental-1", name="Demo",version="0.1.0",settings=[
+    setting(name="note",type="bool",default=True,description="Show a note"),
+    setting(name="format",type="string",default="short",description="Output format",choices=["short","full"]),
+    setting(name="offset",type="int",default=-1,description="Line offset"),
+])
+def before_command(cmd):
+    if cmd.settings["note"]:
+        return change(cmd.text + "; printf " + cmd.settings["format"])
+def after_command(cmd, result):
+    return note(cmd.settings["format"] + str(cmd.settings["offset"]))
+"#).unwrap();
+    let entry = inventory::inspect(&home, Some(&home)).unwrap().remove(0);
+    set_enabled(&entry, /*enabled*/ true).unwrap();
+    let path = home.join("extension-settings/user/demo.toml");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let host = ToolHost::builder()
+        .workspace(Workspace::new(&home).unwrap())
+        .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+        .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
+            Extensions {
+                files: inventory::active(&home, &home).unwrap(),
+                secrets: Default::default(),
+            },
+        ))))
+        .build()
+        .unwrap();
+    let invoke = |command: &str| host.invoke(ToolHostCall::new("bash", json!({"command":command})));
+    let first =
+        invoke("printf 'format=\"full\"\\noffset=2\\n' > extension-settings/user/demo.toml")
+            .await
+            .unwrap();
+    assert_eq!(first.process_result().unwrap().stdout(), "short");
+    assert!(
+        first.content().starts_with("[short-1]\n"),
+        "{}",
+        first.content()
+    );
+    let second = invoke("true").await.unwrap();
+    assert_eq!(second.process_result().unwrap().stdout(), "full");
+    assert!(second.content().starts_with("[full2]\n"));
+    let sample = check(
+        &script,
+        "true".into(),
+        CommandResult::exited(/*output_bytes*/ 0, /*failed*/ false),
+    )
+    .await
+    .unwrap();
+    assert_eq!(serde_json::to_value(sample).unwrap()["note"], "short-1");
+    for bad in ["format='unknown'", "offset='2'", "note=1", "note = ["] {
+        fs::write(&path, bad).unwrap();
+        let output = invoke("printf untouched").await.unwrap();
+        assert_eq!(output.process_result().unwrap().stdout(), "untouched");
+        assert!(!output.content().starts_with('['));
+    }
+    fs::write(&path, "note=false").unwrap();
+    let recovered = invoke("printf recovered").await.unwrap();
+    assert_eq!(recovered.process_result().unwrap().stdout(), "recovered");
+    assert!(recovered.content().starts_with("[short-1]\n"));
+
+    // An update can retire the last setting without removing the user's file.
+    fs::write(
+        &script,
+        format!("{HEADER}def before_command(cmd):\n    return change('printf updated')\n"),
+    )
+    .unwrap();
+    set_enabled(
+        &inventory::inspect(&home, Some(&home)).unwrap()[0],
+        /*enabled*/ true,
+    )
+    .unwrap();
+    fs::write(&path, "note = [").unwrap();
+    let updated = inventory::inspect(&home, Some(&home)).unwrap().remove(0);
+    assert!(updated.settings.unwrap().error.is_some());
+    assert_eq!(
+        invoke("printf unchanged")
+            .await
+            .unwrap()
+            .process_result()
+            .unwrap()
+            .stdout(),
+        "updated"
+    );
+}
+
+// Covers: a computed default, ambiguous key or impossible choice must not
+// reach an approval prompt as a valid, literal settings declaration.
+// Owner: extension inventory, before evaluation.
+#[test]
+fn unusable_settings_cannot_be_approved() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let folder = home.join("extensions");
+    fs::create_dir(&folder).unwrap();
+    let field = "setting(name='format', type='string', default='short', description='Style')";
+    for (case, values) in [
+        ("computed default", field.replace("'short'", "str(1)")),
+        ("wrong type", field.replace("'short'", "1")),
+        ("duplicate name", format!("{field},{field}")),
+        (
+            "default outside choices",
+            field.replace(')', ",choices=['full'])"),
+        ),
+        (
+            "duplicate choice",
+            field.replace(')', ",choices=['short','short'])"),
+        ),
+    ] {
+        fs::write(
+            folder.join("demo.star"),
+            HEADER.replace(')', &format!(",settings=[{values}])")),
+        )
+        .unwrap();
+        let entry = inventory::inspect(&home, /*cwd*/ None).unwrap().remove(0);
+        assert!(matches!(entry.status, Status::Invalid(_)), "{case}");
+        assert!(set_enabled(&entry, /*enabled*/ true).is_err(), "{case}");
+    }
+}

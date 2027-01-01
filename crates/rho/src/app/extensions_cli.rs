@@ -116,6 +116,24 @@ fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
         }
         writeln!(out, "  Can write to: {:?}", script.writes)?;
     }
+    if let Some(settings) = &entry.settings {
+        writeln!(out, "  Settings: {:?}", settings.path)?;
+        if let Some(error) = &settings.error {
+            writeln!(out, "  Error: {}", error.escape_debug())?;
+        }
+        let invalid: Vec<_> = settings
+            .fields
+            .iter()
+            .filter(|f| f.error.is_some())
+            .map(|f| &f.name)
+            .collect();
+        if !invalid.is_empty() {
+            writeln!(out, "  Invalid settings: {invalid:?}")?;
+        }
+        if !settings.unused.is_empty() {
+            writeln!(out, "  Unused settings: {:?}", settings.unused)?;
+        }
+    }
     if !entry.pending.is_empty() {
         writeln!(out, "  Not yet supported: {:?}", entry.pending)?;
     }

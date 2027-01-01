@@ -25,7 +25,7 @@ Ask Rho to write or edit a command extension. Its built-in `rho-extension-author
 
 ## Review extensions in a session
 
-Open `/extensions` to see what the session's machine and project have installed. Select an extension to review its location, version, programs and log folders. Read the file before turning it on. Press Enter on an off extension to see the permissions and confirm, with **No** selected. Press Enter on an enabled extension to turn it off immediately.
+Open `/extensions` to see what the session's machine and project have installed. Select an extension to review its location, version, programs and log folders. Read the file before turning it on. If the extension has settings, Enter opens its actions and **Settings**. Otherwise press Enter on an off extension to see the permissions and confirm, with **No** selected. Press Enter on an enabled extension to turn it off immediately.
 
 If the file changed, press Enter to compare permissions. You can turn on the new version, turn it off to revoke the earlier approval, or press Esc to leave the approval alone. Even a file that no longer parses can have its approval revoked. If the file changes during review, reopen `/extensions` to review it again.
 
@@ -60,11 +60,30 @@ def after_command(cmd, result):
         return note("Git status includes the branch")
 ```
 
-Return nothing to leave the command or result alone. `cmd` has `text`, `shell` (`bash` or `powershell`), `cwd`, `env` and `changed`. `result` has `id`, `output_bytes` (result text before notes), `failed` and `finished`. Notes appear above the model's result, not in the card or structured stdout. If a command [moves to the background](/tools-workspace/background-processes), `finished` is false and its note travels with it. The callback runs once, not again at completion. For a success-only note, check `result.finished and not result.failed`: a command handed to the background has not failed, but has not succeeded yet.
+Return nothing to leave the command or result alone. `cmd` has `text`, `shell` (`bash` or `powershell`), `cwd`, `env`, `settings` and `changed`. `result` has `id`, `output_bytes` (result text before notes), `failed` and `finished`. Notes appear above the model's result, not in the card or structured stdout. If a command [moves to the background](/tools-workspace/background-processes), `finished` is false and its note travels with it. The callback runs once, not again at completion. For a success-only note, check `result.finished and not result.failed`: a command handed to the background has not failed, but has not succeeded yet.
 
 These callbacks apply to `bash` and `powershell`, including calls from [codemode](/tools-workspace/codemode). They do not apply to `process start` or commands you type in inline shell mode. See the [RTK extension](/integrations/rtk) for a working example.
 
 Rho calls `before_command` in extension ID order (`project/` before `user/`). Each sees the previous one's result. `after_command` runs in reverse order with the final command. `changed` says whether this extension changed it. Calls share no mutable script state. An error, invalid reply or timeout skips that callback, not the command. Rho reports the problem once per session.
+
+## Extension settings
+
+Declare settings in `extension()` as literals. For example, add this argument to the declaration above:
+
+```python
+    settings = [
+        setting(name = "show_note", type = "bool", default = True,
+                description = "Explain changes to Git status"),
+    ],
+```
+
+Then use `if cmd.changed and cmd.settings["show_note"]:` in `after_command`. Each command reads the settings once. Both callbacks see the same values, even if someone saves an edit while the command runs. `rho extensions check` uses the declared defaults, not your saved settings.
+
+Each setting needs a unique name, a `type` (`"bool"`, `"int"` or `"string"`), a matching `default` and a description. Strings may also specify `choices = ["short", "full"]`; include the default in the list. Use signed 64-bit integers. **Don't store secrets here.** The values are plain text, visible to the extension and clients that can list it. Don't use a setting to select a program or log folder outside `runs` or `writes`.
+
+Open `/extensions`, select the extension and choose **Settings**. Toggle a boolean, pick a choice or type a value. To reset, toggle back to the default, choose **Default** from the list, or clear the input and press Enter. Saving doesn't turn the extension on or change its permissions. An invalid override stops the extension until you reset or correct the value. Rho keeps settings no longer in the declaration and lists their names as unused. If an update removes all settings, the extension no longer reads that file. `/extensions` still reports file errors, but they no longer stop the extension.
+
+Rho stores only overrides, outside the package and `config.toml`. A user extension uses `$RHO_HOME/extension-settings/user/<name>.toml`. A project extension uses `$RHO_HOME/extension-settings/project/<project-key>/<name>.toml`. The key identifies the real project root, just like approvals. The settings page shows the exact path. An override for the example above is one TOML line: `show_note = false`.
 
 ## Try an extension without running commands
 

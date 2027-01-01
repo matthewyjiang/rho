@@ -1,4 +1,4 @@
-use super::{log, run, Deadline, Definition, Invocation};
+use super::{log, run, settings, Deadline, Definition, Invocation};
 use crate::{starlark_json::to_json_text, starlark_limits::EngineLimits};
 use anyhow::{ensure, Context, Result};
 use rho_sdk::ProcessEnvironment;
@@ -85,6 +85,14 @@ fn api(builder: &mut GlobalsBuilder) {
             eval.extra.is_none(),
             "extension() must come first in the file"
         );
+        Ok(NoneType)
+    }
+    fn setting<'v>(
+        #[starlark(kwargs)] fields: DictRef<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let _ = fields;
+        ensure!(eval.extra.is_none(), "setting() belongs inside extension()");
         Ok(NoneType)
     }
     fn change<'v>(text: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
@@ -235,8 +243,24 @@ impl Loaded {
         Ok(Self { definition, module })
     }
 
+    pub fn configure(self: Arc<Self>, path: Option<&std::path::Path>) -> Result<Arc<Configured>> {
+        let settings = settings::snapshot(&self.definition.settings, path)?;
+        Ok(Arc::new(Configured {
+            script: self,
+            settings,
+        }))
+    }
+}
+
+/// The two callbacks of a command must see the same overrides, even across an edit.
+pub(super) struct Configured {
+    script: Arc<Loaded>,
+    settings: settings::Snapshot,
+}
+
+impl Configured {
     pub fn invoke(
-        self: &Arc<Self>,
+        &self,
         input: Arc<Invocation>,
         text: &str,
         changed: bool,
@@ -248,12 +272,12 @@ impl Loaded {
         } else {
             ("before_command", "change")
         };
-        let Some(function) = self.module.get_option(name)? else {
+        let Some(function) = self.script.module.get_option(name)? else {
             return Ok(Reply::default());
         };
         let call = Call {
             input,
-            script: self.clone(),
+            script: self.script.clone(),
             deadline,
             result,
             log: OnceCell::new(),
@@ -282,7 +306,18 @@ impl Loaded {
                     Some((key, value))
                 }))),
             };
+            use rho_protocol::ExtensionSettingValue as Setting;
+            let settings = h.alloc(AllocDict(self.settings.iter().map(|(name, value)| {
+                let value = match value {
+                    Setting::Bool(b) => h.alloc(*b),
+                    Setting::Int(i) => h.alloc(*i),
+                    Setting::String(s) => h.alloc(s.as_str()),
+                    _ => unreachable!("only locally declared settings reach command callbacks"),
+                };
+                (name.as_str(), value)
+            })));
             let cmd = h.alloc(AllocStruct([
+                ("settings", settings),
                 ("text", h.alloc(text)),
                 (
                     "shell",

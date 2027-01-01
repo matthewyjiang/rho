@@ -169,6 +169,7 @@ impl App {
             } => {
                 self.commit_setting_input(namespace, key, scope, &value);
             }
+            TextInputTarget::Extension { edit, .. } => self.commit_extension_input(edit, value),
             TextInputTarget::AgentField(field) => self.commit_agent_text_input(field, value)?,
             TextInputTarget::CustomHost(step) => {
                 if let Some(sign_in) = self.submit_custom_host_step(step, value)? {
@@ -185,7 +186,9 @@ impl App {
             return Ok(true);
         };
         match input.target.clone() {
-            TextInputTarget::Setting { .. } | TextInputTarget::Machines { .. } => {
+            TextInputTarget::Setting { .. }
+            | TextInputTarget::Extension { .. }
+            | TextInputTarget::Machines { .. } => {
                 self.close_setting_input();
             }
             TextInputTarget::AgentField(field) => self.reopen_agent_field_picker(field.value()),

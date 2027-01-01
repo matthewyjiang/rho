@@ -26,6 +26,8 @@ pub struct Entry {
     pub status: Status,
     pub definition: Option<Definition>,
     pub pending: Vec<String>,
+    pub(super) settings_path: PathBuf,
+    pub settings: Option<rho_protocol::ExtensionSettings>,
     pub(super) grant: PathBuf,
     pub(super) scope: Scope,
     pub(super) revision: Option<String>,
@@ -89,7 +91,16 @@ impl Entry {
         }
         self.revision = Some(self.revision_for(digest, grant.as_deref()));
         self.definition = Some(definition);
+        self.settings = super::settings::inspect(self);
         Ok(())
+    }
+
+    pub(super) fn current_revision(&self) -> Result<String> {
+        let source = source(&self.path)?;
+        Ok(self.revision_for(
+            Sha256::digest(source.as_bytes()).into(),
+            self.grant_bytes()?.as_deref(),
+        ))
     }
 
     fn grant_bytes(&self) -> Result<Option<Vec<u8>>> {
@@ -127,6 +138,9 @@ impl Entry {
 }
 
 pub(super) fn source(path: &Path) -> Result<String> {
+    read_text(path, "source")
+}
+pub(super) fn read_text(path: &Path, kind: &str) -> Result<String> {
     let limit = crate::starlark_limits::EngineLimits::default().max_heap_bytes;
     let mut source = String::new();
     rho_workflow::open_resolved_file(path)?
@@ -134,7 +148,7 @@ pub(super) fn source(path: &Path) -> Result<String> {
         .read_to_string(&mut source)?;
     ensure!(
         source.len() <= limit,
-        "extension source exceeds {limit} bytes (at least {} bytes)",
+        "extension {kind} exceeds {limit} bytes (at least {} bytes)",
         source.len()
     );
     Ok(source)
@@ -194,7 +208,7 @@ impl Scope {
 }
 
 struct Roots {
-    dirs: Vec<(Scope, PathBuf)>,
+    dirs: Vec<(Scope, PathBuf, PathBuf)>,
     grants: PathBuf,
 }
 
@@ -205,14 +219,16 @@ impl Roots {
             Err(error) if error.kind() == ErrorKind::NotFound => std::path::absolute(home)?,
             Err(error) => return Err(error.into()),
         };
-        let mut roots = vec![(Scope::User, home.join("extensions"))];
+        let settings = home.join("extension-settings");
+        let mut roots = vec![(Scope::User, home.join("extensions"), settings.join("user"))];
         if let Some(project) = cwd
             .and_then(known_project_root)
             .and_then(|p| p.canonicalize().ok())
         {
             let dir = project.join(".rho/extensions");
             if dir != roots[0].1 {
-                roots.push((Scope::Project, dir));
+                let key = hex::encode(Sha256::digest(project.as_os_str().as_encoded_bytes()));
+                roots.push((Scope::Project, dir, settings.join("project").join(key)));
             }
         }
         Ok(Self {
@@ -222,7 +238,7 @@ impl Roots {
     }
     fn candidates(&self) -> Result<Vec<Entry>> {
         let mut entries = BTreeMap::<String, Entry>::new();
-        for (scope, root) in &self.dirs {
+        for (scope, root, settings) in &self.dirs {
             let scope = *scope;
             let files = match fs::read_dir(root) {
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
@@ -295,6 +311,8 @@ impl Roots {
                     status: error.map_or(Status::Disabled, Status::Invalid),
                     definition: None,
                     pending,
+                    settings_path: settings.join(format!("{name}.toml")),
+                    settings: None,
                     grant,
                     scope,
                     revision: None,

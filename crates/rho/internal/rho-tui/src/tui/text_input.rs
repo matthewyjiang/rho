@@ -4,11 +4,15 @@ use rho_protocol::SettingKey;
 
 use super::{
     daemon_settings::SettingsNamespace,
+    display_width,
     line_editor::LineEditor,
     line_editor_view::EditorPresentation,
     picker::UiPicker,
+    styled_line,
     sync_config::ConfigScope,
+    truncate_one_line,
     view_composer::{editor_frame, ComposerFrame},
+    LineFill, Theme,
 };
 
 /// Which overlay owns a [`TextInput`].
@@ -23,6 +27,12 @@ pub(super) enum TextInputTarget {
         scope: Option<ConfigScope>,
         key: SettingKey,
         label: String,
+    },
+    Extension {
+        edit: Box<super::extensions::Edit>,
+        label: String,
+        description: String,
+        hint: Option<String>,
     },
     AgentField(AgentField),
     /// One step of the `/login` endpoint wizard, which owns its own state.
@@ -90,6 +100,24 @@ impl TextInput {
         }
     }
 
+    pub(super) fn extension(
+        edit: Box<super::extensions::Edit>,
+        label: String,
+        value: String,
+        description: String,
+        hint: Option<String>,
+    ) -> Self {
+        Self {
+            target: TextInputTarget::Extension {
+                edit,
+                label,
+                description,
+                hint,
+            },
+            editor: LineEditor::new(value),
+        }
+    }
+
     pub(super) fn agent_field(field: AgentField, value: impl Into<String>) -> Self {
         Self {
             target: TextInputTarget::AgentField(field),
@@ -134,6 +162,7 @@ impl TextInput {
 
     fn presentation(&self) -> EditorPresentation {
         match self.target {
+            TextInputTarget::Extension { .. } => EditorPresentation::VisibleControls,
             TextInputTarget::Setting { .. }
             | TextInputTarget::AgentField(_)
             | TextInputTarget::CustomHost(_)
@@ -143,9 +172,9 @@ impl TextInput {
 
     pub(super) fn label(&self) -> &str {
         match &self.target {
-            TextInputTarget::Setting { label, .. } | TextInputTarget::Machines { label, .. } => {
-                label
-            }
+            TextInputTarget::Setting { label, .. }
+            | TextInputTarget::Extension { label, .. }
+            | TextInputTarget::Machines { label, .. } => label,
             TextInputTarget::AgentField(field) => field.label(),
             TextInputTarget::CustomHost(step) => step.label(),
         }
@@ -155,24 +184,49 @@ impl TextInput {
     fn confirm_verb(&self) -> &'static str {
         match &self.target {
             TextInputTarget::CustomHost(_) | TextInputTarget::Machines { .. } => "Enter continue",
-            TextInputTarget::Setting { .. } | TextInputTarget::AgentField(_) => "Enter save",
+            TextInputTarget::Setting { .. }
+            | TextInputTarget::Extension { .. }
+            | TextInputTarget::AgentField(_) => "Enter save",
         }
     }
 }
 
 pub(super) fn text_input_frame(input: &TextInput, width: usize) -> ComposerFrame {
     // Nothing is there to edit yet on a `/machines` page.
-    let verb = match input.target {
-        TextInputTarget::Machines { .. } => "enter",
+    let (verb, separator) = match input.target {
+        TextInputTarget::Machines { .. } => ("enter", "  "),
+        TextInputTarget::Extension { .. } => ("edit", super::composer_chrome::FOOTER_SEPARATOR),
         TextInputTarget::Setting { .. }
         | TextInputTarget::AgentField(_)
-        | TextInputTarget::CustomHost(_) => "edit",
+        | TextInputTarget::CustomHost(_) => ("edit", "  "),
     };
     let prompt = format!(
-        "{verb} {}  {}",
+        "{verb} {}{separator}{}",
         input.label(),
         super::composer_chrome::join_footer_parts([input.confirm_verb(), "Esc cancel"])
     );
     let presentation = input.presentation();
-    editor_frame(&prompt, input.editor.viewport(presentation, width), width)
+    let mut frame = editor_frame(&prompt, input.editor.viewport(presentation, width), width);
+    if let TextInputTarget::Extension {
+        description, hint, ..
+    } = &input.target
+    {
+        let title = super::composer_chrome::join_footer_parts([
+            description.as_str(),
+            hint.as_deref().unwrap_or_default(),
+        ]);
+        let title = if display_width(&title) <= width {
+            title
+        } else {
+            truncate_one_line(description, width)
+        };
+        if !title.is_empty() {
+            frame.lines.insert(
+                0,
+                styled_line(title, width, Theme::text(), LineFill::Natural),
+            );
+            frame.cursor.y += 1;
+        }
+    }
+    frame
 }
