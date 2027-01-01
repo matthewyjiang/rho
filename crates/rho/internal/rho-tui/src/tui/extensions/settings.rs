@@ -3,7 +3,7 @@
 
 use rho_protocol::{
     ExtensionEntry, ExtensionSetting, ExtensionSettingValue as Value, ExtensionSettings,
-    ExtensionsSetSettingParams,
+    ExtensionsListResponse, ExtensionsSetSettingParams,
 };
 
 use super::{
@@ -30,13 +30,14 @@ impl Edit {
         Request::Setting(self)
     }
 
-    pub(super) fn restore(self, entries: Vec<ExtensionEntry>) -> UiPicker {
+    pub(super) fn restore(self, response: ExtensionsListResponse) -> UiPicker {
         let params = self.params;
-        let entry = entries
+        let entry = response
+            .entries
             .iter()
             .find(|e| e.id == params.id && has_page(e))
             .cloned();
-        let mut list = pages::list(params.workspace.clone(), entries);
+        let mut list = pages::list(params.workspace.clone(), response);
         App::restore_picker_position(&mut list, &params.id, self.list_filter.clone());
         let Some(entry) = entry else { return list };
         let selected = Selected {
@@ -311,10 +312,16 @@ impl App {
         let description = plain(&field.description);
         let hint = (field.error.is_some() || field.value.is_some())
             .then(|| format!("empty uses default ({})", display(&field.default)));
-        self.open_input_over_page(TextInput::extension(edit, label, text, description, hint));
+        self.open_input_over_page(TextInput::extension(
+            super::Input::Setting(edit),
+            label,
+            text,
+            description,
+            hint,
+        ));
     }
 
-    pub(in crate::tui) fn commit_extension_input(&mut self, edit: Box<Edit>, text: String) {
+    pub(super) fn commit_extension_setting(&mut self, edit: Box<Edit>, text: String) {
         if text.is_empty() {
             self.request_extensions(edit.save(/*value*/ None));
             return;

@@ -866,6 +866,13 @@ fn extensions_review_and_revoke() {
     assert_pass("extensions");
 }
 
+// Covers: accepting the default must not install or remove a copy, and an
+// explicit add must leave it off. Owner: the terminal's managed-copy flow.
+#[test]
+fn extension_install_and_remove() {
+    assert_pass("extension_install");
+}
+
 // Covers: editing a disabled extension must not grant access, lose selection
 // between saves, or leave a bad override impossible to reset.
 // Owner: the interactive extension settings editor.

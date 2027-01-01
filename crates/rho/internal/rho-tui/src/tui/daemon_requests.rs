@@ -226,8 +226,8 @@ enum Control {
     /// Goes at once, beside the reads still unanswered.
     Read(Read),
     /// Goes once the reads sent before it are answered; reads sent after
-    /// it wait for it, but for a reload of MCP servers, which runs beside
-    /// them.
+    /// it wait for it, except long-running operations such as fetching an
+    /// extension or reloading MCP servers, which run beside them.
     Change(Change),
 }
 
@@ -372,6 +372,20 @@ impl DaemonRequests {
                 .await
             {
                 match change {
+                    // Both checking and applying can fetch a Git repository.
+                    // The ticket ties each reply to its own pending page.
+                    Change::Extension(
+                        ticket,
+                        request @ (extensions::Request::Prepare(_) | extensions::Request::Apply(_)),
+                    ) => {
+                        let mut target = control_target.clone();
+                        let views = control_views.clone();
+                        let daemon = Arc::clone(&daemon);
+                        tokio::spawn(async move {
+                            let update = request.answer(ticket, &mut target, &daemon).await;
+                            let _ = views.send(update);
+                        });
+                    }
                     Change::Extension(ticket, request) => {
                         let update = request.answer(ticket, &mut control_target, &daemon).await;
                         let _ = control_views.send(update);
@@ -599,9 +613,10 @@ impl DaemonRequests {
     ) -> anyhow::Result<()> {
         let control = match request {
             extensions::Request::List(params) => Control::Read(Read::Extensions(ticket, params)),
-            extensions::Request::Set(_) | extensions::Request::Setting(_) => {
-                Control::Change(Change::Extension(ticket, request))
-            }
+            extensions::Request::Set(_)
+            | extensions::Request::Setting(_)
+            | extensions::Request::Prepare(_)
+            | extensions::Request::Apply(_) => Control::Change(Change::Extension(ticket, request)),
         };
         self.control
             .send(control)

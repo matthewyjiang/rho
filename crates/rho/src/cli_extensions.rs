@@ -13,6 +13,32 @@ pub enum ExtensionsCommand {
         #[arg(long)]
         failed: bool,
     },
+    /// Copy an extension to ~/.rho/extensions or this project. Starts disabled.
+    Add {
+        /// A local path, a name from rho-extensions, owner/repo[/name], or a Git URL.
+        source: String,
+        /// Extension name in the repository.
+        #[arg(long)]
+        path: Option<String>,
+        /// Git branch, tag or commit.
+        #[arg(long = "ref")]
+        git_ref: Option<String>,
+        /// Add to this project instead of ~/.rho/extensions.
+        #[arg(long)]
+        project: bool,
+        /// Show the review and skip confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Remove an extension Rho added, keeping its settings.
+    Remove {
+        /// Extension name, such as `rtk`. Use `user/rtk` or `project/rtk` when both exist.
+        #[arg(value_name = "NAME")]
+        id: String,
+        /// Show the review and skip confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
     /// List user and project extensions with their permissions.
     List,
     /// Show an extension's location, permissions and status without running it.

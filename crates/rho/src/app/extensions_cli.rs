@@ -1,7 +1,13 @@
 use std::io::{self, IsTerminal, Write};
 
 use anyhow::{ensure, Context, Result};
-use rho_sessions::extensions::{check, inventory, set_enabled, Entry, Status};
+use rho_protocol::{
+    ExtensionAction, ExtensionOrigin, ExtensionsApplyParams, ExtensionsPrepareParams,
+    ExtensionsPrepareResponse,
+};
+use rho_sessions::extensions::{
+    apply_install, check, inventory, prepare, set_enabled, Entry, Status,
+};
 
 use crate::cli::ExtensionsCommand;
 
@@ -26,6 +32,32 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
     };
     let mut out = io::stdout();
     match command {
+        ExtensionsCommand::Add {
+            source,
+            path,
+            git_ref,
+            project,
+            yes,
+        } => {
+            let origin = if *project {
+                ExtensionOrigin::Project
+            } else {
+                ExtensionOrigin::User
+            };
+            manage(
+                ExtensionAction::Add {
+                    source: source.clone(),
+                    path: path.clone(),
+                    git_ref: git_ref.clone(),
+                    origin,
+                },
+                *yes,
+            )
+            .await?;
+        }
+        ExtensionsCommand::Remove { id, yes } => {
+            manage(ExtensionAction::Remove { id: find(id)?.id }, *yes).await?;
+        }
         ExtensionsCommand::Check {
             file,
             command,
@@ -99,6 +131,9 @@ fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
     // A project's declaration can contain terminal controls or fake prompt lines.
     writeln!(out, "{} ({status})", entry.id.escape_debug())?;
     writeln!(out, "  Location: {:?}", entry.path)?;
+    if let Some(install) = &entry.install {
+        provenance(out, install)?;
+    }
     if let Some(script) = &entry.definition {
         writeln!(out, "  Script: {}", script.name.escape_debug())?;
         writeln!(out, "  Version: {}", script.version.escape_debug())?;
@@ -139,6 +174,85 @@ fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
     }
     if let Status::Invalid(error) = &entry.status {
         writeln!(out, "  Error: {}", error.escape_debug())?;
+    }
+    Ok(())
+}
+
+fn provenance(out: &mut impl Write, install: &rho_protocol::ExtensionInstall) -> io::Result<()> {
+    if install.script_changed {
+        writeln!(out, "  Local copy differs from the recorded source")?;
+    }
+    writeln!(out, "  Source: {}", install.source.escape_debug())?;
+    if let Some(path) = &install.path {
+        writeln!(out, "  Path: {}", path.escape_debug())?;
+    }
+    if let Some(commit) = &install.commit {
+        writeln!(out, "  Commit: {}", commit.escape_debug())?;
+    }
+    Ok(())
+}
+
+async fn manage(action: ExtensionAction, yes: bool) -> Result<()> {
+    let adding = matches!(action, ExtensionAction::Add { .. });
+    let request = ExtensionsPrepareParams::new(Some(std::env::current_dir()?), action);
+    let preview = request.clone();
+    let mut out = io::stdout();
+    let preview = match tokio::task::spawn_blocking(move || prepare(preview)).await?? {
+        ExtensionsPrepareResponse::Select { names } => {
+            writeln!(out, "Choose one with --path <name>:")?;
+            for name in names {
+                writeln!(out, "  {}", name.escape_debug())?;
+            }
+            return Ok(());
+        }
+        ExtensionsPrepareResponse::Review { preview } => preview,
+        _ => anyhow::bail!("unsupported extension action"),
+    };
+    let id = preview.id.escape_debug().to_string();
+    let definition = preview.definition;
+    let verb = if adding { "Add" } else { "Remove" };
+    writeln!(out, "{id} · {}", definition.version.escape_debug())?;
+    provenance(&mut out, &preview.install)?;
+    writeln!(out, "  Location: {:?}", preview.destination)?;
+    if !definition.description.is_empty() {
+        writeln!(
+            out,
+            "  Description: {}",
+            definition.description.escape_debug()
+        )?;
+    }
+    writeln!(out, "  Can run: {:?}", definition.runs)?;
+    writeln!(out, "  Can write to: {:?}", definition.writes)?;
+    if adding {
+        writeln!(out, "This extension stays off until you turn it on.")?;
+    } else if let Some(path) = &preview.settings_path {
+        writeln!(out, "Settings are kept at {path:?}.")?;
+    }
+    out.flush()?;
+    if !yes {
+        ensure!(
+            rho_sessions::stdio::stdin_is_terminal() && out.is_terminal(),
+            "adding or removing an extension needs a terminal; review it and pass --yes to confirm"
+        );
+        write!(out, "{verb} {id}? [y/N] ")?;
+        out.flush()?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        ensure!(
+            answer.trim().eq_ignore_ascii_case("y"),
+            "not {}",
+            if adding { "added" } else { "removed" }
+        );
+    }
+    let params = ExtensionsApplyParams::new(request, preview.revision);
+    tokio::task::spawn_blocking(move || apply_install(params)).await??;
+    if adding {
+        writeln!(out, "Added {id}. It's off.")?;
+    } else {
+        writeln!(out, "Removed {id}.")?;
+        if let Some(path) = preview.settings_path {
+            writeln!(out, "Kept settings: {path:?}")?;
+        }
     }
     Ok(())
 }

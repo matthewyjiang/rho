@@ -498,6 +498,8 @@ impl ServiceCall {
             | Self::WriteAgentFile(_)
             | Self::DeleteAgentFile(_)
             | Self::ListExtensions(_)
+            | Self::PrepareExtension(_)
+            | Self::ApplyExtension(_)
             | Self::SetExtensionEnabled(_)
             | Self::SetExtensionSetting(_)
             | Self::ListPlugins(_)

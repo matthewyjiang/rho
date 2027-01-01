@@ -22,7 +22,9 @@ pub use pointers::{
     read_small, same_device,
 };
 pub use process::{did_not_start, git_failure, output_within, NoOutput, Running, UNTRACKED_FILES};
-pub use prompts::{forbid_prompts, SshCommand, SSH_COMMAND_CONFIG, SSH_COMMAND_ENV};
+pub use prompts::{
+    forbid_prompt_env, forbid_prompts, SshCommand, SSH_COMMAND_CONFIG, SSH_COMMAND_ENV,
+};
 pub use reading::{entries, named, os_string, Contents, Reader, Whose};
 
 /// Inherited variables that would point `git` at another repository than

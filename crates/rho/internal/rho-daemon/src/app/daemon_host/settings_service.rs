@@ -9,18 +9,21 @@ use rho_protocol::methods::{
     SharedSetup, SharedStartParams, SharedStopParams, SharedStopResponse,
 };
 
+fn extension_error(error: anyhow::Error) -> RpcError {
+    let code = if error.is::<std::io::Error>() {
+        rho_protocol::ErrorCode::InternalError
+    } else {
+        rho_protocol::ErrorCode::InvalidParams
+    };
+    RpcError::new(code, error.to_string())
+}
+
 async fn extension_inventory(
     work: impl FnOnce() -> anyhow::Result<ExtensionsListResponse> + Send + 'static,
 ) -> Result<ExtensionsListResponse, RpcError> {
     rho_sessions::blocking::host_work(move || {
-        let mut inventory = work().map_err(|error| {
-            let code = if error.is::<std::io::Error>() {
-                rho_protocol::ErrorCode::InternalError
-            } else {
-                rho_protocol::ErrorCode::InvalidParams
-            };
-            RpcError::new(code, error.to_string())
-        })?;
+        let mut inventory = work().map_err(extension_error)?;
+        inventory.project = inventory.project.as_deref().map(text_file::shown);
         for entry in &mut inventory.entries {
             entry.path = entry.path.as_deref().map(text_file::shown);
         }
@@ -373,6 +376,29 @@ impl SettingsService for DaemonHost {
     ) -> Result<ExtensionsListResponse, RpcError> {
         extension_inventory(move || rho_sessions::extensions::list(params.workspace.as_deref()))
             .await
+    }
+
+    async fn prepare_extension(
+        &self,
+        params: ExtensionsPrepareParams,
+    ) -> Result<ExtensionsPrepareResponse, RpcError> {
+        rho_sessions::blocking::host_work(move || {
+            let mut response =
+                rho_sessions::extensions::prepare(params).map_err(extension_error)?;
+            if let ExtensionsPrepareResponse::Review { preview } = &mut response {
+                preview.destination = text_file::shown(&preview.destination);
+                preview.settings_path = preview.settings_path.as_deref().map(text_file::shown);
+            }
+            text_file::fitting(response, || "the extensions".to_owned())
+        })
+        .await?
+    }
+
+    async fn apply_extension(
+        &self,
+        params: ExtensionsApplyParams,
+    ) -> Result<ExtensionsListResponse, RpcError> {
+        extension_inventory(move || rho_sessions::extensions::apply_install(params)).await
     }
 
     async fn set_extension_enabled(

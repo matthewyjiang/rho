@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use super::settings;
+use super::{install, settings};
 use crate::tui::{
     picker::{DetailBlock, DetailField, DetailSheet, DetailTone, OverlayChrome, OverlayShape},
     InlineChoice, InlineChoiceOption, PickerBadge, PickerBadgeTone as Tone, PickerItem,
@@ -10,6 +10,7 @@ use crate::tui::{
 };
 use rho_protocol::{
     ExtensionDefinition, ExtensionEntry, ExtensionOrigin, ExtensionStatus as Status,
+    ExtensionsListResponse,
 };
 use uuid::Uuid;
 
@@ -21,8 +22,15 @@ pub(in crate::tui) enum Page {
     Pending(Uuid),
     List {
         workspace: Option<PathBuf>,
+        project: Option<PathBuf>,
         entries: Arc<[ExtensionEntry]>,
     },
+    Scope {
+        workspace: Option<PathBuf>,
+        source: String,
+    },
+    Packages(rho_protocol::ExtensionsPrepareParams),
+    Review(Box<install::Apply>),
     Manage(Selected),
     Settings(Selected),
     Choices {
@@ -38,6 +46,8 @@ pub(in crate::tui) struct Selected {
     pub(super) filter: String,
 }
 
+pub(super) const ADD: &str = "add";
+pub(super) const REMOVE: &str = "remove";
 pub(super) const SETTINGS: &str = "settings";
 
 impl Selected {
@@ -58,12 +68,21 @@ impl Selected {
                 ..PickerItem::new(label.into(), "approval".into())
             });
         }
-        items.push(PickerItem {
-            selection_verb: Some("open"),
-            badge: settings::invalid_badge(entry),
-            detail: Some(details(entry).into()),
-            ..PickerItem::new("Settings".into(), SETTINGS.into())
-        });
+        if settings::has_page(entry) {
+            items.push(PickerItem {
+                selection_verb: Some("open"),
+                badge: settings::invalid_badge(entry),
+                detail: Some(details(entry).into()),
+                ..PickerItem::new("Settings".into(), SETTINGS.into())
+            });
+        }
+        if entry.install.is_some() {
+            items.push(PickerItem {
+                selection_verb: Some("review"),
+                detail: Some(details(entry).into()),
+                ..PickerItem::new("Remove".into(), REMOVE.into())
+            });
+        }
         overlay(
             "actions",
             entry.display_name.escape_debug().to_string(),
@@ -121,13 +140,13 @@ impl Action {
     }
 }
 
-pub(super) fn list(workspace: Option<PathBuf>, entries: Vec<ExtensionEntry>) -> UiPicker {
-    if entries.is_empty() {
-        return UiPicker::dismiss("Extensions", Vec::new()).with_empty_message(
-            "No extensions found. Put a .star file in ~/.rho/extensions/ or a project's .rho/extensions/.",
-        );
-    }
-    let items = entries
+pub(super) fn has_actions(entry: &ExtensionEntry) -> bool {
+    entry.install.is_some() || settings::has_page(entry)
+}
+
+pub(super) fn list(workspace: Option<PathBuf>, response: ExtensionsListResponse) -> UiPicker {
+    let entries = response.entries;
+    let mut items: Vec<_> = entries
         .iter()
         .map(|item| PickerItem {
             section: match item.origin {
@@ -135,7 +154,7 @@ pub(super) fn list(workspace: Option<PathBuf>, entries: Vec<ExtensionEntry>) -> 
                 ExtensionOrigin::Project => Some("Project".into()),
                 _ => None,
             },
-            selection_verb: Some(if settings::has_page(item) {
+            selection_verb: Some(if has_actions(item) {
                 "open"
             } else {
                 Action::for_entry(item).verb()
@@ -148,12 +167,18 @@ pub(super) fn list(workspace: Option<PathBuf>, entries: Vec<ExtensionEntry>) -> 
             )
         })
         .collect();
+    items.push(PickerItem {
+        selection_verb: Some("add"),
+        detail: entries.is_empty().then(|| "Extensions are small scripts that adjust shell commands or add notes for the model.".into()),
+        ..PickerItem::new("Add extension…".into(), ADD.into())
+    });
     overlay(
         "extensions",
         "Extensions",
         items,
         Page::List {
             workspace,
+            project: response.project,
             entries: entries.into(),
         },
     )
@@ -199,9 +224,9 @@ struct Permission {
     previous: Option<String>,
 }
 
-fn review(status: &Status, definition: &ExtensionDefinition) -> [Permission; 2] {
+fn review(status: Option<&Status>, definition: &ExtensionDefinition) -> [Permission; 2] {
     let (runs, writes) = match status {
-        Status::PermissionsChanged { runs, writes } => {
+        Some(Status::PermissionsChanged { runs, writes }) => {
             (Some(runs.as_slice()), Some(writes.as_slice()))
         }
         _ => (None, None),
@@ -225,7 +250,7 @@ pub(super) fn confirmation(
     definition: &ExtensionDefinition,
 ) -> anyhow::Result<InlineChoice> {
     let mut lines = Vec::new();
-    for row in review(status, definition) {
+    for row in review(Some(status), definition) {
         let mut line = format!("{}: {}", row.label, row.value);
         if let Some(note) = row.previous {
             line.push(' ');
@@ -265,11 +290,43 @@ pub(super) fn confirmation(
     InlineChoice::new(title, lines.join("\n"), options)
 }
 
+pub(super) fn description(definition: &ExtensionDefinition) -> Option<DetailBlock> {
+    (!definition.description.is_empty())
+        .then(|| DetailBlock::Paragraph(definition.description.escape_debug().to_string()))
+}
+
+pub(super) fn permission_fields(
+    definition: &ExtensionDefinition,
+    status: Option<&Status>,
+) -> DetailBlock {
+    DetailBlock::Fields(
+        review(status, definition)
+            .into_iter()
+            .map(|row| {
+                let field = DetailField::new(row.label, row.value, DetailTone::Normal);
+                match row.previous {
+                    Some(note) => field.with_note(note),
+                    None => field,
+                }
+            })
+            .collect(),
+    )
+}
+
 fn details(entry: &ExtensionEntry) -> DetailSheet {
     let mut blocks = vec![DetailBlock::Title {
         text: entry.display_name.escape_debug().to_string(),
         tag: Some(badge(&entry.status)),
     }];
+    if entry
+        .install
+        .as_ref()
+        .is_some_and(|install| install.script_changed)
+    {
+        blocks.push(DetailBlock::Error(
+            "Local copy differs from the recorded source".into(),
+        ));
+    }
     if let Status::Invalid { error, .. } = &entry.status {
         blocks.push(DetailBlock::Error(error.escape_debug().to_string()));
     }
@@ -296,23 +353,8 @@ fn details(entry: &ExtensionEntry) -> DetailSheet {
         }
     }
     if let Some(definition) = &entry.definition {
-        if !definition.description.is_empty() {
-            blocks.push(DetailBlock::Paragraph(
-                definition.description.escape_debug().to_string(),
-            ));
-        }
-        blocks.push(DetailBlock::Fields(
-            review(&entry.status, definition)
-                .into_iter()
-                .map(|row| {
-                    let field = DetailField::new(row.label, row.value, DetailTone::Normal);
-                    match row.previous {
-                        Some(note) => field.with_note(note),
-                        None => field,
-                    }
-                })
-                .collect(),
-        ));
+        blocks.extend(description(definition));
+        blocks.push(permission_fields(definition, Some(&entry.status)));
         if !definition.runs.is_empty() {
             blocks.push(DetailBlock::Warning(WARNING.into()));
         }

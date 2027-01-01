@@ -323,6 +323,8 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/agents/file/set` | `id`, `text`, `revision`, `workspace`?, `environment`? | Replaces one of the user's agent files with `text` and returns its `path` and new `revision` ([below](#agents)). Needs capability `answer`. |
 | `rho/agents/file/delete` | `id`, `revision`?, `workspace`?, `environment`? | Deletes one of the user's agent files and returns its `path` and, when another definition of the id now applies, its origin as `revealed` ([below](#agents)). Needs capability `answer`. |
 | `rho/extensions/list` | `workspace`? | [Command extensions](#command-extensions) on this machine, without running them. |
+| `rho/extensions/prepare` | `workspace`?, `action` | Resolve a source or review a removal. Needs `answer`. |
+| `rho/extensions/apply` | `request`, `revision` | Apply a confirmed review and return the refreshed list. Needs `answer`. |
 | `rho/extensions/setEnabled` | `workspace`?, `id`, `enabled`, `revision`? | Approve a reviewed extension or revoke approval. Returns the refreshed list. |
 | `rho/extensions/setSetting` | `workspace`?, `id`, `revision`, `key`, `value` | Set or reset one [extension setting](#command-extensions). Returns the refreshed list. |
 | `rho/plugins/list` | `workspace`?, `environment`? | The agent plugins a session would find, loaded or not: `plugins` ([below](#agent-plugins)). |
@@ -2113,9 +2115,15 @@ It returns no secret: no token's secret or hash, and of a webhook's URL only its
 
 ### Command extensions
 
-All three calls act on the connected daemon. Omit `workspace` for user extensions only or pass an absolute directory on that machine to include its project's extensions. If the directory no longer exists, only user entries are available. A frontend connected to another machine uses that machine's paths and grants. A linked job reference does not redirect the call.
+Extension calls act on the connected daemon. Omit `workspace` for user extensions only or pass an absolute directory on that machine to include its project's extensions. If the directory no longer exists, only user entries are available. A frontend connected to another machine uses that machine's paths and grants. A linked job reference does not redirect the call.
 
-`rho/extensions/list` returns `entries` in command order. Each has a scoped `id` (`project/demo` or `user/demo`), unambiguous `display_name`, `origin`, optional resolved `path`, `pending` folders, `status` and, when readable, a `definition` and opaque `revision`. `definition` contains `name`, `description`, `version`, `api`, `runs` and `writes`. Only `status.kind = "enabled"` means approved. `permissions_changed` includes the previously approved `runs` and `writes`; `invalid` carries `error` and `has_grant`.
+`rho/extensions/list` returns `entries` in command order and the real root `project` when project installs are available. Each has a scoped `id` (`project/demo` or `user/demo`), unambiguous `display_name`, `origin`, optional resolved `path`, `pending` folders, `status` and, when readable, a `definition` and opaque `revision`. `definition` contains `name`, `description`, `version`, `api`, `runs` and `writes`. Only `status.kind = "enabled"` means approved. `permissions_changed` includes the previously approved `runs` and `writes`; `invalid` carries `error` and `has_grant`.
+
+Entries Rho added include `install`: the local path or Git URL in `source`, plus `path`, optional `git_ref` and resolved `commit` for a repository. If `install.script_changed` is true, warn that the script differs from this recorded source. The record is not an approval.
+
+`rho/extensions/prepare` requires `answer` because it can fetch Git repositories and read local files. Send `action` as `{kind:"add",source,origin,path?,git_ref?}` (`origin` is `user` or `project`) or `{kind:"remove",id}`. With `{kind:"select",names}`, let the person choose and prepare again with `path` set to that name. With `{kind:"review",preview}`, show the `id`, `destination`, `install`, `definition` and any retained `settings_path`. Explain that adding leaves the extension off and removal keeps settings. Ask for confirmation, defaulting to Cancel.
+
+`rho/extensions/apply` requires `answer`. Send the exact prepare params as `request` and the opaque `preview.revision` as `revision`. The daemon checks the source and installation again. If the review is stale, start a new review rather than retrying automatically.
 
 `rho/extensions/setEnabled` requires `answer`. Show the path and permissions and ask the person before enabling. Send the same workspace, scoped ID, `enabled: true` and the reviewed revision. If the file or approval changed, list and ask again. To revoke approval even for an invalid file, send `enabled: false` without a revision. Don't fall back to local files if a daemon lacks these methods.
 
