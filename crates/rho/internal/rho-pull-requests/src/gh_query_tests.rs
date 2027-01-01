@@ -391,8 +391,9 @@ fn a_full_read_takes_what_the_watch_needs() {
                     "updatedAt": "2026-11-22T06:00:00Z", "headRefOid": "1a2b3c4",
                     "commits": { "nodes": [{ "commit": { "statusCheckRollup": {
                         "state": "SUCCESS",
-                        "contexts": { "totalCount": 3, "nodes": [
+                        "contexts": { "totalCount": 4, "nodes": [
                             check_run("test", 2),
+                            null,
                             check_run("lint", 3),
                             { "__typename": "StatusContext", "context": "deploy/preview",
                               "state": "SUCCESS", "targetUrl": null }
@@ -432,6 +433,7 @@ fn a_full_read_takes_what_the_watch_needs() {
                     "gate": { "nodes": [{ "commit": { "statusCheckRollup": {
                         "contexts": { "nodes": [
                             { "__typename": "CheckRun", "name": "test", "isRequired": true },
+                            { "__typename": "CheckRun", "name": "missing", "isRequired": true },
                             { "__typename": "CheckRun", "name": "lint", "isRequired": false },
                             null
                         ] }
@@ -442,7 +444,7 @@ fn a_full_read_takes_what_the_watch_needs() {
         "errors": [{
             "type": "FORBIDDEN",
             "path": ["r0", "p0", "gate", "nodes", 0, "commit", "statusCheckRollup",
-                     "contexts", "nodes", 2, "isRequired"],
+                     "contexts", "nodes", 3, "isRequired"],
             "message": "Resource not accessible by integration"
         }]
     });
@@ -505,7 +507,7 @@ fn a_full_read_takes_what_the_watch_needs() {
                 required: None,
             },
         ],
-        checks_total: 3,
+        checks_total: 4,
         queued_workflows: 0,
         unread_suites: 0,
         posts: vec![
@@ -608,11 +610,16 @@ fn a_workflow_without_jobs_yet_counts_as_checks_to_come() {
     use CheckStatus::{Passed, Running, Skipped};
     let fixture = |text: &str| -> Value { serde_json::from_str(text).unwrap() };
     let done = fixture(include_str!("fixtures/gh_checks_done.json"));
+    let mut starting = done.clone();
+    let commit = &mut starting["data"]["r0"]["p0"]["commits"]["nodes"][0]["commit"];
+    commit["statusCheckRollup"] = Value::Null;
+    commit["checkSuites"] = json!({"totalCount": 1, "nodes": [null]});
     let mut suites_past_page = done.clone();
     // 8 suites read of 101.
     suites_past_page["data"]["r0"]["p0"]["commits"]["nodes"][0]["commit"]["checkSuites"]
         ["totalCount"] = json!(101);
     let cases = [
+        ("a suite is not visible yet", starting, (0, 1, vec![])),
         (
             "CI queued with no job yet, docs done",
             fixture(include_str!("fixtures/gh_checks_queued.json")),
