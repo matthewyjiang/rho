@@ -46,7 +46,13 @@ impl TodoView {
                 None,
             );
         };
-        let mut lines = indented_wrapped_lines(&list.summary(), 1, width, Theme::dim());
+        let done = list
+            .todos
+            .iter()
+            .filter(|item| item.status == TodoStatus::Completed)
+            .count();
+        let summary = format!("{done} of {} done", list.todos.len());
+        let mut lines = indented_wrapped_lines(&summary, 1, width, Theme::dim());
         lines.push(Line::default());
         let mut current_row = None;
         for item in &list.todos {

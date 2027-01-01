@@ -226,7 +226,7 @@ fn state_label(state: WorkState) -> (Cow<'static, str>, Style) {
 fn row_line(row: &WorkRow, selected: bool, width: usize) -> Line<'static> {
     let (label, state_style) = state_label(row.state);
     let marker = if selected { "→" } else { " " };
-    let lead = format!("{marker} {label:<11}  ");
+    let lead = format!(" {marker} {label:<11} ");
     let name = match row.kind_glyph() {
         Some(glyph) => format!("{glyph}{}", work_title(row)),
         None => format!("workflow {}", work_title(row)),
@@ -236,6 +236,7 @@ fn row_line(row: &WorkRow, selected: bool, width: usize) -> Line<'static> {
         (None, Some(ran)) => format_elapsed_secs(ran),
         (None, None) => String::new(),
     };
+    let width = width.saturating_sub(1);
     let room = width.saturating_sub(display_width(&lead) + display_width(&time) + 2);
     let name = truncate_one_line(&name, room.max(1));
     let gap =

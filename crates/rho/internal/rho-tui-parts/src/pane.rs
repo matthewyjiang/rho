@@ -53,7 +53,7 @@ impl Pane {
         target: Option<(&mut Hits<T>, T)>,
     ) {
         if let Some(row) = self.action(frame, button, target) {
-            frame.render_widget(title, row);
+            frame.render_widget(title, row.inner(Margin::new(1, 0)));
         }
     }
 
@@ -74,10 +74,12 @@ impl Pane {
             }
         }
         frame.render_widget(button, action);
-        Some(Rect {
-            width: row.width.saturating_sub(width + 1),
-            ..row
-        })
+        Some(Rect::new(
+            self.header.x,
+            row.y,
+            self.header.width.saturating_sub(width + 2),
+            row.height,
+        ))
     }
 
     /// Whole tabs only. When there is too little room, keep the selected one
