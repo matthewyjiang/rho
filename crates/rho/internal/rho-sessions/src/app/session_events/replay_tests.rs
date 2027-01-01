@@ -1262,10 +1262,8 @@ fn a_saved_subagent_survives_calls_reusing_its_id() {
     );
 }
 
-// Covers: a replayed user row is marked with the origin saved with it, and,
-// saved before origins were, a background input as rho's notification and
-// the exact restart and approved-plan instructions as rho’s; any other row, a hand-labelled
-// one too, stays the person's.
+// Covers: replay keeps saved authors and recognizes Rho's old background
+// inputs, restart notes and plan handoffs, but not lookalikes.
 // Owner: session event replay
 #[test]
 fn replayed_user_rows_carry_who_wrote_them() {

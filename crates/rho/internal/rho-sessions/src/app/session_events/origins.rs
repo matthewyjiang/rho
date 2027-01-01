@@ -22,11 +22,8 @@ pub const SWITCH_NOTE: &str =
 /// [`RESUME_NOTICE`] for that turn.
 pub const SWITCH_NOTICE: &str = "continuing the turn the model switch interrupted";
 
-/// Who wrote `message`, a saved user row, when the person did not: the
-/// origin `saved` with it, else, for a row saved before origins were, rho
-/// for a background input, which only rho writes, and for exact restart
-/// and plan handoff instructions. Any other row is the person's, even one an agent
-/// labelled by hand.
+/// A saved origin wins. For older messages, recognize only background
+/// inputs and Rho's exact instructions, never a label typed by hand.
 pub(super) fn replayed_origin(
     message: &SemanticMessage<'_>,
     saved: Option<&MessageOrigin>,

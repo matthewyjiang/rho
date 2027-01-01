@@ -29,7 +29,7 @@ pub const RESUME_NOTE: &str =
      A tool call the restart interrupted may have partly run; check its effects before \
      repeating it.";
 
-/// The instruction Rho saves without an origin after a plan is approved.
+/// The instruction Rho sends after a plan is approved.
 pub const IMPLEMENT_PLAN: &str = "Implement the approved plan now. Follow the plan and verify the changes; the host has switched this session's permission mode.";
 
 /// The exact instructions Rho saved as user messages before marking their
