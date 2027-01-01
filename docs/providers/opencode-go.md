@@ -53,7 +53,7 @@ rho --provider opencode-go \
 
 ## Models and wire shape
 
-Run `/refresh-models` to fetch the current Go catalog. Rho does not ship a baked default model; the first cached `/models` id is used until you pick one.
+Run `/refresh-models` to fetch the current Go catalog. Without a saved model for this provider, `rho --provider opencode-go` asks you to choose. For automation, specify `--model ID` before `run`.
 
 Cost, context, and reasoning controls come from models.dev under `opencode-go`. The same catalog names the AI SDK package for each model. Rho uses that package to choose Chat Completions, OpenAI Responses, Anthropic Messages, or Gemini `generateContent`. New Go models work after a models.dev refresh without a Rho update, as long as they use one of those packages.
 

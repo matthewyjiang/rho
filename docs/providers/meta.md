@@ -79,7 +79,7 @@ Do not put the key in `config.toml` or commit it to source control.
 
 ## Models and reasoning
 
-Run `/refresh-models` to fetch the current models for your account. Rho prefers `muse-spark-1.2` only when the list includes it. If only older Muse Spark builds are present, the first cached model is used instead.
+Run `/refresh-models` to fetch the current models for your account. Rho prefers `muse-spark-1.2` only when the list includes it. If only older Muse Spark builds are present, `rho --provider meta` asks you to choose unless you already saved a Meta model.
 
 Rho reads Muse Spark reasoning efforts from models.dev under the `meta` catalog (`minimal`, `low`, `medium`, `high`, `xhigh`). The models do not advertise a full off control. For persisted config and defaults, Rho maps an out-of-set level to the nearest advertised effort and sends Chat Completions `reasoning_effort`. An explicit unsupported choice is rejected instead of silently rewritten. When catalog metadata is still unknown, Rho omits the wire field and the API uses its default depth.
 

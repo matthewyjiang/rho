@@ -239,8 +239,7 @@ fn forget_models_awaiting_endpoint_login(config: &Config) {
 struct CliTarget {
     /// `None` when no flag names one and no model is set up.
     provider: Option<String>,
-    /// The requested or configured id. A bare `--provider` asks discovery
-    /// for a default, even when that provider was already configured.
+    /// The requested id or the saved model of this same provider.
     model: Option<String>,
 }
 
@@ -285,7 +284,11 @@ fn cli_target(cli: &Cli, config: &Config) -> anyhow::Result<CliTarget> {
                 .conversation_model
                 .as_ref()
                 .filter(|chosen| {
-                    cli.provider.is_none() && Some(chosen.provider.as_str()) == provider
+                    provider.is_some_and(|name| {
+                        let canonical =
+                            provider::legacy_provider_alias(name).map_or(name, |(id, _)| id);
+                        chosen.provider == canonical
+                    })
                 })
                 .map(|chosen| chosen.model.clone())
         });
@@ -438,7 +441,11 @@ fn apply_cli_overrides(
         apply_provider_override(
             &mut draft,
             provider,
-            cli.model.is_some(),
+            if cli.model.is_some() {
+                ProviderOverride::WithModel
+            } else {
+                ProviderOverride::Bare
+            },
             store,
             cached_models,
         )?;
@@ -460,7 +467,11 @@ fn apply_cli_overrides(
             apply_provider_override(
                 &mut draft,
                 profile.name,
-                cli.model.is_some(),
+                if cli.model.is_some() {
+                    ProviderOverride::WithModel
+                } else {
+                    ProviderOverride::AuthOnly
+                },
                 store,
                 cached_models,
             )?;
@@ -511,10 +522,42 @@ fn cli_auth_profile(cli: &Cli) -> anyhow::Result<Option<&'static provider::Provi
         .transpose()
 }
 
+#[derive(Debug)]
+pub(super) struct ModelChoices {
+    pub(super) provider: String,
+    pub(super) models: Vec<String>,
+}
+
+impl std::fmt::Display for ModelChoices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let examples = self
+            .models
+            .iter()
+            .take(3)
+            .map(|id| id.escape_debug().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        write!(
+            f,
+            "{} needs a model; add --model MODEL, such as {examples}",
+            self.provider
+        )
+    }
+}
+
+impl std::error::Error for ModelChoices {}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProviderOverride {
+    WithModel,
+    Bare,
+    AuthOnly,
+}
+
 fn apply_provider_override(
     draft: &mut CliDraft,
     provider: &str,
-    has_model_override: bool,
+    selection: ProviderOverride,
     store: &dyn CredentialStore,
     cached_models: CachedModelRequirement,
 ) -> anyhow::Result<()> {
@@ -523,12 +566,32 @@ fn apply_provider_override(
         .ok_or_else(|| anyhow::anyhow!("unknown provider '{provider}' for --provider"))?;
     let provider = profile.provider_name();
     rho_sessions::config::ensure_serves_chat(provider)?;
-    let model = if has_model_override {
+    let model = if selection == ProviderOverride::WithModel
+        || (selection == ProviderOverride::Bare && draft.provider() == Some(provider))
+    {
         None
     } else if let Some(model) = catalog::default_model_for_provider(provider).filter(|_| {
         profile.provider.model_source == ProviderModelSource::StaticCatalog
             || provider_models_are_fresh(provider)
     }) {
+        // The catalog also uses its first row for ordering. Only a listed
+        // preference on a discovered provider is a launch choice.
+        if selection == ProviderOverride::Bare
+            && cached_models == CachedModelRequirement::Required
+            && (profile.provider.model_source == ProviderModelSource::StaticCatalog
+                || profile.provider.default_model != Some(model.as_str()))
+        {
+            let models = catalog::locally_known_models()
+                .into_iter()
+                .filter(|entry| entry.provider == provider)
+                .map(|entry| entry.model)
+                .collect();
+            return Err(ModelChoices {
+                provider: provider.to_owned(),
+                models,
+            }
+            .into());
+        }
         Some(model)
     } else {
         match cached_models {
