@@ -212,11 +212,7 @@ impl LoadedSession {
     fn guest_job(&self) -> Result<super::JobRecord, RpcError> {
         self.jobs
             .get(&self.job)
-            .filter(|job| {
-                job.parent.is_none()
-                    && job.parent_address.is_none()
-                    && job.started_by_machine.is_none()
-            })
+            .filter(|job| job.parent.is_none() && !job.is_from_another_machine())
             .ok_or_else(|| {
                 refused("Use view-only sharing for a session started by another job or machine")
             })

@@ -73,17 +73,18 @@ impl Sessions {
         let id = parse_session(session)?;
         let _reopening = self.reopening.lock(&id).await;
         let loaded = self.loaded().get(&id).cloned();
-        let _held = loaded.as_ref().map(Held::mark).transpose()?;
-        let job = match loaded {
-            Some(session) => self.jobs.get(&session.job),
-            None => self.jobs.last_writer(&id),
+        let job = match &loaded {
+            Some(session) => Some(session.job.clone()),
+            None => self.job_writing(&id),
         };
-        let Some(job) = job.filter(|job| self.jobs.under_starter(&job.id, &by)) else {
+        let Some(job) = job.filter(|job| self.jobs.under_starter(job, &by)) else {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,
                 "you can only mark a session you started or one started under it as done",
             ));
         };
+        let _held = loaded.as_ref().map(Held::mark).transpose()?;
+        let job = self.jobs.get(&job).ok_or_else(|| not_found(&id))?;
         if job.state == JobState::WaitingForInput || job.waits_for_answer() {
             return Err(RpcError::new(
                 ErrorCode::SessionBusy,
