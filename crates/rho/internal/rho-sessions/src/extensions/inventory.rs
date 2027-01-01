@@ -95,6 +95,14 @@ impl Entry {
         Ok(())
     }
 
+    pub(super) fn current_revision(&self) -> Result<String> {
+        let source = source(&self.path)?;
+        Ok(self.revision_for(
+            Sha256::digest(source.as_bytes()).into(),
+            self.grant_bytes()?.as_deref(),
+        ))
+    }
+
     fn grant_bytes(&self) -> Result<Option<Vec<u8>>> {
         match fs::read(&self.grant) {
             Ok(bytes) => Ok(Some(bytes)),

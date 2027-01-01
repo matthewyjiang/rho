@@ -866,6 +866,14 @@ fn extensions_review_and_revoke() {
     assert_pass("extensions");
 }
 
+// Covers: editing a disabled extension must not grant access, lose selection
+// between saves, or leave a bad override impossible to reset.
+// Owner: the interactive extension settings editor.
+#[test]
+fn extension_settings_edit_and_reset() {
+    assert_pass("extension_settings");
+}
+
 // Covers: /doctor must open a single-pane dashboard immediately and Esc must
 // return to the session.
 // Owner: interactive TUI

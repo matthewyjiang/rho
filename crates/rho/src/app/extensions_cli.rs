@@ -116,6 +116,25 @@ fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
         }
         writeln!(out, "  Can write to: {:?}", script.writes)?;
     }
+    if let Some(settings) = &entry.settings {
+        writeln!(out, "  Settings: {:?}", settings.path)?;
+        if let Some(error) = &settings.error {
+            writeln!(out, "  Error: {}", error.escape_debug())?;
+        }
+        for field in &settings.fields {
+            if let Some(error) = &field.error {
+                writeln!(
+                    out,
+                    "  invalid extension setting {:?}: {}",
+                    field.name,
+                    error.escape_debug()
+                )?;
+            }
+        }
+        if !settings.unused.is_empty() {
+            writeln!(out, "  Unused settings: {:?}", settings.unused)?;
+        }
+    }
     if !entry.pending.is_empty() {
         writeln!(out, "  Not yet supported: {:?}", entry.pending)?;
     }

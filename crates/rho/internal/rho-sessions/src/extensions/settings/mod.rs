@@ -117,7 +117,8 @@ pub(super) fn save(entry: &Entry, params: ExtensionsSetSettingParams) -> Result<
     let _lock = crate::edit_lock::acquire_edit_lock(path)?;
     let raw = read(path)?;
     ensure!(
-        revision(entry, raw.as_deref())? == params.revision,
+        entry.revision.as_deref() == Some(entry.current_revision()?.as_str())
+            && revision(entry, raw.as_deref())? == params.revision,
         "extension settings changed while you were editing them; open Settings again"
     );
     let field = entry

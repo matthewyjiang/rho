@@ -324,6 +324,7 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/agents/file/delete` | `id`, `revision`?, `workspace`?, `environment`? | Deletes one of the user's agent files and returns its `path` and, when another definition of the id now applies, its origin as `revealed` ([below](#agents)). Needs capability `answer`. |
 | `rho/extensions/list` | `workspace`? | [Command extensions](#command-extensions) on this machine, without running them. |
 | `rho/extensions/setEnabled` | `workspace`?, `id`, `enabled`, `revision`? | Approve a reviewed extension or revoke approval. Returns the refreshed list. |
+| `rho/extensions/setSetting` | `workspace`?, `id`, `revision`, `key`, `value` | Set or reset one [extension setting](#command-extensions). Returns the refreshed list. |
 | `rho/plugins/list` | `workspace`?, `environment`? | The agent plugins a session would find, loaded or not: `plugins` ([below](#agent-plugins)). |
 | `rho/plugins/install` | `source`, `scope`, `force`?, `workspace`?, `environment`? | Copies, links, or fetches a plugin package into the user's or the project's plugins root and returns the `plugin` as listed ([below](#agent-plugins)). Needs capability `answer`. |
 | `rho/plugins/update` | `plugin`?, `workspace`?, `environment`? | Fetches git-installed plugins again and returns each one's `outcome` in `results`, with the project plugins skipped as `untrusted` ([below](#agent-plugins)). Needs capability `answer`. |
@@ -2112,11 +2113,15 @@ It returns no secret: no token's secret or hash, and of a webhook's URL only its
 
 ### Command extensions
 
-Both calls act on the connected daemon. Omit `workspace` for user extensions only or pass an absolute directory on that machine to include its project's extensions. If the directory no longer exists, only user entries are available. A frontend connected to another machine uses that machine's paths and grants. A linked job reference does not redirect the call.
+All three calls act on the connected daemon. Omit `workspace` for user extensions only or pass an absolute directory on that machine to include its project's extensions. If the directory no longer exists, only user entries are available. A frontend connected to another machine uses that machine's paths and grants. A linked job reference does not redirect the call.
 
 `rho/extensions/list` returns `entries` in command order. Each has a scoped `id` (`project/demo` or `user/demo`), unambiguous `display_name`, `origin`, optional resolved `path`, `pending` folders, `status` and, when readable, a `definition` and opaque `revision`. `definition` contains `name`, `description`, `version`, `api`, `runs` and `writes`. Only `status.kind = "enabled"` means approved. `permissions_changed` includes the previously approved `runs` and `writes`; `invalid` carries `error` and `has_grant`.
 
 `rho/extensions/setEnabled` requires `answer`. Show the path and permissions and ask the person before enabling. Send the same workspace, scoped ID, `enabled: true` and the reviewed revision. If the file or approval changed, list and ask again. To revoke approval even for an invalid file, send `enabled: false` without a revision. Don't fall back to local files if a daemon lacks these methods.
+
+When present, `entry.settings` contains the override `path`, its own opaque `revision`, `fields` in declaration order and `unused` key names. A file `error` prevents editing until repaired. Each field has `name`, `description`, `default`, `choices` and optionally `value` (explicit override) or `error` (invalid override, offer Reset). The default is a boolean, signed 64-bit integer or string and determines the accepted type. Nonempty choices restrict strings. A field or file error prevents execution but does not revoke the approval.
+
+`rho/extensions/setSetting` requires `answer`. Send the same workspace, scoped ID, **settings.revision**, key and a typed JSON value. Explicit `null` resets; never omit `value`. On a stale revision, reload before asking again. Saving does not enable or approve the extension. An older daemon may omit `settings`; never fall back to editing the path locally.
 
 ### Agent plugins
 

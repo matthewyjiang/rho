@@ -285,3 +285,96 @@ async fn a_non_unicode_target_does_not_break_the_inventory() {
         .unwrap();
     assert_eq!(list.entries[0].id, "user/linked");
 }
+
+// Covers: an edit must not use stale settings, change approvals or config.toml,
+// erase a removed setting, or reach another project's copy of the same script.
+// Owner: workspace-scoped setting edits over the daemon socket.
+#[tokio::test]
+async fn setting_edits_only_change_the_reviewed_override_file() {
+    use rho_protocol::{
+        methods::{ExtensionsList, ExtensionsSetSetting},
+        ExtensionSettingValue as Value, ExtensionStatus, ExtensionsListParams,
+        ExtensionsSetSettingParams as Set,
+    };
+    let sandbox = Sandbox::new();
+    let config = &sandbox.isolated.config_path;
+    let original = format!(
+        "# keep comments\r\n{}\n# preserve me",
+        fs::read_to_string(config).unwrap()
+    );
+    fs::write(config, &original).unwrap();
+    let other = sandbox.isolated.path().join("other");
+    for root in [&sandbox.workspace, &other] {
+        let dir = root.join(".rho/extensions/demo");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("extension.star"),r#"extension(api="experimental-1",name="Demo",version="0.1.0",settings=[setting(name="style",type="string",default="short",choices=["short","full"],description="Output format")])
+fail("must not evaluate during settings review")
+"#).unwrap();
+    }
+    let client = sandbox.start_daemon("fixed").await;
+    let params = ExtensionsListParams::new(Some(sandbox.workspace.clone()));
+    let list = client.request::<ExtensionsList>(&params).await.unwrap();
+    let entry = &list.entries[0];
+    let settings = entry.settings.as_ref().unwrap();
+    assert!(settings.path.starts_with(
+        sandbox
+            .isolated
+            .rho_home()
+            .canonicalize()
+            .unwrap()
+            .join("extension-settings/project")
+    ));
+    let edit = |revision: &str, value: Option<&str>| {
+        Set::new(
+            params.workspace.clone(),
+            entry.id.clone(),
+            revision.into(),
+            "style".into(),
+            value.map(|v| Value::String(v.to_owned())),
+        )
+    };
+    let set = edit(&settings.revision, Some("full"));
+    let agent = sandbox.connect_as_agent().await;
+    assert!(agent.request::<ExtensionsSetSetting>(&set).await.is_err());
+    let mut wrong_project = set.clone();
+    wrong_project.workspace = Some(other);
+    assert!(client
+        .request::<ExtensionsSetSetting>(&wrong_project)
+        .await
+        .is_err());
+    assert!(!settings.path.exists());
+    fs::create_dir_all(settings.path.parent().unwrap()).unwrap();
+    fs::write(&settings.path, "# hand edit\nold = 3\nstyle = 'wide'\n").unwrap();
+    assert!(client.request::<ExtensionsSetSetting>(&set).await.is_err());
+    let changed = client.request::<ExtensionsList>(&params).await.unwrap();
+    let invalid = changed.entries[0].settings.as_ref().unwrap();
+    assert_eq!(invalid.unused, ["old"]);
+    assert!(invalid.fields[0].error.is_some());
+    assert!(client
+        .request::<ExtensionsSetSetting>(&edit(&invalid.revision, Some("other")))
+        .await
+        .is_err());
+    let saved = client
+        .request::<ExtensionsSetSetting>(&edit(&invalid.revision, Some("full")))
+        .await
+        .unwrap();
+    let saved = &saved.entries[0];
+    assert_eq!(saved.status, ExtensionStatus::Disabled);
+    assert_eq!(saved.revision, entry.revision);
+    assert_eq!(fs::read_to_string(config).unwrap(), original);
+    let current = saved.settings.as_ref().unwrap();
+    assert_eq!(current.fields[0].value, Some(Value::String("full".into())));
+    let reset = client
+        .request::<ExtensionsSetSetting>(&edit(&current.revision, /*value*/ None))
+        .await
+        .unwrap();
+    assert_eq!(
+        reset.entries[0].settings.as_ref().unwrap().fields[0].value,
+        None
+    );
+    assert_eq!(
+        fs::read_to_string(&settings.path).unwrap(),
+        "# hand edit\nold = 3\n"
+    );
+    assert_eq!(fs::read_to_string(config).unwrap(), original);
+}

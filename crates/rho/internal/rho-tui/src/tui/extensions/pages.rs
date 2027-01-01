@@ -30,7 +30,7 @@ pub(in crate::tui) enum Page {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::tui) struct Selected {
     pub(super) workspace: Option<PathBuf>,
-    pub(super) entry: ExtensionEntry,
+    pub(super) entry: Arc<ExtensionEntry>,
     pub(super) filter: String,
 }
 
@@ -41,13 +41,13 @@ impl Selected {
         let entry = &self.entry;
         let action = Action::for_entry(entry);
         let mut items = Vec::new();
-        if !matches!(action, Action::Close) {
-            let label = match action {
-                Action::Enable => "Turn on",
-                Action::Disable => "Turn off",
-                Action::Review => "Review",
-                Action::Close => unreachable!(),
-            };
+        let label = match action {
+            Action::Enable => Some("Turn on"),
+            Action::Disable => Some("Turn off"),
+            Action::Review => Some("Review"),
+            Action::Close => None,
+        };
+        if let Some(label) = label {
             items.push(PickerItem {
                 selection_verb: Some(action.verb()),
                 detail: Some(details(entry).into()),
@@ -59,19 +59,29 @@ impl Selected {
             detail: Some(details(entry).into()),
             ..PickerItem::new("Settings".into(), SETTINGS.into())
         });
-        UiPicker::extensions(
+        overlay(
+            "actions",
             entry.display_name.escape_debug().to_string(),
             items,
             Page::Manage(self),
         )
+    }
+}
+
+pub(super) fn overlay(
+    nav: &str,
+    title: impl Into<String>,
+    items: Vec<PickerItem>,
+    page: Page,
+) -> UiPicker {
+    UiPicker::extensions(title, items, page)
         .with_layout(PickerLayout::Overlay)
         .with_overlay_shape(OverlayShape::Viewer)
         .with_overlay_chrome(OverlayChrome {
-            nav_label: " ACTIONS".into(),
+            nav_label: format!(" {}", nav.to_uppercase()),
             detail_label: None,
-            nav_keys_hint: "↑↓ actions".into(),
+            nav_keys_hint: format!("↑↓ {nav}"),
         })
-    }
 }
 
 pub(super) enum Action {
@@ -133,7 +143,8 @@ pub(super) fn list(workspace: Option<PathBuf>, entries: Vec<ExtensionEntry>) -> 
             )
         })
         .collect();
-    UiPicker::extensions(
+    overlay(
+        "extensions",
         "Extensions",
         items,
         Page::List {
@@ -141,13 +152,6 @@ pub(super) fn list(workspace: Option<PathBuf>, entries: Vec<ExtensionEntry>) -> 
             entries: entries.into(),
         },
     )
-    .with_layout(PickerLayout::Overlay)
-    .with_overlay_shape(OverlayShape::Viewer)
-    .with_overlay_chrome(OverlayChrome {
-        nav_label: " EXTENSIONS".into(),
-        detail_label: Some(" DETAILS".into()),
-        nav_keys_hint: "↑↓ extensions".into(),
-    })
 }
 
 fn badge(status: &Status) -> PickerBadge {

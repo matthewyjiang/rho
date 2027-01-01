@@ -24,6 +24,10 @@ pub(super) enum TextInputTarget {
         key: SettingKey,
         label: String,
     },
+    Extension {
+        edit: Box<super::extensions::Edit>,
+        label: String,
+    },
     AgentField(AgentField),
     /// One step of the `/login` endpoint wizard, which owns its own state.
     CustomHost(super::custom_provider_login::CustomHostStep),
@@ -90,6 +94,17 @@ impl TextInput {
         }
     }
 
+    pub(super) fn extension(
+        edit: Box<super::extensions::Edit>,
+        label: String,
+        value: String,
+    ) -> Self {
+        Self {
+            target: TextInputTarget::Extension { edit, label },
+            editor: LineEditor::new(value),
+        }
+    }
+
     pub(super) fn agent_field(field: AgentField, value: impl Into<String>) -> Self {
         Self {
             target: TextInputTarget::AgentField(field),
@@ -135,6 +150,7 @@ impl TextInput {
     fn presentation(&self) -> EditorPresentation {
         match self.target {
             TextInputTarget::Setting { .. }
+            | TextInputTarget::Extension { .. }
             | TextInputTarget::AgentField(_)
             | TextInputTarget::CustomHost(_)
             | TextInputTarget::Machines { .. } => EditorPresentation::Plain,
@@ -143,9 +159,9 @@ impl TextInput {
 
     pub(super) fn label(&self) -> &str {
         match &self.target {
-            TextInputTarget::Setting { label, .. } | TextInputTarget::Machines { label, .. } => {
-                label
-            }
+            TextInputTarget::Setting { label, .. }
+            | TextInputTarget::Extension { label, .. }
+            | TextInputTarget::Machines { label, .. } => label,
             TextInputTarget::AgentField(field) => field.label(),
             TextInputTarget::CustomHost(step) => step.label(),
         }
@@ -155,21 +171,24 @@ impl TextInput {
     fn confirm_verb(&self) -> &'static str {
         match &self.target {
             TextInputTarget::CustomHost(_) | TextInputTarget::Machines { .. } => "Enter continue",
-            TextInputTarget::Setting { .. } | TextInputTarget::AgentField(_) => "Enter save",
+            TextInputTarget::Setting { .. }
+            | TextInputTarget::Extension { .. }
+            | TextInputTarget::AgentField(_) => "Enter save",
         }
     }
 }
 
 pub(super) fn text_input_frame(input: &TextInput, width: usize) -> ComposerFrame {
     // Nothing is there to edit yet on a `/machines` page.
-    let verb = match input.target {
-        TextInputTarget::Machines { .. } => "enter",
+    let (verb, separator) = match input.target {
+        TextInputTarget::Machines { .. } => ("enter", "  "),
+        TextInputTarget::Extension { .. } => ("Edit", super::composer_chrome::FOOTER_SEPARATOR),
         TextInputTarget::Setting { .. }
         | TextInputTarget::AgentField(_)
-        | TextInputTarget::CustomHost(_) => "edit",
+        | TextInputTarget::CustomHost(_) => ("edit", "  "),
     };
     let prompt = format!(
-        "{verb} {}  {}",
+        "{verb} {}{separator}{}",
         input.label(),
         super::composer_chrome::join_footer_parts([input.confirm_verb(), "Esc cancel"])
     );

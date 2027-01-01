@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{bail, ensure, Result};
 use rho_protocol::{ExtensionSetting, ExtensionSettingValue as Value};
 use starlark::syntax::ast::{AstExpr, AstLiteral, Expr};
 
@@ -24,7 +24,7 @@ fn scalar(expr: &AstExpr) -> Result<Value> {
     }
 }
 
-pub(super) fn validate(kind: &str, choices: &[String], value: &Value) -> Result<()> {
+fn validate(kind: &str, choices: &[String], value: &Value) -> Result<()> {
     match (kind, value) {
         ("string", Value::String(text)) => ensure!(
             choices.is_empty() || choices.contains(text),
@@ -87,7 +87,7 @@ pub(in crate::extensions) fn declarations(expr: &AstExpr) -> Result<Vec<Extensio
             "choices only apply to string settings"
         );
         validate(kind, &choices, &default)
-            .with_context(|| format!("invalid default for {name:?}"))?;
+            .map_err(|error| anyhow::anyhow!("invalid default for {name:?}: {error}"))?;
         fields.push(ExtensionSetting::new(
             name.to_owned(),
             description.to_owned(),

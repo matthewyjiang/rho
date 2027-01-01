@@ -188,7 +188,7 @@ impl App {
                 };
                 let selected = pages::Selected {
                     workspace,
-                    entry: entry.clone(),
+                    entry: entry.clone().into(),
                     filter: picker.filter.clone(),
                 };
                 if entry.settings.is_some() {

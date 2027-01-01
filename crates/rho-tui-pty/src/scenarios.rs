@@ -88,6 +88,7 @@ mod dispatch;
 mod doctor;
 mod document_attachment;
 mod edit_diff;
+mod extension_settings;
 mod extensions;
 mod fast_discovery;
 #[cfg(unix)]
@@ -560,6 +561,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     LIMITS_OVERLAY_SCENARIO,
     DOCTOR_OVERLAY_SCENARIO,
     extensions::SCENARIO,
+    extension_settings::SCENARIO,
     DOCTOR_MCP_SCENARIO,
     spend::SPEND_OVERLAY_SCENARIO,
     context_overlay::CONTEXT_OVERLAY_SCENARIO,
