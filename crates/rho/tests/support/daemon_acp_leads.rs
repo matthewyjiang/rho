@@ -174,6 +174,10 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
                 "configId": "model", "name": "model", "category": "model", "type": "select",
                 "currentValue": "haiku",
                 "options": [mode("default"), mode("haiku")],
+            }, {
+                "configId": "effort", "name": "effort", "category": "thought_level", "type": "select",
+                "currentValue": "default",
+                "options": [mode("default"), mode("high")],
             }],
             "mcp_over_acp": true,
             "added_dirs": true,
@@ -335,7 +339,7 @@ fn leads() -> Value {
         "scripted": true,
         "tools": ["Bash", "Edit", "Glob", "Grep", "Read", "TodoWrite", "WebFetch", "WebSearch", "Write"],
         "refused": ["Task", "Agent"],
-        "effort": "high",
+        "effort": null,
         "served": ["codemode", "process", "questionnaire", "sessions"],
     })
 }
@@ -365,10 +369,9 @@ async fn configure(
 }
 
 // Covers: a session opened as `lead` on `claude-cli` runs Claude Code with
-// the lead's own instructions, effort and tools: Claude's in place of rho's,
-// rho's that the lead lists served beside them, `workflow` to scripts alone,
-// and no subagents, which it
-// does not list. It stays a lead on Claude Code in the session list, in its
+// the lead's instructions but no effort override. It gets Claude's tools,
+// the listed rho tools alongside them, `workflow` only in scripts, and no
+// subagents. It stays a lead on Claude Code in the session list, in its
 // file, and when a daemon started after a crash reopens it. Its commands name
 // the session each time.
 // Owner: daemon sessions on an external runtime (new, open, reopen).
