@@ -742,7 +742,7 @@ async fn verdict_for_config(config: Config) -> ClassifierVerdict {
 // Owner: permission classifier input from the shell tool's approval request
 #[cfg(unix)]
 #[tokio::test]
-async fn classifier_reads_the_requested_command_when_rtk_rewrites_it() {
+async fn classifier_reads_the_requested_command_when_an_extension_rewrites_it() {
     for (command, expected_approved, expected_lines) in [
         (
             "git status",
@@ -754,7 +754,7 @@ async fn classifier_reads_the_requested_command_when_rtk_rewrites_it() {
         ),
         ("echo hi", "echo hi", vec![r#"  command: "echo hi""#]),
     ] {
-        let pending = shell_approval_with_fake_rtk(command).await;
+        let pending = shell_approval_with_extension(command).await;
         let rho_sdk::CapabilityOperation::ExecuteProcess(execution) =
             pending.capability().operation()
         else {
@@ -818,28 +818,11 @@ impl rho_sdk::ApprovalHandler for DenyAndRecord {
     }
 }
 
-/// The approval the bash tool asks for `command`, with a fake `rtk` on
-/// `PATH` that rewrites only `git status`.
 #[cfg(unix)]
-async fn shell_approval_with_fake_rtk(command: &str) -> ApprovalRequest {
-    const FAKE_RTK: &str = "#!/bin/sh\n\
-        case \"$1\" in\n\
-        --version) echo 'rtk 1.1.0' ;;\n\
-        rewrite) [ \"$2\" = 'git status' ] || exit 1\n\
-        printf 'rtk git status'; exit 3 ;;\n\
-        esac\n";
+async fn shell_approval_with_extension(command: &str) -> ApprovalRequest {
     let root = tempfile::tempdir().unwrap();
-    let bin = tempfile::tempdir().unwrap();
-    let rtk = bin.path().join("rtk");
-    rho_tui_pty::write_program(&rtk, FAKE_RTK);
-    let path = format!(
-        "{}:{}",
-        bin.path().display(),
-        std::env::var("PATH").unwrap()
-    );
-    let environment = rho_sdk::ProcessEnvironment::Explicit {
-        variables: [("PATH".to_owned(), path)].into_iter().collect(),
-    };
+    let hooks = crate::extensions::tests::hooks(root.path(),
+        "def before_command(cmd):\n    if cmd.text == 'git status':\n        return change('rtk git status')\n");
     let provider = ScriptedProvider::new(
         ModelIdentity::new("scripted", "test", "model"),
         [
@@ -864,9 +847,7 @@ async fn shell_approval_with_fake_rtk(command: &str) -> ApprovalRequest {
         )
         .approval_handler_shared(approvals.clone())
         .tool_shared(rho_tools::shell_tool(
-            rho_tools::ShellToolOptions::new()
-                .environment(environment)
-                .rtk(true),
+            rho_tools::ShellToolOptions::new().command_hooks(hooks),
         ))
         .build()
         .unwrap();

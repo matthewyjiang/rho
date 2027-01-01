@@ -338,7 +338,7 @@ impl ShellPlan {
                     .map(|run| (run, metadata))
             }
         };
-        let (run, metadata) = match run {
+        let (run, mut metadata) = match run {
             Ok(run) => run,
             Err(error) => {
                 return Err(timeout_noted(
@@ -360,7 +360,7 @@ impl ShellPlan {
         // Taken before `limit_data`, which may drop the structured view.
         let process = run.data().and_then(|outcome| outcome.process.clone());
         // Handover already ran the callback so the host could take the same notes.
-        let notes = match (after, &process) {
+        let notes = match (&after, &process) {
             (Some(after), Some(_)) => {
                 shell_command_hooks::notes(
                     after.as_ref(),
@@ -375,6 +375,11 @@ impl ShellPlan {
             }
             _ => None,
         };
+        if let Some(after) = after {
+            for notice in after.notices() {
+                metadata = metadata.presentation_notice(notice);
+            }
+        }
         let note = rewrite.and_then(|rewrite| rewrite.note(process.as_ref()));
         let mut output = run
             .limit_data(max_output_bytes)?
@@ -478,8 +483,13 @@ impl Tool for SdkShellTool {
             if context.cancellation().is_cancelled() {
                 return Err(ToolError::cancelled());
             }
-            let metadata = self.start_metadata(invocation.arguments());
+            let mut metadata = self.start_metadata(invocation.arguments());
             let plan = ShellPlan::parse(self, invocation.into_arguments(), &context).await?;
+            if let Some(after) = &plan.after {
+                for notice in after.notices() {
+                    metadata = metadata.presentation_notice(notice);
+                }
+            }
             Ok(PreparedToolInvocation::exclusive_with_capabilities(
                 [plan.capability(self.kind)],
                 metadata,

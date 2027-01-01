@@ -13,20 +13,17 @@ pub const TRUST_PROJECT_HOOKS_ENV: &str = "RHO_TRUST_PROJECT_HOOKS";
 pub const TRUST_PROJECT_AGENTS_ENV: &str = "RHO_TRUST_PROJECT_AGENTS";
 /// Environment variable that grants a workspace's project Agent Plugins.
 pub const TRUST_PROJECT_PLUGINS_ENV: &str = "RHO_TRUST_PROJECT_PLUGINS";
-/// Environment variable that grants a workspace's project extensions.
-pub const TRUST_PROJECT_EXTENSIONS_ENV: &str = "RHO_TRUST_PROJECT_EXTENSIONS";
 /// Environment variable that grants a workspace's project OpenAPI sources.
 pub const TRUST_PROJECT_OPENAPI_ENV: &str = "RHO_TRUST_PROJECT_OPENAPI";
 
 /// Whether a workspace's project-supplied files may activate.
 ///
-/// Shared by project hooks, agents, Agent Plugins, extensions, and OpenAPI sources.
+/// Shared by project hooks, agents, Agent Plugins, and OpenAPI sources.
 /// Each feature has its own env var; only the exact value `1` grants trust.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectTrust {
     Trusted,
-    #[default]
     Untrusted,
 }
 
@@ -108,9 +105,6 @@ pub struct ProjectTrusts {
     pub hooks: ProjectTrust,
     pub agents: ProjectTrust,
     pub plugins: ProjectTrust,
-    // Older saved openings granted no extension trust.
-    #[serde(default)]
-    pub extensions: ProjectTrust,
     pub openapi: ProjectTrust,
 }
 
@@ -120,7 +114,6 @@ impl ProjectTrusts {
         hooks: ProjectTrust::Untrusted,
         agents: ProjectTrust::Untrusted,
         plugins: ProjectTrust::Untrusted,
-        extensions: ProjectTrust::Untrusted,
         openapi: ProjectTrust::Untrusted,
     };
 
@@ -138,7 +131,6 @@ impl ProjectTrusts {
             hooks: trust(TRUST_PROJECT_HOOKS_ENV),
             agents: trust(TRUST_PROJECT_AGENTS_ENV),
             plugins: trust(TRUST_PROJECT_PLUGINS_ENV),
-            extensions: trust(TRUST_PROJECT_EXTENSIONS_ENV),
             openapi: trust(TRUST_PROJECT_OPENAPI_ENV),
         }
     }
@@ -175,26 +167,24 @@ impl ProjectTrusts {
 
     /// The variables that grant any trust, in the order the struct lists the
     /// features.
-    pub fn variables() -> [&'static str; 5] {
+    pub fn variables() -> [&'static str; 4] {
         Self::UNTRUSTED.by_variable().map(|(variable, _)| variable)
     }
 
     /// Each feature's trust beside the variable that grants it, in the
     /// order the struct lists them.
-    fn by_variable(self) -> [(&'static str, ProjectTrust); 5] {
+    fn by_variable(self) -> [(&'static str, ProjectTrust); 4] {
         // Destructured so that a new feature cannot be left out.
         let Self {
             hooks,
             agents,
             plugins,
-            extensions,
             openapi,
         } = self;
         [
             (TRUST_PROJECT_HOOKS_ENV, hooks),
             (TRUST_PROJECT_AGENTS_ENV, agents),
             (TRUST_PROJECT_PLUGINS_ENV, plugins),
-            (TRUST_PROJECT_EXTENSIONS_ENV, extensions),
             (TRUST_PROJECT_OPENAPI_ENV, openapi),
         ]
     }
@@ -208,8 +198,8 @@ impl ProjectTrusts {
 }
 
 /// The folders whose project files (`AGENTS.md`, agents, skills, hooks,
-/// prompt templates, plugins, extensions) apply to work in `cwd`, outermost
-/// first: from its repository's root down to it, or `cwd` alone in no repository.
+/// prompt templates, plugins) apply to work in `cwd`, outermost first: from
+/// its repository's root down to it, or `cwd` alone in no repository.
 ///
 /// In a folder of worktrees rho made, they are those of the folder it was
 /// asked for ([`ProjectFiles`]), so a session there finds what one in that
@@ -327,13 +317,6 @@ mod tests {
                 TRUST_PROJECT_PLUGINS_ENV,
                 ProjectTrusts {
                     plugins: Trusted,
-                    ..UNTRUSTED
-                },
-            ),
-            (
-                TRUST_PROJECT_EXTENSIONS_ENV,
-                ProjectTrusts {
-                    extensions: Trusted,
                     ..UNTRUSTED
                 },
             ),

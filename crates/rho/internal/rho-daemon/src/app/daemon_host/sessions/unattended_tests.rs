@@ -46,12 +46,11 @@ fn environment(variables: &[(&str, &str)]) -> ClientEnvironment {
         .collect()
 }
 
-/// A session's trust in its project's hooks, plugins, and extensions alone.
+/// A session's trust in its project's hooks and plugins alone.
 const TRUSTED: ProjectTrusts = ProjectTrusts {
     hooks: ProjectTrust::Trusted,
     agents: ProjectTrust::Untrusted,
     plugins: ProjectTrust::Trusted,
-    extensions: ProjectTrust::Trusted,
     openapi: ProjectTrust::Untrusted,
 };
 
@@ -138,9 +137,8 @@ fn a_saved_session_opens_with_the_rights_it_had() {
 // Covers: what the job's file keeps of a session's opening holds nothing of
 // its client's MCP servers, whose settings may hold secrets, and reads back
 // as it was; one that names something this rho does not know, or says
-// nothing of a required right, counts as none. Older jobs lack extension
-// trust but retain the rights they recorded. A miss puts a token on disk
-// or opens a session with a right it never had.
+// nothing of a right, counts as none, and the rest of the job survives. A
+// miss puts a token on disk, or opens a session with a right it never had.
 // Owner: daemon opening of a session with no client.
 #[test]
 fn a_saved_opening_holds_no_secret_and_is_read_whole_or_not_at_all() {
@@ -159,7 +157,6 @@ fn a_saved_opening_holds_no_secret_and_is_read_whole_or_not_at_all() {
                 "hooks": "trusted",
                 "agents": "untrusted",
                 "plugins": "trusted",
-                "extensions": "trusted",
                 "openapi": "untrusted",
             },
             "permission_mode": "supervised",
@@ -173,13 +170,6 @@ fn a_saved_opening_holds_no_secret_and_is_read_whole_or_not_at_all() {
         assert_eq!(read.id, job.id);
         read.opening
     };
-    let legacy = read(|job| {
-        let trust = job["opening"]["project_trust"].as_object_mut().unwrap();
-        trust.remove("extensions");
-    });
-    let mut expected = saved.clone();
-    expected.project_trust.extensions = ProjectTrust::Untrusted;
-    assert_eq!(legacy, Some(expected));
     assert_eq!(
         [
             read(|_| {}),

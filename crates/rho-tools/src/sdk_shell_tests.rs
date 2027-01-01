@@ -178,9 +178,9 @@ mod unix {
             ))
             .build()
             .unwrap();
-        for command in [
-            "printf end; exit 7",
-            "printf '%4096s' x; printf end; exit 7",
+        for (command, structured) in [
+            ("printf end; exit 7", true),
+            ("printf '%4096s' x; printf end; exit 7", false),
         ] {
             let output = host
                 .invoke(ToolHostCall::new("bash", json!({"command": command})))
@@ -196,7 +196,7 @@ mod unix {
                 card.stdout.starts_with("prefix") && card.stdout.ends_with("end"),
                 "{text}"
             );
-            if command == "printf end; exit 7" {
+            if structured {
                 assert_eq!(output.structured_content().unwrap()["stdout"], "prefixend");
             }
         }

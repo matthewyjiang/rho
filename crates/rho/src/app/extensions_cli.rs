@@ -12,14 +12,14 @@ pub(super) fn run(command: &ExtensionsCommand) -> Result<()> {
             .iter()
             .find(|entry| entry.id == id)
             .with_context(|| {
-                format!("unknown extension {id:?}; run `rho extensions list` to see extension IDs")
+                format!("unknown extension {id:?}; run `rho extensions list` to see available IDs")
             })
     };
     let mut out = io::stdout().lock();
     match command {
         ExtensionsCommand::List => {
             if entries.is_empty() {
-                writeln!(out, "No extensions found.")?;
+                writeln!(out, "No extensions found. Put one in `~/.rho/extensions/` or a project's `.rho/extensions/`.")?;
             }
             for (index, entry) in entries.iter().enumerate() {
                 if index != 0 {
@@ -36,13 +36,13 @@ pub(super) fn run(command: &ExtensionsCommand) -> Result<()> {
             if !yes {
                 ensure!(
                     rho_sessions::stdio::stdin_is_terminal() && out.is_terminal(),
-                    "enabling an extension requires a terminal; review the permissions and pass --yes to confirm"
+                    "enabling an extension needs a terminal; review its permissions and pass --yes to confirm"
                 );
                 write!(out, "Enable {}? [y/N] ", id.escape_debug())?;
                 out.flush()?;
                 let mut answer = String::new();
                 io::stdin().read_line(&mut answer)?;
-                ensure!(answer.trim().eq_ignore_ascii_case("y"), "enable cancelled");
+                ensure!(answer.trim().eq_ignore_ascii_case("y"), "not enabled");
             }
             set_enabled(entry, /*enabled*/ true)?;
             writeln!(out, "Enabled {}", id.escape_debug())?;
@@ -56,23 +56,25 @@ pub(super) fn run(command: &ExtensionsCommand) -> Result<()> {
 }
 
 fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
-    let status = if entry.enabled { "enabled" } else { "disabled" };
-    let trust = if entry.trusted {
-        "trusted"
-    } else {
-        "untrusted"
+    let status = match entry.status {
+        rho_sessions::extensions::Status::Enabled => "enabled",
+        rho_sessions::extensions::Status::Disabled => "disabled",
+        rho_sessions::extensions::Status::Changed => "changed since you enabled it",
     };
     // A project's declaration can contain terminal controls or fake prompt lines.
-    writeln!(out, "{} ({status}, {trust})", entry.id.escape_debug())?;
+    writeln!(out, "{} ({status})", entry.id.escape_debug())?;
     writeln!(out, "  Location: {:?}", entry.path)?;
     if let Some(script) = &entry.definition {
         writeln!(out, "  Script: {}", script.name.escape_debug())?;
         writeln!(out, "  Version: {}", script.version.escape_debug())?;
-        writeln!(out, "  API: {}", script.api.escape_debug())?;
+        writeln!(out, "  Format version: {}", script.api.escape_debug())?;
         if !script.description.is_empty() {
             writeln!(out, "  Description: {}", script.description.escape_debug())?;
         }
         writeln!(out, "  Can run: {:?}", script.runs)?;
+        if !script.runs.is_empty() {
+            writeln!(out,"  Declared programs run with your permissions before command approval. They are not sandboxed.")?;
+        }
         writeln!(out, "  Can write to: {:?}", script.writes)?;
     }
     if !entry.pending.is_empty() {

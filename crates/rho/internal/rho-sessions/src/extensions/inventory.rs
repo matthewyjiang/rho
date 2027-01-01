@@ -1,6 +1,7 @@
-//! A grant belongs to the user, even when the script belongs to a project.
+//! Only the user home can grant execution. A project's own files are never
+//! evidence of approval, even if they include a copy of another home's grant.
 use super::{Definition, Source};
-use crate::workspace::{known_project_root, ProjectTrust, ProjectTrusts};
+use crate::workspace::known_project_root;
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use starlark::syntax::{AstModule, Dialect};
@@ -12,29 +13,50 @@ use std::{
     sync::Arc,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Disabled,
+    Enabled,
+    Changed,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Scope {
+    User,
+    Project,
+}
+
 pub struct Entry {
     pub id: String,
     pub path: PathBuf,
-    pub enabled: bool,
-    pub trusted: bool,
+    pub status: Status,
     pub definition: Option<Definition>,
     pub pending: Vec<String>,
     pub error: Option<String>,
-    grant: PathBuf,
+    pub(super) grant: PathBuf,
+    scope: Scope,
+    reviewed: Option<[u8; 32]>,
 }
 
 pub fn inventory(cwd: &Path) -> Result<Vec<Entry>> {
-    let home = rho_other_agents::paths::rho_dir()?;
-    let mut entries = candidates(
-        &home,
-        cwd,
-        ProjectTrusts::of_this_process().extensions,
-        true,
-    )?;
+    inspect(&rho_other_agents::paths::rho_dir()?, cwd)
+}
+
+pub(super) fn inspect(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
+    let mut entries = candidates(home, cwd)?;
     for entry in &mut entries {
-        match parse(&entry.path).and_then(|ast| Definition::read(&ast)) {
-            Ok(definition) => {
-                entry.enabled = granted(&entry.grant, &definition);
+        if entry.error.is_some() {
+            continue;
+        }
+        if entry.grant.is_file() {
+            entry.status = Status::Changed;
+        }
+        match entry.read() {
+            Ok((_, digest, definition)) => {
+                if entry.approved(&digest, &definition)? {
+                    entry.status = Status::Enabled;
+                }
+                entry.reviewed = Some(digest);
                 entry.definition = Some(definition);
             }
             Err(error) => entry.error = Some(error.to_string()),
@@ -45,13 +67,16 @@ pub fn inventory(cwd: &Path) -> Result<Vec<Entry>> {
 
 pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
     if enabled {
-        ensure!(entry.trusted, "project extensions are not trusted");
-        let definition = entry.definition.as_ref().context("invalid extension")?;
+        let reviewed = entry.reviewed.context("invalid extension")?;
+        let (_, digest, definition) = entry.read()?;
         ensure!(
-            &Definition::read(&parse(&entry.path)?)? == definition,
-            "the extension changed; inspect it again"
+            digest == reviewed,
+            "the extension changed while you were reviewing it; run the command again"
         );
-        rho_atomic_file::write_bytes_atomically(&entry.grant, &serde_json::to_vec(definition)?)?;
+        rho_atomic_file::write_bytes_atomically(
+            &entry.grant,
+            &entry.permissions(&digest, &definition)?,
+        )?;
     } else if let Err(error) = fs::remove_file(&entry.grant) {
         if error.kind() != ErrorKind::NotFound {
             return Err(error.into());
@@ -60,42 +85,53 @@ pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn granted(path: &Path, definition: &Definition) -> bool {
-    fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Definition>(&bytes).ok())
-        .as_ref()
-        == Some(definition)
+impl Entry {
+    fn permissions(&self, digest: &[u8; 32], definition: &Definition) -> Result<Vec<u8>> {
+        Ok(match self.scope {
+            Scope::Project => digest.to_vec(),
+            Scope::User => {
+                serde_json::to_vec(&(&definition.api, &definition.runs, &definition.writes))?
+            }
+        })
+    }
+    fn approved(&self, digest: &[u8; 32], definition: &Definition) -> Result<bool> {
+        Ok(fs::read(&self.grant).ok().as_ref() == Some(&self.permissions(digest, definition)?))
+    }
+    fn read(&self) -> Result<(AstModule, [u8; 32], Definition)> {
+        let source = rho_workflow::read_resolved_utf8(&self.path)?;
+        let digest = Sha256::digest(source.as_bytes()).into();
+        let ast = AstModule::parse(&self.path.to_string_lossy(), source, &Dialect::Standard)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let definition = Definition::read(&ast)?;
+        Ok((ast, digest, definition))
+    }
+    pub(super) fn approved_module(&self) -> Result<Option<(AstModule, Definition)>> {
+        let (ast, digest, definition) = self.read()?;
+        Ok(self
+            .approved(&digest, &definition)?
+            .then_some((ast, definition)))
+    }
 }
 
-pub(super) fn parse(path: &Path) -> Result<AstModule> {
-    let source = rho_workflow::read_resolved_utf8(path)?;
-    AstModule::parse(&path.to_string_lossy(), source, &Dialect::Standard)
-        .map_err(|error| anyhow::anyhow!("{error}"))
-}
-
-pub(super) fn active(home: &Path, cwd: &Path, trust: ProjectTrust) -> Result<Vec<Arc<Source>>> {
-    Ok(candidates(home, cwd, trust, false)?
+pub(super) fn active(home: &Path, cwd: &Path) -> Result<Vec<Arc<Source>>> {
+    Ok(candidates(home, cwd)?
         .into_iter()
-        .filter(|entry| entry.grant.is_file())
-        .map(|entry| Source::shared(entry.path, entry.grant))
+        .filter(|entry| entry.error.is_none() && entry.grant.is_file())
+        .map(Source::shared)
         .collect())
 }
 
-fn candidates(home: &Path, cwd: &Path, trust: ProjectTrust, inspect: bool) -> Result<Vec<Entry>> {
-    let mut roots = vec![("user", home.join("extensions"), true)];
-    if let Some(project) = (inspect || trust.is_trusted())
-        .then(|| known_project_root(cwd))
-        .flatten()
-    {
+fn candidates(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
+    let mut roots = vec![(Scope::User, home.join("extensions"))];
+    if let Some(project) = known_project_root(cwd).and_then(|p| p.canonicalize().ok()) {
         let dir = project.join(".rho/extensions");
         if dir != roots[0].1 {
-            roots.push(("project", dir, trust.is_trusted()));
+            roots.push((Scope::Project, dir));
         }
     }
     let mut entries = BTreeMap::new();
-    for (scope, root, trusted) in roots {
-        let files = match fs::read_dir(root) {
+    for (scope, root) in roots {
+        let files = match fs::read_dir(&root) {
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
             result => result?,
         };
@@ -116,26 +152,33 @@ fn candidates(home: &Path, cwd: &Path, trust: ProjectTrust, inspect: bool) -> Re
             } else {
                 continue;
             };
-            let Some(name) = name.and_then(|name| name.to_str()) else {
+            let Some(name) = name.and_then(|n| n.to_str()) else {
                 continue;
             };
-            let id = format!("{scope}/{name}");
+            let prefix = match scope {
+                Scope::User => "user",
+                Scope::Project => "project",
+            };
+            let id = format!("{prefix}/{name}");
             let key = hex::encode(Sha256::digest(script.as_os_str().as_encoded_bytes()));
-            let grant = home.join("extension-grants").join(key);
+            let grant = home.join("extension-grants").join(prefix).join(key);
             let entry = Entry {
                 id: id.clone(),
                 path: script,
-                enabled: false,
-                trusted,
+                status: Status::Disabled,
                 definition: None,
                 pending,
                 error: None,
                 grant,
+                scope,
+                reviewed: None,
             };
-            ensure!(
-                entries.insert(id.clone(), entry).is_none(),
-                "both file and folder define {id}"
-            );
+            entries
+                .entry(id)
+                .and_modify(|other: &mut Entry| {
+                    other.error = Some("both a file and a folder define this extension".into())
+                })
+                .or_insert(entry);
         }
     }
     Ok(entries.into_values().collect())

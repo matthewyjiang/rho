@@ -4,6 +4,8 @@ use std::{future::Future, path::PathBuf, pin::Pin};
 
 use rho_sdk::{CancellationToken, ProcessEnvironment};
 
+use crate::long_text::{streams_within, LongText};
+
 /// Work a host does while preparing or reporting a command.
 pub type CommandFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -38,6 +40,11 @@ impl CommandPlan {
 /// the same notes to its eventual completion.
 pub trait AfterCommand: Send + Sync {
     fn after(&self, result: CommandResult) -> CommandFuture<'_, Vec<String>>;
+
+    /// Host-facing diagnostics for this call, separate from the model text.
+    fn notices(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The result available when the shell tool returns.
@@ -99,23 +106,34 @@ pub(crate) fn on_top(notes: Option<String>, text: String, max: usize) -> String 
         return format!("{notes}\n{text}");
     }
     let content = crate::rendered::without_dropped_data_note(&text);
-    let Some((_, body)) = content.split_once('\n') else {
+    let (body, footer) = if content.starts_with(crate::shell_process::TIMED_OUT) {
+        let Some((_, body)) = content.split_once("\n\n") else {
+            return text;
+        };
+        (body, "")
+    } else {
+        let Some((body, _)) = content.rsplit_once("\n\n") else {
+            return text;
+        };
+        (body, &content[body.len()..])
+    };
+    let Some((_, streams)) = body.split_once('\n') else {
         return text;
     };
-    let header = &text[..text.len() - body.len()];
-    let (body, footer) = match body.rsplit_once("\n\n") {
-        Some((streams, line))
-            if line.starts_with("time:") || line.starts_with("Still running after ") =>
-        {
-            (streams, &body[streams.len()..])
-        }
-        _ => (body, ""),
+    let header = &text[..text.len() - streams.len() - footer.len()];
+    let (first, separator, second) = match streams.rsplit_once("\n\nstderr:\n") {
+        Some((out, err)) => (out, "\n\nstderr:\n", err),
+        None => (streams, "", ""),
     };
-    let budget = room.saturating_sub(header.len() + footer.len());
-    let shortened = crate::LongText::whole(body)
-        .within(budget, |bytes| format!("[{bytes} bytes left out here]"));
-    if shortened.len() > budget {
+    let budget = room.saturating_sub(header.len() + separator.len() + footer.len());
+    let (first, second) = streams_within(
+        &LongText::whole(first),
+        &LongText::whole(second),
+        budget,
+        |bytes| format!("[{bytes} bytes left out here]"),
+    );
+    if first.len() + second.len() > budget {
         return text;
     }
-    format!("{notes}\n{header}{shortened}{footer}")
+    format!("{notes}\n{header}{first}{separator}{second}{footer}")
 }

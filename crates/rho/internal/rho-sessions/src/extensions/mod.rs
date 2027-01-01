@@ -1,16 +1,15 @@
-//! Native Rho extensions. Sessions select files, not interpreters. A shell
-//! plan retains the exact code it consulted until that command returns.
+//! Native Rho extensions. A session selects files; each command pins the
+//! frozen modules it consulted until its result has been annotated.
 mod definition;
 mod engine;
 mod inventory;
 mod log;
 mod run;
 
-use crate::workspace::ProjectTrusts;
 use anyhow::{ensure, Result};
 pub use definition::Definition;
 use engine::{Loaded, DEADLINE};
-pub use inventory::{inventory, set_enabled, Entry};
+pub use inventory::{inventory, set_enabled, Entry, Status};
 use rho_tools::{
     AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
 };
@@ -22,9 +21,9 @@ use std::{
     time::SystemTime,
 };
 
-pub(crate) fn for_session(cwd: &Path, trust: ProjectTrusts) -> Option<Arc<dyn CommandHooks>> {
+pub(crate) fn for_session(cwd: &Path) -> Option<Arc<dyn CommandHooks>> {
     let home = rho_other_agents::paths::rho_dir().ok()?;
-    match inventory::active(&home, cwd, trust.extensions) {
+    match inventory::active(&home, cwd) {
         Ok(files) if !files.is_empty() => Some(Arc::new(Extensions(files))),
         Ok(_) => None,
         Err(error) => {
@@ -35,140 +34,143 @@ pub(crate) fn for_session(cwd: &Path, trust: ProjectTrusts) -> Option<Arc<dyn Co
 }
 
 struct Source {
-    path: PathBuf,
-    grant: PathBuf,
-    current: Mutex<Option<Version>>,
+    entry: Entry,
+    current: Arc<Mutex<Option<Version>>>,
+    warned: Once,
 }
+type Stamp = (SystemTime, u64);
 struct Version {
-    stamp: [(SystemTime, u64); 2],
-    script: Option<Arc<Loaded>>,
-    warning: Arc<Once>,
+    stamp: [Stamp; 2],
+    script: Result<Option<Arc<Loaded>>, String>,
 }
-
-fn stamp(path: &Path) -> Result<(SystemTime, u64)> {
+fn stamp(path: &Path) -> Result<Stamp> {
     let info = fs::symlink_metadata(path)?;
     ensure!(info.is_file(), "expected a regular extension file");
     Ok((info.modified()?, info.len()))
 }
 
 impl Source {
-    fn shared(path: PathBuf, grant: PathBuf) -> Arc<Self> {
-        static FILES: LazyLock<Mutex<HashMap<PathBuf, Weak<Source>>>> =
+    fn shared(entry: Entry) -> Arc<Self> {
+        static FILES: LazyLock<Mutex<HashMap<PathBuf, Weak<Mutex<Option<Version>>>>>> =
             LazyLock::new(Default::default);
         let mut files = FILES
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         files.retain(|_, file| file.strong_count() != 0);
-        let slot = files.entry(grant.clone()).or_default();
-        if let Some(file) = slot.upgrade() {
-            return file;
-        }
-        let file = Arc::new(Self {
-            path,
-            grant,
-            current: Mutex::default(),
+        let slot = files.entry(entry.grant.clone()).or_default();
+        let current = slot.upgrade().unwrap_or_else(|| {
+            let current = Arc::default();
+            *slot = Arc::downgrade(&current);
+            current
         });
-        *slot = Arc::downgrade(&file);
-        file
+        Arc::new(Self {
+            entry,
+            current,
+            warned: Once::new(),
+        })
     }
 
-    fn load(&self) -> Option<Pinned> {
+    fn load(&self) -> Result<Option<Arc<Loaded>>> {
         let mut current = self
             .current
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let stamp = [stamp(&self.path).ok()?, stamp(&self.grant).ok()?];
+        let stamp = [stamp(&self.entry.path)?, stamp(&self.entry.grant)?];
         if current.as_ref().is_none_or(|v| v.stamp != stamp) {
-            let warning = Arc::new(Once::new());
-            let script = match self.compile() {
-                Ok(script) => Some(Arc::new(script)),
-                Err(error) => {
-                    warn(&warning, &self.path, &error);
-                    None
-                }
-            };
-            *current = Some(Version {
-                stamp,
-                script,
-                warning,
-            });
+            let script = self
+                .entry
+                .approved_module()
+                .and_then(|module| {
+                    module
+                        .map(|(ast, definition)| Loaded::load(ast, definition).map(Arc::new))
+                        .transpose()
+                })
+                .map_err(|error| error.to_string());
+            *current = Some(Version { stamp, script });
         }
-        let version = current.as_ref()?;
-        Some(Pinned {
-            script: version.script.clone()?,
-            warning: version.warning.clone(),
-            path: self.path.clone(),
-            changed: false,
-        })
+        current
+            .as_ref()
+            .expect("set above")
+            .script
+            .clone()
+            .map_err(anyhow::Error::msg)
     }
-
-    fn compile(&self) -> Result<Loaded> {
-        let ast = inventory::parse(&self.path)?;
-        let definition = Definition::read(&ast)?;
-        ensure!(
-            inventory::granted(&self.grant, &definition),
-            "declaration changed; review and enable again"
-        );
-        Loaded::load(ast, definition)
+    fn warn(&self, notices: &Mutex<Vec<String>>, error: Option<anyhow::Error>) {
+        self.warned.call_once(||{
+            let id=self.entry.id.escape_debug();
+            let message=match error {
+                Some(error)=>format!("extension {id} skipped: {}",error.to_string().escape_debug()),
+                None=>format!("extension {id} is off because it changed since you enabled it; run `rho extensions enable {id}` to review it"),
+            };
+            notices.lock().unwrap().push(message);
+        });
     }
-}
-
-fn warn(once: &Once, path: &Path, error: &anyhow::Error) {
-    once.call_once(|| tracing::warn!(?path,%error,"extension skipped"));
 }
 
 struct Extensions(Vec<Arc<Source>>);
-#[derive(Clone)]
 struct Pinned {
+    source: Arc<Source>,
     script: Arc<Loaded>,
-    warning: Arc<Once>,
-    path: PathBuf,
     changed: bool,
 }
 struct Completion {
     input: Arc<CommandInput>,
     text: String,
     callbacks: Vec<Pinned>,
+    notices: Mutex<Vec<String>>,
+}
+
+async fn bounded<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let job = tokio::task::spawn_blocking(work);
+    match tokio::time::timeout(DEADLINE, job).await {
+        Ok(result) => result?,
+        Err(_) => anyhow::bail!("extension exceeded its {DEADLINE:?} deadline"),
+    }
 }
 
 impl CommandHooks for Extensions {
     fn before(&self, input: CommandInput) -> CommandFuture<'_, CommandPlan> {
         Box::pin(async move {
-            let input = Arc::new(input);
-            let mut text = input.text.clone();
-            let mut callbacks = Vec::new();
+            let mut completion = Completion {
+                text: input.text.clone(),
+                input: Arc::new(input),
+                callbacks: Vec::new(),
+                notices: Mutex::default(),
+            };
             for source in &self.0 {
-                let source = source.clone();
-                let input = input.clone();
-                let command = text.clone();
-                let job = tokio::task::spawn_blocking(move || {
-                    let mut pin = source.load()?;
-                    match pin.script.invoke(input, &command, /*changed*/ false, None) {
-                        Ok(change) => {
-                            pin.changed = change.as_ref().is_some_and(|new| new != &command);
-                            Some((pin, change))
+                if !source.entry.grant.is_file() {
+                    continue;
+                }
+                let file = source.clone();
+                let input = completion.input.clone();
+                let command = completion.text.clone();
+                let result = bounded(move || {
+                    let Some(script) = file.load()? else {
+                        return Ok(None);
+                    };
+                    let change = script.invoke(input, &command, /*changed*/ false, None)?;
+                    Ok(Some((script, change)))
+                })
+                .await;
+                match result {
+                    Ok(Some((script, change))) => {
+                        let changed = change.as_ref().is_some_and(|new| new != &completion.text);
+                        if let Some(new) = change {
+                            completion.text = new;
                         }
-                        Err(error) => {
-                            warn(&pin.warning, &pin.path, &error);
-                            None
-                        }
+                        completion.callbacks.push(Pinned {
+                            source: source.clone(),
+                            script,
+                            changed,
+                        });
                     }
-                });
-                if let Ok(Ok(Some((pin, change)))) = tokio::time::timeout(DEADLINE, job).await {
-                    if let Some(new) = change {
-                        text = new;
-                    }
-                    callbacks.push(pin);
+                    Ok(None) => source.warn(&completion.notices, None),
+                    Err(error) => source.warn(&completion.notices, Some(error)),
                 }
             }
-            CommandPlan::new(
-                text.clone(),
-                Box::new(Completion {
-                    input,
-                    text,
-                    callbacks,
-                }),
-            )
+            CommandPlan::new(completion.text.clone(), Box::new(completion))
         })
     }
 }
@@ -178,26 +180,24 @@ impl AfterCommand for Completion {
         Box::pin(async move {
             let mut notes = Vec::new();
             for pin in self.callbacks.iter().rev() {
-                let callback = pin.clone();
+                let script = pin.script.clone();
+                let changed = pin.changed;
                 let text = self.text.clone();
                 let input = self.input.clone();
-                let job = tokio::task::spawn_blocking(move || {
-                    callback
-                        .script
-                        .invoke(input, &text, callback.changed, Some(result))
-                });
-                match tokio::time::timeout(DEADLINE, job).await {
-                    Ok(Ok(Ok(Some(note)))) => notes.push(note),
-                    Ok(Ok(Ok(None))) => {}
-                    Ok(Ok(Err(error))) => warn(&pin.warning, &pin.path, &error),
-                    _ => warn(
-                        &pin.warning,
-                        &pin.path,
-                        &anyhow::anyhow!("after_command did not finish"),
-                    ),
+                match bounded(move || script.invoke(input, &text, changed, Some(result))).await {
+                    Ok(Some(note)) => notes.push(note),
+                    Ok(None) => {}
+                    Err(error) => pin.source.warn(&self.notices, Some(error)),
                 }
             }
             notes
         })
     }
+    fn notices(&self) -> Vec<String> {
+        self.notices.lock().unwrap().clone()
+    }
 }
+
+#[cfg(all(test, unix))]
+#[path = "extensions_tests.rs"]
+pub(crate) mod tests;

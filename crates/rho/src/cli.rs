@@ -397,7 +397,7 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
         #[command(subcommand)]
         command: McpCommand,
     },
-    /// Manage local extensions. Extensions are disabled by default.
+    /// Manage local extensions. Disabled by default.
     Extensions {
         #[command(subcommand)]
         command: ExtensionsCommand,
