@@ -1010,8 +1010,9 @@ fn a_metadata_edit_during_selection_keeps_both() -> anyhow::Result<()> {
         UserRow::Context,
     )?;
     session.set_leaf(&first)?;
+    let key = super::super::child_choice::STARTED_SESSION_DEFAULTS_METADATA;
     let prepared = session.prepare_selection(&target)?;
-    session.replace_session_metadata(&[("host", "edited")])?;
+    session.replace_session_metadata(&[(key, "edited")])?;
     session.select_prepared(prepared)?;
     for tree in [session.session_tree()?, SessionTree::load(session.path())?] {
         assert_eq!(tree.active_leaf_id(), Some(&target));
@@ -1022,7 +1023,7 @@ fn a_metadata_edit_during_selection_keeps_both() -> anyhow::Result<()> {
                 .as_ref()
                 .unwrap()
                 .metadata()
-                .get("host")
+                .get(key)
                 .map(String::as_str),
             Some("edited")
         );

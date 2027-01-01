@@ -35,11 +35,19 @@ pub(super) struct AppendCursor {
 
 impl AppendCursor {
     /// A rewrite can keep the same length, modification time and tail.
-    pub(super) fn has_source(&self, source: &std::sync::Arc<Path>) -> bool {
-        self.tree
-            .as_ref()
-            .and_then(|tree| tree.source.as_ref())
-            .is_some_and(|path| std::sync::Arc::ptr_eq(path, source))
+    pub(super) fn take_matching(
+        &mut self,
+        path: &Path,
+        stamp: CacheStamp,
+        source: &std::sync::Arc<Path>,
+    ) -> Option<SessionTree> {
+        if self.cached_stamp != Some(stamp)
+            || !std::sync::Arc::ptr_eq(self.tree.as_ref()?.source.as_ref()?, source)
+            || CacheStamp::of(path) != stamp
+        {
+            return None;
+        }
+        self.tree.take()
     }
 
     /// Takes the cached tree when the file still matches the state it was

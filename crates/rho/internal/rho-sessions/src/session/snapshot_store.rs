@@ -42,10 +42,17 @@ pub(super) enum Interrupted {
 /// the file generation it came from, even after a runtime rebuild.
 pub(crate) struct Selection {
     target: NodeId,
+    attempt: Attempt,
     from: Option<NodeId>,
     stamp: CacheStamp,
     source: std::sync::Arc<std::path::Path>,
     snapshot: SessionSnapshot,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Attempt {
+    First,
+    Retry,
 }
 
 impl Selection {
@@ -54,34 +61,46 @@ impl Selection {
         path: std::path::PathBuf,
         target: NodeId,
     ) -> anyhow::Result<Self> {
-        let mut retried = false;
-        loop {
-            let stamp = CacheStamp::of(&path);
-            let (source, from, plan) = reader
-                .with_tree(|tree| {
-                    Ok((
-                        tree.source.clone().expect("indexed tree"),
-                        tree.active_leaf_id().cloned(),
-                        tree.restore_plan(&target)?,
-                    ))
-                })?
-                .ok_or_else(|| anyhow::anyhow!("session unloaded"))?;
-            let snapshot = plan.read();
-            if stamp == CacheStamp::of(&path) {
-                return Ok(Self {
-                    target,
-                    from,
-                    stamp,
-                    source,
-                    snapshot: snapshot?,
-                });
-            }
+        Self::read_at(&reader, &path, target, Attempt::First)
+    }
+
+    fn read_at(
+        reader: &super::TreeReader,
+        path: &std::path::Path,
+        target: NodeId,
+        attempt: Attempt,
+    ) -> anyhow::Result<Self> {
+        let stamp = CacheStamp::of(path);
+        let (source, from, plan) = reader
+            .with_tree(|tree| {
+                Ok((
+                    tree.source.clone().expect("indexed tree"),
+                    tree.active_leaf_id().cloned(),
+                    tree.restore_plan(&target)?,
+                ))
+            })?
+            .ok_or_else(|| anyhow::anyhow!("session unloaded"))?;
+        let snapshot = plan.read();
+        if stamp != CacheStamp::of(path) {
             anyhow::ensure!(
-                !retried,
+                attempt == Attempt::First,
                 "the session file changed while reading this part of its history"
             );
-            retried = true;
+            let next = Self::read_at(reader, path, target, Attempt::Retry)?;
+            anyhow::ensure!(
+                next.from == from,
+                "the session conversation changed before switching branches"
+            );
+            return Ok(next);
         }
+        Ok(Self {
+            target,
+            from,
+            stamp,
+            source,
+            snapshot: snapshot?,
+            attempt,
+        })
     }
 }
 
@@ -523,30 +542,45 @@ impl Session {
         mut selection: Selection,
     ) -> anyhow::Result<Option<super::SessionIndexRecord>> {
         let lock = || self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
-        let current = |cursor: &AppendCursor, selection: &Selection| {
-            cursor.has_source(&selection.source) && selection.stamp == CacheStamp::of(&self.path)
-        };
         let mut cursor = lock();
-        if !current(&cursor, &selection) {
-            drop(cursor);
-            // Child defaults can change during the runtime rebuild. Read their
-            // new revision without publishing over a different conversation.
-            let fresh = rho_daemon_records::in_place(|| self.prepare_selection(&selection.target))?;
-            for (key, value) in fresh.snapshot.metadata() {
-                selection.snapshot = selection.snapshot.with_metadata(key, value);
+        let mut tree = match cursor.take_matching(&self.path, selection.stamp, &selection.source) {
+            Some(tree) => tree,
+            None => {
+                drop(cursor);
+                anyhow::ensure!(
+                    selection.attempt == Attempt::First,
+                    "the session file changed before switching branches"
+                );
+                // Only a child choice can change independently of the rebuilt runtime.
+                let fresh = rho_daemon_records::in_place(|| {
+                    Selection::read_at(
+                        &super::TreeReader::of(self),
+                        &self.path,
+                        selection.target.clone(),
+                        Attempt::Retry,
+                    )
+                })?;
+                for key in [
+                    super::child_choice::STARTED_SESSION_DEFAULTS_METADATA,
+                    super::child_choice::FOLLOWING,
+                ] {
+                    if let Some(value) = fresh.snapshot.metadata().get(key) {
+                        selection.snapshot = selection.snapshot.with_metadata(key, value);
+                    }
+                }
+                anyhow::ensure!(
+                    fresh.from == selection.from && fresh.snapshot == selection.snapshot,
+                    "the session conversation changed before switching branches"
+                );
+                selection = fresh;
+                cursor = lock();
+                cursor
+                    .take_matching(&self.path, selection.stamp, &selection.source)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("the session file changed before switching branches")
+                    })?
             }
-            anyhow::ensure!(
-                fresh.from == selection.from && fresh.snapshot == selection.snapshot,
-                "the session conversation changed before switching branches"
-            );
-            selection = fresh;
-            cursor = lock();
-            anyhow::ensure!(
-                current(&cursor, &selection),
-                "the session file changed before switching branches"
-            );
-        }
-        let mut tree = cursor.take_tree(&self.path)?;
+        };
         let target_id = selection.target;
         if tree.active_leaf_id() == Some(&target_id) {
             cursor.keep_tree(tree);
@@ -595,9 +629,9 @@ impl Session {
                     tree.metadata_edits()?,
                 ))
             })?;
-            if edits.is_empty() {
+            let Some(edits) = edits else {
                 return Ok(false);
-            }
+            };
             let staged = super::tree::metadata::Replacement::stage(&self.path, edits, entries);
             #[cfg(test)]
             BEFORE_METADATA_PUBLISH.with(|hook| {
@@ -606,14 +640,12 @@ impl Session {
                 }
             });
             let mut cursor = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
-            if !cursor.has_source(&source) || stamp != CacheStamp::of(&self.path) {
+            let Some(mut tree) = cursor.take_matching(&self.path, stamp, &source) else {
                 anyhow::ensure!(!retried, "session changed while saving child settings");
                 retried = true;
                 continue;
-            }
-            let staged = staged?;
-            let mut tree = cursor.take_tree(&self.path)?;
-            let published = staged.publish(&self.path, &mut tree, entries);
+            };
+            let published = staged.and_then(|file| file.publish(&self.path, &mut tree, entries));
             if published.is_ok() {
                 cursor.valid_len = None;
                 cursor.store_tree(tree, &self.path);

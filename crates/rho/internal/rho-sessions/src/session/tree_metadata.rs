@@ -1,33 +1,79 @@
 //! Child settings belong to the newest revision, even after a rewind. Copy
 //! untouched ranges verbatim; only the affected nodes need decoding.
 use super::{
-    records::{RecordReader, Restore, RestorePlan},
-    NodeBody, NodeId, SessionEntry, SessionTree, Span, StoredStateTransition,
+    records::RecordReader, NodeBody, NodeId, SessionEntry, SessionTree, Span, StoredStateTransition,
 };
 use anyhow::Context;
 use rho_sdk::SessionSnapshot;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
     path::Path,
+    sync::Arc,
 };
 use tempfile::NamedTempFile;
 
-pub(in crate::session) struct MetadataEdit {
+type Map = Arc<BTreeMap<String, String>>;
+struct Edit {
     id: NodeId,
     span: Span,
-    header: Option<RestorePlan>,
     pin: bool,
 }
 
+pub(in crate::session) struct MetadataEdits {
+    edits: Vec<Edit>,
+    ancestors: HashMap<NodeId, Span>,
+    resolved: HashMap<NodeId, Map>,
+}
+
+impl MetadataEdits {
+    /// Omission inherits the complete parent map. Follow only that chain,
+    /// sharing its answer across display-only saves on the same revision.
+    fn inherited(
+        &mut self,
+        reader: &mut RecordReader,
+        path: &Path,
+        mut id: NodeId,
+    ) -> anyhow::Result<Map> {
+        let mut chain = Vec::new();
+        let map = loop {
+            if let Some(map) = self.resolved.get(&id) {
+                break map.clone();
+            }
+            let span = *self.ancestors.get(&id).context("missing settings source")?;
+            let node = reader.read(path, span, &id)?;
+            chain.push(id);
+            match node.transition {
+                StoredStateTransition::Snapshot { snapshot } => {
+                    break Arc::new(snapshot.metadata().clone())
+                }
+                StoredStateTransition::SnapshotRefs(checkpoint) => {
+                    break Arc::new(checkpoint.snapshot.metadata().clone())
+                }
+                StoredStateTransition::SnapshotDelta { delta } => {
+                    if let Some(map) = delta.saved_metadata() {
+                        break map;
+                    }
+                    id = node.parent_id.context("missing settings parent")?;
+                }
+            }
+        };
+        for id in chain {
+            self.resolved.insert(id, map.clone());
+        }
+        Ok(map)
+    }
+}
+
 impl SessionTree {
-    pub(in crate::session) fn metadata_edits(&self) -> anyhow::Result<Vec<MetadataEdit>> {
+    pub(in crate::session) fn metadata_edits(&self) -> anyhow::Result<Option<MetadataEdits>> {
         let Some(last) = self.order.last() else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let revision = self.nodes[last].revision();
         let mut edits = Vec::new();
+        let mut ancestors = HashMap::new();
         for node in self.nodes_in_storage_order() {
             let pin = node.revision() != revision;
             let delta = node.inline_sources().1.is_none();
@@ -44,14 +90,34 @@ impl SessionTree {
             let NodeBody::Stored { span, .. } = node.record.transition else {
                 anyhow::bail!("unindexed settings record")
             };
-            edits.push(MetadataEdit {
+            edits.push(Edit {
                 id: node.id().clone(),
                 span,
-                header: delta.then(|| self.restore_plan(node.id())).transpose()?,
                 pin,
             });
+            if delta && node.id() != last {
+                let mut parent = node.parent_id();
+                while let Some(id) = parent {
+                    let earlier = &self.nodes[id];
+                    let NodeBody::Stored {
+                        span, checkpoint, ..
+                    } = &earlier.record.transition
+                    else {
+                        anyhow::bail!("unindexed settings source")
+                    };
+                    if ancestors.insert(id.clone(), *span).is_some() || checkpoint.is_some() {
+                        break;
+                    }
+                    parent = earlier.parent_id();
+                }
+            }
         }
-        Ok(edits)
+        let newest = self.newest_metadata().context("missing settings")?;
+        Ok(Some(MetadataEdits {
+            edits,
+            ancestors,
+            resolved: HashMap::from([(last.clone(), Arc::new(newest.clone()))]),
+        }))
     }
 }
 
@@ -71,7 +137,7 @@ pub(in crate::session) struct Replacement {
 impl Replacement {
     pub(in crate::session) fn stage(
         path: &Path,
-        edits: Vec<MetadataEdit>,
+        mut edits: MetadataEdits,
         entries: &[(&str, &str)],
     ) -> anyhow::Result<Self> {
         let mut file =
@@ -81,7 +147,7 @@ impl Replacement {
         let mut reader = RecordReader::default();
         let mut lengths = HashMap::new();
         let mut at = 0;
-        for edit in edits {
+        for edit in std::mem::take(&mut edits.edits) {
             let bytes = edit.span.offset - at;
             anyhow::ensure!(
                 io::copy(&mut (&source).take(bytes), &mut file)? == bytes,
@@ -97,10 +163,18 @@ impl Replacement {
                     update(&mut checkpoint.snapshot, entries)
                 }
                 StoredStateTransition::SnapshotDelta { delta } => {
-                    let original = edit
-                        .header
-                        .context("settings record changed")?
-                        .read_with(&mut reader, Restore::Header)?;
+                    let original = match delta
+                        .saved_metadata()
+                        .or_else(|| edits.resolved.get(&edit.id).cloned())
+                    {
+                        Some(map) => map,
+                        None => edits.inherited(
+                            &mut reader,
+                            path,
+                            node.parent_id.clone().context("missing settings parent")?,
+                        )?,
+                    };
+                    edits.resolved.insert(edit.id.clone(), original.clone());
                     delta.replace_metadata(&original, entries);
                 }
             }

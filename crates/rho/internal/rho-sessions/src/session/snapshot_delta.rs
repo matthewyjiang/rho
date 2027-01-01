@@ -124,12 +124,16 @@ impl StoredSnapshotDelta {
             .expect("tree insertion resolves metadata")
     }
 
+    pub(super) fn saved_metadata(&self) -> Option<Arc<BTreeMap<String, String>>> {
+        self.metadata.clone()
+    }
+
     pub(super) fn replace_metadata(
         &mut self,
-        original: &SessionSnapshot,
+        original: &BTreeMap<String, String>,
         entries: &[(&str, &str)],
     ) {
-        let mut map = original.metadata().clone();
+        let mut map = original.clone();
         for &(key, value) in entries {
             map.insert(key.to_owned(), value.to_owned());
         }
