@@ -622,3 +622,7 @@ mod compression_tests;
 #[cfg(test)]
 #[path = "builder_command_tests.rs"]
 mod command_tests;
+
+#[cfg(test)]
+#[path = "wire_tests.rs"]
+mod wire_tests;

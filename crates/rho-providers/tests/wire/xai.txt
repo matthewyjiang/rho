@@ -1,0 +1,327 @@
+== xai/xai-api-key grok-4.7 Short ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-api-key>
+content-length: 300
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== xai/xai-api-key grok-4.7 Unauthorized ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-api-key>
+content-length: 333
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> {"kind":"Authentication","message":"HTTP 401","detail":"{\"error\":{\"code\":\"invalid_api_key\",\"type\":\"invalid_api_key\",\"message\":\"Invalid key\"}}","retryable":false,"retry_after":null,"status":401}
+
+== xai/xai-api-key grok-4.7 Busy ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-api-key>
+content-length: 333
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"rate_limit_error\",\"type\":\"rate_limit_error\",\"message\":\"Too many requests\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== xai/xai-api-key grok-4.7 Quota ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-api-key>
+content-length: 333
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== xai/xai-api-key grok-4.7 Overflow ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-api-key>
+content-length: 333
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> {"kind":"ContextOverflow","message":"request exceeds the model context window","detail":"{\"error\":{\"code\":\"context_length_exceeded\",\"type\":\"context_length_exceeded\",\"message\":\"This model's maximum context length is 100 tokens\"}}","retryable":false,"retry_after":null,"status":null}
+
+== xai/xai-api-key grok-4.7 Unavailable ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-api-key>
+content-length: 333
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> {"kind":"Unavailable","message":"HTTP 503","detail":"{\"error\":{\"code\":\"server_error\",\"type\":\"server_error\",\"message\":\"Unavailable\"}}","retryable":true,"retry_after":null,"status":503}
+
+== xai/xai-api-key grok-4.7 Long ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-api-key>
+content-length: 749
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"role":"assistant","content":"answer 1"},{"role":"user","content":[{"type":"input_text","text":"question 1"}]},{"role":"assistant","content":"answer 2"},{"role":"user","content":[{"type":"input_text","text":"question 2"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false},{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== xai/xai-api-key grok-4.7 Tools ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-api-key>
+content-length: 674
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"type":"function_call","call_id":"call_0","name":"read","arguments":"{\"n\":1}"},{"type":"function_call_output","call_id":"call_0","output":"line"}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false},{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== xai/xai-api-key grok-4.7 Picture ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-api-key>
+content-length: 469
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"role":"user","content":[{"type":"input_text","text":"Look"},{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== xai/xai-api-key grok-4.7 Parallel ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-api-key>
+content-length: 525
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false},{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+Model(ToolCallDelta { index: 1, id: Some("call_0"), name: Some("read"), arguments: "{\"n\":0}" })
+Model(ToolCallDelta { index: 2, id: Some("call_1"), name: Some("read"), arguments: "{\"n\":1}" })
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"},{"ToolCall":{"id":"call_0","name":"read","arguments":{"n":0}}},{"ToolCall":{"id":"call_1","name":"read","arguments":{"n":1}}}]}
+
+== xai/xai-api-key grok-4.7 Cut ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-api-key>
+content-length: 333
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+{"assistant":[{"Text":"hello"}]}
+
+== xai/xai-api-key grok-4.7 Compact ==
+POST https://api.x.ai/v1/responses/compact
+accept: */*
+authorization: Bearer <xai-api-key>
+content-length: 171
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"role":"assistant","content":"world"}]}
+=> {"messages":[{"System":"system"},{"EnrichedAssistant":{"content":[],"provenance":{"provider":"xai","api":"openai-responses","model":"grok-4.7"},"provider_context":[{"identity":{"provider":"xai","api":"openai-responses","model":"grok-4.7"},"kind":"openai_response_output_item","position":0,"data":{"type":"compaction","id":"cmp_1","encrypted_content":"blob"},"replay":"ExactModel"},{"identity":{"provider":"xai","api":"openai-responses","model":"grok-4.7"},"kind":"rho.sdk.portable_fallback.v1","data":"Context was compacted with SpaceXSI server-side compaction. Prior turns, including system prompts folded into the artifact, live in an encrypted blob that only compatible SpaceXSI Responses turns can read.","replay":"ExactModel"}]}}],"usage":{"input_tokens":null,"output_tokens":3,"cache_read_tokens":null,"cache_write_tokens":null,"total_tokens":15,"context_window":null,"cost_usd_micros":null},"attempts":"[]"}
+
+== xai/xai-api-key grok-4.7 Priority ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-api-key>
+content-length: 333
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== xai/xai-oauth grok-4.7 Short ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-oauth>
+content-length: 300
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== xai/xai-oauth grok-4.7 Unauthorized ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-oauth>
+content-length: 333
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> {"kind":"Authentication","message":"HTTP 401","detail":"{\"error\":{\"code\":\"invalid_api_key\",\"type\":\"invalid_api_key\",\"message\":\"Invalid key\"}}","retryable":false,"retry_after":null,"status":401}
+
+== xai/xai-oauth grok-4.7 Busy ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-oauth>
+content-length: 333
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"rate_limit_error\",\"type\":\"rate_limit_error\",\"message\":\"Too many requests\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== xai/xai-oauth grok-4.7 Quota ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-oauth>
+content-length: 333
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== xai/xai-oauth grok-4.7 Overflow ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-oauth>
+content-length: 333
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> {"kind":"ContextOverflow","message":"request exceeds the model context window","detail":"{\"error\":{\"code\":\"context_length_exceeded\",\"type\":\"context_length_exceeded\",\"message\":\"This model's maximum context length is 100 tokens\"}}","retryable":false,"retry_after":null,"status":null}
+
+== xai/xai-oauth grok-4.7 Unavailable ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-oauth>
+content-length: 333
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> {"kind":"Unavailable","message":"HTTP 503","detail":"{\"error\":{\"code\":\"server_error\",\"type\":\"server_error\",\"message\":\"Unavailable\"}}","retryable":true,"retry_after":null,"status":503}
+
+== xai/xai-oauth grok-4.7 Long ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-oauth>
+content-length: 749
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"role":"assistant","content":"answer 1"},{"role":"user","content":[{"type":"input_text","text":"question 1"}]},{"role":"assistant","content":"answer 2"},{"role":"user","content":[{"type":"input_text","text":"question 2"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false},{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== xai/xai-oauth grok-4.7 Tools ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-oauth>
+content-length: 674
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"type":"function_call","call_id":"call_0","name":"read","arguments":"{\"n\":1}"},{"type":"function_call_output","call_id":"call_0","output":"line"}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false},{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== xai/xai-oauth grok-4.7 Picture ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-oauth>
+content-length: 469
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"role":"user","content":[{"type":"input_text","text":"Look"},{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== xai/xai-oauth grok-4.7 Parallel ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-oauth>
+content-length: 525
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false},{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+Model(ToolCallDelta { index: 1, id: Some("call_0"), name: Some("read"), arguments: "{\"n\":0}" })
+Model(ToolCallDelta { index: 2, id: Some("call_1"), name: Some("read"), arguments: "{\"n\":1}" })
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"},{"ToolCall":{"id":"call_0","name":"read","arguments":{"n":0}}},{"ToolCall":{"id":"call_1","name":"read","arguments":{"n":1}}}]}
+
+== xai/xai-oauth grok-4.7 Cut ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-oauth>
+content-length: 333
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+{"assistant":[{"Text":"hello"}]}
+
+== xai/xai-oauth grok-4.7 Compact ==
+POST https://api.x.ai/v1/responses/compact
+accept: */*
+authorization: Bearer <xai-oauth>
+content-length: 171
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7","input":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"role":"assistant","content":"world"}]}
+=> {"messages":[{"System":"system"},{"EnrichedAssistant":{"content":[],"provenance":{"provider":"xai","api":"openai-responses","model":"grok-4.7"},"provider_context":[{"identity":{"provider":"xai","api":"openai-responses","model":"grok-4.7"},"kind":"openai_response_output_item","position":0,"data":{"type":"compaction","id":"cmp_1","encrypted_content":"blob"},"replay":"ExactModel"},{"identity":{"provider":"xai","api":"openai-responses","model":"grok-4.7"},"kind":"rho.sdk.portable_fallback.v1","data":"Context was compacted with SpaceXSI server-side compaction. Prior turns, including system prompts folded into the artifact, live in an encrypted blob that only compatible SpaceXSI Responses turns can read.","replay":"ExactModel"}]}}],"usage":{"input_tokens":null,"output_tokens":3,"cache_read_tokens":null,"cache_write_tokens":null,"total_tokens":15,"context_window":null,"cost_usd_micros":null},"attempts":"[]"}
+
+== xai/xai-oauth grok-4.7 Priority ==
+POST https://api.x.ai/v1/responses
+accept: */*
+authorization: Bearer <xai-oauth>
+content-length: 344
+content-type: application/json
+host: api.x.ai
+user-agent: rho/0.0.0
+{"model":"grok-4.7-build-fast","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"include":["reasoning.encrypted_content"],"tools":[{"type":"x_search"},{"type":"image_generation"}],"tool_choice":"auto","instructions":"system","prompt_cache_key":"rho:session","reasoning":{"effort":"medium"}}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}

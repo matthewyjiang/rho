@@ -61,8 +61,10 @@ windows-sys = { version = "0.61", features = [
 zbus = { version = "5.19", features = ["p2p"] }
 
 [dev-dependencies]
-# The `rho` binary enables this through starlark; test the same number shape.
-serde_json = { version = "1", features = ["arbitrary_precision"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+# Match the binary: Starlark enables arbitrary precision, A2UI preserves object order.
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
 pretty_assertions = "1"
 tempfile = "3"
 # Paused clocks for timeout tests.

@@ -1,0 +1,260 @@
+== openai/api-key gpt-6.2-astra Short ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 325
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("medium"), replay: Never })
+Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== openai/api-key gpt-6.2-astra Unauthorized ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 358
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> {"kind":"Authentication","message":"HTTP 401","detail":"{\"error\":{\"code\":\"invalid_api_key\",\"type\":\"invalid_api_key\",\"message\":\"Invalid key\"}}","retryable":false,"retry_after":null,"status":401}
+
+== openai/api-key gpt-6.2-astra Busy ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 358
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"rate_limit_error\",\"type\":\"rate_limit_error\",\"message\":\"Too many requests\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== openai/api-key gpt-6.2-astra Quota ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 358
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== openai/api-key gpt-6.2-astra Overflow ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 358
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> {"kind":"ContextOverflow","message":"request exceeds the model context window","detail":"{\"error\":{\"code\":\"context_length_exceeded\",\"type\":\"context_length_exceeded\",\"message\":\"This model's maximum context length is 100 tokens\"}}","retryable":false,"retry_after":null,"status":null}
+
+== openai/api-key gpt-6.2-astra Unavailable ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 358
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> {"kind":"Unavailable","message":"HTTP 503","detail":"{\"error\":{\"code\":\"server_error\",\"type\":\"server_error\",\"message\":\"Unavailable\"}}","retryable":true,"retry_after":null,"status":503}
+
+== openai/api-key gpt-6.2-astra Long ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 805
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"role":"assistant","content":"answer 1"},{"role":"user","content":[{"type":"input_text","text":"question 1"}]},{"role":"assistant","content":"answer 2"},{"role":"user","content":[{"type":"input_text","text":"question 2"}]}],"tools":[{"type":"function","name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}],"tool_choice":"auto","prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("medium"), replay: Never })
+Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== openai/api-key gpt-6.2-astra Tools ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 730
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"type":"function_call","call_id":"call_0","name":"read","arguments":"{\"n\":1}"},{"type":"function_call_output","call_id":"call_0","output":"line"}],"tools":[{"type":"function","name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}],"tool_choice":"auto","prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("medium"), replay: Never })
+Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== openai/api-key gpt-6.2-astra Picture ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 494
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"role":"user","content":[{"type":"input_text","text":"Look"},{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("medium"), replay: Never })
+Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== openai/api-key gpt-6.2-astra Parallel ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 581
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"tools":[{"type":"function","name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}],"tool_choice":"auto","prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("medium"), replay: Never })
+Model(OutputDelta("hello"))
+Model(ToolCallDelta { index: 1, id: Some("call_0"), name: Some("read"), arguments: "{\"n\":0}" })
+Model(ToolCallDelta { index: 2, id: Some("call_1"), name: Some("read"), arguments: "{\"n\":1}" })
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"},{"ToolCall":{"id":"call_0","name":"read","arguments":{"n":0}}},{"ToolCall":{"id":"call_1","name":"read","arguments":{"n":1}}}]}
+
+== openai/api-key gpt-6.2-astra Cut ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 358
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("medium"), replay: Never })
+Model(OutputDelta("hello"))
+{"assistant":[{"Text":"hello"}]}
+
+== openai/api-key gpt-6.2-astra Compact ==
+POST https://api.openai.com/v1/responses/compact
+accept: */*
+authorization: Bearer <api-key>
+content-length: 259
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"instructions":"system","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"role":"assistant","content":"world"}],"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"}}
+=> {"messages":[{"System":"system"},{"EnrichedAssistant":{"content":[],"provenance":{"provider":"openai","api":"openai-responses","model":"gpt-6.2-astra"},"provider_context":[{"identity":{"provider":"openai","api":"openai-responses","model":"gpt-6.2-astra"},"kind":"openai_response_output_item","position":0,"data":{"type":"compaction","id":"cmp_1","encrypted_content":"blob"},"replay":"ExactModel"},{"identity":{"provider":"openai","api":"openai-responses","model":"gpt-6.2-astra"},"kind":"openai_reasoning_effort","data":"medium","replay":"Never"},{"identity":{"provider":"openai","api":"openai-responses","model":"gpt-6.2-astra"},"kind":"rho.sdk.portable_fallback.v1","data":"Context was compacted with OpenAI server-side compaction. Prior assistant replies and tool results live in an encrypted artifact that only compatible OpenAI Responses turns can read. Retained recent user messages are kept below.","replay":"ExactModel"}]}}],"usage":{"input_tokens":null,"output_tokens":3,"cache_read_tokens":null,"cache_write_tokens":null,"total_tokens":15,"context_window":null,"cost_usd_micros":null},"attempts":"[]"}
+
+== openai/api-key gpt-6.2-astra Thinking(Off) ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 341
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"medium"},"include":["reasoning.encrypted_content"]}
+=> Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("medium"), replay: Never })
+Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== openai/api-key gpt-6.2-astra Thinking(Minimal) ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 359
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"minimal","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("minimal"), replay: Never })
+Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== openai/api-key gpt-6.2-astra Thinking(Low) ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 355
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"low","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("low"), replay: Never })
+Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== openai/api-key gpt-6.2-astra Thinking(Medium) ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 358
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("medium"), replay: Never })
+Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== openai/api-key gpt-6.2-astra Thinking(High) ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 356
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"high","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("high"), replay: Never })
+Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== openai/api-key gpt-6.2-astra Thinking(Xhigh) ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 357
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"xhigh","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("xhigh"), replay: Never })
+Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== openai/api-key gpt-6.2-astra Thinking(Max) ==
+POST https://api.openai.com/v1/responses
+accept: */*
+authorization: Bearer <api-key>
+content-length: 355
+content-type: application/json
+host: api.openai.com
+user-agent: rho
+{"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"prompt_cache_key":"rho:session","reasoning":{"effort":"max","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> Model(ProviderContext { kind: "openai_reasoning_effort", position: None, data: String("max"), replay: Never })
+Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}

@@ -1,0 +1,239 @@
+== anthropic/anthropic-api-key claude-sonnet-4-5 Short ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 302
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Unauthorized ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 302
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}
+=> {"kind":"Authentication","message":"HTTP 401","detail":"{\"error\":{\"code\":\"invalid_api_key\",\"type\":\"invalid_api_key\",\"message\":\"Invalid key\"}}","retryable":false,"retry_after":null,"status":401}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Busy ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 302
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"rate_limit_error\",\"type\":\"rate_limit_error\",\"message\":\"Too many requests\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Quota ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 302
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Overflow ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 302
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}
+=> {"kind":"ContextOverflow","message":"request exceeds the model context window","detail":"{\"error\":{\"code\":\"context_length_exceeded\",\"type\":\"context_length_exceeded\",\"message\":\"prompt is too long: 101 tokens > 100 maximum\"}}","retryable":false,"retry_after":null,"status":null}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Unavailable ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 302
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}
+=> {"kind":"Unavailable","message":"HTTP 503","detail":"{\"error\":{\"code\":\"server_error\",\"type\":\"server_error\",\"message\":\"Unavailable\"}}","retryable":true,"retry_after":null,"status":503}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Long ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 809
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"assistant","content":[{"type":"text","text":"answer 1"}]},{"role":"user","content":[{"type":"text","text":"question 1","cache_control":{"type":"ephemeral"}}]},{"role":"assistant","content":[{"type":"text","text":"answer 2"}]},{"role":"user","content":[{"type":"text","text":"question 2","cache_control":{"type":"ephemeral"}}]}],"tools":[{"name":"read","description":"Read a line","input_schema":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"cache_control":{"type":"ephemeral"}}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Tools ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 735
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]},{"role":"assistant","content":[{"type":"tool_use","id":"call_0","name":"read","input":{"n":1}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_0","content":"line","cache_control":{"type":"ephemeral"}}]}],"tools":[{"name":"read","description":"Read a line","input_schema":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"cache_control":{"type":"ephemeral"}}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Picture ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 423
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}},{"type":"text","text":"Look"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Parallel ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 510
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"tools":[{"name":"read","description":"Read a line","input_schema":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"cache_control":{"type":"ephemeral"}}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(ToolCallDelta { index: 1, id: Some("call_0"), name: Some("read"), arguments: "" })
+Model(ToolCallDelta { index: 1, id: None, name: None, arguments: "{\"n\":0}" })
+Model(ToolCallDelta { index: 2, id: Some("call_1"), name: Some("read"), arguments: "" })
+Model(ToolCallDelta { index: 2, id: None, name: None, arguments: "{\"n\":1}" })
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"},{"ToolCall":{"id":"call_0","name":"read","arguments":{"n":0}}},{"ToolCall":{"id":"call_1","name":"read","arguments":{"n":1}}}]}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Cut ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 302
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+{"assistant":[{"Text":"hello"}]}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Thinking(Off) ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 251
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Thinking(Minimal) ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 302
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":1024},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Thinking(Low) ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 302
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":2048},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Thinking(Medium) ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 302
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Thinking(High) ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 302
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":8192},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Thinking(Xhigh) ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 303
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":16384},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== anthropic/anthropic-api-key claude-sonnet-4-5 Thinking(Max) ==
+POST https://api.anthropic.com/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 303
+content-type: application/json
+host: api.anthropic.com
+x-api-key: <anthropic-api-key>
+{"model":"claude-sonnet-4-5","max_tokens":32000,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":30976},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}

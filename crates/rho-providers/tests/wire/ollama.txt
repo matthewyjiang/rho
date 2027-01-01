@@ -1,0 +1,139 @@
+== ollama/none gpt-oss:20b Short ==
+POST http://127.0.0.1:11434/v1/chat/completions
+accept: */*
+content-length: 214
+content-type: application/json
+host: 127.0.0.1:11434
+{"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"reasoning_effort":"medium"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== ollama/none gpt-oss:20b Unauthorized ==
+POST http://127.0.0.1:11434/v1/chat/completions
+accept: */*
+content-length: 247
+content-type: application/json
+host: 127.0.0.1:11434
+{"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> {"kind":"Authentication","message":"HTTP 401","detail":"{\"error\":{\"code\":\"invalid_api_key\",\"type\":\"invalid_api_key\",\"message\":\"Invalid key\"}}","retryable":false,"retry_after":null,"status":401}
+
+== ollama/none gpt-oss:20b Busy ==
+POST http://127.0.0.1:11434/v1/chat/completions
+accept: */*
+content-length: 247
+content-type: application/json
+host: 127.0.0.1:11434
+{"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"rate_limit_error\",\"type\":\"rate_limit_error\",\"message\":\"Too many requests\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== ollama/none gpt-oss:20b Quota ==
+POST http://127.0.0.1:11434/v1/chat/completions
+accept: */*
+content-length: 247
+content-type: application/json
+host: 127.0.0.1:11434
+{"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== ollama/none gpt-oss:20b Overflow ==
+POST http://127.0.0.1:11434/v1/chat/completions
+accept: */*
+content-length: 247
+content-type: application/json
+host: 127.0.0.1:11434
+{"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> {"kind":"ContextOverflow","message":"request exceeds the model context window","detail":"{\"error\":{\"code\":\"context_length_exceeded\",\"type\":\"context_length_exceeded\",\"message\":\"This model's maximum context length is 100 tokens\"}}","retryable":false,"retry_after":null,"status":null}
+
+== ollama/none gpt-oss:20b Unavailable ==
+POST http://127.0.0.1:11434/v1/chat/completions
+accept: */*
+content-length: 247
+content-type: application/json
+host: 127.0.0.1:11434
+{"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> {"kind":"Unavailable","message":"HTTP 503","detail":"{\"error\":{\"code\":\"server_error\",\"type\":\"server_error\",\"message\":\"Unavailable\"}}","retryable":true,"retry_after":null,"status":503}
+
+== ollama/none gpt-oss:20b Long ==
+POST http://127.0.0.1:11434/v1/chat/completions
+accept: */*
+content-length: 722
+content-type: application/json
+host: 127.0.0.1:11434
+{"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"assistant","content":"answer 1"},{"role":"user","content":[{"type":"text","text":"question 1"}]},{"role":"assistant","content":"answer 2"},{"role":"user","content":[{"type":"text","text":"question 2"}]}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== ollama/none gpt-oss:20b Tools ==
+POST http://127.0.0.1:11434/v1/chat/completions
+accept: */*
+content-length: 688
+content-type: application/json
+host: 127.0.0.1:11434
+{"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"assistant","tool_calls":[{"id":"call_0","type":"function","function":{"name":"read","arguments":"{\"n\":1}"}}]},{"role":"tool","content":"line","tool_call_id":"call_0"}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== ollama/none gpt-oss:20b Picture ==
+POST http://127.0.0.1:11434/v1/chat/completions
+accept: */*
+content-length: 383
+content-type: application/json
+host: 127.0.0.1:11434
+{"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"user","content":[{"type":"text","text":"Look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== ollama/none gpt-oss:20b Parallel ==
+POST http://127.0.0.1:11434/v1/chat/completions
+accept: */*
+content-length: 510
+content-type: application/json
+host: 127.0.0.1:11434
+{"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> Model(OutputDelta("hello"))
+Model(ToolCallDelta { index: 0, id: Some("call_0"), name: Some("read"), arguments: "{\"n\":0}" })
+Model(ToolCallDelta { index: 1, id: Some("call_1"), name: Some("read"), arguments: "{\"n\":1}" })
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"},{"ToolCall":{"id":"call_0","name":"read","arguments":{"n":0}}},{"ToolCall":{"id":"call_1","name":"read","arguments":{"n":1}}}]}
+
+== ollama/none gpt-oss:20b Cut ==
+POST http://127.0.0.1:11434/v1/chat/completions
+accept: */*
+content-length: 247
+content-type: application/json
+host: 127.0.0.1:11434
+{"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> Model(OutputDelta("hello"))
+{"assistant":[{"Text":"hello"}]}
+
+== ollama/ollama-api-key gpt-oss:20b Short ==
+POST http://127.0.0.1:11434/v1/chat/completions
+accept: */*
+authorization: Bearer <ollama-api-key>
+content-length: 214
+content-type: application/json
+host: 127.0.0.1:11434
+{"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"reasoning_effort":"medium"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== ollama/ollama-api-key gpt-oss:20b Unauthorized ==
+POST http://127.0.0.1:11434/v1/chat/completions
+accept: */*
+authorization: Bearer <ollama-api-key>
+content-length: 247
+content-type: application/json
+host: 127.0.0.1:11434
+{"model":"gpt-oss:20b","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> {"kind":"Authentication","message":"HTTP 401","detail":"{\"error\":{\"code\":\"invalid_api_key\",\"type\":\"invalid_api_key\",\"message\":\"Invalid key\"}}","retryable":false,"retry_after":null,"status":401}

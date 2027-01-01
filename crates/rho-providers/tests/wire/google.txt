@@ -1,0 +1,299 @@
+== google/google-api-key gemini-2.5-flash Short ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 192
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-2.5-flash Unauthorized ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 192
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> {"kind":"Authentication","message":"HTTP 401","detail":"{\"error\":{\"code\":\"invalid_api_key\",\"type\":\"invalid_api_key\",\"message\":\"Invalid key\"}}","retryable":false,"retry_after":null,"status":401}
+
+== google/google-api-key gemini-2.5-flash Busy ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 192
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"rate_limit_error\",\"type\":\"rate_limit_error\",\"message\":\"Too many requests\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== google/google-api-key gemini-2.5-flash Quota ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 192
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== google/google-api-key gemini-2.5-flash Overflow ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 192
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> {"kind":"ContextOverflow","message":"request exceeds the model context window","detail":"{\"error\":{\"code\":\"context_length_exceeded\",\"type\":\"context_length_exceeded\",\"message\":\"The input token count (101) exceeds the maximum number of tokens allowed (100)\"}}","retryable":false,"retry_after":null,"status":null}
+
+== google/google-api-key gemini-2.5-flash Unavailable ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 192
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> {"kind":"Unavailable","message":"HTTP 503","detail":"{\"error\":{\"code\":\"server_error\",\"type\":\"server_error\",\"message\":\"Unavailable\"}}","retryable":true,"retry_after":null,"status":503}
+
+== google/google-api-key gemini-2.5-flash Long ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 588
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]},{"role":"model","parts":[{"text":"answer 1"}]},{"role":"user","parts":[{"text":"question 1"}]},{"role":"model","parts":[{"text":"answer 2"}]},{"role":"user","parts":[{"text":"question 2"}]}],"tools":[{"functionDeclarations":[{"name":"read","description":"Read a line","parametersJsonSchema":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false}}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-2.5-flash Tools ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 603
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]},{"role":"model","parts":[{"functionCall":{"id":"call_0","name":"read","args":{"n":1}}}]},{"role":"user","parts":[{"functionResponse":{"id":"call_0","name":"read","response":{"output":"line","ok":true}}}]}],"tools":[{"functionDeclarations":[{"name":"read","description":"Read a line","parametersJsonSchema":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false}}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-2.5-flash Picture ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 270
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"},{"text":"Look"},{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgo="}}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-2.5-flash Parallel ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 398
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"tools":[{"functionDeclarations":[{"name":"read","description":"Read a line","parametersJsonSchema":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false}}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(ToolCallDelta { index: 0, id: Some("call_0"), name: Some("read"), arguments: "{\"n\":0}" })
+Model(ToolCallDelta { index: 1, id: Some("call_1"), name: Some("read"), arguments: "{\"n\":1}" })
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"},{"ToolCall":{"id":"call_0","name":"read","arguments":{"n":0}}},{"ToolCall":{"id":"call_1","name":"read","arguments":{"n":1}}}]}
+
+== google/google-api-key gemini-2.5-flash Cut ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 192
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hel"}]}
+
+== google/google-api-key gemini-2.5-flash Thinking(Off) ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 190
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":0,"includeThoughts":false}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-2.5-flash Thinking(Minimal) ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 192
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":1024,"includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-2.5-flash Thinking(Low) ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 192
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":2048,"includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-2.5-flash Thinking(Medium) ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 192
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-2.5-flash Thinking(High) ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 193
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":16384,"includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-2.5-flash Thinking(Xhigh) ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 193
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":24576,"includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-2.5-flash Thinking(Max) ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 193
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":24576,"includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-3.1-flash-lite Thinking(Off) ==
+
+=> {"kind":"Other","message":"provider 'google' model 'gemini-3.1-flash-lite' does not support reasoning level 'off'","detail":null,"retryable":false,"retry_after":null,"status":null}
+
+== google/google-api-key gemini-3.1-flash-lite Thinking(Minimal) ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 196
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"minimal","includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-3.1-flash-lite Thinking(Low) ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 192
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"low","includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-3.1-flash-lite Thinking(Medium) ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 195
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"medium","includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-3.1-flash-lite Thinking(High) ==
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 193
+content-type: application/json
+host: generativelanguage.googleapis.com
+x-goog-api-key: <google-api-key>
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"high","includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== google/google-api-key gemini-3.1-flash-lite Thinking(Xhigh) ==
+
+=> {"kind":"Other","message":"provider 'google' model 'gemini-3.1-flash-lite' does not support reasoning level 'xhigh'","detail":null,"retryable":false,"retry_after":null,"status":null}
+
+== google/google-api-key gemini-3.1-flash-lite Thinking(Max) ==
+
+=> {"kind":"Other","message":"provider 'google' model 'gemini-3.1-flash-lite' does not support reasoning level 'max'","detail":null,"retryable":false,"retry_after":null,"status":null}
