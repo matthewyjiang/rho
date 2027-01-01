@@ -45,6 +45,9 @@ impl App {
                     InlineChoicePending::ClaudeCodeLogout => {
                         self.set_status(self.busy_status_label());
                     }
+                    InlineChoicePending::EnableExtension(_) => {
+                        self.restore_choice_parent(modal.parent_picker);
+                    }
                     InlineChoicePending::DeleteAgent(_) => {
                         self.restore_agent_delete_parent(modal.parent_picker);
                     }
@@ -78,8 +81,7 @@ impl App {
         Ok(true)
     }
 
-    /// Whether the open choice is one a running turn doesn't hold up: a
-    /// model switch, which then waits for the turn's end, and `/machines`.
+    /// Whether the open choice is one a running turn doesn't hold up.
     fn choice_resolves_during_turn(&self) -> bool {
         matches!(
             self.input_ui.composer(),
@@ -175,6 +177,13 @@ impl App {
             InlineChoicePending::ClaudeCodeLogout => {
                 self.submit_claude_code_logout_choice(modal.choice).await?;
             }
+            InlineChoicePending::EnableExtension(change) => match value.as_str() {
+                "yes" => self.change_extension(change),
+                "disable" => self.change_extension(change.revoke()),
+                _ => {
+                    self.restore_choice_parent(modal.parent_picker);
+                }
+            },
             InlineChoicePending::DeleteAgent(target) => {
                 self.submit_delete_agent_choice(&value, target, modal.parent_picker);
             }

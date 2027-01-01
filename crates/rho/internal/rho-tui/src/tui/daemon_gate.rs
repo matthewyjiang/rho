@@ -40,6 +40,7 @@ pub(super) fn command_route(command: CommandId) -> CommandRoute {
         | CommandId::Config
         | CommandId::ChildSessions
         | CommandId::Skills
+        | CommandId::Extensions
         | CommandId::Mcp
         // Quota is a daemon read on the frontend link, not a session prompt.
         | CommandId::Limits

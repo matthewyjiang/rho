@@ -195,6 +195,7 @@ pub(super) enum DaemonView {
     Suggestion(Option<String>),
     Options(Box<rho_protocol::SessionOptions>),
     ChildSessions(super::child_sessions::Update),
+    Extensions(Box<super::extensions::Update>),
     PersistentReasoning(Option<bool>),
     /// What runs the session's turns, and what it cannot do.
     Engine(SessionEngine),

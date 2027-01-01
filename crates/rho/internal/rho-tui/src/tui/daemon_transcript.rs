@@ -266,6 +266,7 @@ impl App {
                 }
                 DaemonView::Options(options) => self.show_daemon_options(*options),
                 DaemonView::ChildSessions(update) => self.show_child_sessions(update),
+                DaemonView::Extensions(update) => self.show_extensions(*update),
                 DaemonView::McpInventory(result) => self.show_daemon_mcp(result),
                 DaemonView::McpMarked {
                     unsaved,

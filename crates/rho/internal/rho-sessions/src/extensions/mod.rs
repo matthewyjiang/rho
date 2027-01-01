@@ -6,6 +6,7 @@ mod engine;
 mod grant;
 mod inventory;
 mod log;
+mod management;
 mod run;
 
 use crate::session_secrets::SecretFilter;
@@ -15,6 +16,7 @@ pub use definition::Definition;
 use engine::{Loaded, DEADLINE};
 pub use grant::Status;
 pub use inventory::{inventory, set_enabled, Entry};
+pub use management::{apply, list};
 use rho_tools::{
     AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
 };
@@ -114,13 +116,25 @@ impl Source {
                     current: digest,
                 };
                 if last.as_ref() != Some(&pause) {
-                    let id = self.entry.id.escape_debug();
+                    let id = self.entry.name().escape_debug();
                     let reason = if approved.is_some() {
                         "it changed since you enabled it"
                     } else {
                         "its earlier approval did not cover the exact file"
                     };
-                    notices.lock().unwrap().push(format!("extension {id} is off because {reason}; run `rho extensions enable {id}` to review and approve it"));
+                    let name = self.entry.name();
+                    let action = if !name.starts_with('-')
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+                    {
+                        format!("run `rho extensions enable {id}`")
+                    } else {
+                        "open `/extensions`".to_owned()
+                    };
+                    notices.lock().unwrap().push(format!(
+                        "extension {id} is off because {reason}; {action} to review and approve it"
+                    ));
                     *last = Some(pause);
                 }
                 return Ok(None);
@@ -141,7 +155,7 @@ impl Source {
 
     fn warn(&self, notices: &Mutex<Vec<String>>, issue: Issue) {
         self.warned.call_once(|| {
-            let id = self.entry.id.escape_debug();
+            let id = self.entry.name().escape_debug();
             let message = match issue {
                 Issue::Log(error) => format!(
                     "extension {id} could not write log: {}",

@@ -219,6 +219,8 @@ fn credential_bearing_messages_are_sealed() {
     let environment = json!({"environment": {"OPENAI_API_KEY": "sk"}});
     let cases = [
         ("rho/auth/list", None, CompressionContext::Sealed),
+        (EXTENSIONS_LIST, None, CompressionContext::Sealed),
+        (EXTENSIONS_SET_ENABLED, None, CompressionContext::Sealed),
         ("rho/host/info", None, CompressionContext::Sealed),
         ("rho/mcp/config/get", None, CompressionContext::Sealed),
         ("rho/fs/read", None, CompressionContext::Sealed),

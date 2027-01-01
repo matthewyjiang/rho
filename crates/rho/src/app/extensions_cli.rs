@@ -8,12 +8,21 @@ use crate::cli::ExtensionsCommand;
 pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
     let entries = || inventory(&std::env::current_dir()?);
     let find = |id: &str| {
-        entries()?
-            .into_iter()
-            .find(|entry| entry.id == id)
-            .with_context(|| {
-                format!("unknown extension {id:?}; run `rho extensions list` to see available IDs")
-            })
+        let mut matches = entries()?.into_iter().filter(|entry| {
+            entry.id == id || entry.id.split_once('/').is_some_and(|(_, name)| name == id)
+        });
+        let entry = matches.next().with_context(|| {
+            format!("unknown extension {id:?}; run `rho extensions list` to see available IDs")
+        })?;
+        if let Some(other) = matches.next() {
+            anyhow::bail!(
+                "more than one extension is named {}; use {} or {}",
+                id.escape_debug(),
+                entry.id.escape_debug(),
+                other.id.escape_debug()
+            );
+        }
+        Ok::<_, anyhow::Error>(entry)
     };
     let mut out = io::stdout();
     match command {
@@ -66,11 +75,12 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
                 ensure!(answer.trim().eq_ignore_ascii_case("y"), "not enabled");
             }
             set_enabled(&entry, /*enabled*/ true)?;
-            writeln!(out, "Enabled {}", id.escape_debug())?;
+            writeln!(out, "Enabled {}", entry.name().escape_debug())?;
         }
         ExtensionsCommand::Disable { id } => {
-            set_enabled(&find(id)?, /*enabled*/ false)?;
-            writeln!(out, "Disabled {}", id.escape_debug())?;
+            let entry = find(id)?;
+            set_enabled(&entry, /*enabled*/ false)?;
+            writeln!(out, "Disabled {}", entry.name().escape_debug())?;
         }
     }
     Ok(())

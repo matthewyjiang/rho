@@ -14,11 +14,11 @@ Save [rtk.star](https://github.com/matthewyjiang/rho-extensions/blob/main/rtk.st
 
 ```sh
 rtk --version
-rho extensions inspect user/rtk
-rho extensions enable user/rtk
+rho extensions inspect rtk
+rho extensions enable rtk
 ```
 
-Confirm the programs and log locations when asked. The next agent shell command uses the extension, even in an open session. `rho extensions disable user/rtk` turns it off.
+Confirm the programs and log locations when asked. The next agent shell command uses the extension, even in an open session. `rho extensions disable rtk` turns it off.
 
 ## What changes before approval
 

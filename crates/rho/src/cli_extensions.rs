@@ -17,12 +17,14 @@ pub enum ExtensionsCommand {
     List,
     /// Show an extension's location, permissions and status without running it.
     Inspect {
-        /// Extension ID from `rho extensions list`, such as `user/rtk`.
+        /// Extension name, such as `rtk`. Use `user/rtk` or `project/rtk` when both exist.
+        #[arg(value_name = "NAME")]
         id: String,
     },
     /// Review an extension's permissions and enable it.
     Enable {
-        /// Extension ID from `rho extensions list`, such as `user/rtk`.
+        /// Extension name, such as `rtk`. Use `user/rtk` or `project/rtk` when both exist.
+        #[arg(value_name = "NAME")]
         id: String,
         /// Show permissions and skip confirmation. Required without a terminal.
         #[arg(long)]
@@ -30,7 +32,8 @@ pub enum ExtensionsCommand {
     },
     /// Disable an extension without deleting its files.
     Disable {
-        /// Extension ID from `rho extensions list`, such as `user/rtk`.
+        /// Extension name, such as `rtk`. Use `user/rtk` or `project/rtk` when both exist.
+        #[arg(value_name = "NAME")]
         id: String,
     },
 }

@@ -556,9 +556,9 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho credential-store status` | Print the saved credential backend policy: `unset`, `os`, or `file`. |
 | `rho extensions list` | List [extensions](/integrations/extensions) and their permissions without running them. |
 | `rho extensions check <FILE> --command <COMMAND> [--failed]` | [Try a sample](/integrations/extensions#try-an-extension-without-running-commands) without enabling the file, starting programs or writing logs. |
-| `rho extensions inspect <ID>` | Show one extension's declaration and status. |
-| `rho extensions enable <ID> [--yes]` | Review and enable an extension. |
-| `rho extensions disable <ID>` | Disable an extension without deleting its files. |
+| `rho extensions inspect <NAME>` | Show one extension's declaration and status. For `inspect`, `enable` and `disable`, use the name (`rtk`) or qualify it (`user/rtk` or `project/rtk`) if both exist. |
+| `rho extensions enable <NAME> [--yes]` | Review and enable an extension. |
+| `rho extensions disable <NAME>` | Disable an extension without deleting its files. |
 | `rho plugins list [--json]` | List discovered Agent Plugin packages (no package code execution). |
 | `rho plugins inspect <NAME> [--json]` | Show one plugin package, components, and diagnostics. |
 | `rho plugins install <SOURCE> [--scope user\|project] [--force]` | Copy a plugin package from a local path, GitHub link, or git URL into a managed root after validation. See [plugins](/integrations/plugins#installing-from-git). |

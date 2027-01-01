@@ -10,16 +10,24 @@ Copy `demo.star` into `~/.rho/extensions/` (`$RHO_HOME/extensions/` if set). Or 
 
 ```sh
 rho extensions list
-rho extensions inspect user/demo
-rho extensions enable user/demo
-rho extensions disable user/demo
+rho extensions inspect demo
+rho extensions enable demo
+rho extensions disable demo
 ```
+
+Use the file or folder name, not the name in the declaration. If both locations contain `demo`, use `user/demo` or `project/demo`.
 
 `list` and `inspect` read declarations without running the scripts. `enable` shows the same overview and asks for confirmation. Without a terminal, inspect the file first and pass `--yes` to confirm. An extension starts disabled. Enabling or disabling takes effect on the next command, even in an open session. Disabling leaves the file in place.
 
 Only the script runs in this version. The overview flags `skills/`, `agents/` and `prompts/` folders as not yet supported. Extensions cannot yet declare MCP servers.
 
 Ask Rho to write or edit a command extension. Its built-in `rho-extension-authoring` skill checks the file and leaves the decision to enable it to you.
+
+## Review extensions in a session
+
+Open `/extensions` to see what the session's machine and project have installed. Select an extension to review its location, version, programs and log folders. Read the file before turning it on. Press Enter on an off extension to see the permissions and confirm, with **No** selected. Press Enter on an enabled extension to turn it off immediately.
+
+If the file changed, press Enter to compare permissions. You can turn on the new version, turn it off to revoke the earlier approval, or press Esc to leave the approval alone. Even a file that no longer parses can have its approval revoked. If the file changes during review, reopen `/extensions` to review it again.
 
 <!-- extension-authoring -->
 
@@ -73,4 +81,4 @@ rho extensions check demo.star --command 'git status' --failed
 
 A worktree Rho creates uses the original project's extensions and approvals. Editing an extension **inside that worktree** does not change what runs there. A separately created Git worktree has its own project root.
 
-User and project approvals cover the exact script you reviewed. Even a code-only edit stops it on the next command. An in-flight command keeps its original version. The next `enable` shows the previous programs and log folders if they changed, or says the permissions are unchanged. Older user approvals covered permissions only: run `rho extensions enable user/demo` once to approve the current file.
+User and project approvals cover the exact script you reviewed. Even a code-only edit stops it on the next command. An in-flight command keeps its original version. The next `enable` shows the previous programs and log folders if they changed, or says the permissions are unchanged. Older user approvals covered permissions only: run `rho extensions enable demo` once to approve the current file.

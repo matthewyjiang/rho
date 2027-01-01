@@ -8,6 +8,7 @@
 //! and per-model prompts,
 //! `rho/skills/*`, the skills and the user's own,
 //! `rho/agents/*`, the agents and the user's agent files,
+//! `rho/extensions/*`, reviewing and approving extensions,
 //! `rho/plugins/*`, the agent plugins and managing them,
 //! `rho/shared/*`, a person's shared settings, and
 //! `rho/sync/*`, copying saved keys to another daemon sealed. The
@@ -31,7 +32,8 @@ use crate::{
 /// The daemon's answers to `rho/config/*`, `rho/model/*`, `rho/mcp/list`,
 /// `rho/mcp/config/*`, `rho/mcp/secret/*`, `rho/mcp/probe`, `rho/mcp/login*`, `rho/hooks/list`, `rho/hooks/file/*`,
 /// `rho/hooks/config/*`, `rho/instructions/file/*`, `rho/prompt_templates/*`,
-/// `rho/model_prompts/*`, `rho/skills/*`, `rho/agents/*`, `rho/plugins/*`, `rho/shared/*`, and `rho/sync/*`, which
+/// `rho/model_prompts/*`, `rho/skills/*`, `rho/agents/*`, `rho/extensions/*`,
+/// `rho/plugins/*`, `rho/shared/*`, and `rho/sync/*`, which
 /// [`crate::Service`] requires. Calls run as [`crate::Service`]'s do: each
 /// in its own task, overlapping within a connection and across
 /// connections. Each method answers [`crate::ErrorCode::MethodNotFound`]
@@ -539,6 +541,22 @@ pub trait SettingsService: Send + Sync {
     ) -> impl Future<Output = Result<AgentsFileDeleteResponse, RpcError>> + Send {
         let _ = params;
         unsupported(AGENTS_FILE_DELETE)
+    }
+
+    /// List extensions on this machine without running them. See [`EXTENSIONS_LIST`].
+    fn list_extensions(
+        &self,
+        _params: ExtensionsListParams,
+    ) -> impl Future<Output = Result<ExtensionsListResponse, RpcError>> + Send {
+        unsupported(EXTENSIONS_LIST)
+    }
+
+    /// Approve only the reviewed revision or revoke approval. See [`EXTENSIONS_SET_ENABLED`].
+    fn set_extension_enabled(
+        &self,
+        _params: ExtensionsSetEnabledParams,
+    ) -> impl Future<Output = Result<ExtensionsListResponse, RpcError>> + Send {
+        unsupported(EXTENSIONS_SET_ENABLED)
     }
 
     /// Answers `rho/plugins/list`: the agent plugins a session would find.

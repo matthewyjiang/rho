@@ -210,6 +210,7 @@ impl App {
                 self.submit_attach_selection(value, commit.terminal()).await;
                 Ok(())
             }
+            PickerAction::Extensions(page) => self.commit_extension(*page, value),
             PickerAction::Mcp(page) => self.commit_mcp_page(*page, value, commit.turn()),
             PickerAction::Dismiss | PickerAction::ViewDiff => Ok(()),
         }
@@ -355,6 +356,7 @@ impl App {
             | PickerAction::InsertSkillCommand
             | PickerAction::RecallPrompt
             | PickerAction::Mcp(_)
+            | PickerAction::Extensions(_)
             | PickerAction::SelectTreeNode
             | PickerAction::CopyOutput
             | PickerAction::SelectRewindCheckpoint

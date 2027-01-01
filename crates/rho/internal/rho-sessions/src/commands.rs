@@ -3,7 +3,9 @@ use thiserror::Error;
 mod availability;
 pub(crate) mod create_agent_turn;
 pub(crate) mod init_turn;
+mod removed;
 pub use availability::{CommandContext, SessionEngine};
+pub use removed::removed_command_notice;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandId {
@@ -46,6 +48,7 @@ pub enum CommandId {
     Limits,
     Machines,
     Export,
+    Extensions,
     Mcp,
     Title,
     Fast,
@@ -259,25 +262,6 @@ const CHANGELOG_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[CommandArgumentCh
     description: "fetch notes for the latest published release",
 }];
 
-/// Commands Rho 3 removed, by name, with the notice typing one shows.
-const REMOVED_COMMANDS: &[(&str, &str)] = &[
-    (
-        "computer",
-        "/computer was removed in Rho 3 along with computer use",
-    ),
-    (
-        "goal",
-        "/goal was removed in Rho 3: state the outcome you want in the prompt instead",
-    ),
-];
-
-/// The notice for `/name` when it is a command Rho 3 removed.
-pub fn removed_command_notice(name: &str) -> Option<&'static str> {
-    REMOVED_COMMANDS
-        .iter()
-        .find_map(|(removed, notice)| removed.eq_ignore_ascii_case(name).then_some(*notice))
-}
-
 // Keep alphabetical by `name` so the slash palette stays sorted as commands are added.
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
@@ -398,6 +382,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         name: "export",
         usage: "/export [path]",
         description: "export the session transcript (html/md/json; default ~/.rho/exports)",
+        argument_choices: &[],
+    },
+    CommandSpec {
+        id: CommandId::Extensions,
+        name: "extensions",
+        usage: "/extensions",
+        description: "Review extensions and turn them on or off",
         argument_choices: &[],
     },
     CommandSpec {

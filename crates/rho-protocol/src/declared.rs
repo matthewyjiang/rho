@@ -270,6 +270,8 @@ const NEEDS_ANSWER: &[&str] = &[
     // its saved key stays, and the next session sends the key there; a
     // forge's names a program the daemon runs.
     CONFIG_TABLE_SET,
+    // An extension may run programs as the user before command approval.
+    EXTENSIONS_SET_ENABLED,
     // A hook runs a command with the user's authority, outside any sandbox,
     // whenever its event fires, so a model must not add one for itself.
     HOOKS_CONFIG_SET,
