@@ -28,6 +28,13 @@ pub const RESUME_NOTE: &str =
      A tool call the restart interrupted may have partly run; check its effects before \
      repeating it.";
 
+/// The instruction Rho saves without an origin after a plan is approved.
+pub const IMPLEMENT_PLAN: &str = "Implement the approved plan now. Follow the plan and verify the changes; the host has switched this session's permission mode.";
+
+pub(crate) fn is_plan_handoff(message: &SemanticMessage<'_>) -> bool {
+    matches!(message, SemanticMessage::User([ContentBlock::Text(text)]) if text == IMPLEMENT_PLAN)
+}
+
 /// Before origins were saved, only this exact user row identified a restart.
 pub(crate) fn is_legacy_restart(message: &SemanticMessage<'_>) -> bool {
     matches!(message, SemanticMessage::User([ContentBlock::Text(text)]) if text == RESUME_NOTE)

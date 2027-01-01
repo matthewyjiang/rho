@@ -91,12 +91,22 @@ impl StoredDisplayMessage {
         match &self.message_origin {
             Some(MessageOrigin::Session { .. }) => TreePromptSource::Agent,
             Some(MessageOrigin::Rho { .. }) => TreePromptSource::Automatic,
-            Some(MessageOrigin::Discord { .. }) => TreePromptSource::Person,
+            Some(MessageOrigin::Discord { messages, .. }) => match messages.last() {
+                Some(asked) if asked.bot => TreePromptSource::Agent,
+                Some(_) => TreePromptSource::Person,
+                None => TreePromptSource::Unknown,
+            },
             Some(_) => TreePromptSource::Unknown,
-            None if crate::session::is_legacy_restart(&self.message.semantic()) => {
-                TreePromptSource::Automatic
+            None => {
+                let message = self.message.semantic();
+                if crate::session::is_legacy_restart(&message)
+                    || crate::session::is_plan_handoff(&message)
+                {
+                    TreePromptSource::Automatic
+                } else {
+                    TreePromptSource::Person
+                }
             }
-            None => TreePromptSource::Person,
         }
     }
 }

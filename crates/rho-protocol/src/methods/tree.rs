@@ -341,9 +341,9 @@ impl TreePrompt {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum TreePromptSource {
-    /// A person, including on Discord, or a prompt saved without an origin.
+    /// A person, including on Discord, or an unmarked prompt not recognized as Rho’s.
     Person,
-    /// Another session sent it.
+    /// Another session or a Discord bot sent it.
     Agent,
     /// Rho wrote it, such as a restart notice.
     Automatic,

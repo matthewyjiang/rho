@@ -5,7 +5,7 @@
 use rho_protocol::{MessageOrigin, RhoNotice};
 use rho_sdk::model::{ContentBlock, SemanticMessage};
 
-use crate::{app::session_runtime::IMPLEMENT_PLAN, session::tree::ProjectedMessage};
+use crate::session::tree::ProjectedMessage;
 
 pub use crate::session::RESUME_NOTE;
 
@@ -84,7 +84,7 @@ pub(super) fn persons_blocks(row: &ProjectedMessage) -> Option<&[ContentBlock]> 
     let message = row.message.semantic();
     let theirs = row.in_turn && replayed_origin(&message, row.message_origin.as_ref()).is_none();
     match message {
-        SemanticMessage::User([ContentBlock::Text(text)]) if text == IMPLEMENT_PLAN => None,
+        _ if crate::session::is_plan_handoff(&message) => None,
         SemanticMessage::User(blocks) => theirs.then_some(blocks),
         _ => None,
     }
