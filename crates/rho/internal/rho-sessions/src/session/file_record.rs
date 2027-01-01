@@ -35,7 +35,7 @@ pub(super) fn summarize_session_file_with_tree(
     // Before the read: after an append during it, the record then looks older
     // than the file and is read again, instead of passing for current.
     let stats = session_file_stats(path);
-    let tree = super::tree::SessionTree::load(path)?;
+    let tree = super::tree::SessionTree::load_indexed(path)?;
     #[cfg(test)]
     AFTER_READ.with(|hook| {
         if let Some(hook) = hook.take() {

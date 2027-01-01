@@ -284,7 +284,7 @@ impl SessionStore {
 
 impl ResolvedSession {
     pub(super) fn tree(&self) -> anyhow::Result<super::tree::SessionTree> {
-        super::tree::SessionTree::load(&self.path)
+        super::tree::SessionTree::load_indexed(&self.path)
     }
     pub(super) fn summary_with_tree(
         &self,
