@@ -350,14 +350,18 @@ fn write_file_in(root: &SecureDirectory, relative: &Path, bytes: &[u8]) -> Workf
 /// replaced by a symlink after `path` was resolved fails the read instead of
 /// being followed.
 pub fn read_resolved_utf8(path: &Path) -> WorkflowResult<String> {
+    let mut contents = String::new();
+    open_resolved_file(path)?.read_to_string(&mut contents)?;
+    Ok(contents)
+}
+
+/// Like [`read_resolved_utf8`], but the caller can bound the read.
+pub fn open_resolved_file(path: &Path) -> WorkflowResult<File> {
     let root = canonical_root(path);
     let relative = path
         .strip_prefix(root)
         .map_err(|_| identity_drift(path, "cannot select a filesystem root"))?;
-    let mut file = open_beneath(root, relative, FrozenPathKind::File)?;
-    let mut contents = String::new();
-    file.read_to_string(&mut contents)?;
-    Ok(contents)
+    open_beneath(root, relative, FrozenPathKind::File)
 }
 
 pub(crate) fn read_source_beneath(

@@ -19,6 +19,8 @@ use starlark::{
     },
 };
 use std::{
+    cell::OnceCell,
+    path::PathBuf,
     sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
@@ -38,6 +40,27 @@ struct Call {
     script: Arc<Loaded>,
     deadline: Instant,
     result: Option<CommandResult>,
+    log: OnceCell<Log>,
+}
+
+struct Log {
+    root: PathBuf,
+    directory: String,
+    records: String,
+}
+
+impl Call {
+    fn check(&self) -> Result<()> {
+        ensure!(
+            !self.input.cancellation.is_cancelled(),
+            "extension cancelled"
+        );
+        ensure!(
+            Instant::now() < self.deadline,
+            "extension exceeded its {DEADLINE:?} deadline"
+        );
+        Ok(())
+    }
 }
 
 fn guest<'a>(eval: &'a Evaluator<'_, '_, '_>) -> Result<&'a Call> {
@@ -71,11 +94,18 @@ fn api(builder: &mut GlobalsBuilder) {
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
         let call = guest(eval)?;
+        call.check()?;
         let argv = ListRef::from_value(argv)
             .context("run needs an argument list")?
             .iter()
             .map(|arg| arg.unpack_str().context("expected a string argument"))
             .collect::<Result<Vec<_>>>()?;
+        let bytes = argv.iter().map(|arg| arg.len() + 1).sum::<usize>();
+        let limit = EngineLimits::default().max_heap_bytes;
+        ensure!(
+            bytes <= limit,
+            "helper arguments exceed {limit} bytes: requested {bytes}"
+        );
         let program = argv.first().context("missing program name")?;
         ensure!(
             call.script
@@ -123,7 +153,16 @@ fn api(builder: &mut GlobalsBuilder) {
             text.push_str(&to_json_text(value, limit.saturating_sub(text.len()))?);
             text.push('\n');
         }
-        log::append(&root, directory, &text)?;
+        ensure!(
+            call.log
+                .set(Log {
+                    root,
+                    directory: directory.to_owned(),
+                    records: text
+                })
+                .is_ok(),
+            "append_log takes all records in one call"
+        );
         Ok(NoneType)
     }
 }
@@ -158,6 +197,7 @@ impl Loaded {
         text: &str,
         changed: bool,
         result: Option<CommandResult>,
+        deadline: Instant,
     ) -> Result<Option<String>> {
         let (name, expected) = if result.is_some() {
             ("after_command", "note")
@@ -170,10 +210,12 @@ impl Loaded {
         let call = Call {
             input,
             script: self.clone(),
-            deadline: Instant::now() + DEADLINE,
+            deadline,
             result,
+            log: OnceCell::new(),
         };
-        Module::with_temp_heap(|module| {
+        call.check()?;
+        let reply = Module::with_temp_heap(|module| -> Result<_> {
             let mut eval = Evaluator::new(&module);
             bound(&mut eval)?;
             eval.extra = Some(&call);
@@ -208,6 +250,12 @@ impl Loaded {
             let value = eval
                 .eval_function(h.access_owned_frozen_value(&function), &args, &[])
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
+            let limit = EngineLimits::default().max_heap_bytes;
+            let peak = h.peak_allocated_bytes();
+            ensure!(
+                peak <= limit,
+                "extension heap exceeded {limit} bytes: used {peak}"
+            );
             if value.is_none() {
                 return Ok(None);
             }
@@ -226,6 +274,11 @@ impl Loaded {
                 "invalid {expected} text"
             );
             Ok(Some(text.to_owned()))
-        })
+        })?;
+        call.check()?;
+        if let Some(log) = call.log.get() {
+            log::append(&log.root, &log.directory, &log.records)?;
+        }
+        Ok(reply)
     }
 }

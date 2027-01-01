@@ -129,6 +129,7 @@ const docsSidebar: Group[] = [
           { label: 'Host reference', link: '/integrations/acp/reference' },
         ],
       },
+      { label: 'Experimental extensions', link: '/integrations/extensions' },
       { label: 'Agent Plugins', link: '/integrations/plugins' },
       { label: 'Grok Bot', link: '/integrations/grok-bot' },
       { label: 'Community', link: '/integrations/community' },

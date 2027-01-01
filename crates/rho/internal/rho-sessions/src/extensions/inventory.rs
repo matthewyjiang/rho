@@ -8,7 +8,7 @@ use starlark::syntax::{AstModule, Dialect};
 use std::{
     collections::BTreeMap,
     fs,
-    io::ErrorKind,
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -21,7 +21,7 @@ pub enum Status {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Scope {
+enum Scope {
     User,
     Project,
 }
@@ -52,7 +52,7 @@ pub(super) fn inspect(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
             entry.status = Status::Changed;
         }
         match entry.read() {
-            Ok((_, digest, definition)) => {
+            Ok((digest, definition)) => {
                 if entry.approved(&digest, &definition)? {
                     entry.status = Status::Enabled;
                 }
@@ -68,7 +68,7 @@ pub(super) fn inspect(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
 pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
     if enabled {
         let reviewed = entry.reviewed.context("invalid extension")?;
-        let (_, digest, definition) = entry.read()?;
+        let (digest, definition) = entry.read()?;
         ensure!(
             digest == reviewed,
             "the extension changed while you were reviewing it; run the command again"
@@ -97,19 +97,44 @@ impl Entry {
     fn approved(&self, digest: &[u8; 32], definition: &Definition) -> Result<bool> {
         Ok(fs::read(&self.grant).ok().as_ref() == Some(&self.permissions(digest, definition)?))
     }
-    fn read(&self) -> Result<(AstModule, [u8; 32], Definition)> {
-        let source = rho_workflow::read_resolved_utf8(&self.path)?;
-        let digest = Sha256::digest(source.as_bytes()).into();
+    pub(super) fn source(&self) -> Result<String> {
+        let limit = crate::starlark_limits::EngineLimits::default().max_heap_bytes;
+        let mut source = String::new();
+        rho_workflow::open_resolved_file(&self.path)?
+            .take(limit as u64 + 1)
+            .read_to_string(&mut source)?;
+        ensure!(
+            source.len() <= limit,
+            "extension source exceeds {limit} bytes (at least {} bytes)",
+            source.len()
+        );
+        Ok(source)
+    }
+    fn parse(&self, source: String) -> Result<(AstModule, Definition)> {
         let ast = AstModule::parse(&self.path.to_string_lossy(), source, &Dialect::Standard)
             .map_err(|error| anyhow::anyhow!("{error}"))?;
         let definition = Definition::read(&ast)?;
-        Ok((ast, digest, definition))
+        Ok((ast, definition))
     }
-    pub(super) fn approved_module(&self) -> Result<Option<(AstModule, Definition)>> {
-        let (ast, digest, definition) = self.read()?;
-        Ok(self
-            .approved(&digest, &definition)?
-            .then_some((ast, definition)))
+    fn read(&self) -> Result<([u8; 32], Definition)> {
+        let source = self.source()?;
+        let digest = Sha256::digest(source.as_bytes()).into();
+        Ok((digest, self.parse(source)?.1))
+    }
+    pub(super) fn approved_module(
+        &self,
+        source: String,
+        digest: &[u8; 32],
+    ) -> Result<Option<super::Loaded>> {
+        let grant = fs::read(&self.grant)?;
+        if matches!(self.scope, Scope::Project) && grant.as_slice() != digest {
+            return Ok(None);
+        }
+        let (ast, definition) = self.parse(source)?;
+        if grant != self.permissions(digest, &definition)? {
+            return Ok(None);
+        }
+        super::Loaded::load(ast, definition).map(Some)
     }
 }
 

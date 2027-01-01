@@ -13,12 +13,13 @@ pub use inventory::{inventory, set_enabled, Entry, Status};
 use rho_tools::{
     AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, Once, Weak},
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 
 pub(crate) fn for_session(cwd: &Path) -> Option<Arc<dyn CommandHooks>> {
@@ -35,12 +36,14 @@ pub(crate) fn for_session(cwd: &Path) -> Option<Arc<dyn CommandHooks>> {
 
 struct Source {
     entry: Entry,
-    current: Arc<Mutex<Option<Version>>>,
+    current: Arc<Cache>,
     warned: Once,
 }
+type Cache = Mutex<Option<Version>>;
 type Stamp = (SystemTime, u64);
 struct Version {
     stamp: [Stamp; 2],
+    digest: [u8; 32],
     script: Result<Option<Arc<Loaded>>, String>,
 }
 fn stamp(path: &Path) -> Result<Stamp> {
@@ -51,7 +54,7 @@ fn stamp(path: &Path) -> Result<Stamp> {
 
 impl Source {
     fn shared(entry: Entry) -> Arc<Self> {
-        static FILES: LazyLock<Mutex<HashMap<PathBuf, Weak<Mutex<Option<Version>>>>>> =
+        static FILES: LazyLock<Mutex<HashMap<PathBuf, Weak<Cache>>>> =
             LazyLock::new(Default::default);
         let mut files = FILES
             .lock()
@@ -77,16 +80,25 @@ impl Source {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let stamp = [stamp(&self.entry.path)?, stamp(&self.entry.grant)?];
         if current.as_ref().is_none_or(|v| v.stamp != stamp) {
-            let script = self
-                .entry
-                .approved_module()
-                .and_then(|module| {
-                    module
-                        .map(|(ast, definition)| Loaded::load(ast, definition).map(Arc::new))
-                        .transpose()
-                })
-                .map_err(|error| error.to_string());
-            *current = Some(Version { stamp, script });
+            let source = self.entry.source()?;
+            let digest = Sha256::digest(source.as_bytes()).into();
+            if let Some(previous) = current
+                .as_mut()
+                .filter(|v| v.stamp[1] == stamp[1] && v.digest == digest)
+            {
+                previous.stamp = stamp;
+            } else {
+                let script = self
+                    .entry
+                    .approved_module(source, &digest)
+                    .map(|loaded| loaded.map(Arc::new))
+                    .map_err(|e| e.to_string());
+                *current = Some(Version {
+                    stamp,
+                    digest,
+                    script,
+                });
+            }
         }
         current
             .as_ref()
@@ -95,12 +107,13 @@ impl Source {
             .clone()
             .map_err(anyhow::Error::msg)
     }
+
     fn warn(&self, notices: &Mutex<Vec<String>>, error: Option<anyhow::Error>) {
-        self.warned.call_once(||{
-            let id=self.entry.id.escape_debug();
-            let message=match error {
-                Some(error)=>format!("extension {id} skipped: {}",error.to_string().escape_debug()),
-                None=>format!("extension {id} is off because it changed since you enabled it; run `rho extensions enable {id}` to review it"),
+        self.warned.call_once(|| {
+            let id = self.entry.id.escape_debug();
+            let message = match error {
+                Some(error) => format!("extension {id} skipped: {}", error.to_string().escape_debug()),
+                None => format!("extension {id} is off because it changed since you enabled it; run `rho extensions enable {id}` to review it"),
             };
             notices.lock().unwrap().push(message);
         });
@@ -121,9 +134,10 @@ struct Completion {
 }
 
 async fn bounded<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T> + Send + 'static,
+    work: impl FnOnce(Instant) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let job = tokio::task::spawn_blocking(work);
+    let deadline = Instant::now() + DEADLINE;
+    let job = tokio::task::spawn_blocking(move || work(deadline));
     match tokio::time::timeout(DEADLINE, job).await {
         Ok(result) => result?,
         Err(_) => anyhow::bail!("extension exceeded its {DEADLINE:?} deadline"),
@@ -146,11 +160,13 @@ impl CommandHooks for Extensions {
                 let file = source.clone();
                 let input = completion.input.clone();
                 let command = completion.text.clone();
-                let result = bounded(move || {
+                let result = bounded(move |deadline| {
                     let Some(script) = file.load()? else {
                         return Ok(None);
                     };
-                    let change = script.invoke(input, &command, /*changed*/ false, None)?;
+                    let change = script.invoke(
+                        input, &command, /*changed*/ false, /*result*/ None, deadline,
+                    )?;
                     Ok(Some((script, change)))
                 })
                 .await;
@@ -184,7 +200,11 @@ impl AfterCommand for Completion {
                 let changed = pin.changed;
                 let text = self.text.clone();
                 let input = self.input.clone();
-                match bounded(move || script.invoke(input, &text, changed, Some(result))).await {
+                match bounded(move |deadline| {
+                    script.invoke(input, &text, changed, Some(result), deadline)
+                })
+                .await
+                {
                     Ok(Some(note)) => notes.push(note),
                     Ok(None) => {}
                     Err(error) => pin.source.warn(&self.notices, Some(error)),

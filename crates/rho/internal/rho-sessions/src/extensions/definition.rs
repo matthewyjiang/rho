@@ -8,7 +8,7 @@ use starlark::syntax::{
     AstModule,
 };
 
-#[derive(Default, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Default)]
 pub struct Definition {
     pub api: String,
     pub name: String,

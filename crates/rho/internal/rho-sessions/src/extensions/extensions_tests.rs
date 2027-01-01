@@ -156,3 +156,67 @@ async fn codemode_authorizes_the_pinned_rewrite_and_denies_the_original() {
         "approved"
     );
 }
+
+// Covers: a user code edit needs no restart, but it cannot add authority;
+// a broken script must neither veto a command nor lose other scripts' changes.
+// Owner: extension chain and per-call result validation.
+#[tokio::test]
+async fn user_reload_preserves_the_last_valid_command_not_stale_authority() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let folder = home.join("extensions");
+    fs::create_dir(&folder).unwrap();
+    let file = folder.join("b.star");
+    fs::write(
+        folder.join("a.star"),
+        format!("{HEADER}def before_command(cmd):\n    return change('printf first')\n"),
+    )
+    .unwrap();
+    let rewrite = "def before_command(cmd):\n    return change(cmd.text + '-second')\n";
+    fs::write(&file, format!("{HEADER}{rewrite}")).unwrap();
+    for entry in inventory::inspect(&home, &home).unwrap() {
+        set_enabled(&entry, /*enabled*/ true).unwrap();
+    }
+    let host = ToolHost::builder()
+        .workspace(Workspace::new(&home).unwrap())
+        .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+        .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
+            Extensions(inventory::active(&home, &home).unwrap()),
+        ))))
+        .build()
+        .unwrap();
+    let invoke = || {
+        host.invoke(ToolHostCall::new(
+            "bash",
+            json!({"command":"printf original"}),
+        ))
+    };
+    for (body,expected) in [
+        (rewrite,"first-second"),
+        ("def before_command(cmd):\n    return note('wrong phase')", "first"),
+        ("def before_command(cmd):\n    return run(['not-declared'], timeout = 1)", "first"),
+        ("def before_command(cmd):\n    for i in range(10000000):\n        pass\n    return change('false')", "first"),
+        ("def before_command(cmd):\n    return change('printf third')", "third"),
+    ]{
+        fs::write(&file,format!("{HEADER}{body}")).unwrap();
+        assert_eq!(invoke().await.unwrap().process_result().unwrap().stdout(),expected);
+    }
+    for permission in ["runs=['printf']", "writes=['~/logs']"] {
+        fs::write(
+            &file,
+            format!(
+                "{}{rewrite}",
+                HEADER.replace(')', &format!(", {permission})"))
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            invoke().await.unwrap().process_result().unwrap().stdout(),
+            "first"
+        );
+        assert_eq!(
+            inventory::inspect(&home, &home).unwrap()[1].status,
+            Status::Changed
+        );
+    }
+}
