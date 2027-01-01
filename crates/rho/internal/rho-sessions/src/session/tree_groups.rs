@@ -21,7 +21,9 @@ pub(in crate::session::tree) enum Link {
         id: String,
         newer: usize,
     },
-    Image,
+    Image {
+        id: String,
+    },
 }
 
 pub(in crate::session::tree) fn links(
@@ -40,12 +42,10 @@ pub(in crate::session::tree) fn links(
         }
         let blocks = match &row.message {
             Message::AbortedAssistant(assistant) => &assistant.content[..],
-            Message::User(blocks)
-                if blocks
-                    .iter()
-                    .any(|block| matches!(block, ContentBlock::Image(_))) =>
-            {
-                links.push(Link::Image);
+            Message::User(_) => {
+                if let Some(id) = rho_sdk::model::legacy_tool_image_call_id(&row.message) {
+                    links.push(Link::Image { id });
+                }
                 continue;
             }
             message => message.completed_assistant_content().unwrap_or_default(),
@@ -69,6 +69,7 @@ pub(in crate::session::tree) fn links(
 fn cuts(nodes: &[DisplayNode]) -> Vec<usize> {
     let mut cuts = Vec::new();
     let mut calls = HashMap::new();
+    let mut last_result = HashMap::new();
     let mut results: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut last_end = None;
     let last_visible = nodes.iter().rposition(|node| node.visible);
@@ -89,6 +90,7 @@ fn cuts(nodes: &[DisplayNode]) -> Vec<usize> {
                     if let Some((before, _)) = calls.insert(id.as_str(), (at, true)) {
                         join(before);
                     }
+                    last_result.insert(id.as_str(), at);
                     if *finished {
                         results.entry(id).or_default().push(at);
                     }
@@ -102,9 +104,9 @@ fn cuts(nodes: &[DisplayNode]) -> Vec<usize> {
                     }
                 }
                 // A legacy tool image can be folded into an earlier result.
-                Link::Image => {
-                    if !results.is_empty() {
-                        join(0);
+                Link::Image { id } => {
+                    if let Some(&owner) = last_result.get(id.as_str()) {
+                        join(owner);
                     }
                 }
             }
@@ -152,3 +154,7 @@ impl DisplayPlan {
             })
     }
 }
+
+#[cfg(test)]
+#[path = "tree_groups_tests.rs"]
+mod tests;

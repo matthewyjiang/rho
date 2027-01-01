@@ -25,7 +25,7 @@ mod stop_reason;
 mod wire;
 
 pub use compaction_summary::CompactionSummary;
-pub use legacy_tool_images::attach_legacy_tool_images;
+pub use legacy_tool_images::{attach_legacy_tool_images, legacy_tool_image_call_id};
 pub use message_time::MessageTime;
 pub use provider_context::{ProviderContextBlock, ReplayScope};
 pub(crate) use reasoning_shift::record as record_reasoning_shift;
