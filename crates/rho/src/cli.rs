@@ -19,9 +19,10 @@ mod mcp;
 #[path = "cli_triggers.rs"]
 mod triggers;
 
+pub(crate) use bot::{in_terminal as bot_terminal, BotLooks, Target as BotTarget};
 pub use bot::{
-    BotApprovalName, BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotModeName,
-    BotServiceName,
+    BotApprovalName, BotArgs, BotChannelCommand, BotCommand, BotFaceName, BotLevelName,
+    BotModeName, BotServiceName,
 };
 pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
@@ -452,21 +453,8 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
         #[arg(long)]
         json: bool,
     },
-    /// Talk to your bot, and set it up: people can also @ it in a Discord
-    /// channel.
-    ///
-    /// Without a subcommand, lists your bots.
-    #[command(hide = true)]
-    Bot {
-        /// Choose a bot by the exact ID from `rho bot list`.
-        #[arg(long)]
-        id: Option<String>,
-        #[command(subcommand)]
-        command: Option<BotCommand>,
-        /// Print the bots as one JSON document instead of text.
-        #[arg(long, global = true)]
-        json: bool,
-    },
+    /// Talk to a bot or change its settings.
+    Bot(BotArgs),
     /// Check programs that connect a source control forge to rho.
     Forge {
         #[command(subcommand)]
@@ -864,13 +852,7 @@ impl Cli {
     }
 
     pub(crate) fn opens_bot_chat(&self) -> bool {
-        matches!(
-            self.command,
-            Some(Command::Bot {
-                command: Some(BotCommand::Chat),
-                ..
-            })
-        )
+        matches!(&self.command, Some(Command::Bot(args)) if args.opens_chat())
     }
 }
 

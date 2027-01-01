@@ -201,6 +201,7 @@ mod pending_input;
 mod permission_mode;
 mod persistent_command;
 mod picker;
+pub use picker::standalone::{pick_config, ConfigChoice};
 mod picker_actions;
 mod pointer_actions;
 mod process_panel;
