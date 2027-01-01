@@ -9,7 +9,7 @@ use crate::{
     session::{Session, TreeReader},
 };
 use rho_protocol::SessionEvent;
-use rho_sdk::model::{Message, ToolResult};
+use rho_sdk::model::{AbortedAssistant, Message, ToolResult};
 
 // Covers: a page beginning after an earlier call must keep the ids and joined
 // results of a full attach. A replacement row must not appear under an old id,
@@ -101,7 +101,13 @@ fn each_cold_page_matches_the_attached_turn_and_survives_a_changed_record() -> a
 fn unfinished_calls_close_after_the_last_group() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let session = Session::create_in_root(dir.path(), dir.path())?;
-    session.append_message(&Message::Assistant(vec![call_block("a")].into()))?;
+    session.append_message(&Message::AbortedAssistant(
+        AbortedAssistant {
+            content: vec![call_block("a")],
+            ..Default::default()
+        }
+        .into(),
+    ))?;
     session.append_message(&Message::assistant_text("later reply"))?;
     let mut first = TreeReader::of(&session).feed_rows(/*after*/ None)?;
     let tools = NoTools::new();
