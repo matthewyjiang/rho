@@ -311,6 +311,15 @@ fn a_reaction_stands_under_the_message_that_asked() {
     );
 }
 
+// Alignment is checked in the PTY. Keep the blank rows here: they separate
+// messages, but must not split a reaction or quote from its message.
+fn message_lines(app: &App, entries: &[Entry]) -> Vec<String> {
+    lines(app, entries)
+        .into_iter()
+        .map(|line| line.trim_start().to_owned())
+        .collect()
+}
+
 // Covers: duplicate marks, a quote wrapping into the reply and losing a reaction to an unloaded post.
 // Owner: tui bot talk
 #[test]
@@ -340,16 +349,8 @@ fn marks_stay_with_the_post_and_quotes_with_the_reply() {
         PromptAbout::reply(post.clone(), AboutAuthor::Bot, "Ready?\nAll set."),
     );
     assert_eq!(
-        lines(&app, app.history.entries()),
-        [
-            " Pip",
-            "   Ready?",
-            "   You 🎉",
-            "",
-            " │ Ready? All set.",
-            " Go ahead.",
-            ""
-        ]
+        message_lines(&app, app.history.entries()),
+        ["Ready?", "🎉", "", "│ Ready? All set.", "Go ahead.", ""]
     );
     app.show_about(
         "Took back 🎉".into(),
@@ -367,17 +368,15 @@ fn marks_stay_with_the_post_and_quotes_with_the_reply() {
     );
     app.insert_reaction(said("Pip", "👌", Speaker::Reaction));
     assert_eq!(
-        lines(&app, app.history.entries()),
+        message_lines(&app, app.history.entries()),
         [
-            " Pip",
-            "   Ready?",
+            "Ready?",
             "",
-            " │ Ready? All set.",
-            " Go ahead.",
+            "│ Ready? All set.",
+            "Go ahead.",
+            "👌",
             "",
-            "   👌 Pip",
-            "",
-            " 👍 to an earlier message",
+            "👍 to an earlier message",
             ""
         ]
     );
@@ -400,27 +399,25 @@ fn only_the_details_show_the_work() {
         Entry::Said(said("Pip", "The docs again", Speaker::Unsent)),
         Entry::Error("no network".into()),
     ];
-    let lines = |app: &App| lines(app, &entries);
+    let lines = |app: &App| message_lines(app, &entries);
     let messages = lines(&app);
     assert_eq!(
         messages,
         [
-            " what's left?",
+            "what's left?",
             "",
-            " john",
-            "   in **bold**",
+            "john",
+            "in **bold**",
             "",
-            "   👍 Pip",
+            "👍",
             "",
-            " Pip",
-            "   Only the docs.",
+            "Only the docs.",
             "",
-            " Pip",
-            "   The docs again",
-            "   not sent as a message",
+            "The docs again",
+            "not sent as a message",
             "",
-            " error: no network",
-            "",
+            "error: no network",
+            ""
         ]
     );
     assert!(app.toggle_bot_details());
@@ -428,8 +425,8 @@ fn only_the_details_show_the_work() {
     let again = details
         .iter()
         .filter(|line| line.contains("The docs again"));
-    assert_eq!(again.collect::<Vec<_>>(), [" The docs again"]);
-    assert!(details.contains(&" hmm".to_owned()), "{details:?}");
+    assert_eq!(again.collect::<Vec<_>>(), ["The docs again"]);
+    assert!(details.contains(&"hmm".to_owned()), "{details:?}");
     assert!(app.toggle_bot_details());
     assert_eq!(lines(&app), messages);
 }
