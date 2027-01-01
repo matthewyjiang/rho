@@ -1053,19 +1053,37 @@ fn context_window_rejections_map_to_context_overflow() {
     }
 }
 
+// Covers: a hard quota must not schedule retries, even with a Retry-After header.
+// Owner: provider error classification at the SDK boundary.
 #[test]
-fn rate_limit_http_errors_carry_retry_after() {
-    use std::time::Duration;
-
-    let converted = provider_error_from_model_error(ModelError::HttpStatus {
-        status: StatusCode::TOO_MANY_REQUESTS,
-        body: "slow down".into(),
-        retry_after: Some(Duration::from_secs(45)),
-    });
-
-    assert_eq!(converted.kind(), ProviderErrorKind::RateLimit);
-    assert_eq!(converted.retry_after(), Some(Duration::from_secs(45)));
-    assert_eq!(converted.diagnostic(), Some("slow down"));
+fn only_temporary_rate_limits_carry_retry_after() {
+    let delay = std::time::Duration::from_secs(45);
+    for (body, retry_after) in [
+        ("slow down", Some(delay)),
+        (
+            r#"{"error":{"code":"rate_limit_exceeded","message":"not insufficient_quota"}}"#,
+            Some(delay),
+        ),
+        (
+            r#"{"error":{"code":"insufficient_quota","message":"account details"}}"#,
+            None,
+        ),
+        (
+            r#"{"error":{"type":"insufficient_quota","code":429}}"#,
+            None,
+        ),
+    ] {
+        let converted = provider_error_from_model_error(ModelError::HttpStatus {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            body: body.into(),
+            retry_after: Some(delay),
+        });
+        assert_eq!(converted.kind(), ProviderErrorKind::RateLimit);
+        assert_eq!(converted.is_retryable(), retry_after.is_some(), "{body}");
+        assert_eq!(converted.retry_after(), retry_after);
+        assert_eq!(converted.diagnostic(), Some(body));
+        assert!(!converted.message().contains("account details"));
+    }
 }
 
 // Covers: an answer that ended early says why in plain words, and free text in

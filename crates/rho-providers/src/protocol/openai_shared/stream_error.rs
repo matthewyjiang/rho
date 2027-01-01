@@ -17,6 +17,9 @@ pub(super) fn error_fields(event: &Value, fallback: (&str, &str)) -> (String, St
     // useful than llama.cpp's `exceed_context_size_error` alongside it.
     let kind = error["type"].as_str().filter(|s| !s.is_empty());
     let code = match (code, kind) {
+        _ if crate::protocol::reports_insufficient_quota(event) => {
+            crate::protocol::INSUFFICIENT_QUOTA.to_owned()
+        }
         (Some(code), Some(kind)) if code == "400" => kind.to_owned(),
         (Some(code), _) => code,
         (None, kind) => kind.unwrap_or(fallback.0).to_owned(),

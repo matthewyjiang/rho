@@ -264,9 +264,11 @@ pub(crate) fn handle_anthropic_stream_line(
                 .and_then(|error| error.get("message"))
                 .and_then(|message| message.as_str())
                 .unwrap_or("Anthropic stream returned an error");
-            let error_type = error
-                .and_then(|error| error.get("type"))
-                .and_then(|error_type| error_type.as_str());
+            let error_type = if crate::protocol::reports_insufficient_quota(&value) {
+                Some(crate::protocol::INSUFFICIENT_QUOTA)
+            } else {
+                value["error"]["type"].as_str()
+            };
             return Err(match error_type {
                 Some(error_type) => ModelError::ProviderReported {
                     kind: anthropic_error_kind(error_type),

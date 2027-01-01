@@ -396,6 +396,11 @@ fn chat_interrupted_tool_call_is_not_executable() {
         ),
         (Some(json!({"type":"error","code":429})), RateLimit, true),
         (
+            Some(json!({"error":{"type":"insufficient_quota","code":429}})),
+            RateLimit,
+            false,
+        ),
+        (
             Some(json!({"error":{"code":400,"type":"exceed_context_size_error"}})),
             ContextOverflow,
             false,

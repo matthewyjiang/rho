@@ -43,7 +43,7 @@ content-length: 328
 content-type: application/json
 host: bedrock-runtime.us-west-2.amazonaws.com
 {"model":"us.anthropic.claude-sonnet-4-5-20250929-v1:0","max_tokens":4096,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":3072},"stream":true}
-=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+=> {"kind":"RateLimit","message":"provider quota exhausted; check your plan or billing","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":false,"retry_after":null,"status":429}
 
 == aws-bedrock/aws-bedrock-api-key us.anthropic.claude-sonnet-4-5-20250929-v1:0 Overflow ==
 POST https://bedrock-runtime.us-west-2.amazonaws.com/anthropic/v1/messages

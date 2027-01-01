@@ -96,6 +96,18 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
             Retryability::Retryable,
         )
         .with_diagnostic(sanitize_diagnostic(&format!("{error_type}: {message}"))),
+        ModelError::HttpStatus { status, body, .. }
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                && serde_json::from_str(&body)
+                    .is_ok_and(|event| crate::protocol::reports_insufficient_quota(&event)) =>
+        {
+            quota_exhausted(&body).with_http_status(status.as_u16())
+        }
+        ModelError::ProviderReported { error_type, message, .. }
+            if error_type == crate::protocol::INSUFFICIENT_QUOTA =>
+        {
+            quota_exhausted(&format!("{error_type}: {message}"))
+        }
         ModelError::ProviderReported {
             error_type,
             message,
@@ -228,6 +240,15 @@ pub fn persistent_timeout() -> ProviderError {
         "persistent reasoning reached its deadline (up to 24 hours); send a message to continue",
         Retryability::Permanent,
     )
+}
+
+fn quota_exhausted(diagnostic: &str) -> ProviderError {
+    ProviderError::new(
+        ProviderErrorKind::RateLimit,
+        "provider quota exhausted; check your plan or billing",
+        Retryability::Permanent,
+    )
+    .with_diagnostic(sanitize_diagnostic(diagnostic))
 }
 
 fn context_overflow_error(diagnostic: &str) -> ProviderError {
