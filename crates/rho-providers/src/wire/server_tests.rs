@@ -52,10 +52,16 @@ impl Server {
         .unwrap();
         let key = PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
         let der = cert.cert.der();
-        let config = rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(vec![der.clone()], key.into())
-            .unwrap();
+        let config = rustls::ServerConfig::builder_with_provider(
+            rustls::crypto::CryptoProvider::get_default()
+                .unwrap()
+                .clone(),
+        )
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![der.clone()], key.into())
+        .unwrap();
         PROXY
             .set((
                 reqwest::Proxy::all(format!("http://{addr}")).unwrap(),

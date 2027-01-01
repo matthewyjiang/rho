@@ -55,6 +55,14 @@ async fn provider_wire() {
     crate::set_rho_version("0.0.0").unwrap();
     super::ensure_rustls_ring_provider();
     let _cache = ModelsDevCacheDirGuard::new(dir.path().into());
+    crate::model::provider_models::set_provider_models_cache_dir_for_tests(Some(dir.path().into()));
+    crate::model::provider_models::write_cached_provider_model_raw_json_for_tests(
+        "anthropic",
+        "claude-sonnet-4-5",
+        "Claude Sonnet 4.5",
+        &json!({"thinking":{"supported":true,"types":{"enabled":{"supported":true}}}}),
+    )
+    .unwrap();
     register_aws_cli(Arc::new(ScriptedCli(|_: &AwsCliRun| {
         Ok(AwsCliOutput::new(Some(0),br#"{"Version":1,"AccessKeyId":"AKIDTEST","SecretAccessKey":"fixture","SessionToken":"<session>"}"#.to_vec(),b""))
     })));
@@ -105,11 +113,15 @@ async fn provider_wire() {
 fn credentials(auth: AuthMode) -> ApplicationCredentialSource {
     let store = Arc::new(MemoryCredentialStore::default());
     let token = format!("<{}>", auth.id);
-    let saved=match auth.auth_kind {
+    let saved = match auth.auth_kind {
  ProviderAuthKind::ApiKey{..}|ProviderAuthKind::BearerCredential{..}=>Some(token),
  ProviderAuthKind::CodexOAuth{..}=>Some(json!({"access_token":token,"account_id":"account"}).to_string()),
- ProviderAuthKind::GithubCopilotDevice{..}=>Some(json!({"github_access_token":"<github>","copilot_token":token,"copilot_expires_at_unix":i64::MAX}).to_string()),
- ProviderAuthKind::MetaOAuth{..}=>Some(json!({"identity_token":"<identity>","api_key":token,"api_key_expires_at_unix":i64::MAX}).to_string()),
+ ProviderAuthKind::GithubCopilotDevice{..}=>Some(json!({
+    "github_access_token":"<github>", "copilot_token":token, "copilot_expires_at_unix":i64::MAX
+ }).to_string()),
+ ProviderAuthKind::MetaOAuth{..}=>Some(json!({
+    "identity_token":"<identity>", "api_key":token, "api_key_expires_at_unix":i64::MAX
+ }).to_string()),
  ProviderAuthKind::KimiOAuth{..}|ProviderAuthKind::XaiOAuth{..}=>Some(json!({"access_token":token}).to_string()),
  ProviderAuthKind::OllamaDeviceKey{..}=>{OllamaDeviceKey::load_or_create_default(store.as_ref()).unwrap();credentials::sign_in_ollama_device(store.as_ref()).unwrap();None},
  ProviderAuthKind::None|ProviderAuthKind::AwsCli{..}=>None,
@@ -297,14 +309,15 @@ async fn turn(
         }
         events
     };
-    let (result, events) = tokio::join!(call, events);
+    let (result, mut events) = tokio::join!(call, events);
     let result = match result {
         Ok(ModelResponse::Assistant(blocks)) => json!({"assistant":blocks}),
         Err(e) => {
             json!({"kind":format!("{:?}",e.kind()),"message":e.message(),"detail":e.diagnostic(),"retryable":e.is_retryable(),"retry_after":e.retry_after(),"status":e.http_status()})
         }
     };
-    format!("{}\n{result}", events.join("\n"))
+    events.push(result.to_string());
+    events.join("\n")
 }
 fn history(case: Case) -> Vec<Message> {
     let mut messages = vec![
