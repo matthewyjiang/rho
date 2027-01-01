@@ -43,6 +43,9 @@ pub(super) use super::layout::{
 
 #[path = "header_upgrade.rs"]
 mod header_upgrade;
+#[cfg(test)]
+#[path = "header_upgrade_tests.rs"]
+mod header_upgrade_tests;
 
 /// Oldest session version this binary opens: the first whose files hold only
 /// explicit tree records (rho 1.11, #474). Versions 1-3 were written by rho
@@ -558,6 +561,8 @@ impl Session {
                 file.seek(SeekFrom::End(0))? == previous_len,
                 "session changed during header upgrade"
             );
+            #[cfg(test)]
+            header_upgrade_tests::after_sync();
         }
         if needs_separator {
             serialized.insert(0, b'\n');
