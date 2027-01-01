@@ -57,15 +57,15 @@ fn a_cut_timeline_has_no_holes() {
     let comments = Connection {
         total_count: 10,
         nodes: vec![
-            comment("2026-01-02T00:00:00Z"),
-            comment("2026-01-04T00:00:00Z"),
+            Some(comment("2026-01-02T00:00:00Z")),
+            Some(comment("2026-01-04T00:00:00Z")),
         ],
     };
     let reviews = Connection {
         total_count: 2,
         nodes: vec![
-            review("2026-01-01T00:00:00Z"),
-            review("2026-01-03T00:00:00Z"),
+            Some(review("2026-01-01T00:00:00Z")),
+            Some(review("2026-01-03T00:00:00Z")),
         ],
     };
     let (posts, older) = timeline(comments, reviews);

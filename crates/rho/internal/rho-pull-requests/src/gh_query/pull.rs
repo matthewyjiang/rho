@@ -36,7 +36,16 @@ pub(super) struct GhSummary {
 
 #[derive(Deserialize)]
 struct Nodes<T> {
-    nodes: Vec<T>,
+    #[serde(deserialize_with = "nodes", bound(deserialize = "T: Deserialize<'de>"))]
+    nodes: Vec<Option<T>>,
+}
+
+/// GitHub can return null for the list or any entry. Keep the slots until
+/// each check has been paired with its gate at the same index.
+fn nodes<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<Option<T>>, D::Error> {
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[derive(Deserialize)]
@@ -121,7 +130,7 @@ struct GateCommit {
 #[derive(Deserialize)]
 struct GateRollup {
     /// `null` where GitHub couldn't say.
-    contexts: Nodes<Option<GhGate>>,
+    contexts: Nodes<GhGate>,
 }
 
 /// Whether one check is required, named so it can be matched to its check.
@@ -164,7 +173,7 @@ pub(super) struct GhDetail {
     #[serde(default)]
     merge_commit: Option<Oid>,
     comments: Connection<GhComment>,
-    reviews: Connection<GhReview>,
+    reviews: Option<Connection<GhReview>>,
     review_threads: Connection<GhThread>,
     #[serde(default)]
     gate: Option<Nodes<GateNode>>,
@@ -222,13 +231,14 @@ struct Oid {
 #[serde(rename_all = "camelCase")]
 struct Connection<T> {
     total_count: u32,
-    nodes: Vec<T>,
+    #[serde(deserialize_with = "nodes", bound(deserialize = "T: Deserialize<'de>"))]
+    nodes: Vec<Option<T>>,
 }
 
 impl<T> Connection<T> {
-    /// How many it has past those read.
+    /// Missing entries and those beyond the page are both unread.
     fn unread(&self) -> u32 {
-        let read = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
+        let read = u32::try_from(self.nodes.iter().flatten().count()).unwrap_or(u32::MAX);
         self.total_count.saturating_sub(read)
     }
 }
@@ -359,11 +369,13 @@ fn timeline(comments: Connection<GhComment>, reviews: Connection<GhReview>) -> (
     let comments: Vec<Post> = comments
         .nodes
         .into_iter()
+        .flatten()
         .map(GhComment::into_post)
         .collect();
     let reviews: Vec<Post> = reviews
         .nodes
         .into_iter()
+        .flatten()
         .filter_map(GhReview::into_post)
         .collect();
     let cut = oldest(&comments, comments_unread).max(oldest(&reviews, reviews_unread));
@@ -385,9 +397,14 @@ impl GhThread {
             .comments
             .nodes
             .into_iter()
+            .flatten()
             .map(GhComment::into_post)
             .collect();
-        let latest = self.latest.into_iter().flat_map(|latest| latest.nodes);
+        let latest = self
+            .latest
+            .into_iter()
+            .flat_map(|latest| latest.nodes)
+            .flatten();
         for post in latest.map(GhComment::into_post) {
             if !comments.iter().any(|read| read.url == post.url) {
                 comments.push(post);
@@ -424,6 +441,7 @@ impl GhSummary {
         self.commits
             .nodes
             .last()?
+            .as_ref()?
             .commit
             .status_check_rollup
             .as_ref()
@@ -484,6 +502,7 @@ impl GhDetail {
             .commits
             .nodes
             .last_mut()
+            .and_then(Option::as_mut)
             .map(|node| &mut node.commit);
         let (contexts, suites) = commit.map_or((None, None), |commit| {
             let contexts = commit
@@ -501,7 +520,7 @@ impl GhDetail {
         let mut gates = self
             .gate
             .take()
-            .and_then(|gate| gate.nodes.into_iter().last())
+            .and_then(|gate| gate.nodes.into_iter().next_back().flatten())
             .and_then(|node| node.commit.status_check_rollup)
             .map(|rollup| rollup.contexts.nodes)
             .unwrap_or_default()
@@ -511,13 +530,11 @@ impl GhDetail {
                 contexts
                     .nodes
                     .into_iter()
-                    .map(|check| {
-                        let mut check = check.into_check();
-                        check.required = gates
-                            .next()
-                            .flatten()
-                            .and_then(|gate| gate.required_for(&check.name));
-                        check
+                    .filter_map(|check| {
+                        let gate = gates.next().flatten();
+                        let mut check = check?.into_check();
+                        check.required = gate.and_then(|gate| gate.required_for(&check.name));
+                        Some(check)
                     })
                     .collect(),
                 contexts.total_count,
@@ -525,7 +542,11 @@ impl GhDetail {
             None => (Vec::new(), 0),
         };
         checks.sort_by_key(|check: &CheckRun| check.status);
-        let (posts, older_posts) = timeline(self.comments, self.reviews);
+        let reviews = self.reviews.unwrap_or(Connection {
+            total_count: 0,
+            nodes: Vec::new(),
+        });
+        let (posts, older_posts) = timeline(self.comments, reviews);
         let older_threads = self.review_threads.unread();
         PrDetail {
             posts,
@@ -534,6 +555,7 @@ impl GhDetail {
                 .review_threads
                 .nodes
                 .into_iter()
+                .flatten()
                 .map(GhThread::into_thread)
                 .collect(),
             older_threads,
@@ -568,9 +590,10 @@ impl GhDetail {
 /// to come that `checks` can't show. Another app's suite doesn't count:
 /// GitHub makes one for every installed app that listens for checks, and
 /// one whose app never reports stays `QUEUED` with no checks for good.
-fn queued_workflows(suites: &Connection<GhSuite>, checks: &[GhCheck]) -> u32 {
+fn queued_workflows(suites: &Connection<GhSuite>, checks: &[Option<GhCheck>]) -> u32 {
     let busy: Vec<&str> = checks
         .iter()
+        .flatten()
         .filter_map(|check| match check {
             GhCheck::CheckRun {
                 status,
@@ -583,6 +606,7 @@ fn queued_workflows(suites: &Connection<GhSuite>, checks: &[GhCheck]) -> u32 {
     let queued = suites
         .nodes
         .iter()
+        .flatten()
         .filter(|suite| {
             suite.workflow_run.is_some()
                 && suite.status != "COMPLETED"

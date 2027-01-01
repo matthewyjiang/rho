@@ -335,7 +335,8 @@ fn a_list_is_told_how_an_open_pr_stands() {
 
 // Covers: what the watch needs from a full read: whether each check is
 // required (from the `gate` alias, a gate GitHub failed reading as unknown
-// rather than failing the read), the viewer, post ids and author
+// rather than failing the read, a missing check not shifting later gates),
+// the viewer, post ids and author
 // associations, a post's time as published (a comment of a review sent
 // later) else as created, a thread's newest comments past its first, who
 // merged it and as what commit, how its repository lets it merge, and the
@@ -391,8 +392,9 @@ fn a_full_read_takes_what_the_watch_needs() {
                     "updatedAt": "2026-11-22T06:00:00Z", "headRefOid": "1a2b3c4",
                     "commits": { "nodes": [{ "commit": { "statusCheckRollup": {
                         "state": "SUCCESS",
-                        "contexts": { "totalCount": 3, "nodes": [
+                        "contexts": { "totalCount": 4, "nodes": [
                             check_run("test", 2),
+                            null,
                             check_run("lint", 3),
                             { "__typename": "StatusContext", "context": "deploy/preview",
                               "state": "SUCCESS", "targetUrl": null }
@@ -432,6 +434,7 @@ fn a_full_read_takes_what_the_watch_needs() {
                     "gate": { "nodes": [{ "commit": { "statusCheckRollup": {
                         "contexts": { "nodes": [
                             { "__typename": "CheckRun", "name": "test", "isRequired": true },
+                            { "__typename": "CheckRun", "name": "missing", "isRequired": true },
                             { "__typename": "CheckRun", "name": "lint", "isRequired": false },
                             null
                         ] }
@@ -442,7 +445,7 @@ fn a_full_read_takes_what_the_watch_needs() {
         "errors": [{
             "type": "FORBIDDEN",
             "path": ["r0", "p0", "gate", "nodes", 0, "commit", "statusCheckRollup",
-                     "contexts", "nodes", 2, "isRequired"],
+                     "contexts", "nodes", 3, "isRequired"],
             "message": "Resource not accessible by integration"
         }]
     });
@@ -505,7 +508,7 @@ fn a_full_read_takes_what_the_watch_needs() {
                 required: None,
             },
         ],
-        checks_total: 3,
+        checks_total: 4,
         queued_workflows: 0,
         unread_suites: 0,
         posts: vec![
@@ -600,7 +603,7 @@ fn a_thread_says_which_version_its_line_counts_in() {
 // or running as checks still to come, as when the docs workflow passed
 // before CI made its jobs; never one whose jobs are listed running, nor an
 // app's suite that GitHub keeps QUEUED for good because the app never
-// reports. Suites past those read are counted apart, as any may be such a
+// reports. Null suites and those past the page count apart, as any may be such a
 // run. Real answers for matthewyjiang/rho-ui, bodies and posts cut.
 // Owner: pure unit (wire contract)
 #[test]
@@ -608,11 +611,21 @@ fn a_workflow_without_jobs_yet_counts_as_checks_to_come() {
     use CheckStatus::{Passed, Running, Skipped};
     let fixture = |text: &str| -> Value { serde_json::from_str(text).unwrap() };
     let done = fixture(include_str!("fixtures/gh_checks_done.json"));
+    let mut starting = done.clone();
+    let commit = &mut starting["data"]["r0"]["p0"]["commits"]["nodes"][0]["commit"];
+    commit["statusCheckRollup"] = Value::Null;
+    commit["checkSuites"] = json!({"totalCount": 1, "nodes": [null]});
+    let mut missing_lists = starting.clone();
+    let pull = &mut missing_lists["data"]["r0"]["p0"];
+    pull["reviews"] = Value::Null;
+    pull["commits"]["nodes"][0]["commit"]["checkSuites"]["nodes"] = Value::Null;
     let mut suites_past_page = done.clone();
     // 8 suites read of 101.
     suites_past_page["data"]["r0"]["p0"]["commits"]["nodes"][0]["commit"]["checkSuites"]
         ["totalCount"] = json!(101);
     let cases = [
+        ("null suite list and reviews", missing_lists, (0, 1, vec![])),
+        ("a suite is not visible yet", starting, (0, 1, vec![])),
         (
             "CI queued with no job yet, docs done",
             fixture(include_str!("fixtures/gh_checks_queued.json")),
