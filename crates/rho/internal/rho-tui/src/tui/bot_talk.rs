@@ -387,6 +387,22 @@ impl RuntimeModelView {
 }
 
 impl App {
+    /// The dots replace the ordinary turn status, not a request, a queue
+    /// position, or news about a retry or handoff.
+    pub(super) fn bot_typing(&self) -> bool {
+        use super::ActivityPhase::*;
+        self.info.runtime.transcript() == Transcript::Chat
+            && self.turn.is_busy()
+            && !self.turn.is_queued()
+            && !self.input_ui.request_or_composer().is_request()
+            && match self.turn.activity_phase() {
+                Starting | WaitingForProvider | Thinking | Responding | PreparingTool
+                | RunningTool => true,
+                RetryingProvider | LoadingToolSources | Compacting | HandingOff
+                | WaitingForApproval | WaitingForInput | Queued => false,
+            }
+    }
+
     /// The session shown is this talk with the bot, or none.
     pub(super) fn show_bot_talk(&mut self, talk: Option<SavedTalk>) {
         if self.info.runtime.bot != talk {

@@ -871,10 +871,7 @@ impl App {
             max_image_height,
             transcript.surface_renderer(),
         );
-        if transcript == super::bot_talk::Transcript::Chat
-            && self.turn.is_busy()
-            && !self.turn.is_queued()
-        {
+        if self.bot_typing() {
             live.lines.push(super::bot_talk::render::typing(
                 self.turn.elapsed_at(Instant::now()).unwrap_or_default(),
             ));
