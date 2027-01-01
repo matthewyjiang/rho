@@ -300,7 +300,6 @@ impl TurnTask {
                     TurnInput::Daemon(_) => (None, None),
                 };
                 let reasoning = runtime.reasoning_turn(fresh);
-                let blocked = reasoning.is_err();
                 let (ended, timed_out) = {
                     let deadline = reasoning.as_ref().ok().cloned().flatten();
                     let turn = async {
@@ -373,7 +372,16 @@ impl TurnTask {
                     let guarded = within_reasoning_deadline(&session, deadline.as_ref(), turn);
                     within_limit(&session, limit, &cancel, guarded).await
                 };
-                if blocked {
+                // A late result must not send the failed or filtered exchange
+                // back to the provider without another prompt.
+                if matches!(
+                    ended,
+                    Err(_)
+                        | Ok(Ran::Completed(wire::TurnOutcome::Answered {
+                            stop: wire::AnswerStop::Refusal,
+                            ..
+                        }))
+                ) {
                     session.hold_wake();
                 }
                 if let Some((person, key)) = person.filter(|_| cancel.is_cancelled()) {
@@ -571,7 +579,6 @@ async fn within_reasoning_deadline(
     };
     tokio::pin!(turn);
     if deadline.deadline().remaining().is_zero() {
-        session.hold_wake();
         anyhow::bail!(REASONING_DEADLINE_REACHED);
     }
     let ended = tokio::select! {
@@ -583,7 +590,6 @@ async fn within_reasoning_deadline(
         ended = &mut turn => ended,
     };
     if deadline.deadline().remaining().is_zero() {
-        session.hold_wake();
         anyhow::bail!(REASONING_DEADLINE_REACHED);
     }
     ended

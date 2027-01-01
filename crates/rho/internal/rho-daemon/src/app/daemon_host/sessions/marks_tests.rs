@@ -1191,7 +1191,9 @@ async fn a_late_result_waits_for_a_prompt_after_a_refusal_or_failure() {
         fixture.exit(&task).await;
         let work = fixture.session.background.awaited().unwrap();
         assert!(work.has_result());
-        let delivery = fixture.sessions.deliver_idle_results(&fixture.session, &work);
+        let delivery = fixture
+            .sessions
+            .deliver_idle_results(&fixture.session, &work);
         assert_eq!(delivery, None);
         fixture.prompt().await;
         assert!(!work.has_result());
