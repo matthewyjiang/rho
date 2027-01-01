@@ -295,11 +295,6 @@ impl Completion {
 impl Source {
     fn failed(&self, input: &Invocation, error: anyhow::Error) -> CommandRestriction {
         let id = self.entry.id.escape_debug();
-        if matches!(self.entry.status, Status::Invalid(_)) && !self.entry.path.exists() {
-            return CommandRestriction::Stop(format!(
-                "Command not run: guard {id} is missing. Turn it off in /extensions, then retry."
-            ));
-        }
         let detail = error.to_string();
         let detail = input.secrets.filter_str(&detail);
         CommandRestriction::Stop(format!("Command not run: guard {id} failed ({}). Open /extensions to review or turn it off, then retry.",detail.escape_debug()))
