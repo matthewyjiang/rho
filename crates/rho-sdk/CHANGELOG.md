@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.15.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.14.0...rho-sdk-v6.15.0) (2027-01-01)
+
+
+### Features
+
+* **extensions:** move RTK out of the built-in shell tools ([#3469](https://github.com/matthewyjiang/rho/issues/3469)) ([2b73d38](https://github.com/matthewyjiang/rho/commit/2b73d38dc6c841e6ce00a46d024559850b523594))
+
 ## [6.14.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.13.1...rho-sdk-v6.14.0) (2026-12-31)
 
 

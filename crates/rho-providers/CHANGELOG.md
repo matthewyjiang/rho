@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.24.1](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.24.0...rho-providers-v3.24.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **models:** only select a discovered model after sign-in ([#3473](https://github.com/matthewyjiang/rho/issues/3473)) ([f4d67d8](https://github.com/matthewyjiang/rho/commit/f4d67d8292df04d35c210c0b24f902c787933ec4))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.14.0 to 6.15.0
+
 ## [3.24.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.23.3...rho-providers-v3.24.0) (2027-01-01)
 
 

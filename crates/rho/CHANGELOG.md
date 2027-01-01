@@ -1,5 +1,43 @@
 # Changelog
 
+## [3.44.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.43.0...rho-coding-agent-v3.44.0) (2027-01-01)
+
+
+### Features
+
+* **bot:** keep promises, show real choices and answer plainly in the owner chat ([#3459](https://github.com/matthewyjiang/rho/issues/3459)) ([f6b8318](https://github.com/matthewyjiang/rho/commit/f6b8318431e88f055b89474334cd631d65045f5b))
+* **bot:** open bots by name and edit their settings in the terminal ([#3466](https://github.com/matthewyjiang/rho/issues/3466)) ([0c207a6](https://github.com/matthewyjiang/rho/commit/0c207a6a734c5ec0653e4eb748e9e4d1fd55c35f))
+* **extensions:** let trusted Starlark scripts change shell commands before approval ([#3461](https://github.com/matthewyjiang/rho/issues/3461)) ([30ec3ee](https://github.com/matthewyjiang/rho/commit/30ec3ee918080461b1233d53e041254dd5b4c6b9))
+* **extensions:** move RTK out of the built-in shell tools ([#3469](https://github.com/matthewyjiang/rho/issues/3469)) ([2b73d38](https://github.com/matthewyjiang/rho/commit/2b73d38dc6c841e6ce00a46d024559850b523594))
+* **limits:** let paired frontends read direct provider limits ([#3464](https://github.com/matthewyjiang/rho/issues/3464)) ([d73532f](https://github.com/matthewyjiang/rho/commit/d73532fd438e89775949bcc7b74463a5f55161ab))
+* **mcp:** check whether a server key is stored without returning it ([#3453](https://github.com/matthewyjiang/rho/issues/3453)) ([846185f](https://github.com/matthewyjiang/rho/commit/846185f32a43e2f0d5f5f9c3a1761ec758bf9a70))
+* **process:** give background commands names and show their last output line ([#3456](https://github.com/matthewyjiang/rho/issues/3456)) ([84fb09e](https://github.com/matthewyjiang/rho/commit/84fb09ec702cf597874124ed7dfb6a0e32ee5239))
+* **protocol:** include prompt sources and offer full text in the session tree ([#3462](https://github.com/matthewyjiang/rho/issues/3462)) ([b93c04d](https://github.com/matthewyjiang/rho/commit/b93c04dabadcdc5af48991523d7fc6dc55865c5a))
+
+
+### Bug Fixes
+
+* **agents:** stop the live subagent clock when the artifact sink drops ([#3467](https://github.com/matthewyjiang/rho/issues/3467)) ([7c35e79](https://github.com/matthewyjiang/rho/commit/7c35e7965e028d368967d1cf032ee04cfa60cbda))
+* **daemon:** never publish an input id a restart could reuse after a failed save ([#3457](https://github.com/matthewyjiang/rho/issues/3457)) ([1fd965a](https://github.com/matthewyjiang/rho/commit/1fd965a2967f3b296ed906607718e01cbee98070))
+* **daemon:** restore missing surfaces when a client reconnects ([#3448](https://github.com/matthewyjiang/rho/issues/3448)) ([5a4cc2a](https://github.com/matthewyjiang/rho/commit/5a4cc2a3a5ebbd3f5fd4847805b3908a4154ad01))
+* **models:** only select a discovered model after sign-in ([#3473](https://github.com/matthewyjiang/rho/issues/3473)) ([f4d67d8](https://github.com/matthewyjiang/rho/commit/f4d67d8292df04d35c210c0b24f902c787933ec4))
+* **permissions:** check Auto when it is the default for a new session ([#3449](https://github.com/matthewyjiang/rho/issues/3449)) ([81f11ab](https://github.com/matthewyjiang/rho/commit/81f11ab70f9ba9b4fe403a2a9865abd1fdff1773))
+* **process:** keep the real command and name of background jobs across a daemon restart ([#3460](https://github.com/matthewyjiang/rho/issues/3460)) ([d340df5](https://github.com/matthewyjiang/rho/commit/d340df5d3ffa8b9e42c5cc3d0ae9c6b2f0507f34))
+
+
+### Performance Improvements
+
+* **daemon:** page saved steps when opening a running turn ([#3447](https://github.com/matthewyjiang/rho/issues/3447)) ([012d4f7](https://github.com/matthewyjiang/rho/commit/012d4f70a9c7c1ff9d95b000e13e8b3c512a2f1d))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.14.0 to 6.15.0
+    * rho-providers bumped from 3.24.0 to 3.24.1
+    * rho-protocol bumped from 1.42.0 to 1.43.0
+
 ## [3.43.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.42.0...rho-coding-agent-v3.43.0) (2027-01-01)
 
 
