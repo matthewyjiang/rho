@@ -124,7 +124,7 @@ async fn a_lead_switched_to_claude_code_stays_a_lead() {
             PermissionMode::Bypass,
             [lead.clone(), lead],
             [leads(), leads()],
-            &json!(7),
+            &json!(8),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

@@ -103,7 +103,10 @@ impl super::SessionTree {
                 StoredStateTransition::SnapshotDelta { delta },
                 StoredStateTransition::SnapshotDelta { delta: earlier },
             ) => delta.share_metadata(earlier),
-            (StoredStateTransition::SnapshotDelta { .. }, _) => {}
+            (
+                StoredStateTransition::SnapshotDelta { delta },
+                StoredStateTransition::Snapshot { snapshot },
+            ) => delta.inherit_snapshot(snapshot),
             (StoredStateTransition::Snapshot { snapshot }, _) => {
                 self.ensure_active_state()?;
                 let earlier = self.parent_snapshot(parent_id)?;

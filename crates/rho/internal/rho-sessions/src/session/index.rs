@@ -306,7 +306,7 @@ pub(super) fn record_created(
         node_count: 0,
         branch_count: 0,
         active_leaf_id: None,
-        effective_format_version: SessionEngine::header_version(engine),
+        effective_format_version: super::persistence::SESSION_VERSION,
         parent_session: provenance.parent,
     };
     record_snapshot_record(session, &record)

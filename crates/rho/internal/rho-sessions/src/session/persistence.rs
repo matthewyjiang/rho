@@ -1,7 +1,7 @@
 use std::{
     collections::HashSet,
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
@@ -45,26 +45,11 @@ pub(super) use super::layout::{
 /// explicit tree records (rho 1.11, #474). Versions 1-3 were written by rho
 /// 0.4.0 through 1.10.x and open only in rho 2.x.
 pub(super) const MIN_SESSION_VERSION: u32 = 4;
-/// Version written to new session headers. Version 5 node display rows may
-/// reference same-node model messages (`display_rows::MODEL_REF_VERSION`);
-/// older binaries reject the header instead of misreading rows.
-pub(super) const SESSION_VERSION: u32 = 5;
-/// Version of a file whose turns run on a runtime its agent's id does not
-/// say: one a handoff moved to another runtime, which its header takes as
-/// that handoff is saved (`engine_change.rs`), or one an agent that isn't its
-/// runtime's own runs (`SessionEngine::AgentSession`), from its creation. An
-/// older binary would reopen it on the runtime the header or the agent
-/// names, so it rejects the header.
-/// Rows are stored as in version 5.
+/// Version 5 introduced display references, 6 runtime handoffs, 7 retained
+/// agents, and 8 inherited delta metadata and checkpoint history references.
 pub(super) const ENGINE_CHANGE_VERSION: u32 = 6;
-/// Version of a file a handoff moved to another runtime under its own agent
-/// (`HandoffAgent::Sessions`). A binary that knows only version 6 would
-/// reopen it as the runtime's own agent, without its instructions and with
-/// tools its agent does not list, so it rejects the header. Rows are stored
-/// as in version 5.
-pub(super) const KEPT_AGENT_VERSION: u32 = 7;
-/// Newest header version this binary opens.
-pub(super) const MAX_SESSION_VERSION: u32 = KEPT_AGENT_VERSION;
+pub(super) const SESSION_VERSION: u32 = 8;
+pub(super) const MAX_SESSION_VERSION: u32 = SESSION_VERSION;
 /// Header versions this binary opens, as the search index reads them.
 pub(super) const SUPPORTED_SESSION_VERSIONS: std::ops::RangeInclusive<u64> =
     MIN_SESSION_VERSION as u64..=MAX_SESSION_VERSION as u64;
@@ -506,7 +491,10 @@ impl Session {
                 anyhow::bail!("append_tree_entry only accepts Node or SetLeaf entries");
             }
         }
-        self.write_jsonl_entry(cursor, &entry)
+        let upgrade = tree.effective_format_version() < SESSION_VERSION;
+        self.write_jsonl_entry(cursor, &entry, upgrade)?;
+        tree.set_version(SESSION_VERSION);
+        Ok(())
     }
 
     pub(super) fn append_entry_unlocked(
@@ -520,18 +508,25 @@ impl Session {
         ) {
             anyhow::bail!("tree-mutating entries must use append_tree_entry");
         }
-        self.write_jsonl_entry(cursor, entry)
+        self.write_jsonl_entry(cursor, entry, /*upgrade*/ false)
     }
 
     fn write_jsonl_entry(
         &self,
         cursor: &mut AppendCursor,
         entry: &SessionEntry,
+        upgrade: bool,
     ) -> anyhow::Result<()> {
         let mut serialized = serde_json::to_vec(entry)?;
         serialized.push(b'\n');
         let mut options = OpenOptions::new();
-        options.create(true).read(true).append(true);
+        options.read(true);
+        if upgrade {
+            // O_APPEND would put even a positioned write at EOF on Linux.
+            options.write(true);
+        } else {
+            options.create(true).append(true);
+        }
         #[cfg(unix)]
         options.mode(0o600);
 
@@ -554,6 +549,13 @@ impl Session {
         cursor.valid_len = None;
         let mut file = options.open(&self.path)?;
         set_private_file_permissions(&file)?;
+        if upgrade {
+            upgrade_header(&mut file)?;
+            anyhow::ensure!(
+                file.seek(SeekFrom::End(0))? == previous_len,
+                "session changed during header upgrade"
+            );
+        }
         if needs_separator {
             serialized.insert(0, b'\n');
         }
@@ -623,7 +625,7 @@ impl Session {
         engine: Option<&SessionEngine>,
     ) -> anyhow::Result<()> {
         self.append_entry(&SessionEntry::Session {
-            version: SessionEngine::header_version(engine),
+            version: SESSION_VERSION,
             id,
             timestamp: created_at.to_string(),
             cwd: self.cwd.clone(),
@@ -750,6 +752,45 @@ pub(crate) struct PersistedSessionState {
     pub(crate) snapshot: Option<SessionSnapshot>,
     pub(crate) revision: Revision,
     pub(crate) compaction: CompactionState,
+}
+
+/// Sync the single version digit before appending anything older readers
+/// cannot decode. A crash between the two leaves the old records valid in
+/// either format. The append uses this same file under the writer lock.
+fn upgrade_header(file: &mut fs::File) -> anyhow::Result<()> {
+    let mut line = String::new();
+    BufReader::new(&mut *file).read_line(&mut line)?;
+    let mut header: serde_json::Value = serde_json::from_str(&line)?;
+    let old = header["version"]
+        .as_u64()
+        .filter(|v| SUPPORTED_SESSION_VERSIONS.contains(v))
+        .ok_or_else(|| anyhow::anyhow!("invalid session version"))?;
+    if old != u64::from(SESSION_VERSION) {
+        let (_, rest) = line
+            .split_once("\"version\"")
+            .ok_or_else(|| anyhow::anyhow!("missing session version"))?;
+        let number = rest
+            .trim_start()
+            .strip_prefix(':')
+            .ok_or_else(|| anyhow::anyhow!("invalid session version"))?
+            .trim_start();
+        let offset = line.len() - number.len();
+        let digit = SESSION_VERSION.to_string();
+        anyhow::ensure!(
+            digit.len() == 1 && number.starts_with(&old.to_string()),
+            "session version cannot be updated in place"
+        );
+        line.replace_range(offset..offset + 1, &digit);
+        header["version"] = SESSION_VERSION.into();
+        anyhow::ensure!(
+            serde_json::from_str::<serde_json::Value>(&line)? == header,
+            "session header changed beyond the version"
+        );
+        file.seek(SeekFrom::Start(offset as u64))?;
+        file.write_all(digit.as_bytes())?;
+    }
+    file.sync_data()?;
+    Ok(())
 }
 
 fn restore_file_len(path: &Path, len: u64) -> std::io::Result<()> {

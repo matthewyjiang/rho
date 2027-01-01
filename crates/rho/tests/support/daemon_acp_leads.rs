@@ -419,7 +419,7 @@ async fn a_lead_opens_and_reopens_on_claude_code() {
             [session.as_str(); 2],
             [leads(), leads()],
             [json!(["lead", "claude-cli"]), json!(["lead", "claude-cli"])],
-            [&json!(6), &json!("agent_session"), &json!("claude-cli")],
+            [&json!(8), &json!("agent_session"), &json!("claude-cli")],
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

@@ -814,3 +814,59 @@ fn a_saved_checklist_restatement_is_shown_nowhere() -> anyhow::Result<()> {
     assert_eq!(tree.turn_items()?.len(), 2);
     Ok(())
 }
+
+// Covers: an omitted map follows the actual parent, not the last record. A
+// settings rewrite must not change descendants on another revision.
+// Owner: session snapshot persistence.
+#[test]
+fn metadata_follows_the_parent_across_branches_and_rewrites() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let save = |snapshot: &SessionSnapshot| {
+        session.save_snapshot_node(snapshot, &[], DisplayMarks::default(), UserRow::Context)
+    };
+    let original = |revision| snapshot(&session, revision, vec![]).with_metadata("host", "first");
+    let root = save(&original(1))?;
+    save(&original(2))?;
+    save(&original(3))?;
+    save(&snapshot(&session, 4, vec![]))?;
+    session.set_leaf(&root)?;
+    save(&original(2))?;
+    save(&original(2))?;
+    session.set_leaf(&root)?;
+    let text = std::fs::read_to_string(session.path())?;
+    let maps: Vec<_> = text
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter_map(|row| {
+            row["transition"]
+                .get("delta")
+                .map(|delta| delta.get("metadata").cloned())
+        })
+        .collect();
+    assert_eq!(maps, [None, None, Some(serde_json::json!({})), None, None]);
+    assert!(session.replace_session_metadata(&[("host", "edited")])?);
+    let tree = SessionTree::load(session.path())?;
+    let values = tree
+        .nodes_in_storage_order()
+        .map(|node| {
+            let state = tree.state_for(node.id()).unwrap();
+            state.snapshot.unwrap().metadata().get("host").cloned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        values,
+        [
+            Some("first"),
+            Some("edited"),
+            Some("first"),
+            None,
+            Some("edited"),
+            Some("edited")
+        ]
+        .map(|v| v.map(str::to_owned))
+    );
+    assert_eq!(tree.newest_node_metadata("host"), Some("edited"));
+    Ok(())
+}

@@ -129,8 +129,8 @@ fn display_row_references_restore_the_same_transcript_as_full_rows() {
     );
 }
 
-// Covers: resuming a pre-v5 file must not write references an older binary
-// cannot read; new-format files store identical rows as references.
+// Covers: the upgrading save can still write inline rows from an old
+// header, and new-format files store identical rows as references.
 // Owner: session snapshot store.
 #[test]
 fn saves_follow_the_display_row_format_of_the_file_header() {

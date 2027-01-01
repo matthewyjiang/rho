@@ -165,14 +165,14 @@ fn a_header_names_the_runtime_of_an_agent_that_is_not_its_own() {
         [header("claude-cli"), header("lead")],
         [
             (
-                5,
+                8,
                 "acp_session".into(),
                 None,
                 rho_protocol::AgentRuntime::ClaudeCli,
                 false
             ),
             (
-                6,
+                8,
                 "agent_session".into(),
                 Some("claude-cli".into()),
                 rho_protocol::AgentRuntime::ClaudeCli,

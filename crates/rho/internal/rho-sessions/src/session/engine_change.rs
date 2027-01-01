@@ -16,14 +16,8 @@
 //!   model it moved to; a later switch with nothing to hand off writes no
 //!   handoff, only settings.
 //!
-//! A handoff that moves the turns to another runtime raises the file's
-//! header to [`ENGINE_CHANGE_VERSION`] before its node is saved: a release
-//! that predates it would reopen the session on the runtime the header
-//! names, so it refuses the file instead. Only such files take that
-//! version, so every other session still opens in an older release, one
-//! whose handoffs kept the runtime as a plain compaction. One that keeps
-//! the session's agent on the other runtime raises it to
-//! [`KEPT_AGENT_VERSION`], for the same reason.
+//! Headers before version 6 always run on the original runtime. All new
+//! saves use a version that records runtime and agent changes.
 
 use std::path::Path;
 
@@ -32,12 +26,11 @@ use rho_providers::model::Message;
 
 use super::{
     agent_identity::{self, HeaderEngine},
-    append_cursor::AppendCursor,
     layout::SessionUnit,
     loaded_history::{display_through, history_from_tree},
-    persistence::{SessionEntry, ENGINE_CHANGE_VERSION, KEPT_AGENT_VERSION},
+    persistence::ENGINE_CHANGE_VERSION,
     resolve_saved,
-    tree::{HandoffAgent, ProjectedMessage, RestoredNode, SessionTree, StoredCompactionFacts},
+    tree::{HandoffAgent, ProjectedMessage, RestoredNode, SessionTree},
     RunArtifacts, Session, SessionEngine,
 };
 
@@ -119,7 +112,7 @@ impl Session {
     /// What runs the turns of the session saved under exactly `id` in
     /// `cwd`'s workspace, and how a handoff to that engine left it, read
     /// without opening it, which another process may hold; an error when
-    /// nothing is saved under `id` there. Only a version 6 file may hold a
+    /// nothing is saved under `id` there. Only a version 6 or later file may hold a
     /// handoff that moves them, so another file's header is all it reads.
     pub fn turn_engine_by_id(cwd: &Path, id: &str) -> anyhow::Result<TurnEngine> {
         let path = resolve_saved(cwd, id)?.path;
@@ -153,43 +146,6 @@ impl Session {
     /// The engine of [`Self::turn_engine_by_id`]: `None` for Rho's own loop.
     pub fn engine_by_id(cwd: &Path, id: &str) -> anyhow::Result<Option<SessionEngine>> {
         Ok(Self::turn_engine_by_id(cwd, id)?.engine)
-    }
-
-    /// Readies the header of the file `cursor` appends to, whose parsed
-    /// `tree` it holds, for a node whose compaction records `facts`: one
-    /// that moves the session's turns to another runtime first raises it
-    /// to [`ENGINE_CHANGE_VERSION`], or [`KEPT_AGENT_VERSION`] when it keeps
-    /// the session's agent there, once. The header goes first, so a
-    /// crash before the node leaves a file older releases refuse without
-    /// need, never one they misread.
-    pub(super) fn prepare_header_for(
-        &self,
-        facts: Option<&StoredCompactionFacts>,
-        cursor: &mut AppendCursor,
-        tree: &mut SessionTree,
-    ) -> anyhow::Result<()> {
-        let Some(facts) = facts else {
-            return Ok(());
-        };
-        let changes_runtime = facts
-            .handoff
-            .as_ref()
-            .is_some_and(|handoff| handoff.from.runtime != handoff.to.runtime);
-        let needed = match facts.handoff_agent {
-            HandoffAgent::Runtimes => ENGINE_CHANGE_VERSION,
-            HandoffAgent::Sessions => KEPT_AGENT_VERSION,
-        };
-        if !changes_runtime || tree.effective_format_version() >= needed {
-            return Ok(());
-        }
-        let (mut header, rest) = self.read_for_rewrite()?;
-        let SessionEntry::Session { version, .. } = &mut header else {
-            anyhow::bail!("session file does not start with session metadata");
-        };
-        *version = needed;
-        self.replace_file(cursor, &header, &rest)?;
-        tree.set_version(needed);
-        Ok(())
     }
 }
 

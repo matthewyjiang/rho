@@ -12,6 +12,7 @@ pub(super) struct SnapshotDeltaBase<'a> {
     revision: Revision,
     history: &'a [Message],
     compaction: &'a CompactionState,
+    metadata: &'a BTreeMap<String, String>,
 }
 
 impl<'a> SnapshotDeltaBase<'a> {
@@ -21,6 +22,7 @@ impl<'a> SnapshotDeltaBase<'a> {
             revision: snapshot.revision(),
             history: snapshot.history(),
             compaction: snapshot.compaction(),
+            metadata: snapshot.metadata(),
         }
     }
 
@@ -42,10 +44,21 @@ pub(crate) struct StoredSnapshotDelta {
     appended_history: Vec<Message>,
     provider: ModelIdentity,
     compaction: CompactionState,
-    /// Shared between nodes that save the same, see [`Self::share_metadata`].
-    metadata: Arc<BTreeMap<String, String>>,
+    /// Absent on disk means the parent's entire map. An explicit null is invalid.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_metadata"
+    )]
+    metadata: Option<Arc<BTreeMap<String, String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prompt_cache_key: Option<String>,
+}
+
+fn present_metadata<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Arc<BTreeMap<String, String>>>, D::Error> {
+    Arc::deserialize(deserializer).map(Some)
 }
 
 /// Mutable replay state. The header has no history; only the final snapshot
@@ -82,6 +95,7 @@ impl SnapshotReplay {
             revision: self.header.revision(),
             history: &self.history,
             compaction: self.header.compaction(),
+            metadata: self.header.metadata(),
         }
     }
 
@@ -105,19 +119,27 @@ impl SnapshotReplay {
 
 impl StoredSnapshotDelta {
     pub(super) fn metadata(&self) -> &BTreeMap<String, String> {
-        &self.metadata
+        self.metadata
+            .as_deref()
+            .expect("tree insertion resolves metadata")
     }
 
-    pub(super) fn replace_metadata(&mut self, entries: &[(&str, &str)]) {
+    pub(super) fn replace_metadata(&mut self, original: &Self, entries: &[(&str, &str)]) {
+        let mut map = original.metadata().clone();
         for &(key, value) in entries {
-            Arc::make_mut(&mut self.metadata).insert(key.to_owned(), value.to_owned());
+            map.insert(key.to_owned(), value.to_owned());
         }
+        self.metadata = Some(Arc::new(map));
     }
 
-    /// Holds metadata equal to `earlier`'s once for both.
+    pub(super) fn inherit_snapshot(&mut self, parent: &SessionSnapshot) {
+        self.metadata
+            .get_or_insert_with(|| Arc::new(parent.metadata().clone()));
+    }
+
     pub(super) fn share_metadata(&mut self, earlier: &Self) {
-        if self.metadata == earlier.metadata {
-            self.metadata = Arc::clone(&earlier.metadata);
+        if self.metadata.is_none() || self.metadata == earlier.metadata {
+            self.metadata.clone_from(&earlier.metadata);
         }
     }
 
@@ -146,7 +168,8 @@ impl StoredSnapshotDelta {
             appended_history,
             provider: current.provider().clone(),
             compaction: current.compaction().clone(),
-            metadata: Arc::new(current.metadata().clone()),
+            metadata: (base.metadata != current.metadata())
+                .then(|| Arc::new(current.metadata().clone())),
             prompt_cache_key: current.prompt_cache_key().map(str::to_owned),
         })
     }
@@ -184,7 +207,7 @@ impl StoredSnapshotDelta {
             self.provider.clone(),
             self.compaction.clone(),
         );
-        for (key, value) in self.metadata.iter() {
+        for (key, value) in self.metadata() {
             snapshot = snapshot.with_metadata(key.clone(), value.clone());
         }
         if let Some(prompt_cache_key) = &self.prompt_cache_key {
