@@ -26,12 +26,9 @@ use super::{
     right_dock::{Dock, Target},
     App, Theme,
 };
-use ratatui::{
-    layout::{Position, Rect},
-    Frame,
-};
+use ratatui::Frame;
 use rho_other_agents::subagent::format_elapsed_secs;
-use rho_tui_parts::{Hits, Scroll};
+use rho_tui_parts::{Hits, Pane, Scroll};
 
 /// What the last key asked of the app, which the view cannot do itself.
 #[derive(Debug)]
@@ -147,40 +144,34 @@ impl BackgroundView {
         }
     }
 
-    pub(super) fn draw(
-        &mut self,
-        frame: &mut Frame<'_>,
-        area: Rect,
-        pointer: Option<Position>,
-        hits: &mut Hits<Target>,
-    ) {
-        let width = usize::from(area.width);
+    pub(super) fn draw(&mut self, frame: &mut Frame<'_>, pane: &Pane, hits: &mut Hits<Target>) {
+        let width = usize::from(pane.body.width);
         if self.rows.is_empty() {
             let empty = if self.loading {
                 " Loading"
             } else {
                 " Nothing in the background"
             };
-            frame.render_widget(Line::styled(empty, Theme::dim()), area);
+            pane.empty(frame, Line::styled(empty, Theme::dim()));
             return;
         }
         let selected = self.selected_index();
         let visible = self.scroll.visible(
             self.rows.len(),
-            usize::from(area.height),
+            usize::from(pane.body.height),
             selected.map(|at| at..at + 1),
         );
         for (y, index) in visible.enumerate() {
             let row = &self.rows[index];
-            let rect = Rect::new(area.x, area.y + y as u16, area.width, 1);
-            let mut line = row_line(row, selected == Some(index), width);
-            if self.confirming.is_none() {
-                hits.push(rect, Target::Work(row.id.clone()));
-                if pointer.is_some_and(|at| rect.contains(at)) {
-                    line = line.style(Theme::list_hover());
-                }
-            }
-            frame.render_widget(line, rect);
+            let line = row_line(row, selected == Some(index), width);
+            let target = self.confirming.is_none().then(|| {
+                (
+                    &mut *hits,
+                    Target::Work(row.id.clone()),
+                    Theme::list_hover(),
+                )
+            });
+            pane.row(frame, y, line, target);
         }
     }
 

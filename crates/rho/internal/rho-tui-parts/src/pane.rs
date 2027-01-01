@@ -142,6 +142,31 @@ impl Pane {
         }
     }
 
+    pub fn lines(&self, frame: &mut Frame<'_>, lines: &[Line<'_>]) {
+        for (line, rect) in lines.iter().zip(self.body.rows()) {
+            frame.render_widget(line, rect);
+        }
+    }
+
+    pub fn row<T>(
+        &self,
+        frame: &mut Frame<'_>,
+        index: usize,
+        mut line: Line<'_>,
+        target: Option<(&mut Hits<T>, T, Style)>,
+    ) {
+        let Some(rect) = self.body.rows().nth(index) else {
+            return;
+        };
+        if let Some((hits, key, hover)) = target {
+            hits.push(rect, key);
+            if self.pointer.is_some_and(|point| rect.contains(point)) {
+                line = line.style(hover);
+            }
+        }
+        frame.render_widget(line, rect);
+    }
+
     pub fn empty(&self, frame: &mut Frame<'_>, label: Line<'_>) {
         frame.render_widget(label, self.body);
     }

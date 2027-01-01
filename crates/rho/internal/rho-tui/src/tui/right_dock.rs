@@ -151,8 +151,8 @@ impl App {
         }
         pane.footer(frame, footer);
         match view {
-            Dock::Background(view) => view.draw(frame, pane.body, pointer, &mut targets),
-            Dock::Todo(view) => view.draw(frame, pane.body, self.todo_list.as_ref()),
+            Dock::Background(view) => view.draw(frame, &pane, &mut targets),
+            Dock::Todo(view) => view.draw(frame, &pane, self.todo_list.as_ref()),
         }
         Some(DockHits {
             area,

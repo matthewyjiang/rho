@@ -6,13 +6,12 @@ use super::{
     App, Theme,
 };
 use ratatui::{
-    layout::Rect,
     style::Modifier,
     text::{Line, Span},
     Frame,
 };
 use rho_sessions::tools::todo::{TodoList, TodoStatus};
-use rho_tui_parts::Scroll;
+use rho_tui_parts::{Pane, Scroll};
 
 #[derive(Default)]
 pub(super) struct TodoView {
@@ -22,9 +21,9 @@ pub(super) struct TodoView {
 }
 
 impl TodoView {
-    pub(super) fn draw(&mut self, frame: &mut Frame<'_>, area: Rect, list: Option<&TodoList>) {
-        let width = usize::from(area.width);
-        let height = usize::from(area.height);
+    pub(super) fn draw(&mut self, frame: &mut Frame<'_>, pane: &Pane, list: Option<&TodoList>) {
+        let width = usize::from(pane.body.width);
+        let height = usize::from(pane.body.height);
         if width != self.width {
             let (lines, current) = Self::rows(list, width);
             self.width = width;
@@ -36,9 +35,7 @@ impl TodoView {
             }
         }
         let visible = self.scroll.visible(self.lines.len(), height, None);
-        for (line, rect) in self.lines[visible].iter().zip(area.rows()) {
-            frame.render_widget(line, rect);
-        }
+        pane.lines(frame, &self.lines[visible]);
     }
 
     /// Return the wrapped rows and the first in-progress item's first row for initial focus.
