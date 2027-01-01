@@ -22,6 +22,7 @@ pub(super) mod tests;
 
 #[cfg(test)]
 thread_local! {
+    static BEFORE_METADATA_PUBLISH: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
     static FAIL_NEXT_LEAF_COMMIT: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
     static INTERRUPT_NEXT_APPEND: std::cell::RefCell<Option<(std::path::PathBuf, Interrupted)>> =
@@ -41,6 +42,7 @@ pub(super) enum Interrupted {
 /// the file generation it came from, even after a runtime rebuild.
 pub(crate) struct Selection {
     target: NodeId,
+    from: Option<NodeId>,
     stamp: CacheStamp,
     source: std::sync::Arc<std::path::Path>,
     snapshot: SessionSnapshot,
@@ -52,26 +54,34 @@ impl Selection {
         path: std::path::PathBuf,
         target: NodeId,
     ) -> anyhow::Result<Self> {
-        let stamp = CacheStamp::of(&path);
-        let (source, plan) = reader
-            .with_tree(|tree| {
-                Ok((
-                    tree.source.clone().expect("indexed tree"),
-                    tree.restore_plan(&target)?,
-                ))
-            })?
-            .ok_or_else(|| anyhow::anyhow!("session unloaded"))?;
-        let snapshot = plan.read()?;
-        anyhow::ensure!(
-            stamp == CacheStamp::of(&path),
-            "the session file changed while reading this part of its history"
-        );
-        Ok(Self {
-            target,
-            stamp,
-            source,
-            snapshot,
-        })
+        let mut retried = false;
+        loop {
+            let stamp = CacheStamp::of(&path);
+            let (source, from, plan) = reader
+                .with_tree(|tree| {
+                    Ok((
+                        tree.source.clone().expect("indexed tree"),
+                        tree.active_leaf_id().cloned(),
+                        tree.restore_plan(&target)?,
+                    ))
+                })?
+                .ok_or_else(|| anyhow::anyhow!("session unloaded"))?;
+            let snapshot = plan.read();
+            if stamp == CacheStamp::of(&path) {
+                return Ok(Self {
+                    target,
+                    from,
+                    stamp,
+                    source,
+                    snapshot: snapshot?,
+                });
+            }
+            anyhow::ensure!(
+                !retried,
+                "the session file changed while reading this part of its history"
+            );
+            retried = true;
+        }
     }
 }
 
@@ -510,23 +520,33 @@ impl Session {
 
     pub(crate) fn select_prepared(
         &self,
-        selection: Selection,
+        mut selection: Selection,
     ) -> anyhow::Result<Option<super::SessionIndexRecord>> {
-        let mut cursor = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
-        anyhow::ensure!(
-            selection.stamp == CacheStamp::of(&self.path),
-            "the session file changed before switching branches"
-        );
-        let mut tree = cursor.take_tree(&self.path)?;
-        // A rewrite can keep both the byte length and the tail fingerprint.
-        if !tree
-            .source
-            .as_ref()
-            .is_some_and(|path| std::sync::Arc::ptr_eq(path, &selection.source))
-        {
-            cursor.keep_tree(tree);
-            anyhow::bail!("the session file was replaced before switching branches");
+        let lock = || self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let current = |cursor: &AppendCursor, selection: &Selection| {
+            cursor.has_source(&selection.source) && selection.stamp == CacheStamp::of(&self.path)
+        };
+        let mut cursor = lock();
+        if !current(&cursor, &selection) {
+            drop(cursor);
+            // Child defaults can change during the runtime rebuild. Read their
+            // new revision without publishing over a different conversation.
+            let fresh = rho_daemon_records::in_place(|| self.prepare_selection(&selection.target))?;
+            for (key, value) in fresh.snapshot.metadata() {
+                selection.snapshot = selection.snapshot.with_metadata(key, value);
+            }
+            anyhow::ensure!(
+                fresh.from == selection.from && fresh.snapshot == selection.snapshot,
+                "the session conversation changed before switching branches"
+            );
+            selection = fresh;
+            cursor = lock();
+            anyhow::ensure!(
+                current(&cursor, &selection),
+                "the session file changed before switching branches"
+            );
         }
+        let mut tree = cursor.take_tree(&self.path)?;
         let target_id = selection.target;
         if tree.active_leaf_id() == Some(&target_id) {
             cursor.keep_tree(tree);
@@ -566,108 +586,42 @@ impl Session {
         &self,
         entries: &[(&str, &str)],
     ) -> anyhow::Result<bool> {
-        let stamp = CacheStamp::of(&self.path);
-        let (header, mut rest) = self.read_for_rewrite()?;
-        // This operation rewrites the file. Resolve inherited metadata from
-        // those very bytes, not from the append cache's record offsets.
-        let mut start = serde_json::to_vec(&header)?;
-        start.push(b'\n');
-        let tree = SessionTree::read(
-            std::io::Read::chain(start.as_slice(), rest.as_slice()),
-            Some(self.id()),
-            |_| Ok(()),
-        )?;
-        let Some(newest) = tree.nodes_in_storage_order().last() else {
-            return Ok(false);
-        };
-        // A display-only save shares its parent's revision. Restore (also
-        // in older rho) requires identical state at the same revision.
-        let mut update: std::collections::HashSet<_> = tree
-            .nodes_in_storage_order()
-            .filter(|node| node.facts().revision == newest.facts().revision)
-            .map(|node| node.id().clone())
-            .collect();
-        // A child on another branch may inherit from a node we are changing.
-        // Pin its original map so the rewrite stops at the revision boundary.
-        let mut children: std::collections::HashSet<_> = update
-            .iter()
-            .flat_map(|id| tree.children(id))
-            .filter(|id| {
-                !update.contains(*id)
-                    && tree.node(id).is_some_and(|node| {
-                        matches!(
-                            node.transition(),
-                            StoredStateTransition::SnapshotDelta { .. }
-                        )
-                    })
-            })
-            .cloned()
-            .collect();
-        let mut replacements = Vec::new();
-        let mut start = rest.len();
-        for line in rest.split_inclusive(|&byte| byte == b'\n').rev() {
-            let end = start;
-            start -= line.len();
-            let line = std::str::from_utf8(line)?;
-            if line.trim().is_empty() {
+        let mut retried = false;
+        loop {
+            let stamp = CacheStamp::of(&self.path);
+            let (source, edits) = self.with_session_tree(|tree| {
+                Ok((
+                    tree.source.clone().expect("indexed tree"),
+                    tree.metadata_edits()?,
+                ))
+            })?;
+            if edits.is_empty() {
+                return Ok(false);
+            }
+            let staged = super::tree::metadata::Replacement::stage(&self.path, edits, entries);
+            #[cfg(test)]
+            BEFORE_METADATA_PUBLISH.with(|hook| {
+                if let Some(run) = hook.take() {
+                    run()
+                }
+            });
+            let mut cursor = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
+            if !cursor.has_source(&source) || stamp != CacheStamp::of(&self.path) {
+                anyhow::ensure!(!retried, "session changed while saving child settings");
+                retried = true;
                 continue;
             }
-            let mut node = match serde_json::from_str::<SessionEntry>(line) {
-                Ok(SessionEntry::Node { node }) => node,
-                Ok(SessionEntry::SetLeaf { .. }) => continue,
-                Ok(SessionEntry::Session { .. }) => anyhow::bail!("duplicate session header"),
-                // Like SessionTree::read, ignore an interrupted final append.
-                Err(error) if !line.ends_with('\n') && error.is_eof() => continue,
-                Err(error) => return Err(error.into()),
-            };
-            let entries = if update.remove(&node.id) {
-                entries
-            } else if children.remove(&node.id) {
-                &[]
+            let staged = staged?;
+            let mut tree = cursor.take_tree(&self.path)?;
+            let published = staged.publish(&self.path, &mut tree, entries);
+            if published.is_ok() {
+                cursor.valid_len = None;
+                cursor.store_tree(tree, &self.path);
             } else {
-                continue;
-            };
-            let snapshot = match &mut node.transition {
-                StoredStateTransition::Snapshot { snapshot } => Some(snapshot.as_mut()),
-                StoredStateTransition::SnapshotRefs(checkpoint) => Some(&mut checkpoint.snapshot),
-                StoredStateTransition::SnapshotDelta { delta } => {
-                    let Some(StoredStateTransition::SnapshotDelta { delta: original }) =
-                        tree.node(&node.id).map(|stored| stored.transition())
-                    else {
-                        anyhow::bail!("session changed while saving child settings");
-                    };
-                    delta.replace_metadata(original, entries);
-                    None
-                }
-            };
-            if let Some(snapshot) = snapshot {
-                let mut changed = snapshot.clone();
-                for &(key, value) in entries {
-                    changed = changed.with_metadata(key, value);
-                }
-                *snapshot = changed;
+                cursor.keep_tree(tree);
             }
-            let mut record = serde_json::to_vec(&SessionEntry::Node { node })?;
-            record.push(b'\n');
-            replacements.push((start..end, record));
-            if update.is_empty() && children.is_empty() {
-                break;
-            }
+            return published.map(|()| true);
         }
-        anyhow::ensure!(
-            update.is_empty() && children.is_empty(),
-            "session changed while saving child settings"
-        );
-        for (range, record) in replacements {
-            rest.splice(range, record);
-        }
-        let mut cursor = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
-        anyhow::ensure!(
-            stamp == CacheStamp::of(&self.path),
-            "session changed while saving child settings"
-        );
-        self.replace_file(&mut cursor, &header, &rest)?;
-        Ok(true)
     }
 
     pub(crate) fn snapshot_for_resume(

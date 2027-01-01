@@ -124,7 +124,11 @@ impl StoredSnapshotDelta {
             .expect("tree insertion resolves metadata")
     }
 
-    pub(super) fn replace_metadata(&mut self, original: &Self, entries: &[(&str, &str)]) {
+    pub(super) fn replace_metadata(
+        &mut self,
+        original: &SessionSnapshot,
+        entries: &[(&str, &str)],
+    ) {
         let mut map = original.metadata().clone();
         for &(key, value) in entries {
             map.insert(key.to_owned(), value.to_owned());

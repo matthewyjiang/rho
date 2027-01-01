@@ -962,3 +962,70 @@ fn metadata_follows_the_parent_across_branches_and_rewrites() -> anyhow::Result<
     assert_eq!(tree.newest_node_metadata("host"), Some("edited"));
     Ok(())
 }
+
+// Covers: a branch switch while a child settings edit is being prepared
+// must neither discard the selection nor reject the unrelated edit.
+// Owner: session persistence.
+#[test]
+fn a_branch_switch_during_a_metadata_edit_keeps_both() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let first = session.save_snapshot_node(
+        &snapshot(&session, 1, vec![]),
+        &[],
+        DisplayMarks::default(),
+        UserRow::Context,
+    )?;
+    session.save_snapshot(
+        &snapshot(&session, 2, vec![Message::user_text("next")]),
+        &[],
+    )?;
+    let switching = session.clone();
+    let target = first.clone();
+    super::BEFORE_METADATA_PUBLISH
+        .with(|hook| hook.set(Some(Box::new(move || switching.set_leaf(&target).unwrap()))));
+    assert!(session.replace_session_metadata(&[("host", "edited")])?);
+    for tree in [session.session_tree()?, SessionTree::load(session.path())?] {
+        assert_eq!(tree.active_leaf_id(), Some(&first));
+        assert_eq!(tree.newest_node_metadata("host"), Some("edited"));
+    }
+    Ok(())
+}
+
+// Covers: a child edit during runtime rebuild cannot make a valid rewind
+// fail or leave stale settings on its target.
+// Owner: session persistence.
+#[test]
+fn a_metadata_edit_during_selection_keeps_both() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let first = session.save_snapshot_node(
+        &snapshot(&session, 1, vec![]),
+        &[],
+        DisplayMarks::default(),
+        UserRow::Context,
+    )?;
+    let target = session.save_snapshot_node(
+        &snapshot(&session, 2, vec![Message::user_text("next")]),
+        &[],
+        DisplayMarks::default(),
+        UserRow::Context,
+    )?;
+    session.set_leaf(&first)?;
+    let prepared = session.prepare_selection(&target)?;
+    session.replace_session_metadata(&[("host", "edited")])?;
+    session.select_prepared(prepared)?;
+    for tree in [session.session_tree()?, SessionTree::load(session.path())?] {
+        assert_eq!(tree.active_leaf_id(), Some(&target));
+        assert_eq!(
+            tree.active_state()
+                .unwrap()
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .metadata()
+                .get("host")
+                .map(String::as_str),
+            Some("edited")
+        );
+    }
+    Ok(())
+}

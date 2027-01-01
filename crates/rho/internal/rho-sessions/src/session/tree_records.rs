@@ -20,8 +20,8 @@ use crate::session::{
 
 #[derive(Clone, Copy, Debug)]
 pub(in crate::session) struct Span {
-    offset: u64,
-    length: usize,
+    pub(super) offset: u64,
+    pub(super) length: usize,
 }
 
 impl Span {

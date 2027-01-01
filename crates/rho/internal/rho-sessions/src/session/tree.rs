@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 #[path = "tree_index.rs"]
 mod index;
+#[path = "tree_metadata.rs"]
+pub(super) mod metadata;
 #[path = "tree_records.rs"]
 mod records;
 use records::NodeBody;
