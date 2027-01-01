@@ -548,6 +548,39 @@ async fn marks(client: &Client) -> Vec<(SessionSummary, Option<SessionMark>)> {
         .collect()
 }
 
+// Covers: a session running in-process has no job in the daemon, but can
+// still put away the worker it started there. No other session can.
+// Owner: daemon session catalog over the socket.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_starter_without_a_daemon_job_can_mark_its_worker_done() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("fixed").await;
+    let starter = SessionId::new("in-process");
+    let session = open_session_of(
+        &sandbox,
+        &client,
+        sandbox.workspace.clone(),
+        Some(starter.clone()),
+    )
+    .await;
+    answer(&sandbox, &client, &session).await;
+    let done = async |by| {
+        let params = SessionMarkParams::new(session.clone(), Some(NewSessionMark::DoneBy { by }));
+        call::<SessionMarkMethod>(&client, &params).await
+    };
+    assert_eq!(
+        done(SessionId::new("another"))
+            .await
+            .unwrap_err()
+            .error_code(),
+        Some(ErrorCode::InvalidParams)
+    );
+    assert!(matches!(
+        done(starter).await.unwrap().mark,
+        Some(SessionMark::Done { .. })
+    ));
+}
+
 // Covers: a mark set over the socket is saved with the session: the
 // daemon stamps its time and answers with it, an attached client hears it
 // as `mark_changed`, and the detailed list reports it beside an

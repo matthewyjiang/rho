@@ -438,11 +438,11 @@ pub enum SessionControlAction {
     Steer,
     /// Cancel the turn in progress.
     Cancel,
-    /// Mark an inactive session under the caller as done.
-    Done,
     /// Answer a question the session asks, for the session that started
     /// it. Never an approval: those wait for a person.
     Answer,
+    /// Mark an inactive session under the caller as done.
+    Done,
 }
 
 impl SessionControlAction {
