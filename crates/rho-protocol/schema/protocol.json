@@ -5778,6 +5778,11 @@
           "type": "string"
         },
         {
+          "const": "runtime_defaults",
+          "description": "This machine's model and option defaults by external runtime id.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -6733,6 +6738,11 @@
         {
           "const": "person_runtime_options",
           "description": "Its [`super::RuntimeInfo::options`] list only the options a person\nchooses, such as Devin's `platform`; a session may still name the\nagent's others in its runtime options. An earlier daemon lists every\noption the agent offers, so a client shows the options as choices\nonly from a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PersonRuntimeOptions feature gate; every daemon lists only the options a person chooses.\n\nA daemon of an earlier minor lists every option, so a client tells\none that lists only a person's by this name until then.",
+          "type": "string"
+        },
+        {
+          "const": "runtime_defaults",
+          "description": "New external sessions inherit [`super::ConfigTable::RuntimeDefaults`].\n\nNEXT_MAJOR(rho-protocol): drop the RuntimeDefaults gate once every daemon supports the table.",
           "type": "string"
         },
         {
@@ -22469,6 +22479,16 @@
     "RuntimeInfo": {
       "description": "One runtime a session may run on. A client labels it by `runtime`.",
       "properties": {
+        "company": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "defaults": {
+          "description": "Accepts entries in [`super::ConfigTable::RuntimeDefaults`].",
+          "type": "boolean"
+        },
         "install": {
           "anyOf": [
             {
@@ -22483,6 +22503,13 @@
         "models": {
           "$ref": "#/$defs/RuntimeModels",
           "description": "The models a session on it may run."
+        },
+        "name": {
+          "description": "Display labels; use `runtime` for identity.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "options": {
           "anyOf": [
@@ -26953,7 +26980,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Options the runtime's agent opens the session with, by the id of\none of its ACP select config options, such as Devin's `platform`:\none of [`super::RuntimeInfo::options`]. An option left out keeps the\nagent's own default. The session keeps them and sets them as each\nturn starts its agent; [`super::SessionChange::RuntimeOptions`]\nreplaces them until a turn's prompt first reaches its agent.\n\nOptions on rho's own loop, the option the runtime's model is (choose\nit with [`super::SessionChange::Model`]), or, once the daemon has seen\nthe runtime's options, one of the agent's model or mode category\n(set the mode with [`super::SessionChange::PermissionMode`]) or an\noption its agent does not offer, are\n[`crate::ErrorCode::InvalidParams`], naming the option. Values are\nthe first turn's to check, against what the agent offers then: a\nturn whose agent does not take an option or its value fails before\nits prompt, naming the values it takes when the value is the\nproblem, and leaves them to change. A\ndaemon that does not name [`super::DaemonFeature::RuntimeOptions`]\nignores them.",
+          "description": "Options the runtime's agent opens the session with, by the id of\none of its ACP select config options, such as Devin's `platform`:\none of [`super::RuntimeInfo::options`]. An omitted option inherits the\nagent definition, then the machine’s runtime default, then the program’s. The session keeps them and sets them as each\nturn starts its agent; [`super::SessionChange::RuntimeOptions`]\nreplaces them until a turn's prompt first reaches its agent.\n\nOptions on rho's own loop, the option the runtime's model is (choose\nit with [`super::SessionChange::Model`]), or, once the daemon has seen\nthe runtime's options, one of the agent's model or mode category\n(set the mode with [`super::SessionChange::PermissionMode`]) or an\noption its agent does not offer, are\n[`crate::ErrorCode::InvalidParams`], naming the option. Values are\nthe first turn's to check, against what the agent offers then: a\nturn whose agent does not take an option or its value fails before\nits prompt, naming the values it takes when the value is the\nproblem, and leaves them to change. A\ndaemon that does not name [`super::DaemonFeature::RuntimeOptions`]\nignores them.",
           "type": "object"
         },
         "setup": {
