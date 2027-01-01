@@ -1357,6 +1357,14 @@ fn bot_settings_shows_the_saved_face() {
     assert_pass("bot_settings");
 }
 
+// Covers: a reaction should stay with the user's message through a resize.
+// Owner: interactive TUI
+#[cfg(unix)]
+#[test]
+fn bot_chat_keeps_the_reaction_under_the_message() {
+    assert_pass("bot_chat_reaction");
+}
+
 // Covers: the bot's own notes stay out of the plain view of its chat, and its
 // unsent answer to the person shows there
 // Owner: interactive TUI
