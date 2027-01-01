@@ -25,6 +25,7 @@ pub(super) fn render_assistant_content_linked(
     let mut state = CodeFenceState::default();
     let rendered = render_markdown_linked(text, padded_content_width(width), &mut state, linker);
     RenderedEntry {
+        decoration_rows: Box::default(),
         lines: rendered.lines,
         code_blocks: rendered.code_blocks,
         image_placement: None,

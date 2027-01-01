@@ -34,6 +34,28 @@ pub(super) struct TextSelection {
     leading_gutter: usize,
 }
 
+impl super::App {
+    /// The history cache and live tail both number their decorations locally.
+    pub(super) fn selected_history_text(
+        &mut self,
+        selection: TextSelection,
+        lines: &[Line<'_>],
+        width: usize,
+        live: &super::live_history::LiveHistory,
+    ) -> Option<String> {
+        let header = self.visible_session_header_len(width);
+        let cache = self.history.lines();
+        let tail = header + cache.total_lines();
+        selection.selected_text_skipping(lines, selection.selected_line_range().start, |row| {
+            if row >= tail {
+                live.decoration_rows.contains(&(row - tail))
+            } else {
+                row >= header && cache.is_decoration(row - header)
+            }
+        })
+    }
+}
+
 impl TextSelection {
     pub(super) fn new(position: SelectionPosition) -> Self {
         Self::with_leading_gutter(position, /*leading_gutter*/ 0)
@@ -71,6 +93,15 @@ impl TextSelection {
     }
 
     pub(super) fn selected_text(self, lines: &[Line<'_>], first_line: usize) -> Option<String> {
+        self.selected_text_skipping(lines, first_line, |_| false)
+    }
+
+    fn selected_text_skipping(
+        self,
+        lines: &[Line<'_>],
+        first_line: usize,
+        skip: impl Fn(usize) -> bool,
+    ) -> Option<String> {
         if !self.has_moved() {
             return None;
         }
@@ -79,7 +110,7 @@ impl TextSelection {
         let mut selected = Vec::with_capacity(lines_range.len());
         for line_index in lines_range {
             let line = lines.get(line_index.checked_sub(first_line)?)?;
-            if is_padding_row(line) {
+            if skip(line_index) {
                 continue;
             }
             let columns = self.selected_columns(line_index, self.row_gutter(line))?;
@@ -307,21 +338,6 @@ pub(super) fn render_copy_notice(
             popup,
         );
     }
-}
-
-// A half-cell edge is one ink-only run after the gutter. Do not strip
-// block characters inside the actual text, including code and diagrams.
-fn is_padding_row(line: &Line<'_>) -> bool {
-    let [gutter, edge] = line.spans.as_slice() else {
-        return false;
-    };
-    let Some(color) = edge.style.fg else {
-        return false;
-    };
-    gutter.content.trim().is_empty()
-        && edge.style == Style::default().fg(color)
-        && (Some(color) == Theme::command_block().bg || Some(color) == Theme::chat_prompt().bg)
-        && (edge.content.chars().all(|c| c == '▄') || edge.content.chars().all(|c| c == '▀'))
 }
 
 fn selectable_text_for_display_columns(line: &Line<'_>, columns: Range<usize>) -> String {

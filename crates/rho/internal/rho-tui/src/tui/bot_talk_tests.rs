@@ -321,26 +321,24 @@ fn copy_keeps_block_art_but_not_the_padding() {
     use crate::tui::text_selection::{SelectionPosition, TextSelection};
     let mut app = test_app();
     app.show_bot_talk(Some(chat_with("Pip")));
-    let mut rows = Vec::new();
-    HistoryLineCache::default().extend_visible_lines(
-        &[
-            Entry::User("▄▀".into()),
-            Entry::Said(said("Pip", "▀▀", Speaker::Bot)),
-        ],
-        app.info.runtime.history_render_settings(40, 0),
-        HistoryLineSlice {
-            start: 0,
-            count: 40,
-        },
-        &mut rows,
-        &|_, _| Vec::new(),
-    );
-    let mut selection = TextSelection::new(SelectionPosition { line: 0, column: 0 });
+    app.history.set_entries(vec![
+        Entry::User("▄▀".into()),
+        Entry::Said(said("Pip", "▀▀", Speaker::Bot)),
+    ]);
+    let settings = app.info.runtime.history_render_settings(40, 0);
+    let start = app.visible_session_header_len(settings.width);
+    let rows = app.visible_history_lines_with_live(settings.width, settings, start, 40, &[]);
+    let mut selection = TextSelection::new(SelectionPosition {
+        line: start,
+        column: 0,
+    });
     selection.update(SelectionPosition {
-        line: rows.len() - 1,
+        line: start + rows.len() - 1,
         column: 39,
     });
-    let text = selection.selected_text(&rows, 0).unwrap();
+    let text = app
+        .selected_history_text(selection, &rows, settings.width, &Default::default())
+        .unwrap();
     assert_eq!(text.split_whitespace().collect::<Vec<_>>(), ["▄▀", "▀▀"]);
 }
 

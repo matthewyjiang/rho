@@ -7,6 +7,8 @@ use super::{
 
 #[derive(Default)]
 pub(super) struct RenderedEntry {
+    /// Rows drawn as decoration, not part of the selectable text.
+    pub(super) decoration_rows: Box<[usize]>,
     pub(super) lines: Vec<Line<'static>>,
     pub(super) code_blocks: Vec<MarkdownCodeBlock>,
     pub(super) image_placement: Option<RenderedImagePlacements>,

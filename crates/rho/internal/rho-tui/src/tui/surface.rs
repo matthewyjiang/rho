@@ -149,6 +149,8 @@ impl Surfaces {
             let top = lines.len();
             live.surfaces
                 .insert(entry.surface.clone(), top..top + block.lines.len());
+            live.decoration_rows
+                .extend(block.decoration_rows.iter().map(|row| top + row));
             live.pictures.extend(
                 block
                     .pictures

@@ -63,6 +63,7 @@ pub(in crate::tui) struct CachedCodeBlock {
 /// shift absolute metadata for later entries.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CachedEntry {
+    decoration_rows: Box<[usize]>,
     pub(super) lines: Vec<Line<'static>>,
     pub(super) code_blocks: Vec<CachedCodeBlock>,
     /// Linked paths, by row of `lines`.
@@ -328,6 +329,15 @@ impl HistoryLineCache {
             .get(index)
             .filter(|range| range.contains(&line))?;
         Some((index.saturating_add(self.measured_from), range.start))
+    }
+
+    pub(super) fn is_decoration(&self, row: usize) -> bool {
+        let index = self.entry_ranges.partition_point(|range| range.end <= row);
+        self.entries.get(index).is_some_and(|entry| {
+            entry
+                .decoration_rows
+                .contains(&(row - self.entry_ranges[index].start))
+        })
     }
 
     /// Every measured transcript row in paint order, after bringing the cache
@@ -898,6 +908,7 @@ fn render_cache_entry(
             settings.width,
             content_line_count,
         ),
+        decoration_rows: rendered.decoration_rows,
         lines: rendered.lines,
         code_blocks,
         links: rendered.links,

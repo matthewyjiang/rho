@@ -46,6 +46,8 @@ pub(in crate::tui) const MAX_WIDTH: usize = 80;
 /// cells of its lines that its pictures are drawn over.
 #[derive(Clone, Default)]
 pub(in crate::tui) struct Block {
+    /// Rows of the outer frame to leave out of a selection.
+    pub(in crate::tui) decoration_rows: Box<[usize]>,
     pub(in crate::tui) lines: Vec<Line<'static>>,
     pub(super) focus: Option<std::ops::Range<usize>>,
     /// The control and rows of each part drawn that opens: sections, tabs

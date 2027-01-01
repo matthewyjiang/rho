@@ -80,6 +80,7 @@ pub(in crate::tui) fn render_entry_with_options(
 ) -> RenderedEntry {
     let inner_width = padded_content_width(width);
     let RenderedEntry {
+        decoration_rows,
         mut lines,
         code_blocks,
         image_sources,
@@ -174,6 +175,7 @@ pub(in crate::tui) fn render_entry_with_options(
         padded.push(styled_blank_line(width, spacer_style));
     }
     RenderedEntry {
+        decoration_rows,
         lines: padded,
         code_blocks,
         image_placement,

@@ -88,6 +88,7 @@ pub(in crate::tui) fn render_entry(
             };
             let block = card(view, width, max_image_height, spacing);
             RenderedEntry {
+                decoration_rows: block.decoration_rows,
                 lines: block.lines,
                 image_placement: RenderedImagePlacements::new(block.pictures),
                 ..Default::default()
@@ -221,6 +222,7 @@ fn bubble(content: &mut RenderedEntry, side: Side, pane: usize, spacing: Spacing
         };
         content.lines.insert(0, edge('▄'));
         content.lines.push(edge('▀'));
+        content.decoration_rows = Box::new([0, content.lines.len() - 1]);
         for row in &mut content.image_rows {
             *row += top;
         }
@@ -273,6 +275,7 @@ fn card(view: &SurfaceView, width: usize, height: u16, spacing: Spacing) -> Bloc
                 line.spans.push(Span::styled(pad_spaces(pad), fill));
             }
             if spacing == Spacing::Padded {
+                block.decoration_rows = Box::new([0, block.lines.len() - 1]);
                 block.lines[0] = Line::from(cap('▄', width, fill));
                 *block.lines.last_mut().unwrap() = Line::from(cap('▀', width, fill));
             }
