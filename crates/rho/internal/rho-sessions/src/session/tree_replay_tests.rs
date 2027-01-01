@@ -221,7 +221,16 @@ fn checkpoint_runs_name_only_inline_ancestors() -> anyhow::Result<()> {
             {"at":2,"source":root.0,"start":0,"count":2},
         ])
     );
+    // Move both checkpoints out of the resident tail, then switch between
+    // them and a sibling whose deltas inherited metadata.
+    save(4, &["last", "new", "one", "two", "tail"])?;
     for (id, saved) in [&root, &other, &first, &second] {
+        session.set_leaf(id)?;
+        let selected = session.session_tree()?;
+        pretty_assertions::assert_eq!(
+            selected.active_state().unwrap().snapshot.as_ref(),
+            Some(saved)
+        );
         let state = tree.state_for(id)?;
         pretty_assertions::assert_eq!(state.snapshot.as_ref(), Some(saved));
     }

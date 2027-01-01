@@ -421,6 +421,38 @@ fn a_quiet_compaction_is_no_activity() -> anyhow::Result<()> {
     Ok(())
 }
 
+// Covers: a separator added to a complete last line, or a torn record
+// repaired before a save, must not shift the records used when rewinding.
+// Owner: session persistence.
+#[test]
+fn branches_remain_selectable_across_tail_repair() -> anyhow::Result<()> {
+    for tail in ["", "\n\n{\"type\":\"node\""] {
+        let (_root, _cwd, session) = create_session();
+        let save = |revision, text: &str| {
+            let snapshot = snapshot(
+                &session,
+                revision,
+                vec![Message::user_text(text.to_owned())],
+            );
+            session.save_snapshot_node(&snapshot, &[], DisplayMarks::default(), UserRow::Context)
+        };
+        let first = save(1, "first")?;
+        let file = std::fs::read_to_string(session.path())?;
+        std::fs::write(session.path(), format!("{}{tail}", file.trim_end()))?;
+        let second = save(2, "second")?;
+        save(3, "third")?;
+        for (id, text) in [(first, "first"), (second, "second")] {
+            session.set_leaf(&id)?;
+            let tree = SessionTree::load(session.path())?;
+            assert_eq!(
+                tree.active_state().unwrap().model,
+                vec![Message::user_text(text)]
+            );
+        }
+    }
+    Ok(())
+}
+
 // Covers: an old branch is read before a runtime rebuild. A later save
 // must not be lost by publishing that now-stale selection.
 // Owner: session persistence.
