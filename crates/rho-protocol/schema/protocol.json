@@ -23783,7 +23783,7 @@
         },
         {
           "const": "switch_runtime",
-          "description": "Switch to a model of another runtime ([`super::SessionChange::Model`]\nnaming one), which hands the session off to that runtime's agent in\nplace: same id, file and clients. A session Rho's own loop runs can;\none an agent of another runtime runs cannot yet.",
+          "description": "Switch to a model of another runtime ([`super::SessionChange::Model`]\nnaming one), which hands the session off to that runtime in place:\nsame id, file and clients. A session Rho's own loop runs can move to an\nagent of another runtime, and one Claude Code runs to Rho's loop.",
           "type": "string"
         },
         {

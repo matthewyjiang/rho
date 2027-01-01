@@ -38,7 +38,7 @@ use super::{
 };
 use crate::{
     app::{
-        claude_summary_model::ClaudeSummaryModel,
+        claude_summary_model::{ClaudeSummaryModel, Reads},
         model_compactor::{HandoffCompactor, IncomingModel, Outgoing},
         runtime_builder::build_compaction,
         session_options::{available_auths, resolve_model, AuthPick},
@@ -237,7 +237,8 @@ impl SessionRuntime {
         let incoming = match (to.runtime, &to.model) {
             (AgentRuntime::ClaudeCli, Some(model)) => IncomingModel {
                 provider: Arc::new(ClaudeSummaryModel {
-                    model: model.model.clone(),
+                    model: Some(model.model.clone()),
+                    reads: Reads::Transcript,
                     cwd: self.cwd().to_path_buf(),
                     environment: self.build.host.environment.current(),
                 }),

@@ -14,6 +14,7 @@ use super::{
     permission::choose_option,
     person::Attendance,
     policy::{AcpAgentPolicy, NestedAgents},
+    reopen::{self, Replay},
     session::spawn_agent,
     transport::child_transport,
     turn::classify_stop,
@@ -60,12 +61,13 @@ pub enum OneShotError {
 }
 
 /// Spawn the policy's agent in `environment` and ask it `prompt` once, in
-/// the plan's cwd.
+/// the plan's cwd: in its own session `resume`, or in a new one.
 ///
 /// There is no run directory, so the policy must be complete as constructed:
 /// `prepare` is not called.
 pub(crate) async fn run_one_shot<P: AcpAgentPolicy>(
     policy: P,
+    resume: Option<&str>,
     prompt: &str,
     environment: &Ambient,
     cancellation: &CancellationToken,
@@ -90,6 +92,7 @@ pub(crate) async fn run_one_shot<P: AcpAgentPolicy>(
     let outcome = converse(
         child_transport(stdin, stdout, program),
         policy,
+        resume,
         prompt,
         &cwd,
         cancellation,
@@ -111,20 +114,26 @@ pub(crate) async fn run_one_shot<P: AcpAgentPolicy>(
 pub(super) async fn converse<P: AcpAgentPolicy>(
     transport: impl ConnectTo<Client> + 'static,
     policy: P,
+    resume: Option<&str>,
     prompt: &str,
     cwd: &Path,
     cancellation: &CancellationToken,
     mut on_progress: impl FnMut(OneShotProgress<'_>) + Send,
 ) -> Result<OneShotAnswer, OneShotError> {
     let policy = Mutex::new(policy);
-    let latest = LatestOptions::new(/*reopening*/ None);
+    let latest = LatestOptions::new(resume);
     let heard = latest.clone();
+    let replay = Replay::default();
+    let replayed = replay.clone();
     let outcome = Client
         .v1()
         .name("rho")
         .on_receive_dispatch(
             async move |message: v1::Dispatch, _cx| {
                 heard.hear(&message);
+                if replayed.drops(&message) {
+                    return Ok(Handled::Yes);
+                }
                 Ok(Handled::No {
                     message,
                     retry: false,
@@ -138,18 +147,31 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
                 () = cancellation.cancelled() => return Ok(None),
                 result = handshake::initialize(&cx, &policy, Attendance::Unattended, /*adapter*/ None) => result?,
             };
-            let meta = policy
-                .lock()
-                .expect("ACP policy")
-                .session_meta(NestedAgents::Off);
             // Setup can be cancelled and is bounded like a delegated run's;
             // once the session exists, the loop below owns cancellation.
-            let SessionSetup { mut session, response, .. } = tokio::select! {
+            let opened = async {
+                let Some(id) = resume else {
+                    let meta = policy
+                        .lock()
+                        .expect("ACP policy")
+                        .session_meta(NestedAgents::Off);
+                    let request = NewSessionRequest::new(cwd.to_path_buf()).meta(meta);
+                    let SessionSetup { session, response, .. } =
+                        handshake::new_session(&cx, request, &policy, &features).await?;
+                    return Ok((session, response.into()));
+                };
+                let how = features
+                    .reopen
+                    .ok_or_else(|| error("acp: the agent cannot reopen its session"))?;
+                reopen::reopen(&cx, how, id, (cwd, Vec::new()), Vec::new(), &policy, &replay)
+                    .await?
+                    .map_err(|refused| handshake::refused(how.method(), &refused))
+            };
+            let (mut session, set_up) = tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Ok(None),
-                setup = handshake::new_session(&cx, NewSessionRequest::new(cwd.to_path_buf()).meta(meta), &policy, &features) => setup?,
+                opened = opened => opened?,
             };
-            let set_up = response.into();
             tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Ok(None),

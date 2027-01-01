@@ -31,7 +31,7 @@ use super::{
 };
 
 /// What Claude answers when it is asked for the summary.
-const CLAUDES: &str = "Summary by Claude: remember ZEBRA.";
+pub(super) const CLAUDES: &str = "Summary by Claude: remember ZEBRA.";
 
 /// The file whose content says how the old model's provider refuses every
 /// request while it exists.
@@ -55,22 +55,26 @@ pub(super) async fn daemon_in(stage: &Stage, mode: &str) -> (std::process::Child
 /// ACP v1 with rho: it answers [`CLAUDES`], or can't open a session.
 pub(super) fn script_summary(stage: &Stage, turn: usize, answers: bool) {
     let option = |value: &str| json!({"value": value, "name": value});
+    let answer = json!([[
+        {"step": "update", "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": CLAUDES},
+        }},
+        {"step": "stop", "reason": "end_turn"},
+    ]]);
     let mut script = json!({
         "modes": ["default", "plan", "bypassPermissions"],
         "config_options": [{
             "id": "model", "name": "model", "category": "model", "type": "select",
             "currentValue": "haiku", "options": [option("default"), option("haiku")],
         }],
-        "turns": [[
-            {"step": "update", "update": {
-                "sessionUpdate": "agent_message_chunk",
-                "content": {"type": "text", "text": CLAUDES},
-            }},
-            {"step": "stop", "reason": "end_turn"},
-        ]],
+        "turns": answer,
+        // In the conversation the session had.
+        "resumed_turns": answer,
     });
     if !answers {
         script["new_session_error"] = json!("Claude is down too");
+        script["wants_sign_in_at"] = json!("session/resume");
     }
     let staged = stage.file(turn, "staged");
     std::fs::write(&staged, script.to_string()).unwrap();

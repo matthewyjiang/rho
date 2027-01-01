@@ -656,12 +656,19 @@ impl SessionTree {
         Ok(self.named_runtime()?.unwrap_or_else(agent))
     }
 
-    /// As [`Self::latest_handoff`], for the conversation at `target_id`.
-    pub(crate) fn latest_handoff_at(
+    /// What ran the conversation at `target_id`: the runtime the latest
+    /// handoff on its path moved it to, else the one the session was created
+    /// on.
+    pub(crate) fn runtime_at(
         &self,
         target_id: &NodeId,
-    ) -> anyhow::Result<Option<&rho_protocol::ContextHandoff>> {
-        Ok(latest_handoff_on(self.path_to(target_id)?))
+    ) -> anyhow::Result<rho_protocol::AgentRuntime> {
+        let created_on = || {
+            self.runtime
+                .unwrap_or_else(|| crate::agent::session_engine(self.agent.as_deref()).into())
+        };
+        Ok(latest_handoff_on(self.path_to(target_id)?)
+            .map_or_else(created_on, |handoff| handoff.to.runtime))
     }
 
     /// [`Self::latest_handoff`] with the node that records it.

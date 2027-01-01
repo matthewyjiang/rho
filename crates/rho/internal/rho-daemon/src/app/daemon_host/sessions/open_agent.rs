@@ -45,6 +45,42 @@ pub(super) fn bind_saved_agent(
     }
     let runtime = AgentRuntime::try_from(stored.runtime()?)
         .map_err(|_| anyhow::anyhow!("the session runs on a runtime this rho does not know"))?;
+    bind_root(cwd, config, stored, runtime, available_tools, environment)
+}
+
+/// The agent that runs `stored`, a session of an agent of another runtime,
+/// once it switches to rho's loop, bound as the reopen then binds it; or why
+/// rho's loop can't run it, for people. Blocking.
+pub(super) fn bind_returned_agent(
+    cwd: &Path,
+    config: &Config,
+    stored: &StoredSession,
+    environment: &SessionEnvironment,
+) -> anyhow::Result<Result<BoundAgent, String>> {
+    let tools = root_host_tools(config, LaunchTools::All);
+    match bind_root(cwd, config, stored, AgentRuntime::Rho, tools, environment) {
+        Ok(bound) => Ok(Ok(bound)),
+        Err(error) => error.downcast::<CannotRunOn>().map(|refused| {
+            Err(format!(
+                "it can't run the session's agent '{}': {}",
+                refused.agent, refused.why
+            ))
+        }),
+    }
+}
+
+/// The agent `stored`'s file names as its root, on `runtime`, in the
+/// session's instructions. The agent of a runtime's own that a session
+/// opened as gives way to rho's plain one on rho's loop, as that one gives
+/// way to it there ([`bind_switched_agent`]).
+fn bind_root(
+    cwd: &Path,
+    config: &Config,
+    stored: &StoredSession,
+    runtime: AgentRuntime,
+    available_tools: AgentCapabilities,
+    environment: &SessionEnvironment,
+) -> anyhow::Result<BoundAgent> {
     let Some(root) = stored.root_agent()? else {
         // A delegated session written before launch identities were saved:
         // nothing names its root, so it runs under the default agent, as it
@@ -67,6 +103,7 @@ pub(super) fn bind_saved_agent(
     // its prompt and tools follow rho's releases, and the agent keeps its
     // conversation itself, so its sessions reopen on the current one.
     let wanted = match session_agent_runtime(&agent.id) {
+        Some(_) if runtime == AgentRuntime::Rho => Wanted::Current(DEFAULT_AGENT_ID),
         Some(_) => Wanted::Current(&agent.id),
         None => Wanted::Saved {
             agent,
@@ -102,6 +139,12 @@ pub(super) fn bind_switched_agent(
             "the session runs as an agent `/agent:` started, which only rho runs; start a new session on {to} instead"
         )));
     };
+    // One that opened as a runtime's own agent and went back to rho's loop
+    // since runs as rho's plain one ([`bind_root`]).
+    if session_agent_runtime(&saved.id).is_some() {
+        let agent = bind_session_agent(cwd, config, runtime, environment)?;
+        return Ok(Ok((agent, HandoffAgent::Runtimes)));
+    }
     let read = || stored.stored_system_prompt();
     let wanted = Wanted::Saved {
         agent: &saved,

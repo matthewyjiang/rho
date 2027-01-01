@@ -1,19 +1,28 @@
 //! How a compaction under way shows to clients: its start, and its end
 //! under the id it started with.
 
-use rho_protocol::{CompactionId, CompactionStatus, CompactionTrigger, ContextHandoff};
+use rho_protocol::{
+    CompactionCounts, CompactionId, CompactionStatus, CompactionTrigger, ContextHandoff,
+};
 use rho_sdk::CompactionOutcome;
 
 use super::LiveEvents;
 use crate::app::session_events::WireEvent;
 
-/// How a compaction ended, as [`LiveEvents::compaction_ended`] reports it.
+/// How a compaction ended, as [`LiveEvents::compaction_ended`] reports it. A
+/// handoff's `handoff` event is sent again, now with the summary, right before
+/// its completion, as a replay sends them.
 pub enum CompactionEnd<'a> {
     Completed(&'a CompactionOutcome),
-    /// A handoff completed: its `handoff` event again, now with the
-    /// summary, right before its completion, as a replay sends them.
+    /// A handoff that keeps the session on Rho's loop, or leaves it.
     HandedOff {
         outcome: &'a CompactionOutcome,
+        handoff: ContextHandoff,
+    },
+    /// A handoff from an agent of another runtime, on whose context Rho's
+    /// loop has yet to run a turn.
+    TakenOver {
+        counts: CompactionCounts,
         handoff: ContextHandoff,
     },
     Cancelled,
@@ -56,9 +65,16 @@ impl LiveEvents {
     /// with; a cancel or failure with no compaction under way reports
     /// nothing.
     pub fn compaction_ended(&mut self, end: CompactionEnd<'_>) -> Vec<WireEvent> {
-        let (outcome, handoff) = match end {
-            CompactionEnd::Completed(outcome) => (outcome, None),
-            CompactionEnd::HandedOff { outcome, handoff } => (outcome, Some(handoff)),
+        // The whole context's fill, as `/context` counts it: the outcome's
+        // own token counts leave out the tool schemas.
+        let counted = |outcome: &CompactionOutcome| {
+            let tokens = outcome.context_estimate().tokens();
+            (crate::compaction::outcome_counts(outcome), Some(tokens))
+        };
+        let ((counts, tokens), handoff) = match end {
+            CompactionEnd::Completed(outcome) => (counted(outcome), None),
+            CompactionEnd::HandedOff { outcome, handoff } => (counted(outcome), Some(handoff)),
+            CompactionEnd::TakenOver { counts, handoff } => ((counts, None), Some(handoff)),
             CompactionEnd::Cancelled => {
                 return self.compaction_stopped(CompactionStatus::Cancelled)
             }
@@ -76,14 +92,10 @@ impl LiveEvents {
         });
         let completed = WireEvent::Compaction {
             id,
-            status: CompactionStatus::Completed {
-                counts: crate::compaction::outcome_counts(outcome),
-            },
+            status: CompactionStatus::Completed { counts },
         };
-        // The whole context's fill, as `/context` counts it: the outcome's
-        // own token counts leave out the tool schemas.
-        let fill = self.fill(outcome.context_estimate().tokens());
-        handoff.into_iter().chain([completed, fill]).collect()
+        let fill = tokens.map(|tokens| self.fill(tokens));
+        handoff.into_iter().chain([completed]).chain(fill).collect()
     }
 
     /// The compaction under way ending as `status`, a cancel or failure;

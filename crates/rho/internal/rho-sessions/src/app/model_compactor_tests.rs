@@ -138,6 +138,37 @@ async fn native_compaction_success_records_usage_and_returns_replacement() {
         .all(|request| request.tools.is_empty() && request.prompt_cache_key.is_none()));
 }
 
+// Covers: the usage of a handoff no runtime asks for, as when a session leaves
+// Claude Code, counts as its session's.
+// Kills: a session whose cost leaves out the summary.
+// Owner: ModelCompactor usage attribution.
+#[tokio::test]
+async fn usage_of_a_session_without_a_runtime_is_recorded_as_its_own() {
+    let usage = RecordingUsage::default();
+    let provider = ScriptedProvider::new(
+        ModelIdentity::new("openai", "openai-responses", "gpt-test"),
+        [ScriptedTurn::completed(ModelResponse::Assistant(vec![
+            ContentBlock::Text("summary text".into()),
+        ]))],
+    );
+    let id = rho_sdk::SessionId::from_string("moving".to_owned()).unwrap();
+    let workspace = std::path::Path::new("workspace");
+    let compactor =
+        compactor(provider, usage.clone(), Some(8_000)).for_session(id.clone(), workspace);
+
+    compactor
+        .compact(CompactionRequest::new(messages(), Default::default()))
+        .await
+        .unwrap();
+
+    let events = usage.events();
+    let recorded = events.last().unwrap().context();
+    assert_eq!(
+        (recorded.session_id(), recorded.workspace_path()),
+        (Some(&id), Some(workspace))
+    );
+}
+
 // Covers: native failure falls back to summary with monotonic usage attempts
 // Owner: ModelCompactor runtime.
 #[tokio::test]

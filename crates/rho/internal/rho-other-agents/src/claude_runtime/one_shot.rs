@@ -3,7 +3,9 @@
 //! Delegated subagents go through [`super::session`], which owns the run
 //! directory, status file, and attachment contract. Rho's own internal agents
 //! (the advisor) need none of that: they ask one question, stream the answer
-//! into a tool card, and keep nothing, so the session is not persisted.
+//! into a tool card, and keep nothing, so the session is not persisted. A
+//! question about a conversation Claude had resumes that one, and leaves
+//! Claude's own copy of it as it was.
 
 use std::path::PathBuf;
 
@@ -22,10 +24,17 @@ use super::{
     session::SessionPersistence,
 };
 
+/// Where a one-shot question is asked.
+pub enum ClaudeConversation {
+    /// In a new conversation, on this system prompt in place of Claude's.
+    New { system_prompt: String },
+    /// In the conversation Claude keeps under this session id.
+    Resumed { id: String },
+}
+
 /// A single Claude question with no tools and no follow-up turn.
 pub struct ClaudeOneShotRequest {
-    /// Replaces Claude's system prompt.
-    pub system_prompt: String,
+    pub conversation: ClaudeConversation,
     /// The user turn.
     pub input: String,
     /// Pass-through Claude model; `None` inherits Claude's.
@@ -57,9 +66,13 @@ pub async fn run_one_shot(
         }
     };
     publish(OneShotPhase::WaitingForProvider, "");
+    let (system_prompt, resume) = match request.conversation {
+        ClaudeConversation::New { system_prompt } => (PromptPolicy::Replace(system_prompt), None),
+        ClaudeConversation::Resumed { id } => (PromptPolicy::Extend(String::new()), Some(id)),
+    };
     let policy = ClaudeAcpPolicy::headless(
         ClaudeSessionShape {
-            system_prompt: PromptPolicy::Replace(request.system_prompt),
+            system_prompt,
             model: request.model,
             reasoning: request.reasoning,
             // Parity with the Rho one-shot path, which exposes no tools.
@@ -72,6 +85,7 @@ pub async fn run_one_shot(
     let mut answer_so_far = String::new();
     let answer = one_shot::run_one_shot(
         policy,
+        resume.as_deref(),
         &request.input,
         &request.environment,
         &request.cancellation,

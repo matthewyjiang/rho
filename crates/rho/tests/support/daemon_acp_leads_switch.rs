@@ -13,16 +13,26 @@ use serde_json::json;
 
 use super::{end, leads, list_tools, taking_turns, Stage};
 
-/// Switches `session` to Claude Code's `haiku`: the mode it then runs in,
-/// or the code and words it is refused with.
+/// Switches `session` to Claude Code's `haiku` ([`switch_to`]).
 pub(super) async fn switch(
     client: &Client,
     session: &SessionId,
 ) -> Result<PermissionMode, (Option<ErrorCode>, String)> {
+    switch_to(client, session, "claude-code", "haiku").await
+}
+
+/// Switches `session` to `provider`'s `model`: the mode it then runs in, or
+/// the code and words it is refused with.
+pub(super) async fn switch_to(
+    client: &Client,
+    session: &SessionId,
+    provider: &str,
+    model: &str,
+) -> Result<PermissionMode, (Option<ErrorCode>, String)> {
     let change = SessionChange::Model {
         model: ModelRef {
-            provider: "claude-code".to_owned(),
-            model: "haiku".to_owned(),
+            provider: provider.to_owned(),
+            model: model.to_owned(),
         },
         auth: None,
         setup: false,

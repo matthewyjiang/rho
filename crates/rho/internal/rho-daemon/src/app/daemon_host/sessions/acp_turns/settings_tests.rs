@@ -69,36 +69,71 @@ fn a_reopened_session_runs_in_its_kept_or_handed_off_mode() {
     }
 }
 
-// Covers: a handoff readies the agent's folder from scratch: what an agent
-// that ran there before left (its conversation's status, its journal, its
-// mode, its choices for the sessions it starts) goes, and the mode the
-// handoff settled on is what a reopen reads.
+// Covers: a handoff readies the agent's folder from scratch: all an agent
+// that ran there before left is kept beside it, whole, and the mode the
+// handoff settled on is what a reopen reads. A switch run again after a
+// restart, and later handoffs, keep what was set aside.
+// Kills: the lost record of what Claude did before the session left it.
 // Owner: daemon sessions on an external runtime (folder settings).
 #[test]
-fn a_handoff_leaves_the_agents_folder_with_only_its_settled_mode() {
+fn a_handoff_sets_what_an_earlier_agent_left_aside() {
     let cwd = tempfile::tempdir().unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    let mut earlier = claude_code(cwd.path());
-    earlier.set_permission_mode(PermissionMode::Bypass).unwrap();
-    write(folder.path(), &earlier).unwrap();
-    for left in ["result.json", "attach.jsonl", "started_sessions.json"] {
-        std::fs::write(folder.path().join(left), "{}").unwrap();
-    }
+    let session = tempfile::tempdir().unwrap();
+    let folder = session.path().join("agent");
     let mut agent = claude_code(cwd.path());
     agent.set_permission_mode(PermissionMode::Plan).unwrap();
+    let runs = |journal: &str| {
+        let mut earlier = claude_code(cwd.path());
+        earlier.set_permission_mode(PermissionMode::Bypass).unwrap();
+        write(&folder, &earlier).unwrap();
+        std::fs::write(folder.join("result.json"), "{}").unwrap();
+        std::fs::write(folder.join(super::ATTACHMENT_FILE_NAME), journal).unwrap();
+    };
+    let files = |folder: &str| {
+        let mut files: Vec<_> = std::fs::read_dir(session.path().join(folder))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort();
+        files
+    };
+    let journal = |folder: &str| {
+        std::fs::read_to_string(
+            session
+                .path()
+                .join(folder)
+                .join(super::ATTACHMENT_FILE_NAME),
+        )
+    };
 
-    super::reset(folder.path(), &agent, /*unanswered*/ None).unwrap();
+    runs("first");
+    super::reset(&folder, &agent, /*unanswered*/ None).unwrap();
+    super::reset(&folder, &agent, /*unanswered*/ None).unwrap();
+    runs("second");
+    super::reset(&folder, &agent, /*unanswered*/ None).unwrap();
 
-    let mut left: Vec<_> = std::fs::read_dir(folder.path())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    left.sort();
     assert_eq!(
-        (left, super::kept_permission_mode(folder.path())),
         (
+            files(""),
+            files("agent"),
+            super::kept_permission_mode(&folder),
+            files("agent-1"),
+            journal("agent-1").unwrap(),
+            journal("agent-2").unwrap(),
+        ),
+        (
+            ["agent", "agent-1", "agent-2"].map(str::to_owned).to_vec(),
             vec![super::AGENT_SETTINGS_FILE.to_owned()],
-            Some(rho_protocol::PermissionMode::Plan)
+            Some(rho_protocol::PermissionMode::Plan),
+            [
+                super::ATTACHMENT_FILE_NAME,
+                "result.json",
+                super::AGENT_SETTINGS_FILE
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            "first".to_owned(),
+            "second".to_owned(),
         )
     );
 }

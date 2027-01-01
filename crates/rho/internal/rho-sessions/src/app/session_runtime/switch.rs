@@ -1,9 +1,10 @@
 //! Provider and model switches for one idle session: a host's model
 //! selection, and the rebuild that renews stale credentials.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use rho_providers::{
+    credentials::CredentialStore,
     model::{catalog::ModelSelection, models_dev, ReasoningRequestSource},
     provider::model_reference,
 };
@@ -30,6 +31,65 @@ pub(super) struct BuiltSelection {
     pub(super) config: Config,
     /// The credentials it read.
     read: CredentialGeneration,
+}
+
+/// `process_config` running its conversation on `selection`, whose auth came
+/// from `origin`, at `reasoning` as it carries over. A proxy's is read from
+/// the file at `config_path` again, and must still serve the model from
+/// `installed_proxy`, where the session reached it.
+pub(super) fn selection_config(
+    (selection, origin): (&ModelSelection, AuthOrigin),
+    reasoning: rho_sdk::ReasoningLevel,
+    process_config: &Config,
+    config_path: &Path,
+    installed_proxy: Option<&url::Url>,
+) -> Result<Config, SettingChangeError> {
+    let reasoning = resolve_switch_reasoning(selection, reasoning)?;
+    let mut config = process_config.clone();
+    if selection.provider == rho_providers::provider::CliProxyApi::NAME
+        && !config.providers.custom.contains_key(&selection.provider)
+    {
+        let latest =
+            Config::load(Some(config_path.to_path_buf())).map_err(SettingChangeError::Apply)?;
+        config
+            .providers
+            .refresh_proxy(latest.providers)
+            .map_err(SettingChangeError::Apply)?;
+        config
+            .providers
+            .require_proxy_model(installed_proxy, &selection.model)
+            .map_err(SettingChangeError::Apply)?;
+    }
+    config
+        .run_conversation_on(
+            selection.provider.clone(),
+            selection.model.clone(),
+            selection.auth.clone(),
+        )
+        .auth_origin = origin;
+    config.reasoning = reasoning;
+    Ok(config)
+}
+
+/// The provider `config` names, signed in with `credentials`, which its login
+/// record in the file at `config_path` may leave out.
+pub(super) async fn build_on(
+    config: Config,
+    config_path: &Path,
+    credentials: Arc<dyn CredentialStore>,
+) -> Result<BuiltSelection, SettingChangeError> {
+    let read = AppCredentialStore::generation();
+    // A keyless login lives in config, which `logout` edits on disk.
+    let login_config = crate::app::endpoint_login::with_disk_login(&config, config_path)
+        .map_err(SettingChangeError::Apply)?;
+    let provider = build_provider_from_config_ensuring_catalog(&login_config, credentials)
+        .await
+        .map_err(|error| SettingChangeError::Apply(error.into()))?;
+    Ok(BuiltSelection {
+        provider,
+        config,
+        read,
+    })
 }
 
 impl SessionRuntime {
@@ -128,48 +188,21 @@ impl SessionRuntime {
         origin: AuthOrigin,
         process_config: &Config,
     ) -> Result<BuiltSelection, SettingChangeError> {
-        let reasoning = resolve_switch_reasoning(selection, self.built.session.reasoning_level())?;
-        let mut config = process_config.clone();
-        if selection.provider == rho_providers::provider::CliProxyApi::NAME
-            && !config.providers.custom.contains_key(&selection.provider)
-        {
-            let latest = Config::load(Some(self.build.launch.config_path.clone()))
-                .map_err(SettingChangeError::Apply)?;
-            config
-                .providers
-                .refresh_proxy(latest.providers)
-                .map_err(SettingChangeError::Apply)?;
-            config
-                .providers
-                .require_proxy_model(self.installed_proxy_base(), &selection.model)
-                .map_err(SettingChangeError::Apply)?;
-        }
-        config
-            .run_conversation_on(
-                selection.provider.clone(),
-                selection.model.clone(),
-                selection.auth.clone(),
-            )
-            .auth_origin = origin;
-        config.reasoning = reasoning;
+        let config = selection_config(
+            (selection, origin),
+            self.built.session.reasoning_level(),
+            process_config,
+            &self.build.launch.config_path,
+            self.installed_proxy_base(),
+        )?;
         self.validate_model_override_switch(&config)
             .map_err(SettingChangeError::Apply)?;
-        let read = AppCredentialStore::generation();
-        // A keyless login lives in config, which `logout` edits on disk.
-        let login_config =
-            crate::app::endpoint_login::with_disk_login(&config, &self.build.launch.config_path)
-                .map_err(SettingChangeError::Apply)?;
-        let provider = build_provider_from_config_ensuring_catalog(
-            &login_config,
+        build_on(
+            config,
+            &self.build.launch.config_path,
             self.build.host.environment.credentials(),
         )
         .await
-        .map_err(|error| SettingChangeError::Apply(error.into()))?;
-        Ok(BuiltSelection {
-            provider,
-            config,
-            read,
-        })
     }
 
     /// Installs what `switch` prepared, then saves a call override's new

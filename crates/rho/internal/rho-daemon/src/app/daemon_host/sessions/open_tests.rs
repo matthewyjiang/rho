@@ -225,11 +225,18 @@ fn a_switched_session_keeps_its_agent_or_is_refused() {
         AgentRuntime,
         Option<(String, HandoffAgent)>,
     );
-    let cases: [Case<'_>; 10] = [
+    let cases: [Case<'_>; 11] = [
         ("lead", None, ClaudeCli, runs("lead", Sessions)),
         ("pr-worker", None, ClaudeCli, runs("pr-worker", Sessions)),
         ("default", None, ClaudeCli, runs("claude-cli", Runtimes)),
         ("default", None, Antigravity, runs("antigravity", Runtimes)),
+        // Claude Code's own agent, whose session went back to rho's loop.
+        (
+            "claude-cli",
+            None,
+            Antigravity,
+            runs("antigravity", Runtimes),
+        ),
         (
             "default",
             Some("---\ndescription: mine\n---\nBe brief.\n"),

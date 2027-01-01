@@ -60,6 +60,7 @@ mod current_mcp;
 mod delegation;
 mod events;
 mod failure;
+mod from_agent;
 mod handle;
 mod handoff;
 mod host_prompt;
@@ -113,6 +114,7 @@ pub use events::{
     SecretAskId, SessionEvent, TurnControl, TurnKeys,
 };
 pub use failure::{failure_kind, turn_error};
+pub use from_agent::{AgentsSession, RhoSuccessor, TakenOver};
 pub use handle::{SessionHandle, SteerError};
 pub use handoff::{PlannedHandoff, UnplannedHandoff};
 pub use host_prompt::saved as saved_host_prompt;

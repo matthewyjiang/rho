@@ -35,7 +35,7 @@ use agent::{agent_change, naming};
 use rho_protocol::{
     self as wire, ErrorCode, RpcError, SessionConfigureParams, SessionConfigureResponse,
 };
-use rho_providers::model::catalog::ModelSelection;
+use rho_providers::{credentials::CredentialStore, model::catalog::ModelSelection};
 use rho_sdk::{model::Message, ReasoningLevel};
 
 use super::engine::Engine;
@@ -281,11 +281,11 @@ impl Sessions {
             refused = makes_way.ends_retry_waits(hurries) => return Err(refused),
         };
         // Answered for the reopened session, unless superseded, which the
-        // session, still on Rho's loop, answers below.
-        if let Some(model) = switch {
+        // session, still where it was, answers below.
+        if let (Some(_), Change::Model { model, auth, .. }) = (&switch, &change) {
             if !counted.superseded(&session.turn(), &change) {
                 return self
-                    .switch_runtime(session, runtime, held, &model)
+                    .switch_runtime(session, runtime, held, (model, auth.as_deref()))
                     .await
                     .map(|options| (options, None));
             }
@@ -812,6 +812,29 @@ pub(super) fn parse_permission_mode(
     mode: wire::PermissionMode,
 ) -> Result<PermissionMode, RpcError> {
     PermissionMode::try_from(mode).map_err(|_| invalid("unknown permission mode"))
+}
+
+/// The selection `model` names for a session no runtime of rho's loop runs,
+/// on `auth` when the change names one, else the one `config` names for its
+/// provider, else with one of the auths `credentials` can use; and whether
+/// someone chose that auth. The model `config` names needs no catalog that
+/// lists it, as when a new session opens on it.
+pub(super) async fn selection_for(
+    model: &wire::ModelRef,
+    auth: Option<&str>,
+    config: &Config,
+    credentials: Arc<dyn CredentialStore>,
+) -> Result<(ModelSelection, AuthOrigin), RpcError> {
+    let auths = available_auths(credentials).await;
+    let auth = AuthPick::for_switch(auth, &model.provider, /*current*/ None, config, &auths);
+    let configured = config
+        .conversation_model
+        .as_ref()
+        .filter(|chosen| (&chosen.provider, &chosen.model) == (&model.provider, &model.model))
+        .map(CurrentModel::from);
+    resolve_model(&model.provider, &model.model, configured.as_ref(), auth)
+        .map(|selection| (selection, auth.origin()))
+        .map_err(|refused| invalid(refused.to_string()))
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {

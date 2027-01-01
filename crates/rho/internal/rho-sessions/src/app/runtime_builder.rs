@@ -195,6 +195,7 @@ pub(crate) fn build_compaction(
         recall,
         next_prompt,
         todo,
+        session: None,
     };
     (compactor, policy)
 }

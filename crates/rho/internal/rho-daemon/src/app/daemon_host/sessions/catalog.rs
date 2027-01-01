@@ -39,6 +39,7 @@ use super::{
 };
 use crate::app::{daemon_host::jobs::SessionJob, mesh::children::RemoteChildren};
 use rho_sessions::{
+    agent::{session_agent_runtime, DEFAULT_AGENT_ID},
     app::{background_delivery::CountedWork, session_runtime::CancelCause},
     session::{
         catalog::{self, CatalogError},
@@ -747,6 +748,12 @@ pub(super) fn summary_to_wire(
         runs_on: _,
         mark,
     } = summary;
+    // Its file still names the runtime's own agent it opened as, which gave
+    // way to rho's plain one when the session moved to rho's loop.
+    let agent = agent.map(|agent| match (engine, session_agent_runtime(&agent)) {
+        (wire::AgentRuntime::Rho, Some(_)) => DEFAULT_AGENT_ID.to_owned(),
+        _ => agent,
+    });
     let Listing { job, finished_at } = listing;
     let mark = SessionMark::shown(mark, finished_at, updated_at);
     let summary = wire::SessionSummary {

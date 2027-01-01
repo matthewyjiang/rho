@@ -114,11 +114,14 @@ pub(super) fn sources_of<'a>(
 /// wakes the session, as for a Rho session, a result counts as the host
 /// says, since a wake will deliver it. Otherwise only what still runs: a
 /// result there waits for a turn nothing starts, so counting it would keep
-/// the session loaded, and a daemon upgrade waiting, for good.
+/// the session loaded, and a daemon upgrade waiting, for good. What could not
+/// move to another engine counts alike for both: the switch drops it.
 pub fn has_work(session_id: &str, served: &ServedTools, counted: CountedWork) -> bool {
-    let counted = match served.idle() {
-        IdleDelivery::WakeTurn => counted,
-        IdleDelivery::NextPrompt | IdleDelivery::HoldRun => CountedWork::Live,
+    let counted = match (served.idle(), counted) {
+        (IdleDelivery::NextPrompt | IdleDelivery::HoldRun, CountedWork::Results) => {
+            CountedWork::Live
+        }
+        (_, counted) => counted,
     };
     background_delivery::has_work(session_id, &sources(served), served.held_notices(), counted)
 }
