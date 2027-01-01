@@ -228,7 +228,7 @@ fn cli_selection_overrides_resolve_provider_model_and_auth() {
             name: "legacy xai-oauth provider normalizes to xai",
             cached: None,
             configured: None,
-            args: &["--provider", "xai-oauth"],
+            args: &["--provider", "xai-oauth", "--model", "grok-4.7"],
             expected: ["xai", "grok-4.7", "xai-oauth"],
             origin: AuthOrigin::Configured,
         },
@@ -265,12 +265,12 @@ fn cli_selection_overrides_resolve_provider_model_and_auth() {
             origin: AuthOrigin::Configured,
         },
         Case {
-            name: "bare copilot provider takes the cached default",
-            cached: Some(("github-copilot", &["copilot-cached-model"][..])),
-            configured: None,
-            args: &["--provider", "github-copilot"],
-            expected: ["github-copilot", "copilot-cached-model", "github-copilot"],
-            origin: AuthOrigin::Inferred,
+            name: "bare provider keeps its saved model over the listed preference",
+            cached: Some(("openai", &["gpt-6.2-astra", "gpt-5.5"][..])),
+            configured: Some(("openai", "gpt-5.5", "api-key")),
+            args: &["--provider", "openai"],
+            expected: ["openai", "gpt-5.5", "api-key"],
+            origin: AuthOrigin::Configured,
         },
         Case {
             name: "explicit provider keeps a slash-containing model id",
@@ -340,7 +340,7 @@ fn cli_selection_overrides_resolve_provider_model_and_auth() {
             name: "another provider fills in its auth for want of --auth",
             cached: None,
             configured: Some(("openai", "gpt-5.5", "api-key")),
-            args: &["--provider", "xai"],
+            args: &["--provider", "xai", "--model", "grok-4.7"],
             expected: ["xai", "grok-4.7", "xai-api-key"],
             origin: AuthOrigin::Inferred,
         },
@@ -511,13 +511,12 @@ async fn cli_github_copilot_provider_override_refreshes_empty_cache() {
 
     let refresh = refresh_model_cache(&cli, &cfg, &store).await;
     refresh.unwrap();
-    apply_overrides(&mut cfg, &cli, &store).unwrap();
+    let error = apply_overrides(&mut cfg, &cli, &store).unwrap_err();
     set_provider_models_cache_dir_for_tests(None);
     let _ = std::fs::remove_dir_all(cache_dir);
 
-    assert_eq!(cfg.expect_conversation_model().provider, "github-copilot");
-    assert_eq!(cfg.expect_conversation_model().model, "copilot-api-model");
-    assert_eq!(cfg.expect_conversation_model().auth, "github-copilot");
+    assert!(error.to_string().contains("copilot-api-model"));
+    assert!(cfg.conversation_model.is_none());
 }
 
 // Covers: a decision-model host cannot become the conversation's provider,
@@ -761,7 +760,6 @@ fn cli_custom_host_selection_without_auth_prefers_stored_key() {
         for args in [
             &["--model", "keyedhost/vendor/model-a"][..],
             &["--provider", "keyedhost", "--model", "vendor/model-a"],
-            &["--provider", "keyedhost"],
         ] {
             let cli = Cli::try_parse_from([&["rho"][..], args].concat()).unwrap();
             for (store, expected_auth) in [(&keyed, "keyedhost-api-key"), (&keyless, "none")] {
@@ -807,32 +805,39 @@ fn cli_custom_host_selection_without_auth_prefers_stored_key() {
     });
 }
 
-// Covers: `--provider` must switch between OpenAI siblings that share an auth
-// family, not keep the configured sibling.
-// Owner: cli config overrides
+// Covers: switching providers must neither reuse a sibling's saved model nor
+// silently run the first shipped or fetched row when no preference is listed.
+// Owner: CLI selection before launch and --save
 #[test]
-fn cli_provider_switches_between_openai_and_codex_siblings() {
-    // `openai` has no built-in default model, so `--provider openai` alone
-    // needs a cached list to pick from.
-    with_cached_provider_models("openai", vec!["gpt-test"], || {
-        for (from, from_auth, to, expected_auth) in [
-            ("openai-codex", "codex", "openai", "api-key"),
-            ("openai", "api-key", "openai-codex", "codex"),
-        ] {
-            let mut cfg = Config::with_model(from, "gpt-5.5", from_auth);
-            let cli = Cli::try_parse_from(["rho", "--provider", to]).unwrap();
-
-            apply_overrides(&mut cfg, &cli, &MemoryCredentialStore::default()).unwrap();
-
-            assert_eq!(
-                (
-                    cfg.expect_conversation_model().provider.as_str(),
-                    cfg.expect_conversation_model().auth.as_str()
-                ),
-                (to, expected_auth)
-            );
-        }
-    });
+fn bare_provider_requires_a_choice_from_the_requested_list() {
+    with_cached_provider_models(
+        "openai",
+        vec!["@fast", "bad\nrow", "a-first", "vendor/other"],
+        || {
+            for (from, from_auth, to, example) in [
+                ("openai-codex", "codex", "openai", "vendor/other"),
+                ("openai", "api-key", "openai-codex", "gpt-6.3-astra"),
+                ("openai", "api-key", "xai", "grok-4.7"),
+            ] {
+                let mut cfg = Config::with_model(from, "gpt-5.5", from_auth);
+                let saved = cfg.conversation_model.clone();
+                let cli = Cli::try_parse_from(["rho", "--provider", to, "--save"]).unwrap();
+                let error =
+                    apply_overrides(&mut cfg, &cli, &MemoryCredentialStore::default()).unwrap_err();
+                let choices = error.downcast_ref::<super::ModelChoices>().unwrap();
+                assert_eq!(choices.provider.name, to);
+                if to == "openai" {
+                    assert_eq!(choices.models, ["a-first", "vendor/other"]);
+                }
+                let message = error.to_string();
+                assert!(
+                    message.contains("--model") && message.contains(example),
+                    "{message}"
+                );
+                assert_eq!(cfg.conversation_model, saved, "{to}");
+            }
+        },
+    );
 }
 
 // Covers: a configured auth with no credentials must not beat another mode of
@@ -860,13 +865,13 @@ fn cli_selection_prefers_stored_key_over_configured_auth_without_credentials() {
     }
 }
 
-// Covers: `--provider` naming the configured keyless custom host must probe its
+// Covers: `--provider` naming a different custom host must probe its
 // required model list with the stored key, or a keyed host aborts startup.
 // Owner: app startup
 // Same process-wide registry lock as the fetch test below.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test(flavor = "current_thread")]
-async fn cli_custom_host_refresh_uses_stored_key_for_configured_keyless_host() {
+async fn cli_custom_host_refresh_uses_stored_key() {
     use rho_providers::credentials::CredentialStore as _;
 
     let _lock = rho_providers::provider::custom_provider_registry_test_lock();
@@ -901,7 +906,7 @@ async fn cli_custom_host_refresh_uses_stored_key_for_configured_keyless_host() {
     set_provider_models_cache_dir_for_tests(Some(cache_dir.clone()));
     rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
     let _restore = RestoreCustomProviders;
-    let mut cfg = Config::with_model("keyedhost", "vendor/model-a", "none");
+    let mut cfg = Config::default();
     cfg.providers.set_endpoint("keyedhost", &api_base).unwrap();
     cfg.providers.activate().unwrap();
     let store = MemoryCredentialStore::default();

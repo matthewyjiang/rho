@@ -180,11 +180,12 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
     let keyring_notice = rho_sessions::credential_store::StartupKeyringNotice::begin(
         /*interactive*/ cli.opens_terminal(),
     );
-    let PreparedStartup {
+    let Some(PreparedStartup {
         cli,
         config,
         config_repository,
         first_run,
+        discovered_provider,
         cwd,
         automation_prompt,
         output_file,
@@ -195,7 +196,10 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
         bound_reasoning_source,
         provider_refresh,
         added_dirs,
-    } = prepare_startup(cli).await?;
+    }) = prepare_startup(cli).await?
+    else {
+        return Ok(());
+    };
 
     validate_terminal_mode(&cli)?;
     let settlement::SettledConfig {
@@ -236,6 +240,7 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
         config,
         config_repository,
         first_run,
+        discovered_provider,
         cwd,
         bound_agent,
         bound_reasoning_source,
@@ -459,6 +464,7 @@ struct PreparedStartup {
     config: rho_sessions::config::Config,
     config_repository: ConfigRepository,
     first_run: Option<SetupEntry>,
+    discovered_provider: Option<&'static str>,
     cwd: std::path::PathBuf,
     automation_prompt: Option<String>,
     output_file: Option<std::path::PathBuf>,
@@ -471,7 +477,7 @@ struct PreparedStartup {
     added_dirs: rho_sessions::added_dirs::AddedDirs,
 }
 
-async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
+async fn prepare_startup(mut cli: Cli) -> anyhow::Result<Option<PreparedStartup>> {
     let config_path = cli.config.clone();
     let config_repository = ConfigRepository::new(config_path.clone());
     let mut config = config_repository.load()?;
@@ -557,7 +563,42 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
     }
     let provider_refresh = cli_config::refresh_model_cache(&cli, &config, &store).await?;
     let permission_mode_before_override = config.permission_mode;
-    let config_changed = cli_config::apply_overrides(&mut config, &cli, &store)?;
+    let (config_changed, discovered_provider) =
+        match cli_config::apply_overrides(&mut config, &cli, &store) {
+            Err(error)
+                if error.is::<cli_config::ModelChoices>()
+                    && cli.opens_terminal()
+                    && cli.prompt.is_none()
+                    && rho_sessions::stdio::stdin_is_foreground_terminal()
+                    && io::stdout().is_terminal() =>
+            {
+                let choices = error.downcast::<cli_config::ModelChoices>()?;
+                let rows = choices
+                    .models
+                    .iter()
+                    .map(|model| rho_tui::ConfigChoice {
+                        label: model.clone(),
+                        ..Default::default()
+                    })
+                    .collect();
+                let title = format!("Choose a model from {}", choices.provider.display_name);
+                let Some(index) = rho_tui::pick_config(&title, rows, /*selected*/ 0).await? else {
+                    return Ok(None);
+                };
+                cli.model = Some(choices.models[index].clone());
+                let discovered = match &provider_refresh {
+                    settlement::ProviderRefreshStatus::Attempted { provider } => {
+                        (provider == choices.provider.name).then_some(choices.provider.name)
+                    }
+                    settlement::ProviderRefreshStatus::NotAttempted => None,
+                };
+                (
+                    cli_config::apply_overrides(&mut config, &cli, &store)?,
+                    discovered,
+                )
+            }
+            result => (result?, None),
+        };
     settlement::prepare_model_metadata(&config, Arc::new(store), &provider_refresh).await;
     // Full models.dev snapshot fills in the background for subagent and status
     // labels. Interactive sessions stay cache-only on the first frame, then
@@ -610,11 +651,12 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
     // replaces the launch config; an agent on another runtime keeps it.
     let config = bound_agent.rho_config().cloned().unwrap_or(config);
 
-    Ok(PreparedStartup {
+    Ok(Some(PreparedStartup {
         cli,
         config,
         config_repository,
         first_run,
+        discovered_provider,
         cwd,
         automation_prompt,
         output_file,
@@ -625,7 +667,7 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
         bound_reasoning_source,
         provider_refresh,
         added_dirs,
-    })
+    }))
 }
 
 struct AutomationStartup<'a> {
@@ -678,6 +720,7 @@ struct InteractiveStartup<'a> {
     config: rho_sessions::config::Config,
     config_repository: ConfigRepository,
     first_run: Option<SetupEntry>,
+    discovered_provider: Option<&'static str>,
     cwd: std::path::PathBuf,
     bound_agent: rho_sessions::app::agent_binding::BoundAgent,
     bound_reasoning_source: rho_providers::model::ReasoningRequestSource,
@@ -691,8 +734,14 @@ async fn run_interactive_startup(startup: InteractiveStartup<'_>) -> anyhow::Res
     let pending_update_notice = settings
         .check_for_updates
         .then(|| tokio::spawn(update::update_notice(env!("CARGO_PKG_VERSION"))));
+    let mut background_hosts = startup.config.providers.clone();
+    // Skip only a duplicate fetch. On cache hits the normal background
+    // refresh can still pick up an address change under the same name.
+    if let Some(provider) = startup.discovered_provider {
+        background_hosts.take_discovery_host(provider);
+    }
     let pending_custom_models = cli_config::spawn_custom_provider_models_refresh(
-        startup.config.providers.clone(),
+        background_hosts,
         Arc::new(AppCredentialStore),
     );
     let prompt_history_limit = settings.prompt_history_limit;

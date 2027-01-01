@@ -523,7 +523,12 @@ fn footer_line(layout: OverlayLayout, content: &OverlayContent<'_>) -> Line<'sta
             detail_viewport_rows,
         )),
     };
-    let text = fit_overlay_footer(&essential, detail.as_ref(), layout.inner_width);
+    let text = fit_overlay_footer(
+        &essential,
+        content.footer,
+        detail.as_ref(),
+        layout.inner_width,
+    );
     styled_line(text, layout.inner_width, Theme::dim(), LineFill::PadToWidth)
 }
 
@@ -593,6 +598,7 @@ fn detail_footer_status(
 
 fn fit_overlay_footer(
     essential: &[&str],
+    actions: &str,
     detail: Option<&DetailFooterStatus>,
     width: usize,
 ) -> String {
@@ -625,6 +631,11 @@ fn fit_overlay_footer(
     }
     if display_width(&essential_text) <= width {
         return essential_text;
+    }
+    // Keep the picker's own confirm and cancel hints together when they fit.
+    let compact = join_footer_segments([actions]);
+    if !actions.is_empty() && display_width(&compact) <= width {
+        return compact;
     }
     truncate_one_line(&essential_text, width)
 }

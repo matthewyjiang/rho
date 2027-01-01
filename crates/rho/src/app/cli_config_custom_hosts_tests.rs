@@ -169,6 +169,7 @@ async fn session_refresh_waits_only_when_the_session_host_cache_falls_short() {
     let _lock = rho_providers::provider::custom_provider_registry_test_lock();
     struct Case {
         name: &'static str,
+        args: &'static [&'static str],
         /// Session host cache before startup; `None` when never fetched.
         cached: Option<&'static [&'static str]>,
         /// Session host cache when the startup refresh returns.
@@ -177,22 +178,32 @@ async fn session_refresh_waits_only_when_the_session_host_cache_falls_short() {
     let cases = [
         Case {
             name: "never fetched",
+            args: &["--model", "session/m"],
             cached: None,
             at_return: &["m", "new"],
         },
         Case {
             name: "fresh with the model",
+            args: &["--model", "session/m"],
             cached: Some(&["m"]),
             at_return: &["m"],
         },
         Case {
             name: "fresh without the model",
+            args: &["--model", "session/m"],
             cached: Some(&["old"]),
             at_return: &["m", "new"],
+        },
+        Case {
+            name: "bare provider keeps a saved model absent from the fresh list without waiting",
+            args: &["--provider", "session"],
+            cached: Some(&["old"]),
+            at_return: &["old"],
         },
     ];
     for Case {
         name: case,
+        args,
         cached,
         at_return: expected_at_return,
     } in cases
@@ -218,7 +229,7 @@ async fn session_refresh_waits_only_when_the_session_host_cache_falls_short() {
         set_provider_models_cache_dir_for_tests(Some(cache_dir.clone()));
         rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
         let _restore = RestoreCustomProviders;
-        let mut cfg = Config::default();
+        let mut cfg = Config::with_model("session", "m", "none");
         cfg.providers.set_endpoint("session", &session_api).unwrap();
         cfg.providers.set_endpoint("other", &other_api).unwrap();
         cfg.providers.activate().unwrap();
@@ -236,7 +247,7 @@ async fn session_refresh_waits_only_when_the_session_host_cache_falls_short() {
                 .collect::<Vec<_>>();
             replace_cached_provider_models_for_tests("session", &models).unwrap();
         }
-        let cli = Cli::try_parse_from(["rho", "--model", "session/m"]).unwrap();
+        let cli = Cli::try_parse_from(std::iter::once("rho").chain(args.iter().copied())).unwrap();
 
         // No wall-clock budget here: building an HTTP client blocks this
         // thread for as long as a loaded machine likes. The still-running

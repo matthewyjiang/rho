@@ -203,14 +203,18 @@ pub(super) async fn refresh_model_cache(
             )
         }
     };
-    let attempted = refresh_model_list_for_provider(
-        provider,
-        &auth,
-        selected_model.as_deref(),
-        store,
-        model_endpoint,
-    )
-    .await?;
+    // A saved model needs no default discovery. Keep this separate from
+    // automation's decision to wait for an explicitly requested custom model.
+    let selected_model = selected_model.as_deref().or_else(|| {
+        config
+            .conversation_model
+            .as_ref()
+            .filter(|chosen| chosen.provider == provider)
+            .map(|chosen| chosen.model.as_str())
+    });
+    let attempted =
+        refresh_model_list_for_provider(provider, &auth, selected_model, store, model_endpoint)
+            .await?;
     Ok(if attempted {
         ProviderRefreshStatus::Attempted {
             provider: provider.to_string(),
@@ -239,8 +243,7 @@ fn forget_models_awaiting_endpoint_login(config: &Config) {
 struct CliTarget {
     /// `None` when no flag names one and no model is set up.
     provider: Option<String>,
-    /// The requested or configured id. A bare `--provider` asks discovery
-    /// for a default, even when that provider was already configured.
+    /// An explicit id, or the configured model when no provider was named.
     model: Option<String>,
 }
 
@@ -438,7 +441,11 @@ fn apply_cli_overrides(
         apply_provider_override(
             &mut draft,
             provider,
-            cli.model.is_some(),
+            if cli.model.is_some() {
+                ProviderOverride::WithModel
+            } else {
+                ProviderOverride::Bare
+            },
             store,
             cached_models,
         )?;
@@ -460,7 +467,11 @@ fn apply_cli_overrides(
             apply_provider_override(
                 &mut draft,
                 profile.name,
-                cli.model.is_some(),
+                if cli.model.is_some() {
+                    ProviderOverride::WithModel
+                } else {
+                    ProviderOverride::AuthOnly
+                },
                 store,
                 cached_models,
             )?;
@@ -511,10 +522,36 @@ fn cli_auth_profile(cli: &Cli) -> anyhow::Result<Option<&'static provider::Provi
         .transpose()
 }
 
+#[derive(Debug)]
+pub(super) struct ModelChoices {
+    pub(super) provider: &'static provider::ProviderDescriptor,
+    pub(super) models: Vec<String>,
+}
+
+impl std::fmt::Display for ModelChoices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let examples = self.models[..self.models.len().min(3)].join(", ");
+        write!(
+            f,
+            "{} needs a model; add --model MODEL, such as {examples}",
+            self.provider.name
+        )
+    }
+}
+
+impl std::error::Error for ModelChoices {}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProviderOverride {
+    WithModel,
+    Bare,
+    AuthOnly,
+}
+
 fn apply_provider_override(
     draft: &mut CliDraft,
     provider: &str,
-    has_model_override: bool,
+    selection: ProviderOverride,
     store: &dyn CredentialStore,
     cached_models: CachedModelRequirement,
 ) -> anyhow::Result<()> {
@@ -523,12 +560,39 @@ fn apply_provider_override(
         .ok_or_else(|| anyhow::anyhow!("unknown provider '{provider}' for --provider"))?;
     let provider = profile.provider_name();
     rho_sessions::config::ensure_serves_chat(provider)?;
-    let model = if has_model_override {
+    let model = if selection == ProviderOverride::WithModel
+        || (selection == ProviderOverride::Bare && draft.provider() == Some(provider))
+    {
         None
     } else if let Some(model) = catalog::default_model_for_provider(provider).filter(|_| {
         profile.provider.model_source == ProviderModelSource::StaticCatalog
             || provider_models_are_fresh(provider)
     }) {
+        // The catalog also uses its first row for ordering. Only a listed
+        // preference on a discovered provider is a launch choice.
+        if selection == ProviderOverride::Bare
+            && cached_models == CachedModelRequirement::Required
+            && (profile.provider.model_source == ProviderModelSource::StaticCatalog
+                || profile.provider.default_model != Some(model.as_str()))
+        {
+            let models: Vec<_> =
+                catalog::available_models_for_auths(&[profile.auth_id().to_owned()])
+                    .into_iter()
+                    .filter(|entry| entry.provider == provider)
+                    .map(|entry| entry.model)
+                    // Both --model and the saved config interpret a leading @ as an alias.
+                    .filter(|id| !id.starts_with('@') && !id.contains(char::is_control))
+                    .collect();
+            anyhow::ensure!(
+                !models.is_empty(),
+                "{provider} lists no usable model names; choose another provider"
+            );
+            return Err(ModelChoices {
+                provider: profile.provider,
+                models,
+            }
+            .into());
+        }
         Some(model)
     } else {
         match cached_models {
