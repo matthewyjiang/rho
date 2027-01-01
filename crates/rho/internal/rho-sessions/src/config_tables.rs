@@ -33,6 +33,7 @@ pub enum EditableTable {
     ModelAliases,
     /// `model.favorite_models`, each reference in list order, with no value.
     FavoriteModels,
+    RuntimeDefaults,
     /// `[forges]`, each entry by its host.
     Forges,
 }
@@ -44,6 +45,7 @@ const AWS_BEDROCK: &str = "aws-bedrock";
 const BUILTIN_ENTRIES: [&str; 2] = [OLLAMA, AWS_BEDROCK];
 const CUSTOM_PROVIDERS: [&str; 2] = [PROVIDERS, "custom"];
 const ALIASES: [&str; 2] = ["model", "aliases"];
+const RUNTIME_DEFAULTS: [&str; 1] = ["runtime_defaults"];
 const FORGES: [&str; 1] = ["forges"];
 const FAVORITES: [&str; 2] = ["model", "favorite_models"];
 
@@ -55,6 +57,7 @@ impl EditableTable {
             ConfigTable::Providers => Some(Self::Providers),
             ConfigTable::ModelAliases => Some(Self::ModelAliases),
             ConfigTable::FavoriteModels => Some(Self::FavoriteModels),
+            ConfigTable::RuntimeDefaults => Some(Self::RuntimeDefaults),
             ConfigTable::Forges => Some(Self::Forges),
             _ => None,
         }
@@ -65,7 +68,7 @@ impl EditableTable {
     fn label(self, key: &str) -> String {
         match self {
             Self::FavoriteModels => format!("{}[{}]", FAVORITES.join("."), Json::from(key)),
-            Self::Providers | Self::ModelAliases | Self::Forges => {
+            Self::Providers | Self::ModelAliases | Self::RuntimeDefaults | Self::Forges => {
                 entries::dotted_key(&self.entry_path(key))
             }
         }
@@ -79,6 +82,7 @@ impl EditableTable {
             Self::Providers if key == AWS_BEDROCK => vec![PROVIDERS, AWS_BEDROCK],
             Self::Providers => entries::entry_path(&CUSTOM_PROVIDERS, key),
             Self::ModelAliases => entries::entry_path(&ALIASES, key),
+            Self::RuntimeDefaults => entries::entry_path(&RUNTIME_DEFAULTS, key),
             Self::Forges => entries::entry_path(&FORGES, key),
             Self::FavoriteModels => FAVORITES.to_vec(),
         }
@@ -120,6 +124,7 @@ fn table_entries(doc: &ConfigDocument, table: EditableTable) -> Vec<TableEntry> 
             keyed(providers)
         }
         EditableTable::ModelAliases => keyed(entries::keyed_entries(doc, &ALIASES)),
+        EditableTable::RuntimeDefaults => keyed(entries::keyed_entries(doc, &RUNTIME_DEFAULTS)),
         EditableTable::Forges => keyed(entries::keyed_entries(doc, &FORGES)),
         EditableTable::FavoriteModels => favorite_model_values(&favorites(doc))
             .into_iter()
@@ -198,6 +203,16 @@ fn apply(
             );
             Ok(())
         }
+        (EditableTable::RuntimeDefaults, TableChange::Put { key, value }) => {
+            let item = entries::to_item(value)?;
+            let path = table.entry_path(key);
+            // A malformed entry can still be replaced, but none of its fields
+            // qualify as unchanged.
+            let previous = doc.get_at(&path).and_then(|old| decode_table(old).ok());
+            decode_table::<super::RuntimeDefaults>(&item)?.check_edit(key, previous.as_ref())?;
+            doc.set_item_at(&path, Some(item));
+            Ok(())
+        }
         (EditableTable::Forges, TableChange::Put { key, value }) => {
             let item = entries::to_item(value)?;
             let host = ForgeHost::try_from(key.to_owned())?;
@@ -206,7 +221,7 @@ fn apply(
             Ok(())
         }
         (
-            EditableTable::Providers | EditableTable::ModelAliases | EditableTable::Forges,
+            EditableTable::Providers | EditableTable::ModelAliases | EditableTable::RuntimeDefaults | EditableTable::Forges,
             TableChange::Remove { key },
         ) => {
             let path = table.entry_path(key);

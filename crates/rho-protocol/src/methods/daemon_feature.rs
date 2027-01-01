@@ -365,6 +365,10 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor lists every option, so a client tells
     /// one that lists only a person's by this name until then.
     PersonRuntimeOptions,
+    /// New external sessions inherit [`super::ConfigTable::RuntimeDefaults`].
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the RuntimeDefaults gate once every daemon supports the table.
+    RuntimeDefaults,
     /// It opens a session in the permission mode
     /// [`super::SessionNewQuery::permission_mode`] asks for.
     ///

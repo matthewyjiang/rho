@@ -67,7 +67,7 @@ struct FileOnly {
 
 /// Keys that keep their own serde types instead of registry rows. Loading
 /// each is spelled out in [`resolve`].
-const FILE_ONLY: [FileOnly; 9] = [
+const FILE_ONLY: [FileOnly; 10] = [
     FileOnly {
         key: "model.aliases",
         label: "Model aliases",
@@ -141,6 +141,12 @@ const FILE_ONLY: [FileOnly; 9] = [
                 crate::browser::config::BrowserConfig::is_empty,
             )
         },
+    },
+    FileOnly {
+        key: "runtime_defaults",
+        label: "Runtime defaults",
+        docs: "/configuration#runtime-defaults",
+        encode: |config| non_empty(&config.runtime_defaults, BTreeMap::is_empty),
     },
     FileOnly {
         key: "forges",
@@ -292,6 +298,7 @@ fn read_entries(doc: &ConfigDocument) -> Result<Entries, Vec<ConfigError>> {
             "browser" => doc
                 .decode(key, item)
                 .map(|browser| config.browser = browser),
+            "runtime_defaults" => doc.decode(key, item).map(|defaults| config.runtime_defaults = defaults),
             "forges" => doc.decode(key, item).map(|forges| config.forges = forges),
             "prompt_templates" => doc.decode(key, item).and_then(|templates| {
                 crate::prompt_templates::validate(&templates).map_err(|misfit| {

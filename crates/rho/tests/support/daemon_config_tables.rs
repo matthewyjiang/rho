@@ -30,7 +30,7 @@ mode = "off"
 permission_mode = "bypass"
 "#;
 
-async fn get(client: &Client, table: ConfigTable) -> ConfigTableGetResponse {
+pub(super) async fn get(client: &Client, table: ConfigTable) -> ConfigTableGetResponse {
     client
         .request::<ConfigTableGet>(&ConfigTableGetParams::new(table))
         .await
@@ -39,7 +39,7 @@ async fn get(client: &Client, table: ConfigTable) -> ConfigTableGetResponse {
 
 /// Sends `changes` to `table` against `revision`: the new revision, or the
 /// code of the error that refused them.
-async fn set(
+pub(super) async fn set(
     client: &Client,
     table: ConfigTable,
     revision: &ConfigRevision,
@@ -55,7 +55,7 @@ async fn set(
         })
 }
 
-fn put(key: &str, value: serde_json::Value) -> TableChange {
+pub(super) fn put(key: &str, value: serde_json::Value) -> TableChange {
     TableChange::Put {
         key: key.into(),
         value,
@@ -187,5 +187,46 @@ async fn a_table_write_lands_at_its_revision_and_moves_the_settings_under_theirs
     assert!(
         saved.contains("# The alias the conversation model names.\nfast = \"openai/gpt-5.5\""),
         "{saved}"
+    );
+}
+
+// Covers: fixing one stale field must not require a fresh listing for a
+// different field, but changing that other field still needs a listed value.
+// Owner: daemon settings store, under the table's revision lock.
+#[tokio::test]
+async fn runtime_defaults_can_be_repaired_one_field_at_a_time() {
+    let sandbox = Sandbox::new();
+    sandbox.set_config(
+        "bypass",
+        r#"
+[runtime_defaults.claude-cli]
+model = { provider = "claude-code", model = "gone" }
+options = { effort = "old" }
+"#,
+    );
+    let client = sandbox.start_daemon("fixed").await;
+    let table = ConfigTable::RuntimeDefaults;
+    let mut revision = get(&client, table).await.revision;
+    for value in [
+        json!({"model":{"provider":"claude-code","model":"opus"},"options":{"effort":"old"}}),
+        json!({"options":{"effort":"old"}}),
+    ] {
+        revision = set(
+            &client,
+            table,
+            &revision,
+            vec![put("claude-cli", value.clone())],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            get(&client, table).await.entries,
+            vec![TableEntry::new("claude-cli".into(), value)]
+        );
+    }
+    let changed = put("claude-cli", json!({"options":{"effort":"other"}}));
+    assert_eq!(
+        set(&client, table, &revision, vec![changed]).await,
+        Err(ErrorCode::InvalidParams)
     );
 }

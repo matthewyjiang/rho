@@ -1024,3 +1024,102 @@ async fn a_devin_session_opens_on_the_workspace_repository_devin_lists() {
         sandbox.isolated.daemon_log()
     );
 }
+
+// Covers: opening without a list, then dropping only the vanished field once
+// Devin lists its choices. Edits cannot opt into hidden options or touch other rows.
+// Owner: daemon session creation and its revisioned runtime defaults table.
+#[tokio::test]
+async fn runtime_defaults_follow_the_listing_not_the_first_turn() {
+    use super::config_tables::{get, put, set};
+    use rho_protocol::{ConfigTable, SetupModel, TableChange};
+    use serde_json::json;
+
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    sandbox.set_config(
+        "bypass",
+        r#"
+[runtime_defaults.devin]
+model = { provider = "devin", model = "gone" }
+options = { platform = "macos" }
+[runtime_defaults.absent]
+options = { other = "keep" }
+"#,
+    );
+    let client = sandbox.start_daemon("tool-call").await;
+    let table = ConfigTable::RuntimeDefaults;
+    let before = get(&client, table).await;
+    let query = devin_query(&sandbox, &environment);
+    let unseen = client.request::<SessionNewQueried>(&query).await.unwrap();
+    assert_eq!(unseen.options.model.current, devin("gone"));
+    let mut explicit = query.clone();
+    explicit.params.setup.model = Some(SetupModel::new(devin("devin-auto")));
+    explicit.runtime_options = runtime_options(&[("platform", "linux")]);
+    let first = client
+        .request::<SessionNewQueried>(&explicit)
+        .await
+        .unwrap();
+    assert_eq!(first.options.model.current, devin("devin-auto"));
+    prompt(&client, &first.session, "First.", &environment).await;
+    assert_eq!(
+        settled_job(&sandbox, &client, &first.session).await.state,
+        JobState::Completed
+    );
+    let opened = client.request::<SessionNewQueried>(&query).await.unwrap();
+    assert_eq!(opened.options.model.current, devin("default"));
+    let (mut follower, attached) =
+        Follower::attach(&sandbox, &opened.session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        follower.read_until(|_| true).await;
+    }
+    let events = follower.leave().await;
+    assert!(events
+        .iter()
+        .any(|(_, e)| matches!(e, SessionEvent::Notice { .. })));
+    let kept = events.iter().find_map(|(_, event)| match event {
+        SessionEvent::RuntimeOptions { options } => Some(options),
+        _ => None,
+    });
+    assert_eq!(kept, Some(&runtime_options(&[("platform", "macos")])));
+    assert_eq!(get(&client, table).await.entries, before.entries);
+    for change in [
+        put("rho", json!({})),
+        put("absent", json!({})),
+        put("devin", json!({"options":{"repos":"x"}})),
+        put("devin", json!({"options":{"platform":"gone"}})),
+        put("devin", json!({"model":devin("also-gone")})),
+        put("devin", json!({"permission_mode":"bypass"})),
+    ] {
+        assert_eq!(
+            set(&client, table, &before.revision, vec![change]).await,
+            Err(ErrorCode::InvalidParams)
+        );
+    }
+    let revision = set(
+        &client,
+        table,
+        &before.revision,
+        vec![
+            put("devin", json!({"model":devin("gone")})),
+            put("devin", json!({"model":devin("devin-ultra")})),
+        ],
+    )
+    .await
+    .unwrap();
+    let changed = client.request::<SessionNewQueried>(&query).await.unwrap();
+    assert_eq!(changed.options.model.current, devin("devin-ultra"));
+    set(
+        &client,
+        table,
+        &revision,
+        vec![TableChange::Remove {
+            key: "devin".into(),
+        }],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        get(&client, table).await.entries,
+        vec![before.entries[0].clone()]
+    );
+}

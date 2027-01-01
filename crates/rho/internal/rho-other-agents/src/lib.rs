@@ -17,6 +17,7 @@ pub mod permission;
 pub mod presentation;
 pub mod prompt_policy;
 pub mod run_artifacts;
+pub mod runtime_choices;
 pub mod runtime_options;
 pub mod runtime_sign_in;
 pub mod secrets;

@@ -624,6 +624,17 @@ impl Sessions {
         };
         let started = choosing.as_ref().map(|owner| &owner.id).zip(chosen);
         let asked_model = with.setup.model.as_ref().map(|asked| &asked.model);
+        let mut notices = Vec::new();
+        let defaults = opened.global.runtime_defaults.get(engine.as_str());
+        let open_with = |turns: &mut super::acp_turns::AcpTurns| {
+            turns.open_with(
+                asked_model,
+                runtime_options,
+                opens_in,
+                defaults,
+                &mut notices,
+            )
+        };
         let set_up = match (started, &mut opened.engine) {
             (started, Engine::Rho(runtime)) => {
                 set_up_new_session(runtime, &opened.config, started, new_model, opens_in)
@@ -637,10 +648,10 @@ impl Sessions {
                     (None, Some(StartersModel::Rho(_)) | None) => AgentModel::Chosen,
                 };
                 set_up_started_agent_session(turns, engine, choosing, chosen, model, opens_in)
-                    .and_then(|()| open_with(turns, asked_model, runtime_options, opens_in))
+                    .and_then(|()| open_with(turns))
             }
             (None, Engine::Acp(turns)) => {
-                open_with(turns, asked_model, runtime_options, opens_in).and_then(|()| {
+                open_with(turns).and_then(|()| {
                     match (&opener, with.grant.is_root()) {
                         // A person's own session, which nothing started.
                         (Opener::Client, true) => keep_own_runtime(turns, engine),
@@ -708,6 +719,7 @@ impl Sessions {
             Ok(added) => added,
             Err(error) => return Err(worktree_repos::undo(error, made.as_ref()).await.into()),
         };
+        added.feed.publish(notices);
         // The session's job names its workspace now.
         drop((_opening_choice, opening_in));
         tracing::info!(target: "rho_coding_agent::app::daemon_host::sessions::new", %session, %job, "opened session");
@@ -903,34 +915,6 @@ fn owning_session(parent: SessionId) -> anyhow::Result<Choosing> {
         );
         session = owner;
     }
-}
-
-/// Opens the new session `turns` runs on the `model` its client named and
-/// with `options`, both checked already, and in the mode its client `asked`
-/// for, which it opened in: each kept with it, so a reopen runs with them.
-/// With none, it keeps what it has and writes nothing.
-fn open_with(
-    turns: &mut super::acp_turns::AcpTurns,
-    model: Option<&wire::ModelRef>,
-    options: rho_other_agents::runtime_options::RuntimeOptions,
-    asked: Option<rho_other_agents::permission::PermissionMode>,
-) -> Result<(), RpcError> {
-    let on_model = match model {
-        Some(model) => turns.set_model(model.model.clone()),
-        None => Ok(()),
-    };
-    let kept = on_model.and_then(|()| match (options.is_empty(), asked) {
-        (true, None) => Ok(()),
-        // Keeps the mode it runs in with them.
-        (false, _) => turns.set_runtime_options(options),
-        (true, Some(_)) => turns.keep_settings(),
-    });
-    kept.map_err(|error| {
-        RpcError::new(
-            ErrorCode::InternalError,
-            format!("could not keep the session's settings: {error:#}"),
-        )
-    })
 }
 
 /// Has the sessions `turns`, an agent of rho's a person opened on `engine`,
