@@ -12,6 +12,9 @@ use anyhow::{Context, Result};
 
 const FILE: &str = ".rho/extensions/build.star";
 const SCRIPT: &str = r#"extension(api="experimental-1", name="Build", version="0.1.0", description="Summarize build failures", runs=["cargo"])
+def guard_command(cmd):
+    if "--device cuda" in cmd.text:
+        return ask("Training takes the lab GPU. Is it free?")
 "#;
 
 fn setup(home: &IsolatedHome) -> Result<()> {
@@ -92,6 +95,14 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "Can run",
             timeout: SETTLE,
         },
+        Step::Phase("gpu-approval"),
+        Step::SubmitText(r#"fixture tools call {"tool":"process","arguments":{"action":"start","command":"python train.py --device cuda"}}"#),
+        Step::WaitText {text:"Training takes the lab GPU. Is it free?",timeout:SETTLE},
+        Step::WaitText {text:"Enter confirm",timeout:SETTLE},
+        Step::AssertText("Allow for session"),
+        Step::AssertText("→ Deny"),
+        Step::Key(Key::Enter),
+        Step::WaitText {text:"Type a message",timeout:SETTLE},
         Step::Custom(edit),
         Step::Phase("changed"),
         Step::SubmitText("/extensions"),

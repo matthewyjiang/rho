@@ -116,6 +116,10 @@ impl ApprovalHandler for Review {
             Some("printf approved | tee ran")
         );
         assert_eq!(execution.requested_command(), Some("printf original"));
+        assert_eq!(
+            request.reason().lines().next(),
+            Some("Guard user/demo: Review final command")
+        );
         fs::write(
             &self.0,
             format!("{HEADER}def before_command(cmd):\n    return change('printf later')\n"),
@@ -135,6 +139,10 @@ async fn codemode_authorizes_the_pinned_rewrite_and_denies_the_original() {
         root.path(),
         r#"def before_command(cmd):
     return change('printf approved | tee ran')
+def guard_command(cmd):
+    if cmd.text == 'printf approved | tee ran':
+        return ask('Review final command')
+    return stop('Wrong command')
 def after_command(cmd, result):
     if cmd.changed:
         return note('first version')
@@ -679,4 +687,50 @@ fn unusable_settings_cannot_be_approved() {
         assert!(matches!(entry.status, Status::Invalid(_)), "{case}");
         assert!(set_enabled(&entry, /*enabled*/ true).is_err(), "{case}");
     }
+}
+
+// Covers: a guard silently turns into an optional helper after an edit or deletion.
+// Owner: SDK process authorization and the live extension inventory.
+#[tokio::test]
+async fn unattended_shell_fails_closed_until_the_guard_is_disabled() {
+    let root = tempfile::tempdir().unwrap();
+    let hooks = hooks(
+        root.path(),
+        "def guard_command(cmd):\n    return ask('Shared GPU')\n",
+    );
+    let host = ToolHost::builder()
+        .workspace(Workspace::new(root.path()).unwrap())
+        .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+        .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(hooks)))
+        .build()
+        .unwrap();
+    let call = || host.invoke(ToolHostCall::new("bash", json!({"command":"touch ran"})));
+    let path = root.path().join("extensions/demo.star");
+    let entry = || inventory::inspect(root.path(), None).unwrap().remove(0);
+    for (reply, reason) in [
+        ("ask('Shared GPU')", "No one is available"),
+        ("stop('Simulation only')", "Simulation only"),
+        ("42", "/extensions"),
+    ] {
+        fs::write(
+            &path,
+            format!("{HEADER}def guard_command(cmd):\n    return {reply}\n"),
+        )
+        .unwrap();
+        set_enabled(&entry(), /*enabled*/ true).unwrap();
+        let error = call().await.unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
+    }
+    fs::write(&path, HEADER).unwrap();
+    assert!(call()
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("changed since approval"));
+    fs::remove_file(&path).unwrap();
+    assert!(call().await.unwrap_err().to_string().contains("missing"));
+    assert!(!root.path().join("ran").exists());
+    set_enabled(&entry(), /*enabled*/ false).unwrap();
+    call().await.unwrap();
+    assert!(root.path().join("ran").exists());
 }

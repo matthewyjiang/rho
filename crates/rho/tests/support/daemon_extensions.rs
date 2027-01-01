@@ -382,3 +382,63 @@ fail("must not evaluate during settings review")
     );
     assert_eq!(fs::read_to_string(config).unwrap(), original);
 }
+
+// Covers: Auto answers for the person or Bypass drops a child's guard on process start.
+// Owner: the daemon's real approval routes and native tool assembly.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guard_asks_a_person_before_launch_in_auto_and_delegated_bypass() {
+    use super::sessions::{answer, first_request, Follower, CLASSIFIER};
+    use rho_protocol::{Ask, InputAnswer, SessionEvent};
+    for mode in ["auto", "bypass"] {
+        let sandbox = Sandbox::new();
+        sandbox.set_config(mode, CLASSIFIER);
+        let dir = sandbox.isolated.rho_home().join("extensions");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("lab.star"), "extension(api='experimental-1',name='Lab',version='1')\ndef guard_command(cmd):\n    return ask('Shared GPU')\n").unwrap();
+        assert!(sandbox
+            .rho("tool-call")
+            .args(["extensions", "enable", "lab", "--yes"])
+            .status()
+            .unwrap()
+            .success());
+        let client = sandbox.start_daemon("tool-call").await;
+        let session = sandbox.new_session(&client).await;
+        let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+        let command = "touch ran";
+        let delegated = mode == "bypass";
+        let call = if delegated {
+            let process = json!({"name":"process","id":"job","arguments":{"action":"start","command":command}});
+            json!({"name":"agent","id":"child","arguments":{"agent_id":"default","prompt":process.to_string()}})
+        } else {
+            json!({"name":"bash","id":"shell","arguments":{"command":command}})
+        };
+        sandbox.prompt_tool_call(&client, &session, &call).await;
+        live.read_until(|event| {
+            matches!(
+                event,
+                SessionEvent::InputRequested { .. } | SessionEvent::TurnEnded { .. }
+            )
+        })
+        .await;
+        let request = first_request(&live.events);
+        let Ask::Approval(approval) = request.ask else {
+            panic!("expected approval")
+        };
+        assert_eq!(
+            approval.reason.lines().next(),
+            Some("Guard user/lab: Shared GPU")
+        );
+        assert_eq!(request.subagent.is_some(), delegated);
+        assert!(!sandbox.workspace.join("ran").exists());
+        answer(
+            &client,
+            &session,
+            request.id,
+            InputAnswer::Deny { reason: None },
+        )
+        .await
+        .unwrap();
+        settled_job(&sandbox, &client, &session).await;
+        assert!(!sandbox.workspace.join("ran").exists());
+    }
+}
