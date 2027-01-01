@@ -1,0 +1,191 @@
+== opencode/opencode-api-key kimi-k2.7-code Short ==
+POST https://opencode.ai/zen/v1/chat/completions
+accept: */*
+authorization: Bearer <opencode-api-key>
+content-length: 189
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-opencode-session: rho:<random>
+{"model":"kimi-k2.7-code","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true}}
+=> Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== opencode/opencode-api-key kimi-k2.7-code Unauthorized ==
+POST https://opencode.ai/zen/v1/chat/completions
+accept: */*
+authorization: Bearer <opencode-api-key>
+content-length: 222
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-opencode-session: rho:session
+{"model":"kimi-k2.7-code","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> {"kind":"Authentication","message":"HTTP 401","detail":"{\"error\":{\"code\":\"invalid_api_key\",\"type\":\"invalid_api_key\",\"message\":\"Invalid key\"}}","retryable":false,"retry_after":null,"status":401}
+
+== opencode/opencode-api-key kimi-k2.7-code Busy ==
+POST https://opencode.ai/zen/v1/chat/completions
+accept: */*
+authorization: Bearer <opencode-api-key>
+content-length: 222
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-opencode-session: rho:session
+{"model":"kimi-k2.7-code","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"rate_limit_error\",\"type\":\"rate_limit_error\",\"message\":\"Too many requests\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== opencode/opencode-api-key kimi-k2.7-code Quota ==
+POST https://opencode.ai/zen/v1/chat/completions
+accept: */*
+authorization: Bearer <opencode-api-key>
+content-length: 222
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-opencode-session: rho:session
+{"model":"kimi-k2.7-code","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== opencode/opencode-api-key kimi-k2.7-code Overflow ==
+POST https://opencode.ai/zen/v1/chat/completions
+accept: */*
+authorization: Bearer <opencode-api-key>
+content-length: 222
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-opencode-session: rho:session
+{"model":"kimi-k2.7-code","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> {"kind":"ContextOverflow","message":"request exceeds the model context window","detail":"{\"error\":{\"code\":\"context_length_exceeded\",\"type\":\"context_length_exceeded\",\"message\":\"This model's maximum context length is 100 tokens\"}}","retryable":false,"retry_after":null,"status":null}
+
+== opencode/opencode-api-key kimi-k2.7-code Unavailable ==
+POST https://opencode.ai/zen/v1/chat/completions
+accept: */*
+authorization: Bearer <opencode-api-key>
+content-length: 222
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-opencode-session: rho:session
+{"model":"kimi-k2.7-code","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> {"kind":"Unavailable","message":"HTTP 503","detail":"{\"error\":{\"code\":\"server_error\",\"type\":\"server_error\",\"message\":\"Unavailable\"}}","retryable":true,"retry_after":null,"status":503}
+
+== opencode/opencode-api-key kimi-k2.7-code Long ==
+POST https://opencode.ai/zen/v1/chat/completions
+accept: */*
+authorization: Bearer <opencode-api-key>
+content-length: 697
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-opencode-session: rho:session
+{"model":"kimi-k2.7-code","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"assistant","content":"answer 1"},{"role":"user","content":[{"type":"text","text":"question 1"}]},{"role":"assistant","content":"answer 2"},{"role":"user","content":[{"type":"text","text":"question 2"}]}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== opencode/opencode-api-key kimi-k2.7-code Tools ==
+POST https://opencode.ai/zen/v1/chat/completions
+accept: */*
+authorization: Bearer <opencode-api-key>
+content-length: 663
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-opencode-session: rho:session
+{"model":"kimi-k2.7-code","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"assistant","tool_calls":[{"id":"call_0","type":"function","function":{"name":"read","arguments":"{\"n\":1}"}}]},{"role":"tool","content":"line","tool_call_id":"call_0"}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== opencode/opencode-api-key kimi-k2.7-code Picture ==
+POST https://opencode.ai/zen/v1/chat/completions
+accept: */*
+authorization: Bearer <opencode-api-key>
+content-length: 358
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-opencode-session: rho:session
+{"model":"kimi-k2.7-code","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"user","content":[{"type":"text","text":"Look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== opencode/opencode-api-key kimi-k2.7-code Parallel ==
+POST https://opencode.ai/zen/v1/chat/completions
+accept: */*
+authorization: Bearer <opencode-api-key>
+content-length: 485
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-opencode-session: rho:session
+{"model":"kimi-k2.7-code","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(ToolCallDelta { index: 0, id: Some("call_0"), name: Some("read"), arguments: "{\"n\":0}" })
+Model(ToolCallDelta { index: 1, id: Some("call_1"), name: Some("read"), arguments: "{\"n\":1}" })
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"},{"ToolCall":{"id":"call_0","name":"read","arguments":{"n":0}}},{"ToolCall":{"id":"call_1","name":"read","arguments":{"n":1}}}]}
+
+== opencode/opencode-api-key kimi-k2.7-code Cut ==
+POST https://opencode.ai/zen/v1/chat/completions
+accept: */*
+authorization: Bearer <opencode-api-key>
+content-length: 222
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-opencode-session: rho:session
+{"model":"kimi-k2.7-code","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+{"assistant":[{"Text":"hello"}]}
+
+== opencode/opencode-api-key gpt-5 Tools ==
+POST https://opencode.ai/zen/v1/responses
+accept: */*
+authorization: Bearer <opencode-api-key>
+content-length: 640
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-opencode-session: rho:session
+{"model":"gpt-5","store":false,"stream":true,"instructions":"system","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"type":"function_call","call_id":"call_0","name":"read","arguments":"{\"n\":1}"},{"type":"function_call_output","call_id":"call_0","output":"line"}],"tools":[{"type":"function","name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}],"tool_choice":"auto","prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"]}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== opencode/opencode-api-key minimax-m3 Tools ==
+POST https://opencode.ai/zen/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 727
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-api-key: <opencode-api-key>
+x-opencode-session: rho:session
+{"model":"minimax-m3","max_tokens":4096,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]},{"role":"assistant","content":[{"type":"tool_use","id":"call_0","name":"read","input":{"n":1}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_0","content":"line","cache_control":{"type":"ephemeral"}}]}],"tools":[{"name":"read","description":"Read a line","input_schema":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"cache_control":{"type":"ephemeral"}}],"thinking":{"type":"enabled","budget_tokens":3072},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== opencode/opencode-api-key gemini-2.5-flash Tools ==
+POST https://opencode.ai/zen/v1/models/gemini-2.5-flash:streamGenerateContent?alt=sse
+accept: text/event-stream
+content-length: 603
+content-type: application/json
+host: opencode.ai
+user-agent: rho/0.0.0
+x-goog-api-key: <opencode-api-key>
+x-opencode-session: rho:session
+{"systemInstruction":{"parts":[{"text":"system"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]},{"role":"model","parts":[{"functionCall":{"id":"call_0","name":"read","args":{"n":1}}}]},{"role":"user","parts":[{"functionResponse":{"id":"call_0","name":"read","response":{"output":"line","ok":true}}}]}],"tools":[{"functionDeclarations":[{"name":"read","description":"Read a line","parametersJsonSchema":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false}}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":8192,"includeThoughts":true}}}
+=> Model(OutputDelta("hel"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(1), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("lo"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(2), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}

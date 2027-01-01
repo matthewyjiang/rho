@@ -1,0 +1,59 @@
+== typesafe/typesafe-api-key jev Short ==
+POST https://api.typesafe.ai/v1/systemone
+accept: */*
+authorization: Bearer <typesafe-api-key>
+content-length: 100
+content-type: application/json
+host: api.typesafe.ai
+{"model":"jev","state":"state","questions":{"done":{"type":"noul","instructions":"Rules\n\nDone?"}}}
+=> Ok([Noul(NoulAnswer { value: true, probability: Some(0.8) })])
+
+== typesafe/typesafe-api-key jev Unauthorized ==
+POST https://api.typesafe.ai/v1/systemone
+accept: */*
+authorization: Bearer <typesafe-api-key>
+content-length: 100
+content-type: application/json
+host: api.typesafe.ai
+{"model":"jev","state":"state","questions":{"done":{"type":"noul","instructions":"Rules\n\nDone?"}}}
+=> Err(Status { status: 401 })
+
+== typesafe/typesafe-api-key jev Busy ==
+POST https://api.typesafe.ai/v1/systemone
+accept: */*
+authorization: Bearer <typesafe-api-key>
+content-length: 100
+content-type: application/json
+host: api.typesafe.ai
+{"model":"jev","state":"state","questions":{"done":{"type":"noul","instructions":"Rules\n\nDone?"}}}
+=> Err(Status { status: 429 })
+
+== typesafe/typesafe-api-key jev Quota ==
+POST https://api.typesafe.ai/v1/systemone
+accept: */*
+authorization: Bearer <typesafe-api-key>
+content-length: 100
+content-type: application/json
+host: api.typesafe.ai
+{"model":"jev","state":"state","questions":{"done":{"type":"noul","instructions":"Rules\n\nDone?"}}}
+=> Err(Status { status: 429 })
+
+== typesafe/typesafe-api-key jev Overflow ==
+POST https://api.typesafe.ai/v1/systemone
+accept: */*
+authorization: Bearer <typesafe-api-key>
+content-length: 100
+content-type: application/json
+host: api.typesafe.ai
+{"model":"jev","state":"state","questions":{"done":{"type":"noul","instructions":"Rules\n\nDone?"}}}
+=> Err(Status { status: 400 })
+
+== typesafe/typesafe-api-key jev Unavailable ==
+POST https://api.typesafe.ai/v1/systemone
+accept: */*
+authorization: Bearer <typesafe-api-key>
+content-length: 100
+content-type: application/json
+host: api.typesafe.ai
+{"model":"jev","state":"state","questions":{"done":{"type":"noul","instructions":"Rules\n\nDone?"}}}
+=> Err(Status { status: 503 })

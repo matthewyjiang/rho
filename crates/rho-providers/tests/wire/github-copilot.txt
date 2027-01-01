@@ -1,0 +1,172 @@
+== github-copilot/github-copilot gpt-4.1 Short ==
+POST https://api.githubcopilot.com/chat/completions
+accept: application/json
+authorization: Bearer <github-copilot>
+content-length: 182
+content-type: application/json
+copilot-integration-id: vscode-chat
+editor-plugin-version: rho/0.0.0
+editor-version: rho/0.0.0
+host: api.githubcopilot.com
+user-agent: rho/0.0.0
+{"model":"gpt-4.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true}}
+=> Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== github-copilot/github-copilot gpt-4.1 Unauthorized ==
+POST https://api.githubcopilot.com/chat/completions
+accept: application/json
+authorization: Bearer <github-copilot>
+content-length: 215
+content-type: application/json
+copilot-integration-id: vscode-chat
+editor-plugin-version: rho/0.0.0
+editor-version: rho/0.0.0
+host: api.githubcopilot.com
+user-agent: rho/0.0.0
+{"model":"gpt-4.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+GET https://api.github.com/copilot_internal/v2/token
+accept: application/json
+authorization: token <github>
+host: api.github.com
+user-agent: rho/0.0.0
+
+=> {"kind":"Authentication","message":"missing GitHub Copilot credentials; run /login github-copilot in the TUI or set GITHUB_COPILOT_TOKEN as a CI/dev override","detail":null,"retryable":false,"retry_after":null,"status":null}
+
+== github-copilot/github-copilot gpt-4.1 Busy ==
+POST https://api.githubcopilot.com/chat/completions
+accept: application/json
+authorization: Bearer <github-copilot>
+content-length: 215
+content-type: application/json
+copilot-integration-id: vscode-chat
+editor-plugin-version: rho/0.0.0
+editor-version: rho/0.0.0
+host: api.githubcopilot.com
+user-agent: rho/0.0.0
+{"model":"gpt-4.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"rate_limit_error\",\"type\":\"rate_limit_error\",\"message\":\"Too many requests\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== github-copilot/github-copilot gpt-4.1 Quota ==
+POST https://api.githubcopilot.com/chat/completions
+accept: application/json
+authorization: Bearer <github-copilot>
+content-length: 215
+content-type: application/json
+copilot-integration-id: vscode-chat
+editor-plugin-version: rho/0.0.0
+editor-version: rho/0.0.0
+host: api.githubcopilot.com
+user-agent: rho/0.0.0
+{"model":"gpt-4.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
+
+== github-copilot/github-copilot gpt-4.1 Overflow ==
+POST https://api.githubcopilot.com/chat/completions
+accept: application/json
+authorization: Bearer <github-copilot>
+content-length: 215
+content-type: application/json
+copilot-integration-id: vscode-chat
+editor-plugin-version: rho/0.0.0
+editor-version: rho/0.0.0
+host: api.githubcopilot.com
+user-agent: rho/0.0.0
+{"model":"gpt-4.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> {"kind":"ContextOverflow","message":"request exceeds the model context window","detail":"{\"error\":{\"code\":\"context_length_exceeded\",\"type\":\"context_length_exceeded\",\"message\":\"This model's maximum context length is 100 tokens\"}}","retryable":false,"retry_after":null,"status":null}
+
+== github-copilot/github-copilot gpt-4.1 Unavailable ==
+POST https://api.githubcopilot.com/chat/completions
+accept: application/json
+authorization: Bearer <github-copilot>
+content-length: 215
+content-type: application/json
+copilot-integration-id: vscode-chat
+editor-plugin-version: rho/0.0.0
+editor-version: rho/0.0.0
+host: api.githubcopilot.com
+user-agent: rho/0.0.0
+{"model":"gpt-4.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> {"kind":"Unavailable","message":"HTTP 503","detail":"{\"error\":{\"code\":\"server_error\",\"type\":\"server_error\",\"message\":\"Unavailable\"}}","retryable":true,"retry_after":null,"status":503}
+
+== github-copilot/github-copilot gpt-4.1 Long ==
+POST https://api.githubcopilot.com/chat/completions
+accept: application/json
+authorization: Bearer <github-copilot>
+content-length: 690
+content-type: application/json
+copilot-integration-id: vscode-chat
+editor-plugin-version: rho/0.0.0
+editor-version: rho/0.0.0
+host: api.githubcopilot.com
+user-agent: rho/0.0.0
+{"model":"gpt-4.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"assistant","content":"answer 1"},{"role":"user","content":[{"type":"text","text":"question 1"}]},{"role":"assistant","content":"answer 2"},{"role":"user","content":[{"type":"text","text":"question 2"}]}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== github-copilot/github-copilot gpt-4.1 Tools ==
+POST https://api.githubcopilot.com/chat/completions
+accept: application/json
+authorization: Bearer <github-copilot>
+content-length: 656
+content-type: application/json
+copilot-integration-id: vscode-chat
+editor-plugin-version: rho/0.0.0
+editor-version: rho/0.0.0
+host: api.githubcopilot.com
+user-agent: rho/0.0.0
+{"model":"gpt-4.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"assistant","tool_calls":[{"id":"call_0","type":"function","function":{"name":"read","arguments":"{\"n\":1}"}}]},{"role":"tool","content":"line","tool_call_id":"call_0"}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== github-copilot/github-copilot gpt-4.1 Picture ==
+POST https://api.githubcopilot.com/chat/completions
+accept: application/json
+authorization: Bearer <github-copilot>
+content-length: 351
+content-type: application/json
+copilot-integration-id: vscode-chat
+editor-plugin-version: rho/0.0.0
+editor-version: rho/0.0.0
+host: api.githubcopilot.com
+user-agent: rho/0.0.0
+{"model":"gpt-4.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"user","content":[{"type":"text","text":"Look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== github-copilot/github-copilot gpt-4.1 Parallel ==
+POST https://api.githubcopilot.com/chat/completions
+accept: application/json
+authorization: Bearer <github-copilot>
+content-length: 478
+content-type: application/json
+copilot-integration-id: vscode-chat
+editor-plugin-version: rho/0.0.0
+editor-version: rho/0.0.0
+host: api.githubcopilot.com
+user-agent: rho/0.0.0
+{"model":"gpt-4.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(ToolCallDelta { index: 0, id: Some("call_0"), name: Some("read"), arguments: "{\"n\":0}" })
+Model(ToolCallDelta { index: 1, id: Some("call_1"), name: Some("read"), arguments: "{\"n\":1}" })
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"},{"ToolCall":{"id":"call_0","name":"read","arguments":{"n":0}}},{"ToolCall":{"id":"call_1","name":"read","arguments":{"n":1}}}]}
+
+== github-copilot/github-copilot gpt-4.1 Cut ==
+POST https://api.githubcopilot.com/chat/completions
+accept: application/json
+authorization: Bearer <github-copilot>
+content-length: 215
+content-type: application/json
+copilot-integration-id: vscode-chat
+editor-plugin-version: rho/0.0.0
+editor-version: rho/0.0.0
+host: api.githubcopilot.com
+user-agent: rho/0.0.0
+{"model":"gpt-4.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+{"assistant":[{"Text":"hello"}]}
