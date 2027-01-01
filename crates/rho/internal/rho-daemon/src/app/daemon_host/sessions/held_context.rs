@@ -24,22 +24,22 @@ use rho_sessions::app::prompt_content::PromptContext;
 
 /// Where in the folder of a session another runtime's agent runs its context
 /// is kept.
-pub(super) const HELD_CONTEXT_FILE: &str = "held-context.json";
+const HELD_CONTEXT_FILE: &str = "held-context.json";
 
 /// The context a session holds for its next model turn.
 #[derive(Default)]
 pub(super) struct HeldContext {
     pub(super) context: PromptContext,
-    /// The file that keeps what an agent that ran the session left, and what
-    /// the session holds from then on.
-    file: Option<PathBuf>,
+    /// The folder that keeps what an agent that ran the session left, and
+    /// what the session holds from then on.
+    folder: Option<PathBuf>,
 }
 
 impl From<PromptContext> for HeldContext {
     fn from(context: PromptContext) -> Self {
         Self {
             context,
-            file: None,
+            folder: None,
         }
     }
 }
@@ -48,10 +48,9 @@ impl HeldContext {
     /// What a session on Rho's loop holds, whose folder `artifacts` an agent
     /// that ran it may have left context in.
     pub(super) fn in_folder(artifacts: &Path) -> Self {
-        let file = artifacts.join(HELD_CONTEXT_FILE);
         Self {
             context: PromptContext::default(),
-            file: file.exists().then_some(file),
+            folder: kept_in(artifacts).exists().then(|| artifacts.to_path_buf()),
         }
     }
 }
@@ -68,8 +67,8 @@ pub(super) struct UnsentContext {
 impl UnsentContext {
     /// `context` after the context `session` held, which it takes.
     pub(super) fn take(session: &Arc<LoadedSession>, context: PromptContext) -> Self {
-        let file = session.lock_held_context().file.clone();
-        Self::with_file(session, file, context)
+        let folder = session.lock_held_context().folder.clone();
+        Self::with_file(session, folder.as_deref().map(kept_in), context)
     }
 
     /// [`Self::take`], for a session that keeps what it holds in its folder
@@ -80,8 +79,7 @@ impl UnsentContext {
         artifacts: &Path,
         context: PromptContext,
     ) -> Self {
-        let file = artifacts.join(HELD_CONTEXT_FILE);
-        Self::with_file(session, Some(file), context)
+        Self::with_file(session, Some(kept_in(artifacts)), context)
     }
 
     /// `context` after what `file` keeps, after what `session` held in memory.
@@ -145,6 +143,43 @@ impl Drop for UnsentContext {
     }
 }
 
+/// The file that keeps the context of the session whose agent's folder is
+/// `artifacts`. One that [`move_out_of`] moved, as by a switch that failed or
+/// was cut short, goes back into the folder first, or is used where it is.
+pub(super) fn kept_in(artifacts: &Path) -> PathBuf {
+    let (file, beside) = (artifacts.join(HELD_CONTEXT_FILE), beside(artifacts));
+    if !beside.exists() {
+        return file;
+    }
+    let back = rho_other_agents::subagent::ensure_private_directory(artifacts)
+        .and_then(|()| std::fs::rename(&beside, &file));
+    match back {
+        Ok(()) => file,
+        Err(error) => {
+            tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::held_context", path = %beside.display(), %error, "could not move the context the session holds back to its folder");
+            beside
+        }
+    }
+}
+
+/// Moves the file [`kept_in`] `artifacts` out of that folder, for a switch
+/// that replaces the folder. A rename, so no step of the switch, nor a
+/// daemon killed between two, loses it.
+pub(super) fn move_out_of(artifacts: &Path) -> std::io::Result<()> {
+    match std::fs::rename(kept_in(artifacts), beside(artifacts)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        moved => moved,
+    }
+}
+
+/// Where the file is while a switch replaces the folder `artifacts`.
+fn beside(artifacts: &Path) -> PathBuf {
+    let mut name = artifacts.as_os_str().to_owned();
+    name.push("-");
+    name.push(HELD_CONTEXT_FILE);
+    PathBuf::from(name)
+}
+
 /// The context `file` keeps; none when there is no file.
 fn read(file: &Path) -> std::io::Result<PromptContext> {
     match std::fs::read(file) {
@@ -174,12 +209,12 @@ impl LoadedSession {
         if held.context.is_empty() {
             return Ok(());
         }
-        let file = artifacts.join(HELD_CONTEXT_FILE);
         rho_other_agents::subagent::ensure_private_directory(artifacts)?;
+        let file = kept_in(artifacts);
         write(&file, &held.context.clone().after(read(&file)?))?;
         *held = HeldContext {
             context: PromptContext::default(),
-            file: Some(file),
+            folder: Some(artifacts.to_path_buf()),
         };
         Ok(())
     }

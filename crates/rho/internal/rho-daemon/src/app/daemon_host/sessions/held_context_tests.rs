@@ -56,9 +56,10 @@ async fn context_an_agent_left_stays_on_disk_until_rhos_loop_sent_it() {
 
 // Covers: context that waits for a model turn when its session is handed to
 // an agent reaches that agent, whether a turn on rho's loop or an earlier stay
-// on the agent left it, and one turn on rho's loop when the handoff fails.
-// Kills: a handoff that leaves the context in memory, or sets it aside with
-// the earlier stay's folder.
+// on the agent left it, and one turn on rho's loop when the handoff fails,
+// also when it fails between clearing the folder and filling the new one.
+// Kills: a handoff that leaves the context in memory, or that has it nowhere
+// on disk while it replaces the earlier stay's folder.
 // Owner: daemon sessions (held context).
 #[tokio::test]
 async fn waiting_context_moves_to_the_agent_with_the_session() {
@@ -81,13 +82,17 @@ async fn waiting_context_moves_to_the_agent_with_the_session() {
     drop(UnsentContext::take(&session, turns.clone()));
 
     session.keep_held_context_in(&folder).unwrap();
+    super::move_out_of(&folder).unwrap();
+    std::fs::rename(&folder, kept.path().join("agent-1")).unwrap();
+    let cut_short = UnsentContext::take(&session, PromptContext::default()).held();
+    std::fs::write(folder.join(ATTACHMENT_FILE_NAME), "journal").unwrap();
     settings::reset(&folder, &claude_code(root.path()), /*unanswered*/ None).unwrap();
     let agents = UnsentContext::take_kept(&session, &folder, PromptContext::default()).held();
     let next = || UnsentContext::take(&session, PromptContext::default()).send();
 
     let both = turns.after(stays);
     assert_eq!(
-        (agents, next(), next()),
-        (both.clone(), both, PromptContext::default())
+        (cut_short, agents, next(), next()),
+        (both.clone(), both.clone(), both, PromptContext::default())
     );
 }

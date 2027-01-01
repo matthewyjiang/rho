@@ -9,7 +9,7 @@ use rho_protocol as wire;
 use rho_sdk::{model::ModelIdentity, ReasoningLevel};
 
 use super::{
-    super::{held_context::HELD_CONTEXT_FILE, LoadedSession},
+    super::{held_context, LoadedSession},
     unsent::UnsentPrompt,
 };
 use rho_other_agents::{
@@ -65,12 +65,7 @@ pub(in crate::app::daemon_host::sessions) fn reset(
     agent: &ExternalAgent,
     unanswered: Option<&CliPrompt>,
 ) -> anyhow::Result<()> {
-    let held = artifacts.join(HELD_CONTEXT_FILE);
-    let context = match std::fs::read(&held) {
-        Ok(context) => Some(context),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => anyhow::bail!("could not read {}: {error}", held.display()),
-    };
+    held_context::move_out_of(artifacts)?;
     let cleared = match artifacts.join(ATTACHMENT_FILE_NAME).exists() {
         true => set_aside(artifacts),
         false => std::fs::remove_dir_all(artifacts),
@@ -81,10 +76,7 @@ pub(in crate::app::daemon_host::sessions) fn reset(
         Err(error) => anyhow::bail!("could not clear {}: {error}", artifacts.display()),
     }
     write(artifacts, agent)?;
-    if let Some(context) = context {
-        rho_atomic_file::write_bytes_atomically(&held, &context)
-            .map_err(|error| anyhow::anyhow!("could not save {}: {error}", held.display()))?;
-    }
+    held_context::kept_in(artifacts);
     if let Some(prompt) = unanswered {
         UnsentPrompt::in_folder(artifacts).keep(prompt)?;
     }
