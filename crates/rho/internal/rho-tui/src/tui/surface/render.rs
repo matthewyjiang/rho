@@ -139,21 +139,6 @@ struct Painter<'a> {
     row: Option<&'a Cell<Option<usize>>>,
 }
 
-impl SurfaceView {
-    pub(in crate::tui) fn awaits_answer(&self) -> bool {
-        let controls = &self.tree.focusables;
-        !controls
-            .iter()
-            .any(|stop| matches!(stop.control, Control::Button(Button::Sent | Button::Locked)))
-            || controls.iter().any(|stop| {
-                matches!(
-                    stop.control,
-                    Control::Button(Button::Ready { .. } | Button::Invalid)
-                )
-            })
-    }
-}
-
 impl Painter<'_> {
     fn is_focused(&self, focus: Option<usize>) -> bool {
         focus.is_some() && focus == self.focused

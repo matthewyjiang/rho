@@ -53,6 +53,8 @@ pub(super) struct SurfaceEntry {
 /// One surface as it stands, and where the keyboard is on it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SurfaceView {
+    /// Stays true for this call even after the turn releases the button locks.
+    pub(in crate::tui) answered: bool,
     tree: std::sync::Arc<SurfaceTree>,
     /// What the reader's searches leave of each of the tree's lists.
     searches: Vec<search::Shown>,

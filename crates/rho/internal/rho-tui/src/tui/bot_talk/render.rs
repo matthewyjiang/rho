@@ -250,7 +250,7 @@ fn card(view: &SurfaceView, width: usize, height: u16, spacing: Spacing) -> Bloc
         view,
         padded_content_width(width),
         height,
-        view.awaits_answer().then_some("  Alt+U to use this card"),
+        (!view.answered).then_some("  Alt+U to use this card"),
         |content, _, _| {
             let fill = Theme::command_block();
             let mut block = Block::default();
