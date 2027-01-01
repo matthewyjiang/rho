@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use thiserror::Error;
 
-use super::{claude_report::ReportedLimits, probe, UsageFailure};
+use super::{claude_report::ReportedLimits, probe};
 use rho_other_agents::claude_runtime::{
     auth::{ClaudeAuthStatus, PROBE_TIMEOUT, STATUS_ARGS},
     executable,
@@ -67,20 +67,10 @@ pub(crate) enum UsageProbeError {
     Auth,
 }
 
-impl UsageProbeError {
-    /// The report says only that the usage fetch failed, not why, so every
-    /// error is a plain failure.
-    pub(crate) fn failure(&self) -> UsageFailure {
-        UsageFailure::Other
-    }
-}
-
-/// `Unavailable`: no live read (signed out, adapter missing). `/limits`
-/// keeps disk windows.
 #[derive(Debug)]
 pub(crate) enum UsageProbeOutcome {
     Ready(RateLimitState),
-    Unavailable,
+    SignedOut,
 }
 
 pub(crate) fn installed() -> Option<rho_other_agents::cli_runtime::CliExecutable> {
@@ -98,7 +88,7 @@ pub(crate) async fn fetch_usage(
     let status: ClaudeAuthStatus =
         serde_json::from_slice(&auth.stdout).map_err(|_| UsageProbeError::Auth)?;
     if !status.logged_in {
-        return Ok(UsageProbeOutcome::Unavailable);
+        return Ok(UsageProbeOutcome::SignedOut);
     }
     let output = probe::run(adapter, PRINT_ARGS, PRINT_BUDGET)
         .await

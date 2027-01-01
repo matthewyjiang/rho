@@ -9,6 +9,7 @@ use rho_protocol::{
 use rho_providers::credentials::{CredentialStore, CredentialStoreBackend};
 
 use super::auth::client_credentials;
+pub(super) use crate::usage_limits::cliproxyapi::Audience;
 use crate::usage_limits::Limits;
 use rho_other_agents::client_variables::find;
 use rho_sessions::credential_store::{self, ENV_BACKEND};
@@ -96,6 +97,7 @@ pub(super) async fn read(
     limits: &Limits,
     params: LimitsReadParams,
     models: Option<ClientEnvironment>,
+    audience: Audience,
 ) -> Result<LimitsReadResponse, RpcError> {
     let environment = match params.scope {
         LimitsScope::Stored => ClientEnvironment::default(),
@@ -114,6 +116,7 @@ pub(super) async fn read(
     };
     let allowed = |profile| find(environment.iter(), profile).is_none();
     let profiles = crate::usage_limits::Profiles {
+        audience,
         claude: allowed(NO_CLAUDE),
         agy: allowed(NO_AGY),
     };

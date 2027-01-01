@@ -158,14 +158,23 @@ impl SettingsService for DaemonHost {
         params: LimitsReadParams,
         models: Option<ClientEnvironment>,
     ) -> Result<LimitsReadResponse, RpcError> {
-        limits::read(&self.limits, params, models).await
+        limits::read(&self.limits, params, models, limits::Audience::Local).await
     }
 
-    async fn read_device_limits(
+    async fn read_device_limits_query(
         &self,
-        refresh: Option<rho_protocol::LimitsSectionId>,
+        params: LimitsReadParams,
     ) -> Result<LimitsReadResponse, RpcError> {
-        self.limits.read_device(refresh).await
+        if !params.include_direct {
+            return self.limits.read_device(params.refresh).await;
+        }
+        limits::read(
+            &self.limits,
+            params,
+            /*models*/ None,
+            limits::Audience::Device,
+        )
+        .await
     }
 
     async fn list_models(&self, params: ModelListParams) -> Result<ModelWatch, RpcError> {

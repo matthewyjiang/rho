@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum DaemonFeature {
+    /// A paired frontend may opt into direct providers on [`super::LIMITS_READ`].
+    DeviceLimits,
     /// Serves the guest management methods. Check [`super::GUEST_STATUS`] for pack readiness.
     GuestHost,
     /// It knows a [`super::SessionPromptParams::idempotency_key`] for as

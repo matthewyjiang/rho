@@ -6,15 +6,15 @@ use std::sync::{Arc, Mutex};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{AuthKey, AuthList, DevicePair, LimitsRead},
-    AnyPairing, AuthKeyParams, AuthListParams, DevicePairParams, ErrorCode, LimitsReadParams,
-    LimitsScope, LimitsSectionId, PairRequest, PairResponse,
+    AnyPairing, AuthKeyParams, AuthListParams, DaemonFeature, DevicePairParams, ErrorCode,
+    LimitsFailure, LimitsReadParams, LimitsScope, LimitsSectionId, PairRequest, PairResponse,
 };
 use rho_tui_pty::Key;
 
 use super::{devices, key_checking_provider, sessions::Sandbox};
 
-// Covers: a paired frontend sees only the active monitor for selectable proxy
-// models, even when the profile changes on the same connection.
+// Covers: opting into direct providers on a paired connection does not grant
+// access to a monitor for a different profile, or change an older client's reply.
 // Owner: daemon bridge, model catalog and local monitor provisioning.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn paired_proxy_limits_follow_model_access() -> anyhow::Result<()> {
@@ -36,7 +36,12 @@ async fn paired_proxy_limits_follow_model_access() -> anyhow::Result<()> {
     let root = monitor::serve(proxy.clone()).await?;
     monitor::setup(home, &root, Key::Enter)?;
     assert_eq!(std::mem::take(&mut proxy.lock().unwrap().calls), ["list"]);
-    let owner = sandbox.start_daemon("fixed").await;
+    let bin = home.home.join("bin");
+    std::fs::create_dir_all(&bin)?;
+    install_probes(&bin);
+    let mut command = sandbox.rho("fixed");
+    command.env("PATH", &bin);
+    let (_daemon, owner) = sandbox.spawn_daemon(command, &[]).await;
     let (_bridge, address) = devices::serve_bridge(&sandbox).await;
     let pairing = owner
         .request::<DevicePair>(&DevicePairParams::unnamed())
@@ -83,6 +88,53 @@ async fn paired_proxy_limits_follow_model_access() -> anyhow::Result<()> {
         .sections
         .is_empty());
 
+    assert!(phone
+        .daemon_features()
+        .contains(&DaemonFeature::DeviceLimits));
+    let direct = snapshot.clone().with_direct_providers();
+    let local = owner.request::<LimitsRead>(&snapshot).await?;
+    let paired = phone.request::<LimitsRead>(&direct).await?;
+    let [agy, claude, monitor] = local.sections.as_slice() else {
+        panic!("expected both CLIs and the local monitor")
+    };
+    assert_eq!(paired.sections, local.sections[..2]);
+    assert!(!home.home.join("probed").exists());
+    let refresh_direct =
+        |id| LimitsReadParams::refresh(LimitsScope::Stored, id).with_direct_providers();
+    for (params, code) in [
+        (
+            LimitsReadParams::snapshot(LimitsScope::Models).with_direct_providers(),
+            ErrorCode::LocalOnly,
+        ),
+        (refresh_direct(monitor.id.clone()), ErrorCode::InvalidParams),
+    ] {
+        assert_eq!(
+            phone
+                .request::<LimitsRead>(&params)
+                .await
+                .unwrap_err()
+                .error_code(),
+            Some(code)
+        );
+    }
+    for source in [agy, claude] {
+        let read = phone
+            .request::<LimitsRead>(&refresh_direct(source.id.clone()))
+            .await?;
+        assert_eq!(read.sections[0].failure, Some(LimitsFailure::SignedOut));
+    }
+    std::fs::write(home.home.join("signed-in"), "")?;
+    for source in [agy, claude] {
+        let read = phone
+            .request::<LimitsRead>(&refresh_direct(source.id.clone()))
+            .await?;
+        assert!(!serde_json::to_string(&read)?.contains("private-"));
+        assert_eq!(
+            read.sections[0].sample.as_ref().unwrap().windows[0].remaining_percent,
+            Some(75.0)
+        );
+    }
+
     let discover = async || -> anyhow::Result<()> {
         let auth = owner
             .request::<AuthList>(&AuthListParams::default())
@@ -122,7 +174,11 @@ async fn paired_proxy_limits_follow_model_access() -> anyhow::Result<()> {
         );
     }
     assert!(proxy.lock().unwrap().calls.is_empty());
-    let live = phone.request::<LimitsRead>(&refresh).await?;
+    let mixed = phone.request::<LimitsRead>(&direct).await?;
+    assert_eq!(mixed.sections[2..], cold.sections);
+    let live = phone
+        .request::<LimitsRead>(&refresh.with_direct_providers())
+        .await?;
     assert!(!serde_json::to_string(&live)?.contains("private-"));
     assert_eq!(
         live.sections[0].sample.as_ref().unwrap().windows[0].remaining_percent,
@@ -137,7 +193,7 @@ async fn paired_proxy_limits_follow_model_access() -> anyhow::Result<()> {
         .is_empty());
     assert_eq!(
         phone
-            .request::<LimitsRead>(&refresh)
+            .request::<LimitsRead>(&refresh_direct(section.id.clone()))
             .await
             .unwrap_err()
             .error_code(),
@@ -145,4 +201,36 @@ async fn paired_proxy_limits_follow_model_access() -> anyhow::Result<()> {
     );
     assert_eq!(proxy.lock().unwrap().calls, ["list", "private-index"]);
     Ok(())
+}
+
+fn install_probes(bin: &std::path::Path) {
+    rho_tui_pty::write_program(
+        &bin.join("agy"),
+        r#"#!/bin/sh
+[ "$*" = 'usage --json' ] || exit 1
+echo ran > "$HOME/probed"
+if ! [ -f "$HOME/signed-in" ]; then
+    echo 'Error: Please sign in to view account usage.' >&2
+    exit 1
+fi
+echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"private-user","buckets":[{"window":"weekly","remaining_fraction":0.75}]}]}}}'
+"#,
+    );
+    rho_tui_pty::write_program(
+        &bin.join("claude-agent-acp"),
+        r#"#!/bin/sh
+echo ran > "$HOME/probed"
+if ! [ -f "$HOME/signed-in" ]; then
+    echo '{"loggedIn":false}'
+    exit 1
+fi
+case "$*" in
+  *'auth status') echo '{"loggedIn":true,"email":"private-user@example.org"}' ;;
+  '--cli -p /usage '*)
+    echo '{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","percent":25}]}}}'
+    echo '{"type":"result","local_command":"usage"}' ;;
+  *) exit 1 ;;
+esac
+"#,
+    );
 }

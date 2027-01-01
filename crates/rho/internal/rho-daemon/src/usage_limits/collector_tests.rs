@@ -216,6 +216,7 @@ async fn snapshot_is_discarded_when_the_default_store_changes() {
         }),
     };
     let profiles = Profiles {
+        audience: super::super::cliproxyapi::Audience::Local,
         claude: false,
         agy: false,
     };

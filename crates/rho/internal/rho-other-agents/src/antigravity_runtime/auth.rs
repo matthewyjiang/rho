@@ -12,7 +12,7 @@ use std::time::Duration;
 use thiserror::Error;
 
 use crate::ambient::Ambient;
-use crate::cli_runtime::{run_bounded_probe_in, CliExecutable, ProbeError};
+use crate::cli_runtime::{run_bounded_probe_in, BoundedOutput, CliExecutable, ProbeError};
 use crate::runtime_sign_in::SignInState;
 
 use super::executable::{self, AntigravityExecutableError, AGY_PROGRAM};
@@ -57,6 +57,15 @@ impl AntigravityStatus {
             "not signed in - run /login antigravity".into()
         }
     }
+}
+
+/// `agy models` and `agy usage --json` both ask for sign-in on a failed
+/// exit. A failed exit alone could also mean an old CLI or a network error.
+pub fn asks_for_sign_in(output: &BoundedOutput) -> bool {
+    [&output.stdout, &output.stderr].into_iter().any(|text| {
+        classify_models(output.status.success(), &String::from_utf8_lossy(text))
+            == ModelsProbe::SignedOut
+    })
 }
 
 /// What `agy models` says about sign-in.

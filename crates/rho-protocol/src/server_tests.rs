@@ -940,8 +940,12 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
         ),
         (
             "a service without device limits never serves local quota to a paired frontend",
-            vec![device_hello(1, "phone"), request_with_params(2, LIMITS_READ, serde_json::json!({"scope":"stored"}))],
-            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::LocalOnly)))],
+            vec![
+                device_hello(1, "phone"),
+                request_with_params(2, LIMITS_READ, serde_json::json!({"scope":"stored"})),
+                request_with_params(3, LIMITS_READ, serde_json::json!({"scope":"stored", "include_direct":true})),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::LocalOnly))), (id(3), Err(Some(ErrorCode::LocalOnly)))],
         ),
         (
             "a device's connection through the bridge may not ask for session control as a front end",

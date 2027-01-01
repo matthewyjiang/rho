@@ -163,6 +163,10 @@ fn limits_reopen_joins_pending_refreshes_and_keeps_last_good() -> anyhow::Result
         "agy",
         r#"
 [ "$*" = 'usage --json' ]
+if [ -f "$HOME/signed-out" ]; then
+    echo 'Error: Please sign in to view account usage.' >&2
+    exit 1
+fi
 if [ -f "$HOME/second" ]; then
     echo checking >> "$HOME/pending"
     read -r _ < "$HOME/gate"
@@ -188,7 +192,7 @@ echo '{"type":"result","local_command":"usage"}'"#,
     let settle = WaitTimeout::secs(10, "limits overlay");
     tui.submit_text("/usage")?;
     tui.wait_for_text("64% left", settle)?;
-    tui.wait_for_text_gone("Claude Code", settle)?;
+    tui.wait_for_text("signed out", settle)?;
     tui.inject_key(&Key::Esc)?;
     tui.wait_for_text_gone("Usage limits", settle)?;
     fs::write(home.home.join("ready"), "")?;
@@ -205,5 +209,11 @@ echo '{"type":"result","local_command":"usage"}'"#,
     assert!(tui.screen().contents().contains("64% left"));
     assert!(!tui.screen().contents().contains("synthetic-private"));
     assert_eq!(fs::read_to_string(home.home.join("pending"))?, "checking\n");
+    tui.inject_key(&Key::Esc)?;
+    tui.wait_for_text_gone("Usage limits", settle)?;
+    fs::write(home.home.join("signed-out"), "")?;
+    tui.submit_text("/limits")?;
+    tui.wait_for_text("signed out · ", settle)?;
+    assert!(tui.screen().contents().contains("64% left"));
     Ok(())
 }

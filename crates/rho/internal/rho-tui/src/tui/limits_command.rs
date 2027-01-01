@@ -75,7 +75,11 @@ impl Row {
         let checking = section.refreshable
             && matches!(
                 section.failure,
-                None | Some(LimitsFailure::Unavailable | LimitsFailure::RateLimited)
+                None | Some(
+                    LimitsFailure::Unavailable
+                        | LimitsFailure::RateLimited
+                        | LimitsFailure::SignedOut
+                )
             )
             && matches!(
                 section.sample.as_ref().map(|sample| sample.origin),
@@ -378,6 +382,7 @@ fn heading_status(row: &Row, spinner: Option<&str>, now: i64) -> String {
     }) {
         parts.push(
             match (failure, sample) {
+                (LimitsFailure::SignedOut, _) => "signed out",
                 (LimitsFailure::RateLimited, Some(_)) => "rate limited · showing last known",
                 (LimitsFailure::RateLimited, None) => "rate limited · try again in a moment",
                 (_, Some(_)) => "update failed",
