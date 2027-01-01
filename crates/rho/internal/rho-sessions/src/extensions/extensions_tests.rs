@@ -65,7 +65,14 @@ async fn project_grants_bind_path_and_bytes_and_never_run_during_inspection() {
         invoke().await.unwrap().process_result().unwrap().stdout(),
         "changed"
     );
-    fs::write(&reviewed.path, body.replace("changed", "unreviewed")).unwrap();
+    let before = fs::metadata(&reviewed.path).unwrap().modified().unwrap();
+    fs::write(&reviewed.path, body.replace("changed", "another")).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&reviewed.path)
+        .unwrap()
+        .set_modified(before)
+        .unwrap();
     assert_eq!(entry().status, Status::Changed);
     for count in [1, 0] {
         let output = invoke().await.unwrap();

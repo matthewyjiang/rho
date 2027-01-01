@@ -465,6 +465,53 @@ async fn a_timeout_holds_across_the_hand_over() {
     assert_eq!(news[0].state, State::TimedOut);
 }
 
+// Covers: a command that expires during its handover callback is reported
+// as running, or the timeout starts the callback a second time.
+// Owner: shell handover at the deadline.
+#[tokio::test]
+async fn a_command_extension_cannot_extend_the_timeout_during_handover() {
+    use rho_tools::{
+        AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
+    };
+    #[derive(Clone)]
+    struct Wait(Arc<tokio::sync::Notify>);
+    impl CommandHooks for Wait {
+        fn before(&self, input: CommandInput) -> CommandFuture<'_, CommandPlan> {
+            Box::pin(std::future::ready(CommandPlan::new(
+                input.text,
+                Box::new(self.clone()),
+            )))
+        }
+    }
+    impl AfterCommand for Wait {
+        fn after(&self, result: CommandResult) -> CommandFuture<'_, Vec<String>> {
+            assert!(
+                !result.failed,
+                "timeout invoked the handover callback again"
+            );
+            self.0.notify_one();
+            Box::pin(std::future::pending())
+        }
+    }
+    let clock = Clock::hold();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let options = ShellToolOptions::new().command_hooks(Arc::new(Wait(entered.clone())));
+    let shell = Shell::with_options(/*max_live*/ 16, options);
+    let mut run = shell.start(json!({"command": TWO_PARTS, "timeout_seconds": 150}));
+    shell.ready(&mut run).await;
+    clock.advance(HAND_OVER_AFTER).await;
+    let outcome = run.outcome();
+    tokio::pin!(outcome);
+    tokio::select! {
+        () = entered.notified() => (),
+        result = &mut outcome => panic!("handover did not wait for the callback: {result:?}"),
+    }
+    clock.advance(Duration::from_secs(30)).await;
+    clock.release();
+    assert!(outcome.await.unwrap_err().to_string().contains("timed out"));
+    assert!(shell.manager.kept_summaries().is_empty());
+}
+
 // Covers: a command handed over to the process manager loses its note or
 // invokes the after callback a second time at completion.
 // Owner: process hand-over

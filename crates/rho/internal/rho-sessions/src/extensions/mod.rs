@@ -40,6 +40,7 @@ struct Source {
     warned: Once,
 }
 type Cache = Mutex<Option<Version>>;
+type Sources = HashMap<(PathBuf, PathBuf), Weak<Cache>>;
 type Stamp = (SystemTime, u64);
 struct Version {
     stamp: [Stamp; 2],
@@ -54,13 +55,14 @@ fn stamp(path: &Path) -> Result<Stamp> {
 
 impl Source {
     fn shared(entry: Entry) -> Arc<Self> {
-        static FILES: LazyLock<Mutex<HashMap<PathBuf, Weak<Cache>>>> =
-            LazyLock::new(Default::default);
+        static FILES: LazyLock<Mutex<Sources>> = LazyLock::new(Default::default);
         let mut files = FILES
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         files.retain(|_, file| file.strong_count() != 0);
-        let slot = files.entry(entry.grant.clone()).or_default();
+        let slot = files
+            .entry((entry.path.clone(), entry.grant.clone()))
+            .or_default();
         let current = slot.upgrade().unwrap_or_else(|| {
             let current = Arc::default();
             *slot = Arc::downgrade(&current);
@@ -79,7 +81,11 @@ impl Source {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let stamp = [stamp(&self.entry.path)?, stamp(&self.entry.grant)?];
-        if current.as_ref().is_none_or(|v| v.stamp != stamp) {
+        // A checkout may preserve timestamps and lengths. Only the user's
+        // own files may take the metadata shortcut.
+        if matches!(self.entry.scope, inventory::Scope::Project)
+            || current.as_ref().is_none_or(|v| v.stamp != stamp)
+        {
             let source = self.entry.source()?;
             let digest = Sha256::digest(source.as_bytes()).into();
             if let Some(previous) = current
@@ -133,10 +139,27 @@ struct Completion {
     notices: Mutex<Vec<String>>,
 }
 
+struct Deadline {
+    until: Instant,
+    cancelled: rho_sdk::CancellationToken,
+}
+
+// Dropping the awaiting future does not stop spawn_blocking.
+struct CancelOnDrop(rho_sdk::CancellationToken);
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
 async fn bounded<T: Send + 'static>(
-    work: impl FnOnce(Instant) -> Result<T> + Send + 'static,
+    work: impl FnOnce(Deadline) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let deadline = Instant::now() + DEADLINE;
+    let guard = CancelOnDrop(rho_sdk::CancellationToken::new());
+    let deadline = Deadline {
+        until: Instant::now() + DEADLINE,
+        cancelled: guard.0.clone(),
+    };
     let job = tokio::task::spawn_blocking(move || work(deadline));
     match tokio::time::timeout(DEADLINE, job).await {
         Ok(result) => result?,

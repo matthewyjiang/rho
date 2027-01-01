@@ -58,14 +58,27 @@ pub struct CommandResult {
     pub finished: bool,
 }
 
+/// Handover and the ordinary result path race the same deadline. A timeout
+/// while handing over must not start the callback again.
+pub(crate) struct Completion {
+    pub callback: Box<dyn AfterCommand>,
+    started: std::sync::OnceLock<()>,
+}
+
+impl Completion {
+    pub fn new(callback: Box<dyn AfterCommand>) -> Self {
+        Self {
+            callback,
+            started: std::sync::OnceLock::new(),
+        }
+    }
+}
+
 /// Frame each note as a line distinct from the shell's labeled output.
-pub(crate) async fn notes(
-    after: &dyn AfterCommand,
-    result: CommandResult,
-    max: usize,
-) -> Option<String> {
+pub(crate) async fn notes(after: &Completion, result: CommandResult, max: usize) -> Option<String> {
+    after.started.set(()).ok()?;
     let mut notes = String::new();
-    for line in after.after(result).await {
+    for line in after.callback.after(result).await {
         let line = line.trim();
         if line.is_empty() || line.len() >= max.saturating_sub(notes.len()) {
             continue;

@@ -67,7 +67,7 @@ pub(crate) struct HandOver {
     /// The command as the model wrote it.
     pub(crate) command: String,
     pub(crate) title: Option<String>,
-    pub(crate) after: Option<Arc<dyn crate::AfterCommand>>,
+    pub(crate) after: Option<Arc<crate::shell_command_hooks::Completion>>,
     /// See [`LongCommand::note`].
     pub(crate) note: Option<String>,
 }

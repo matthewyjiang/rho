@@ -21,7 +21,7 @@ pub enum Status {
 }
 
 #[derive(Clone, Copy)]
-enum Scope {
+pub(super) enum Scope {
     User,
     Project,
 }
@@ -34,7 +34,7 @@ pub struct Entry {
     pub pending: Vec<String>,
     pub error: Option<String>,
     pub(super) grant: PathBuf,
-    scope: Scope,
+    pub(super) scope: Scope,
     reviewed: Option<[u8; 32]>,
 }
 
@@ -185,7 +185,11 @@ fn candidates(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
                 Scope::Project => "project",
             };
             let id = format!("{prefix}/{name}");
-            let key = hex::encode(Sha256::digest(script.as_os_str().as_encoded_bytes()));
+            // Both layouts have the same ID. Disable must revoke either layout,
+            // even when both are present and activation is refused.
+            let key = hex::encode(Sha256::digest(
+                root.join(name).as_os_str().as_encoded_bytes(),
+            ));
             let grant = home.join("extension-grants").join(prefix).join(key);
             let entry = Entry {
                 id: id.clone(),

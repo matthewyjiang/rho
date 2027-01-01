@@ -17,7 +17,7 @@ use crate::{
     shell_command_hooks,
     shell_process::{ShellArgs, TIMED_OUT},
     tool::ToolError as AppToolError,
-    AfterCommand, CommandHooks, CommandInput, CommandResult, DEFAULT_MAX_OUTPUT_BYTES,
+    CommandHooks, CommandInput, CommandResult, DEFAULT_MAX_OUTPUT_BYTES,
 };
 
 use super::{
@@ -184,7 +184,7 @@ struct ShellPlan {
     title: Option<String>,
     execution: ProcessExecution,
     resolved_cwd: ResolvedWorkspacePath,
-    after: Option<Arc<dyn AfterCommand>>,
+    after: Option<Arc<shell_command_hooks::Completion>>,
     /// Set when RTK changed the command, whose result may then need a note.
     rewrite: Option<Rewrite>,
     /// Written for `rtk discover` once the call returns.
@@ -220,7 +220,12 @@ impl ShellPlan {
                     cancellation: context.cancellation().clone(),
                 })
                 .await;
-            (plan.text, Some(Arc::from(plan.after)), None, None)
+            (
+                plan.text,
+                Some(Arc::new(shell_command_hooks::Completion::new(plan.after))),
+                None,
+                None,
+            )
         } else {
             let Prepared {
                 command,
@@ -376,7 +381,7 @@ impl ShellPlan {
             _ => None,
         };
         if let Some(after) = after {
-            for notice in after.notices() {
+            for notice in after.callback.notices() {
                 metadata = metadata.presentation_notice(notice);
             }
         }
@@ -486,7 +491,7 @@ impl Tool for SdkShellTool {
             let mut metadata = self.start_metadata(invocation.arguments());
             let plan = ShellPlan::parse(self, invocation.into_arguments(), &context).await?;
             if let Some(after) = &plan.after {
-                for notice in after.notices() {
+                for notice in after.callback.notices() {
                     metadata = metadata.presentation_notice(notice);
                 }
             }
@@ -520,7 +525,7 @@ impl Tool for SdkShellTool {
 async fn timeout_noted(
     error: ToolError,
     rewrite: Option<&Rewrite>,
-    after: Option<&dyn AfterCommand>,
+    after: Option<&shell_command_hooks::Completion>,
     max_output_bytes: usize,
 ) -> ToolError {
     if !error.message().starts_with(TIMED_OUT) {
@@ -537,8 +542,15 @@ async fn timeout_noted(
             max_output_bytes,
         )
         .await;
-        let message =
+        let mut message =
             shell_command_hooks::on_top(notes, error.message().to_owned(), max_output_bytes);
+        // An error has no result metadata. Keep any new diagnostic with it.
+        for notice in after.callback.notices() {
+            if message.len() + notice.len() + 1 <= max_output_bytes {
+                message.push('\n');
+                message.push_str(&notice);
+            }
+        }
         return ToolError::new(error.kind(), message);
     }
     let note = rewrite.and_then(|rewrite| rewrite.note(/*finished*/ None));

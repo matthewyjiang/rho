@@ -284,7 +284,7 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                 let _ = child.wait().await;
                 return Err(ToolError::Cancelled);
             }
-            status = child.wait() => break status?,
+            status = child.wait() => break Some(status?),
             chunk = streams.recv(), if streams.output_open => {
                 streams.apply_chunk(chunk);
             }
@@ -298,7 +298,7 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                 // A command that has just ended, or was just cancelled, is
                 // told as that.
                 if let Some(status) = child.try_wait()? {
-                    break status;
+                    break Some(status);
                 }
                 if cancellation.is_cancelled() {
                     continue;
@@ -322,7 +322,7 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                             let _ = child.kill().await;
                             return Err(ToolError::Cancelled);
                         }
-                        _ = &mut timeout_sleep, if timeout.is_some() => None,
+                        _ = &mut timeout_sleep, if timeout.is_some() => break None,
                     }
                 } else {
                     None
@@ -354,23 +354,23 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                 )?;
                 return Ok(run.map_text(|text| shell_command_hooks::on_top(notes, text, max_output_bytes)));
             }
-            _ = &mut timeout_sleep, if timeout.is_some() => {
-                supervisor.kill();
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                let output = streams.finish().await;
-                return Err(timeout_error(
-                    &LongText::captured(&output.stdout, &output.stdout_tail),
-                    &LongText::captured(&output.stderr, &output.stderr_tail),
-                    timeout.unwrap_or_default(),
-                    max_output_bytes,
-                ));
-            }
+            _ = &mut timeout_sleep, if timeout.is_some() => break None,
         }
     };
 
     supervisor.kill();
+    if status.is_none() {
+        let _ = child.kill().await;
+    }
     let output = streams.finish().await;
+    let Some(status) = status else {
+        return Err(timeout_error(
+            &LongText::captured(&output.stdout, &output.stdout_tail),
+            &LongText::captured(&output.stderr, &output.stderr_tail),
+            timeout.unwrap_or_default(),
+            max_output_bytes,
+        ));
+    };
     let elapsed = start.elapsed();
     let process = ProcessResult::new(
         status.code(),

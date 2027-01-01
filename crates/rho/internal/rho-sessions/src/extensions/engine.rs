@@ -1,4 +1,4 @@
-use super::{log, run, Definition};
+use super::{log, run, Deadline, Definition};
 use crate::{starlark_json::to_json_text, starlark_limits::EngineLimits};
 use anyhow::{ensure, Context, Result};
 use rho_sdk::ProcessEnvironment;
@@ -38,7 +38,7 @@ pub(super) struct Loaded {
 struct Call {
     input: Arc<CommandInput>,
     script: Arc<Loaded>,
-    deadline: Instant,
+    deadline: Deadline,
     result: Option<CommandResult>,
     log: OnceCell<Log>,
 }
@@ -52,11 +52,11 @@ struct Log {
 impl Call {
     fn check(&self) -> Result<()> {
         ensure!(
-            !self.input.cancellation.is_cancelled(),
+            !self.input.cancellation.is_cancelled() && !self.deadline.cancelled.is_cancelled(),
             "extension cancelled"
         );
         ensure!(
-            Instant::now() < self.deadline,
+            Instant::now() < self.deadline.until,
             "extension exceeded its {DEADLINE:?} deadline"
         );
         Ok(())
@@ -120,16 +120,25 @@ fn api(builder: &mut GlobalsBuilder) {
             "timeout must be positive and at most {} s, got {timeout}",
             DEADLINE.as_secs()
         );
-        let remaining = call.deadline.saturating_duration_since(Instant::now());
+        let remaining = call
+            .deadline
+            .until
+            .saturating_duration_since(Instant::now());
         ensure!(!remaining.is_zero(), "extension deadline exceeded");
         let input = &call.input;
-        let (code, out) = tokio::runtime::Handle::current().block_on(run::run(
-            argv.into_iter().map(str::to_owned).collect(),
-            &input.cwd,
-            &input.environment,
-            remaining.min(Duration::from_secs(timeout as u64)),
-            &input.cancellation,
-        ))?;
+        let (code, out) = tokio::runtime::Handle::current().block_on(async {
+            tokio::select! {
+                biased;
+                () = call.deadline.cancelled.cancelled() => anyhow::bail!("extension cancelled"),
+                output = run::run(
+                    argv.into_iter().map(str::to_owned).collect(),
+                    &input.cwd,
+                    &input.environment,
+                    remaining.min(Duration::from_secs(timeout as u64)),
+                    &input.cancellation,
+                ) => output,
+            }
+        })?;
         let heap = eval.heap();
         Ok(heap.alloc(AllocStruct([
             ("code", heap.alloc(code)),
@@ -197,7 +206,7 @@ impl Loaded {
         text: &str,
         changed: bool,
         result: Option<CommandResult>,
-        deadline: Instant,
+        deadline: Deadline,
     ) -> Result<Option<String>> {
         let (name, expected) = if result.is_some() {
             ("after_command", "note")
@@ -220,7 +229,9 @@ impl Loaded {
             bound(&mut eval)?;
             eval.extra = Some(&call);
             eval.set_check_cancelled(Box::new(|| {
-                call.input.cancellation.is_cancelled() || Instant::now() >= call.deadline
+                call.input.cancellation.is_cancelled()
+                    || call.deadline.cancelled.is_cancelled()
+                    || Instant::now() >= call.deadline.until
             }));
             let h = module.heap();
             let env = &call.input.environment;
