@@ -28,6 +28,7 @@ use rho_daemon_link::machines_sync::View;
 #[derive(Debug, PartialEq)]
 pub(super) enum Read {
     ChildSessions(crate::tui::child_sessions::Lookup),
+    Extensions(uuid::Uuid, rho_protocol::ExtensionsListParams),
     Mcp,
     Jobs,
     /// The session's processes, and the output named, if any.
@@ -66,6 +67,11 @@ impl Read {
                     }
                 });
                 return;
+            }
+            Self::Extensions(ticket, params) => {
+                crate::tui::extensions::Request::List(params)
+                    .answer(ticket, &mut target, daemon)
+                    .await
             }
             Self::Mcp => DaemonView::McpInventory(super::mcp_servers::read(&mut target).await),
             Self::Jobs => jobs.read(target, daemon, views).await,

@@ -1,13 +1,33 @@
 //! The daemon's side of `rho/config/*`, `rho/models/*`, `rho/mcp/*`,
 //! `rho/hooks/*`, `rho/instructions/*`, `rho/prompt_templates/*`,
-//! `rho/skills/*`, `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`: each method hands its
-//! request to the module that owns it.
+//! `rho/skills/*`, `rho/agents/*`, `rho/extensions/*`, `rho/plugins/*`, and `rho/sync/*`:
+//! each method hands its request to the module that owns it.
 
 use super::*;
 use rho_protocol::methods::{
     SharedFollowParams, SharedGetParams, SharedItem, SharedOnlyHereParams, SharedSetQuery,
     SharedSetup, SharedStartParams, SharedStopParams, SharedStopResponse,
 };
+
+async fn extension_inventory(
+    work: impl FnOnce() -> anyhow::Result<ExtensionsListResponse> + Send + 'static,
+) -> Result<ExtensionsListResponse, RpcError> {
+    rho_sessions::blocking::host_work(move || {
+        let mut inventory = work().map_err(|error| {
+            let code = if error.is::<std::io::Error>() {
+                rho_protocol::ErrorCode::InternalError
+            } else {
+                rho_protocol::ErrorCode::InvalidParams
+            };
+            RpcError::new(code, error.to_string())
+        })?;
+        for entry in &mut inventory.entries {
+            entry.path = entry.path.as_deref().map(text_file::shown);
+        }
+        text_file::fitting(inventory, || "the extensions".to_owned())
+    })
+    .await?
+}
 
 impl SettingsService for DaemonHost {
     async fn inherit_started_sessions(
@@ -345,6 +365,21 @@ impl SettingsService for DaemonHost {
         params: AgentsFileDeleteParams,
     ) -> Result<AgentsFileDeleteResponse, RpcError> {
         agents_file::delete(params, &self.sessions).await
+    }
+
+    async fn list_extensions(
+        &self,
+        params: ExtensionsListParams,
+    ) -> Result<ExtensionsListResponse, RpcError> {
+        extension_inventory(move || rho_sessions::extensions::list(params.workspace.as_deref()))
+            .await
+    }
+
+    async fn set_extension_enabled(
+        &self,
+        params: ExtensionsSetEnabledParams,
+    ) -> Result<ExtensionsListResponse, RpcError> {
+        extension_inventory(move || rho_sessions::extensions::apply(params)).await
     }
 
     async fn list_plugins(

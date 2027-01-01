@@ -15,6 +15,7 @@ pub(in crate::tui) enum PickerAction {
     LoginFlow(Box<crate::tui::login_flow::LoginFlowTarget>),
     LogoutProvider,
     InsertSkillCommand,
+    Extensions(Box<crate::tui::extensions::Page>),
     /// Prompt history search; confirming recalls the prompt into the composer.
     RecallPrompt,
     ViewAgent,
@@ -86,6 +87,7 @@ impl PickerAction {
             | PickerAction::InsertSkillCommand
             | PickerAction::ViewAgent
             | PickerAction::Mcp(_)
+            | PickerAction::Extensions(_)
             | PickerAction::SelectTreeNode
             | PickerAction::CopyOutput
             | PickerAction::SelectRewindCheckpoint
@@ -121,6 +123,7 @@ impl PickerAction {
             | PickerAction::ConfirmRewindCheckpoint
             | PickerAction::EditAgent
             | PickerAction::Workflow
+            | PickerAction::Extensions(_)
             | PickerAction::AttachAgent => "select",
         }
     }
@@ -145,9 +148,13 @@ impl PickerAction {
                     | PickerAction::ConfirmRewindCheckpoint
                     | PickerAction::Workflow
                     | PickerAction::Mcp(_)
+                    | PickerAction::Extensions(_)
             ),
             PickerTurn::DuringTurn => {
-                matches!(self, PickerAction::Config | PickerAction::Mcp(_))
+                matches!(
+                    self,
+                    PickerAction::Config | PickerAction::Mcp(_) | PickerAction::Extensions(_)
+                )
             }
         }
     }
@@ -160,6 +167,7 @@ impl PickerAction {
             | PickerAction::AttachAgent
             | PickerAction::Config
             | PickerAction::Mcp(_)
+            | PickerAction::Extensions(_)
             | PickerAction::SelectModel
             | PickerAction::SelectTheme => DuringTurnSelect::Apply,
             PickerAction::Dismiss | PickerAction::ViewAgent | PickerAction::ViewDiff => {
@@ -198,6 +206,7 @@ impl PickerAction {
             | PickerAction::RecallPrompt
             | PickerAction::ViewAgent
             | PickerAction::Mcp(_)
+            | PickerAction::Extensions(_)
             | PickerAction::SelectTreeNode
             | PickerAction::CopyOutput
             | PickerAction::SelectRewindCheckpoint
@@ -220,6 +229,21 @@ impl UiPicker {
         target: crate::tui::login_flow::LoginFlowTarget,
     ) -> Self {
         Self::new(title, items, PickerAction::LoginFlow(Box::new(target)))
+    }
+
+    pub(in crate::tui) fn extensions(
+        title: impl Into<String>,
+        items: Vec<PickerItem>,
+        page: crate::tui::extensions::Page,
+    ) -> Self {
+        Self::new(title, items, PickerAction::Extensions(Box::new(page)))
+    }
+
+    pub(in crate::tui) fn extension_page(&self) -> Option<&crate::tui::extensions::Page> {
+        match &self.action {
+            PickerAction::Extensions(page) => Some(page),
+            _ => None,
+        }
     }
 
     pub(in crate::tui) fn mcp(

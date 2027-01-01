@@ -118,6 +118,10 @@ impl App {
             CommandId::Copy => self.execute_copy_command(),
             CommandId::Hooks => self.execute_hooks_command(),
             CommandId::Skills => self.execute_skills_command(),
+            CommandId::Extensions => {
+                self.open_extensions();
+                Ok(())
+            }
             CommandId::Theme => self.open_theme_picker(),
             CommandId::Agents => self.execute_agents_command(),
             CommandId::Attach => self.execute_attach_command(),

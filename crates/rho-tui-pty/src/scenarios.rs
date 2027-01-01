@@ -88,6 +88,7 @@ mod dispatch;
 mod doctor;
 mod document_attachment;
 mod edit_diff;
+mod extensions;
 mod fast_discovery;
 #[cfg(unix)]
 mod fifo;
@@ -558,6 +559,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     SPINNER_ACTIVITY_JUMP_RAIL_SCENARIO,
     LIMITS_OVERLAY_SCENARIO,
     DOCTOR_OVERLAY_SCENARIO,
+    extensions::SCENARIO,
     DOCTOR_MCP_SCENARIO,
     spend::SPEND_OVERLAY_SCENARIO,
     context_overlay::CONTEXT_OVERLAY_SCENARIO,

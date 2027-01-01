@@ -149,6 +149,8 @@ pub(crate) enum ServiceCall {
     ReadAgentFile(AgentsFileGetParams),
     WriteAgentFile(AgentsFileSetParams),
     DeleteAgentFile(AgentsFileDeleteParams),
+    ListExtensions(ExtensionsListParams),
+    SetExtensionEnabled(ExtensionsSetEnabledParams),
     ListPlugins(PluginsListParams),
     InstallPlugin(PluginsInstallParams),
     UpdatePlugins(PluginsUpdateParams),
@@ -369,6 +371,10 @@ impl ServiceCall {
             AGENTS_FILE_DELETE => {
                 decode_params::<AgentsFileDelete>(params).map(Self::DeleteAgentFile)
             }
+            EXTENSIONS_LIST => decode_params::<ExtensionsList>(params).map(Self::ListExtensions),
+            EXTENSIONS_SET_ENABLED => {
+                decode_params::<ExtensionsSetEnabled>(params).map(Self::SetExtensionEnabled)
+            }
             PLUGINS_LIST => decode_params::<PluginsList>(params).map(Self::ListPlugins),
             PLUGINS_INSTALL => decode_params::<PluginsInstall>(params).map(Self::InstallPlugin),
             PLUGINS_UPDATE => decode_params::<PluginsUpdate>(params).map(Self::UpdatePlugins),
@@ -497,6 +503,8 @@ impl ServiceCall {
             | Self::ReadAgentFile(_)
             | Self::WriteAgentFile(_)
             | Self::DeleteAgentFile(_)
+            | Self::ListExtensions(_)
+            | Self::SetExtensionEnabled(_)
             | Self::ListPlugins(_)
             | Self::InstallPlugin(_)
             | Self::UpdatePlugins(_)
@@ -793,6 +801,12 @@ impl ServiceCall {
             }
             Self::DeleteAgentFile(params) => {
                 answer::<AgentsFileDelete, _>(|| service.delete_agent_file(params))
+            }
+            Self::ListExtensions(params) => {
+                answer::<ExtensionsList, _>(|| service.list_extensions(params))
+            }
+            Self::SetExtensionEnabled(params) => {
+                answer::<ExtensionsSetEnabled, _>(|| service.set_extension_enabled(params))
             }
             Self::ListPlugins(params) => answer::<PluginsList, _>(|| service.list_plugins(params)),
             Self::InstallPlugin(params) => {

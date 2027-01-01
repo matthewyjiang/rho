@@ -202,6 +202,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("DeviceKind", reads_as(unseen(), DeviceKind::Unknown)),
         ("DiffRowKind", reads_as(unseen(), DiffRowKind::Unknown)),
         ("ExcerptRole", reads_as(unseen(), ExcerptRole::Unknown)),
+        (
+            "ExtensionOrigin",
+            reads_as(unseen(), ExtensionOrigin::Unknown),
+        ),
+        (
+            "ExtensionStatus",
+            reads_as(unseen_kind(), ExtensionStatus::Unknown),
+        ),
         ("ForgeDiff", reads_as(unseen_kind(), ForgeDiff::Unknown)),
         ("ForgeKind", reads_as(unseen_kind(), ForgeKind::Unknown)),
         (

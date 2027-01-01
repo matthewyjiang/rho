@@ -229,6 +229,18 @@ impl DaemonSession {
             .set_hooks_trust(trusted, words)
     }
 
+    pub(in crate::tui) fn extensions(
+        &self,
+        ticket: uuid::Uuid,
+        request: crate::tui::extensions::Request,
+    ) -> anyhow::Result<()> {
+        self.ensure_not_ended()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .extensions(ticket, request)
+    }
+
     /// Asks what this machine syncs, which arrives as `DaemonView::Sync`.
     pub(in crate::tui) fn request_sync(&self) -> anyhow::Result<()> {
         self.ensure_not_ended()?;

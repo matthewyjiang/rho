@@ -8099,6 +8099,309 @@
       ],
       "description": "Who wrote a [`SearchExcerpt`]'s message."
     },
+    "ExtensionDefinition": {
+      "description": "Metadata and permissions declared by the current revision.",
+      "properties": {
+        "api": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "runs": {
+          "description": "Programs the extension may run as the user.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": "string"
+        },
+        "writes": {
+          "description": "Folders the extension may write logs to.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "version",
+        "api",
+        "runs",
+        "writes"
+      ],
+      "type": "object"
+    },
+    "ExtensionEntry": {
+      "description": "One extension, including those whose declarations could not be read.",
+      "properties": {
+        "definition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExtensionDefinition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "display_name": {
+          "description": "Shortest name that identifies this entry in the inventory. Use `id` for requests.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Scoped identifier, e.g. `user/rtk` or `project/rtk`.",
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/ExtensionOrigin"
+        },
+        "path": {
+          "description": "Source on the daemon's machine, if file-backed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pending": {
+          "description": "Parts of the extension this daemon does not support yet.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "description": "Opaque token to send back to enable this revision. Absent if invalid.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/ExtensionStatus"
+        }
+      },
+      "required": [
+        "id",
+        "display_name",
+        "origin",
+        "status",
+        "pending"
+      ],
+      "type": "object"
+    },
+    "ExtensionOrigin": {
+      "anyOf": [
+        {
+          "enum": [
+            "user",
+            "project"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Where the daemon found the extension."
+    },
+    "ExtensionStatus": {
+      "anyOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "disabled",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "enabled",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The saved approval cannot establish which code was reviewed.",
+          "properties": {
+            "kind": {
+              "const": "needs_approval",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Code changed and the prior approval did not record permissions.",
+          "properties": {
+            "kind": {
+              "const": "changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Code changed but the declared permissions did not.",
+          "properties": {
+            "kind": {
+              "const": "code_changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Permissions as previously approved. The current ones are in the definition.",
+          "properties": {
+            "kind": {
+              "const": "permissions_changed",
+              "type": "string"
+            },
+            "runs": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "writes": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "runs",
+            "writes"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "has_grant": {
+              "description": "Whether there is a prior approval the user can revoke.",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "invalid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error",
+            "has_grant"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Only [`Self::Enabled`] means the current revision is approved."
+    },
+    "ExtensionsListParams": {
+      "description": "Params of [`EXTENSIONS_LIST`].",
+      "properties": {
+        "workspace": {
+          "description": "Absolute directory on the daemon's machine. Omit for user extensions only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ExtensionsListResponse": {
+      "description": "Result of [`EXTENSIONS_LIST`] and [`EXTENSIONS_SET_ENABLED`].",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/ExtensionEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "entries"
+      ],
+      "type": "object"
+    },
+    "ExtensionsSetEnabledParams": {
+      "description": "Params of [`EXTENSIONS_SET_ENABLED`].",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The listed [`ExtensionEntry::id`].",
+          "type": "string"
+        },
+        "revision": {
+          "description": "Required to enable. A changed revision needs another review.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace": {
+          "description": "The workspace of the listing the user reviewed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "enabled"
+      ],
+      "type": "object"
+    },
     "FastModeOptions": {
       "description": "Fast mode, which the current model has: faster responses at a higher\ncredit rate.",
       "properties": {
@@ -36355,6 +36658,22 @@
       },
       "result": {
         "$ref": "#/$defs/VouchedPairing"
+      }
+    },
+    "rho/extensions/list": {
+      "params": {
+        "$ref": "#/$defs/ExtensionsListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ExtensionsListResponse"
+      }
+    },
+    "rho/extensions/setEnabled": {
+      "params": {
+        "$ref": "#/$defs/ExtensionsSetEnabledParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ExtensionsListResponse"
       }
     },
     "rho/forge/act": {

@@ -137,6 +137,7 @@ impl Need {
             | CommandId::Limits
             | CommandId::Machines
             | CommandId::Export
+            | CommandId::Extensions
             | CommandId::Title
             | CommandId::Workflow
             | CommandId::Spend

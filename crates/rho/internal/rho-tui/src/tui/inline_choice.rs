@@ -120,6 +120,7 @@ pub(super) enum InlineChoicePending {
     ClaudeCodeLogin,
     ClaudeCodeRelogin,
     ClaudeCodeLogout,
+    EnableExtension(super::extensions::Change),
     DeleteAgent(rho_sessions::agent::UserAgentFile),
     DeleteWorkflowPlan {
         plan_id: String,
@@ -170,6 +171,7 @@ impl InlineChoicePending {
     pub(super) fn resolves_during_turn(&self) -> bool {
         match self {
             Self::SwitchModel(_)
+            | Self::EnableExtension(_)
             | Self::Machines(_)
             | Self::SyncAnswer(_)
             | Self::SyncStart(_)

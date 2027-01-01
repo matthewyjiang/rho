@@ -858,6 +858,14 @@ fn limits_overlay_opens_and_dismisses() {
     assert_pass("limits_overlay");
 }
 
+// Covers: a default Enter must not approve executable code, and an edited
+// extension must show its old permissions and still permit revocation.
+// Owner: the terminal's extension approval flow.
+#[test]
+fn extensions_review_and_revoke() {
+    assert_pass("extensions");
+}
+
 // Covers: /doctor must open a single-pane dashboard immediately and Esc must
 // return to the session.
 // Owner: interactive TUI

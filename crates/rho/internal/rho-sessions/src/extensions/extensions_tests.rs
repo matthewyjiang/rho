@@ -16,7 +16,7 @@ pub(crate) fn hooks(home: &Path, body: &str) -> Arc<dyn CommandHooks> {
     let dir = home.join("extensions");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("demo.star"), format!("{HEADER}{body}")).unwrap();
-    let entries = inventory::inspect(&home, &home).unwrap();
+    let entries = inventory::inspect(&home, Some(&home)).unwrap();
     set_enabled(&entries[0], /*enabled*/ true).unwrap();
     Arc::new(Extensions {
         files: inventory::active(&home, &home).unwrap(),
@@ -40,7 +40,7 @@ async fn project_grants_bind_path_and_bytes_and_never_run_during_inspection() {
         fs::create_dir_all(folder.join("agents")).unwrap();
         fs::write(folder.join("extension.star"), &body).unwrap();
     }
-    let entry = || inventory::inspect(&home, &project).unwrap().remove(0);
+    let entry = || inventory::inspect(&home, Some(&project)).unwrap().remove(0);
     let reviewed = entry();
     assert_eq!(reviewed.status, Status::Disabled);
     assert_eq!(reviewed.pending, vec!["agents".to_string()]);
@@ -199,7 +199,7 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
     .unwrap();
     let rewrite = "def before_command(cmd):\n    return change(cmd.text + '-second')\n";
     fs::write(&file, format!("{HEADER}{rewrite}")).unwrap();
-    for entry in inventory::inspect(&home, &home).unwrap() {
+    for entry in inventory::inspect(&home, Some(&home)).unwrap() {
         set_enabled(&entry, /*enabled*/ true).unwrap();
     }
     let host = ToolHost::builder()
@@ -219,7 +219,7 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
             json!({"command":"printf original"}),
         ))
     };
-    let entry = || inventory::inspect(&home, &home).unwrap().remove(1);
+    let entry = || inventory::inspect(&home, Some(&home)).unwrap().remove(1);
     assert_eq!(
         invoke().await.unwrap().process_result().unwrap().stdout(),
         "first-second"
@@ -233,7 +233,7 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
         .presentation()
         .presentation_notices()
         .iter()
-        .any(|line| line.contains("rho extensions enable user/b")));
+        .any(|line| line.contains("rho extensions enable b")));
     set_enabled(&entry(), /*enabled*/ true).unwrap();
     assert_eq!(
         invoke().await.unwrap().process_result().unwrap().stdout(),
@@ -317,7 +317,7 @@ fn links_are_resolved_for_the_user_and_reported_for_the_project() {
         symlink(&script, extensions.join("single.star")).unwrap();
         symlink(&package, extensions.join("folder")).unwrap();
     }
-    let entries = inventory::inspect(&home, &project).unwrap();
+    let entries = inventory::inspect(&home, Some(&project)).unwrap();
     assert_eq!(entries.len(), 4);
     for entry in entries {
         if entry.id.starts_with("user/") {
@@ -359,7 +359,7 @@ def after_command(cmd,result):
         )
         .unwrap();
     set_enabled(
-        &inventory::inspect(&home, &home).unwrap()[0],
+        &inventory::inspect(&home, Some(&home)).unwrap()[0],
         /*enabled*/ true,
     )
     .unwrap();
@@ -455,7 +455,7 @@ exit 3
         home.join("extensions/rtk.star"),
     )
     .unwrap();
-    let entry = &inventory::inspect(&home, &cwd).unwrap()[0];
+    let entry = &inventory::inspect(&home, Some(&cwd)).unwrap()[0];
     set_enabled(entry, /*enabled*/ true).unwrap();
     let output = invoke(command).await.unwrap();
     let process = output.process_result().unwrap();

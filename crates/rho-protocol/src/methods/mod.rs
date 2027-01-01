@@ -197,6 +197,8 @@
 //! | [`AGENTS_FILE_GET`] | [`AgentsFileGetParams`] | [`AgentsFileGetResponse`] |
 //! | [`AGENTS_FILE_SET`] | [`AgentsFileSetParams`] | [`AgentsFileSetResponse`] |
 //! | [`AGENTS_FILE_DELETE`] | [`AgentsFileDeleteParams`] | [`AgentsFileDeleteResponse`] |
+//! | [`EXTENSIONS_LIST`] | [`ExtensionsListParams`] | [`ExtensionsListResponse`] |
+//! | [`EXTENSIONS_SET_ENABLED`] | [`ExtensionsSetEnabledParams`] | [`ExtensionsListResponse`] |
 //! | [`PLUGINS_LIST`] | [`PluginsListParams`] | [`PluginsListResponse`] |
 //! | [`PLUGINS_INSTALL`] | [`PluginsInstallParams`] | [`PluginsInstallResponse`] |
 //! | [`PLUGINS_UPDATE`] | [`PluginsUpdateParams`] | [`PluginsUpdateResponse`] |
@@ -287,6 +289,7 @@ mod device_join;
 mod device_revoke;
 mod entries;
 mod event;
+pub(crate) mod extensions;
 pub(crate) mod forge;
 mod fs;
 mod git;
@@ -391,6 +394,7 @@ pub use device_join::*;
 pub use device_revoke::*;
 pub use entries::*;
 pub use event::*;
+pub use extensions::*;
 pub use forge::*;
 pub use fs::*;
 pub use git::*;
@@ -803,6 +807,8 @@ protocol! {
         AgentsFileGet = AGENTS_FILE_GET: AgentsFileGetParams => AgentsFileGetResponse,
         AgentsFileSet = AGENTS_FILE_SET: AgentsFileSetParams => AgentsFileSetResponse,
         AgentsFileDelete = AGENTS_FILE_DELETE: AgentsFileDeleteParams => AgentsFileDeleteResponse,
+        ExtensionsList = EXTENSIONS_LIST: ExtensionsListParams => ExtensionsListResponse,
+        ExtensionsSetEnabled = EXTENSIONS_SET_ENABLED: ExtensionsSetEnabledParams => ExtensionsListResponse,
         PluginsList = PLUGINS_LIST: PluginsListParams => PluginsListResponse,
         PluginsInstall = PLUGINS_INSTALL: PluginsInstallParams => PluginsInstallResponse,
         PluginsUpdate = PLUGINS_UPDATE: PluginsUpdateParams => PluginsUpdateResponse,

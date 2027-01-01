@@ -61,6 +61,7 @@ use super::{
     daemon_options::change_failure,
     daemon_reports::ReportRefusal,
     during_turn::Delivery,
+    extensions,
     mcp_marks::McpMark,
     missing_hooks::MissingHooksOf,
 };
@@ -233,6 +234,7 @@ enum Control {
 /// A control request that may change something, or reads what one may.
 enum Change {
     ChildSessions(Edit),
+    Extension(uuid::Uuid, extensions::Change),
     /// Reloads the session's MCP servers, for `/mcp reload`.
     ReloadMcp,
     /// Changes which tools of the MCP server `identity` the user says only
@@ -370,6 +372,12 @@ impl DaemonRequests {
                 .await
             {
                 match change {
+                    Change::Extension(ticket, change) => {
+                        let update = extensions::Request::Set(change)
+                            .answer(ticket, &mut control_target, &daemon)
+                            .await;
+                        let _ = control_views.send(update);
+                    }
                     Change::Sync(change) => {
                         change
                             .carry_out(&mut control_target, &daemon, &control_views)
@@ -584,6 +592,20 @@ impl DaemonRequests {
     /// saved none.
     pub(super) fn take_saved_rows(&self) -> bool {
         self.saved_rows.swap(false, Ordering::Relaxed)
+    }
+
+    pub(super) fn extensions(
+        &self,
+        ticket: uuid::Uuid,
+        request: extensions::Request,
+    ) -> anyhow::Result<()> {
+        let control = match request {
+            extensions::Request::List(params) => Control::Read(Read::Extensions(ticket, params)),
+            extensions::Request::Set(change) => Control::Change(Change::Extension(ticket, change)),
+        };
+        self.control
+            .send(control)
+            .map_err(|_| anyhow::anyhow!(LOST))
     }
 
     pub(super) fn request_mcp(&self) -> anyhow::Result<()> {

@@ -69,6 +69,7 @@ impl ServiceCall {
             | Self::GetHooksConfig(_)
             | Self::ListAgents(_)
             | Self::ReadAgentFile(_)
+            | Self::ListExtensions(_)
             | Self::ListPlugins(_)
             | Self::ConfigSchema
             | Self::GetConfigTable(_) => Effect::Reads,
@@ -139,6 +140,7 @@ impl ServiceCall {
             | Self::SetAgentModel(_)
             | Self::WriteAgentFile(_)
             | Self::DeleteAgentFile(_)
+            | Self::SetExtensionEnabled(_)
             | Self::InstallPlugin(_)
             | Self::UpdatePlugins(_)
             | Self::SetPluginEnabled(_)

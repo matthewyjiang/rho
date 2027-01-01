@@ -132,6 +132,7 @@ mod custom_provider_login;
 mod devin_login;
 mod during_turn;
 mod exit_receipt;
+mod extensions;
 mod help_picker;
 mod herdr_resume;
 mod history_cache;

@@ -356,6 +356,7 @@ impl App {
             | CommandId::Info
             | CommandId::Help
             | CommandId::Skills
+            | CommandId::Extensions
             | CommandId::Agents
             | CommandId::Attach
             | CommandId::Background
@@ -415,6 +416,10 @@ impl App {
             CommandId::Info => self.execute_info_command(),
             CommandId::Help => self.execute_help_command(),
             CommandId::Skills => self.execute_skills_command(),
+            CommandId::Extensions => {
+                self.open_extensions();
+                Ok(())
+            }
             CommandId::Agents => self.execute_agents_command(),
             CommandId::Attach => self.execute_attach_command(),
             CommandId::Background => self.execute_background_command(),

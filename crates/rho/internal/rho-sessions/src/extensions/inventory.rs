@@ -21,46 +21,43 @@ pub(super) enum Scope {
 
 pub struct Entry {
     pub id: String,
+    pub(super) ambiguous: bool,
     pub path: PathBuf,
     pub status: Status,
     pub definition: Option<Definition>,
     pub pending: Vec<String>,
     pub(super) grant: PathBuf,
     pub(super) scope: Scope,
-    reviewed: Option<[u8; 32]>,
+    pub(super) revision: Option<String>,
 }
+
+pub(super) const STALE: &str = "the extension changed while you were reviewing it; review it again";
 
 pub fn inventory(cwd: &Path) -> Result<Vec<Entry>> {
-    inspect(&rho_other_agents::paths::rho_dir()?, cwd)
+    inspect(&rho_other_agents::paths::rho_dir()?, Some(cwd))
 }
 
-pub(super) fn inspect(home: &Path, cwd: &Path) -> Result<Vec<Entry>> {
+pub(super) fn inspect(home: &Path, cwd: Option<&Path>) -> Result<Vec<Entry>> {
     let mut entries = Roots::new(home, cwd)?.candidates()?;
     for entry in &mut entries {
         if matches!(entry.status, Status::Invalid(_)) {
             continue;
         }
-        match entry.read() {
-            Ok((digest, definition)) => {
-                if let Ok(bytes) = fs::read(&entry.grant) {
-                    entry.status = Grant::status(entry.scope, &bytes, digest, &definition);
-                }
-                entry.reviewed = Some(digest);
-                entry.definition = Some(definition);
-            }
-            Err(error) => entry.status = Status::Invalid(error.to_string()),
+        if let Err(error) = entry.review() {
+            entry.status = Status::Invalid(error.to_string());
         }
     }
     Ok(entries)
 }
 
 pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
+    let _lock = crate::edit_lock::acquire_edit_lock(&entry.grant)?;
     if enabled {
-        let reviewed = entry.reviewed.context("invalid extension")?;
+        let reviewed = entry.revision.as_ref().context("invalid extension")?;
         let (digest, definition) = entry.read()?;
         ensure!(
-            digest == reviewed,
-            "the extension changed while you were reviewing it; run the command again"
+            entry.revision_for(digest, entry.grant_bytes()?.as_deref()) == *reviewed,
+            "{STALE}"
         );
         rho_atomic_file::write_bytes_atomically(
             &entry.grant,
@@ -75,6 +72,53 @@ pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
 }
 
 impl Entry {
+    /// The shortest name that identifies this entry in the current inventory.
+    pub fn name(&self) -> &str {
+        if self.ambiguous {
+            &self.id
+        } else {
+            self.id.split_once('/').map_or(&self.id, |(_, name)| name)
+        }
+    }
+
+    fn review(&mut self) -> Result<()> {
+        let (digest, definition) = self.read()?;
+        let grant = self.grant_bytes()?;
+        if let Some(bytes) = &grant {
+            self.status = Grant::status(self.scope, bytes, digest, &definition);
+        }
+        self.revision = Some(self.revision_for(digest, grant.as_deref()));
+        self.definition = Some(definition);
+        Ok(())
+    }
+
+    fn grant_bytes(&self) -> Result<Option<Vec<u8>>> {
+        match fs::read(&self.grant) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    // Include both the resolved script and the scoped grant path: two user
+    // links can point at the same script but carry different approvals.
+    fn revision_for(&self, digest: [u8; 32], grant: Option<&[u8]>) -> String {
+        let mut hash = Sha256::new();
+        for part in [
+            self.id.as_bytes(),
+            self.path.as_os_str().as_encoded_bytes(),
+            self.grant.as_os_str().as_encoded_bytes(),
+        ] {
+            hash.update((part.len() as u64).to_le_bytes());
+            hash.update(part);
+        }
+        hash.update(digest);
+        if let Some(bytes) = grant {
+            hash.update(Sha256::digest(bytes));
+        }
+        hex::encode(hash.finalize())
+    }
+
     fn read(&self) -> Result<([u8; 32], Definition)> {
         let source = source(&self.path)?;
         let digest = Sha256::digest(source.as_bytes()).into();
@@ -109,7 +153,7 @@ pub(super) struct Active {
 
 pub(super) fn active(home: &Path, cwd: &Path) -> Result<Arc<Active>> {
     Ok(Arc::new(Active {
-        roots: Roots::new(home, cwd)?,
+        roots: Roots::new(home, Some(cwd))?,
         selection: Mutex::default(),
     }))
 }
@@ -129,7 +173,9 @@ impl Active {
             .map(|entry| {
                 let source = previous
                     .remove(&entry.id)
-                    .filter(|file| file.entry.path == entry.path)
+                    .filter(|file| {
+                        file.entry.path == entry.path && file.entry.ambiguous == entry.ambiguous
+                    })
                     .unwrap_or_else(|| Source::shared(entry));
                 (source.entry.id.clone(), source)
             })
@@ -153,14 +199,17 @@ struct Roots {
 }
 
 impl Roots {
-    fn new(home: &Path, cwd: &Path) -> Result<Self> {
+    fn new(home: &Path, cwd: Option<&Path>) -> Result<Self> {
         let home = match home.canonicalize() {
             Ok(home) => home,
             Err(error) if error.kind() == ErrorKind::NotFound => std::path::absolute(home)?,
             Err(error) => return Err(error.into()),
         };
         let mut roots = vec![(Scope::User, home.join("extensions"))];
-        if let Some(project) = known_project_root(cwd).and_then(|p| p.canonicalize().ok()) {
+        if let Some(project) = cwd
+            .and_then(known_project_root)
+            .and_then(|p| p.canonicalize().ok())
+        {
             let dir = project.join(".rho/extensions");
             if dir != roots[0].1 {
                 roots.push((Scope::Project, dir));
@@ -172,7 +221,7 @@ impl Roots {
         })
     }
     fn candidates(&self) -> Result<Vec<Entry>> {
-        let mut entries = BTreeMap::new();
+        let mut entries = BTreeMap::<String, Entry>::new();
         for (scope, root) in &self.dirs {
             let scope = *scope;
             let files = match fs::read_dir(root) {
@@ -230,15 +279,25 @@ impl Roots {
                     root.join(name).as_os_str().as_encoded_bytes(),
                 ));
                 let grant = self.grants.join(prefix).join(key);
+                // The user directory is scanned before the project directory.
+                let user = match scope {
+                    Scope::User => None,
+                    Scope::Project => entries.get_mut(&format!("user/{name}")),
+                };
+                let ambiguous = user.is_some();
+                if let Some(user) = user {
+                    user.ambiguous = true;
+                }
                 let entry = Entry {
                     id: id.clone(),
+                    ambiguous,
                     path: script,
                     status: error.map_or(Status::Disabled, Status::Invalid),
                     definition: None,
                     pending,
                     grant,
                     scope,
-                    reviewed: None,
+                    revision: None,
                 };
                 entries
                     .entry(id)
