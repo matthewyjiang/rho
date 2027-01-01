@@ -4,8 +4,6 @@
 //! serving it, and hosts stop serving it when its result is delivered, so the
 //! row leaves in the same repaint that lands the result in the transcript.
 
-use ratatui::layout::{Position, Rect};
-
 use super::activity::{self, RailRowState};
 
 pub(super) trait RailItem {
@@ -17,13 +15,6 @@ pub(super) trait RailItem {
     fn yields(&self) -> bool {
         false
     }
-}
-
-/// What a pointer hit on a capped rail means.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum RailHit {
-    Item(String),
-    Overflow,
 }
 
 /// Whether the overflow row accepts hover, press, and activate, as every
@@ -178,24 +169,6 @@ impl<T: RailItem> StackedRail<T> {
             .as_deref()
             .and_then(row_for)
             .map(|row| (row, RailRowState::Hovered))
-    }
-
-    pub(super) fn hit_at(&self, area: Rect, column: u16, row: u16) -> Option<RailHit> {
-        if !area.contains(Position { x: column, y: row }) || area.height == 0 {
-            return None;
-        }
-        let index = row.saturating_sub(area.y) as usize;
-        let (rows, hidden) = self.visible(area.height as usize);
-        if index < rows.len() {
-            return Some(RailHit::Item(rows[index].id().to_owned()));
-        }
-        if hidden.is_some() && index == rows.len() {
-            return match self.pointer {
-                RailPointerPolicy::OverflowOpens { .. } => Some(RailHit::Overflow),
-                RailPointerPolicy::OverflowDisplayOnly => None,
-            };
-        }
-        None
     }
 
     pub(super) fn visible(&self, height: usize) -> (Vec<&T>, Option<usize>) {

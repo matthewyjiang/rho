@@ -33,16 +33,6 @@ pub(super) struct LiveCard {
     pub(super) has_output: bool,
 }
 
-impl LiveHistory {
-    /// The card at `live_line` that a click opens or closes.
-    pub(super) fn card_hit_at(&self, live_line: usize) -> Option<(ToolCardTarget, Range<usize>)> {
-        self.cards
-            .iter()
-            .find(|card| card.openable && card.lines.contains(&live_line))
-            .map(|card| (card.target.clone(), card.lines.clone()))
-    }
-}
-
 impl From<LiveToolKey> for ToolCardTarget {
     fn from(key: LiveToolKey) -> Self {
         match key {

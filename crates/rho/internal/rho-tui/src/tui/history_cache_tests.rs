@@ -1124,10 +1124,10 @@ fn image_height_only_change_uses_cached_dependency_flags() {
     );
 }
 
-// Covers: mouse hit-testing still maps lines to entries after binary search.
+// Covers: a scroll anchor maps back to its transcript entry.
 // Owner: history line cache
 #[test]
-fn entry_index_at_line_finds_ranges_across_transcript() {
+fn cached_line_finds_ranges_across_transcript() {
     let mut cache = HistoryLineCache::default();
     let entries = vec![
         Entry::User("one".into()),
@@ -1136,25 +1136,18 @@ fn entry_index_at_line_finds_ranges_across_transcript() {
     ];
     let s = settings(40);
     let total = cache.line_count(&entries, s, &no_images);
-    assert!(total > 3);
-    assert_eq!(
-        cache.entry_index_at_line(&entries, s, 0, &no_images),
-        Some(0)
-    );
     let assistant_start = cache.entry_ranges[1].start;
-    assert_eq!(
-        cache.entry_index_at_line(&entries, s, assistant_start, &no_images),
-        Some(1)
-    );
-    let last_line = total.saturating_sub(1);
-    assert_eq!(
-        cache.entry_index_at_line(&entries, s, last_line, &no_images),
-        Some(2)
-    );
-    assert_eq!(
-        cache.entry_index_at_line(&entries, s, total + 5, &no_images),
-        None
-    );
+    for (line, expected) in [
+        (0, Some(0)),
+        (assistant_start, Some(1)),
+        (total - 1, Some(2)),
+        (total + 5, None),
+    ] {
+        assert_eq!(
+            cache.entry_at_cached_line(line).map(|(index, _)| index),
+            expected
+        );
+    }
 }
 
 // Covers: a transcript measured from its end wraps only the entries asked for,

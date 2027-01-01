@@ -12,6 +12,15 @@ use crate::tui::{activity::AgentCounts, attach_picker::WorkspaceRunFilter, daemo
 use rho_other_agents::subagent::{RunState, RunStatus};
 use rho_sessions::tools::agent::SubagentSnapshot;
 
+fn target_at(rail: &AgentRail, area: Rect, column: u16, row: u16) -> Option<AgentRailTarget> {
+    let mut hits = super::Hits::default();
+    rail.lines(area, /*continues_below*/ false, &mut hits);
+    match hits.at((column, row).into())? {
+        super::SessionRailPointer::Agent(target) => Some(target.clone()),
+        other => panic!("wrong rail: {other:?}"),
+    }
+}
+
 fn snapshot(id: &str, agent_id: &str, state: RunState, elapsed_seconds: u64) -> SubagentSnapshot {
     SubagentSnapshot {
         prior_notices: Vec::new(),
@@ -64,17 +73,25 @@ fn subagent_overflow_summary_opens_attach_picker() {
         snapshot("aa0002", "explorer", RunState::Running, 1),
         snapshot("aa0003", "reviewer", RunState::Running, 1),
     ]);
-    assert_eq!(rail.lines(80, 8, "attach", false).len(), 2);
+    assert_eq!(
+        rail.lines(
+            Rect::new(0, 0, 80, 8),
+            /*continues_below*/ false,
+            &mut super::Hits::default()
+        )
+        .len(),
+        2
+    );
 
     let area = Rect::new(0, 0, 80, 2);
     assert_eq!(
-        rail.attach_target_at(area, 1, 1),
+        target_at(&rail, area, 1, 1),
         Some(AgentRailTarget::OpenAttachPicker(
             WorkspaceRunFilter::RunningOnly
         ))
     );
     assert!(matches!(
-        rail.attach_target_at(area, 1, 0),
+        target_at(&rail, area, 1, 0),
         Some(AgentRailTarget::Child(ChildTarget::Run(_)))
     ));
 }
@@ -134,7 +151,7 @@ fn finished_children_fold_into_one_row_after_the_live_ones() {
     assert_eq!(rail.counts().total(), 1);
     let area = Rect::new(0, 0, 80, 2);
     assert_eq!(
-        rail.attach_target_at(area, 1, 1),
+        target_at(&rail, area, 1, 1),
         Some(AgentRailTarget::OpenAttachPicker(WorkspaceRunFilter::All))
     );
 
@@ -154,13 +171,18 @@ fn finished_children_fold_into_one_row_after_the_live_ones() {
         )))
     };
     assert_eq!(
-        [
-            rail.attach_target_at(area, 1, 0),
-            rail.attach_target_at(area, 1, 1),
-        ],
+        [target_at(&rail, area, 1, 0), target_at(&rail, area, 1, 1),],
         [run("aa0002", "explorer"), run("aa0005", "writer")]
     );
-    assert_eq!(rail.lines(80, 2, "attach", false).len(), 2);
+    assert_eq!(
+        rail.lines(
+            Rect::new(0, 0, 80, 2),
+            /*continues_below*/ false,
+            &mut super::Hits::default()
+        )
+        .len(),
+        2
+    );
 
     rail.show_runs(vec![snapshot("aa0002", "explorer", RunState::Running, 1)]);
     rail.ingest_sessions(Vec::new());
@@ -216,7 +238,7 @@ fn a_started_session_is_an_agent_rail_row() {
         rail.ingest_sessions(vec![started(state)]);
         (
             rail.counts(),
-            rail.attach_target_at(area, 1, 1),
+            target_at(rail, area, 1, 1),
             rail.candidates()
                 .into_iter()
                 .map(|candidate| candidate.run_id)
@@ -283,7 +305,7 @@ fn a_run_that_needs_an_answer_is_counted_apart_and_shown_first() {
     assert_eq!(
         (
             rail.counts(),
-            rail.attach_target_at(Rect::new(0, 0, 80, 2), 1, 0),
+            target_at(&rail, Rect::new(0, 0, 80, 2), 1, 0),
         ),
         (
             AgentCounts {

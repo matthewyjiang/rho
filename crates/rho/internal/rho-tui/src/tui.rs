@@ -203,6 +203,7 @@ mod persistent_command;
 mod picker;
 mod picker_actions;
 mod pointer_actions;
+mod pointer_map;
 mod process_panel;
 mod process_peek;
 mod program_status;

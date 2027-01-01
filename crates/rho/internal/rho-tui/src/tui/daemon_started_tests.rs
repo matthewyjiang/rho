@@ -201,6 +201,7 @@ fn a_click_on_the_finished_row_opens_attach_on_finished_children() {
     app.show_started_sessions(&[&finished], /*starter*/ None, NOW);
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let area = terminal.get_frame().area();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
     let row = app.frame_context(area).layout.agents;
 
     for kind in [

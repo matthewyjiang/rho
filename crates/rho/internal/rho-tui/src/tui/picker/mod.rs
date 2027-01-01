@@ -36,7 +36,7 @@ pub(in crate::tui) use input::{
     apply_picker_key, overlay_scroll_targets, PickerKeyEffect, PickerMouseEvent,
 };
 use overlay::{detail_content_line_count, overlay_detail_lines};
-pub(in crate::tui) use overlay::{picker_overlay_frame, OverlayChrome};
+pub(in crate::tui) use overlay::{picker_overlay_frame, OverlayChrome, OverlayHits};
 use overlay_layout::DetailViewport;
 pub(in crate::tui) use overlay_layout::{
     clamp_overlay_scroll, OverlayScrollbarState, OverlayShape,

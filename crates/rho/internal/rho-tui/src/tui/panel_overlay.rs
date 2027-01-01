@@ -207,7 +207,7 @@ impl App {
     pub(super) fn handle_panel_overlay_mouse(
         &mut self,
         kind: MouseEventKind,
-        screen: Rect,
+        frame: &OverlayPanelFrame,
         column: u16,
         row: u16,
         now: Instant,
@@ -216,10 +216,11 @@ impl App {
         self.clear_hovered_copy_buttons();
         self.clear_rail_pointer_state();
         self.history.set_scrollbar_drag(None);
+        let at = Position::new(column, row);
         let outcome = self.panel_overlay_mut().map(|panel| {
             panel
                 .body_mut()
-                .handle_mouse(kind, Position::new(column, row), screen, now)
+                .handle_mouse(kind, at, frame.rows.at(at).map(String::as_str), now)
         });
         match outcome {
             Some(PanelMouseOutcome::Handled) => return,
@@ -235,32 +236,22 @@ impl App {
             }
             Some(PanelMouseOutcome::Unhandled) | None => {}
         }
-        // Building the frame renders the whole body; skip it for motion.
         let Some(event) = PanelPointerEvent::from_kind(kind) else {
-            return;
-        };
-        // Hit-test against the frame the user sees, then mutate the panel.
-        let Some(frame) = self.panel_overlay_frame(screen, now) else {
             return;
         };
         let Some(panel) = self.panel_overlay_mut() else {
             return;
         };
-        let effect = panel
-            .body_mut()
-            .state_mut()
-            .pointer
-            .handle(event, column, row, &frame);
-        match effect {
-            PanelPointerEffect::None => {}
-            PanelPointerEffect::ScrollTo(line) => {
-                self.scroll_panel_overlay(screen, PanelScrollTarget::Absolute(line));
-            }
-            PanelPointerEffect::ScrollBy(delta) => {
-                self.scroll_panel_overlay(screen, PanelScrollTarget::Delta(delta));
-            }
-            PanelPointerEffect::Copy(text) => self.copy_text(&text, now),
-        }
+        let state = panel.body_mut().state_mut();
+        let target = match state.pointer.handle(event, column, row, frame) {
+            PanelPointerEffect::None => return,
+            PanelPointerEffect::ScrollTo(line) => PanelScrollTarget::Absolute(line),
+            PanelPointerEffect::ScrollBy(delta) => PanelScrollTarget::Delta(delta),
+            PanelPointerEffect::Copy(text) => return self.copy_text(&text, now),
+        };
+        state
+            .scroll
+            .apply(target, frame.body_len, usize::from(frame.body().height));
     }
 
     fn scroll_panel_overlay(&mut self, area: Rect, target: PanelScrollTarget) {

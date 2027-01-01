@@ -13,7 +13,9 @@ use super::{
     activity::{self, AgentCounts},
     attach_picker::WorkspaceRunFilter,
     daemon_job::Waits,
-    stacked_rail::{RailHit, RailItem, RailPointerPolicy, StackedRail},
+    mouse::SessionRailPointer,
+    pointer_map::Hits,
+    stacked_rail::{RailItem, RailPointerPolicy, StackedRail},
     theme::Theme,
 };
 use rho_other_agents::subagent::{self, RunState};
@@ -429,22 +431,28 @@ impl AgentRail {
             .collect()
     }
 
-    pub(super) fn attach_target_at(
+    pub(super) fn lines(
         &self,
         area: Rect,
-        column: u16,
-        row: u16,
-    ) -> Option<AgentRailTarget> {
-        match self.rail.hit_at(area, column, row)? {
-            RailHit::Overflow => Some(AgentRailTarget::OpenAttachPicker(
-                WorkspaceRunFilter::RunningOnly,
-            )),
-            RailHit::Item(row_id) => self
-                .rail
-                .items()
-                .iter()
-                .find(|entry| entry.id() == row_id)
-                .map(|entry| match entry {
+        continues_below: bool,
+        hits: &mut Hits<SessionRailPointer>,
+    ) -> Vec<Line<'static>> {
+        let width = usize::from(area.width);
+        let height = usize::from(area.height);
+        let action_hint = super::subagent_attach::ACTION_HINT;
+        if !self.rail.is_active() || width == 0 || height == 0 {
+            return Vec::new();
+        }
+
+        let (rows, hidden) = self.rail.visible(height);
+        let visible_count = rows.len() + usize::from(hidden.is_some());
+        let hidden = hidden.map(|_| hidden_live(self.rail.items(), &rows));
+        let mut lines = Vec::with_capacity(visible_count);
+        for (index, entry) in rows.into_iter().enumerate() {
+            hits.push_row(
+                area,
+                index,
+                SessionRailPointer::Agent(match entry {
                     RailEntry::Child(agent) => AgentRailTarget::Child(match &agent.child {
                         RailChild::Run { agent_id, .. } => ChildTarget::Run(SubagentAttachTarget {
                             run_id: agent.id.clone(),
@@ -456,25 +464,7 @@ impl AgentRail {
                         AgentRailTarget::OpenAttachPicker(WorkspaceRunFilter::All)
                     }
                 }),
-        }
-    }
-
-    pub(super) fn lines(
-        &self,
-        width: usize,
-        height: usize,
-        action_hint: &str,
-        continues_below: bool,
-    ) -> Vec<Line<'static>> {
-        if !self.rail.is_active() || width == 0 || height == 0 {
-            return Vec::new();
-        }
-
-        let (rows, hidden) = self.rail.visible(height);
-        let visible_count = rows.len() + usize::from(hidden.is_some());
-        let hidden = hidden.map(|_| hidden_live(self.rail.items(), &rows));
-        let mut lines = Vec::with_capacity(visible_count);
-        for (index, entry) in rows.into_iter().enumerate() {
+            );
             let connector =
                 activity::tree_connector(index + 1 == visible_count && !continues_below);
             let row_state = self.rail.row_state(entry.id());
@@ -497,6 +487,13 @@ impl AgentRail {
             });
         }
         if let Some(hidden) = hidden {
+            hits.push_row(
+                area,
+                lines.len(),
+                SessionRailPointer::Agent(AgentRailTarget::OpenAttachPicker(
+                    WorkspaceRunFilter::RunningOnly,
+                )),
+            );
             lines.push(overflow_line(
                 hidden,
                 activity::tree_connector(!continues_below),

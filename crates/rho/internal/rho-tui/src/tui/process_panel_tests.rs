@@ -8,6 +8,15 @@ use super::{
 use crate::tui::{activity, theme::Theme};
 use rho_sessions::tools::process::{LiveProcessSummary, State};
 
+fn target_at(rail: &ProcessPanel, area: Rect, column: u16, row: u16) -> Option<ProcessPeekTarget> {
+    let mut hits = super::Hits::default();
+    rail.lines(area, /*continues_below*/ false, &mut hits);
+    match hits.at((column, row).into())? {
+        super::SessionRailPointer::Process(target) => Some(target.clone()),
+        other => panic!("wrong rail: {other:?}"),
+    }
+}
+
 fn summary(id: &str, command: &str, elapsed_seconds: u64) -> LiveProcessSummary {
     LiveProcessSummary {
         process_id: id.to_owned(),
@@ -43,7 +52,11 @@ fn desired_height_caps_at_two_and_overflow_summarizes() {
     ]));
 
     assert_eq!(panel.desired_height(), 2);
-    let lines = panel.lines(80, 8, /*continues_below*/ false);
+    let lines = panel.lines(
+        Rect::new(0, 0, 80, 8),
+        /*continues_below*/ false,
+        &mut super::Hits::default(),
+    );
     assert_eq!(lines.len(), 2);
     assert!(line_text(&lines[0]).contains("sleep 1"));
     assert!(line_text(&lines[1]).contains("2 more processes"));
@@ -70,7 +83,13 @@ fn process_row_uses_first_command_line_without_id() {
         "sleep 60\necho still running",
         4,
     )]);
-    let text = line_text(&panel.lines(80, 8, /*continues_below*/ false)[0]);
+    let text = line_text(
+        &panel.lines(
+            Rect::new(0, 0, 80, 8),
+            /*continues_below*/ false,
+            &mut super::Hits::default(),
+        )[0],
+    );
     assert!(text.contains("sleep 60"));
     assert!(text.contains(activity::PROCESS_GLYPH));
     assert!(!text.contains("550e8400"));
@@ -160,14 +179,14 @@ fn peek_target_hits_rows_and_skips_summary_and_outside() {
     ]);
     let area = Rect::new(2, 4, 80, 2);
     assert_eq!(
-        panel.peek_target_at(area, 3, 4),
+        target_at(&panel, area, 3, 4),
         Some(ProcessPeekTarget {
             process_id: "live-1".into(),
         })
     );
-    assert_eq!(panel.peek_target_at(area, 3, 5), None);
-    assert_eq!(panel.peek_target_at(area, 1, 4), None);
-    assert_eq!(panel.peek_target_at(Rect::new(2, 4, 80, 0), 3, 4), None);
+    assert_eq!(target_at(&panel, area, 3, 5), None);
+    assert_eq!(target_at(&panel, area, 1, 4), None);
+    assert_eq!(target_at(&panel, Rect::new(2, 4, 80, 0), 3, 4), None);
 
     let mut finished = ProcessPanel::default();
     finished.ingest(vec![LiveProcessSummary {
@@ -179,7 +198,7 @@ fn peek_target_hits_rows_and_skips_summary_and_outside() {
         exit_code: Some(0),
     }]);
     assert_eq!(
-        finished.peek_target_at(Rect::new(0, 0, 80, 1), 1, 0),
+        target_at(&finished, Rect::new(0, 0, 80, 1), 1, 0),
         Some(ProcessPeekTarget {
             process_id: "done".into(),
         })
@@ -193,7 +212,16 @@ fn highlight_uses_painted_height_not_cap() {
     let mut panel = ProcessPanel::default();
     panel.ingest(vec![summary("a", "sleep 1", 1), summary("b", "sleep 2", 2)]);
     panel.set_hovered(Some("a"));
-    assert_eq!(panel.lines(80, 1, /*continues_below*/ false).len(), 1);
+    assert_eq!(
+        panel
+            .lines(
+                Rect::new(0, 0, 80, 1),
+                /*continues_below*/ false,
+                &mut super::Hits::default()
+            )
+            .len(),
+        1
+    );
     assert_eq!(panel.highlighted_row(1), None);
     assert_eq!(
         panel.highlighted_row(2),

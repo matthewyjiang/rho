@@ -24,7 +24,8 @@ use rho_protocol::SessionId;
 use command::{side_command_action, SideCommandAction};
 use composer::SideEditFollowUp;
 use fork::{spawn_side_chat, ForkLaunch, SideChatEvent, SideChatHandle};
-use overlay::{side_overlay_frame, side_scroll_metrics, SideOverlay, SideOverlayFrame};
+pub(super) use overlay::SideOverlayFrame;
+use overlay::{side_overlay_frame, side_scroll_metrics, SideOverlay};
 
 pub(super) struct SideChat {
     overlay: SideOverlay,
@@ -204,14 +205,14 @@ impl App {
     pub(super) fn prepare_side_overlay_for_paint(
         &mut self,
         area: Rect,
-    ) -> Option<super::overlay_panel::OverlayPanelFrame> {
+    ) -> Option<SideOverlayFrame> {
         let side = self.side_chat.as_mut()?;
         let prepared = side_overlay_frame(&side.overlay, area)?;
         side.overlay
             .composer
             .buffer
             .retain_paint(prepared.composer.view_start, prepared.composer.text_width);
-        Some(prepared.frame)
+        Some(prepared)
     }
 
     /// Pointer state of the side overlay, for painting hover and selection.
@@ -344,7 +345,7 @@ impl App {
     pub(super) fn handle_side_overlay_mouse(
         &mut self,
         kind: MouseEventKind,
-        screen: Rect,
+        prepared: &SideOverlayFrame,
         column: u16,
         row: u16,
         now: Instant,
@@ -357,17 +358,10 @@ impl App {
             self.paste_clipboard_text();
             return;
         }
-        // Building the frame renders the whole transcript; skip it for motion.
         let Some(event) = PanelPointerEvent::from_kind(kind) else {
             return;
         };
         let Some(side) = self.side_chat.as_mut() else {
-            return;
-        };
-        // Hit-test against the frame the user sees, then mutate the overlay.
-        // The pointer never changes the body, so the frame's metrics stay
-        // valid for the scroll it asks for.
-        let Some(prepared) = side_overlay_frame(&side.overlay, screen) else {
             return;
         };
         // The composer owns presses on its rows and the drag they start,
@@ -398,10 +392,10 @@ impl App {
             _ => {}
         }
         let SideOverlayFrame { frame, metrics, .. } = prepared;
-        match side.overlay.pointer.handle(event, column, row, &frame) {
+        match side.overlay.pointer.handle(event, column, row, frame) {
             PanelPointerEffect::None => {}
-            PanelPointerEffect::ScrollTo(line) => side.overlay.scroll_to(line, &metrics),
-            PanelPointerEffect::ScrollBy(delta) => side.overlay.scroll_by(delta, &metrics),
+            PanelPointerEffect::ScrollTo(line) => side.overlay.scroll_to(line, metrics),
+            PanelPointerEffect::ScrollBy(delta) => side.overlay.scroll_by(delta, metrics),
             PanelPointerEffect::Copy(text) => self.copy_text(&text, now),
         }
     }

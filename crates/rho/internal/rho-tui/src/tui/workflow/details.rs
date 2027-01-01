@@ -245,6 +245,7 @@ impl DetailPane {
         let body = SelectionBody {
             area: self.text_area(),
             top_line: self.visible_start(),
+            first_line: 0,
             lines: &self.cached_lines,
         };
         match kind {

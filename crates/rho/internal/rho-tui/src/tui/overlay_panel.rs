@@ -45,11 +45,13 @@ pub(super) struct OverlayPanelFrame {
     pub(super) cursor: Option<Position>,
     /// Targets in panel-body coordinates, before scrolling.
     pub(super) copy_hits: Vec<CopyHit>,
+    pub(super) rows: super::pointer_map::Hits<String>,
     body: Rect,
     /// Rows pinned under the scrolled body, outside its scroll and scrollbar.
     pinned: Rect,
     scroll: usize,
-    /// Every body row, unscrolled, so a selection can copy the rows it spans.
+    pub(super) body_len: usize,
+    first_line: usize,
     body_lines: Vec<Line<'static>>,
     /// Hitbox of the painted scrollbar column; `None` when the body fits.
     scrollbar: Option<HistoryScrollbar>,
@@ -65,9 +67,12 @@ impl OverlayPanelFrame {
             lines,
             cursor,
             copy_hits: Vec::new(),
+            rows: Default::default(),
             body: none,
             pinned: none,
             scroll: 0,
+            body_len: 0,
+            first_line: 0,
             body_lines: Vec::new(),
             scrollbar: None,
         }
@@ -85,13 +90,27 @@ impl OverlayPanelFrame {
         self.pinned
     }
 
-    /// The painted body, for drag-to-select. Its lines are every body row in
-    /// body-line coordinates (line 0 is the first row, not the first visible
-    /// one).
+    /// Don't retain an entire report or side chat between frames. A drag
+    /// across a scroll still needs the rows back to its anchor.
+    pub(super) fn retain_targets(&mut self, drag: Option<std::ops::Range<usize>>) {
+        let visible = self.scroll..self.scroll + usize::from(self.body.height);
+        self.copy_hits.retain(|hit| visible.contains(&hit.row));
+        let mut keep = visible;
+        if let Some(drag) = drag {
+            keep.start = keep.start.min(drag.start);
+            keep.end = keep.end.max(drag.end);
+        }
+        self.first_line = keep.start;
+        self.body_lines.truncate(keep.end);
+        self.body_lines.drain(..keep.start);
+        self.body_lines.shrink_to_fit();
+    }
+
     pub(super) fn selection_body(&self) -> SelectionBody<'_> {
         SelectionBody {
             area: self.body,
             top_line: self.scroll,
+            first_line: self.first_line,
             lines: &self.body_lines,
         }
     }
@@ -218,6 +237,7 @@ pub(super) fn render_overlay_panel(
         outer: layout.outer,
         lines,
         copy_hits: Vec::new(),
+        rows: Default::default(),
         body: Rect::new(track.x, track.y, content_width as u16, track.height),
         pinned: Rect::new(
             track.x,
@@ -226,6 +246,8 @@ pub(super) fn render_overlay_panel(
             as_u16(pinned_rows),
         ),
         scroll,
+        body_len: body.len(),
+        first_line: 0,
         body_lines: body,
         scrollbar: scrollbar.map(|scrollbar| scrollbar.hitbox(track)),
     }
@@ -301,7 +323,7 @@ pub(super) trait PanelBody {
         &mut self,
         _kind: crossterm::event::MouseEventKind,
         _at: Position,
-        _area: Rect,
+        _row: Option<&str>,
         _now: std::time::Instant,
     ) -> PanelMouseOutcome {
         PanelMouseOutcome::Unhandled

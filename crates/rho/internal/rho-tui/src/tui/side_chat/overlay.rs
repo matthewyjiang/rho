@@ -52,8 +52,8 @@ pub(super) struct SideComposerLayout {
     caret: Position,
 }
 
-pub(super) struct SideOverlayFrame {
-    pub(super) frame: OverlayPanelFrame,
+pub(in crate::tui) struct SideOverlayFrame {
+    pub(in crate::tui) frame: OverlayPanelFrame,
     pub(super) metrics: SideScrollMetrics,
     pub(super) composer: SideComposerLayout,
 }

@@ -56,6 +56,7 @@ fn event(kind: MouseEventKind, (column, row): (u16, u16)) -> MouseEvent {
 #[test]
 fn pointer_selects_submits_hovers_and_scrolls_nav_rows() {
     let mut picker = overlay_picker(60);
+    let hits = super::super::overlay::render_picker_overlay(&picker, AREA).hits;
     let mut clicks = ClickSequence::default();
     let start = Instant::now();
     let down = MouseEventKind::Down(MouseButton::Left);
@@ -64,7 +65,7 @@ fn pointer_selects_submits_hovers_and_scrolls_nav_rows() {
 
     let hover = event(MouseEventKind::Moved, row_three);
     assert_eq!(
-        apply_mouse(&mut picker, AREA, hover, start, &mut clicks),
+        apply_mouse(&mut picker, &hits, hover, start, &mut clicks),
         MouseEffect::None
     );
     assert_eq!(picker.hovered_nav_row(), Some(3));
@@ -83,7 +84,7 @@ fn pointer_selects_submits_hovers_and_scrolls_nav_rows() {
     for (cell, offset, effect, selected) in presses {
         let now = start + Duration::from_millis(offset);
         assert_eq!(
-            apply_mouse(&mut picker, AREA, event(down, cell), now, &mut clicks),
+            apply_mouse(&mut picker, &hits, event(down, cell), now, &mut clicks),
             effect,
             "press at {offset}ms"
         );
@@ -96,7 +97,7 @@ fn pointer_selects_submits_hovers_and_scrolls_nav_rows() {
     let top = picker.nav_window_start(nav_rows);
     apply_mouse(
         &mut picker,
-        AREA,
+        &hits,
         event(MouseEventKind::ScrollDown, row_two),
         start,
         &mut clicks,
@@ -112,7 +113,8 @@ fn pointer_selects_submits_hovers_and_scrolls_nav_rows() {
         "hover follows the row the wheel scrolled under the pointer"
     );
     // A click after scrolling selects the row now painted under the pointer.
-    apply_mouse(&mut picker, AREA, event(down, row_two), start, &mut clicks);
+    let hits = super::super::overlay::render_picker_overlay(&picker, AREA).hits;
+    apply_mouse(&mut picker, &hits, event(down, row_two), start, &mut clicks);
     assert_eq!(
         picker.selected,
         top + crate::tui::HISTORY_MOUSE_SCROLL_LINES + 2

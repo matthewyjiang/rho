@@ -40,9 +40,19 @@ pub(in crate::tui) struct OverlayChrome {
 
 #[derive(Clone, Debug)]
 pub(in crate::tui) struct OverlayFrame {
+    pub(in crate::tui) hits: OverlayHits,
     pub(in crate::tui) outer: Rect,
     pub(in crate::tui) lines: Vec<Line<'static>>,
     pub(in crate::tui) cursor: Option<Position>,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::tui) struct OverlayHits {
+    pub(super) layout: OverlayLayout,
+    pub(super) start: usize,
+    pub(super) items: Vec<Option<usize>>,
+    pub(super) nav: Option<crate::tui::scrollbar::HistoryScrollbar>,
+    pub(super) detail: Option<crate::tui::scrollbar::HistoryScrollbar>,
 }
 
 struct OverlayChromeView<'a> {
@@ -68,7 +78,7 @@ struct OverlayContent<'a> {
     detail_focused: bool,
     detail_scroll: usize,
     /// First visible nav row, owned by the picker's scroll/follow state.
-    nav_window_start: usize,
+    hits: &'a mut OverlayHits,
     hovered_nav_row: Option<usize>,
     label_overflow: super::rows::LabelOverflow,
     footer: &'a str,
@@ -101,6 +111,13 @@ pub(in crate::tui) fn render_picker_overlay(picker: &UiPicker, area: Rect) -> Ov
     let subtitle = options
         .and_then(|o| o.subtitle.as_deref())
         .filter(|_| picker.filter.is_empty());
+    let mut hits = OverlayHits {
+        layout,
+        start: picker.nav_window_start(layout.nav_viewport_rows()),
+        items: Vec::new(),
+        nav: None,
+        detail: None,
+    };
     let content = OverlayContent {
         title: &picker.title,
         subtitle,
@@ -117,7 +134,7 @@ pub(in crate::tui) fn render_picker_overlay(picker: &UiPicker, area: Rect) -> Ov
         aligned_values: picker.badge_placement == PickerBadgePlacement::Column,
         detail_focused: picker.detail_pane_focused(),
         detail_scroll: picker.detail_scroll,
-        nav_window_start: picker.nav_window_start(layout.nav_viewport_rows()),
+        hits: &mut hits,
         hovered_nav_row: picker.hovered_nav_row(),
         label_overflow: picker.label_overflow,
         footer: &footer,
@@ -134,6 +151,7 @@ pub(in crate::tui) fn render_picker_overlay(picker: &UiPicker, area: Rect) -> Ov
         y: layout.outer.y.saturating_add(1),
     });
     OverlayFrame {
+        hits,
         outer: layout.outer,
         lines,
         cursor,
@@ -175,7 +193,7 @@ fn chrome_view(chrome: Option<&OverlayChrome>) -> OverlayChromeView<'_> {
     }
 }
 
-fn overlay_lines(layout: OverlayLayout, content: OverlayContent<'_>) -> Vec<Line<'static>> {
+fn overlay_lines(layout: OverlayLayout, mut content: OverlayContent<'_>) -> Vec<Line<'static>> {
     let mut lines = Vec::with_capacity(layout.outer.height as usize);
     let divider_col = layout.divider_col();
     lines.push(border_line(
@@ -204,11 +222,11 @@ fn overlay_lines(layout: OverlayLayout, content: OverlayContent<'_>) -> Vec<Line
     let body_end = lines.len() + layout.body_rows;
 
     let body_sections = match layout.panes {
-        OverlayPanes::NavOnly { .. } => vec![nav_only_body(layout, &content)],
+        OverlayPanes::NavOnly { .. } => vec![nav_only_body(layout, &mut content)],
         OverlayPanes::NavAndDetail {
             orientation: OverlayOrientation::SideBySide,
             ..
-        } => vec![side_by_side_body(layout, &content)],
+        } => vec![side_by_side_body(layout, &mut content)],
         OverlayPanes::NavAndDetail {
             orientation: OverlayOrientation::Stacked,
             detail_width,
@@ -219,15 +237,9 @@ fn overlay_lines(layout: OverlayLayout, content: OverlayContent<'_>) -> Vec<Line
             // `detail_width` already leaves the scrollbar gutter out of the
             // inner width; painting at `inner_width` overflowed the right
             // border by that one column.
-            let detail_rows = detail_viewport_rows(
-                content.detail,
-                content.detail_badge,
-                content.detail_scroll,
-                detail_width,
-                detail_rows_budget,
-            );
+            let detail_rows = detail_viewport_rows(&mut content, detail_width, detail_rows_budget);
             let nav_rows = nav_item_rows(
-                &content,
+                &mut content,
                 layout.nav_width(),
                 nav_rows_budget,
                 RowWidthMode::FillPane,
@@ -277,7 +289,10 @@ fn overlay_lines(layout: OverlayLayout, content: OverlayContent<'_>) -> Vec<Line
     lines
 }
 
-fn side_by_side_body(layout: OverlayLayout, content: &OverlayContent<'_>) -> Vec<Line<'static>> {
+fn side_by_side_body(
+    layout: OverlayLayout,
+    content: &mut OverlayContent<'_>,
+) -> Vec<Line<'static>> {
     let OverlayPanes::NavAndDetail {
         nav_width,
         detail_width,
@@ -294,13 +309,7 @@ fn side_by_side_body(layout: OverlayLayout, content: &OverlayContent<'_>) -> Vec
         nav_viewport_rows,
         RowWidthMode::FillPane,
     );
-    let detail_rows = detail_viewport_rows(
-        content.detail,
-        content.detail_badge,
-        content.detail_scroll,
-        detail_width,
-        detail_rows_budget,
-    );
+    let detail_rows = detail_viewport_rows(content, detail_width, detail_rows_budget);
     let mut rows = Vec::with_capacity(layout.body_rows);
     for index in 0..layout.body_rows {
         let left = nav_rows
@@ -316,7 +325,7 @@ fn side_by_side_body(layout: OverlayLayout, content: &OverlayContent<'_>) -> Vec
     rows
 }
 
-fn nav_only_body(layout: OverlayLayout, content: &OverlayContent<'_>) -> Vec<Line<'static>> {
+fn nav_only_body(layout: OverlayLayout, content: &mut OverlayContent<'_>) -> Vec<Line<'static>> {
     let width = layout.nav_width();
     // With the whole width to itself, the nav list shows item previews on each
     // row behind an aligned label column, like the inline list does.
@@ -335,7 +344,7 @@ fn nav_only_body(layout: OverlayLayout, content: &OverlayContent<'_>) -> Vec<Lin
 }
 
 fn nav_item_rows(
-    content: &OverlayContent<'_>,
+    content: &mut OverlayContent<'_>,
     width: usize,
     viewport_rows: usize,
     width_mode: RowWidthMode,
@@ -356,7 +365,7 @@ fn nav_item_rows(
 
     let total_rows = super::rows::picker_row_count(content.items, content.matching);
     let scrollbar =
-        OverlayScrollbarState::nav(width, total_rows, viewport_rows, content.nav_window_start);
+        OverlayScrollbarState::nav(width, total_rows, viewport_rows, content.hits.start);
     let content_width = width.saturating_sub(usize::from(scrollbar.is_some()));
     let rows = super::rows::picker_item_rows(
         content.items,
@@ -374,7 +383,14 @@ fn nav_item_rows(
     );
     // `UiPicker::nav_window_start` already clamped to this viewport's last
     // window start, so the offset needs no second clamp here.
-    let start = content.nav_window_start;
+    let start = content.hits.start;
+    content.hits.nav = scrollbar.map(|s| s.hitbox(content.hits.layout.nav_body_rect()));
+    content.hits.items = rows
+        .row_items
+        .into_iter()
+        .skip(start)
+        .take(viewport_rows)
+        .collect();
     let mut visible = rows
         .rows
         .into_iter()
@@ -428,18 +444,18 @@ fn detail_badge_row(badge: &PickerBadge, width: usize) -> Line<'static> {
 }
 
 fn detail_viewport_rows(
-    detail: &[Line<'static>],
-    badge: Option<&PickerBadge>,
-    detail_scroll: usize,
+    content: &mut OverlayContent<'_>,
     width: usize,
     viewport_rows: usize,
 ) -> Vec<Line<'static>> {
     if viewport_rows == 0 {
         return Vec::new();
     }
+    let detail = content.detail;
+    let badge = content.detail_badge;
     let badge_rows = usize::from(badge.is_some()) * DETAIL_BADGE_ROWS;
     let line_count = detail_content_line_count(detail.len(), badge.is_some());
-    let scroll = clamp_detail_scroll(detail_scroll, line_count, viewport_rows);
+    let scroll = clamp_detail_scroll(content.detail_scroll, line_count, viewport_rows);
     let mut rows = (scroll..line_count)
         .take(viewport_rows)
         .map(|index| {
@@ -461,6 +477,11 @@ fn detail_viewport_rows(
     // Fill the reserved gutter: a track when the detail overflows, blank space
     // otherwise, so the text width never changes.
     if let Some(scrollbar) = OverlayScrollbarState::detail(line_count, viewport_rows, scroll) {
+        content.hits.detail = content
+            .hits
+            .layout
+            .detail_body_rect()
+            .map(|area| scrollbar.hitbox(area));
         append_scrollbar_column(&mut rows, scrollbar);
     } else {
         for line in &mut rows {

@@ -56,8 +56,6 @@ impl App {
         }
         let width = usize::from(screen.width);
         if let Some(offset) = fields_row_column(layout.statusline, column, row) {
-            // Render first so the hit spans match this width.
-            self.statusline_lines(width);
             let Some(action) = self.statusline.hit_at(offset).map(|hit| hit.action) else {
                 return false;
             };
@@ -74,9 +72,17 @@ impl App {
             }
             return true;
         }
-        let attachments = self.composer_attachment_layout(width);
+        let Some(attachments) = self
+            .composer_attachment_layout_cache
+            .as_ref()
+            .filter(|cache| {
+                cache.width == width && cache.epoch == self.input_ui.attachment_epoch()
+            })
+        else {
+            return false;
+        };
         let Some(index) = attachment_target_at(
-            &attachments,
+            &attachments.layout,
             layout.composer,
             layout.composer_start,
             column,

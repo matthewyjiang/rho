@@ -66,6 +66,7 @@ fn right_click_pastes_clipboard_text_into_composer() {
         });
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
 
+        terminal.draw(|frame| app.draw(frame)).unwrap();
         for kind in [
             MouseEventKind::Down(MouseButton::Right),
             MouseEventKind::Up(MouseButton::Right),
@@ -414,6 +415,7 @@ fn panel_overlays_swallow_right_click_paste() {
         });
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
 
+        terminal.draw(|frame| app.draw(frame)).unwrap();
         app.handle_mouse_event(
             MouseEventKind::Down(MouseButton::Right),
             10,

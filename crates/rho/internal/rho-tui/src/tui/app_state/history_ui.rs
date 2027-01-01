@@ -8,6 +8,7 @@ use crate::tui::{
     older_rows::{Anchor, Wanted},
     scrollbar::{HistoryScrollChrome, HistoryScrollbarDrag},
     text_selection::{CopyNotice, TextSelection},
+    tool_card_hover::ToolCardTarget,
     Entry, HistoryScroll, SessionHeaderCache,
 };
 
@@ -27,6 +28,7 @@ pub(in crate::tui) struct HistoryUi {
     scroll: HistoryScrollChrome,
     hovered_code_block_copy: Option<usize>,
     text_selection: Option<TextSelection>,
+    pressed_card: Option<ToolCardTarget>,
     copy_notice: Option<CopyNotice>,
     session_header_cache: Option<SessionHeaderCache>,
     /// The last frame left older rows to measure.
@@ -62,6 +64,7 @@ impl HistoryUi {
             self.removed_from
                 .map_or(first, |earlier| earlier.min(first)),
         );
+        self.pressed_card = None;
         self.invalidate_from(first);
         true
     }
@@ -84,6 +87,7 @@ impl HistoryUi {
     }
 
     pub(in crate::tui) fn set_entries(&mut self, entries: Vec<Entry>) {
+        self.pressed_card = None;
         self.transcript = entries;
         self.removed_from = None;
         self.lines.mark_unmeasured(self.transcript.len());
@@ -223,8 +227,18 @@ impl HistoryUi {
         &mut self.text_selection
     }
 
+    pub(in crate::tui) fn press(&mut self, selection: TextSelection, card: Option<ToolCardTarget>) {
+        self.text_selection = Some(selection);
+        self.pressed_card = card;
+    }
+
+    pub(in crate::tui) fn take_pressed_card(&mut self) -> Option<ToolCardTarget> {
+        self.pressed_card.take()
+    }
+
     pub(in crate::tui) fn clear_text_selection(&mut self) {
         self.text_selection = None;
+        self.pressed_card = None;
     }
 
     pub(in crate::tui) fn copy_notice(&self) -> Option<&CopyNotice> {

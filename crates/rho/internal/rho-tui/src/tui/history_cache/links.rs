@@ -91,17 +91,8 @@ impl HistoryLineCache {
     ) -> Vec<RowLink> {
         self.ensure_current(entries, settings, image_resolver);
         let end = slice.start.saturating_add(slice.count);
-        let first = self
-            .entry_ranges
-            .partition_point(|range| range.end <= slice.start);
         let mut visible = Vec::new();
-        for (entry, range) in self.entries[first..]
-            .iter()
-            .zip(&self.entry_ranges[first..])
-        {
-            if range.start >= end {
-                break;
-            }
+        for (_, range, entry) in self.visible_entries(slice.start..end) {
             for link in &entry.links {
                 let row = range.start + link.row;
                 if (slice.start..end).contains(&row) {

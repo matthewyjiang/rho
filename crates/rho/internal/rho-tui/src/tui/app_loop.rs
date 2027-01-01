@@ -657,6 +657,7 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> std::io::Result<()> {
+        self.input_ui.clear_pointer_map();
         match &mut self.scrollback {
             Some(feed) => feed.repaint_after_resize(),
             None => crate::tui::repaint_every_row(terminal)?,

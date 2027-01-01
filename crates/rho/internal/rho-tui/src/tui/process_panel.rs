@@ -5,7 +5,9 @@ use ratatui::{
 
 use super::{
     activity,
-    stacked_rail::{RailHit, RailItem, RailPointerPolicy, StackedRail},
+    mouse::SessionRailPointer,
+    pointer_map::Hits,
+    stacked_rail::{RailItem, RailPointerPolicy, StackedRail},
     theme::Theme,
 };
 use rho_other_agents::subagent;
@@ -91,18 +93,6 @@ impl ProcessPanel {
         self.rail.highlighted_row(height)
     }
 
-    pub(super) fn peek_target_at(
-        &self,
-        area: Rect,
-        column: u16,
-        row: u16,
-    ) -> Option<ProcessPeekTarget> {
-        match self.rail.hit_at(area, column, row)? {
-            RailHit::Item(process_id) => Some(ProcessPeekTarget { process_id }),
-            RailHit::Overflow => None,
-        }
-    }
-
     /// Render the process rail.
     ///
     /// `continues_below` reports whether another activity-tree rail is painted
@@ -112,10 +102,12 @@ impl ProcessPanel {
     /// than assuming a fixed stack position.
     pub(super) fn lines(
         &self,
-        width: usize,
-        height: usize,
+        area: Rect,
         continues_below: bool,
+        hits: &mut Hits<SessionRailPointer>,
     ) -> Vec<Line<'static>> {
+        let width = usize::from(area.width);
+        let height = usize::from(area.height);
         if !self.rail.is_active() || width == 0 || height == 0 {
             return Vec::new();
         }
@@ -124,6 +116,13 @@ impl ProcessPanel {
         let visible_count = rows.len() + usize::from(hidden.is_some());
         let mut lines = Vec::with_capacity(visible_count);
         for (offset, process) in rows.into_iter().enumerate() {
+            hits.push_row(
+                area,
+                offset,
+                SessionRailPointer::Process(ProcessPeekTarget {
+                    process_id: process.process_id.clone(),
+                }),
+            );
             let last = offset + 1 == visible_count && !continues_below;
             lines.push(process_line(
                 process,

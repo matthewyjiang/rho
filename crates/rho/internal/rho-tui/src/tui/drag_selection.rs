@@ -16,11 +16,12 @@ use super::{
 };
 
 /// A body as painted: its screen area, the body line in its top row, and
-/// every body line (line 0 is the first body line, not the first visible one).
+/// the slice of body lines available to copy, starting at `first_line`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SelectionBody<'a> {
     pub(super) area: Rect,
     pub(super) top_line: usize,
+    pub(super) first_line: usize,
     pub(super) lines: &'a [Line<'a>],
 }
 
@@ -43,6 +44,12 @@ impl DragSelection {
     /// A selection is anchored or highlighted.
     pub(super) fn is_active(self) -> bool {
         self.selection.is_some()
+    }
+
+    pub(super) fn dragging_lines(self) -> Option<std::ops::Range<usize>> {
+        self.selection
+            .filter(|_| self.dragging)
+            .map(TextSelection::selected_line_range)
     }
 
     /// Drops the selection, e.g. when the body text changed underneath it or
@@ -81,7 +88,7 @@ impl DragSelection {
         self.extend(body, column, row);
         let text = self
             .selection
-            .and_then(|selection| selection.selected_text(body.lines, /*first_line*/ 0));
+            .and_then(|selection| selection.selected_text(body.lines, body.first_line));
         if text.is_none() {
             self.selection = None;
         }

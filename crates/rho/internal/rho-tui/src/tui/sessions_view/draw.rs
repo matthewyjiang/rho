@@ -408,6 +408,10 @@ impl SessionsView {
         let row_width = layout.row;
         let shown = self.list_lines(row_width, list_rows, inline);
         let about_whole = shown.about_whole;
+        let mut targets = crate::tui::pointer_map::Hits::default();
+        for (rect, (row, _)) in layout.list.rows().zip(&shown.lines) {
+            targets.push(rect, self.nodes[self.rows[*row].node].key.clone());
+        }
         let mut list: Vec<Line<'static>> = shown.lines.into_iter().map(|(_, line)| line).collect();
         if list.is_empty() {
             list.push(self.empty_line());
@@ -463,21 +467,9 @@ impl SessionsView {
                 outer.y + 1,
             )
         });
-        OverlayPanelFrame::whole(outer, lines, cursor)
-    }
-
-    /// The row at a cell of the screen, if one is.
-    fn row_at(&self, area: Rect, at: Position) -> Option<usize> {
-        let layout = Layout::of(area, self);
-        if !layout.list.contains(at) {
-            return None;
-        }
-        let inline = layout.pane == Pane::Inline;
-        let line = usize::from(at.y - layout.list.y);
-        self.list_lines(layout.row, layout.rows, inline)
-            .lines
-            .get(line)
-            .map(|(row, _)| *row)
+        let mut frame = OverlayPanelFrame::whole(outer, lines, cursor);
+        frame.rows = targets;
+        frame
     }
 }
 
@@ -596,7 +588,7 @@ impl PanelBody for SessionsView {
         &mut self,
         kind: MouseEventKind,
         at: Position,
-        area: Rect,
+        key: Option<&str>,
         now: Instant,
     ) -> PanelMouseOutcome {
         let scroll = |top: usize| {
@@ -620,7 +612,11 @@ impl PanelBody for SessionsView {
                         PanelMouseOutcome::Handled
                     };
                 }
-                let Some(row) = self.row_at(area, at) else {
+                let Some(row) = key.and_then(|key| {
+                    self.rows
+                        .iter()
+                        .position(|row| self.nodes[row.node].key == key)
+                }) else {
                     self.clicks.cancel();
                     return PanelMouseOutcome::Handled;
                 };

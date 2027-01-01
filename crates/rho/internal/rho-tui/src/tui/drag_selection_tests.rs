@@ -33,7 +33,8 @@ fn drag_selection_copies_body_lines_through_scroll() {
     let body = SelectionBody {
         area: Rect::new(10, 5, 20, 4),
         top_line: 3,
-        lines: &lines,
+        first_line: 3,
+        lines: &lines[3..7],
     };
     let cases = [
         Case {

@@ -185,12 +185,13 @@ fn nav_wheel_scroll_is_independent_of_selection() {
     );
 }
 
-// Covers: clicking a nav row selects its item, ignores section headers, and
-// never shifts the viewport.
-// Owner: tui picker mouse selection
+// Covers: a click goes to the row last painted, not a newer window that
+// hasn't reached the screen. Headers are not items and clicking pins the view.
+// Owner: picker geometry; the PTY cannot interleave a click before repaint.
 #[test]
-fn click_selects_nav_row_and_keeps_window() {
-    let items = (0..10)
+fn click_selects_the_painted_row_and_keeps_its_window() {
+    use super::{input::apply_overlay_pointer, overlay::render_picker_overlay, PickerMouseEvent};
+    let items = (0..60)
         .map(|i| {
             let mut it = item(&format!("row-{i}"));
             it.section = Some("GROUP".into());
@@ -198,20 +199,24 @@ fn click_selects_nav_row_and_keeps_window() {
         })
         .collect();
     let mut picker = UiPicker::new("list", items, PickerAction::ViewAgent);
-    let viewport = 5;
-    picker.scroll_nav_by(3, viewport);
-
-    assert!(
-        !picker.select_nav_row(0, viewport),
-        "section header rows are not selectable"
-    );
-    assert!(picker.select_nav_row(4, viewport));
-    assert_eq!(picker.selected, 3, "row space offsets by the header row");
+    let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+    let hits = render_picker_overlay(&picker, area).hits;
+    let nav = hits.layout.nav_body_rect();
+    let click = PickerMouseEvent::Click(std::time::Instant::now());
     assert_eq!(
-        picker.nav_window_start(viewport),
-        3,
-        "click must not shift the window"
+        apply_overlay_pointer(&mut picker, &hits, click, nav.x, nav.y),
+        None
     );
+
+    let viewport = hits.layout.nav_viewport_rows();
+    picker.scroll_nav_by(3, viewport);
+    let hits = render_picker_overlay(&picker, area).hits;
+    picker.scroll_nav_by(1, viewport);
+    assert_eq!(
+        apply_overlay_pointer(&mut picker, &hits, click, nav.x, nav.y + 1),
+        Some(3)
+    );
+    assert_eq!(picker.nav_window_start(viewport), 3);
 }
 
 // Covers: one wheel step down from no selection is the first row.
