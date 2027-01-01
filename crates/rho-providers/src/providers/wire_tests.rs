@@ -48,6 +48,12 @@ async fn provider_wire() {
                 "providers::builder::wire_tests::provider_wire",
                 "--nocapture",
             ]);
+        // Winsock uses SystemRoot to locate its providers.
+        #[cfg(windows)]
+        cmd.env(
+            "SystemRoot",
+            std::env::var_os("SystemRoot").expect("Windows directory"),
+        );
         if std::env::var("RHO_RECORD_WIRE").as_deref() == Ok("1") {
             cmd.env("RHO_RECORD_WIRE", "1");
         }
@@ -84,10 +90,11 @@ async fn provider_wire() {
     })));
     let server = Server::start().await;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wire");
-    let record = std::env::var_os("RHO_RECORD_WIRE").is_some();
-    if record {
+    // Finish every case and every write before replacing any checked-in transcript.
+    let staging = std::env::var_os("RHO_RECORD_WIRE").map(|_| {
         fs::create_dir_all(&root).unwrap();
-    }
+        tempfile::tempdir_in(&root).unwrap()
+    });
     for provider in builtin_providers() {
         let name = provider.name;
         let mut transcript = String::new();
@@ -113,30 +120,36 @@ async fn provider_wire() {
                 ));
             }
         }
-        let path = root.join(format!("{name}.txt"));
+        let file = format!("{name}.txt");
         let text = transcript.trim_end().to_owned() + "\n";
-        if record {
-            fs::write(path, text).unwrap();
+        if let Some(staging) = &staging {
+            fs::write(staging.path().join(file), text).unwrap();
         } else {
+            let path = root.join(file);
             let expected = fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
                 .replace("\r\n", "\n");
             pretty_assertions::assert_eq!(expected, text, "{name}");
         }
     }
-    let files = fs::read_dir(root).unwrap().filter(|entry| {
-        entry
-            .as_ref()
-            .unwrap()
-            .path()
-            .extension()
-            .is_some_and(|ext| ext == "txt")
-    });
-    assert_eq!(
-        files.count(),
-        builtin_providers().len(),
-        "stale provider golden"
-    );
+    for entry in fs::read_dir(&root).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "txt") {
+            assert!(
+                builtin_providers()
+                    .iter()
+                    .any(|p| path.file_stem() == Some(p.name.as_ref())),
+                "stale provider golden: {}",
+                path.display()
+            );
+        }
+    }
+    if let Some(staging) = staging {
+        for entry in fs::read_dir(staging.path()).unwrap() {
+            let file = entry.unwrap();
+            fs::rename(file.path(), root.join(file.file_name())).unwrap();
+        }
+    }
     fs::write(Path::new(&child_dir).join("checked"), "").unwrap();
 }
 
@@ -402,7 +415,16 @@ fn history(case: Case) -> Vec<Message> {
             ]
             .into(),
         )),
-        _ => {}
+        Case::Short
+        | Case::Parallel
+        | Case::Cut
+        | Case::Unauthorized
+        | Case::Busy
+        | Case::Quota
+        | Case::Overflow
+        | Case::Unavailable
+        | Case::Thinking(_)
+        | Case::Priority => {}
     }
     messages
 }

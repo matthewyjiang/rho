@@ -27,10 +27,11 @@ impl Reply {
             Case::Overflow => Some((400, "context_length_exceeded", match format {
                 Format::Messages => "prompt is too long: 101 tokens > 100 maximum",
                 Format::Gemini => "The input token count (101) exceeds the maximum number of tokens allowed (100)",
-                _ => "This model's maximum context length is 100 tokens",
+                Format::Chat | Format::Responses | Format::Decision => "This model's maximum context length is 100 tokens",
             })),
             Case::Unavailable => Some((503, "server_error", "Unavailable")),
-            _ => None,
+            Case::Short | Case::Long | Case::Tools | Case::Picture | Case::Parallel
+            | Case::Cut | Case::Compact | Case::Thinking(_) | Case::Priority => None,
         };
         let mut reply = Self {
             status: 200,
