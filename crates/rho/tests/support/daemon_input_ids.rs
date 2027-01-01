@@ -167,15 +167,20 @@ async fn a_failed_save_never_exposes_an_id_that_reopening_reuses() {
         .await;
     let job = settled_job(&sandbox, &client, &session).await;
 
-    // Refuse atomic replacements even as root, including every later save
-    // that could repair the mark before the process exits.
-    let jobs = sandbox.isolated.rho_home().join("daemon/jobs");
+    // Job list can show the end before its write finishes. Wait for the
+    // record itself, then block just its replacement, not the live directory.
     let name = format!("{}.json", job.id.as_str());
-    let saved = jobs.with_file_name("saved-jobs");
-    fs::rename(&jobs, &saved).unwrap();
-    fs::write(&jobs, []).unwrap();
-    let record = || fs::read(saved.join(&name)).unwrap();
-    let before = record();
+    let record = sandbox.isolated.rho_home().join("daemon/jobs").join(&name);
+    let before = sandbox
+        .poll_until("the completed control turn on disk", async || {
+            let bytes = fs::read(&record).ok()?;
+            let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            (saved["state"]["ended"] == "completed").then_some(bytes)
+        })
+        .await;
+    let saved = record.with_extension("saved");
+    fs::rename(&record, &saved).unwrap();
+    fs::create_dir(&record).unwrap();
     let job: serde_json::Value = serde_json::from_slice(&before).unwrap();
     let next = InputRequestId(first.0 + 1);
     assert_eq!(job["next_input_request"], next.0);
@@ -211,9 +216,9 @@ async fn a_failed_save_never_exposes_an_id_that_reopening_reuses() {
             .any(|line| line.contains(&name) && line.contains("could not save a record")),
         "{log}"
     );
-    assert_eq!(record(), before);
-    fs::remove_file(&jobs).unwrap();
-    fs::rename(&saved, &jobs).unwrap();
+    assert_eq!(fs::read(&saved).unwrap(), before);
+    fs::remove_dir(&record).unwrap();
+    fs::rename(&saved, &record).unwrap();
 
     let client = sandbox.start_daemon(MODE).await;
     let reopened = ask(&sandbox, &client, &session, "Production?").await;
