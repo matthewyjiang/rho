@@ -207,7 +207,7 @@ impl App {
             }
             if self
                 .notifier
-                .take_seen(self.window.focused().shows_session())
+                .take_seen(self.window.shows_session(terminal.get_frame().area()))
             {
                 self.info.session.daemon.mark_seen();
             }

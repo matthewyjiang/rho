@@ -121,19 +121,6 @@ impl FeedMark {
     }
 }
 
-/// Whether a paint writes rows to scrollback.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FeedRows {
-    /// The session view is on screen, and rows leave it as it scrolls.
-    Write,
-    /// A screen that replaces the session (setup, attach, peek) is up: the
-    /// session's rows are not on screen, and its layout under that screen
-    /// would push rows the session view shows once it returns. A resize is
-    /// still reconciled, so rows a reflowing terminal pulled back are not
-    /// lost.
-    Hold,
-}
-
 /// Minimal mode's link between the history pane and native scrollback.
 #[derive(Debug)]
 pub(super) struct ScrollbackFeed {
@@ -310,14 +297,9 @@ impl App {
         self.scrollback.is_some()
     }
 
-    /// Writes to scrollback any committed rows the next frame would scroll
-    /// off the top of the history pane, as `feed_rows` allows. See
-    /// [`App::paint`].
-    pub(super) fn feed_scrollback(
-        &mut self,
-        terminal: &mut DefaultTerminal,
-        feed_rows: FeedRows,
-    ) -> io::Result<()> {
+    /// Reconcile resizes even while a full-screen view hides the chat, but
+    /// only write rows that scroll off a visible transcript.
+    pub(super) fn feed_scrollback(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
         let size = terminal.size()?;
         let area = Rect::new(0, 0, size.width, size.height);
         if !terminal_meets_minimum(area) {
@@ -350,14 +332,13 @@ impl App {
         let settings = ctx.settings;
         let settled = self.settle_feed_mark(settings, size);
         let document = settled.document;
-        let (mut rows, end) = match feed_rows {
-            FeedRows::Write => {
-                let pane_height = usize::from(ctx.layout.history_content.height);
-                let pane_start = ctx.history_len.saturating_sub(pane_height);
-                let end = pane_start.min(document.committed_len).max(settled.mark_row);
-                (self.feed_mut().retired.take().unwrap_or_default(), end)
-            }
-            FeedRows::Hold => (LinkedLines::default(), settled.mark_row),
+        let (mut rows, end) = if self.window.shows_session(area) {
+            let pane_height = usize::from(ctx.layout.history_content.height);
+            let pane_start = ctx.history_len.saturating_sub(pane_height);
+            let end = pane_start.min(document.committed_len).max(settled.mark_row);
+            (self.feed_mut().retired.take().unwrap_or_default(), end)
+        } else {
+            (LinkedLines::default(), settled.mark_row)
         };
         rows.append(self.feed_rows(settings, settled.mark_row..end));
         self.set_feed_mark(end, document);

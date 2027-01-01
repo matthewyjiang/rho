@@ -95,19 +95,9 @@ impl App {
     /// scrollback any committed rows the frame would scroll off the top of
     /// the history pane. Every session frame goes through here, except the
     /// mouse selection's redraw, which minimal mode never reaches.
-    ///
-    /// A screen that replaces the session (setup, attach, peek) writes no
-    /// rows; see [`FeedRows::Hold`].
-    ///
-    /// [`FeedRows::Hold`]: super::scrollback_feed::FeedRows::Hold
     pub(super) fn paint(&mut self, terminal: &mut super::DefaultTerminal) -> std::io::Result<()> {
         if self.terminal_owns_scrollback() {
-            let feed_rows = if self.window.focused().shows_session() {
-                super::scrollback_feed::FeedRows::Write
-            } else {
-                super::scrollback_feed::FeedRows::Hold
-            };
-            self.feed_scrollback(terminal, feed_rows)?;
+            self.feed_scrollback(terminal)?;
         }
         self.sync_path_workspace();
         self.settle_draft();

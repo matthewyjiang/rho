@@ -71,7 +71,10 @@ impl App {
         let left = match &map {
             PointerMap::Sessions(left) => Some(left.as_ref()),
             PointerMap::Session(ctx) => ctx.left.as_ref(),
-            _ => None,
+            PointerMap::Setup { .. }
+            | PointerMap::Picker(_)
+            | PointerMap::Panel(_)
+            | PointerMap::Side(_) => None,
         };
         if let Some(hits) = left {
             if let PointerMap::Session(ctx) = &map {

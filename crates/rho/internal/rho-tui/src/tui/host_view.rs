@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use crossterm::event::Event;
-use ratatui::Frame;
+use ratatui::{layout::Rect, Frame};
 
 use super::{
     attachment::AttachmentApp,
@@ -68,18 +68,19 @@ impl Window<View> {
             | View::Peek { .. } => None,
         }
     }
+
+    /// A focused list replaces the chat only when the two cannot fit together.
+    pub(super) fn shows_session(&self, area: Rect) -> bool {
+        super::screen_layout::terminal_meets_minimum(area)
+            && match self.focused() {
+                View::Sessions(_) => !self.columns(area).covers_main(),
+                View::Session | View::Panel(_) => true,
+                View::Setup(_) | View::Attach { .. } | View::Peek { .. } => false,
+            }
+    }
 }
 
 impl View {
-    /// Whether the session view is on screen, rather than a screen that
-    /// replaces it.
-    pub(super) fn shows_session(&self) -> bool {
-        match self {
-            Self::Sessions(_) | Self::Session | Self::Panel(_) => true,
-            Self::Setup(_) | Self::Attach { .. } | Self::Peek { .. } => false,
-        }
-    }
-
     pub(super) fn setup_step(&self) -> Option<SetupStep> {
         match self {
             Self::Setup(screen) => Some(screen.step()),

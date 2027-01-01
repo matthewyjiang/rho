@@ -78,7 +78,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
 
         harness = spawn(&plan.clone().with_arg("--resume"))?;
         harness.set_phase("list_at_start");
-        harness.wait_for_text("Enter open", STARTUP)?;
+        harness.wait_for_text("Recent", STARTUP)?;
         harness.inject_key(&Key::Enter)?;
         harness.wait_for_text("fixture response: hello", STREAM)?;
         harness.wait_for_text("Type a message", SETTLE)?;

@@ -91,12 +91,14 @@ fn resume_and_check_message(harness: &mut PtyHarness, message: &str) -> Result<(
     harness.submit_text("/new")?;
     harness.wait_for_text("new session", STREAM)?;
     harness.submit_text("/resume")?;
-    harness.wait_for_text("Enter open", STREAM)?;
+    harness.wait_for_text("Recent", STREAM)?;
     harness.inject_key(&crate::keys::Key::Enter)?;
     harness.wait_for_text(message, STREAM)?;
     let rows = harness.screen().rows_text();
     let message_rows = rows
         .iter()
+        // The dock divider is not the incoming card's own leading bar.
+        .filter_map(|row| row.split_once('│').map(|(_, chat)| chat))
         .filter(|row| row.contains(message))
         .collect::<Vec<_>>();
     anyhow::ensure!(

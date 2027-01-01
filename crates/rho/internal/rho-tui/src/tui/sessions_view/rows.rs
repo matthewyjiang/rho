@@ -168,12 +168,14 @@ impl Shown<'_> {
     fn add(&mut self, node: usize, depth: usize, starter_unfolded: bool) {
         let entry = &self.nodes[node];
         let unfolded = self.unfolded.contains(&entry.key);
-        let shows = depth == 0
-            || entry.talk.is_some()
-            || starter_unfolded
-            || entry.state == SessionState::NeedsYou
-            || self.kept == Some(&entry.key)
-            || (self.filtered && self.matches[node]);
+        let shows = if entry.talk.is_some() {
+            depth == 0 || self.matches[node]
+        } else {
+            starter_unfolded
+                || entry.state == SessionState::NeedsYou
+                || self.kept == Some(&entry.key)
+                || (self.filtered && self.matches[node])
+        };
         if shows {
             self.rows.push(Row {
                 node,
