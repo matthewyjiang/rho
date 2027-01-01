@@ -94,3 +94,48 @@ fn each_cold_page_matches_the_attached_turn_and_survives_a_changed_record() -> a
     assert_eq!(events[2..], expected[2..]);
     Ok(())
 }
+
+// Covers: a saved call with no result closes after the whole branch, not
+// before a later turn. Owner: saved transcript replay.
+#[test]
+fn unfinished_calls_close_after_the_last_group() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let session = Session::create_in_root(dir.path(), dir.path())?;
+    session.append_message(&Message::Assistant(vec![call_block("a")].into()))?;
+    session.append_message(&Message::assistant_text("later reply"))?;
+    let mut first = TreeReader::of(&session).feed_rows(/*after*/ None)?;
+    let tools = NoTools::new();
+    let mut full = SavedTranscript::default();
+    full.push(SavedTurn::capture(
+        &first.rows,
+        dir.path(),
+        tools.view(),
+        &mut CallIds::default(),
+    ));
+    let mut last = crate::session::tree::DisplayRows::default();
+    last.rows = first.rows.split_off(1);
+    last.final_group = true;
+    first.final_group = false;
+    let mut live = LiveEvents::new(dir.path(), tools.view(), /*configured_window*/ None);
+    let mut split = SavedTranscript::default();
+    for group in [first, last] {
+        split.push(
+            live.replay_saved(
+                &group,
+                dir.path(),
+                tools.view(),
+                &ReplayTools::new(tools.view()),
+            )
+            .unwrap(),
+        );
+    }
+    let expected: Vec<_> = full.events().map(|event| event.event).collect();
+    assert!(
+        matches!(expected.last(), Some(SessionEvent::ToolCall(update)) if update.status==Some(rho_protocol::ToolStatus::Failed))
+    );
+    for start in 0..expected.len() {
+        let page: Vec<_> = split.events_from(start).map(|event| event.event).collect();
+        assert_eq!(page, expected[start..]);
+    }
+    Ok(())
+}

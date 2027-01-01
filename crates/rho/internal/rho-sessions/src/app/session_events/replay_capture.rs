@@ -47,6 +47,7 @@ impl SavedTurn {
             ids,
             plan_entries(&tools.todo_state()),
             /*display*/ None,
+            &mut Vec::new(),
         )
     }
 
@@ -57,6 +58,7 @@ impl SavedTurn {
         ids: &mut CallIds,
         plan: Vec<PlanEntry>,
         display: Option<&DisplayRows>,
+        pending_closes: &mut Vec<super::ToolCallId>,
     ) -> Self {
         let mcp_tools = tools.mcp.clone();
         let mut results: HashMap<&str, VecDeque<&ProjectedMessage>> = HashMap::new();
@@ -127,7 +129,13 @@ impl SavedTurn {
                 });
             }
         }
-        replay.finish(&plan);
+        pending_closes.extend(replay.unfinished());
+        let closes = if display.is_none_or(|group| group.final_group) {
+            std::mem::take(pending_closes)
+        } else {
+            Vec::new()
+        };
+        replay.finish(&closes, &plan);
         count.take(replay.take_events());
         count.finished_calls.finish(&mut count.ready);
         count.send_ready();
@@ -162,6 +170,7 @@ impl SavedTurn {
             workspace: workspace.to_owned(),
             mcp_tools,
             calls: calls.opened,
+            closes,
             processes,
             plan,
             rendered: count.rendered,

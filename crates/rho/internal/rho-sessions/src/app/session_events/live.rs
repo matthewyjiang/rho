@@ -134,6 +134,7 @@ pub struct LiveEvents {
     call_ids: CallIds,
     /// Wire ids of the calls [`Self::replay`] opened.
     replayed_ids: CallIds,
+    pending_closes: Vec<ToolCallId>,
     /// How many of the session's saved display rows [`Self::replay`] has
     /// replayed.
     replayed_rows: usize,
@@ -253,6 +254,7 @@ impl LiveEvents {
             used_tokens: None,
             call_ids: CallIds::default(),
             replayed_ids: CallIds::default(),
+            pending_closes: Vec::new(),
             replayed_rows: 0,
             replayed_through: None,
             compaction: None,

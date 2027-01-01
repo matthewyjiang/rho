@@ -120,7 +120,7 @@ impl Iterator for TurnEvents {
                     self.row += 1;
                 }
                 None if !self.finished => {
-                    self.replay.finish(&self.turn.plan);
+                    self.replay.finish(&self.turn.closes, &self.turn.plan);
                     self.finished = true;
                 }
                 None => {

@@ -94,6 +94,7 @@ pub struct SavedTurn {
     mcp_tools: McpToolNames,
     /// Each call the rows open, in the order replay opens them.
     calls: Vec<OpenedCall>,
+    closes: Vec<ToolCallId>,
     /// The session's background processes, which each replay asks whether
     /// a call's process still runs.
     processes: Option<ProcessManager>,
@@ -562,19 +563,24 @@ impl Replay {
         self.events.push(event);
     }
 
-    /// Ends the replay: closes the calls the rows left open, in the order
-    /// they opened, then sends `plan` when it has entries.
-    fn finish(&mut self, plan: &[PlanEntry]) {
+    /// A group boundary is not the end of replay. Only the last group
+    /// closes the calls left open, in the order they opened.
+    fn unfinished(&mut self) -> impl Iterator<Item = ToolCallId> {
         let mut unfinished: Vec<_> = std::mem::take(&mut self.calls)
             .into_values()
             .filter(|call| call.status == ToolStatus::InProgress)
             .collect();
         unfinished.sort_by_key(|call| call.opened_at);
-        self.events.extend(
-            unfinished
-                .into_iter()
-                .map(|call| FeedEvent::from(call.closed())),
-        );
+        unfinished.into_iter().map(|call| call.id)
+    }
+
+    fn finish(&mut self, closes: &[ToolCallId], plan: &[PlanEntry]) {
+        self.events.extend(closes.iter().map(|id| {
+            FeedEvent::from(WireEvent::tool_call(status_update(
+                id.clone(),
+                Some(ToolStatus::Failed),
+            )))
+        }));
         if !plan.is_empty() {
             self.events.push(
                 WireEvent::Plan {

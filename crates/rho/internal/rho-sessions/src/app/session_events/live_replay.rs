@@ -45,6 +45,7 @@ impl LiveEvents {
         self.replayed_rows = 0;
         self.replayed_through = None;
         self.replayed_ids = Default::default();
+        self.pending_closes.clear();
         // Numbered again from the rows replayed next, as a fresh mapper's.
         self.call_ids = Default::default();
     }
@@ -92,6 +93,7 @@ impl LiveEvents {
                 Vec::new()
             },
             Some(display),
+            &mut self.pending_closes,
         ))
     }
 
@@ -106,6 +108,7 @@ impl LiveEvents {
             &mut self.replayed_ids,
             Vec::new(),
             Some(display),
+            &mut self.pending_closes,
         )
     }
 }
