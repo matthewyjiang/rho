@@ -261,7 +261,8 @@ async fn user_inventory_survives_a_missing_workspace() {
 
 // Covers: a user symlink to a non-Unicode path breaks the entire JSON response.
 // Owner: extension inventory on the wire.
-#[cfg(unix)]
+// macOS file systems refuse such a name.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[tokio::test]
 async fn a_non_unicode_target_does_not_break_the_inventory() {
     use rho_protocol::{methods::ExtensionsList, ExtensionsListParams};
