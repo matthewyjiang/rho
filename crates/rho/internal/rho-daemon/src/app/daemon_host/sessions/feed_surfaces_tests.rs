@@ -606,3 +606,189 @@ fn a_surface_whose_data_nests_too_deep_is_not_sent_whole() {
         assert_eq!(creates, whole, "{levels} levels of {value}");
     }
 }
+
+// Covers: a reconnect loses a form outside the original window, or rebuilding
+// every form wipes an unsent edit in one the client still holds.
+// Owner: daemon session attach and replay.
+#[tokio::test]
+async fn resuming_rebuilds_only_missing_surfaces() {
+    use crate::app::daemon_host::{
+        sessions::{
+            handoff_test_support::sessions_in,
+            test_connection::connected,
+            test_sessions::{load, Load, TEST_BUDGET},
+        },
+        wire::session_to_wire,
+    };
+    use rho_a2ui::Pointer;
+    use rho_protocol::methods::SessionAttachQueried;
+
+    const FORM: &str = r#"root = Column([TextField("Name", $/name), Text($/status)])
+$/status = "before""#;
+    async fn receive(
+        events: &mut wire::Notifications,
+        count: u64,
+    ) -> Vec<wire::SessionEventEnvelope> {
+        let mut got = Vec::new();
+        for _ in 0..count {
+            let Some(wire::DaemonNotification::SessionEventEnvelope(event)) = events.recv().await
+            else {
+                panic!("expected a session event")
+            };
+            got.push(event);
+        }
+        got
+    }
+    enum Delivery {
+        Repeated,
+        Evicted,
+        Live,
+        Buffered,
+        Saved,
+    }
+    let check = async |delivery: Delivery| {
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let sessions = sessions_in(&home);
+        let session = load(&sessions, &root, Load::Saved).await;
+        let mut branch = Branch::new();
+        if !matches!(delivery, Delivery::Repeated | Delivery::Evicted) {
+            session
+                .feed
+                .end_turn(branch.save(&[("missing", FORM)], Caller::Model));
+        }
+        session
+            .feed
+            .end_turn(branch.save(&[("held", FORM)], Caller::Model));
+        let mut close = None;
+        if matches!(delivery, Delivery::Repeated | Delivery::Evicted) {
+            let [open, result] = live(&branch.host, "open", ("missing", FORM));
+            session.feed.publish([open]);
+            if matches!(delivery, Delivery::Repeated) {
+                close = Some(result);
+            } else {
+                session.feed.publish([result]);
+            }
+        }
+        session
+            .feed
+            .publish([super::super::tests::notice("connected")]);
+        let mut query = wire::SessionAttachQuery::new(wire::SessionAttachParams {
+            session: session_to_wire(session.id.clone()),
+            environment: Default::default(),
+            setup: Default::default(),
+            after: None,
+        })
+        .with_window(wire::ReplayWindow::new(1));
+        let (client, mut events) = connected(&sessions).await;
+        let first = client
+            .request::<SessionAttachQueried>(&query)
+            .await
+            .unwrap()
+            .response;
+        let initial = receive(&mut events, first.replay_events).await;
+        drop((client, events));
+        let mut ui = MessageProcessor::new(Validation::Check(ValidationConfig::STRICT));
+        ui.add_catalog(Catalog::basic().clone(), Functions::basic())
+            .unwrap();
+        let mut seen = std::collections::HashSet::new();
+        let mut apply = |ui: &mut MessageProcessor, events: &[wire::SessionEventEnvelope]| {
+            for (id, _, messages) in events.iter().filter_map(|event| shown(&event.params.event)) {
+                if seen.insert(id.clone()) {
+                    let processed = ui.process(&Value::Array(messages.clone()));
+                    let errors: Vec<_> = processed.errors().collect();
+                    assert!(errors.is_empty(), "{errors:?}");
+                }
+            }
+        };
+        apply(&mut ui, &initial);
+        if matches!(delivery, Delivery::Repeated | Delivery::Evicted) {
+            // The client kept its cursor but discarded the live form.
+            assert!(ui.surface("missing").is_some());
+            let _ = ui.process(&json!({"version":rho_a2ui::PROTOCOL_VERSION, "deleteSurface":{"surfaceId":"missing"}}));
+        }
+        assert!(ui.surface("missing").is_none());
+        let name = Pointer::parse("/name").unwrap();
+        ui.surface_mut("held")
+            .unwrap()
+            .set_data(&name, json!("draft"))
+            .unwrap();
+        let cursor = initial.last().unwrap();
+        let updates = [
+            ("missing", r#"$/status = "after""#),
+            ("held", r#"$/status = "after""#),
+        ];
+        let host = branch.host.clone();
+        let publish = || {
+            let events = updates
+                .into_iter()
+                .flat_map(|call| live(&host, &format!("update-{}", call.0), call))
+                .collect::<Vec<_>>();
+            let count = events.len() as u64;
+            session.feed.publish(events);
+            count
+        };
+        match delivery {
+            Delivery::Saved => {
+                query.window = None;
+                query.after_entry = cursor.after_entry.clone();
+                session.feed.end_turn(branch.save(&updates, Caller::Model));
+            }
+            Delivery::Repeated | Delivery::Evicted | Delivery::Buffered | Delivery::Live => {
+                query.params.after = Some(wire::Cursor {
+                    stream: first.stream,
+                    seq: cursor.params.seq,
+                });
+                if matches!(delivery, Delivery::Buffered) {
+                    publish();
+                }
+            }
+        }
+        query = query.with_known_surfaces(ui.surfaces().map(|surface| surface.id().to_owned()));
+        let (client, mut events) = connected(&sessions).await;
+        let resumed = client
+            .request::<SessionAttachQueried>(&query)
+            .await
+            .unwrap()
+            .response;
+        assert_eq!(resumed.replay, wire::Replay::Tail);
+        let mut count = resumed.replay_events;
+        if let Some(result) = close {
+            session.feed.publish([result]);
+            count += 1;
+        }
+        if matches!(delivery, Delivery::Evicted) {
+            // Simulate eviction without sending a buffer's worth of filler over the wire.
+            session.feed.state().buffer = Default::default();
+        }
+        if matches!(
+            delivery,
+            Delivery::Repeated | Delivery::Evicted | Delivery::Live
+        ) {
+            count += publish();
+        }
+        apply(&mut ui, &receive(&mut events, count).await);
+        let status = Pointer::parse("/status").unwrap();
+        for id in ["missing", "held"] {
+            assert_eq!(
+                ui.surface(id).unwrap().data().get(&status),
+                Some(&json!("after"))
+            );
+        }
+        assert_eq!(
+            ui.surface("held").unwrap().data().get(&name),
+            Some(&json!("draft"))
+        );
+    };
+    for delivery in [
+        Delivery::Repeated,
+        Delivery::Evicted,
+        Delivery::Live,
+        Delivery::Buffered,
+        Delivery::Saved,
+    ] {
+        tokio::time::timeout(TEST_BUDGET, check(delivery))
+            .await
+            .unwrap();
+    }
+}

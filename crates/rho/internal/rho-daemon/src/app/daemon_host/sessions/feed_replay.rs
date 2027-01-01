@@ -18,6 +18,8 @@
 //! shows the surface in, beyond the window's budget. A surface it shows in
 //! none is owed to the client with a later live call ([`OwedSurfaces`]).
 
+use std::collections::BTreeSet;
+
 use rho_protocol::{self as wire, Cursor, EntryId, Replay, Seq, StreamEvent};
 
 use super::{subscribers::within_message, FeedState, ResumeFrom, TURN_START_EVICTED};
@@ -66,7 +68,7 @@ impl ReplayedFrom {
 pub(super) struct Replayed {
     pub(super) from: ReplayedFrom,
     pub(super) events: ReplayEvents,
-    /// The surfaces a window left out of the events.
+    /// The surfaces a window left out or a resuming client still lacks.
     pub(super) owed: OwedSurfaces,
 }
 
@@ -83,7 +85,15 @@ impl FeedState {
         let mut owed = OwedSurfaces::default();
         let (from, events, buffered, stamps) =
             if let Some(cursor) = resume.after.filter(|cursor| self.resumes(cursor)) {
-                let tail = self.buffered_after(cursor.seq);
+                if let Some(known) = resume.known_surfaces {
+                    owed = self.transcript.owed_surfaces(self.transcript.len(), known);
+                    let prefix = self
+                        .buffer
+                        .events()
+                        .take_while(|event| event.seq <= cursor.seq);
+                    owed.include_prefix(prefix, self.turn_start, known);
+                }
+                let tail = self.buffered_after(cursor.seq, &mut owed);
                 let events = ReplayEvents {
                     len: tail.len(),
                     events: Box::new(tail.into_iter()),
@@ -107,20 +117,26 @@ impl FeedState {
                     Some((entry, start)) => (ReplayedFrom::Entry(entry.clone()), start),
                     None => (ReplayedFrom::Reset { earlier }, window_start),
                 };
-                let (events, stamps) = match &from {
-                    ReplayedFrom::Reset { earlier: Some(_) } => {
-                        let (events, stamps, left_out) = self.cut_events(start);
-                        owed = left_out;
-                        (events, stamps)
-                    }
-                    ReplayedFrom::Reset { earlier: None }
-                    | ReplayedFrom::Entry(_)
-                    | ReplayedFrom::Cursor => self.saved_events(
-                        start,
-                        self.transcript.events_from(start),
-                        self.buffered_after(self.turn_start),
-                    ),
+                let known = match &from {
+                    ReplayedFrom::Reset { earlier: Some(_) } => Some(BTreeSet::new()),
+                    ReplayedFrom::Entry(_) => resume.known_surfaces.cloned(),
+                    ReplayedFrom::Reset { earlier: None } | ReplayedFrom::Cursor => None,
                 };
+                let mut surfaces = known.map(|known| {
+                    owed = self.transcript.owed_surfaces(start, &known);
+                    self.transcript.surfaces().replay_except(known)
+                });
+                let transcript = self.transcript.events_from(start).map(move |mut event| {
+                    let whole = surfaces
+                        .as_mut()
+                        .and_then(|surfaces| surfaces.complete(&event.event));
+                    if let Some(whole) = whole.and_then(within_message) {
+                        event.event = whole;
+                    }
+                    event
+                });
+                let tail = self.buffered_after(self.turn_start, &mut owed);
+                let (events, stamps) = self.saved_events(start, transcript, tail);
                 (from, events, self.turn_start, stamps)
             };
         // A replay whose last event is the activity event says the level
@@ -182,38 +198,22 @@ impl FeedState {
             && self.buffer.covers(cursor.seq, self.last)
     }
 
-    fn buffered_after(&self, seq: Seq) -> Vec<StreamEvent> {
-        self.buffer
+    fn buffered_after(&self, seq: Seq, owed: &mut OwedSurfaces) -> Vec<StreamEvent> {
+        let mut tail: Vec<_> = self
+            .buffer
             .events()
             .filter(|event| event.seq > seq)
             .cloned()
-            .collect()
-    }
-
-    /// [`Self::saved_events`] for a client a window cuts off from the
-    /// transcript's events before `from`: the first call that shows it a
-    /// surface carries the surface whole. Also the surfaces no call here
-    /// shows, for the live events to bring.
-    fn cut_events(&self, from: usize) -> (ReplayEvents, Vec<Boundary>, OwedSurfaces) {
-        let saved = self.transcript.surfaces();
-        let mut owed = self.transcript.owed_surfaces(from);
-        let mut tail = self.buffered_after(self.turn_start);
-        for event in &mut tail {
-            let whole = owed.replayed(&event.event, &saved);
-            if let Some(whole) = whole.and_then(within_message) {
-                event.event = whole;
+            .collect();
+        if !owed.is_empty() {
+            let saved = self.transcript.surfaces();
+            for event in &mut tail {
+                if let Some(whole) = owed.replayed(&event.event, &saved).and_then(within_message) {
+                    event.event = whole;
+                }
             }
         }
-        let mut surfaces = saved.replay();
-        let transcript = self.transcript.events_from(from).map(move |mut event| {
-            let whole = surfaces.complete(&event.event).and_then(within_message);
-            if let Some(whole) = whole {
-                event.event = whole;
-            }
-            event
-        });
-        let (events, stamps) = self.saved_events(from, transcript, tail);
-        (events, stamps, owed)
+        tail
     }
 
     /// The agent, what the sessions this one starts open with, what runs

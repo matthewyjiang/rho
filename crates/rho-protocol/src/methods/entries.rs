@@ -26,7 +26,7 @@
 //! resumed tail, a windowed reset's saved conversation, or a history page,
 //! stamps its first event with that entry.
 
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -100,7 +100,7 @@ impl ReplayWindow {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+/// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
 ///
 /// `SessionAttachParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -131,6 +131,12 @@ pub struct SessionAttachQuery {
     /// an agent runtime ran, which saves no entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<ReplayWindow>,
+    /// IDs of the surfaces this client still has for this session, not every
+    /// surface it has seen. On a resume the first update to a missing surface
+    /// carries it whole. An empty list means none; omit to receive updates
+    /// unchanged. Resets and older daemons ignore this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_surfaces: Option<BTreeSet<String>>,
     /// Leaves large tool output out of the replay and the live events that
     /// follow, for [`super::SESSION_TOOL_OUTPUT`] to fetch
     /// ([`super::ToolOutputDeferral`]); absent, every item comes whole. It
@@ -158,6 +164,7 @@ impl SessionAttachQuery {
             params,
             after_entry: None,
             window: None,
+            known_surfaces: None,
             defer_tool_output: None,
             unattended: false,
         }
@@ -172,6 +179,12 @@ impl SessionAttachQuery {
     /// Resumes after `entry` when the seq cursor cannot.
     pub fn with_after_entry(mut self, entry: EntryId) -> Self {
         self.after_entry = Some(entry);
+        self
+    }
+
+    /// Reports just the surface IDs the client retains on a resume.
+    pub fn with_known_surfaces(mut self, ids: impl IntoIterator<Item = String>) -> Self {
+        self.known_surfaces = Some(ids.into_iter().collect());
         self
     }
 
@@ -190,14 +203,14 @@ impl SessionAttachQuery {
 }
 
 /// What [`super::SESSION_OBSERVE`] reads: [`SessionObserveParams`], flat,
-/// with [`SessionAttachQuery`]'s `after_entry`, `window` and
+/// with [`SessionAttachQuery`]'s `after_entry`, `window`, `known_surfaces` and
 /// `defer_tool_output` beside it. A
 /// session observed unloaded has no stream, so it resumes from an entry
 /// alone, and resets without one.
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+/// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
 ///
 /// `SessionObserveParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -214,6 +227,9 @@ pub struct SessionObserveQuery {
     /// As [`SessionAttachQuery::window`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<ReplayWindow>,
+    /// As [`SessionAttachQuery::known_surfaces`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_surfaces: Option<BTreeSet<String>>,
     /// As [`SessionAttachQuery::defer_tool_output`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defer_tool_output: Option<super::ToolOutputDeferral>,
@@ -232,6 +248,7 @@ impl SessionObserveQuery {
             params,
             after_entry: None,
             window: None,
+            known_surfaces: None,
             defer_tool_output: None,
         }
     }
@@ -239,6 +256,12 @@ impl SessionObserveQuery {
     /// Resumes after `entry` when the seq cursor cannot.
     pub fn with_after_entry(mut self, entry: EntryId) -> Self {
         self.after_entry = Some(entry);
+        self
+    }
+
+    /// Reports just the surface IDs the client retains on a resume.
+    pub fn with_known_surfaces(mut self, ids: impl IntoIterator<Item = String>) -> Self {
+        self.known_surfaces = Some(ids.into_iter().collect());
         self
     }
 
@@ -263,7 +286,7 @@ impl SessionObserveQuery {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+/// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
 ///
 /// `SessionAttachResponse` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema

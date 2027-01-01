@@ -30,6 +30,7 @@ impl Sessions {
         let SessionAttachQuery {
             params,
             after_entry,
+            known_surfaces,
             window,
             defer_tool_output,
             unattended,
@@ -81,6 +82,7 @@ impl Sessions {
                         ResumeFrom {
                             after: params.after.as_ref(),
                             entry: after_entry.as_ref(),
+                            known_surfaces: known_surfaces.as_ref(),
                             window,
                             deferral: defer_tool_output,
                         },

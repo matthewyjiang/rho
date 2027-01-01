@@ -9,12 +9,13 @@
 //! replay ([`OwedSurfaces`]).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 
 use rho_protocol::{
-    SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolContent, ToolStatus,
+    Seq, SessionEvent as WireEvent, StreamEvent, ToolCallId, ToolCallUpdate, ToolContent,
+    ToolStatus,
 };
 use serde_json::Value;
 
@@ -28,6 +29,7 @@ pub struct SavedSurfaces(Arc<[Arc<SavedTurn>]>);
 /// Makes the surfaces of one replay's saved events whole, in order.
 pub struct WholeSurfaces {
     saved: SavedSurfaces,
+    known: BTreeSet<String>,
     /// The first call the replay showed each surface in, by surface.
     first: HashMap<String, FirstCall>,
 }
@@ -39,16 +41,26 @@ struct FirstCall {
     messages: Option<Vec<Value>>,
 }
 
-/// The surfaces an attached client was not shown, as a window cut them off,
+/// The surfaces a window omitted or a resuming client still lacks,
 /// each owed to it whole with the first live call that shows it.
 ///
 /// Empty for any other client, and it only ever empties.
 #[derive(Debug, Default)]
 pub struct OwedSurfaces {
-    owed: HashSet<String>,
-    /// The calls under way that carry a surface whole, and the messages
-    /// their later events repeat.
-    running: HashMap<ToolCallId, Vec<Value>>,
+    owed: HashMap<String, Option<LivePrefix>>,
+    /// Repeat a whole surface through the end of its call. `None` marks a
+    /// call shown before the cursor: clients ignore its duplicate messages,
+    /// so its result must not consume what the next distinct call owes.
+    running: HashMap<ToolCallId, Option<Vec<Value>>>,
+}
+
+/// The unsaved part of a missing surface at resume, which the live buffer
+/// may evict before the next update. If a save has caught up by then, read
+/// the saved part only up to `first`.
+#[derive(Debug)]
+struct LivePrefix {
+    first: ToolCallId,
+    messages: Vec<Value>,
 }
 
 /// Where a replay's events last show each surface, by surface.
@@ -129,12 +141,13 @@ impl SavedTranscript {
 
     /// The surfaces the session has that no event from the `from`th on
     /// shows, for a client whose replay starts there.
-    pub fn owed_surfaces(&self, from: usize) -> OwedSurfaces {
+    pub fn owed_surfaces(&self, from: usize, known: &BTreeSet<String>) -> OwedSurfaces {
         let owed = self.surfaces.last.iter();
-        let owed = owed.filter(|(_, last)| last.index < from && !last.deleted);
+        let owed =
+            owed.filter(|(id, last)| last.index < from && !last.deleted && !known.contains(*id));
         OwedSurfaces {
-            owed: owed.map(|(surface, _)| surface.clone()).collect(),
-            running: HashMap::new(),
+            owed: owed.map(|(surface, _)| (surface.clone(), None)).collect(),
+            ..OwedSurfaces::default()
         }
     }
 }
@@ -187,11 +200,14 @@ impl WholeSurfaces {
     /// goes as it is.
     pub fn complete(&mut self, event: &WireEvent) -> Option<WireEvent> {
         let shown = Shown::of(event)?;
+        if self.known.contains(shown.surface) {
+            return None;
+        }
         let call = &shown.update.id;
         if !self.first.contains_key(shown.surface) {
             let first = FirstCall {
                 call: call.clone(),
-                messages: self.saved.whole_after(&shown),
+                messages: self.saved.whole_after(&shown, None),
             };
             self.first.insert(shown.surface.to_owned(), first);
         }
@@ -202,10 +218,52 @@ impl WholeSurfaces {
 }
 
 impl OwedSurfaces {
+    /// A result after the cursor can repeat an open before it, even when
+    /// both have since been saved. Only unsaved messages need a copy.
+    pub fn include_prefix<'a>(
+        &mut self,
+        prefix: impl Iterator<Item = &'a StreamEvent>,
+        saved_through: Seq,
+        known: &BTreeSet<String>,
+    ) {
+        let mut seen = HashSet::new();
+        for event in prefix {
+            let Some(shown) = Shown::of(&event.event) else {
+                continue;
+            };
+            if known.contains(shown.surface) {
+                continue;
+            }
+            let id = &shown.update.id;
+            if finished(shown.update) {
+                self.running.remove(id);
+            } else {
+                self.running.insert(id.clone(), None);
+            }
+            if event.seq <= saved_through || !seen.insert(id) {
+                continue;
+            }
+            if shown.messages.last().is_some_and(deletes) {
+                self.owed.remove(shown.surface);
+                continue;
+            }
+            let prior = self.owed.entry(shown.surface.to_owned()).or_default();
+            let prefix = prior.get_or_insert_with(|| LivePrefix {
+                first: id.clone(),
+                messages: Vec::new(),
+            });
+            prefix.messages.extend_from_slice(shown.messages);
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.owed.is_empty() && self.running.is_empty()
+    }
+
     /// `event`, the next of the turn under way that the client's replay
     /// ends with, as [`WholeSurfaces::complete`] sends a saved one.
     pub fn replayed(&mut self, event: &WireEvent, saved: &SavedSurfaces) -> Option<WireEvent> {
-        self.take(event, |shown| saved.whole_after(shown))
+        self.take(event, |shown, prefix| saved.whole_after(shown, prefix))
     }
 
     /// `event`, the next live one, with its surface whole if the client is
@@ -216,8 +274,8 @@ impl OwedSurfaces {
         event: &WireEvent,
         saved: impl FnOnce() -> SavedSurfaces,
     ) -> Option<WireEvent> {
-        self.take(event, |shown| {
-            let mut whole = saved().whole_after(shown)?;
+        self.take(event, |shown, prefix| {
+            let mut whole = saved().whole_after(shown, prefix)?;
             if whole.first().is_some_and(creates) {
                 whole.insert(0, deletion(shown.surface));
             }
@@ -228,39 +286,54 @@ impl OwedSurfaces {
     fn take(
         &mut self,
         event: &WireEvent,
-        whole: impl FnOnce(&Shown<'_>) -> Option<Vec<Value>>,
+        whole: impl FnOnce(&Shown<'_>, Option<&LivePrefix>) -> Option<Vec<Value>>,
     ) -> Option<WireEvent> {
-        if self.owed.is_empty() && self.running.is_empty() {
+        if self.is_empty() {
             return None;
         }
         let WireEvent::ToolCall(update) = event else {
             return None;
         };
         let shown = Shown::of(event);
-        if let Some(shown) = &shown {
-            if self.owed.remove(shown.surface) {
-                if let Some(whole) = whole(shown) {
-                    self.running.insert(update.id.clone(), whole);
-                }
+        if let Some(first) = shown
+            .as_ref()
+            .filter(|_| !self.running.contains_key(&update.id))
+        {
+            let messages = self
+                .owed
+                .remove(first.surface)
+                .and_then(|prefix| whole(first, prefix.as_ref()));
+            if let Some(messages) = messages {
+                self.running.insert(update.id.clone(), Some(messages));
             }
         }
         let sent = shown
-            .zip(self.running.get(&update.id))
+            .zip(self.running.get(&update.id).and_then(Option::as_ref))
             .map(|(shown, messages)| shown.carrying(messages));
-        if matches!(
-            update.status,
-            Some(ToolStatus::Completed | ToolStatus::Failed | ToolStatus::Cancelled)
-        ) {
+        if finished(update) {
             self.running.remove(&update.id);
         }
         sent
     }
 }
 
+fn finished(update: &ToolCallUpdate) -> bool {
+    matches!(
+        update.status,
+        Some(ToolStatus::Completed | ToolStatus::Failed | ToolStatus::Cancelled)
+    )
+}
+
 impl SavedSurfaces {
     /// For one replay, which starts anywhere in the transcript.
     pub fn replay(&self) -> WholeSurfaces {
+        self.replay_except(BTreeSet::new())
+    }
+
+    /// Keep changes to a surface the client holds, including unsent text.
+    pub fn replay_except(&self, known: BTreeSet<String>) -> WholeSurfaces {
         WholeSurfaces {
+            known,
             saved: self.clone(),
             first: HashMap::new(),
         }
@@ -270,8 +343,8 @@ impl SavedSurfaces {
     /// call: only its deletion when the call left none. `None` when the
     /// call's own messages start it anew, nothing before them made it, or it
     /// does not fit a message, as [`whole_surface`] says.
-    fn whole_after(&self, shown: &Shown<'_>) -> Option<Vec<Value>> {
-        let call = &shown.update.id;
+    fn whole_after(&self, shown: &Shown<'_>, prefix: Option<&LivePrefix>) -> Option<Vec<Value>> {
+        let call = prefix.map_or(&shown.update.id, |prefix| &prefix.first);
         if shown
             .messages
             .first()
@@ -291,9 +364,11 @@ impl SavedSurfaces {
         let saved = calls.clone().position(|saved| saved.call == call.as_str());
         let before = saved.map_or(0, |at| at + 1);
         let mut shaped = vec![shown.messages];
-        for earlier in calls.skip(before) {
-            shaped.push(earlier.messages);
-            if earlier.messages.iter().any(creates) {
+        let pending = prefix.map(|prefix| prefix.messages.as_slice());
+        let saved = calls.skip(before).map(|call| call.messages);
+        for earlier in pending.into_iter().chain(saved) {
+            shaped.push(earlier);
+            if earlier.iter().any(creates) {
                 return whole_surface(shown.surface, shaped.into_iter().rev().flatten());
             }
         }
