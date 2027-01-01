@@ -496,10 +496,9 @@ impl WorkflowRunTracker {
     /// Status can arrive before the driver publishes its result. Only the
     /// driver retires its cancellation token and declares the drive finished.
     pub(crate) fn observe_terminal(&self, run: &StoredRun) {
-        if !matches!(
-            run.state.state.lifecycle,
-            RunLifecycle::Completed | RunLifecycle::NeedsRecovery
-        ) {
+        // Confirmed recovery can journal NeedsRecovery before returning to
+        // Running. If the driver stops there it reports a separate error.
+        if run.state.state.lifecycle != RunLifecycle::Completed {
             return;
         }
         let _delivery = crate::app::notification_delivery::lock();

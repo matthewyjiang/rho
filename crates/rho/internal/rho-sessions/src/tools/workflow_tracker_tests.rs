@@ -340,20 +340,19 @@ fn recovery_progress_does_not_acknowledge_the_final_result() {
     run.state.last_event_sequence += 1;
     tracker.observe_terminal(&run);
     let interruption = run.clone();
-    run.state.last_event_sequence += 1;
-    run.state.state.lifecycle = RunLifecycle::Running;
-    run.state.last_event_sequence += 1;
-    run.state
+    // Running, scope finished, then completed.
+    run.state.last_event_sequence += 3;
+    run.state.state.lifecycle = RunLifecycle::Completed;
+    let root = run
+        .state
         .state
         .scopes
         .get_mut(&ScopeInstanceId::ROOT)
-        .unwrap()
-        .result = Some(ScopeResult {
+        .unwrap();
+    root.result = Some(ScopeResult {
         outcome: WorkflowOutcome::Success,
         outputs: Default::default(),
     });
-    run.state.last_event_sequence += 1;
-    run.state.state.lifecycle = RunLifecycle::Completed;
     tracker.mark_finished_from_stored(&run);
     tracker.observe_terminal(&interruption);
     let notices = tracker.take_notifications("parent");
