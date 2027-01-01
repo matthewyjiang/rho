@@ -48,11 +48,9 @@ pub(crate) static AUTHORING_SKILL: LazyLock<String> = LazyLock::new(|| {
 });
 
 pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Option<Arc<dyn CommandHooks>> {
-    let roots =
-        rho_other_agents::paths::rho_dir().and_then(|home| inventory::Roots::new(&home, Some(cwd)));
-    match roots {
-        Ok(roots) => Some(Arc::new(Extensions {
-            files: inventory::Active::new(roots),
+    match rho_other_agents::paths::rho_dir() {
+        Ok(home) => Some(Arc::new(Extensions {
+            files: inventory::Active::new(&home, cwd),
             secrets,
         })),
         Err(error) => {

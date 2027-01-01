@@ -10,7 +10,7 @@ use std::{
     fs,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,14 +159,18 @@ pub(super) fn parse(path: &Path, source: String) -> Result<(AstModule, Definitio
 }
 
 pub(super) struct Active {
-    roots: Roots,
+    home: PathBuf,
+    cwd: PathBuf,
+    roots: OnceLock<Roots>,
     selection: Mutex<BTreeMap<String, Arc<Source>>>,
 }
 
 impl Active {
-    pub fn new(roots: Roots) -> Arc<Self> {
+    pub fn new(home: &Path, cwd: &Path) -> Arc<Self> {
         Arc::new(Self {
-            roots,
+            home: home.to_owned(),
+            cwd: cwd.to_owned(),
+            roots: OnceLock::new(),
             selection: Mutex::default(),
         })
     }
@@ -174,7 +178,16 @@ impl Active {
     /// Recheck membership on each command: folder contents and symlink targets
     /// can change without touching the install directory's timestamp.
     pub fn current(&self) -> Result<Vec<Arc<Source>>> {
-        let entries = self.roots.candidates()?;
+        // Pin only successful lookups so a repaired home works on the next command.
+        let roots = match self.roots.get() {
+            Some(roots) => roots,
+            None => {
+                let roots = Roots::new(&self.home, Some(&self.cwd))
+                    .with_context(|| self.home.display().to_string())?;
+                self.roots.get_or_init(|| roots)
+            }
+        };
+        let entries = roots.candidates()?;
         let mut previous = self
             .selection
             .lock()

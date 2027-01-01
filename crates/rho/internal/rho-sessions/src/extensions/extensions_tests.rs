@@ -12,10 +12,6 @@ use std::fs;
 
 const HEADER: &str = "extension(name='demo', api='experimental-1', version='1')\n";
 
-fn active(home: &Path, cwd: &Path) -> Arc<inventory::Active> {
-    inventory::Active::new(inventory::Roots::new(home, Some(cwd)).unwrap())
-}
-
 pub(crate) fn hooks(home: &Path, body: &str) -> Arc<dyn CommandHooks> {
     let home = home.canonicalize().unwrap();
     let dir = home.join("extensions");
@@ -24,7 +20,7 @@ pub(crate) fn hooks(home: &Path, body: &str) -> Arc<dyn CommandHooks> {
     let entries = inventory::inspect(&home, Some(&home)).unwrap();
     set_enabled(&entries[0], /*enabled*/ true).unwrap();
     Arc::new(Extensions {
-        files: active(&home, &home),
+        files: inventory::Active::new(&home, &home),
         secrets: Default::default(),
     })
 }
@@ -54,13 +50,16 @@ async fn project_grants_bind_path_and_bytes_and_never_run_during_inspection() {
     assert!(set_enabled(&reviewed, /*enabled*/ true).is_err());
     fs::write(&reviewed.path, &body).unwrap();
     set_enabled(&reviewed, /*enabled*/ true).unwrap();
-    assert!(active(&home, &other).current().unwrap().is_empty());
+    assert!(inventory::Active::new(&home, &other)
+        .current()
+        .unwrap()
+        .is_empty());
     let host = ToolHost::builder()
         .workspace(Workspace::new(&project).unwrap())
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: active(&home, &project),
+                files: inventory::Active::new(&home, &project),
                 secrets: Default::default(),
             },
         ))))
@@ -216,7 +215,7 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: active(&home, &home),
+                files: inventory::Active::new(&home, &home),
                 secrets: Default::default(),
             },
         ))))
@@ -373,7 +372,7 @@ def after_command(cmd,result):
     )
     .unwrap();
     let hooks = Extensions {
-        files: active(&home, &home),
+        files: inventory::Active::new(&home, &home),
         secrets: environment.secrets_view().filter(),
     };
     let host = ToolHost::builder()
@@ -434,7 +433,7 @@ exit 3
         .collect(),
     };
     let hooks = Extensions {
-        files: active(&home, &cwd),
+        files: inventory::Active::new(&home, &cwd),
         secrets: Default::default(),
     };
     let host = ToolHost::builder()
@@ -592,7 +591,7 @@ def after_command(cmd, result):
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: active(&home, &home),
+                files: inventory::Active::new(&home, &home),
                 secrets: Default::default(),
             },
         ))))
@@ -806,15 +805,18 @@ async fn session_answers_cover_only_the_same_asking_guards() {
 #[tokio::test]
 async fn only_possible_guards_block_commands_when_inventory_is_unreadable() {
     let root = tempfile::tempdir().unwrap();
-    let home = root.path().canonicalize().unwrap();
+    let cwd = root.path().canonicalize().unwrap();
+    let parent = cwd.join("config");
+    let home = parent.join("home");
+    fs::write(&parent, "not a directory").unwrap();
     let scripts = home.join("extensions");
     let grants = home.join("extension-grants/user");
     let host = ToolHost::builder()
-        .workspace(Workspace::new(&home).unwrap())
+        .workspace(Workspace::new(&cwd).unwrap())
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: active(&home, &home),
+                files: inventory::Active::new(&home, &cwd),
                 secrets: Default::default(),
             },
         ))))
@@ -826,6 +828,10 @@ async fn only_possible_guards_block_commands_when_inventory_is_unreadable() {
             json!({"command":"printf x >> ran"}),
         ))
     };
+    let error = call().await.unwrap_err().to_string();
+    assert!(error.contains(home.to_str().unwrap()), "{error}");
+    fs::remove_file(&parent).unwrap();
+    fs::create_dir_all(&home).unwrap();
     fs::write(&scripts, "not a directory").unwrap();
     call().await.unwrap();
     fs::remove_file(&scripts).unwrap();
@@ -841,7 +847,7 @@ async fn only_possible_guards_block_commands_when_inventory_is_unreadable() {
     fs::write(&grants, "not a directory").unwrap();
     let error = call().await.unwrap_err().to_string();
     assert!(error.contains(grants.to_str().unwrap()), "{error}");
-    assert_eq!(fs::read_to_string(home.join("ran")).unwrap(), "xx");
+    assert_eq!(fs::read_to_string(cwd.join("ran")).unwrap(), "xx");
 }
 
 // Covers: a pre-guard CLI approved the bytes but never showed the guard permission.
