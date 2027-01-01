@@ -157,7 +157,7 @@ fn saved(models: usize) -> wire::ModelRefreshOutcome {
 /// quote the URL, where a key can sit percent-encoded beyond redaction's
 /// reach (#1662, as `credential_writes` checks a key); and a fixed phrase
 /// for an answer rho couldn't read, whose text may quote it.
-fn failure(error: &ModelError) -> String {
+pub fn failure(error: &ModelError) -> String {
     match error {
         ModelError::HttpStatus { status, .. } => format!("HTTP {status}"),
         ModelError::Request(error) => match error.status() {

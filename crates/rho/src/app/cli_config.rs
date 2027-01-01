@@ -204,8 +204,11 @@ pub(super) async fn refresh_model_cache(
     let attempted = refresh_model_list_for_provider(
         provider,
         &auth,
-        selected_model.as_deref(),
-        explicit_selection,
+        if cli.provider.is_some() && cli.model.is_none() {
+            None
+        } else {
+            selected_model.as_deref()
+        },
         store,
         model_endpoint,
     )
@@ -372,7 +375,7 @@ async fn refresh_custom_provider_model_list(
 /// Whether a missing cached default model aborts override application.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CachedModelRequirement {
-    /// `rho run`: fail so the user refreshes or passes a cached model.
+    /// `rho run`: fail so the user refreshes or names a model.
     Required,
     /// `rho doctor`: keep the named selection so the report can diagnose it.
     Optional,
@@ -521,9 +524,9 @@ fn apply_provider_override(
     } else {
         match cached_models {
             CachedModelRequirement::Optional => None,
-            CachedModelRequirement::Required => anyhow::bail!(
-                "no cached models for provider '{provider}'. Run /refresh-models in the TUI, or pass a cached provider/model with --model"
-            ),
+            CachedModelRequirement::Required => {
+                anyhow::bail!("provider lists no models; add --model MODEL to choose one")
+            }
         }
     };
     draft.take_unnamed_auth(reference_provider, provider, profile.auth_id());
@@ -552,14 +555,28 @@ fn apply_model_override(
             // still takes precedence.
             let auth = inferred_auth(provider, Some(model), draft.named_auth(), store)
                 .map(|profile| profile.auth_id().to_string());
-            catalog::resolve_model_selection_for_provider(
-                provider,
-                model,
-                catalog::SelectionAuthContext {
-                    current: auth.as_deref(),
-                    available: auth.as_slice(),
-                },
-            )?
+            let context = catalog::SelectionAuthContext {
+                current: auth.as_deref(),
+                available: auth.as_slice(),
+            };
+            match catalog::resolve_model_selection_for_provider(provider, model, context) {
+                Err(catalog::ModelSelectionError::UnavailableModel { .. })
+                    if model_override.alias.is_none()
+                        && provider::provider_descriptor(provider).is_some_and(|descriptor| {
+                            descriptor.model_source == ProviderModelSource::CachedProviderModels
+                        }) =>
+                {
+                    // A key can serve a model without permission to list it.
+                    let descriptor = provider::provider_descriptor(provider).unwrap();
+                    catalog::ModelSelection {
+                        provider: provider.to_owned(),
+                        model: descriptor.canonicalize_model_id(model),
+                        auth: context.select_for_model(provider, model),
+                        from_catalog: false,
+                    }
+                }
+                result => result?,
+            }
         }
         None => {
             // The catalog takes an empty current provider and auth for none.
@@ -652,7 +669,6 @@ async fn refresh_model_list_for_provider(
     provider: &str,
     auth: &str,
     selected_model: Option<&str>,
-    explicit_selection: bool,
     store: &dyn credentials::CredentialStore,
     endpoint: ProviderModelEndpoint<'_>,
 ) -> anyhow::Result<bool> {
@@ -667,13 +683,10 @@ async fn refresh_model_list_for_provider(
     }
     match refresh_provider_models_with_store(provider, auth, store, endpoint).await {
         Ok(_) => Ok(true),
-        Err(error)
-            if explicit_selection
-                && needs_model_discovery
-                && provider_requires_cached_models(provider) =>
-        {
-            Err(error.into())
-        }
+        Err(error) if needs_model_discovery => anyhow::bail!(
+            "could not load models: {}; add --model MODEL to choose one",
+            rho_sessions::app::model_refresh::failure(&error)
+        ),
         Err(_) => Ok(true),
     }
 }
@@ -685,34 +698,14 @@ fn selected_model_for_refresh(config: &Config, provider: &str) -> Option<String>
     }
 }
 
-/// Whether startup must fetch `descriptor`'s model list before it can select.
-///
-/// A descriptor default makes `default_model_for_provider` answer even on an
-/// empty cache, so a named model is checked on its own: selection accepts the
-/// descriptor default uncached, and any other model must be listed. Only a
-/// missing or stale list (24h) is refetched for it; a fresh list that lacks
-/// the model (a typo or retired id) fails fast instead of waiting on the
-/// network every run.
+/// A provider-only choice needs a list from the credentials in use. A
+/// provider-wide cache may still describe an earlier login after a failed
+/// refresh. Naming a model explicitly needs no discovery.
 fn needs_model_discovery(
     descriptor: &provider::ProviderDescriptor,
     selected_model: Option<&str>,
 ) -> bool {
-    let requires_cache = descriptor.model_source == ProviderModelSource::CachedProviderModels;
-    let selected_uncached = requires_cache
-        && !provider_models_are_fresh(descriptor.name)
-        && selected_model.is_some_and(|model| {
-            descriptor.default_model != Some(model)
-                && cached_provider_model(descriptor.name, model).is_none()
-        });
-    selected_uncached
-        || (catalog::default_model_for_provider(descriptor.name).is_none()
-            && (selected_model.is_none() || requires_cache))
-}
-
-fn provider_requires_cached_models(provider: &str) -> bool {
-    provider::provider_descriptor(provider)
-        .map(|descriptor| descriptor.model_source == ProviderModelSource::CachedProviderModels)
-        .unwrap_or(false)
+    selected_model.is_none() && descriptor.model_source == ProviderModelSource::CachedProviderModels
 }
 
 /// Splits a `provider/model` reference at its first `/`, the way the catalog

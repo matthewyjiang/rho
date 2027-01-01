@@ -495,31 +495,24 @@ fn preferred_cached_default_prefers_descriptor_default_when_present() {
     );
 
     with_empty_provider_models_cache("anthropic-default-empty", || {
-        assert_eq!(
-            default_model_for_provider("anthropic").as_deref(),
-            Some("claude-sonnet-4-5")
-        );
+        assert_eq!(default_model_for_provider("anthropic"), None);
         // OpenCode Go has no baked default to fall back to.
         assert_eq!(default_model_for_provider("opencode-go"), None);
     });
 }
 
-// Covers: baked provider defaults resolve with an empty cache, stay the
-// default when the live /models cache also lists older models, and come
+// Covers: an explicit id still resolves offline, but defaults only apply
+// when the live /models cache lists them, and then come
 // first among their provider's models, as `rho/model/list` promises
 // Owner: model catalog
 #[test]
-fn baked_provider_defaults_survive_empty_and_cached_models() {
+fn explicit_ids_work_offline_but_only_listed_defaults_are_selected() {
     for (provider, default, older, auth) in [
         ("meta", "muse-spark-1.2", "muse-spark-1.1", "meta-api-key"),
         ("minimax", "MiniMax-M3", "MiniMax-M2.7", "minimax-api-key"),
     ] {
         with_empty_provider_models_cache(&format!("{provider}-default-empty"), || {
-            assert_eq!(
-                default_model_for_provider(provider).as_deref(),
-                Some(default),
-                "{provider}"
-            );
+            assert_eq!(default_model_for_provider(provider), None, "{provider}");
             let selection = resolve_model_selection_for_provider(
                 provider,
                 default,

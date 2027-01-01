@@ -197,7 +197,7 @@ fn validate_cli_rejects_no_save_with_subcommands() {
 
 // Covers: --provider/--model/--auth resolve to one provider, model, and auth:
 // a qualified model picks its provider's auth, legacy provider ids normalize,
-// a bare --provider takes the cached or built-in default, slash-containing
+// a bare --provider takes the listed default, slash-containing
 // model ids stay whole under an explicit provider, an unqualified model keeps
 // the configured provider, and --auth wins (alone, it selects its provider).
 // An auth --auth or a retired provider name such as `xai-oauth` names is
@@ -241,11 +241,19 @@ fn cli_selection_overrides_resolve_provider_model_and_auth() {
             origin: AuthOrigin::Inferred,
         },
         Case {
-            name: "bare anthropic provider takes the built-in default",
-            cached: None,
+            name: "bare anthropic provider takes the listed default",
+            cached: Some(("anthropic", &["claude-sonnet-4-5"][..])),
             configured: None,
             args: &["--provider", "anthropic"],
             expected: ["anthropic", "claude-sonnet-4-5", "anthropic-api-key"],
+            origin: AuthOrigin::Inferred,
+        },
+        Case {
+            name: "a key may serve an explicit id without listing it",
+            cached: None,
+            configured: None,
+            args: &["--provider", "mistral", "--model", "private-model"],
+            expected: ["mistral", "private-model", "mistral-api-key"],
             origin: AuthOrigin::Inferred,
         },
         Case {
@@ -417,7 +425,7 @@ fn cli_github_copilot_provider_override_requires_cached_default() {
 
         let err = apply_overrides(&mut cfg, &cli, &MemoryCredentialStore::default()).unwrap_err();
 
-        assert!(err.to_string().contains("no cached models"));
+        assert!(err.to_string().contains("--model"));
     });
     let _ = std::fs::remove_dir_all(cache_dir);
 }

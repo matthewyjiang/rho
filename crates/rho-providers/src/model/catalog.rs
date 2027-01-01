@@ -312,7 +312,7 @@ pub fn default_model_for_provider(provider: &str) -> Option<String> {
     }
 }
 
-/// Prefer the descriptor default when present in cache; else first cached; else bare default.
+/// Prefer the descriptor default when present in cache; otherwise use the first listed model.
 ///
 /// Cache order is lexicographic by model id, so "first cached" is not a product preference.
 ///
@@ -330,10 +330,7 @@ fn preferred_cached_default(
             return Some(preferred.to_string());
         }
     }
-    if let Some(first) = cached.first() {
-        return Some(first.model.clone());
-    }
-    default_model.map(str::to_string)
+    cached.first().map(|first| first.model.clone())
 }
 
 fn static_catalog_default_model(provider: &str) -> Option<String> {

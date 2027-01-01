@@ -14,8 +14,10 @@ use rho_protocol::{
 use rho_providers::model::catalog::LoginTarget;
 
 use super::{
-    daemon_login::LoginModelLists, line_editor::LineEditor, masked_input::apply_masked_key, App,
-    ComposerMode, DefaultTerminal, Entry,
+    daemon_login::{LoginModel, LoginModelLists},
+    line_editor::LineEditor,
+    masked_input::apply_masked_key,
+    App, ComposerMode, DefaultTerminal, Entry,
 };
 use crate::clipboard::SessionKind;
 use rho_daemon_link::daemon_client::Link;
@@ -24,6 +26,7 @@ mod view;
 
 pub(super) struct Wizard {
     target: LoginTarget,
+    model: LoginModel,
     link: Arc<Link>,
     base: String,
     step: Step,
@@ -88,17 +91,18 @@ impl App {
         base: String,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        self.refresh_login(&target, lists, terminal).await?;
+        let model = self.refresh_login(&target, lists, terminal).await?;
         if SessionKind::detect() == SessionKind::Remote {
-            return self.resume_login(target, terminal).await;
+            return self.resume_login(target, model, terminal).await;
         }
         let Ok(link) = self.info.session.daemon.connected_link().await else {
-            return self.resume_login(target, terminal).await;
+            return self.resume_login(target, model, terminal).await;
         };
         self.input_ui
             .set_composer(ComposerMode::ProxyMonitor(Box::new(Wizard {
                 step: Step::inspect(&link, &base),
                 target,
+                model,
                 link,
                 base,
                 fully_visible: false,
@@ -123,6 +127,7 @@ impl App {
             return Ok(true);
         }
         let target = wizard.target.clone();
+        let model = wizard.model.clone();
         let saving = matches!(wizard.step, Step::Waiting(Operation::Saving, _));
         let unchanged = self
             .info
@@ -141,7 +146,7 @@ impl App {
             self.insert_entry(&Entry::Notice(UNCONFIRMED.into()));
         }
         if unchanged {
-            self.resume_login(target, terminal).await?;
+            self.resume_login(target, model, terminal).await?;
         } else {
             self.insert_entry(&Entry::Notice(
                 "inference profile changed; check /login cliproxyapi before switching models"

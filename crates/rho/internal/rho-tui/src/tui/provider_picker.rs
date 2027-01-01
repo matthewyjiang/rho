@@ -28,6 +28,13 @@ pub(super) enum LoginPurpose {
 pub(super) fn login_group_picker(purpose: LoginPurpose) -> UiPicker {
     let mut items = catalog::login_groups()
         .into_iter()
+        .filter(|group| {
+            purpose == LoginPurpose::AnySignIn
+                || group.methods.iter().any(|method| {
+                    provider::provider_descriptor(&method.target.provider)
+                        .is_some_and(|descriptor| descriptor.serves_chat())
+                })
+        })
         .map(|group| PickerItem {
             search_terms: login_group_search_terms(&group),
             ..PickerItem::new(group.prompt, group.id)
@@ -258,7 +265,9 @@ mod tests {
                 .items
                 .into_iter()
                 .map(|item| item.value)
-                .filter(|value| ["devin", "anthropic", "google"].contains(&value.as_str()))
+                .filter(|value| {
+                    ["devin", "anthropic", "google", "typesafe"].contains(&value.as_str())
+                })
                 .collect::<Vec<_>>()
         };
         pretty_assertions::assert_eq!(
@@ -270,7 +279,8 @@ mod tests {
                 vec![
                     "anthropic".to_owned(),
                     "devin".to_owned(),
-                    "google".to_owned()
+                    "google".to_owned(),
+                    "typesafe".to_owned()
                 ],
                 vec!["anthropic".to_owned(), "google".to_owned()],
             )

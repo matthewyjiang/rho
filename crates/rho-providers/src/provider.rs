@@ -499,7 +499,7 @@ pub struct ProviderDescriptor {
     /// `pub(crate)` for the same 1.x reason as [`Self::catalog_lookup`].
     pub(crate) openai_compatible_api: OpenAiCompatibleApi,
     pub catalog_reasoning: CatalogReasoningPolicy,
-    /// Preferred model when the cache is empty or contains this id.
+    /// Preferred model when the provider lists this id or its alias.
     pub default_model: Option<&'static str>,
 }
 

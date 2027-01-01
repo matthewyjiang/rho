@@ -250,7 +250,7 @@ Short confirmations and some credential prompts use an inline list instead of a 
 
 ## Login and models
 
-`/login`, `/logout`, and `/model` behavior, including Claude Code and Antigravity handoff, is on [Authentication and models](/authentication-and-models). Logging in does not normally switch the active model. If Rho started without usable auth, a successful login selects that provider's default model.
+`/login`, `/logout`, and `/model` behavior, including Claude Code and Antigravity handoff, is on [Authentication and models](/authentication-and-models). Logging in does not normally switch the active model. If Rho started signed out, it can switch automatically only to a model listed by that login. A built-in list opens the model picker instead.
 
 Press `ctrl-p` on a highlighted picker row to pin or unpin that model. Pins are stored in `model.favorite_models` and appear first, in pin order, in conversation and internal-agent pickers. From the composer, `ctrl-p` cycles that list forward, and `ctrl-shift-p` cycles backward on terminals that report it. Both are configurable as `cycle_pinned_model` and `cycle_pinned_model_back` under [`[keybindings]`](/configuration/full-example) in `~/.rho/tui.toml`. The picker's pin toggle follows `cycle_pinned_model`. Its all/pinned toggle follows `toggle_tool_output`.
 

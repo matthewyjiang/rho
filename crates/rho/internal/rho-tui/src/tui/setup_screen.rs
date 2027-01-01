@@ -347,12 +347,9 @@ impl App {
 
     pub(super) fn show_setup_model_picker(&mut self) {
         let Some(picker) = self.setup_model_picker() else {
-            // Nothing to choose between: keep the configured model rather than
-            // showing an empty step. Setup is gone, so the composer must
-            // return to Input instead of keeping a cancelled login overlay.
-            self.leave_setup();
-            self.input_ui.set_composer(ComposerMode::Input);
-            self.set_status("ready");
+            self.enter_setup(SetupStep::SignIn);
+            self.open_setup_step(SetupStep::SignIn);
+            self.note_in_setup(NoticeTone::Error, "Couldn't load the list of models.");
             return;
         };
         self.input_ui.set_composer(ComposerMode::Picker(picker));

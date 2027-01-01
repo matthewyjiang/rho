@@ -35,10 +35,7 @@ use rho_providers::{
         browser::{self, BrowserAvailability},
         login_dispatch::{InteractiveLoginMode, ProviderAuthentication},
     },
-    model::{
-        catalog::{self, LoginTarget},
-        registry,
-    },
+    model::{catalog::LoginTarget, registry},
     provider::{resolve_auth_mode, ProviderAuthKind},
 };
 
@@ -67,6 +64,9 @@ pub(super) enum LoginModelLists {
     /// know to fetch them yet.
     Unfetched,
 }
+
+mod selection;
+pub(super) use selection::LoginModel;
 
 /// The interactive login the daemon runs for this TUI.
 pub(super) struct DaemonLogin {
@@ -763,8 +763,8 @@ impl App {
         lists: LoginModelLists,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        self.refresh_login(&target, lists, terminal).await?;
-        self.resume_login(target, terminal).await
+        let model = self.refresh_login(&target, lists, terminal).await?;
+        self.resume_login(target, model, terminal).await
     }
 
     pub(super) async fn refresh_login(
@@ -772,7 +772,7 @@ impl App {
         target: &LoginTarget,
         lists: LoginModelLists,
         terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<LoginModel> {
         // The OS store caches reads, misses included.
         AppCredentialStore::reread_external_logins();
         self.persist_default_login_auth(target);
@@ -783,12 +783,17 @@ impl App {
         };
         self.show_model_list_refreshes(&refreshed);
         self.model_lists_refreshed();
-        Ok(())
+        Ok(selection::after_login(
+            target,
+            &refreshed,
+            &self.available_auths,
+        ))
     }
 
     pub(super) async fn resume_login(
         &mut self,
         target: LoginTarget,
+        login_model: LoginModel,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         if self.finish_decision_host_login(&target).await {
@@ -811,7 +816,14 @@ impl App {
         } else if in_use || self.setup_state().signed_in {
             None
         } else {
-            Some(catalog::default_model_for_provider(&target.provider))
+            match login_model {
+                LoginModel::Listed(model) => Some(Some(model)),
+                LoginModel::Choose => {
+                    self.show_setup_model_picker();
+                    None
+                }
+                LoginModel::Missing => Some(None),
+            }
         };
         let status = match switched_to {
             Some(Some(model)) => {
@@ -836,7 +848,7 @@ impl App {
                 }
             }
             Some(None) => format!(
-                "stored credentials for {}, but no cached models are available. Run /refresh-models before switching to it.",
+                "Saved credentials for {}, but no model was selected. Try /login again.",
                 target.provider
             ),
             None if target.auth == rho_providers::provider::KEYLESS_AUTH => format!(
