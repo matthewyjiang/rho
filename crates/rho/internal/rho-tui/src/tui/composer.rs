@@ -539,10 +539,13 @@ impl App {
     }
 
     pub(super) fn insert_paste(&mut self, text: &str) {
+        if let super::host_view::View::Sessions(list) = self.window.focused_mut() {
+            list.paste(text);
+            return;
+        }
         if let Some(panel) = self.window.panel_mut() {
             match panel {
                 PanelOverlay::PullRequest(view) => view.paste(text),
-                PanelOverlay::Sessions(view) => view.paste(text),
                 PanelOverlay::Limits(_)
                 | PanelOverlay::Doctor(_)
                 | PanelOverlay::Hooks(_)

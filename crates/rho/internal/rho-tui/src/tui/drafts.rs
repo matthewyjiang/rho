@@ -428,9 +428,7 @@ impl App {
     pub(super) async fn finish_drafts(&mut self) -> Option<String> {
         self.flush_pending_paste_burst();
         // An open list of sessions leaves its text too.
-        if self.sessions_view_open() {
-            drop(self.input_ui.take_composer());
-        }
+        drop(self.window.close_left());
         self.sessions_leftovers.settle().await;
         self.join_folder_draft();
         let unsent = self.keep_leftovers();

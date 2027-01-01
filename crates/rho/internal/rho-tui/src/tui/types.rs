@@ -253,7 +253,6 @@ pub(super) enum PanelOverlay {
     Spend(Box<super::spend_overlay::SpendOverlay>),
     Todo(super::todo_overlay::TodoOverlay),
     Background(Box<super::background_view::BackgroundView>),
-    Sessions(Box<super::sessions_view::SessionsView>),
     Triggers(Box<super::triggers_view::TriggersView>),
     PullRequest(Box<super::pull_request_view::PullRequestView>),
 }

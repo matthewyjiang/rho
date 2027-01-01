@@ -71,7 +71,7 @@ const ACTIONS_STEPS: &[Step] = &[
     Step::TypeText("fixture delay"),
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "→ working",
+        text: "● ",
         timeout: STREAM,
     },
     Step::Phase("stop"),
@@ -82,7 +82,7 @@ const ACTIONS_STEPS: &[Step] = &[
     },
     Step::Key(Key::Enter),
     Step::WaitTextGone {
-        text: "→ working",
+        text: "● ",
         timeout: STREAM,
     },
     Step::Phase("rename"),
@@ -95,7 +95,7 @@ const ACTIONS_STEPS: &[Step] = &[
     Step::TypeText("Renamed "),
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "→            Renamed ",
+        text: "Renamed",
         timeout: STREAM,
     },
     Step::Phase("message"),
@@ -107,7 +107,7 @@ const ACTIONS_STEPS: &[Step] = &[
     Step::TypeText("fixture gated reply"),
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "→ working",
+        text: "● ",
         timeout: STREAM,
     },
     Step::Phase("open_session"),
@@ -127,7 +127,7 @@ const ACTIONS_STEPS: &[Step] = &[
     Step::Phase("delete"),
     Step::Key(Key::Ctrl('t')),
     Step::WaitText {
-        text: "→ here",
+        text: "Recent",
         timeout: STREAM,
     },
     Step::Key(Key::Delete),
@@ -137,7 +137,7 @@ const ACTIONS_STEPS: &[Step] = &[
     },
     Step::Key(Key::Ctrl('t')),
     Step::WaitTextGone {
-        text: "→ here",
+        text: "+ New",
         timeout: SETTLE,
     },
     Step::SubmitText("/new"),
@@ -147,7 +147,7 @@ const ACTIONS_STEPS: &[Step] = &[
     },
     Step::Key(Key::Ctrl('t')),
     Step::WaitText {
-        text: "→            Renamed ",
+        text: "Renamed",
         timeout: STREAM,
     },
     Step::Key(Key::Delete),
@@ -226,7 +226,7 @@ const NO_SAVE_STEPS: &[Step] = &[
     Step::TypeText("hello"),
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "→ done",
+        text: "✓ ",
         timeout: STREAM,
     },
     Step::Phase("open"),
@@ -304,18 +304,18 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
 
         harness.set_phase("list_beside_the_turn");
         harness.submit_text("/sessions")?;
-        let asking = |text: &str| text.matches("needs you").count();
+        let asking = |text: &str| text.matches("asks").count();
         harness.wait_for_screen("both asks first, and the turn here", STREAM, |screen| {
             let text = screen.contents();
-            text.contains("→ needs you")
+            text.contains("Needs you")
                 && text.contains(ASK)
-                && text.contains("working")
+                && text.contains("Working")
                 && asking(&text) == 2
         })?;
 
         harness.set_phase("letters_filter_until_tab");
         harness.inject_key(&Key::Char('y'))?;
-        harness.wait_for_text("Search  > y", SETTLE)?;
+        harness.wait_for_text("/ y", SETTLE)?;
         harness.inject_key(&Key::Esc)?;
         harness.wait_for_text("Tab answer", SETTLE)?;
         ensure!(
@@ -326,18 +326,18 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.set_phase("answer_one_ask_once");
         harness.inject_key(&Key::Tab)?;
         // The answers show once the ask takes keys.
-        harness.wait_for_text("y allow once", SETTLE)?;
+        harness.wait_for_text("y once", SETTLE)?;
         harness.resize(24, 60)?;
-        harness.wait_for_screen("the answers and Esc in a narrow footer", SETTLE, |screen| {
+        harness.wait_for_screen("the answers in a narrow footer", SETTLE, |screen| {
             let text = screen.contents();
-            ["y allow once", "a for session", "d deny", "Esc back"]
+            ["y once", "a session", "d deny"]
                 .into_iter()
                 .all(|hint| text.contains(hint))
                 // Without room for a pane, the ask is under its row.
                 && screen
                     .rows_text()
-                    .windows(2)
-                    .any(|rows| rows[0].contains("→ needs you") && rows[1].contains(ASK))
+                    .windows(3)
+                    .any(|rows| rows[0].contains("asks") && rows[2].contains(ASK))
         })?;
         harness.resize(DEFAULT_SIZE.rows, DEFAULT_SIZE.cols)?;
         harness.inject_key(&Key::Char('y'))?;
@@ -347,45 +347,41 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
             STREAM,
             |screen| {
                 let text = screen.contents();
-                asking(&text) == 1 && !text.contains("→ needs you") && text.contains("Tab next")
+                asking(&text) == 1 && !text.contains(ASK)
             },
         )?;
         harness.inject_key(&Key::Tab)?;
-        harness.wait_for_text("→ needs you", SETTLE)?;
-        harness.wait_for_text("y allow once", SETTLE)?;
+        harness.wait_for_text(ASK, SETTLE)?;
+        harness.wait_for_text("y once", SETTLE)?;
         harness.inject_key(&Key::Char('y'))?;
-        harness.wait_for_text_gone("needs you", STREAM)?;
+        harness.wait_for_text_gone("Needs you", STREAM)?;
 
         harness.set_phase("close_and_finish_the_turn");
         harness.inject_key(&Key::Ctrl('t'))?;
-        harness.wait_for_text_gone("Search  >", SETTLE)?;
+        harness.wait_for_text_gone("+ New", SETTLE)?;
         super::fixture_release::release_fixture(&mut harness, ".rho-fixture-release-reply")?;
         harness.wait_for_turn_end("reply completed after release", STREAM)?;
 
-        harness.set_phase("double_click_opens");
+        harness.set_phase("click_opens");
         harness.inject_key(&Key::Ctrl('t'))?;
-        harness.wait_for_text("here  ", STREAM)?;
+        harness.wait_for_text("Recent", STREAM)?;
         harness.type_text(OTHER_PROJECT)?;
         harness.wait_for_screen("only the other project's row", STREAM, |screen| {
             let text = screen.contents();
-            text.contains("→ done") && !text.contains("here  ")
+            text.contains("✓ ") && text.contains("/ parcel") && !text.contains(THIRD_PROJECT)
         })?;
         // The mouse counts rows from 1.
         let row = harness
             .screen()
             .rows_text()
             .iter()
-            .position(|line| line.contains("→ done"))
+            .position(|line| line.contains("✓ "))
             .map_or(0, |row| row as u16 + 1);
-        for _ in 0..2 {
-            harness.mouse(MouseButton::Left, 20, row, /*press*/ true)?;
-            harness.mouse(MouseButton::Left, 20, row, /*press*/ false)?;
-        }
+        harness.mouse(MouseButton::Left, 20, row, /*press*/ true)?;
+        harness.mouse(MouseButton::Left, 20, row, /*press*/ false)?;
         harness.wait_for_screen("the other project's session", STREAM, |screen| {
             let text = screen.contents();
-            !text.contains("Search  >")
-                && text.contains("fixture tool")
-                && text.contains(OTHER_PROJECT)
+            !text.contains("+ New") && text.contains("fixture tool") && text.contains(OTHER_PROJECT)
         })?;
 
         harness.set_phase("list_over_an_open_request");
@@ -393,9 +389,9 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         // Its hints show once it takes keys.
         harness.wait_for_text("Enter confirm", STREAM)?;
         harness.inject_key(&Key::Ctrl('t'))?;
-        harness.wait_for_text("needs you", STREAM)?;
+        harness.wait_for_text("Needs you", STREAM)?;
         harness.inject_key(&Key::Ctrl('t'))?;
-        harness.wait_for_text_gone("Search  >", SETTLE)?;
+        harness.wait_for_text_gone("+ New", SETTLE)?;
         harness.wait_for_text("Enter confirm", SETTLE)?;
         harness.inject_key(&Key::Enter)?;
         harness.wait_for_text_gone("Enter confirm", STREAM)?;

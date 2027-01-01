@@ -21,12 +21,14 @@ use rho_protocol::{DetailedSessionSummary, InputRequestId, JobKind, JobSummary, 
 use tokio::sync::mpsc;
 
 use super::{
-    agent_rail::ChildTarget, click_sequence::ClickSequence, daemon_launch::DaemonLaunch,
-    listed_pull_requests::ListedPullRequests, request_focus::KeyHold, session_states::SessionState,
-    App, DefaultTerminal, PanelOverlay,
+    agent_rail::ChildTarget, daemon_launch::DaemonLaunch, host_view::View,
+    listed_pull_requests::ListedPullRequests, overlay_panel::PanelKeyOutcome,
+    request_focus::KeyHold, session_states::SessionState, App, DefaultTerminal,
 };
 use rho_daemon_link::daemon_client::Daemon;
 
+mod dock;
+pub(super) use dock::DockHits;
 mod draw;
 mod keys;
 mod leftovers;
@@ -42,7 +44,7 @@ use keys::{Dialog, Letters, NewSession};
 pub(super) use leftovers::Leftovers;
 use leftovers::Outlet;
 use nodes::{Node, Sources};
-use reads::{Preview, Update, Updates};
+use reads::{Update, Updates};
 use rows::Row;
 pub(super) use scope::Scope;
 
@@ -74,9 +76,7 @@ struct Saved {
 /// Which rows show. The frame settles it, since only it knows how many fit.
 #[derive(Debug, Default)]
 struct Scroll {
-    top: Cell<usize>,
-    /// Whether the selection stays in view: until the wheel scrolls.
-    follows: Cell<bool>,
+    list: rho_tui_parts::Scroll,
     /// How many lines the last frame showed of the list, and of the
     /// selected row's ask.
     list_rows: Cell<usize>,
@@ -104,6 +104,7 @@ pub(super) struct SessionsView {
     pull_requests: ListedPullRequests,
     nodes: Vec<Node>,
     rows: Vec<Row>,
+    list: rho_tui_parts::List,
     /// The selected entry's key, and its row when it was last listed.
     selected: Option<String>,
     selected_at: usize,
@@ -120,22 +121,18 @@ pub(super) struct SessionsView {
     /// The requests answered here. A row says so only with the next jobs:
     /// until then the key answers nothing more.
     answered: HashSet<Ask>,
-    previews: HashMap<SessionId, Preview>,
-    preview_under_way: bool,
     /// Messages not sent, by the session each was for. Closing the list
     /// makes them, and `new_draft`, unsent text there ([`leftovers`]).
     drafts: HashMap<SessionId, String>,
     new_draft: Option<NewSession>,
     /// What the last key could not do, until the next.
     notice: Option<String>,
-    clicks: ClickSequence,
     scroll: Scroll,
     /// What closing the list opens.
     opens: Option<ChildTarget>,
     updates: Updates,
     arrived: mpsc::UnboundedReceiver<Update>,
     outlet: Outlet,
-    panel: super::overlay_panel::PanelState,
 }
 
 /// What names a request: the session it is answered on, and its id there.
@@ -183,6 +180,7 @@ impl SessionsView {
             pull_requests: ListedPullRequests::new(PULL_REQUESTS_EVERY),
             nodes: Vec::new(),
             rows: Vec::new(),
+            list: Default::default(),
             selected: None,
             selected_at: 0,
             settled: false,
@@ -192,20 +190,15 @@ impl SessionsView {
             dialog: None,
             shown_ask: Cell::new(None),
             answered: HashSet::new(),
-            previews: HashMap::new(),
-            preview_under_way: false,
             drafts: HashMap::new(),
             new_draft: None,
             notice: None,
-            clicks: ClickSequence::default(),
             scroll: Scroll::default(),
             opens: None,
             updates,
             arrived,
             outlet,
-            panel: super::overlay_panel::PanelState::default(),
         };
-        view.scroll.follows.set(true);
         view.read_saved();
         view
     }
@@ -234,32 +227,6 @@ impl SessionsView {
         if !due.is_empty() {
             reads::read_pull_requests(Arc::clone(&self.daemon), due, self.updates.clone());
         }
-    }
-
-    /// Reads what the selected session last said, unless it was read since
-    /// its last save. One file at a time: moving on reads the row the
-    /// selection rests on, not each it passed.
-    fn read_preview(&mut self) {
-        if self.preview_under_way {
-            return;
-        }
-        let Some(node) = self.selected_node() else {
-            return;
-        };
-        let (Some(session), Some(saved_at)) = (&node.session, node.saved_at) else {
-            return;
-        };
-        let read = self.previews.get(session);
-        if !node.shows_preview() || read.is_some_and(|preview| preview.saved_at == saved_at) {
-            return;
-        }
-        reads::read_preview(
-            session.clone(),
-            node.path.clone(),
-            saved_at,
-            self.updates.clone(),
-        );
-        self.preview_under_way = true;
     }
 
     /// Takes the next thing a background task has to say, or waits until the
@@ -307,10 +274,6 @@ impl SessionsView {
                 self.saved.outdated = true;
             }
             Update::PullRequests(answered) => self.pull_requests.answered(answered),
-            Update::Preview { session, preview } => {
-                self.previews.insert(session, preview);
-                self.preview_under_way = false;
-            }
             Update::Changed => self.read_saved(),
             Update::Deleted(session) => {
                 self.drafts.remove(&session);
@@ -414,6 +377,16 @@ impl SessionsView {
         let acts = self.letters == Letters::Act || self.dialog.is_some();
         let kept = self.selected.as_deref().filter(|_| acts);
         self.rows = rows::rows(&self.nodes, &self.unfolded, &self.filter, kept);
+        self.list = rho_tui_parts::List::default();
+        for (at, row) in self.rows.iter().enumerate() {
+            let above = if row.heading.is_some() {
+                1 + usize::from(at != 0)
+            } else {
+                0
+            };
+            self.list
+                .measure(above, 1 + usize::from(self.nodes[row.node].talk.is_none()));
+        }
         match self.selected_row().filter(|_| self.settled) {
             Some(at) => self.selected_at = at,
             // The one that was selected is gone: the row in its place, on
@@ -425,7 +398,6 @@ impl SessionsView {
             None => self.select_first(),
         }
         self.settled |= !self.loading();
-        self.read_preview();
     }
 
     /// Selects the first row worth opening: one the filter found, and not
@@ -515,7 +487,7 @@ impl SessionsView {
     /// the open session, it says that the typing goes on, and an ask that
     /// was scrolled away comes back first.
     fn ignore_answer(&mut self, now: Instant) {
-        self.scroll.follows.set(true);
+        self.scroll.list.follow();
         self.with_shown_ask(|shown| {
             if shown.hold.holds(now) {
                 shown.hold.key_ignored(now);
@@ -542,8 +514,7 @@ impl SessionsView {
         let at = at.min(self.rows.len().saturating_sub(1));
         self.select_at(at);
         self.settled = true;
-        self.scroll.follows.set(true);
-        self.read_preview();
+        self.scroll.list.follow();
     }
 
     /// One row up or down; past either end is the other, as in pickers.
@@ -573,7 +544,7 @@ impl SessionsView {
 
     fn filter_changed(&mut self) {
         self.settled = false;
-        self.scroll.follows.set(true);
+        self.scroll.list.follow();
         self.order();
     }
 
@@ -598,7 +569,7 @@ impl SessionsView {
             if let Some(parent) = parent {
                 self.unfolded.remove(&parent);
                 self.select_key(Some(parent));
-                self.scroll.follows.set(true);
+                self.scroll.list.follow();
             }
         }
         self.order();
@@ -660,6 +631,10 @@ fn sessions_mark(jobs: &[JobSummary]) -> u64 {
 
 impl App {
     pub(super) fn open_sessions_view(&mut self, scope: Scope) {
+        if self.sessions_view_open() {
+            self.close_sessions();
+            return;
+        }
         let session = &self.info.session.daemon;
         // One that was stopped stays so: only opening a session starts it.
         let daemon = Arc::new(Daemon::for_frontend_if_running());
@@ -670,37 +645,67 @@ impl App {
             session.launch().clone(),
             self.sessions_leftovers.outlet(),
         );
-        self.open_panel(PanelOverlay::Sessions(Box::new(view)));
+        self.window.show(View::Sessions(Box::new(view)));
         // The first list is owed now, not at the rail's next poll.
         self.owe_daemon_jobs();
     }
 
+    pub(super) fn close_sessions(&mut self) {
+        let Some(View::Sessions(mut view)) = self.window.close_left() else {
+            return;
+        };
+        self.input_ui.clear_pointer_map();
+        self.sessions_view_opens = view.opens.take();
+        self.resume_after_sessions();
+        if self.sessions_view_opens.is_none() {
+            self.gate_unstarted_session();
+        }
+    }
+
     pub(super) fn sessions_view_open(&self) -> bool {
-        matches!(self.window.panel(), Some(PanelOverlay::Sessions(_)))
+        self.window.left.is_some()
     }
 
     /// The key that opens the list from the message box or the cards, and
     /// closes it.
     pub(super) fn handle_sessions_key(&mut self, key: KeyEvent) -> bool {
-        if !self.info.runtime.keybindings.open_sessions_matches(key) {
+        if self.window.panel().is_some() {
             return false;
         }
-        match self.window.panel_mut() {
-            Some(PanelOverlay::Sessions(view)) if view.holds_text() => {
-                view.say("Enter sends it, Esc goes back");
+        if self.info.runtime.keybindings.open_sessions_matches(key) {
+            if let Some(view) = self.window.sessions_mut() {
+                if view.holds_text() {
+                    view.say("Enter sends it, Esc goes back");
+                } else {
+                    self.close_sessions();
+                }
+                return true;
             }
-            Some(PanelOverlay::Sessions(_)) => self.close_panel_overlay(),
-            Some(_) => return false,
-            None => {
-                if self.input_ui.composer().is_request() {
-                    self.put_request_aside();
+            if self.input_ui.composer().is_request() {
+                self.put_request_aside();
+            }
+            self.leave_cards();
+            if !self.message_focused() {
+                return false;
+            }
+            self.flush_pending_paste_burst();
+            self.open_sessions_view(Scope::All);
+            return true;
+        }
+        let View::Sessions(view) = self.window.focused_mut() else {
+            return false;
+        };
+        match view.key(key) {
+            PanelKeyOutcome::Handled => {}
+            PanelKeyOutcome::Close => self.close_sessions(),
+            PanelKeyOutcome::Unhandled => {
+                if let Some(id) = view
+                    .selected_node()
+                    .and_then(|node| node.session.as_ref())
+                    .map(ToString::to_string)
+                {
+                    self.copy_text(&id, Instant::now());
                 }
-                self.leave_cards();
-                if !self.message_focused() {
-                    return false;
-                }
-                self.flush_pending_paste_burst();
-                self.open_sessions_view(Scope::All);
             }
         }
         true
@@ -709,7 +714,7 @@ impl App {
     /// Shows the daemon's `jobs`, or why they could not be read, in an open
     /// list.
     pub(super) fn show_sessions_view(&mut self, jobs: &Result<Vec<JobSummary>, String>) {
-        if let Some(PanelOverlay::Sessions(view)) = self.window.panel_mut() {
+        if let Some(view) = self.window.sessions_mut() {
             match jobs {
                 Ok(jobs) => view.show_jobs(jobs),
                 Err(error) => view.show_jobs_unreadable(error),

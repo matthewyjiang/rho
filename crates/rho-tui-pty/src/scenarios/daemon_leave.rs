@@ -38,7 +38,7 @@ fn start_gated_turn(harness: &mut PtyHarness) -> Result<()> {
 
 fn open_from_list(harness: &mut PtyHarness, filter: &str, working: bool) -> Result<()> {
     harness.inject_key(&Key::Ctrl('t'))?;
-    harness.wait_for_text("Search  >", SETTLE)?;
+    harness.wait_for_text("+ New", SETTLE)?;
     pick(harness, filter, working)
 }
 
@@ -47,15 +47,13 @@ fn open_from_list(harness: &mut PtyHarness, filter: &str, working: bool) -> Resu
 fn pick(harness: &mut PtyHarness, filter: &str, working: bool) -> Result<()> {
     harness.type_text(filter)?;
     harness.wait_for_screen("the one session the filter names", STREAM, |screen| {
-        let rows = screen.rows_text();
-        let selected: Vec<_> = rows.iter().filter(|row| row.contains('→')).collect();
-        rows.iter()
-            .any(|row| row.contains(&format!("Search  > {filter}")))
-            && selected.len() == 1
-            && selected[0].contains("→ working") == working
+        let text = screen.contents();
+        text.contains(&format!("/ {filter}"))
+            && text.contains(if working { "Working" } else { "Recent" })
+            && !text.contains(if working { "Recent" } else { "Working" })
     })?;
     harness.inject_key(&Key::Enter)?;
-    harness.wait_for_text_gone("Search  >", SETTLE)
+    harness.wait_for_text_gone("+ New", SETTLE)
 }
 
 /// Kills the TUI once `draft` is on disk, as a crash would.
@@ -195,7 +193,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_text("Type a message", STREAM)?;
         start_gated_turn(&mut harness)?;
         harness.inject_key(&Key::Ctrl('t'))?;
-        harness.wait_for_text("Search  >", SETTLE)?;
+        harness.wait_for_text("+ New", SETTLE)?;
         harness.inject_key(&Key::Tab)?;
         harness.inject_key(&Key::Char('n'))?;
         harness.wait_for_text("Folder  >", SETTLE)?;

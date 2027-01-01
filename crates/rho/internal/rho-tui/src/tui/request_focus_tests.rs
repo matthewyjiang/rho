@@ -378,7 +378,7 @@ async fn a_first_ctrl_c_does_not_last_through_the_list_of_sessions() {
     let ctrl_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
     assert!(app.handle_sessions_key(ctrl_t));
 
-    app.close_panel_overlay();
+    assert!(app.handle_sessions_key(ctrl_t));
 
     assert!(app.input_ui.composer().is_request());
     assert_eq!(app.ctrl_c_streak, 0);

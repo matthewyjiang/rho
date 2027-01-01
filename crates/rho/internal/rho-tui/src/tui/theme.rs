@@ -551,6 +551,10 @@ impl Theme {
         Self::accent().add_modifier(Modifier::BOLD)
     }
 
+    pub(super) fn list_selection() -> Style {
+        Style::default().bg(Palette::current().neutral_tool_background.color)
+    }
+
     pub(super) fn activity_rail() -> Style {
         let background = Palette::current().neutral_tool_background;
         Style::reset()

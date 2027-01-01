@@ -15,6 +15,7 @@ pub(super) struct Row {
     pub(super) node: usize,
     /// How many shown rows lead to it: 0 for one nothing listed started.
     pub(super) depth: usize,
+    pub(super) heading: Option<super::dock::Group>,
     /// How many others it and those it started, started in turn.
     pub(super) children: usize,
     pub(super) unfolded: bool,
@@ -45,7 +46,7 @@ pub(super) fn rows(
         .iter()
         .map(|node| kept == Some(&node.key) || words.iter().all(|word| node.search.contains(word)))
         .collect();
-    let mut roots: Vec<(SessionState, Reverse<u64>, usize)> = Vec::new();
+    let mut roots = Vec::new();
     for root in std::mem::take(&mut families.roots) {
         let members = families.members(root);
         if !members.iter().any(|&member| matches[member]) {
@@ -59,7 +60,13 @@ pub(super) fn rows(
         } else {
             nodes[root].state
         };
-        roots.push((state, Reverse(nodes[root].since), root));
+        let group = if asks && nodes[root].talk.is_none() {
+            super::dock::Group::NeedsYou
+        } else {
+            nodes[root].group()
+        };
+        let queued = state == SessionState::Queued;
+        roots.push((group, queued, Reverse(nodes[root].since), state, root));
     }
     roots.sort();
     let mut shown = Shown {
@@ -71,8 +78,14 @@ pub(super) fn rows(
         kept,
         rows: Vec::new(),
     };
-    for (_, _, root) in roots {
+    let mut previous = None;
+    for (group, _, _, _, root) in roots {
+        let index = shown.rows.len();
         shown.add(root, 0, /*starter_unfolded*/ true);
+        if previous != Some(group) {
+            shown.rows[index].heading = Some(group);
+            previous = Some(group);
+        }
     }
     let mut rows = shown.rows;
     mark_last(&mut rows);
@@ -156,6 +169,7 @@ impl Shown<'_> {
         let entry = &self.nodes[node];
         let unfolded = self.unfolded.contains(&entry.key);
         let shows = depth == 0
+            || entry.talk.is_some()
             || starter_unfolded
             || entry.state == SessionState::NeedsYou
             || self.kept == Some(&entry.key)
@@ -164,6 +178,7 @@ impl Shown<'_> {
             self.rows.push(Row {
                 node,
                 depth,
+                heading: None,
                 children: self.families.members(node).len() - 1,
                 unfolded,
                 last: true,

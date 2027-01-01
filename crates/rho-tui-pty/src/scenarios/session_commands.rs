@@ -156,7 +156,7 @@ const STEPS: &[Step] = &[
     Step::Phase("filter_with_a_d"),
     Step::TypeIntoField("delete target"),
     Step::WaitText {
-        text: "Search  > delete target",
+        text: "/ delete target",
         timeout: SETTLE,
     },
     Step::AssertText("resume delete target"),
@@ -196,7 +196,7 @@ const STEPS: &[Step] = &[
     Step::Phase("every_folders_sessions"),
     Step::SubmitText("/sessions"),
     Step::WaitText {
-        text: "Fix the foreign workspace target",
+        text: "Fix the foreign",
         timeout: SETTLE,
     },
     Step::AssertTextGone("misplaced foreign"),

@@ -137,7 +137,34 @@ impl App {
         if self.draw_exclusive_screen(frame) {
             return;
         }
+        let columns = self.window.columns(area);
+        if columns.covers_main()
+            && self.window.panel().is_none()
+            && matches!(self.input_ui.composer(), ComposerMode::Input)
+        {
+            self.window.focus = super::window::Focus::Left;
+            if let Some(left) = self.draw_left(frame, columns.left, now) {
+                self.input_ui
+                    .record_pointer_map(PointerMap::Sessions(left.into()));
+                return;
+            }
+        }
         self.draw_session(frame, area, now);
+    }
+
+    fn draw_left(
+        &mut self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        now: Instant,
+    ) -> Option<super::sessions_view::DockHits> {
+        let focus = self.window.focus;
+        let pointer = self.last_mouse_position.map(Position::from);
+        Some(
+            self.window
+                .sessions_mut()?
+                .draw_dock(frame, area, focus, pointer, now),
+        )
     }
 
     fn draw_session(&mut self, frame: &mut Frame<'_>, area: Rect, now: Instant) {
@@ -153,6 +180,8 @@ impl App {
         if was_bottom != (self.chat.viewport.scroll() == super::HistoryScroll::Bottom) {
             ctx = self.frame_context(area);
         }
+        let columns = self.window.columns(area);
+        let area = columns.main;
         self.settle_turn_finished_attention();
         let (history_start, history_count) = self
             .visible_history_window(ctx.history_len, ctx.layout.history_content.height as usize);
@@ -187,10 +216,17 @@ impl App {
             self.draw_request_band(frame, surface.layout, &ctx.palette, request);
         }
         self.draw_composer(frame, surface, &mut ctx.composer, &mut ctx.palette);
+        let left = if columns.covers_main() {
+            None
+        } else {
+            self.draw_left(frame, columns.left, now)
+        };
         let map = self.draw_cursor(frame, surface).unwrap_or_else(|| {
             self.chat.record_hits(history);
             PointerMap::Session(
                 SessionHits {
+                    screen: frame.area(),
+                    left,
                     area,
                     layout: ctx.layout,
                     settings: ctx.settings,
@@ -207,6 +243,7 @@ impl App {
                 .into(),
             )
         });
+        self.window.paint_guide(frame, Theme::accent());
         self.input_ui.record_pointer_map(map);
         if self.request_band_visible() {
             self.input_ui.mark_request_drawn(now);
@@ -568,6 +605,7 @@ impl App {
         match popup_cursor {
             Some(Some(position)) => frame.set_cursor_position(position),
             Some(None) => {}
+            None if matches!(self.window.focused(), super::host_view::View::Sessions(_)) => {}
             None => caret.place(frame),
         }
         map

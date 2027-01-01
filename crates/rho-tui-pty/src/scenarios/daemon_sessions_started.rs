@@ -43,12 +43,12 @@ const CHILD_STEPS: &[Step] = &[
     Step::Phase("open"),
     Step::SubmitText("/jobs"),
     Step::WaitText {
-        text: "→ here",
+        text: "Recent",
         timeout: STREAM,
     },
     Step::Key(Key::Right),
     Step::WaitText {
-        text: "└ Fixture run title",
+        text: "Fixture run title",
         timeout: SETTLE,
     },
     Step::Phase("open_run"),
@@ -125,7 +125,7 @@ const WORKTREE_STEPS: &[Step] = &[
     Step::TypeIntoField("hello"),
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "→ done",
+        text: "✓ ",
         timeout: STREAM,
     },
     Step::Phase("find_it_by_its_branch"),
@@ -133,13 +133,13 @@ const WORKTREE_STEPS: &[Step] = &[
     // The branch is named for the repository's directory, `workspace`.
     Step::TypeIntoField("rho/workspace-"),
     Step::WaitText {
-        text: "Search  > rho/workspace-",
+        text: "/ rho/workspace-",
         timeout: SETTLE,
     },
-    Step::AssertText("→ done"),
+    Step::AssertText("✓ "),
     Step::Key(Key::Ctrl('t')),
     Step::WaitTextGone {
-        text: "Search  >",
+        text: "+ New",
         timeout: SETTLE,
     },
     Step::ExitCommand,

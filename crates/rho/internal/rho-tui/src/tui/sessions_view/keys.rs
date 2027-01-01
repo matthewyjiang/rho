@@ -14,10 +14,6 @@ use crate::tui::{
     overlay_panel::{is_copy_key, PanelKeyOutcome},
 };
 
-/// The narrowest footer that names all of an approval's answers in full
-/// beside `Esc`.
-const ANSWERS_WIDTH: usize = 56;
-
 /// What letters do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Letters {
@@ -132,7 +128,6 @@ fn choices_here(offer: Offer, is_cut: bool) -> Vec<ApprovalChoice> {
 impl SessionsView {
     pub(super) fn key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
         self.notice = None;
-        self.clicks.cancel();
         let chord = key.modifiers;
         // To the app Ctrl+C clears the message box, which the list hides.
         if chord == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
@@ -202,7 +197,7 @@ impl SessionsView {
 
     /// Whether the selected row is the bot's private chat.
     fn on_bot_chat(&self) -> bool {
-        self.selected_node().is_some_and(|node| node.bot_chat)
+        self.selected_node().is_some_and(|node| node.talk.is_some())
     }
 
     fn act_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
@@ -356,76 +351,46 @@ impl SessionsView {
         }
     }
 
-    /// The key hints for `width` columns, in their order, each with its rank:
-    /// the last go first, but `Esc` and what answers.
-    pub(super) fn hints(&self, width: usize) -> Vec<Hint> {
+    pub(super) fn hints(&self) -> Vec<Hint> {
         let node = self.selected_node();
-        let is_managed = node.is_some_and(Node::is_managed);
-        let row = self.selected_row().map(|at| self.rows[at]);
         let mut hints = Vec::new();
         match (&self.dialog, self.letters) {
-            (None, Letters::Filter) => {
-                if node.is_some() {
-                    hints.push(hint("Enter open", 9));
+            (None, Letters::Filter) => hints.push(if node.and_then(offer).is_some() {
+                hint("Tab answer", 1)
+            } else {
+                hint("Tab actions", 1)
+            }),
+            (None, Letters::Act)
+                if node.and_then(offer).is_some()
+                    && self.answerable_ask(Instant::now()).is_some() =>
+            {
+                let choices = self.choices();
+                if !choices.contains(&ApprovalChoice::AllowOnce) {
+                    hints.push(hint("Enter read it all", 4));
                 }
-                hints.push(match node {
-                    Some(node) if offer(node).is_some() => hint("Tab answer", 8),
-                    _ => hint("Tab actions", 8),
-                });
-                match row {
-                    Some(row) if row.children > 0 && row.unfolded => hints.push(hint("← fold", 4)),
-                    Some(row) if row.children > 0 => hints.push(hint("→ unfold", 4)),
-                    _ => {}
+                for choice in choices {
+                    hints.push(match choice {
+                        ApprovalChoice::AllowOnce => hint("y once", 3),
+                        ApprovalChoice::AllowForSession => hint("a session", 1),
+                        ApprovalChoice::Deny => hint("d deny", 2),
+                    });
                 }
-                if is_managed {
-                    hints.push(hint("Del delete", 3));
-                }
-                hints.push(hint("Esc close", 7));
             }
             (None, Letters::Act) => {
-                if let Some(node) = node {
-                    let answerable = self.answerable_ask(Instant::now()).is_some();
-                    if offer(node).is_some() && answerable {
-                        let choices = self.choices();
-                        if !choices.contains(&ApprovalChoice::AllowOnce) {
-                            hints.push(hint("Enter read it all", 14));
-                        }
-                        for choice in choices {
-                            hints.push(match choice {
-                                ApprovalChoice::AllowOnce => hint("y allow once", 14),
-                                ApprovalChoice::AllowForSession if width < ANSWERS_WIDTH => {
-                                    hint("a for session", 13)
-                                }
-                                ApprovalChoice::AllowForSession => hint("a allow for session", 13),
-                                ApprovalChoice::Deny => hint("d deny", 12),
-                            });
-                        }
-                    } else if is_managed && node.ask.is_none() {
-                        hints.push(hint("m message", 10));
+                if let Some(node) = node.filter(|node| node.is_managed() && node.ask.is_none()) {
+                    if node.in_progress {
+                        hints.push(hint("s stop", 2));
                     }
-                    if is_managed {
-                        if node.in_progress {
-                            hints.push(hint("s stop", 9));
-                        }
-                        hints.push(hint("r rename", 8));
+                    hints.push(hint("m message", 3));
+                    if !node.in_progress {
+                        hints.push(hint("r rename", 2));
+                        hints.push(hint("Esc", 1));
+                        return hints;
                     }
+                } else if node.is_none() {
+                    hints.push(hint("n new", 2));
                 }
-                if !self.on_bot_chat() {
-                    hints.push(hint("n new", 7));
-                }
-                if let Some(node) = node {
-                    if node.session.is_some() {
-                        hints.push(hint("c copy id", 6));
-                    }
-                    if is_managed {
-                        hints.push(hint("Del delete", 5));
-                    }
-                    if self.ask_after_selected().is_some() {
-                        hints.push(hint("Tab next", 4));
-                    }
-                    hints.push(hint("Enter open", 3));
-                }
-                hints.push(hint("Esc back", 11));
+                hints.push(hint("Esc back", 1));
             }
             (Some(Dialog::Message { .. }), _) => {
                 hints.push(hint("Enter send", 2));
@@ -508,7 +473,7 @@ impl SessionsView {
         self.dialog = Some(Dialog::Rename { session, text });
     }
 
-    fn begin_new(&mut self) {
+    pub(super) fn begin_new(&mut self) {
         let new = self.new_draft.take().unwrap_or_else(|| {
             let folder = self
                 .selected_node()

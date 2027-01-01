@@ -36,6 +36,11 @@
       "reason": "the terminal UI runs without the application, its command-line parser, the live daemon or the ACP server"
     },
     {
+      "manifest": "crates/rho/internal/rho-tui-parts/Cargo.toml",
+      "packages": ["rho-acp", "rho-herdr", "rho-tui", "rho-daemon", "rho-daemon-link", "rho-coding-agent", "rho-atomic-file", "rho-bot", "rho-daemon-records", "rho-gateways", "rho-git", "rho-host-process", "rho-local-ipc", "rho-other-agents", "rho-pull-requests", "rho-sessions", "rho-workflow", "rho-sdk", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-browser", "rho-tui-pty"],
+      "reason": "terminal parts take data, never the application, daemon or other Rho crates"
+    },
+    {
       "manifest": "crates/rho/internal/rho-herdr/Cargo.toml",
       "packages": ["rho-acp", "rho-tui", "rho-daemon", "rho-daemon-link", "rho-coding-agent", "rho-atomic-file", "rho-bot", "rho-daemon-records", "rho-gateways", "rho-git", "rho-host-process", "rho-local-ipc", "rho-other-agents", "rho-pull-requests", "rho-sessions", "rho-workflow", "rho-sdk", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-browser", "rho-tui-pty"],
       "reason": "reporting to Herdr needs no other part of rho"

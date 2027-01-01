@@ -1,0 +1,139 @@
+//! Variable-height lists. Measure when the rows change, build only visible
+//! items at paint time. A detail can expand below one item without reindexing.
+use std::ops::Range;
+
+use ratatui::{layout::Rect, style::Style, text::Line, widgets::Paragraph, Frame};
+
+use crate::Hits;
+
+#[derive(Default, Debug)]
+pub struct Scroll {
+    top: usize,
+    detached: bool,
+}
+
+impl Scroll {
+    pub fn by(&mut self, lines: isize) {
+        self.top = self.top.saturating_add_signed(lines);
+        self.detached = true;
+    }
+
+    pub fn follow(&mut self) {
+        self.detached = false;
+    }
+
+    pub fn visible(
+        &mut self,
+        total: usize,
+        height: usize,
+        reveal: Option<Range<usize>>,
+    ) -> Range<usize> {
+        if let Some(rows) = reveal.filter(|_| !self.detached) {
+            self.top = self
+                .top
+                .max(rows.end.saturating_sub(height))
+                .min(rows.start);
+        }
+        self.top = self.top.min(total.saturating_sub(height));
+        self.top..total.min(self.top + height)
+    }
+}
+
+#[derive(Default)]
+pub struct List {
+    items: Vec<Range<usize>>,
+    height: usize,
+}
+
+impl List {
+    /// Non-interactive space above the item (section title, gap), then its own rows.
+    pub fn measure(&mut self, above: usize, rows: usize) {
+        let start = self.height + above;
+        self.height = start + rows;
+        self.items.push(start..self.height);
+    }
+
+    pub fn viewport(
+        &self,
+        area: Rect,
+        scroll: &mut Scroll,
+        selected: Option<usize>,
+        extra: usize,
+    ) -> Viewport {
+        let active = selected
+            .and_then(|at| self.items.get(at))
+            .map(|item| item.start..item.end + extra);
+        let visible = scroll.visible(
+            self.height + extra,
+            usize::from(area.height),
+            active.clone(),
+        );
+        let end = |item: &Range<usize>| {
+            item.end
+                + if active.as_ref().is_some_and(|a| item.start >= a.start) {
+                    extra
+                } else {
+                    0
+                }
+        };
+        let first = self
+            .items
+            .partition_point(|item| end(item) <= visible.start);
+        let last = self.items.partition_point(|item| end(item) < visible.end);
+        let items = first..self.items.len().min(last + 1);
+        let selected_visible =
+            active.is_some_and(|a| visible.start <= a.start && a.end <= visible.end);
+        Viewport {
+            area,
+            visible,
+            items,
+            selected_visible,
+        }
+    }
+}
+
+pub struct Viewport {
+    area: Rect,
+    visible: Range<usize>,
+    pub items: Range<usize>,
+    pub selected_visible: bool,
+}
+
+impl Viewport {
+    /// Paint the visible slice and register its actual cells, not the unclipped row.
+    pub fn paint<T>(
+        &self,
+        frame: &mut Frame<'_>,
+        start: usize,
+        lines: Vec<Line<'_>>,
+        style: Style,
+        target: Option<(&mut Hits<T>, T)>,
+    ) {
+        let first = start.max(self.visible.start);
+        let end = (start + lines.len()).min(self.visible.end);
+        if end <= first {
+            return;
+        }
+        let rect = Rect::new(
+            self.area.x,
+            self.area.y + (first - self.visible.start) as u16,
+            self.area.width,
+            (end - first) as u16,
+        );
+        frame.render_widget(
+            Paragraph::new(lines)
+                .style(style)
+                .scroll(((first - start) as u16, 0)),
+            rect,
+        );
+        if let Some((hits, key)) = target {
+            hits.push(rect, key);
+        }
+    }
+}
+
+impl List {
+    pub fn start(&self, index: usize) -> usize {
+        self.items[index].start
+    }
+}

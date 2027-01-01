@@ -5845,6 +5845,7 @@ dependencies = [
  "rho-pull-requests",
  "rho-sdk",
  "rho-sessions",
+ "rho-tui-parts",
  "rho-workflow",
  "serde",
  "serde_json",
@@ -5865,6 +5866,13 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "rho-tui-parts"
+version = "0.1.0"
+dependencies = [
+ "ratatui",
 ]
 
 [[package]]

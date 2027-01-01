@@ -123,9 +123,11 @@ impl App {
             View::Attach {
                 parent_turn_armed, ..
             } => *parent_turn_armed,
-            View::Session | View::Panel(_) | View::Setup(_) | View::Peek { .. } => {
-                self.is_ui_busy()
-            }
+            View::Sessions(_)
+            | View::Session
+            | View::Panel(_)
+            | View::Setup(_)
+            | View::Peek { .. } => self.is_ui_busy(),
         };
         self.window.show(View::Attach {
             view: Box::new(view),
