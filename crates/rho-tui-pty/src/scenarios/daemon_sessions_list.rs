@@ -317,12 +317,12 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.inject_key(&Key::Esc)?;
         harness.wait_for_screen("the turn still running beside the list", SETTLE, |screen| {
             screen.contains_text("+ New")
-                && screen.contains_text("esc abort")
+                && screen.contains_text("Esc twice to stop")
                 && !screen.contains_text("Tab answer")
         })?;
         harness.resize_and_wait_full_repaint(28, 80)?;
         harness.wait_for_text_gone("+ New", SETTLE)?;
-        harness.wait_for_text("esc abort", SETTLE)?;
+        harness.wait_for_text("Esc twice to stop", SETTLE)?;
         harness.resize_and_wait_full_repaint(DEFAULT_SIZE.rows, DEFAULT_SIZE.cols)?;
         harness.wait_for_text("+ New", SETTLE)?;
         harness.inject_key(&Key::Ctrl('t'))?;
