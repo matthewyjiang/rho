@@ -201,6 +201,47 @@ impl Inputs {
         self.next
     }
 
+    /// Commit the batch while the requests are still locked. Withdrawals of
+    /// older requests stand even when we cannot publish the new ones.
+    fn commit(&mut self, session: &LoadedSession) -> Result<(), String> {
+        if !self
+            .events
+            .iter()
+            .any(|event| matches!(event, wire::SessionEvent::InputRequested { .. }))
+        {
+            return Ok(());
+        }
+        let Err(error) = session
+            .jobs
+            .set_next_input_request(&session.job, self.next_id())
+        else {
+            return Ok(());
+        };
+        let message = format!("Rho could not save the input request ({error}). No decision was made. Check storage and try again.");
+        self.events.retain(|event| {
+            let wire::SessionEvent::InputRequested { request } = event else {
+                return true;
+            };
+            self.bot_approvals.remove(&request.id);
+            if let Some(open) = self.open.remove(&request.id) {
+                if open.asker == Asker::Turn {
+                    self.answers.push((
+                        open.control,
+                        TurnControl::HostFailed {
+                            message: message.clone(),
+                        },
+                    ));
+                }
+            }
+            false
+        });
+        self.timeouts.retain(|(id, _)| self.open.contains_key(id));
+        self.events.push(wire::SessionEvent::Notice {
+            text: message.clone(),
+        });
+        Err(message)
+    }
+
     /// Whether the turn waits on a person.
     pub(super) fn waiting(&self) -> bool {
         self.open.values().any(|open| open.asker == Asker::Turn)
@@ -723,15 +764,19 @@ impl LoadedSession {
     /// opened, so no later load, nor a later daemon, gives a request an id
     /// a client knew.
     pub(super) fn change_inputs<T>(self: &Arc<Self>, change: impl FnOnce(&mut Inputs) -> T) -> T {
-        // A panic mid-change leaves the requests as they were or with one
-        // request moved, which the turn's end clears.
+        // A turn gets a save failure on its control channel. Other askers
+        // take the result directly, since they share a channel across runs.
+        self.update_inputs(change).0
+    }
+
+    pub(super) fn update_inputs<T>(
+        self: &Arc<Self>,
+        change: impl FnOnce(&mut Inputs) -> T,
+    ) -> (T, Result<(), String>) {
         let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
         let was_waiting = inputs.waiting();
         let result = change(&mut inputs);
-        // Every change, so ids an earlier change that panicked gave out are
-        // saved too; the registry writes only when the mark moves.
-        self.jobs
-            .set_next_input_request(&self.job, inputs.next_id());
+        let saved = inputs.commit(self);
         inputs.start_front_clock(SystemTime::now());
         let mut events = inputs.take_events();
         let mut questions = super::peer_wake::asked_questions(&events);
@@ -777,7 +822,7 @@ impl LoadedSession {
         for (id, after) in inputs.take_timeouts() {
             tokio::spawn(time_out(Arc::downgrade(self), id, after));
         }
-        result
+        (result, saved)
     }
 }
 

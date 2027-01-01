@@ -136,6 +136,7 @@ impl AcpTurns {
         let allowed = &mut self.allowed;
         let mut launch = self.agent.launch(inputs);
         let overrides = launch.overrides_mut();
+        let host_failed = overrides.on_host_failure(cancellation.clone());
         overrides.observer = Some(observer);
         overrides.resume = resume;
         overrides.added_dirs = self.added_dirs.as_slice().to_vec();
@@ -180,6 +181,10 @@ impl AcpTurns {
                     asks.put_served(&view.session, asked);
                 }
                 Some(answer) = asks.answer(&view.session) => {
+                    if let rho_sessions::app::session_runtime::TurnControl::HostFailed { message } = answer {
+                        host_failed(message);
+                        break run.await;
+                    }
                     // The calls of rho's tools the agent makes once it
                     // leaves plan mode run in the mode it leaves for.
                     if let Some(plan) = asks.answered(answer, allowed) {

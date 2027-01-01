@@ -29,7 +29,9 @@ use crate::{
             cancelled_approval, ApprovalId, PlanReport, SessionEvent, SessionRuntime, TurnControl,
             TurnIo, TurnView,
         },
-        subagent_host_input::{ChildApproval, ChildAsker, SubagentHostInputBridge},
+        subagent_host_input::{
+            ChildApproval, ChildAsker, ChildInputError, SubagentHostInputBridge,
+        },
         subagent_pool::{ChildEvent, ChildEventSender},
     },
     config::Config,
@@ -470,17 +472,19 @@ impl ParentAsks {
         let asker = parent.asker.clone();
         let asking = parent.slot.asking();
         self.pending.push(Box::pin(async move {
-            let decision = tokio::select! {
-                decision = bridge.approve(asker, ChildApproval::Rho(Box::new(request))) => {
-                    decision.unwrap_or_else(cancelled_approval)
-                }
-                () = token.cancelled() => cancelled_approval(),
+            let answer = tokio::select! {
+                decision = bridge.approve(asker, ChildApproval::Rho(Box::new(request))) => decision,
+                () = token.cancelled() => None,
             };
             drop(asking);
-            (
-                AskId::Approval(id),
-                TurnControl::RespondApproval { id, decision },
-            )
+            let control = match answer.transpose() {
+                Ok(decision) => TurnControl::RespondApproval {
+                    id,
+                    decision: decision.unwrap_or_else(cancelled_approval),
+                },
+                Err(message) => TurnControl::HostFailed { message },
+            };
+            (AskId::Approval(id), control)
         }));
     }
 
@@ -494,13 +498,15 @@ impl ParentAsks {
         self.pending.push(Box::pin(async move {
             let answered = bridge.request(asker, request, &token).await;
             drop(asking);
-            let answer = answered.map_err(|error| match error {
-                rho_sdk::Error::Cancelled => HostInputRefusal::Dismissed,
-                error => {
+            let answer = match answered {
+                Ok(response) => Ok(response),
+                Err(ChildInputError::HostFailed(message)) => return (AskId::Question(id), TurnControl::HostFailed { message }),
+                Err(ChildInputError::Unanswered(rho_sdk::Error::Cancelled)) => Err(HostInputRefusal::Dismissed),
+                Err(ChildInputError::Unanswered(error)) => {
                     tracing::debug!(target: "rho_coding_agent::app::headless_host::view", %error, "parent did not answer a delegated question");
-                    HostInputRefusal::Declined
+                    Err(HostInputRefusal::Declined)
                 }
-            });
+            };
             (AskId::Question(id.clone()), TurnControl::AnswerQuestion { id, answer })
         }));
     }

@@ -58,15 +58,24 @@ pub enum SubagentHostInputRequest {
     Approval {
         asker: ChildAsker,
         request: ChildApproval,
-        response: oneshot::Sender<ApprovalDecision>,
+        response: oneshot::Sender<Result<ApprovalDecision, String>>,
     },
+}
+
+/// A host failure ends this child, unlike a refusal or withdrawal.
+#[derive(Debug, thiserror::Error)]
+pub enum ChildInputError {
+    #[error("{0}")]
+    HostFailed(String),
+    #[error(transparent)]
+    Unanswered(#[from] Error),
 }
 
 /// One questionnaire raised by a delegated run and awaiting a parent answer.
 pub struct ChildQuestion {
     pub asker: ChildAsker,
     pub(crate) request: HostInputRequest,
-    pub(crate) response: oneshot::Sender<Result<HostInputResponse, Error>>,
+    pub(crate) response: oneshot::Sender<Result<HostInputResponse, ChildInputError>>,
 }
 
 /// The questionnaires a host took from subagents and has not answered,
@@ -78,7 +87,7 @@ pub struct OpenChildQuestions(BTreeMap<HostInputId, OpenChildQuestion>);
 struct OpenChildQuestion {
     /// The asking run as notices name it: `<run id> (<agent id>)`.
     asker: String,
-    reply: oneshot::Sender<Result<HostInputResponse, Error>>,
+    reply: oneshot::Sender<Result<HostInputResponse, ChildInputError>>,
 }
 
 impl OpenChildQuestions {
@@ -100,6 +109,14 @@ impl OpenChildQuestions {
             },
         );
         (notice, request)
+    }
+
+    pub fn fail(&mut self, id: &HostInputId, message: String) {
+        if let Some(question) = self.0.remove(id) {
+            let _ = question
+                .reply
+                .send(Err(ChildInputError::HostFailed(message)));
+        }
     }
 
     /// Gives questionnaire `id`'s subagent the person's `answer`. Returns
@@ -125,7 +142,7 @@ impl OpenChildQuestions {
                 }
                 .into(),
                 source: None,
-            }
+            }.into()
         }));
         Some(format!("{verb} questionnaire for agent {asker}"))
     }
@@ -215,7 +232,7 @@ impl SubagentHostInputBridge {
         &self,
         asker: ChildAsker,
         request: ChildApproval,
-    ) -> Option<ApprovalDecision> {
+    ) -> Option<Result<ApprovalDecision, String>> {
         let sender = self.parent().as_ref()?.sender.clone();
         let (response, answer) = oneshot::channel();
         sender
@@ -240,7 +257,7 @@ impl SubagentHostInputBridge {
         asker: ChildAsker,
         request: HostInputRequest,
         cancellation: &CancellationToken,
-    ) -> Result<HostInputResponse, Error> {
+    ) -> Result<HostInputResponse, ChildInputError> {
         let sender = self
             .parent()
             .as_ref()
@@ -261,14 +278,14 @@ impl SubagentHostInputBridge {
                 message: "parent session stopped accepting delegated questionnaires".into(),
                 source: None,
             })?,
-            () = cancellation.cancelled() => return Err(Error::Cancelled),
+            () = cancellation.cancelled() => return Err(Error::Cancelled.into()),
         }
         tokio::select! {
             result = response_rx => result.map_err(|_| Error::Interrupted {
                 message: "delegated questionnaire was dropped without a response".into(),
                 source: None,
             })?,
-            () = cancellation.cancelled() => Err(Error::Cancelled),
+            () = cancellation.cancelled() => Err(Error::Cancelled.into()),
         }
     }
 

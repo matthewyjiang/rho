@@ -484,17 +484,16 @@ impl JobRegistry {
         &self,
         id: &JobId,
         next: rho_protocol::InputRequestId,
-    ) {
+    ) -> io::Result<()> {
         let mut jobs = self.lock();
-        let Some(record) = jobs.get_mut(id) else {
-            return;
-        };
-        if next > record.next_input_request {
-            record.next_input_request = next;
-            persist(&self.store, record);
-            drop(jobs);
-            self.wait_saved(id);
+        let record = jobs.get_mut(id).ok_or(io::ErrorKind::NotFound)?;
+        if next <= record.next_input_request {
+            return Ok(());
         }
+        record.next_input_request = next;
+        persist(&self.store, record);
+        drop(jobs);
+        self.store.saved(id)
     }
 
     /// Records that the daemon removed job `id`'s worktree as `removed`

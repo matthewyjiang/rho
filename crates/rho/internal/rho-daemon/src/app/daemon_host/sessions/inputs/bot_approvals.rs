@@ -34,6 +34,7 @@ impl Inputs {
         &mut self,
         asks: Vec<(QuestionId, wire::BotApproval)>,
         here: &str,
+        retry_at: tokio::time::Instant,
     ) -> Vec<wire::BotApproval> {
         let (open, gone) = std::mem::take(&mut self.bot_approvals)
             .into_iter()
@@ -44,6 +45,9 @@ impl Inputs {
         let gone: BTreeMap<InputRequestId, Open> = gone;
         for id in gone.keys() {
             self.events.push(resolved(*id, Resolution::Withdrawn));
+        }
+        if tokio::time::Instant::now() < retry_at {
+            return gone.into_values().map(|open| open.approval).collect();
         }
         for (question, approval) in asks {
             let is_open = |open: &Open| open.question == question;
