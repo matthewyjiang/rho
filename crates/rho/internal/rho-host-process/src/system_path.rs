@@ -13,6 +13,10 @@ pub fn absolute_directories(path: OsString) -> Option<OsString> {
 }
 
 pub async fn current() -> Option<OsString> {
+    #[cfg(debug_assertions)]
+    if std::env::var_os(crate::test_owner::VARIABLE).is_some() {
+        return None;
+    }
     #[cfg(unix)]
     let path = {
         use crate::user_login::{Origin, UserLogin};

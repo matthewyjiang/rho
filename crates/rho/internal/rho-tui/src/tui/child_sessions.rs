@@ -27,6 +27,7 @@ pub(super) struct ChildSessions {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Lookup {
+    OpenRuntimes,
     Runtimes,
     Title(SessionId),
 }
@@ -75,20 +76,15 @@ impl App {
     pub(super) fn open_child_sessions(&mut self) -> anyhow::Result<()> {
         if let Some(picker) = self.config_page_picker(&ConfigPage::ChildSessions(None)) {
             self.input_ui.set_composer(ComposerMode::Picker(picker));
-            self.read_child_catalog();
+            self.read_child_catalog(Lookup::OpenRuntimes);
             self.read_source_title();
         }
         Ok(())
     }
 
-    fn read_child_catalog(&mut self) {
+    fn read_child_catalog(&mut self, lookup: Lookup) {
         if self.supports_children(DaemonFeature::StartedSessionRuntimes) {
-            if let Err(error) = self
-                .info
-                .session
-                .daemon
-                .read_child_sessions(Lookup::Runtimes)
-            {
+            if let Err(error) = self.info.session.daemon.read_child_sessions(lookup) {
                 self.insert_entry(&Entry::Error(format!("could not list runtimes: {error}")));
             }
         }
@@ -113,7 +109,7 @@ impl App {
         self.child_sessions.source = None;
         self.child_sessions.source_title = None;
         if self.showing_child_sessions() {
-            self.read_child_catalog();
+            self.read_child_catalog(Lookup::Runtimes);
         }
     }
 

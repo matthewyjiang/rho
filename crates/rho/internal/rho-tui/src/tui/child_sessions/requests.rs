@@ -84,13 +84,12 @@ impl Lookup {
                 .await;
                 Update::Title(id, result.and_then(|(_, answer)| answer.ok()).flatten())
             }
-            Self::Runtimes => {
-                let result = on_attachment(target, |link, _| async move {
-                    ask_on::<RuntimeList>(
-                        &link,
-                        &RuntimeListParams::new(ClientEnvironment::of_this_process()),
-                    )
-                    .await
+            Self::OpenRuntimes | Self::Runtimes => {
+                let mut opening = matches!(self, Self::OpenRuntimes);
+                let result = on_attachment(target, |link, _| {
+                    let mut params = RuntimeListParams::new(ClientEnvironment::of_this_process());
+                    params.refresh_path = std::mem::take(&mut opening);
+                    async move { ask_on::<RuntimeList>(&link, &params).await }
                 })
                 .await;
                 Update::Runtimes(match result {

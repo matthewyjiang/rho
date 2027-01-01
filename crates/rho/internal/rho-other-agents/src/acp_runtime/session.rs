@@ -399,9 +399,8 @@ pub(super) fn spawn_agent(
 ) -> Result<(OwnedChild, ChildStdin, ChildStdout), String> {
     let AcpSpawnPlan { argv, cwd, env } = plan;
     let mut command = executable
-        .try_command(&argv)
+        .command_in(&argv, environment)
         .map_err(|source| format!("{program}: {source}"))?;
-    environment.apply_full(&mut command);
     command
         .current_dir(cwd)
         .envs(env)

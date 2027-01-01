@@ -400,9 +400,8 @@ impl Agent {
         };
         let mut command = login
             .program
-            .try_command(login.sign_in.login_args())
+            .command_in(login.sign_in.login_args(), environment)
             .map_err(|error| could_not(error.to_string()))?;
-        environment.apply_full(&mut command);
         command
             // The client opens the link, so the agent opens no browser here.
             // It takes both: agy opens none over SSH, whatever `BROWSER`

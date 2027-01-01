@@ -159,6 +159,11 @@ pub struct RuntimeListParams {
     /// Requires [`ClientCapability::Answer`](super::ClientCapability::Answer).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub probe_sign_in: bool,
+    /// On a missing program, ask the daemon to refresh its machine search path.
+    /// Only for a person opening the picker or checking again, never a passive
+    /// list. Requires [`ClientCapability::Answer`](super::ClientCapability::Answer).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refresh_path: bool,
 }
 
 impl RuntimeListParams {
@@ -167,6 +172,16 @@ impl RuntimeListParams {
         Self {
             environment,
             probe_sign_in: false,
+            refresh_path: false,
+        }
+    }
+
+    /// Refresh the machine search path on a miss without requesting any sign-in probes.
+    #[must_use]
+    pub fn with_path_refresh(self) -> Self {
+        Self {
+            refresh_path: true,
+            ..self
         }
     }
 

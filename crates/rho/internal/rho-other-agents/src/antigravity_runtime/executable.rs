@@ -31,7 +31,7 @@ pub enum AntigravityExecutableError {
 
 /// Locate `agy` on the `PATH` of `environment`, the one it will run in.
 pub fn resolve(environment: &Ambient) -> Result<CliExecutable, AntigravityExecutableError> {
-    CliExecutable::resolve_in(AGY_PROGRAM, environment.path().as_deref()).ok_or(
+    CliExecutable::resolve_agent(AGY_PROGRAM, environment.path().as_deref()).ok_or(
         AntigravityExecutableError::BinaryMissing {
             searched: environment.path_owner(),
         },

@@ -13,13 +13,17 @@ fn machine_path() -> Option<OsString> {
     rho_host_process::system_path::absolute_directories(env::var_os("PATH")?)
 }
 
+pub(crate) fn installed(program: &'static str) -> Option<CliExecutable> {
+    CliExecutable::resolve_agent(program, Some(&lookup_path()?))
+}
+
 /// The `PATH` [`run`] gives a program, to look the program up on; none in a
 /// test, which must not run the machine's own.
-pub(crate) async fn lookup_path() -> Option<OsString> {
+pub(crate) fn lookup_path() -> Option<OsString> {
     if cfg!(test) {
         return None;
     }
-    tokio::task::spawn_blocking(machine_path).await.ok()?
+    machine_path()
 }
 
 /// Only provider-owned constant arguments. Discard all spawn diagnostics at

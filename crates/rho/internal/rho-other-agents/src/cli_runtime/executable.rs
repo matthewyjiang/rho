@@ -37,7 +37,7 @@ pub(crate) enum CliInvocationKind {
 pub struct CliExecutable {
     program: PathBuf,
     kind: CliInvocationKind,
-    pub(super) child_path: Option<OsString>,
+    child_path: Option<OsString>,
     /// Arguments placed before the CLI's own argv. Only [`Self::interpreted`]
     /// sets these (interpreter flags plus the script path).
     leading_args: Vec<OsString>,
@@ -50,7 +50,30 @@ pub enum CliExecutableError {
     WindowsShim(#[from] WindowsShimArgError),
 }
 
+// One target account per daemon. Never put a client path or a resolved
+// executable here: additions and removals must be visible on the next read.
+static MACHINE_PATH: std::sync::RwLock<Option<OsString>> = std::sync::RwLock::new(None);
+
+/// Remember only the filtered PATH read from the target account.
+pub fn remember_machine_path(path: OsString) {
+    *MACHINE_PATH.write().expect("machine path") = Some(path);
+}
+
 impl CliExecutable {
+    /// Agent programs prefer the supplied PATH, then the last successful
+    /// machine read. Explicit paths, installers and frozen pins stay strict.
+    pub fn resolve_agent(program: &str, path: Option<&OsStr>) -> Option<Self> {
+        Self::resolve_in(program, path).or_else(|| {
+            if path?.is_empty() || !crate::executable::is_bare(program) {
+                return None;
+            }
+            let machine = MACHINE_PATH.read().expect("machine path").clone()?;
+            let mut found = Self::resolve_in(program, Some(&machine))?;
+            found.child_path = Some(machine);
+            Some(found)
+        })
+    }
+
     /// Locate `program` for spawning. Explicit paths must exist as files; bare
     /// names are looked up on `path`, the `PATH` of the environment the
     /// program will run in (a daemon session's client's, #1659; no `PATH`
