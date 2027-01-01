@@ -349,7 +349,7 @@ printf '%s\n' "$replacement" > "$1"
         .wait_for_text("STEER", WaitTimeout::secs(10, "edited steering queued"))
         .unwrap();
 
-    harness.inject_key(&Key::Esc).unwrap();
+    harness.stop_turn().unwrap();
     harness
         .wait_for_text("model interrupted", WaitTimeout::secs(10, "cancel"))
         .unwrap();

@@ -96,7 +96,10 @@ pub(super) fn editor_frame(prompt: &str, viewport: EditorViewport, width: usize)
 
 impl App {
     pub(super) fn composer_status_hint(&self) -> Option<Line<'static>> {
-        if self.turn.stop_armed(Instant::now()) {
+        if self.turn.stop_armed(Instant::now())
+            && self.composer_shows_abort_hint()
+            && !self.esc_cancels_command()
+        {
             return Some(Line::styled("Press Escape again to stop", Theme::warning()));
         }
         self.info

@@ -519,21 +519,20 @@ impl App {
         // Consume the first press even if a newly opened request or overlay
         // takes the next key. Releases and auto-repeat are not presses.
         let now = Instant::now();
-        let armed = match &first_event {
-            Event::Key(key) if key.kind == KeyEventKind::Press => {
-                self.turn.take_stop_confirmation(now)
-            }
-            Event::Paste(_)
+        let armed = self.turn.stop_armed(now);
+        match &first_event {
+            Event::Key(KeyEvent {
+                kind: KeyEventKind::Press,
+                ..
+            })
+            | Event::Paste(_)
             | Event::FocusLost
             | Event::Mouse(crossterm::event::MouseEvent {
                 kind: MouseEventKind::Down(_),
                 ..
-            }) => {
-                self.turn.take_stop_confirmation(now);
-                false
-            }
-            _ => false,
-        };
+            }) => self.turn.disarm_stop(),
+            _ => {}
+        }
         self.observe_questionnaire_input(&first_event);
         self.notifier.observe_focus(&first_event);
         self.give_up_wanted(&first_event);

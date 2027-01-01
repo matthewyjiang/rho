@@ -378,6 +378,9 @@ impl App {
         };
         self.close_transcript_search();
         self.input_ui.open_request(request, interrupted);
+        if self.input_ui.composer().is_request() {
+            self.turn.disarm_stop();
+        }
     }
 
     /// Closes the open request and returns it. The keyboard goes back to

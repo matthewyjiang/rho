@@ -310,7 +310,8 @@ impl crate::PtyHarness {
         self.wait_for_text("Press Escape again to stop", SETTLE)
     }
 
-    fn stop_turn(&mut self) -> anyhow::Result<()> {
+    /// Stop a running turn from the composer, waiting for the confirmation hint.
+    pub fn stop_turn(&mut self) -> anyhow::Result<()> {
         self.arm_stop()?;
         self.inject_key(&Key::Esc)
     }

@@ -88,7 +88,7 @@ impl TurnUi {
     }
 
     pub(in crate::tui) fn end_busy(&mut self) {
-        self.stop_until = None;
+        self.disarm_stop();
         self.session_ui = SessionUiPhase::Idle;
     }
 
@@ -101,8 +101,8 @@ impl TurnUi {
         self.stop_until.is_some_and(|until| now < until)
     }
 
-    pub(in crate::tui) fn take_stop_confirmation(&mut self, now: Instant) -> bool {
-        self.stop_until.take().is_some_and(|until| now < until)
+    pub(in crate::tui) fn disarm_stop(&mut self) {
+        self.stop_until = None;
     }
 
     pub(in crate::tui) fn activity_phase(&self) -> ActivityPhase {
