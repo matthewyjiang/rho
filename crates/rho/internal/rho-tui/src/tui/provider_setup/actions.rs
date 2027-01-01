@@ -1,7 +1,7 @@
 use super::form::Form;
 use crate::tui::{
     daemon_failure::ask_on, daemon_login::LoginModelLists, line_editor::LineEditor,
-    login::StoreChoiceNext, App, ComposerMode, DefaultTerminal, InlineChoice, InlineChoicePending,
+    login::StoreChoiceNext, App, DefaultTerminal, InlineChoice, InlineChoicePending,
 };
 use rho_protocol::{
     methods::ProviderSetup, ModelListKind, ModelListRefresh, ModelRefreshOutcome,
@@ -126,7 +126,7 @@ impl App {
                 return self.select_setup_method(existing, terminal).await;
             }
             choice.focus_option(1);
-        } else if matches!(value, "save" | "key" | "model") {
+        } else if matches!(value, "save" | "model") || form.secret_field(value) {
             let params = form.params();
             if params.key.as_ref().is_some_and(|key| !key.is_empty())
                 && self.begin_store_choice_if_needed(StoreChoiceNext::Form(form.clone()))

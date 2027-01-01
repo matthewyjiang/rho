@@ -11,6 +11,7 @@ use zeroize::Zeroize;
 
 #[derive(Clone)]
 pub(in crate::tui) struct Form {
+    layout: crate::tui::provider_form::ProviderForm,
     pub(super) method: SetupMethod,
     pub(super) title: String,
     pub(super) editors: BTreeMap<String, LineEditor>,
@@ -55,6 +56,9 @@ impl Form {
             })
             .collect();
         Self {
+            layout: crate::tui::provider_form::ProviderForm::default(
+                method.fields.iter().map(|field| field.id.clone()),
+            ),
             method,
             title,
             editors,
@@ -67,6 +71,11 @@ impl Form {
 
     pub(super) fn field(&self, id: &str) -> Option<&SetupField> {
         self.method.fields.iter().find(|f| f.id == id)
+    }
+
+    pub(super) fn secret_field(&self, id: &str) -> bool {
+        self.field(id)
+            .is_some_and(|field| matches!(field.input, SetupInput::Key { .. }))
     }
 
     pub(super) fn moved(&self) -> bool {
@@ -91,15 +100,20 @@ impl Form {
         let mut rows = if self.manual.is_some() {
             vec![row("model", "Model name")]
         } else {
-            self.method
+            self.layout
                 .fields
                 .iter()
+                .filter_map(|id| self.field(id))
                 .map(|field| row(&field.id, &field.label))
                 .collect()
         };
         if self.manual.is_none()
             && self.retained()
-            && self.field("key").is_some_and(|f| !f.required)
+            && self
+                .method
+                .fields
+                .iter()
+                .any(|field| !field.required && self.secret_field(&field.id))
         {
             rows.push(row("clear", "Clear key"));
         }
@@ -124,16 +138,17 @@ impl Form {
     }
 
     fn edit(&mut self, id: &str, apply: impl FnOnce(&mut LineEditor)) {
-        if id == "key" {
+        if self.secret_field(id) {
             if self.method.target.key != SetupKey::Environment {
                 apply(&mut self.secret);
             }
         } else if let Some(editor) = self.editors.get_mut(id) {
-            if id == "address" {
+            let before = (id == "address").then(|| editor.value.clone());
+            apply(editor);
+            if before.is_some_and(|address| address != editor.value) {
                 self.secret.value.zeroize();
                 self.secret.cursor = 0;
             }
-            apply(editor);
         } else if let Some(editor) = &mut self.manual {
             apply(editor);
         }

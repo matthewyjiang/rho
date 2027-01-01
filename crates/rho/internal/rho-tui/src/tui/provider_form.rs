@@ -1,15 +1,17 @@
-//! The named default provider form. A layout places stable public controls;
-//! it never receives an editor, a secret, or input events.
-use rho_tui_parts::Field;
+//! The named Rust layout shared by first run and `/login`. Resolve the order
+//! once when a form opens. Its only inputs are IDs, never editor projections.
 
+#[derive(Clone)]
 pub(super) struct ProviderForm {
-    pub fields: Vec<Field<String>>,
+    pub fields: Vec<String>,
 }
 
 impl ProviderForm {
-    /// The default view keeps the daemon's field order. Another layout can
-    /// reorder the same parts by ID without changing the host's bindings.
-    pub fn new(fields: Vec<Field<String>>) -> Self {
-        Self { fields }
+    /// Keep the daemon's order by default. A replacement can move parts by
+    /// stable ID without changing tab order independently of presentation.
+    pub fn default(fields: impl Iterator<Item = String>) -> Self {
+        Self {
+            fields: fields.collect(),
+        }
     }
 }

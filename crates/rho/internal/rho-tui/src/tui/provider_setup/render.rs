@@ -4,7 +4,6 @@ use crate::tui::{
     composer_pointer::{ComposerChoice, ComposerHit},
     line_editor_view::EditorPresentation,
     panel_text::indented_wrapped_lines,
-    provider_form::ProviderForm,
     view_composer::ComposerFrame,
     InlineChoice, Theme,
 };
@@ -89,7 +88,7 @@ impl Form {
                     format!("{:<label_width$}", row.label),
                     if active { style } else { Theme::dim() },
                 ));
-                if target == "key" {
+                if self.secret_field(&target) {
                     return Field::Secret { target, label };
                 }
                 let editor = if target == "model" {
@@ -124,8 +123,7 @@ impl Form {
                     value: Span::styled(view.value, style),
                 })
             })
-            .collect();
-        let layout = ProviderForm::new(fields);
+            .collect::<Vec<_>>();
         let compact = width <= 44
             && self.method.fields.len() >= 3
             && !self.method.target.saved.contains_key("api");
@@ -134,7 +132,7 @@ impl Form {
         let mut list = List::default();
         let mut targets = Vec::new();
         let mut selected = None;
-        for part in layout.fields {
+        for part in fields {
             let start = lines.len();
             let slot = part.place(width as u16, &mut lines, &mut hits);
             let id = hits
