@@ -61,10 +61,8 @@ async fn a_late_result_waits_only_after_a_rejected_exchange() {
         assert_eq!(delivery.is_some(), wakes, "{stopped:?}");
         if wakes {
             until(|| session.turn().active.is_none(), "the delivery turn ends").await;
-        } else {
-            prompt(&sessions, &session, "next").await;
         }
-        assert!(!work.has_result(), "{stopped:?}");
+        assert_eq!(work.has_result(), !wakes, "{stopped:?}");
     }
 }
 
