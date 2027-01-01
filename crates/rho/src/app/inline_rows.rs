@@ -22,6 +22,12 @@ pub(super) enum Turn {
     Right,
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Row {
+    pub label: String,
+    pub detail: String,
+}
+
 /// Shows `rows` under `header`, each as `line` words it, until Enter: the
 /// index of the one it is on. Left and Right `turn` that one. The rows stay
 /// on the screen.
@@ -32,7 +38,7 @@ pub(super) enum Turn {
 pub(super) async fn choose<T>(
     header: &str,
     rows: &mut [T],
-    line: impl Fn(&T) -> String,
+    line: impl Fn(&T) -> Row,
     turn: impl Fn(&mut T, Turn),
 ) -> anyhow::Result<usize> {
     let mut input = InlinePromptInput::acquire()?;
@@ -57,11 +63,18 @@ pub(super) async fn choose<T>(
         }
         drawn = 0;
         for (index, row) in rows.iter().enumerate().skip(first).take(fit) {
-            let text = cut(&line(row), usize::from(columns).saturating_sub(3));
+            let Row { label, detail } = line(row);
+            let width = usize::from(columns).saturating_sub(3);
+            let text = cut(&label, width);
+            let detail = cut(&detail, width.saturating_sub(text.width()));
             match index == on {
-                true => write!(out, "{}\r\n", format!("> {text}").cyan().bold())?,
-                false => write!(out, "  {text}\r\n")?,
+                true => write!(out, "{}", format!("> {text}").cyan().bold())?,
+                false => write!(out, "  {text}")?,
             }
+            if !detail.is_empty() {
+                write!(out, "{}", detail.dim())?;
+            }
+            write!(out, "\r\n")?;
             drawn += 1;
         }
         out.flush()?;

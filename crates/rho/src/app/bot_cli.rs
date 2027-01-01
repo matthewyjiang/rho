@@ -17,7 +17,7 @@ use rho_providers::auth::browser::{self, BrowserAvailability};
 
 use super::automation::AutomationExit;
 use super::{
-    inline_rows::{choose, Turn},
+    inline_rows::{choose, Row, Turn},
     secret_input,
 };
 use crate::cli::{
@@ -581,9 +581,13 @@ async fn set_up_channel(
     let one_server = channels
         .iter()
         .all(|channel| channel.server == channels[0].server);
-    let line = |channel: &BotVisibleChannel| match one_server {
-        true => format!("#{}", channel.name),
-        false => format!("#{}  {}", channel.name, channel.server.name),
+    let line = |channel: &BotVisibleChannel| Row {
+        label: format!("#{}", channel.name),
+        detail: if one_server {
+            String::new()
+        } else {
+            format!("  {}", channel.server.name)
+        },
     };
     let chosen = choose("Channel", &mut channels, line, |_, _| {}).await?;
     let channel = &channels[chosen];
@@ -619,7 +623,10 @@ async fn choose_access(client: &Selected<'_>, channel: &str) -> anyhow::Result<(
             true => format!(" · {}", account.id),
             false => String::new(),
         };
-        format!("{:<width$}  {}{id}", account.name, access(account))
+        Row {
+            label: format!("{:<width$}  {}{id}", account.name, access(account)),
+            ..Default::default()
+        }
     };
     let header = format!("Access  {}", "←/→".dim());
     choose(&header, &mut accounts, line, |account, turn| {

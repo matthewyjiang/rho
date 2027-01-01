@@ -11,6 +11,7 @@ use rho_sessions::keybindings::Keybindings;
 #[derive(Default)]
 pub struct ConfigChoice {
     pub label: String,
+    pub section: Option<String>,
     pub value: Option<String>,
     pub detail: Option<String>,
 }
@@ -25,6 +26,7 @@ pub async fn pick_config(
         .into_iter()
         .enumerate()
         .map(|(index, row)| PickerItem {
+            section: row.section,
             badge: row.value.map(|text| PickerBadge {
                 text,
                 tone: PickerBadgeTone::Muted,

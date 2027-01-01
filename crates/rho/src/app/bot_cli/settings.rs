@@ -47,8 +47,7 @@ async fn pick<T>(
 enum Setting {
     Name,
     Face,
-    Connect,
-    Disconnect,
+    Discord,
     AddChannel,
     Channel(String),
 }
@@ -69,20 +68,23 @@ pub(super) async fn run(
             (value("Name", bot.name), Setting::Name),
             (value("Face", look), Setting::Face),
         ];
-        if let Some(discord) = bot.discord {
-            rows.push((
-                value("Disconnect Discord", discord.owner),
-                Setting::Disconnect,
-            ));
-            for channel in discord.channels {
+        let account = bot.discord.as_ref().map_or_else(
+            || "Not connected".to_owned(),
+            |discord| format!("Connected as {}", discord.owner),
+        );
+        rows.push((value("Discord", account), Setting::Discord));
+        if let Some(discord) = &bot.discord {
+            let channel_row = |label| ConfigChoice {
+                section: Some("Channels".into()),
+                ..row(label)
+            };
+            for channel in &discord.channels {
                 rows.push((
-                    row(format!("#{} · {}", channel.name, channel.server.name)),
-                    Setting::Channel(channel.id),
+                    channel_row(format!("#{} · {}", channel.name, channel.server.name)),
+                    Setting::Channel(channel.id.clone()),
                 ));
             }
-            rows.push((row("+ Add channel"), Setting::AddChannel));
-        } else {
-            rows.push((row("Connect Discord"), Setting::Connect));
+            rows.push((channel_row("+ Add channel".into()), Setting::AddChannel));
         }
         let command = match pick(&title, rows, &mut current).await? {
             None => return Ok(()),
@@ -115,14 +117,28 @@ pub(super) async fn run(
                     },
                 }
             }
-            Some(Setting::Connect) => {
-                add_discord(client.rpc, Some(client.clone()), notifications).await?;
-                continue;
+            Some(Setting::Discord) => {
+                let connected = bot.discord.is_some();
+                let action = if connected {
+                    "Disconnect Discord"
+                } else {
+                    "Connect Discord"
+                };
+                if pick_config("Discord", vec![row(action)], /*selected*/ 0)
+                    .await?
+                    .is_none()
+                {
+                    continue;
+                }
+                if !connected {
+                    add_discord(client.rpc, Some(client.clone()), notifications).await?;
+                    continue;
+                }
+                BotCommand::Rm {
+                    service: Some(BotServiceName::Discord),
+                    yes: false,
+                }
             }
-            Some(Setting::Disconnect) => BotCommand::Rm {
-                service: Some(BotServiceName::Discord),
-                yes: false,
-            },
             Some(Setting::AddChannel) => BotCommand::Channel {
                 command: Some(BotChannelCommand::Add { channel: None }),
             },

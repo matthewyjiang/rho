@@ -6,7 +6,7 @@ use rho_protocol::{methods, Bot, BotAddParams, BotEntry, BotId, Client, DaemonFe
 use unicode_width::UnicodeWidthStr;
 
 use super::{
-    choose, face, in_terminal, plain, state, typed, BotFaceName, BotTarget, Selected, REMOVED,
+    choose, face, in_terminal, plain, state, typed, BotFaceName, BotTarget, Row, Selected, REMOVED,
     RESTART,
 };
 
@@ -83,19 +83,24 @@ impl<'a> Selected<'a> {
                 let mut rows: Vec<_> = entries
                     .iter()
                     .map(|(id, bot)| {
-                        let mut label = bot.name.clone();
-                        if bot.discord.is_some() {
-                            label.push_str(&" ".repeat(width - bot.name.width()));
-                            label.push_str("  Discord");
-                        }
-                        if counts[&bot.name.to_lowercase()] > 1 {
-                            label.push_str(&format!(" · {id}"));
-                        }
-                        label
+                        let label = if counts[&bot.name.to_lowercase()] > 1 {
+                            format!("{id}  {}", bot.name)
+                        } else {
+                            bot.name.clone()
+                        };
+                        let detail = if bot.discord.is_some() {
+                            format!("{}  Discord", " ".repeat(width - bot.name.width()))
+                        } else {
+                            String::new()
+                        };
+                        Row { label, detail }
                     })
                     .collect();
                 if pick == Pick::Chat && target == BotTarget::Any {
-                    rows.push("+ New bot".into());
+                    rows.push(Row {
+                        label: "+ New bot".into(),
+                        ..Default::default()
+                    });
                 }
                 let index = choose(
                     &"Which bot?".bold().to_string(),

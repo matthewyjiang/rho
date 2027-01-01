@@ -112,8 +112,8 @@ fn two_bots(home: &IsolatedHome) -> Result<()> {
         "bot":{"name":"embot","face":"cat","discord":{
             "application":"9","account":"2","owner":{"id":"1","name":"matt"},
             "channels":{"100": {
-                "name":"rho-development", "server":{"id":"50","name":"Lab"}, "accounts":{},
-                "can_read":[], "noticed":"1", "waiting":[], "talk":null, "earlier":[],
+                "name":"rho-development", "server":{"id":"50","name":"Lab"}, "accounts":{"3":{"name":"Robin","bot":false,"level":"ask"}},
+                "can_read":[home.workspace], "web_access":true, "noticed":"1", "waiting":[], "talk":null, "earlier":[],
                 "answering":null, "to_say":[], "limits":{"bot_turns":0,"told_bots":false}
             }}
         }}
@@ -186,6 +186,18 @@ pub(super) const SETTINGS: Scenario = Scenario::new(
             timeout: STARTUP,
         },
         Step::AssertText("Bunny"),
+        Step::Phase("channel"),
+        Step::TypeIntoField("rho-development"),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "Ask before posting",
+            timeout: STARTUP,
+        },
+        Step::Key(Key::Esc),
+        Step::WaitText {
+            text: "embot · Settings",
+            timeout: STARTUP,
+        },
         Step::Key(Key::Esc),
         Step::WaitExit { timeout: STARTUP },
     ],
