@@ -615,6 +615,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), TranscriptFailure::Unknown),
         ),
         (
+            "TreePromptSource",
+            reads_as(unseen(), TreePromptSource::Unknown),
+        ),
+        (
             "TreeRowContent",
             reads_as(unseen_kind(), TreeRowContent::Unknown),
         ),
