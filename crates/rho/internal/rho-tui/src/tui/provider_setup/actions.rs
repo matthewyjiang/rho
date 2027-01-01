@@ -179,7 +179,7 @@ impl App {
                     {
                         target.auth = KEYLESS_AUTH.into();
                     }
-                    let lists = LoginModelLists::Fetched(vec![ModelListRefresh {
+                    let lists = LoginModelLists::Selected(vec![ModelListRefresh {
                         provider: provider.clone(),
                         list: ModelListKind::Chat,
                         outcome: ModelRefreshOutcome::Refreshed {

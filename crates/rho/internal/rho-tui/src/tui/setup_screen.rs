@@ -66,6 +66,7 @@ pub(super) struct SetupScreen {
 struct LoginProgress {
     unchecked: Option<String>,
     refresh: Option<ModelListRefresh>,
+    recovery: Option<super::daemon_login::LoginModel>,
 }
 
 impl SetupScreen {
@@ -85,6 +86,7 @@ impl SetupScreen {
             unchecked: unchecked
                 .map(|target| format!("Saved key for {}, not checked.", provider_name(target))),
             refresh: None,
+            recovery: None,
         };
     }
 

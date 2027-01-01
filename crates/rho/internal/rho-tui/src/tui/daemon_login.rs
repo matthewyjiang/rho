@@ -60,6 +60,8 @@ pub(super) enum LoginModelLists {
     /// The daemon saved the credential, then fetched them; how each fetch
     /// went.
     Fetched(Vec<ModelListRefresh>),
+    /// A setup response is explicitly scoped to the submitted method.
+    Selected(Vec<ModelListRefresh>),
     Unchecked(Vec<ModelListRefresh>),
     /// This process saved what the login needs, so the daemon does not
     /// know to fetch them yet.
@@ -803,10 +805,11 @@ impl App {
         if let super::host_view::View::Setup(screen) = self.window.focused_mut() {
             screen.record_login(matches!(lists, LoginModelLists::Unchecked(_)).then_some(target));
         }
+        let selected = matches!(lists, LoginModelLists::Selected(_));
         let refreshed = match lists {
-            LoginModelLists::Fetched(refreshed) | LoginModelLists::Unchecked(refreshed) => {
-                refreshed
-            }
+            LoginModelLists::Selected(refreshed)
+            | LoginModelLists::Fetched(refreshed)
+            | LoginModelLists::Unchecked(refreshed) => refreshed,
             LoginModelLists::Unfetched => self.fetch_login_model_lists(target, terminal).await?,
         };
         self.login_refreshes(&refreshed);
@@ -814,7 +817,11 @@ impl App {
         Ok(selection::after_login(
             target,
             &refreshed,
-            &self.available_auths,
+            if selected {
+                std::slice::from_ref(&target.auth)
+            } else {
+                &self.available_auths
+            },
         ))
     }
 
