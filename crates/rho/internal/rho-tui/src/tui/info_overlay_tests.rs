@@ -54,7 +54,7 @@ fn opening_info_paints_local_fields_before_probes() {
         crate::tui::info_command::checking_external_runtimes()
     );
     assert!(
-        app.history.entries().is_empty(),
+        app.chat.entries().is_empty(),
         "info overlay must not insert a transcript row"
     );
 }

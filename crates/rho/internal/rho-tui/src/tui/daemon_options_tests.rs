@@ -586,10 +586,7 @@ fn cycling_the_mode_never_skips_auto_for_a_config_not_read() {
         );
         assert!(app.daemon_permission_picker().is_some());
         app.set_daemon_permission(PermissionMode::Auto).unwrap();
-        assert!(matches!(
-            app.history.last(),
-            Some(crate::tui::Entry::Error(_))
-        ));
+        assert!(matches!(app.chat.last(), Some(crate::tui::Entry::Error(_))));
         assert!(matches!(
             app.input_ui.composer(),
             crate::tui::ComposerMode::Input
@@ -611,12 +608,9 @@ fn only_a_press_that_needs_the_classifier_is_refused_during_a_save() {
     clock::on_pause(|_| panic!("a press waits"));
 
     for _ in 0..2 {
-        app.history.set_entries(Vec::new());
+        app.chat.set_entries(Vec::new());
         app.cycle_daemon_permission().unwrap();
-        assert!(matches!(
-            app.history.last(),
-            Some(crate::tui::Entry::Error(_))
-        ));
+        assert!(matches!(app.chat.last(), Some(crate::tui::Entry::Error(_))));
         assert!(app.daemon_option_requests.iter().next().is_none());
     }
 

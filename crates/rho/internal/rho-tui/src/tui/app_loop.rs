@@ -176,11 +176,11 @@ impl App {
                 || self.command_refresh.is_pending()
                 || self.window.focused().wants_fast_ticks()
                 || !self.pending_inline_shells.is_empty()
-                || self.history.images().has_pending()
+                || self.chat.images().has_pending()
                 || self.surfaces.reads_pictures()
                 || self.loading_active()
                 || self.side_chat_busy()
-                || self.input_ui.request_awaits_keys()
+                || self.request_awaits_keys()
             {
                 Duration::from_millis(100)
             } else if self.daemon_rail.shows_runs()
@@ -368,7 +368,7 @@ impl App {
             .due_in(self.info.session.daemon.id(), now)
             .map_or(timeout, |due| due.min(timeout));
         let timeout = self
-            .history
+            .chat
             .copy_notice()
             .and_then(|notice| notice.visible_until().checked_duration_since(now))
             .map_or(timeout, |remaining| remaining.min(timeout));
@@ -377,25 +377,26 @@ impl App {
             .as_ref()
             .and_then(|overlay| overlay.visible_until().checked_duration_since(now))
             .map_or(timeout, |remaining| remaining.min(timeout));
-        if self.history.scrollbar_hovered() || self.history.scrollbar_drag().is_some() {
+        if self.chat.viewport.hovered() || self.chat.viewport.drag().is_some() {
             return timeout;
         }
-        self.history
-            .scrollbar_visible_until()
+        self.chat
+            .viewport
+            .visible_until()
             .and_then(|visible_until| visible_until.checked_duration_since(now))
             .map_or(timeout, |remaining| remaining.min(timeout))
     }
 
     pub(super) fn animation_active(&self, now: Instant) -> bool {
         self.loading_active()
-            || self.input_ui.request_awaits_keys()
+            || self.request_awaits_keys()
             || self.measuring_transcript()
             || self.exclusive_should_redraw(now)
             || self.agent_rail.is_active()
             || self.process_panel.is_active()
             || self.workflow_panel.is_active()
             || self
-                .history
+                .chat
                 .copy_notice()
                 .is_some_and(|notice| now < notice.visible_until())
             || self
@@ -415,11 +416,12 @@ impl App {
                 Some(PanelOverlay::Spend(overlay)) if overlay.shows_spinner()
             )
             || self.side_chat_busy()
-            || self.history.scrollbar_hovered()
-            || self.history.scrollbar_drag().is_some()
+            || self.chat.viewport.hovered()
+            || self.chat.viewport.drag().is_some()
             || self
-                .history
-                .scrollbar_visible_until()
+                .chat
+                .viewport
+                .visible_until()
                 .is_some_and(|until| now < until)
     }
 
@@ -590,8 +592,6 @@ impl App {
             | ComposerMode::SecretInput(_)
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
-            | ComposerMode::TranscriptSearch(_)
-            | ComposerMode::Cards(_)
             | ComposerMode::InteractivePending(_)
             | ComposerMode::InlineChoice(_) => None,
         };
@@ -643,7 +643,7 @@ impl App {
         };
         ActivityStatus::from_parent_and_background(
             (self.loading_active() && !self.bot_typing())
-                .then(|| (phase, retry, self.turn.tool_calls().running_calls())),
+                .then(|| (phase, retry, self.chat.tools.running_calls())),
             BackgroundCounts {
                 agents: self.agent_rail.counts(),
                 process_count: self.process_panel.live_count(),
@@ -672,7 +672,7 @@ impl App {
         self.agent_rail.clear_pointer_state();
         self.process_panel.clear_pointer_state();
         self.workflow_panel.clear_pointer_state();
-        self.hide_history_scrollbar();
+        self.chat.viewport.hide();
         self.clamp_history_scroll_for_terminal(terminal)
     }
 
@@ -702,7 +702,7 @@ impl App {
 
     pub(super) fn loading_active(&self) -> bool {
         self.is_ui_busy()
-            || self.streams.loading_streams_active()
+            || self.chat.streams.loading_streams_active()
             || matches!(
                 self.turn.activity_phase(),
                 ActivityPhase::LoadingToolSources

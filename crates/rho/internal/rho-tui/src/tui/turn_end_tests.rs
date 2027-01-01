@@ -19,14 +19,14 @@ fn a_failed_turn_offers_up_only_for_its_own_prompt() {
         app.input_ui.push_history_if_new(sent_here);
         app.insert_entry(&Entry::User("fix it".into()));
         app.insert_entry(&Entry::Assistant("fixed".into()));
-        app.turn.set_current_turn_start(Some(app.history.len()));
+        app.chat.turn_start = Some(app.chat.len());
         if let Some(prompt) = prompt {
             app.insert_entry(&Entry::User(prompt.into()));
         }
 
         app.show_turn_end(TurnEnd::Failed, /*took*/ None);
 
-        let offered = match app.history.last() {
+        let offered = match app.chat.last() {
             Some(Entry::Assistant(row)) => row.receipt.map(|receipt| receipt.up_recalls_prompt),
             _ => None,
         };

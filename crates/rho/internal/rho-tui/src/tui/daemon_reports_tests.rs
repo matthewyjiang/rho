@@ -53,7 +53,7 @@ fn a_refused_hooks_reload_shows_with_its_awaited_report() {
             app.show_hooks_reload(Some("blocking hooks were added".into()));
             app.show_daemon_report(SessionReport::Hooks, Ok(hooks.clone()));
             let errors = app
-                .history
+                .chat
                 .entries()
                 .iter()
                 .filter(|entry| matches!(entry, Entry::Error(_)))
@@ -77,7 +77,7 @@ fn a_refused_hooks_reload_is_said_once_until_it_changes() {
         .map(|refused| {
             app.awaited_daemon_report = Some(SessionReport::Hooks);
             app.show_hooks_reload(refused.map(str::to_owned));
-            app.history.entries().len()
+            app.chat.entries().len()
         })
         .collect();
 

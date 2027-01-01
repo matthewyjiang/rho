@@ -39,7 +39,7 @@ fn a_prompt_after_esc_does_not_bring_the_login_back() {
         });
 
         assert!(matches!(app.input_ui.composer(), ComposerMode::Input));
-        assert!(app.history.entries().is_empty());
+        assert!(app.chat.entries().is_empty());
     }
 }
 
@@ -75,7 +75,7 @@ fn starting_a_hidden_login_again_shows_it() {
             ..
         })
     ));
-    assert!(app.history.entries().is_empty());
+    assert!(app.chat.entries().is_empty());
 }
 
 // Covers: switching sessions during an AWS login puts back the profile and

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use ratatui::text::Line;
 
-use super::Transcript;
+use super::Conversation;
 use crate::tui::{
     feed_image::VisibleImagePlacement,
     first_run::{HeaderHints, SetupState},
@@ -80,7 +80,7 @@ impl Header<'_> {
     }
 }
 
-impl Transcript {
+impl Conversation {
     /// The intro joins the document only once the entire prefix is measured.
     pub(in crate::tui) fn header_lines(
         &mut self,
@@ -100,6 +100,8 @@ impl Transcript {
         cwd: &'a Path,
         header: Header<'_>,
     ) -> Rows<'a> {
+        self.lines
+            .set_open_stream_tail(self.open_stream_tail(settings.shows_work()));
         Rows {
             header: if self.has_unmeasured_prefix() {
                 &[]

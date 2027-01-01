@@ -226,7 +226,7 @@ fn form_beside_a_card(draft: &str) -> (App, Terminal<TestBackend>) {
         ToolHeader::shell("$", Some("build".into())),
     );
     card.body = ToolBody::Lines(vec!["output".into()]);
-    app.turn.tool_started(ToolCallId::new(), card);
+    app.chat.tools.started(ToolCallId::new(), card);
     app.input_ui.set_text(draft.into());
     app.select_card(&mut terminal).unwrap();
     app.open_request(confirm_form());
@@ -249,10 +249,7 @@ fn tab_on_the_cards_goes_to_the_form_or_nowhere() {
 
             let composer = app.input_ui.composer();
             assert_eq!(
-                (
-                    composer.is_request(),
-                    matches!(composer, ComposerMode::Cards(_)),
-                ),
+                (composer.is_request(), app.chat.focus.on_cards()),
                 (answers, !answers),
                 "draft {draft:?}, shown for {shown_for:?}"
             );
@@ -307,7 +304,7 @@ async fn the_list_opened_from_the_cards_never_answers_the_form() {
 #[test]
 fn a_form_stays_beside_when_the_last_card_goes_away() {
     let (mut app, mut terminal) = form_beside_a_card("");
-    app.turn.clear_tool_calls();
+    app.chat.tools.clear();
 
     terminal.draw(|frame| app.draw(frame)).unwrap();
 

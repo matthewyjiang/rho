@@ -119,8 +119,8 @@ impl App {
     fn clear_pointer_selections(&mut self) {
         self.screen_selection = None;
         self.input_ui.clear_selection();
-        self.history.clear_text_selection();
-        self.history.set_scrollbar_drag(None);
+        self.chat.clear_text_selection();
+        self.chat.viewport.set_drag(None);
         self.clear_rail_pointer_state();
     }
 }

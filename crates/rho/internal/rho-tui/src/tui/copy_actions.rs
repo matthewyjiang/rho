@@ -12,7 +12,7 @@ impl App {
         let mut turn = 0;
         let mut previous_output: Option<usize> = None;
         let only_messages = self.info.runtime.shows_only_messages();
-        for entry in self.history.entries() {
+        for entry in self.chat.entries() {
             let output = match entry {
                 Entry::Assistant(assistant) if !only_messages => &assistant.text,
                 Entry::Said(said) if said.by == Speaker::Bot => &said.text,

@@ -291,14 +291,14 @@ fn a_reaction_stands_under_the_message_that_asked() {
         bot: "Pip".into(),
         channel: Some("docs".into()),
     }));
-    app.history.set_entries(vec![
+    app.chat.set_entries(vec![
         Entry::Said(said("john", "@Pip thanks", Speaker::Other)),
         Entry::User("and the docs?".into()),
         Entry::Said(said("Pip", "All done.", Speaker::Bot)),
     ]);
     app.insert_reaction(said("Pip", "👍", Speaker::Reaction));
     assert_eq!(
-        lines(&app, app.history.entries()),
+        lines(&app, app.chat.entries()),
         [
             " john",
             "   @Pip thanks",
@@ -381,7 +381,7 @@ fn marks_stay_with_the_post_and_quotes_with_the_reply() {
         PromptAbout::reply(post.clone(), AboutAuthor::Bot, "Ready?\nAll set."),
     );
     assert_eq!(
-        message_lines(&app, app.history.entries()),
+        message_lines(&app, app.chat.entries()),
         ["Ready?", "🎉", "", "│ Ready? All set.", "Go ahead.", ""]
     );
     app.show_about(
@@ -400,7 +400,7 @@ fn marks_stay_with_the_post_and_quotes_with_the_reply() {
     );
     app.insert_reaction(said("Pip", "👌", Speaker::Reaction));
     assert_eq!(
-        message_lines(&app, app.history.entries()),
+        message_lines(&app, app.chat.entries()),
         [
             "Ready?",
             "",

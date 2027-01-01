@@ -8,15 +8,15 @@ use rho_sessions::presentation::view_model_event::ViewModelEvent;
 #[test]
 fn step_started_clears_stream_state() {
     let mut app = test_app();
-    app.streams.assistant_stream.push_delta("current");
-    app.streams.reasoning_stream.push_delta("reasoning");
+    app.chat.streams.assistant_stream.push_delta("current");
+    app.chat.streams.reasoning_stream.push_delta("reasoning");
 
     assert!(app
         .record_agent_event(ViewModelEvent::StepStarted(2))
         .is_none());
 
-    assert!(app.streams.assistant_stream.is_empty());
-    assert!(app.streams.reasoning_stream.is_empty());
+    assert!(app.chat.streams.assistant_stream.is_empty());
+    assert!(app.chat.streams.reasoning_stream.is_empty());
     assert_eq!(app.turn.session_ui(), SessionUiPhase::ProviderTurn);
 }
 
@@ -26,16 +26,21 @@ fn step_started_clears_stream_state() {
 #[test]
 fn attach_turn_receipt_stamps_current_turn_assistant() {
     let mut app = test_app();
-    app.push_transcript_entry(crate::tui::Entry::Assistant("previous".into()));
-    app.push_transcript_entry(crate::tui::Entry::User("prompt".into()));
-    app.turn.set_current_turn_start(Some(app.history.len()));
-    app.push_transcript_entry(crate::tui::Entry::Assistant("answer".into()));
-    app.push_transcript_entry(crate::tui::Entry::Notice("after".into()));
+    app.chat
+        .push_transcript_entry(crate::tui::Entry::Assistant("previous".into()));
+    app.chat
+        .push_transcript_entry(crate::tui::Entry::User("prompt".into()));
+    app.chat.turn_start = Some(app.chat.len());
+    app.chat
+        .push_transcript_entry(crate::tui::Entry::Assistant("answer".into()));
+    app.chat
+        .push_transcript_entry(crate::tui::Entry::Notice("after".into()));
 
-    app.attach_turn_receipt(TurnReceipt::token_limit(Duration::from_secs(15)));
+    app.chat
+        .attach_turn_receipt(TurnReceipt::token_limit(Duration::from_secs(15)));
 
     assert!(matches!(
-        app.history.entries(),
+        app.chat.entries(),
         [
             crate::tui::Entry::Assistant(previous),
             crate::tui::Entry::User(_),
@@ -52,13 +57,15 @@ fn attach_turn_receipt_stamps_current_turn_assistant() {
 #[test]
 fn attach_turn_receipt_inserts_summary_when_turn_has_no_assistant() {
     let mut app = test_app();
-    app.push_transcript_entry(crate::tui::Entry::User("prompt".into()));
-    app.turn.set_current_turn_start(Some(app.history.len()));
+    app.chat
+        .push_transcript_entry(crate::tui::Entry::User("prompt".into()));
+    app.chat.turn_start = Some(app.chat.len());
 
-    app.attach_turn_receipt(TurnReceipt::token_limit(Duration::from_millis(1_500)));
+    app.chat
+        .attach_turn_receipt(TurnReceipt::token_limit(Duration::from_millis(1_500)));
 
     assert!(matches!(
-        app.history.entries(),
+        app.chat.entries(),
         [crate::tui::Entry::User(_), crate::tui::Entry::Assistant(assistant)]
             if assistant.text.is_empty()
                 && assistant.receipt == Some(TurnReceipt::token_limit(Duration::from_millis(1_500)))
@@ -70,12 +77,14 @@ fn attach_turn_receipt_inserts_summary_when_turn_has_no_assistant() {
 #[test]
 fn attach_turn_receipt_without_turn_start_inserts_summary() {
     let mut app = test_app();
-    app.push_transcript_entry(crate::tui::Entry::Assistant("previous".into()));
+    app.chat
+        .push_transcript_entry(crate::tui::Entry::Assistant("previous".into()));
 
-    app.attach_turn_receipt(TurnReceipt::token_limit(Duration::from_secs(4)));
+    app.chat
+        .attach_turn_receipt(TurnReceipt::token_limit(Duration::from_secs(4)));
 
     assert!(matches!(
-        app.history.entries(),
+        app.chat.entries(),
         [
             crate::tui::Entry::Assistant(previous),
             crate::tui::Entry::Assistant(summary)

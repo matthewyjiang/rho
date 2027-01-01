@@ -52,7 +52,6 @@ fn reasoning_chrome_matrix() {
     runtime.zen_mode = false;
     runtime.show_reasoning_output = true;
     assert_eq!(runtime.reasoning_chrome(), ReasoningChrome::FullText);
-    assert!(runtime.displays_reasoning_output());
     assert!(runtime.shows_work_chrome());
 
     runtime.show_reasoning_output = false;
@@ -60,13 +59,11 @@ fn reasoning_chrome_matrix() {
         runtime.reasoning_chrome(),
         ReasoningChrome::ThinkingPlaceholder
     );
-    assert!(!runtime.displays_reasoning_output());
     assert!(runtime.shows_work_chrome());
 
     runtime.zen_mode = true;
     runtime.show_reasoning_output = true;
     assert_eq!(runtime.reasoning_chrome(), ReasoningChrome::Hidden);
-    assert!(!runtime.displays_reasoning_output());
     assert!(!runtime.shows_work_chrome());
 
     runtime.show_reasoning_output = false;
@@ -80,7 +77,7 @@ fn thinking_placeholder_renders_only_for_open_thinking_chrome() {
     let mut app = test_app();
     app.info.runtime.zen_mode = false;
     app.info.runtime.show_reasoning_output = false;
-    app.turn.reasoning_phase_mut().begin_step();
+    app.chat.reasoning.begin_step();
 
     assert!(live_contains_thinking(&mut app));
 
@@ -90,7 +87,7 @@ fn thinking_placeholder_renders_only_for_open_thinking_chrome() {
         app.info.runtime.reasoning_chrome(),
         ReasoningChrome::FullText
     );
-    assert!(app.turn.reasoning_phase().is_open());
+    assert!(app.chat.reasoning.is_open());
     assert!(!live_contains_thinking(&mut app));
 
     // Zen hides Thinking... even while the stretch is open.
@@ -108,8 +105,8 @@ fn thinking_placeholder_renders_only_for_open_thinking_chrome() {
     assert!(live_contains_thinking(&mut app));
 
     // Finalize closes the stretch; Thinking... ends without a policy change.
-    assert!(app.turn.reasoning_phase_mut().finalize().is_none());
-    assert!(!app.turn.reasoning_phase().is_open());
+    assert!(app.chat.reasoning.finalize().is_none());
+    assert!(!app.chat.reasoning.is_open());
     assert!(!live_contains_thinking(&mut app));
 }
 
@@ -123,7 +120,7 @@ fn thinking_placeholder_aligns_with_thought_for_receipt() {
     app.info.runtime.zen_mode = false;
     app.info.runtime.show_reasoning_output = false;
     app.insert_entry(&Entry::User("hello".into()));
-    app.turn.reasoning_phase_mut().begin_step();
+    app.chat.reasoning.begin_step();
     app.handle_agent_event(
         ViewModelEvent::ReasoningDelta("hidden plan".into()),
         &mut terminal,
@@ -141,7 +138,7 @@ fn thinking_placeholder_aligns_with_thought_for_receipt() {
         .position(|line| line.contains("Thinking..."))
         .expect("Thinking... while the stretch is open");
 
-    app.finish_streams();
+    app.chat.finish_streams();
     let after = history_text(&mut app);
     assert!(
         after.iter().all(|line| !line.contains("Thinking...")),

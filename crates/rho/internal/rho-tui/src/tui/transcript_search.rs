@@ -3,7 +3,7 @@
 //!
 //! Search matches what the transcript paints: the session header, measured
 //! entries, and live rows, case-insensitively within one rendered row. It
-//! also looks into folded cards ([`super::folded_search`]), but not at text
+//! also looks into folded cards ([`super::conversation::FoldedRows`]), but not at text
 //! hidden by display settings.
 //! Key handlers only edit the query or request a step; every frame while
 //! search is open brings matches up to date with the painted document, so
@@ -19,6 +19,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::{
     composer_chrome::join_footer_parts,
+    conversation::{Conversation, Focus},
     frame_context::FrameContext,
     line_editor::LineEditor,
     line_editor_view::EditorPresentation,
@@ -26,7 +27,7 @@ use super::{
     text_selection::is_code_block_copy_span,
     tool_card_hover::ToolCardTarget,
     view_composer::{editor_frame, ComposerFrame},
-    App, ComposerMode, HistoryScroll, Theme,
+    App, HistoryScroll, Theme,
 };
 
 /// One hit: an absolute history row and the display columns it covers.
@@ -61,7 +62,7 @@ pub(super) enum SearchStep {
     Newer,
 }
 
-/// Composer state while transcript search is open.
+/// The query, index and scroll anchor while find is open.
 #[derive(Clone, Debug)]
 pub(super) struct TranscriptSearch {
     pub(super) editor: LineEditor,
@@ -362,23 +363,20 @@ impl App {
             .visible_history_start(ctx.history_len, height)
             .saturating_add(height);
         let search = TranscriptSearch::new(
-            self.history.scroll(),
+            self.chat.viewport.scroll(),
             anchor_line,
-            self.history.measured_from(),
-            self.history.len(),
+            self.chat.measured_from(),
+            self.chat.len(),
         );
-        self.input_ui
-            .set_composer(ComposerMode::TranscriptSearch(search));
+        self.focus_conversation(Focus::Search(search));
         self.set_status_quiet("search transcript");
         Ok(())
     }
 
     /// Find is open and has folded cards to look into.
     pub(super) fn folded_cards_due(&self) -> bool {
-        match self.input_ui.composer() {
-            ComposerMode::TranscriptSearch(search) => {
-                search.folds_from > 0 && !search.editor.value.is_empty()
-            }
+        match &self.chat.focus {
+            Focus::Search(search) => search.folds_from > 0 && !search.editor.value.is_empty(),
             _ => false,
         }
     }
@@ -387,13 +385,13 @@ impl App {
     /// matches up to date.
     pub(super) fn search_frame_context(&mut self, area: Rect) -> FrameContext {
         let mut ctx = self.paint_context(area);
-        if !matches!(self.input_ui.composer(), ComposerMode::TranscriptSearch(_)) {
+        if !self.chat.focus.searching() {
             return ctx;
         }
         let shifted = self.follow_measured_prefix(&ctx);
         let relabeled = self.advance_folded_index(&ctx);
         // A new query starts over from the document as it was.
-        if self.query_changed() && self.open_card_for_match(&ctx, None) {
+        if self.query_changed() && self.chat.open_card_for_match(&ctx, None) {
             ctx = self.frame_context(area);
         }
         let changed = self.sync_transcript_search(&ctx);
@@ -403,7 +401,7 @@ impl App {
         }
         if let Some(step) = step {
             let hit = self.focused_match();
-            if self.open_card_for_match(&ctx, hit.as_ref()) {
+            if self.chat.open_card_for_match(&ctx, hit.as_ref()) {
                 // The same match by number: a card holds as many open as folded.
                 ctx = self.frame_context(area);
                 self.sync_matches_by_number(&ctx);
@@ -416,14 +414,14 @@ impl App {
 
     fn query_changed(&self) -> bool {
         matches!(
-            self.input_ui.composer(),
-            ComposerMode::TranscriptSearch(search) if search.pending == Some(SearchStep::Query)
+            &self.chat.focus,
+            Focus::Search(search) if search.pending == Some(SearchStep::Query)
         )
     }
 
     fn focused_match(&self) -> Option<TranscriptMatch> {
-        match self.input_ui.composer() {
-            ComposerMode::TranscriptSearch(search) => search.matches.get(search.focus?).cloned(),
+        match &self.chat.focus {
+            Focus::Search(search) => search.matches.get(search.focus?).cloned(),
             _ => None,
         }
     }
@@ -431,9 +429,9 @@ impl App {
     /// Looks into more folded cards, if there is something to look for. Returns
     /// whether the prompt's `indexing` came or went.
     fn advance_folded_index(&mut self, ctx: &FrameContext) -> bool {
-        let entries = self.history.len();
-        let unmeasured = self.history.has_unmeasured_prefix();
-        let ComposerMode::TranscriptSearch(search) = self.input_ui.composer_mut() else {
+        let entries = self.chat.len();
+        let unmeasured = self.chat.has_unmeasured_prefix();
+        let Focus::Search(search) = &mut self.chat.focus else {
             return false;
         };
         let was_indexing = search.indexing;
@@ -448,9 +446,9 @@ impl App {
             search.indexing = unmeasured;
             return search.indexing != was_indexing;
         }
-        let reached = self.index_folded_cards(ctx, from);
+        let reached = self.chat.index_folded_cards(ctx, from);
         let indexing = unmeasured || reached > 0;
-        if let ComposerMode::TranscriptSearch(search) = self.input_ui.composer_mut() {
+        if let Focus::Search(search) = &mut self.chat.focus {
             search.folds_from = reached;
             search.indexing = indexing;
         }
@@ -461,8 +459,8 @@ impl App {
     /// whether by indexing or by scrolling up, and scan only the new rows.
     /// Returns true when the search state changed.
     fn follow_measured_prefix(&mut self, ctx: &FrameContext) -> bool {
-        let measured_from = self.history.measured_from();
-        let ComposerMode::TranscriptSearch(search) = self.input_ui.composer_mut() else {
+        let measured_from = self.chat.measured_from();
+        let Focus::Search(search) = &mut self.chat.focus else {
             return false;
         };
         let previous = std::mem::replace(&mut search.measured_from, measured_from);
@@ -471,32 +469,31 @@ impl App {
         }
         let needle = needle(&search.editor.value);
         let entry_rows = self
-            .history
+            .chat
             .lines_mut()
             .entry_line_range(previous)
             .map_or(0, |rows| rows.start);
         let rows = entry_rows.saturating_add(self.visible_session_header_len(ctx.width));
         let hits = self.collect_transcript_matches(ctx, &needle, rows);
-        if let ComposerMode::TranscriptSearch(search) = self.input_ui.composer_mut() {
+        if let Focus::Search(search) = &mut self.chat.focus {
             search.shift_down(rows, hits);
         }
         true
     }
 
-    /// Keys while transcript search owns the composer. Returns false in any
-    /// other composer mode. History paging and jump keys are routed earlier.
+    /// Keys while transcript search has focus. History paging and jump keys are routed earlier.
     pub(super) fn handle_transcript_search_key(&mut self, key: KeyEvent) -> bool {
-        let ComposerMode::TranscriptSearch(search) = self.input_ui.composer_mut() else {
+        let Focus::Search(search) = &mut self.chat.focus else {
             return false;
         };
         let step = match (key.modifiers, key.code) {
             (_, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
                 let origin = search.origin;
                 if let Some(target) = search.opened.take() {
-                    self.set_card_open(&target, /*open*/ false);
+                    self.chat.set_card_open(&target, /*open*/ false);
                 }
                 self.close_transcript_search();
-                self.history.scroll_chrome_mut().restore(origin);
+                self.chat.viewport.restore(origin);
                 None
             }
             (_, KeyCode::Enter) => {
@@ -537,9 +534,7 @@ impl App {
             }
             _ => None,
         };
-        if let (Some(step), ComposerMode::TranscriptSearch(search)) =
-            (step, self.input_ui.composer_mut())
-        {
+        if let (Some(step), Focus::Search(search)) = (step, &mut self.chat.focus) {
             match step {
                 SearchStep::Query => search.query_edited(),
                 SearchStep::Older | SearchStep::Newer => search.pending = Some(step),
@@ -553,11 +548,11 @@ impl App {
     /// Closes find, if it is open, and leaves the transcript as it shows it:
     /// also when something else takes the keyboard from it.
     pub(super) fn close_transcript_search(&mut self) {
-        if !matches!(self.input_ui.composer(), ComposerMode::TranscriptSearch(_)) {
+        if !self.chat.focus.searching() {
             return;
         }
-        self.input_ui.set_composer(ComposerMode::Input);
-        self.forget_folded_rows();
+        self.focus_conversation(Focus::Composer);
+        self.chat.forget_folded_rows();
         self.set_status_quiet("");
     }
 
@@ -572,10 +567,10 @@ impl App {
         let live = &ctx.live_history.lines;
         let rows = SearchedRows {
             width: ctx.width,
-            revision: self.history.rows_revision(),
+            revision: self.chat.rows_revision(),
             static_len: ctx.history_len.saturating_sub(live.len()),
         };
-        let ComposerMode::TranscriptSearch(search) = self.input_ui.composer() else {
+        let Focus::Search(search) = &self.chat.focus else {
             return false;
         };
         let needle = needle(&search.editor.value);
@@ -594,9 +589,10 @@ impl App {
             self.collect_transcript_matches(ctx, &needle, usize::MAX)
         };
         if !needle.chars.is_empty() {
-            self.add_folded_matches(ctx, &needle, folds_from, &mut matches);
+            self.chat
+                .add_folded_matches(ctx, &needle, folds_from, &mut matches);
         }
-        let ComposerMode::TranscriptSearch(search) = self.input_ui.composer_mut() else {
+        let Focus::Search(search) = &mut self.chat.focus else {
             return false;
         };
         search.searched = Some(rows);
@@ -612,12 +608,12 @@ impl App {
     /// Bring matches up to date after a card opened or folded for the focused
     /// one, which keeps its place in the count.
     fn sync_matches_by_number(&mut self, ctx: &FrameContext) {
-        let focus = match self.input_ui.composer() {
-            ComposerMode::TranscriptSearch(search) => search.focus,
+        let focus = match &self.chat.focus {
+            Focus::Search(search) => search.focus,
             _ => None,
         };
         self.sync_transcript_search(ctx);
-        if let ComposerMode::TranscriptSearch(search) = self.input_ui.composer_mut() {
+        if let Focus::Search(search) = &mut self.chat.focus {
             let last = search.matches.len().checked_sub(1);
             search.focus = focus.zip(last).map(|(focus, last)| focus.min(last));
         }
@@ -632,7 +628,7 @@ impl App {
     /// take the focus.
     fn take_search_step(&mut self, ctx: &FrameContext, relabeled: bool) -> Option<SearchStep> {
         let indexed_from = self.indexed_from(ctx);
-        let ComposerMode::TranscriptSearch(search) = self.input_ui.composer_mut() else {
+        let Focus::Search(search) = &mut self.chat.focus else {
             return None;
         };
         let asked = search.pending.take();
@@ -653,16 +649,16 @@ impl App {
     /// First row whose hits, shown and hidden, are all in the matches while
     /// indexing goes on above it.
     fn indexed_from(&self, ctx: &FrameContext) -> usize {
-        let ComposerMode::TranscriptSearch(search) = self.input_ui.composer() else {
+        let Focus::Search(search) = &self.chat.focus else {
             return 0;
         };
-        let entry = search.folds_from.max(self.history.measured_from());
-        let rows = self.history.lines().entry_line_range(entry);
+        let entry = search.folds_from.max(self.chat.measured_from());
+        let rows = self.chat.lines().entry_line_range(entry);
         rows.map_or(ctx.history_len, |rows| ctx.header_len + rows.start)
     }
 
     fn show_focused_match(&mut self, ctx: &FrameContext, step: SearchStep) {
-        let ComposerMode::TranscriptSearch(search) = self.input_ui.composer() else {
+        let Focus::Search(search) = &self.chat.focus else {
             return;
         };
         let origin = search.origin;
@@ -670,7 +666,7 @@ impl App {
             Some(hit) => self.reveal_history_line(ctx, hit.line),
             // Clearing the query, or typing past the last hit, returns to
             // where the search started, like incremental search in an editor.
-            None if step == SearchStep::Query => self.history.scroll_chrome_mut().restore(origin),
+            None if step == SearchStep::Query => self.chat.viewport.restore(origin),
             None => {}
         }
     }
@@ -687,8 +683,8 @@ impl App {
         } else {
             line.saturating_sub(height / 3)
         };
-        self.history
-            .scroll_chrome_mut()
+        self.chat
+            .viewport
             .hold_top_line(ctx.history_len, height, top_line);
     }
 
@@ -710,7 +706,9 @@ impl App {
         collect_matches(&mut matches, &mut buffers, lines, 0, needle);
         matches
     }
+}
 
+impl Conversation {
     /// Paint hits on the visible history rows; the focused one stands out.
     pub(super) fn paint_transcript_search_hits(
         &self,
@@ -718,7 +716,7 @@ impl App {
         area: Rect,
         first_line: usize,
     ) {
-        let ComposerMode::TranscriptSearch(search) = self.input_ui.composer() else {
+        let Focus::Search(search) = &self.focus else {
             return;
         };
         let end = first_line.saturating_add(area.height as usize);

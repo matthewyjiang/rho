@@ -64,7 +64,7 @@ fn position(entries: &[Entry], id: &ToolCallId) -> Option<usize> {
     entries.iter().rposition(|entry| matches!(entry, Entry::Said(said) if said.post.as_ref().is_some_and(|post| post.id == *id)))
 }
 
-impl crate::tui::conversation::Transcript {
+impl crate::tui::conversation::Conversation {
     pub(in crate::tui) fn shows_mark(&self, about: &PromptAbout) -> bool {
         target(about)
             .and_then(|id| position(self.entries(), id))
@@ -97,8 +97,8 @@ impl crate::tui::conversation::Transcript {
 
 impl App {
     pub(in crate::tui) fn show_about(&mut self, text: String, about: PromptAbout) {
-        self.finish_streams();
-        if let Some(post) = target(&about).and_then(|id| self.history.post_mut(id)) {
+        self.chat.finish_streams();
+        if let Some(post) = target(&about).and_then(|id| self.chat.post_mut(id)) {
             post.queued(self.pending.queue());
             post.reaction = match about.act {
                 AboutAct::Reaction { emoji } => Some(emoji),

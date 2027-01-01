@@ -59,26 +59,28 @@ fn the_selected_card_stays_in_place_while_the_turn_goes_on() {
         )));
     }
     let (above, selected) = (ToolCallId::new(), ToolCallId::new());
-    app.turn.tool_started(above.clone(), output("above", 1));
-    app.turn
-        .tool_started(selected.clone(), output("selected", 2));
+    app.chat.tools.started(above.clone(), output("above", 1));
+    app.chat
+        .tools
+        .started(selected.clone(), output("selected", 2));
     draw(&mut app, &mut terminal);
     app.select_card(&mut terminal).unwrap();
     draw(&mut app, &mut terminal);
     let place = marked(&terminal).unwrap();
     assert!(place.1.contains("selected"), "{place:?}");
 
-    app.turn
-        .tool_updated(selected.clone(), output("selected", 30));
+    app.chat
+        .tools
+        .updated(selected.clone(), output("selected", 30));
     draw(&mut app, &mut terminal);
     assert_eq!(marked(&terminal).as_ref(), Some(&place), "it grows");
 
-    app.turn.tool_updated(above.clone(), output("above", 6));
+    app.chat.tools.updated(above.clone(), output("above", 6));
     draw(&mut app, &mut terminal);
     assert_eq!(marked(&terminal).as_ref(), Some(&place), "one above grows");
 
-    app.card_finished(&selected);
-    app.turn.tool_finished(&selected);
+    app.chat.card_finished(&selected);
+    app.chat.tools.finished(&selected);
     app.insert_entry(&Entry::Tool(ToolEntry::new(
         output("selected", 30),
         false,
@@ -106,9 +108,10 @@ fn a_card_that_shrinks_at_the_end_does_not_let_go() {
             app.insert_entry(&Entry::User(format!("message {turn}")));
         }
         let (above, selected) = (ToolCallId::new(), ToolCallId::new());
-        app.turn.tool_started(above.clone(), output("above", 5));
-        app.turn
-            .tool_started(selected.clone(), output("selected", 5));
+        app.chat.tools.started(above.clone(), output("above", 5));
+        app.chat
+            .tools
+            .started(selected.clone(), output("selected", 5));
         draw(&mut app, &mut terminal);
         app.select_card(&mut terminal).unwrap();
         draw(&mut app, &mut terminal);
@@ -118,10 +121,10 @@ fn a_card_that_shrinks_at_the_end_does_not_let_go() {
         } else {
             (selected.clone(), "selected")
         };
-        app.turn.tool_updated(shrinks, output(name, 1));
+        app.chat.tools.updated(shrinks, output(name, 1));
         draw(&mut app, &mut terminal);
         let place = marked(&terminal);
-        app.turn.tool_updated(selected, output("selected", 7));
+        app.chat.tools.updated(selected, output("selected", 7));
         draw(&mut app, &mut terminal);
 
         assert!(place.is_some(), "{name} shrinks");
@@ -140,8 +143,9 @@ fn a_wider_window_does_not_let_go_of_the_selected_card() {
         app.insert_entry(&Entry::User(format!("message {turn} ").repeat(12)));
     }
     let selected = ToolCallId::new();
-    app.turn
-        .tool_started(selected.clone(), output("selected", 2));
+    app.chat
+        .tools
+        .started(selected.clone(), output("selected", 2));
     draw(&mut app, &mut terminal);
     app.select_card(&mut terminal).unwrap();
     draw(&mut app, &mut terminal);
@@ -151,7 +155,7 @@ fn a_wider_window_does_not_let_go_of_the_selected_card() {
         .unwrap();
     draw(&mut app, &mut terminal);
     let place = marked(&terminal);
-    app.turn.tool_updated(selected, output("selected", 7));
+    app.chat.tools.updated(selected, output("selected", 7));
     draw(&mut app, &mut terminal);
 
     assert!(place.is_some());
@@ -190,7 +194,7 @@ fn a_card_far_above_opens_in_place() {
 
     press(&mut app, &mut terminal, KeyCode::Enter);
     assert_eq!(marked(&terminal), Some(older));
-    let expanded: Vec<bool> = app.history.entries()[..2]
+    let expanded: Vec<bool> = app.chat.entries()[..2]
         .iter()
         .map(|entry| matches!(entry, Entry::Tool(tool) if tool.expanded))
         .collect();
@@ -236,7 +240,7 @@ fn leaving_the_cards_follows_the_end_unless_the_person_left_it() {
         ("nothing", |_, _| {}, true),
         (
             "scrolls up",
-            |app, _| app.history.scroll_chrome_mut().scroll_by(200, 10, -5),
+            |app, _| app.chat.viewport.scroll_by(200, 10, -5),
             false,
         ),
         (
@@ -269,7 +273,7 @@ fn leaving_the_cards_follows_the_end_unless_the_person_left_it() {
         press(&mut app, &mut terminal, KeyCode::Esc);
 
         assert_eq!(
-            app.history.scroll() == HistoryScroll::Bottom,
+            app.chat.viewport.scroll() == HistoryScroll::Bottom,
             follows,
             "{name}"
         );
@@ -293,8 +297,8 @@ fn a_code_block_below_the_view_shows_with_its_code() {
     app.insert_entry(&Entry::Assistant("```text\nthe code\n```".into()));
     app.insert_entry(&Entry::Notice("more\n".repeat(30)));
     draw(&mut app, &mut terminal);
-    app.history
-        .scroll_chrome_mut()
+    app.chat
+        .viewport
         .restore(HistoryScroll::Manual { top_line: 0 });
     app.select_card(&mut terminal).unwrap();
     draw(&mut app, &mut terminal);

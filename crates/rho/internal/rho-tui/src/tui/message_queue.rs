@@ -43,7 +43,7 @@ impl App {
         }
         // An attach may be the first to hear of it since it was asked.
         self.drafts.ask_for_taken = true;
-        self.history.queue_marks(self.pending.queue(), &queue);
+        self.chat.queue_marks(self.pending.queue(), &queue);
         self.pending.set_queue(queue);
         self.restore_pending_selection(selected);
         self.pending_input_changed();

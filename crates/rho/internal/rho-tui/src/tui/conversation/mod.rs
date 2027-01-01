@@ -1,27 +1,62 @@
-//! Transcript history, scroll, selection, and related render caches.
+//! A conversation’s transcript, live output, scroll and selection.
 
+mod folded;
+mod live;
 mod rows;
+mod stream;
+
+pub(super) use folded::FoldedRows;
+pub(super) use live::LiveHistory;
 pub(super) use rows::{Header, Rows};
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::tui::{
     history_cache::HistoryLineCache,
     markdown_image,
     older_rows::{Anchor, Wanted},
     pointer_map::HistoryHits,
-    scrollbar::{HistoryScrollChrome, HistoryScrollbarDrag},
+    scrollbar::HistoryScrollChrome,
     text_selection::{CopyNotice, TextSelection},
     tool_card_hover::ToolCardTarget,
-    Entry, HistoryScroll,
+    Entry,
 };
 
-/// Transcript history, scroll, selection, and related render caches.
+/// Which part of a conversation takes keys when the window gives it focus.
+#[derive(Default)]
+pub(super) enum Focus {
+    #[default]
+    Composer,
+    Cards(crate::tui::card_selection::CardSelection),
+    Search(crate::tui::transcript_search::TranscriptSearch),
+}
+
+impl Focus {
+    pub(super) fn on_composer(&self) -> bool {
+        matches!(self, Self::Composer)
+    }
+
+    pub(super) fn searching(&self) -> bool {
+        matches!(self, Self::Search(_))
+    }
+
+    pub(super) fn on_cards(&self) -> bool {
+        matches!(self, Self::Cards(_))
+    }
+}
+
+/// A conversation’s transcript, live output, scroll and selection.
 ///
 /// Fields stay private so transcript and cache updates go through methods that
 /// keep line/image invalidation consistent.
 #[derive(Default)]
-pub(in crate::tui) struct Transcript {
+pub(in crate::tui) struct Conversation {
+    pub(super) focus: Focus,
+    pub(in crate::tui) streams: crate::tui::StreamUi,
+    pub(in crate::tui) tools: crate::tui::tool_call_batch::ToolCallBatch,
+    pub(in crate::tui) reasoning: crate::tui::reasoning_phase::ReasoningPhase,
+    pub(in crate::tui) turn_start: Option<usize>,
+    closed_rows: Option<usize>,
     transcript: Vec<Entry>,
     lines: HistoryLineCache,
     images: markdown_image::MarkdownImageCache,
@@ -29,7 +64,7 @@ pub(in crate::tui) struct Transcript {
     /// Lowest index whose entry was removed or moved since it was last
     /// taken; see [`Self::change_entries`].
     removed_from: Option<usize>,
-    scroll: HistoryScrollChrome,
+    pub(super) viewport: HistoryScrollChrome,
     hovered_code_block_copy: Option<usize>,
     text_selection: Option<TextSelection>,
     pressed_card: Option<ToolCardTarget>,
@@ -44,7 +79,29 @@ pub(in crate::tui) struct Transcript {
     held_anchor: Option<Anchor>,
 }
 
-impl Transcript {
+impl Conversation {
+    pub(in crate::tui) fn new(mode: crate::tui::streaming_mode::StreamingMode) -> Self {
+        Self {
+            streams: crate::tui::StreamUi {
+                mode,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    /// A shortcut overrides the saved streaming preference across sessions.
+    /// Rows, focus, scroll position and live tools belong to the old one.
+    pub(in crate::tui) fn next_session(&self) -> Self {
+        let mut next = Self::new(self.streams.mode);
+        next.streams.mode_from_shortcut = self.streams.mode_from_shortcut;
+        next
+    }
+
+    pub(in crate::tui) fn close_rows(&mut self) {
+        self.closed_rows = Some(self.len());
+    }
+
     pub(in crate::tui) fn entries(&self) -> &[Entry] {
         &self.transcript
     }
@@ -87,19 +144,11 @@ impl Transcript {
         self.transcript.last()
     }
 
-    pub(in crate::tui) fn last_mut(&mut self) -> Option<&mut Entry> {
-        self.transcript.last_mut()
-    }
-
     pub(in crate::tui) fn set_entries(&mut self, entries: Vec<Entry>) {
         self.retire_targets();
         self.transcript = entries;
         self.removed_from = None;
         self.lines.mark_unmeasured(self.transcript.len());
-    }
-
-    pub(in crate::tui) fn push(&mut self, entry: Entry) {
-        self.transcript.push(entry);
     }
 
     pub(in crate::tui) fn get(&self, index: usize) -> Option<&Entry> {
@@ -145,7 +194,7 @@ impl Transcript {
 
     /// Moves marks in the text by `rows` and the view by `view`.
     pub(in crate::tui) fn move_rows(&mut self, rows: isize, view: isize) {
-        self.scroll.move_rows(rows, view);
+        self.viewport.move_rows(rows, view);
         if let Some(selection) = &mut self.text_selection {
             selection.move_rows(rows);
         }
@@ -165,55 +214,30 @@ impl Transcript {
     /// Drop cached history lines and mark markdown images dirty from `index`.
     pub(in crate::tui) fn invalidate_from(&mut self, index: usize) {
         self.lines.invalidate_from(index);
+        self.mark_images_dirty(index);
+    }
+
+    fn mark_images_dirty(&mut self, index: usize) {
         self.images_dirty_from = Some(
             self.images_dirty_from
                 .map_or(index, |dirty_from| dirty_from.min(index)),
         );
     }
 
-    pub(in crate::tui) fn scroll_chrome(&self) -> &HistoryScrollChrome {
-        &self.scroll
-    }
-
-    pub(in crate::tui) fn scroll_chrome_mut(&mut self) -> &mut HistoryScrollChrome {
-        &mut self.scroll
-    }
-
-    pub(in crate::tui) fn scroll(&self) -> HistoryScroll {
-        self.scroll.scroll()
-    }
-
     pub(in crate::tui) fn scroll_to_bottom(&mut self) {
         self.wanted = None;
-        self.scroll.scroll_to_bottom();
+        self.viewport.scroll_to_bottom();
     }
 
-    pub(in crate::tui) fn scrollbar_drag(&self) -> Option<HistoryScrollbarDrag> {
-        self.scroll.drag()
+    /// Wait until all rows are measured so the thumb doesn't shrink as old
+    /// entries come in above the viewport.
+    pub(super) fn should_render_scrollbar(&self, now: Instant) -> bool {
+        !self.has_unmeasured_prefix() && self.viewport.should_render(now)
     }
 
-    pub(in crate::tui) fn set_scrollbar_drag(&mut self, drag: Option<HistoryScrollbarDrag>) {
-        self.scroll.set_drag(drag);
-    }
-
-    pub(in crate::tui) fn scrollbar_visible_until(&self) -> Option<Instant> {
-        self.scroll.visible_until()
-    }
-
-    pub(in crate::tui) fn reveal_scrollbar(&mut self, now: Instant, duration: Duration) {
-        self.scroll.reveal(now, duration);
-    }
-
-    pub(in crate::tui) fn hide_scrollbar(&mut self) {
-        self.scroll.hide();
-    }
-
-    pub(in crate::tui) fn scrollbar_hovered(&self) -> bool {
-        self.scroll.hovered()
-    }
-
-    pub(in crate::tui) fn should_render_scrollbar(&self, now: Instant) -> bool {
-        self.scroll.should_render(now)
+    pub(super) fn reveal_scrollbar(&mut self, now: Instant) {
+        self.viewport
+            .reveal(now, crate::tui::HISTORY_SCROLLBAR_REVEAL_DURATION);
     }
 
     pub(in crate::tui) fn text_selection(&self) -> Option<TextSelection> {
@@ -270,16 +294,8 @@ impl Transcript {
         &mut self.images
     }
 
-    pub(in crate::tui) fn images_dirty_from(&self) -> Option<usize> {
-        self.images_dirty_from
-    }
-
     pub(in crate::tui) fn take_images_dirty_from(&mut self) -> Option<usize> {
         self.images_dirty_from.take()
-    }
-
-    pub(in crate::tui) fn set_images_dirty_from(&mut self, index: Option<usize>) {
-        self.images_dirty_from = index;
     }
 
     pub(in crate::tui) fn hovered_code_block_copy(&self) -> Option<usize> {

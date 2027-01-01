@@ -41,10 +41,10 @@ impl super::App {
         selection: TextSelection,
         lines: &[Line<'_>],
         width: usize,
-        live: &super::live_history::LiveHistory,
+        live: &super::conversation::LiveHistory,
     ) -> Option<String> {
         let header = self.visible_session_header_len(width);
-        let cache = self.history.lines();
+        let cache = self.chat.lines();
         let tail = header + cache.total_lines();
         selection.selected_text_skipping(lines, selection.selected_line_range().start, |row| {
             if row >= tail {

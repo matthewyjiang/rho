@@ -99,7 +99,7 @@ fn a_demote_that_cannot_be_saved_keeps_the_terminal_open() {
     app.reconcile_auto_classifier_gate().unwrap();
 
     let errors = app
-        .history
+        .chat
         .entries()
         .iter()
         .filter(|entry| matches!(entry, super::super::Entry::Error(_)))

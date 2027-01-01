@@ -10,15 +10,17 @@ use std::{ops::Range, time::Instant};
 
 use ratatui::text::Line;
 
-use super::{
+use super::{Conversation, Focus};
+use crate::tui::{
     frame_context::FrameContext,
     older_rows::MEASURE_SLICE,
     path_links::PathLinker,
     render::{display_width, padded_content_width},
+    tool_call_batch::LiveToolKey,
     tool_card_hover::ToolCardTarget,
     tool_card_render::paint_entry_sections,
     transcript_search::{scan_line, Needle, ScanBuffers, TranscriptMatch},
-    App, ComposerMode, Entry, ToolEntry,
+    Entry, ToolEntry,
 };
 
 /// What a card hides while folded, at one width and row budget.
@@ -156,12 +158,39 @@ impl ToolEntry {
     }
 }
 
-impl App {
+impl Conversation {
+    /// The card at `target` while its call has not ended.
+    pub(in crate::tui) fn live_card_mut(
+        &mut self,
+        target: &ToolCardTarget,
+    ) -> Option<&mut ToolEntry> {
+        let key = match target {
+            ToolCardTarget::Transcript(_) => return None,
+            ToolCardTarget::Preview(index) => LiveToolKey::Preview(*index),
+            ToolCardTarget::Running(call_id) => LiveToolKey::Running(call_id.clone()),
+        };
+        self.tools.get_mut(&key)
+    }
+
+    /// Opens or folds the card at `target` and no other, for find.
+    pub(in crate::tui) fn set_card_open(&mut self, target: &ToolCardTarget, open: bool) {
+        if let ToolCardTarget::Transcript(index) = target {
+            if let Some(Entry::Tool(tool)) = self.entries_mut().get_mut(*index) {
+                if tool.expanded != open {
+                    tool.expanded = open;
+                    self.lines_mut().resplice_entries([*index]);
+                }
+            }
+        } else if let Some(tool) = self.live_card_mut(target) {
+            tool.expanded = open;
+        }
+    }
+
     /// Paints what the cards from entry `from` back to the first one hide,
     /// newest first, for one [`MEASURE_SLICE`]. Returns the entry it got to.
-    pub(super) fn index_folded_cards(&mut self, ctx: &FrameContext, from: usize) -> usize {
+    pub(in crate::tui) fn index_folded_cards(&mut self, ctx: &FrameContext, from: usize) -> usize {
         let deadline = Instant::now() + MEASURE_SLICE;
-        let entries = self.history.entries_mut();
+        let entries = self.entries_mut();
         for index in (0..from.min(entries.len())).rev() {
             if ctx.settings.hides_entry(&entries[index]) {
                 continue;
@@ -178,7 +207,7 @@ impl App {
 
     /// Adds to `matches` the ones that folded cards hide: the transcript's
     /// from entry `from` on, and the running ones.
-    pub(super) fn add_folded_matches(
+    pub(in crate::tui) fn add_folded_matches(
         &mut self,
         ctx: &FrameContext,
         needle: &Needle,
@@ -188,11 +217,11 @@ impl App {
         let width = ctx.width;
         let max_lines = ctx.settings.max_tool_output_lines;
         let mut found = FoldedMatches::default();
-        for index in from..self.history.len() {
-            let Some(rows) = self.history.lines().entry_line_range(index) else {
+        for index in from..self.len() {
+            let Some(rows) = self.lines().entry_line_range(index) else {
                 continue;
             };
-            let entry = &mut self.history.entries_mut()[index];
+            let entry = &mut self.entries_mut()[index];
             if ctx.settings.hides_entry(entry) {
                 continue;
             }
@@ -232,12 +261,12 @@ impl App {
 
     /// Opens the card that hides `hit`, and folds the one find opened before
     /// unless `hit` is in it. Returns whether any card changed.
-    pub(super) fn open_card_for_match(
+    pub(in crate::tui) fn open_card_for_match(
         &mut self,
         ctx: &FrameContext,
         hit: Option<&TranscriptMatch>,
     ) -> bool {
-        let ComposerMode::TranscriptSearch(search) = self.input_ui.composer() else {
+        let Focus::Search(search) = &self.focus else {
             return false;
         };
         let opened = search.opened.clone();
@@ -260,7 +289,7 @@ impl App {
         if let Some(target) = &next {
             self.set_card_open(target, /*open*/ true);
         }
-        if let ComposerMode::TranscriptSearch(search) = self.input_ui.composer_mut() {
+        if let Focus::Search(search) = &mut self.focus {
             search.opened = next;
         }
         true
@@ -269,10 +298,9 @@ impl App {
     /// The document's rows of the card at `target`.
     fn tool_card_rows(&self, ctx: &FrameContext, target: &ToolCardTarget) -> Option<Range<usize>> {
         let (rows, from) = match target {
-            ToolCardTarget::Transcript(index) => (
-                self.history.lines().entry_line_range(*index)?,
-                ctx.header_len,
-            ),
+            ToolCardTarget::Transcript(index) => {
+                (self.lines().entry_line_range(*index)?, ctx.header_len)
+            }
             ToolCardTarget::Preview(_) | ToolCardTarget::Running(_) => {
                 let mut cards = ctx.live_history.cards.iter();
                 let card = cards.find(|card| card.target == *target)?;
@@ -286,8 +314,8 @@ impl App {
     }
 
     /// Drops what [`Self::index_folded_cards`] kept.
-    pub(super) fn forget_folded_rows(&mut self) {
-        for entry in self.history.entries_mut() {
+    pub(in crate::tui) fn forget_folded_rows(&mut self) {
+        for entry in self.entries_mut() {
             if let Entry::Tool(tool) = entry {
                 tool.folded_rows = None;
             }

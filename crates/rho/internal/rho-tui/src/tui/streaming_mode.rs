@@ -6,30 +6,30 @@ pub(super) use rho_sessions::config::StreamingMode;
 
 impl App {
     pub(super) fn cycle_streaming_mode(&mut self) {
-        self.set_streaming_mode(self.streams.mode.next());
+        self.set_streaming_mode(self.chat.streams.mode.next());
     }
 
     /// The cycle shortcut's change lasts until rho exits; it is not saved.
     pub(super) fn set_streaming_mode(&mut self, mode: StreamingMode) {
         self.info.services.settings.output_streaming = mode;
-        self.streams.mode_from_shortcut = true;
+        self.chat.streams.mode_from_shortcut = true;
         self.apply_streaming_mode(mode);
         self.set_status(format!("output streaming: {}", mode.label()));
     }
 
     /// Reveals output as `mode` says from now on.
     pub(super) fn apply_streaming_mode(&mut self, mode: StreamingMode) {
-        if self.streams.mode != mode {
+        if self.chat.streams.mode != mode {
             // Reveal received text through the normal Markdown drain/preview path.
             // A preference change is not a message boundary: unfinished lines must
             // remain pending so continued fences and inline markup parse together.
-            if let Some(kind) = self.streams.current_stream_kind {
-                self.streams.flush_hold(kind);
+            if let Some(kind) = self.chat.streams.current_stream_kind {
+                self.chat.streams.flush_hold(kind);
             }
-            self.streams.mode = mode;
-            self.streams.clear_tick_deadline();
-            if self.streams.current_stream_kind.is_some() {
-                self.streams.stream_tick_deadline = Some(std::time::Instant::now());
+            self.chat.streams.mode = mode;
+            self.chat.streams.clear_tick_deadline();
+            if self.chat.streams.current_stream_kind.is_some() {
+                self.chat.streams.stream_tick_deadline = Some(std::time::Instant::now());
             }
         }
     }

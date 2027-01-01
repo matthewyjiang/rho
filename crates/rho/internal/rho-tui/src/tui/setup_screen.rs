@@ -395,8 +395,6 @@ impl App {
             | ComposerMode::InlineChoice(_)
             | ComposerMode::Questionnaire(_)
             | ComposerMode::Approval(_)
-            | ComposerMode::TranscriptSearch(_)
-            | ComposerMode::Cards(_)
             | ComposerMode::Side => None,
         }
         .filter(|cursor| cursor.x < origin.width && cursor.y < origin.height);

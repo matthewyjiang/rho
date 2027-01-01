@@ -147,8 +147,8 @@ impl App {
     }
 
     fn is_live_call(&self, call: &ToolCallId) -> bool {
-        self.turn
-            .tool_calls()
+        self.chat
+            .tools
             .live_cards()
             .any(|(key, _)| matches!(&key, LiveToolKey::Running(running) if running == call))
     }
@@ -174,7 +174,7 @@ impl App {
                 .live
                 .iter()
                 .chain(
-                    self.history
+                    self.chat
                         .entries()
                         .iter()
                         .rev()
@@ -300,7 +300,7 @@ impl App {
         }
         let mut redraw = Vec::new();
         let mut rebuild_from = None;
-        for (index, entry) in self.history.entries_mut().iter_mut().enumerate() {
+        for (index, entry) in self.chat.entries_mut().iter_mut().enumerate() {
             let Entry::Surface(entry) = entry else {
                 continue;
             };
@@ -318,11 +318,11 @@ impl App {
             entry.view = view;
         }
         if let Some(index) = rebuild_from {
-            self.history.invalidate_from(index);
+            self.chat.invalidate_from(index);
         }
-        self.history.lines_mut().resplice_entries(redraw);
+        self.chat.lines_mut().resplice_entries(redraw);
         if let Some((surface, stop)) = self.surfaces.focus.place() {
-            let view = self.surfaces.view(self.history.entries(), surface);
+            let view = self.surfaces.view(self.chat.entries(), surface);
             if let Some(tree) = view.map(|view| view.tree.clone()) {
                 self.surfaces.store.follow_keyboard(surface, &tree, stop);
             }
@@ -343,12 +343,12 @@ impl App {
             search(entry);
         });
         let mut redraw = Vec::new();
-        for (index, entry) in self.history.entries_mut().iter_mut().enumerate() {
+        for (index, entry) in self.chat.entries_mut().iter_mut().enumerate() {
             if let Entry::Surface(entry) = entry {
                 redraw.extend(search(entry).map(|()| index));
             }
         }
-        self.history.lines_mut().resplice_entries(redraw);
+        self.chat.lines_mut().resplice_entries(redraw);
     }
 
     /// Reads the files that open `Image`s name, and draws those that arrived.
@@ -388,7 +388,7 @@ impl App {
             Some(surface) => {
                 self.surfaces.focus = SurfaceFocus::Navigating { surface, index: 0 };
                 self.sync_surfaces();
-                self.scroll_history_to_bottom();
+                self.chat.scroll_to_bottom();
             }
             None => self.notify_status("no surface to interact with"),
         }
@@ -419,7 +419,7 @@ impl App {
             self.surfaces.focus = SurfaceFocus::Idle;
             return false;
         };
-        let view = self.surfaces.view(self.history.entries(), surface);
+        let view = self.surfaces.view(self.chat.entries(), surface);
         let stop = view.and_then(|view| view.tree.focusables.get(index).cloned());
         let kind = match stop {
             Some(Focusable {
@@ -489,7 +489,7 @@ impl App {
             return false;
         };
         let surface = surface.to_owned();
-        let view = self.surfaces.view(self.history.entries(), &surface);
+        let view = self.surfaces.view(self.chat.entries(), &surface);
         let stop = view.and_then(|view| view.tree.focusables.get(index).cloned());
         let no_match = view.is_some_and(|view| {
             let mut lists = view.tree.lists.iter().zip(&view.searches);
@@ -545,7 +545,7 @@ impl App {
         };
         if handled {
             if !self.surfaces.has_keyboard() {
-                self.scroll_history_to_bottom();
+                self.chat.scroll_to_bottom();
             }
             if self.surfaces.focus.place() != Some((surface.as_str(), index)) {
                 self.surfaces.store.touch(&surface, stop);
@@ -786,7 +786,7 @@ impl App {
     }
 
     fn move_focus(&mut self, surface: &str, index: usize, forward: bool) {
-        let Some(view) = self.surfaces.view(self.history.entries(), surface) else {
+        let Some(view) = self.surfaces.view(self.chat.entries(), surface) else {
             return;
         };
         let index = view.tree.next_stop(&view.searches, index, forward);

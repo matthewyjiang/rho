@@ -8,9 +8,7 @@ use ratatui::{
     Frame,
 };
 
-use super::live_history::{LiveCard, LiveHistory};
-use super::tool_card_hover::ToolCardTarget;
-use super::tool_output_ui::{card_has_output, tool_output_toggleable};
+use super::conversation::LiveHistory;
 use super::{
     composer_chrome::ComposerDividerSlot,
     composer_pointer::lift_hovered_hit,
@@ -20,7 +18,7 @@ use super::{
     palette::PaletteFrame,
     picker::picker_overlay_frame,
     pointer_map::{Hits, PointerMap, SessionHits},
-    render::{pad_display_line, padded_content_width, truncate_one_line},
+    render::truncate_one_line,
     render_copy_notice,
     request_band::TextCaret,
     screen_layout::{terminal_meets_minimum, StackedBand, MIN_TERMINAL_HEIGHT, MIN_TERMINAL_WIDTH},
@@ -29,7 +27,7 @@ use super::{
 };
 use super::{
     history_cache::{HistoryLineSlice, HistoryRenderSettings},
-    App, ComposerMode, Entry, LineFill, ReasoningChrome, StreamKind, Theme,
+    App, ComposerMode, LineFill, Theme,
 };
 #[cfg(test)]
 use super::{ActiveFrame, DEFAULT_TUI_HEIGHT};
@@ -114,7 +112,7 @@ impl App {
         self.sync_path_workspace();
         self.settle_draft();
         // Only a drawn transcript measures more of itself.
-        self.history.set_older_rows_due(false);
+        self.chat.set_older_rows_due(false);
         self.draw_frame(terminal)?;
         // Rendering queued the path mentions it met; check them off the UI thread.
         self.start_path_check();
@@ -147,12 +145,12 @@ impl App {
         if self.sync_card_selection(&ctx) {
             ctx = self.frame_context(area);
         }
-        let was_bottom = self.history.scroll() == super::HistoryScroll::Bottom;
-        self.history
-            .scroll_chrome_mut()
+        let was_bottom = self.chat.viewport.scroll() == super::HistoryScroll::Bottom;
+        self.chat
+            .viewport
             .clamp(ctx.history_len, ctx.layout.history_content.height as usize);
         // The jump chip and bottom activity inset depend on scroll mode, not position.
-        if was_bottom != (self.history.scroll() == super::HistoryScroll::Bottom) {
+        if was_bottom != (self.chat.viewport.scroll() == super::HistoryScroll::Bottom) {
             ctx = self.frame_context(area);
         }
         self.settle_turn_finished_attention();
@@ -165,7 +163,11 @@ impl App {
             layout: &ctx.layout,
             caret: self.text_caret(&ctx),
         };
-        let history = self.history_hits(&ctx, history_start);
+        let history = if self.terminal_owns_scrollback() {
+            Default::default()
+        } else {
+            self.chat.history_hits(&ctx, history_start)
+        };
         self.draw_history(
             frame,
             ctx.settings,
@@ -186,14 +188,14 @@ impl App {
         }
         self.draw_composer(frame, surface, &mut ctx.composer, &mut ctx.palette);
         let map = self.draw_cursor(frame, surface).unwrap_or_else(|| {
-            self.history.record_hits(history);
+            self.chat.record_hits(history);
             PointerMap::Session(
                 SessionHits {
                     area,
                     layout: ctx.layout,
                     settings: ctx.settings,
                     history_start,
-                    scrollbar_visible: self.should_render_history_scrollbar(now),
+                    scrollbar_visible: self.chat.should_render_scrollbar(now),
                     rails,
                     palette: ctx.palette.hits,
                     request_above: ctx.request.is_some(),
@@ -206,7 +208,7 @@ impl App {
             )
         });
         self.input_ui.record_pointer_map(map);
-        if self.window.panel().is_none() {
+        if self.request_band_visible() {
             self.input_ui.mark_request_drawn(now);
         }
         if let Some(selection) = self.screen_selection {
@@ -240,7 +242,7 @@ impl App {
                 .iter()
                 .filter_map(|picture| picture.visible(live_start, &window)),
         );
-        let selection = self.history.text_selection().map(|selection| {
+        let selection = self.chat.text_selection().map(|selection| {
             let gutters: Vec<_> = history_visible
                 .iter()
                 .map(|line| selection.row_gutter(line))
@@ -264,7 +266,7 @@ impl App {
                 layout.history_content.contains((*position).into())
                     && !layout.history_scrollbar.is_some_and(|scrollbar| {
                         scrollbar.contains(position.0, position.1)
-                            && self.should_render_history_scrollbar(now)
+                            && self.chat.should_render_scrollbar(now)
                     })
             })
             .and_then(|position| hits.cards.at(position.into()))
@@ -286,15 +288,15 @@ impl App {
                 &gutters,
             );
         }
-        self.paint_transcript_search_hits(
+        self.chat.paint_transcript_search_hits(
             frame.buffer_mut(),
             layout.history_content,
             history_start,
         );
         if let Some(hovered_line) = self
-            .history
+            .chat
             .hovered_code_block_copy()
-            .or(self.selected_code_block())
+            .or(self.chat.selected_code_block())
             .filter(|line| (history_start..history_start + history_count).contains(line))
         {
             if let Some(target) = self.history_rows(settings).copy_target(hovered_line) {
@@ -314,7 +316,8 @@ impl App {
             }
         }
         self.render_feed_images(frame, layout.history_content, &visible_images);
-        self.paint_selected_card(frame.buffer_mut(), layout.history_content, history_start);
+        self.chat
+            .paint_selected_card(frame.buffer_mut(), layout.history_content, history_start);
     }
 
     /// Content for one stacked chrome band, or empty when the band has no rows.
@@ -394,9 +397,9 @@ impl App {
         }
         if let Some(scrollbar) = layout
             .history_scrollbar
-            .filter(|_| self.should_render_history_scrollbar(now))
+            .filter(|_| self.chat.should_render_scrollbar(now))
         {
-            scrollbar.render(frame, self.history.scrollbar_drag().is_some());
+            scrollbar.render(frame, self.chat.viewport.drag().is_some());
         }
         if let Some(button) = layout.jump_to_bottom {
             frame.render_widget(
@@ -500,7 +503,7 @@ impl App {
             );
             frame.render_widget(line, row);
         }
-        if let Some(notice) = &self.history.copy_notice() {
+        if let Some(notice) = &self.chat.copy_notice() {
             render_copy_notice(frame, area, notice, now);
         }
         self.render_status_overlay(frame, area, now);
@@ -524,7 +527,7 @@ impl App {
                 let at = self.last_mouse_position.map(Position::from);
                 let cursor = panel.pointer().paint_overlay(frame, &mut overlay, at);
                 map = Some(PointerMap::Panel(overlay.into()));
-                if let Some(notice) = self.history.copy_notice() {
+                if let Some(notice) = self.chat.copy_notice() {
                     render_copy_notice(frame, area, notice, now);
                 }
                 cursor
@@ -532,7 +535,8 @@ impl App {
         } else {
             match self.input_ui.composer() {
                 // The choice cursor tracks scrolling focus, not a text insertion point.
-                ComposerMode::InlineChoice(_) | ComposerMode::Cards(_) => Some(None),
+                ComposerMode::InlineChoice(_) => Some(None),
+                ComposerMode::Input if self.chat.focus.on_cards() => Some(None),
                 ComposerMode::Picker(picker) => picker_overlay_frame(picker, area).map(|overlay| {
                     // Clear punches host defaults; fixed themes must repaint their surface
                     // or light schemes leave dark holes under dark body ink.
@@ -551,7 +555,7 @@ impl App {
                             let at = self.last_mouse_position.map(Position::from);
                             let cursor = pointer.paint_overlay(frame, &mut overlay.frame, at);
                             map = Some(PointerMap::Side(overlay.into()));
-                            if let Some(notice) = self.history.copy_notice() {
+                            if let Some(notice) = self.chat.copy_notice() {
                                 render_copy_notice(frame, area, notice, now);
                             }
                             cursor
@@ -670,14 +674,12 @@ impl App {
 
     pub(super) fn visible_session_header_len(&mut self, width: usize) -> usize {
         let header = self.info.history_header(self.setup_state());
-        self.history.header_lines(header, width).len()
+        self.chat.header_lines(header, width).len()
     }
 
     pub(super) fn history_rows(&mut self, settings: HistoryRenderSettings) -> Rows<'_> {
         let header = self.info.history_header(self.setup_state());
-        let open = self.open_stream_tail_active(/*require_work_chrome*/ true);
-        self.history.lines_mut().set_open_stream_tail(open);
-        self.history.rows(settings, &self.info.runtime.cwd, header)
+        self.chat.rows(settings, &self.info.runtime.cwd, header)
     }
 
     /// Live feed lines plus the clickable card spans in the same walk that paints them.
@@ -687,115 +689,35 @@ impl App {
         self.frame_context(area).live_history.lines
     }
 
-    pub(super) fn live_history_layout(
-        &mut self,
-        width: usize,
-        max_image_height: u16,
-    ) -> LiveHistory {
-        let mut live = LiveHistory::default();
-        let show_tools = self.info.runtime.shows_work_chrome();
-        let max_tool_output_lines = self.info.runtime.max_tool_output_lines;
-        let show_shells = show_tools || self.info.runtime.shows_only_messages();
-        let shell_count = if show_shells {
-            self.pending_inline_shells.len()
-        } else {
-            0
-        };
-        let has_pending_tools = shell_count > 0
-            || (show_tools && self.turn.tool_calls().live_entries().next().is_some());
-        // Open stream tails omit the history trailing blank so previews can abut
-        // committed text. Live tools still need one row of separation above them.
-        if has_pending_tools && self.open_stream_tail_active(/*require_work_chrome*/ false) {
-            live.lines.push(Line::raw(""));
-        }
-        if show_shells {
-            // Each cached render owns the trailing spacer under its card.
+    pub(super) fn live_history_layout(&mut self, settings: HistoryRenderSettings) -> LiveHistory {
+        let mut live = self
+            .chat
+            .live_rows(settings, self.pending_inline_shells.len());
+        if !settings.zen_mode {
             for task in &mut self.pending_inline_shells {
-                let rendered = task.rendered_lines(width, max_tool_output_lines, max_image_height);
-                live.lines.extend(rendered.iter().cloned());
+                let rendered = task.rendered_lines(
+                    settings.width,
+                    settings.max_tool_output_lines,
+                    settings.max_image_height,
+                );
+                live.lines.extend_from_slice(rendered);
             }
         }
-        if show_tools {
-            self.turn
-                .tool_calls_mut()
-                .for_each_live_mut(|key, pending| {
-                    let start = live.lines.len();
-                    live.lines.extend(
-                        pending
-                            .rendered_lines(width, max_tool_output_lines, max_image_height)
-                            .iter()
-                            .cloned(),
-                    );
-                    let end = live.lines.len();
-                    live.cards.push(LiveCard {
-                        target: ToolCardTarget::from(key),
-                        lines: start..end,
-                        openable: tool_output_toggleable(pending, max_tool_output_lines, width),
-                        has_output: card_has_output(pending),
-                        expanded: pending.expanded,
-                    });
-                });
-        }
-        let transcript = self.info.runtime.transcript();
+        self.chat.append_live_tools(&mut live, settings);
         self.surfaces.append_live(
             &mut live,
-            width,
-            max_image_height,
-            transcript.surface_renderer(),
+            settings.width,
+            settings.max_image_height,
+            settings.transcript.surface_renderer(),
         );
         if self.bot_typing() {
             live.lines.push(super::bot_talk::render::typing(
                 self.turn.elapsed_at(Instant::now()).unwrap_or_default(),
             ));
         }
-        if let Some(kind) = self
-            .streams
-            .live_stream_preview
-            .as_ref()
-            .map(|preview| preview.kind)
-        {
-            let show_preview = match kind {
-                StreamKind::Assistant => !self.info.runtime.shows_only_messages(),
-                StreamKind::Reasoning => self.info.runtime.displays_reasoning_output(),
-            };
-            if show_preview {
-                live.lines
-                    .extend(self.streams.cached_preview_lines(width).iter().cloned());
-            }
-        }
-        if self.turn.reasoning_phase().is_open()
-            && matches!(
-                self.info.runtime.reasoning_chrome(),
-                ReasoningChrome::ThinkingPlaceholder
-            )
-        {
-            // Prior entries already own the separator blank. A live leading
-            // blank here sits Thinking... one row below where Thought for lands.
-            live.lines.push(pad_display_line(styled_line(
-                "Thinking...".into(),
-                padded_content_width(width),
-                StreamKind::Reasoning.style(),
-                LineFill::Natural,
-            )));
-        }
+        self.chat
+            .append_preview(&mut live, settings, self.info.runtime.reasoning_chrome());
         live
-    }
-
-    fn open_stream_tail_active(&self, require_work_chrome: bool) -> bool {
-        match self.streams.current_stream_kind {
-            None => false,
-            Some(StreamKind::Assistant) => {
-                matches!(self.history.last(), Some(Entry::Assistant(_)))
-                    && !self.turn.last_row_closed(self.history.len())
-            }
-            Some(StreamKind::Reasoning) => {
-                (!require_work_chrome || self.info.runtime.shows_work_chrome())
-                    && matches!(
-                        self.history.last(),
-                        Some(Entry::Reasoning(reasoning)) if !reasoning.text.is_empty()
-                    )
-            }
-        }
     }
 
     pub(super) fn visible_history_window(
@@ -810,10 +732,7 @@ impl App {
     }
 
     pub(super) fn visible_history_start(&self, history_len: usize, height: usize) -> usize {
-        let start = self
-            .history
-            .scroll_chrome()
-            .visible_start(history_len, height);
+        let start = self.chat.viewport.visible_start(history_len, height);
         self.scrollback
             .as_ref()
             .map_or(start, |feed| feed.clamp_start(start, history_len))

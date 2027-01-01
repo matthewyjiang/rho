@@ -1,11 +1,4 @@
-//! Live provider stream and transcript event handling for the interactive TUI.
-//!
-//! This module owns App methods that switch and drain assistant/reasoning
-//! streams, schedule stream previews, drive tool-call lifecycle display state, and merge finished text
-//! into the transcript. Expand/collapse of truncated tool output lives in
-//! `tool_output_ui`. Stream finalization that must happen before recording a
-//! lifecycle event is classified exhaustively via
-//! [`should_finish_streams_before_recording`].
+//! Apply provider events to the conversation and host activity state.
 
 use std::time::Instant;
 
@@ -16,11 +9,7 @@ use rho_sessions::presentation::view_model_event::ViewModelEvent;
 
 use super::{
     activity::{ActivityPhase, ProviderRetryHint},
-    markdown_image::markdown_image_suffix_may_have_changed,
-    render::padded_content_width,
-    stream::StreamFragment,
-    turn_end::TurnReceipt,
-    App, AssistantEntry, Entry, LiveStreamPreview, ReasoningEntry, StreamKind, ToolEntry,
+    App, Entry, StreamKind, ToolEntry,
 };
 
 fn should_finish_streams_before_recording(event: &ViewModelEvent) -> bool {
@@ -45,14 +34,6 @@ fn should_finish_streams_before_recording(event: &ViewModelEvent) -> bool {
 }
 
 impl App {
-    pub(super) fn reset_streams(&mut self) {
-        self.flush_pending_notices();
-        self.streams.reset();
-        // Discard an unfinished reasoning phase. Callers that should keep a
-        // summary must finalize before reset (for example `finish_streams`).
-        self.turn.reasoning_phase_mut().reset();
-    }
-
     pub(super) fn handle_agent_event<B: Backend>(
         &mut self,
         event: ViewModelEvent,
@@ -64,21 +45,21 @@ impl App {
         match event {
             ViewModelEvent::OutputDelta(text) => {
                 self.usage.live_stream.add_output_text(&text);
-                let switched = self.switch_stream_kind(StreamKind::Assistant);
+                let switched = self.chat.switch_stream_kind(StreamKind::Assistant);
                 let drained = self.receive_stream_delta(terminal, StreamKind::Assistant, &text)?;
                 Ok(switched || drained)
             }
             ViewModelEvent::ReasoningDelta(text) => {
                 self.usage.live_stream.add_output_text(&text);
-                self.turn.reasoning_phase_mut().on_reasoning_delta();
+                self.chat.reasoning.on_reasoning_delta();
                 // Retain hidden reasoning too; visibility is applied when rendering.
-                let switched = self.switch_stream_kind(StreamKind::Reasoning);
+                let switched = self.chat.switch_stream_kind(StreamKind::Reasoning);
                 let drained = self.receive_stream_delta(terminal, StreamKind::Reasoning, &text)?;
                 Ok(switched || drained)
             }
             other => {
                 if should_finish_streams_before_recording(&other) {
-                    self.finish_streams();
+                    self.chat.finish_streams();
                 }
                 if let Some(entry) = self.record_agent_event(other) {
                     self.insert_entry(&entry);
@@ -89,36 +70,13 @@ impl App {
         }
     }
 
-    pub(super) fn switch_stream_kind(&mut self, kind: StreamKind) -> bool {
-        let inserted = if self
-            .streams
-            .current_stream_kind
-            .is_some_and(|current| current != kind)
-        {
-            self.finish_current_stream()
-        } else {
-            false
-        };
-        // Closing into assistant ends the reasoning phase so the thought
-        // footer lands after any finished reasoning text.
-        let thought = if kind == StreamKind::Assistant
-            && self.streams.current_stream_kind != Some(StreamKind::Assistant)
-        {
-            self.close_reasoning_phase()
-        } else {
-            false
-        };
-        self.streams.current_stream_kind = Some(kind);
-        self.streams.schedule_tick(kind, Instant::now());
-        inserted || thought
-    }
-
     pub(super) fn drain_streams<B: Backend>(
         &mut self,
         terminal: &mut Terminal<B>,
     ) -> Result<bool, B::Error> {
-        let reasoning_drained = self.drain_stream(terminal, StreamKind::Reasoning)?;
-        let assistant_drained = self.drain_stream(terminal, StreamKind::Assistant)?;
+        let width = terminal.size()?.width as usize;
+        let reasoning_drained = self.chat.drain_stream(width, StreamKind::Reasoning);
+        let assistant_drained = self.chat.drain_stream(width, StreamKind::Assistant);
         Ok(reasoning_drained || assistant_drained)
     }
 
@@ -129,38 +87,13 @@ impl App {
         kind: StreamKind,
         text: &str,
     ) -> Result<bool, B::Error> {
-        if self.streams.push_delta(kind, text, Instant::now()) {
-            self.drain_stream(terminal, kind)
+        if self.chat.streams.push_delta(kind, text, Instant::now()) {
+            Ok(self
+                .chat
+                .drain_stream(terminal.size()?.width as usize, kind))
         } else {
             Ok(false)
         }
-    }
-
-    pub(super) fn drain_stream<B: Backend>(
-        &mut self,
-        terminal: &mut Terminal<B>,
-        kind: StreamKind,
-    ) -> Result<bool, B::Error> {
-        let width = terminal.size()?.width as usize;
-        let inner_width = padded_content_width(width);
-        let in_code_block = self.streams.code_fence(kind).is_open();
-        let fragment = self
-            .streams
-            .stream_mut(kind)
-            .drain_renderable_markdown(inner_width, in_code_block);
-        if let Some(fragment) = fragment {
-            self.streams.set_live_preview(None);
-            self.insert_stream_fragment(fragment, kind);
-            Ok(true)
-        } else {
-            Ok(false)
-        }
-    }
-
-    pub(super) fn finish_current_stream(&mut self) -> bool {
-        self.streams
-            .current_stream_kind
-            .is_some_and(|kind| self.finish_stream(kind))
     }
 
     /// Releases held text and refreshes the partial-line preview on the shared
@@ -171,49 +104,23 @@ impl App {
     ) -> std::io::Result<bool> {
         let now = Instant::now();
         if self
+            .chat
             .streams
             .stream_tick_deadline
             .is_none_or(|deadline| now < deadline)
         {
             return Ok(false);
         }
-        self.streams.on_tick(now);
-        let Some(kind) = self.streams.current_stream_kind else {
+        self.chat.streams.on_tick(now);
+        let Some(kind) = self.chat.streams.current_stream_kind else {
             return Ok(false);
         };
         // Mode changes can release text before this tick. Drain pending text
         // even when the pacer itself had nothing to release.
-        let drained = self.drain_stream(terminal, kind)?;
-        let preview_changed = self.refresh_stream_preview(terminal, kind)?;
-        Ok(drained || preview_changed)
-    }
-
-    fn refresh_stream_preview(
-        &mut self,
-        terminal: &mut DefaultTerminal,
-        kind: StreamKind,
-    ) -> std::io::Result<bool> {
         let width = terminal.size()?.width as usize;
-        let inner_width = padded_content_width(width);
-        let in_code_block = self.streams.code_fence(kind).is_open();
-        let preview = self
-            .streams
-            .stream(kind)
-            .drain_preview_markdown(inner_width, in_code_block);
-        if let Some(preview) = preview {
-            self.streams.set_live_preview(Some(LiveStreamPreview {
-                kind,
-                text: preview.render_text().to_string(),
-                line_start: preview.line_start(),
-                include_leading_blank: preview.include_leading_blank(),
-            }));
-            Ok(true)
-        } else if self.streams.live_stream_preview.is_some() {
-            self.streams.set_live_preview(None);
-            Ok(true)
-        } else {
-            Ok(false)
-        }
+        let drained = self.chat.drain_stream(width, kind);
+        let preview_changed = self.chat.refresh_stream_preview(width, kind);
+        Ok(drained || preview_changed)
     }
 
     pub(super) fn record_agent_event(&mut self, event: ViewModelEvent) -> Option<Entry> {
@@ -224,26 +131,26 @@ impl App {
             }
             ViewModelEvent::StepStarted(step) => {
                 self.usage.live_stream.clear();
-                self.reset_streams();
-                self.turn.provider_attempt_mut().begin(self.history.len());
-                self.turn.reasoning_phase_mut().begin_step();
+                self.chat.reset_streams();
+                self.turn.provider_attempt_mut().begin(self.chat.len());
+                self.chat.reasoning.begin_step();
                 self.begin_provider_turn_ui();
-                self.turn.clear_tool_calls();
+                self.chat.tools.clear();
                 self.turn.start_loading_if_needed();
                 self.set_status(format!("running step {step}"));
                 None
             }
             ViewModelEvent::ToolStarted { call_id, card } => {
-                self.card_started(&call_id);
-                self.turn.tool_started(call_id, card);
+                self.chat.card_started(&call_id);
+                self.chat.tools.started(call_id, card);
                 None
             }
             ViewModelEvent::ToolDetached { call_id } => {
-                self.turn.tool_detached(call_id);
+                self.chat.tools.detach(call_id);
                 None
             }
             ViewModelEvent::ToolUpdated { call_id, card } => {
-                self.turn.tool_updated(call_id, card);
+                self.chat.tools.updated(call_id, card);
                 None
             }
             ViewModelEvent::ToolCallUpdated {
@@ -251,11 +158,11 @@ impl App {
                 call_id,
                 card,
             } => {
-                self.turn.tool_call_preview(index, call_id, card);
+                self.chat.tools.preview(index, call_id, card);
                 None
             }
             ViewModelEvent::ToolCallProposed { call_id, card } => {
-                self.turn.tool_call_proposed(call_id, card);
+                self.chat.tools.preview_call(call_id, card);
                 None
             }
             ViewModelEvent::ProviderStreamReset(reason) => {
@@ -300,10 +207,10 @@ impl App {
                     rho_protocol::display::Presentation::Notification(_) => None,
                 };
                 self.refresh_git_after_command(command);
-                self.card_finished(&call_id);
-                let expanded = self.turn.tool_finished(&call_id);
+                self.chat.card_finished(&call_id);
+                let expanded = self.chat.tools.finished(&call_id);
                 self.turn
-                    .set_activity_phase(if self.turn.tool_calls().is_running() {
+                    .set_activity_phase(if self.chat.tools.is_running() {
                         ActivityPhase::RunningTool
                     } else {
                         ActivityPhase::Starting
@@ -335,169 +242,19 @@ impl App {
         }
     }
 
-    pub(super) fn push_transcript_entry(&mut self, entry: Entry) {
-        match entry {
-            Entry::Assistant(assistant) => {
-                let index = if matches!(self.history.last(), Some(Entry::Assistant(_))) {
-                    self.history.len().saturating_sub(1)
-                } else {
-                    self.history.len()
-                };
-                let can_append = matches!(
-                    self.history.last(),
-                    Some(Entry::Assistant(previous))
-                        if previous.receipt.is_none() && assistant.receipt.is_none()
-                ) && !self.turn.last_row_closed(self.history.len());
-                if can_append {
-                    let added = assistant.text;
-                    if let Some(Entry::Assistant(previous)) = self.history.last_mut() {
-                        previous.push_str(&added);
-                    }
-                    self.history.lines_mut().entry_appended(index);
-                    if let Some(Entry::Assistant(previous)) = self.history.last() {
-                        if markdown_image_suffix_may_have_changed(&previous.text, &added) {
-                            self.mark_markdown_images_dirty_from(index);
-                        }
-                    }
-                } else {
-                    self.history.lines_mut().invalidate_from(index);
-                    self.history.push(Entry::Assistant(assistant));
-                    self.mark_markdown_images_dirty_from(index);
-                }
-            }
-            Entry::Reasoning(reasoning) => match self.history.last_mut() {
-                Some(Entry::Reasoning(previous)) if previous.thought_for.is_none() => {
-                    previous.text.push_str(&reasoning.text);
-                    let closes_thought = reasoning.thought_for.is_some();
-                    if closes_thought {
-                        previous.thought_for = reasoning.thought_for;
-                    }
-                    let index = self.history.len().saturating_sub(1);
-                    if closes_thought {
-                        // The thought summary appends a suffix line the
-                        // incremental path cannot produce; re-render the entry.
-                        self.history.lines_mut().invalidate_from(index);
-                    } else {
-                        // Streamed reasoning text extends in place like
-                        // assistant text; re-rendering the whole entry per
-                        // delta made long thoughts quadratic.
-                        self.history.lines_mut().entry_appended(index);
-                    }
-                }
-                _ => {
-                    let index = self.history.len();
-                    self.history.lines_mut().invalidate_from(index);
-                    self.history.push(Entry::Reasoning(reasoning));
-                }
-            },
-            other => {
-                let index = self.history.len();
-                self.history.lines_mut().invalidate_from(index);
-                self.history.push(other);
-            }
-        }
-    }
-    pub(super) fn finish_streams(&mut self) -> bool {
-        let text_finished = self.finish_stream_text();
-        let notices_finished = self.flush_pending_notices();
-        text_finished || notices_finished
-    }
-
-    /// Final answers may still supply missing text; reconcile it before notices.
-    pub(super) fn finish_stream_text(&mut self) -> bool {
-        let reasoning_finished = self.finish_stream(StreamKind::Reasoning);
-        let assistant_finished = self.finish_stream(StreamKind::Assistant);
-        self.streams.current_stream_kind = None;
-        self.streams.clear_tick_deadline();
-        self.streams.set_live_preview(None);
-        let thought = self.close_reasoning_phase();
-        reasoning_finished || assistant_finished || thought
-    }
-
-    /// Ends the current reasoning stretch, attaching or inserting a thought duration.
-    pub(super) fn close_reasoning_phase(&mut self) -> bool {
-        let Some(elapsed) = self.turn.reasoning_phase_mut().finalize() else {
-            return false;
-        };
-        match self.history.last_mut() {
-            Some(Entry::Reasoning(reasoning)) if reasoning.thought_for.is_none() => {
-                reasoning.thought_for = Some(elapsed);
-                let index = self.history.len().saturating_sub(1);
-                self.history.lines_mut().invalidate_from(index);
-                true
-            }
-            _ => {
-                self.insert_entry(&Entry::Reasoning(ReasoningEntry::summary_only(elapsed)));
-                true
-            }
-        }
-    }
-
-    /// Stamps this turn's last open assistant row, or inserts the receipt alone.
-    ///
-    /// Generated-image tool rows can sit after the answer, so this searches
-    /// backward from the turn tail. Missing `current_turn_start` never scans
-    /// earlier history.
-    pub(super) fn attach_turn_receipt(&mut self, receipt: TurnReceipt) {
-        let Some(start) = self.turn.current_turn_start() else {
-            self.insert_entry(&Entry::Assistant(AssistantEntry::receipt_only(receipt)));
-            return;
-        };
-        let start = start.min(self.history.len());
-        if let Some(index) = self.history.entries()[start..]
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(offset, entry)| match entry {
-                Entry::Assistant(assistant) if assistant.receipt.is_none() => Some(start + offset),
-                _ => None,
-            })
-        {
-            if let Entry::Assistant(assistant) = &mut self.history.entries_mut()[index] {
-                assistant.receipt = Some(receipt);
-            }
-            self.history.lines_mut().invalidate_from(index);
-            return;
-        }
-        self.insert_entry(&Entry::Assistant(AssistantEntry::receipt_only(receipt)));
-    }
-
-    pub(super) fn finish_stream(&mut self, kind: StreamKind) -> bool {
-        if self.streams.current_stream_kind == Some(kind) {
-            self.streams.flush_hold(kind);
-        }
-        let fragment = self.streams.stream_mut(kind).finish();
-        self.streams.clear_tick_deadline();
-        if let Some(fragment) = fragment {
-            self.streams.set_live_preview(None);
-            self.insert_stream_fragment(fragment, kind);
-            true
-        } else {
-            false
-        }
-    }
-
-    pub(super) fn insert_stream_fragment(&mut self, fragment: StreamFragment, kind: StreamKind) {
-        let render_text = fragment.render_text();
-        if !render_text.is_empty() {
-            self.streams.advance_code_fence(kind, render_text);
-        }
-        let text = fragment.into_text();
-        self.push_transcript_entry(kind.entry(text));
-    }
-
     pub(super) fn insert_entry(&mut self, entry: &Entry) {
-        self.record_inserted_entry(entry.clone());
+        self.chat.record(entry.clone());
     }
 
     /// Inserts `notice`, unless it is the last thing said, shown or still
     /// waiting for the open message to end.
     pub(super) fn insert_notice_once(&mut self, notice: &str) {
         let last = self
+            .chat
             .streams
             .pending_notices
             .last()
-            .or_else(|| match self.history.last() {
+            .or_else(|| match self.chat.last() {
                 Some(Entry::Notice(text)) => Some(text),
                 _ => None,
             });
@@ -594,40 +351,15 @@ impl App {
         self.set_status(status);
     }
 
-    pub(super) fn record_inserted_entry(&mut self, entry: Entry) {
-        // Runtime boundary displays arrive through BoundaryInputApplied in
-        // event order. Local notices must also wait while a message is open,
-        // including between deltas when no text remains in the typewriter.
-        match entry {
-            Entry::Notice(text)
-                if self.streams.current_stream_kind.is_some()
-                    || !self.streams.hold.is_empty()
-                    || !self.streams.assistant_stream.pending_text().is_empty()
-                    || !self.streams.reasoning_stream.pending_text().is_empty() =>
-            {
-                self.streams.pending_notices.push(text);
-            }
-            entry => self.push_transcript_entry(entry),
-        }
-    }
-
-    fn flush_pending_notices(&mut self) -> bool {
-        let changed = !self.streams.pending_notices.is_empty();
-        for notice in std::mem::take(&mut self.streams.pending_notices) {
-            self.push_transcript_entry(Entry::Notice(notice));
-        }
-        changed
-    }
-
     fn reset_provider_attempt_stream(&mut self, retry: ProviderRetryHint) {
-        self.reset_streams();
-        self.turn.clear_tool_calls();
+        self.chat.reset_streams();
+        self.chat.tools.clear();
         let attempt = self.turn.provider_attempt_mut();
         if self
-            .history
+            .chat
             .change_entries(|transcript| attempt.reset_output(transcript))
         {
-            self.history.images_mut().clear();
+            self.chat.images_mut().clear();
         }
         self.set_status(retry.status_label());
         self.turn.set_provider_retry(retry, Instant::now());

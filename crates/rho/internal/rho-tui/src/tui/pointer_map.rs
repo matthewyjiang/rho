@@ -7,6 +7,7 @@ use ratatui::layout::{Position, Rect};
 
 use super::{
     composer_pointer::{ComposerChoice, ComposerHit},
+    conversation::Conversation,
     copy_interaction::CopyHit,
     frame_context::FrameContext,
     history_cache::HistoryRenderSettings,
@@ -18,7 +19,6 @@ use super::{
     side_chat::SideOverlayFrame,
     tool_card_hover::{ToolCardHit, ToolCardTarget},
     tool_output_ui::expandable_tool_entry,
-    App,
 };
 
 /// A modal owns the whole window, including the space outside its border.
@@ -103,19 +103,16 @@ pub(super) struct HistoryHits {
     pub(super) copies: Hits<usize>,
 }
 
-impl App {
+impl Conversation {
     /// Only project visible targets. In particular, don't materialize the text
     /// of a streaming code block until someone actually presses Copy.
     pub(super) fn history_hits(&self, ctx: &FrameContext, start: usize) -> HistoryHits {
         let mut hits = HistoryHits::default();
-        if self.terminal_owns_scrollback() {
-            return hits;
-        }
         let area = ctx.layout.history_content;
         let end = start + usize::from(area.height);
         let header = ctx.header_len;
         let window = start.saturating_sub(header)..end.saturating_sub(header);
-        let work = self.info.runtime.shows_work_chrome();
+        let work = ctx.settings.shows_work();
         let mut card = |target, lines: std::ops::Range<usize>| {
             let first = start.max(lines.start);
             let last = end.min(lines.end);
@@ -129,10 +126,10 @@ impl App {
                 hits.cards.push(rect, ToolCardHit { target, lines });
             }
         };
-        for (index, range, cached) in self.history.lines().visible_entries(window) {
+        for (index, range, cached) in self.lines().visible_entries(window) {
             let top = header + range.start;
             if work
-                && self.history.get(index).is_some_and(|entry| {
+                && self.get(index).is_some_and(|entry| {
                     expandable_tool_entry(entry, ctx.settings.max_tool_output_lines, ctx.width)
                 })
             {

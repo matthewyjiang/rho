@@ -220,10 +220,10 @@ fn open_model_picker_during_turn(app: &mut crate::tui::App) {
 }
 
 fn last_notice(app: &crate::tui::App) -> &str {
-    if let Some(notice) = app.streams.pending_notices.last() {
+    if let Some(notice) = app.chat.streams.pending_notices.last() {
         return notice;
     }
-    match app.history.last() {
+    match app.chat.last() {
         Some(Entry::Notice(text)) => text,
         other => panic!("expected a transcript notice, got {other:?}"),
     }
@@ -240,11 +240,11 @@ fn empty_model_picker_leaves_one_transcript_notice() {
 
         assert!(
             matches!(
-                app.history.entries(),
+                app.chat.entries(),
                 [Entry::Notice(text)] if !text.is_empty()
             ),
             "empty model cache must leave a transcript notice: {:?}",
-            app.history.entries()
+            app.chat.entries()
         );
         assert!(!app.status().is_empty());
         assert!(matches!(app.input_ui.composer(), ComposerMode::Input));
@@ -252,9 +252,9 @@ fn empty_model_picker_leaves_one_transcript_notice() {
         open_idle_model_picker(&mut app);
 
         assert!(
-            matches!(app.history.entries(), [Entry::Notice(_)]),
+            matches!(app.chat.entries(), [Entry::Notice(_)]),
             "a second empty picker press must re-toast, not append: {:?}",
-            app.history.entries()
+            app.chat.entries()
         );
         assert!(app.status_overlay.is_some());
     });
@@ -273,7 +273,7 @@ fn empty_model_picker_wait_clause_follows_busy_session() {
         let mut app = test_app();
         app.begin_provider_turn_ui();
         open_model_picker_during_turn(&mut app);
-        assert!(app.streams.pending_notices.is_empty());
+        assert!(app.chat.streams.pending_notices.is_empty());
         assert_ne!(
             last_notice(&app),
             idle.as_str(),
@@ -289,38 +289,40 @@ fn empty_model_picker_during_turn_does_not_split_a_live_stream() {
     with_empty_provider_models_cache(|| {
         let mut app = test_app();
         app.begin_provider_turn_ui();
-        app.streams.current_stream_kind = Some(StreamKind::Assistant);
-        app.streams
+        app.chat.streams.current_stream_kind = Some(StreamKind::Assistant);
+        app.chat
+            .streams
             .push_delta(StreamKind::Assistant, "held assistant tail", Instant::now());
 
         open_model_picker_during_turn(&mut app);
         open_model_picker_during_turn(&mut app);
 
-        assert!(app.history.entries().is_empty());
-        assert_eq!(app.streams.pending_notices.len(), 1);
-        app.streams
+        assert!(app.chat.entries().is_empty());
+        assert_eq!(app.chat.streams.pending_notices.len(), 1);
+        app.chat
+            .streams
             .push_delta(StreamKind::Assistant, " continues", Instant::now());
-        app.finish_streams();
-        assert!(app.streams.pending_notices.is_empty());
+        app.chat.finish_streams();
+        assert!(app.chat.streams.pending_notices.is_empty());
 
         assert!(
             matches!(
-                app.history.entries(),
+                app.chat.entries(),
                 [Entry::Assistant(assistant), Entry::Notice(notice)]
                     if assistant.text == "held assistant tail continues" && !notice.is_empty()
             ),
             "notice must follow the flushed assistant row, not split it: {:?}",
-            app.history.entries()
+            app.chat.entries()
         );
-        assert!(app.streams.assistant_stream.pending_text().is_empty());
-        assert_eq!(app.streams.current_stream_kind, None);
+        assert!(app.chat.streams.assistant_stream.pending_text().is_empty());
+        assert_eq!(app.chat.streams.current_stream_kind, None);
         assert!(matches!(app.input_ui.composer(), ComposerMode::Input));
         assert!(app.status_overlay.is_some());
 
         // Already-emitted text is retained for final-answer reconciliation,
         // but must not make a later notice wait for another stream boundary.
         app.insert_entry(&Entry::Notice("after stream".into()));
-        assert!(app.streams.pending_notices.is_empty());
-        assert!(matches!(app.history.last(), Some(Entry::Notice(text)) if text == "after stream"));
+        assert!(app.chat.streams.pending_notices.is_empty());
+        assert!(matches!(app.chat.last(), Some(Entry::Notice(text)) if text == "after stream"));
     });
 }

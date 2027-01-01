@@ -60,7 +60,7 @@ fn older_rows_come_in_above_the_view() {
     for scrolled in [false, true] {
         let (mut app, mut terminal) = long_transcript(3000);
         draw(&mut app, &mut terminal);
-        assert!(app.history.has_unmeasured_prefix());
+        assert!(app.chat.has_unmeasured_prefix());
         if scrolled {
             press(&mut app, &mut terminal, KeyCode::PageUp, KeyModifiers::NONE);
         }
@@ -75,7 +75,7 @@ fn older_rows_come_in_above_the_view() {
             line: top + 3,
             column: 9,
         });
-        *app.history.text_selection_mut() = Some(selection);
+        *app.chat.text_selection_mut() = Some(selection);
         let shown = draw(&mut app, &mut terminal);
 
         older_rows_come_in(&mut app);
@@ -83,7 +83,7 @@ fn older_rows_come_in_above_the_view() {
         assert_eq!(draw(&mut app, &mut terminal), shown, "scrolled {scrolled}");
         let ctx = app.frame_context(Rect::new(0, 0, 80, 24));
         let top = app.visible_history_start(ctx.history_len, height);
-        let selected = app.history.text_selection().unwrap().selected_line_range();
+        let selected = app.chat.text_selection().unwrap().selected_line_range();
         assert_eq!(selected, top + 2..top + 4, "scrolled {scrolled}");
     }
 }
@@ -103,12 +103,12 @@ fn the_top_stays_the_top_while_older_rows_come_in() {
     );
     app.open_transcript_search(&mut terminal).unwrap();
     draw(&mut app, &mut terminal);
-    assert!(app.history.has_unmeasured_prefix());
+    assert!(app.chat.has_unmeasured_prefix());
     app.handle_transcript_search_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
 
     press(&mut app, &mut terminal, KeyCode::PageUp, KeyModifiers::NONE);
 
-    while app.history.has_unmeasured_prefix() {
+    while app.chat.has_unmeasured_prefix() {
         older_rows_come_in(&mut app);
     }
 
@@ -129,15 +129,15 @@ fn a_card_in_unmeasured_rows_is_found() {
         draw(&mut app, &mut terminal);
 
         app.select_card(&mut terminal).unwrap();
-        assert_eq!(app.selected_entry(), None, "not in one go");
+        assert_eq!(app.chat.selected_entry(), None, "not in one go");
         if cancelled {
             app.give_up_wanted(&Event::Paste("text".into()));
         }
-        while app.history.has_unmeasured_prefix() {
+        while app.chat.has_unmeasured_prefix() {
             draw(&mut app, &mut terminal);
         }
 
-        assert_eq!(app.selected_entry(), (!cancelled).then_some(0));
+        assert_eq!(app.chat.selected_entry(), (!cancelled).then_some(0));
     }
 }
 
@@ -153,12 +153,12 @@ fn a_selected_card_stays_as_older_rows_come_in() {
     older_rows_come_in(&mut app);
     press(&mut app, &mut terminal, KeyCode::PageUp, KeyModifiers::NONE);
     app.select_card(&mut terminal).unwrap();
-    assert_eq!(app.selected_entry(), Some(3001));
+    assert_eq!(app.chat.selected_entry(), Some(3001));
     let shown = draw(&mut app, &mut terminal);
 
     older_rows_come_in(&mut app);
 
-    assert!(app.history.has_unmeasured_prefix());
+    assert!(app.chat.has_unmeasured_prefix());
     assert_eq!(draw(&mut app, &mut terminal), shown);
 }
 
@@ -197,7 +197,7 @@ fn a_new_width_keeps_the_message_in_view() {
             press(&mut app, &mut terminal, page, KeyModifiers::NONE);
             draw(&mut app, &mut terminal);
         }
-        assert_eq!(app.selected_entry().is_some(), block_selected);
+        assert_eq!(app.chat.selected_entry().is_some(), block_selected);
         let before = first_line(&draw(&mut app, &mut terminal));
 
         terminal.backend_mut().resize(width, 24);
@@ -205,7 +205,7 @@ fn a_new_width_keeps_the_message_in_view() {
 
         let after = first_line(&shown);
         assert!(before.abs_diff(after) <= 2, "{width}: {before} to {after}");
-        assert!(app.history.has_unmeasured_prefix());
+        assert!(app.chat.has_unmeasured_prefix());
         let settings = app.frame_context(Rect::new(0, 0, width, 24)).settings;
         app.measure_older_rows(settings, |_, added| added >= 24);
         assert_eq!(draw(&mut app, &mut terminal), shown, "{width}");
@@ -225,18 +225,16 @@ fn a_new_width_does_not_let_go_of_the_end() {
     // A held view, as after going to a card, at the end.
     let ctx = app.frame_context(Rect::new(0, 0, 80, 24));
     let height = usize::from(ctx.layout.history_content.height);
-    app.history.scroll_chrome_mut().hold_top_line(
-        ctx.history_len,
-        height,
-        ctx.history_len - height,
-    );
+    app.chat
+        .viewport
+        .hold_top_line(ctx.history_len, height, ctx.history_len - height);
     draw(&mut app, &mut terminal);
 
     terminal.backend_mut().resize(50, 24);
     draw(&mut app, &mut terminal);
     app.leave_cards();
 
-    assert_eq!(app.history.scroll(), HistoryScroll::Bottom);
+    assert_eq!(app.chat.viewport.scroll(), HistoryScroll::Bottom);
 }
 
 // Covers: the same session sent again leaves a view scrolled up where it was,
@@ -247,14 +245,14 @@ fn a_replay_keeps_the_view() {
     for all_measured in [true, false] {
         let (mut app, mut terminal) = long_transcript(3000);
         draw(&mut app, &mut terminal);
-        while all_measured && app.history.has_unmeasured_prefix() {
+        while all_measured && app.chat.has_unmeasured_prefix() {
             older_rows_come_in(&mut app);
         }
         press(&mut app, &mut terminal, KeyCode::PageUp, KeyModifiers::NONE);
         let shown = draw(&mut app, &mut terminal);
-        assert_eq!(app.history.has_unmeasured_prefix(), !all_measured);
+        assert_eq!(app.chat.has_unmeasured_prefix(), !all_measured);
 
-        let entries = app.history.entries().to_vec();
+        let entries = app.chat.entries().to_vec();
         app.set_history_entries(Vec::new());
         for entry in &entries {
             app.insert_entry(entry);
@@ -278,13 +276,13 @@ fn a_view_in_the_running_cards_stays() {
     );
     card.body = ToolBody::Lines((0..80).map(|row| format!("line {row}")).collect());
     app.info.runtime.max_tool_output_lines = 100;
-    app.turn.tool_started(rho_sdk::ToolCallId::new(), card);
+    app.chat.tools.started(rho_sdk::ToolCallId::new(), card);
     draw(&mut app, &mut terminal);
     press(&mut app, &mut terminal, KeyCode::PageUp, KeyModifiers::NONE);
     let shown = draw(&mut app, &mut terminal);
 
     app.insert_entry(&Entry::Notice("came in".into()));
-    app.history.invalidate_from(0);
+    app.chat.invalidate_from(0);
 
     let after = draw(&mut app, &mut terminal);
     assert_eq!(
@@ -292,5 +290,5 @@ fn a_view_in_the_running_cards_stays() {
         2,
         "{after:#?}"
     );
-    assert!(app.history.has_unmeasured_prefix());
+    assert!(app.chat.has_unmeasured_prefix());
 }

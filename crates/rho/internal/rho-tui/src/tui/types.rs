@@ -95,7 +95,7 @@ pub(super) struct InteractiveModelSelection {
     pub(in crate::tui) alias: Option<String>,
 }
 
-/// Live assistant/reasoning stream UI state owned by [`super::App`].
+/// Live assistant/reasoning stream UI state for one conversation.
 #[derive(Default)]
 pub(super) struct StreamUi {
     pub(in crate::tui) mode: super::streaming_mode::StreamingMode,
@@ -238,10 +238,6 @@ pub(super) enum ComposerMode {
     InlineChoice(InlineChoiceModal),
     Questionnaire(QuestionnaireComposer),
     Approval(ApprovalComposer),
-    /// Incremental find over the rendered transcript.
-    TranscriptSearch(super::transcript_search::TranscriptSearch),
-    /// The keyboard is on the transcript's cards.
-    Cards(super::card_selection::CardSelection),
     Side,
 }
 
@@ -263,27 +259,6 @@ pub(super) enum PanelOverlay {
 }
 
 impl ComposerMode {
-    /// Whether a turn held while external tools load must keep waiting. Every mode
-    /// except plain input and the cards owns the keyboard, and during-turn key
-    /// routing has no arm for them, so releasing underneath one would leave it
-    /// painted but deaf to its own keys.
-    pub(super) fn blocks_held_turn_start(&self) -> bool {
-        match self {
-            Self::Input | Self::Cards(_) => false,
-            Self::Picker(_)
-            | Self::SecretInput(_)
-            | Self::ProxyMonitor(_)
-            | Self::SecretAsk(_)
-            | Self::TextInput(_)
-            | Self::InteractivePending(_)
-            | Self::InlineChoice(_)
-            | Self::Questionnaire(_)
-            | Self::Approval(_)
-            | Self::TranscriptSearch(_)
-            | Self::Side => true,
-        }
-    }
-
     /// Whether this asks the person something for a session: see
     /// [`super::request_focus`].
     pub(super) fn is_request(&self) -> bool {
@@ -296,27 +271,6 @@ impl ComposerMode {
             | Self::TextInput(_)
             | Self::InteractivePending(_)
             | Self::InlineChoice(_)
-            | Self::TranscriptSearch(_)
-            | Self::Cards(_)
-            | Self::Side => false,
-        }
-    }
-
-    /// Whether a request can wait above this, which keeps the keyboard and
-    /// its rows: see [`super::request_focus`].
-    pub(super) fn lets_request_wait(&self) -> bool {
-        match self {
-            Self::Input | Self::Cards(_) => true,
-            Self::Approval(_)
-            | Self::Questionnaire(_)
-            | Self::SecretAsk(_)
-            | Self::Picker(_)
-            | Self::SecretInput(_)
-            | Self::ProxyMonitor(_)
-            | Self::TextInput(_)
-            | Self::InteractivePending(_)
-            | Self::InlineChoice(_)
-            | Self::TranscriptSearch(_)
             | Self::Side => false,
         }
     }
@@ -481,7 +435,7 @@ pub(super) struct ToolEntry {
     /// Live-layout paint cache. Boxed so [`Entry::Tool`] stays small; not cloned.
     pub(in crate::tui) render_cache: Option<Box<LiveCardRenderCache>>,
     /// What find sees of the card while it is folded. Not cloned.
-    pub(in crate::tui) folded_rows: Option<Box<super::folded_search::FoldedRows>>,
+    pub(in crate::tui) folded_rows: Option<Box<super::conversation::FoldedRows>>,
 }
 
 impl Clone for ToolEntry {

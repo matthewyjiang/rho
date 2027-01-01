@@ -219,7 +219,7 @@ impl App {
         let shown = self.daemon_answers.shown.as_ref();
         let card = shown
             .and_then(|shown| shown.call.as_ref())
-            .and_then(|call| self.turn.tool_calls().running.get(call))
+            .and_then(|call| self.chat.tools.running.get(call))
             .map(|entry| &entry.presentation);
         card.is_some_and(is_questions)
     }

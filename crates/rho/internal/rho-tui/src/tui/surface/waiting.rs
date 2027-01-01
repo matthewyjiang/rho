@@ -167,14 +167,14 @@ impl Surfaces {
 
 impl App {
     pub(in crate::tui) fn surface_hint(&self, ctx: &FrameContext) -> Option<(Rect, Line<'static>)> {
-        let stops = self.surfaces.stops_from_here(self.history.entries());
+        let stops = self.surfaces.stops_from_here(self.chat.entries());
         let next = *stops.first()?;
         let area = ctx.layout.history_content;
         let start = self.visible_history_start(ctx.history_len, usize::from(area.height));
         let visible = start..start + usize::from(area.height);
         let mut arrow = "↑";
         let entries = self
-            .history
+            .chat
             .entries()
             .iter()
             .enumerate()
@@ -183,7 +183,7 @@ impl App {
                     return None;
                 };
                 let view = entry.view.as_ref()?;
-                let rows = self.history.lines().entry_line_range(index)?;
+                let rows = self.chat.lines().entry_line_range(index)?;
                 Some((
                     entry,
                     view,
@@ -267,7 +267,7 @@ impl App {
     /// Moves the keyboard to the next stop, if anything waits. One in a list
     /// the user has since shortened is passed over.
     pub(super) fn focus_next_waiting(&mut self) -> bool {
-        let stops = self.surfaces.stops_from_here(self.history.entries());
+        let stops = self.surfaces.stops_from_here(self.chat.entries());
         let stops: Vec<Destination> = stops.into_iter().cloned().collect();
         if stops.is_empty() {
             return false;

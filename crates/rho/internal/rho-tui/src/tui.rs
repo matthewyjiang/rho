@@ -92,7 +92,6 @@ mod feed_image;
 mod file_palette;
 mod file_picker;
 mod first_run;
-mod folded_search;
 mod frame_context;
 mod frame_scheduler;
 mod handled_panic;
@@ -101,7 +100,6 @@ mod handoff_need;
 mod line_editor;
 mod line_editor_view;
 mod listed_pull_requests;
-mod live_history;
 mod panel_overlay;
 mod text_input;
 mod text_links;
@@ -355,7 +353,6 @@ use render::{
     display_width, input_frame, list_picker_frame, session_header_lines, styled_line,
     tool_entry_lines, truncate_one_line, InputFrame, LineFill,
 };
-use scrollbar::HistoryScrollbar;
 use statusline::StatusLine;
 use terminal_session::TerminalSession;
 use text_selection::{highlight_selection, render_copy_notice, TextSelection};
@@ -459,11 +456,6 @@ impl RuntimeModelView {
         } else {
             ReasoningChrome::ThinkingPlaceholder
         }
-    }
-
-    /// Whether the TUI should render reasoning text for this session.
-    pub(crate) fn displays_reasoning_output(&self) -> bool {
-        matches!(self.reasoning_chrome(), ReasoningChrome::FullText)
     }
 
     /// Whether tool cards and reasoning blocks are visible in the transcript.
@@ -625,12 +617,11 @@ struct App {
     /// the bottom, so the jump chip can flag the response until the user
     /// returns to bottom or the next turn starts.
     turn_finished_attention: bool,
-    streams: StreamUi,
     turn: TurnUi,
     image_picker: Option<ratatui_image::picker::Picker>,
     pending: PendingWorkUi,
     pending_inline_shells: Vec<inline_shell::PendingShellTask>,
-    history: conversation::Transcript,
+    chat: conversation::Conversation,
     /// Minimal mode's writer of committed rows into native scrollback;
     /// `None` on the alternate screen.
     scrollback: Option<scrollback_feed::ScrollbackFeed>,

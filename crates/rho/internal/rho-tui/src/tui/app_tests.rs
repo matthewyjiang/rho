@@ -375,7 +375,7 @@ fn favorite_save_failure_keeps_model_picker_open() {
     assert!(matches!(app.input_ui.composer(), ComposerMode::Picker(_)));
     assert_eq!(app.active_picker_value().as_deref(), Some(selected_value));
     assert!(app.info.runtime.favorite_models.is_empty());
-    assert!(matches!(app.history.last(), Some(Entry::Error(_))));
+    assert!(matches!(app.chat.last(), Some(Entry::Error(_))));
 }
 
 #[test]
@@ -465,7 +465,7 @@ fn notify_status_is_toast_only() {
 
     assert_eq!(app.status(), "notice-a");
     assert!(app
-        .history
+        .chat
         .entries()
         .iter()
         .all(|entry| !matches!(entry, Entry::Notice(text) if text == "notice-a")));

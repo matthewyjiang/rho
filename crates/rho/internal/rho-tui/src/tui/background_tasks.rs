@@ -358,7 +358,7 @@ impl App {
             SessionOutput::SyntaxWarmup => {
                 // Rebuild history once the dump is ready so a plain first
                 // paint gets roles.
-                self.history.invalidate_from(0);
+                self.chat.invalidate_from(0);
                 Ok(true)
             }
             SessionOutput::InteractiveLogin(finished) => {

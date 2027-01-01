@@ -36,12 +36,12 @@ async fn opening_doctor_does_not_queue_model_context() {
     ));
     assert!(!app.tasks.has_pending());
     assert!(
-        app.history
+        app.chat
             .entries()
             .iter()
             .all(|entry| !matches!(entry, super::super::Entry::Error(_))),
         "doctor overlay must not dump a transcript error, got {:?}",
-        app.history.entries()
+        app.chat.entries()
     );
 }
 

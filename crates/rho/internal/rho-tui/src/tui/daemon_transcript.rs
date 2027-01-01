@@ -52,7 +52,7 @@ impl App {
                     self.suggestion = None;
                 }
                 DaemonView::User(text) => {
-                    self.finish_streams();
+                    self.chat.finish_streams();
                     self.insert_entry(&Entry::User(text));
                 }
                 DaemonView::About(text, about) => self.show_about(text, *about),
@@ -64,11 +64,11 @@ impl App {
                     if let Some(post) = &mut said.post {
                         post.queued(self.pending.queue());
                     }
-                    self.finish_streams();
+                    self.chat.finish_streams();
                     self.insert_entry(&Entry::Said(said));
                 }
                 DaemonView::LineCard(card) => {
-                    self.finish_streams();
+                    self.chat.finish_streams();
                     self.insert_entry(&Entry::Tool(
                         ToolEntry::new(
                             Presentation::Notification(card),
@@ -96,8 +96,8 @@ impl App {
                         // A new message starts a new row, after any notice
                         // held for the last one's end, and from a clean
                         // stream, as each in-process step does.
-                        self.finish_streams();
-                        self.reset_streams();
+                        self.chat.finish_streams();
+                        self.chat.reset_streams();
                     }
                     self.handle_agent_event(
                         match kind {
@@ -119,7 +119,7 @@ impl App {
                     // put it in live.
                     let streaming = self.turn.is_provider_turn();
                     if streaming {
-                        self.finish_streams();
+                        self.chat.finish_streams();
                         self.turn.set_activity_phase(match kind {
                             StreamKind::Assistant => ActivityPhase::Responding,
                             StreamKind::Reasoning => ActivityPhase::Thinking,
@@ -127,18 +127,16 @@ impl App {
                     }
                     match (opens, streaming) {
                         (true, true) => {
-                            self.reset_streams();
-                            self.open_transcript_row(kind.entry(text));
+                            self.chat.reset_streams();
+                            self.chat.open_transcript_row(kind.entry(text));
                         }
-                        (true, false) => self.open_transcript_row(kind.entry(text)),
-                        (false, true) => self.continue_stream_with_replayed(kind, &text),
-                        (false, false) => self.push_transcript_entry(kind.entry(text)),
+                        (true, false) => self.chat.open_transcript_row(kind.entry(text)),
+                        (false, true) => self.chat.continue_stream_with_replayed(kind, &text),
+                        (false, false) => self.chat.push_transcript_entry(kind.entry(text)),
                     }
                 }
                 DaemonView::ToolRunning { call, kind, card } => {
-                    self.turn
-                        .tool_calls_mut()
-                        .set_kind(call.clone(), kind.into());
+                    self.chat.tools.set_kind(call.clone(), kind.into());
                     self.handle_agent_event(
                         ViewModelEvent::ToolStarted {
                             call_id: call,
@@ -337,7 +335,7 @@ impl App {
                 DaemonView::SteerDelivered(turn) => self.pending.deliver(turn),
                 DaemonView::InputOpened(request) => {
                     // The reply so far shows above what it asks.
-                    self.finish_streams();
+                    self.chat.finish_streams();
                     self.ask_daemon_input(*request).await;
                 }
                 DaemonView::InputClosed { id, notice } => {
@@ -355,7 +353,7 @@ impl App {
                 }
                 DaemonView::TurnSince(_) => {}
                 DaemonView::PastTurnEnd(past) => {
-                    self.finish_streams();
+                    self.chat.finish_streams();
                     self.show_turn_end(past.end, past.took);
                 }
                 DaemonView::Requesting if self.turn.is_provider_turn() => {
@@ -369,7 +367,7 @@ impl App {
                     if let Some(hint) = hint {
                         // The attempt's reply is over, so a notice of the
                         // wait shows now rather than after it.
-                        self.finish_streams();
+                        self.chat.finish_streams();
                         self.set_status(hint.status_label());
                         self.turn.set_provider_retry(hint, Instant::now());
                     }
@@ -384,7 +382,7 @@ impl App {
                 DaemonView::Card(card) => {
                     // A result reaches the model between its messages, so
                     // what the stream still holds was said before it.
-                    self.finish_streams();
+                    self.chat.finish_streams();
                     self.daemon_result_delivered(&card);
                     self.insert_entry(&Entry::Tool(ToolEntry::new(
                         Presentation::Notification(card),
@@ -394,32 +392,12 @@ impl App {
                     )));
                 }
                 DaemonView::Error(text) => {
-                    self.finish_streams();
+                    self.chat.finish_streams();
                     self.insert_entry(&Entry::Error(text));
                 }
             }
         }
         self.show_launch_switch()
-    }
-
-    /// Writes `text`, replayed, as more of the message the running turn's
-    /// stream of `kind` shows. It goes through that stream, whole and at
-    /// once, so the stream's fence, wrap, and emitted text account for it
-    /// when live text continues the message.
-    fn continue_stream_with_replayed(&mut self, kind: StreamKind, text: &str) {
-        self.streams.stream_mut(kind).push_delta(text);
-        if let Some(fragment) = self.streams.stream_mut(kind).finish() {
-            self.insert_stream_fragment(fragment, kind);
-        }
-    }
-
-    /// Appends `entry` as a row of its own, even after a row of its kind
-    /// that it would otherwise extend: a new message starts a new row.
-    fn open_transcript_row(&mut self, entry: Entry) {
-        let index = self.history.len();
-        self.history.lines_mut().invalidate_from(index);
-        self.history.push(entry);
-        self.mark_markdown_images_dirty_from(index);
     }
 
     /// Shows the session's turn as the job's state says: the busy chrome,
@@ -470,14 +448,14 @@ impl App {
     /// compaction started.
     fn begin_daemon_compact_turn(&mut self) {
         self.daemon_compact_turn = Some(DaemonCompactTurn::default());
-        if matches!(self.history.last(), Some(Entry::User(_))) {
-            let index = self.history.len() - 1;
-            self.history.change_entries(|transcript| {
+        if matches!(self.chat.last(), Some(Entry::User(_))) {
+            let index = self.chat.len() - 1;
+            self.chat.change_entries(|transcript| {
                 transcript.pop();
                 Some(index)
             });
-            if let Some(start) = self.turn.current_turn_start() {
-                self.turn.set_current_turn_start(Some(start.min(index)));
+            if let Some(start) = self.chat.turn_start {
+                self.chat.turn_start = Some(start.min(index));
             }
         }
     }
@@ -487,7 +465,7 @@ impl App {
     /// running state places its start again, as a first attach does.
     pub(super) fn clear_daemon_transcript(&mut self) {
         // Before the rows go: what the stream held is replayed with them.
-        self.reset_streams();
+        self.chat.reset_streams();
         self.usage.live_stream.clear();
         // A live counter is replayed too, but a restarted daemon that warms
         // nothing never says so.
@@ -503,13 +481,13 @@ impl App {
         self.hooks_refusal_shown = None;
         // Told again after the rows, if they are still missing.
         self.missing_hooks.clear();
-        self.turn.clear_tool_calls();
+        self.chat.tools.clear();
         self.clear_surfaces();
         self.set_todo_list(None);
         self.suggestion = None;
         self.drop_daemon_inputs();
-        self.turn.set_current_turn_start(None);
-        self.turn.reopen_rows();
+        self.chat.turn_start = None;
+        self.chat.reopen_rows();
         self.daemon_compact_turn = None;
         // An approval said to wait went with the rows, so it is told again
         // after them.
@@ -523,13 +501,13 @@ impl App {
     /// them.
     fn begin_daemon_turn(&mut self) {
         if self.turn.is_provider_turn() {
-            if self.turn.current_turn_start().is_none() {
-                self.turn.set_current_turn_start(Some(self.history.len()));
+            if self.chat.turn_start.is_none() {
+                self.chat.turn_start = Some(self.chat.len());
             }
             return;
         }
         // After the turn's user row, which the daemon sent first.
-        self.turn.set_current_turn_start(Some(self.history.len()));
+        self.chat.turn_start = Some(self.chat.len());
         // A daemon that restarted may start a turn at once. Any other toast goes,
         // as the turn may end what it says, such as that a message is queued.
         if self.status_source == StatusSource::Reconnected {
@@ -553,23 +531,23 @@ impl App {
     async fn end_daemon_turn(&mut self, rest: Rest, end: Option<TurnEnd>) {
         // What the stream still holds of the reply shows before the turn's
         // closing rows, and nothing of it outlasts the turn.
-        self.finish_streams();
-        self.reset_streams();
+        self.chat.finish_streams();
+        self.chat.reset_streams();
         let compact_turn = self.daemon_compact_turn.take();
         // The daemon withdrew the turn's own requests before it said the
         // turn ended. A prompt still open is a subagent's question, which
         // outlives the turn.
-        for (key, entry) in self.turn.interrupted_tool_entries() {
-            let kept = ToolCardTarget::Transcript(self.history.len());
-            self.card_moved(&key.into(), kept);
+        for (key, entry) in self.chat.tools.interrupted_entries() {
+            let kept = ToolCardTarget::Transcript(self.chat.len());
+            self.chat.card_moved(&key.into(), kept);
             self.insert_entry(&Entry::Tool(entry));
         }
-        self.turn.clear_tool_calls();
+        self.chat.tools.clear();
         self.settle_surfaces();
         // Also those of a session just opened at rest, which no turn showed.
-        self.turn.close_rows(self.history.len());
+        self.chat.close_rows();
         // However the turn ended, it may have written files its messages named.
-        self.history.lines_mut().recheck_missing_paths();
+        self.chat.lines_mut().recheck_missing_paths();
         self.turn.set_activity_phase(ActivityPhase::default());
         if !matches!(rest, Rest::Unfollowed) {
             self.read_missing_hooks();
@@ -631,7 +609,7 @@ impl App {
         };
         self.turn.stop_loading();
         self.unsent_command = None;
-        self.turn.set_current_turn_start(None);
+        self.chat.turn_start = None;
         // A `/compact` turn rests as its compaction ended.
         let compaction_status = compact_turn
             .and_then(|turn| turn.rest_status)

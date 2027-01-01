@@ -131,7 +131,7 @@ impl Surfaces {
     /// themselves are hidden. Their focus rows are relative to the feed.
     pub(super) fn append_live(
         &self,
-        live: &mut super::live_history::LiveHistory,
+        live: &mut super::conversation::LiveHistory,
         width: usize,
         max_image_height: u16,
         layout: impl Fn(&SurfaceView, usize, u16) -> Block,
@@ -195,7 +195,7 @@ impl Surfaces {
 impl super::App {
     pub(super) fn reveal_surface_focus(
         &mut self,
-        live: &super::live_history::LiveHistory,
+        live: &super::conversation::LiveHistory,
         history_len: usize,
         height: usize,
         settings: super::history_cache::HistoryRenderSettings,
@@ -206,15 +206,15 @@ impl super::App {
         let (top, focus) = if let Some(range) = &live.surface_focus {
             (history_len - live.lines.len(), range.clone())
         } else {
-            let Some(index) = self.surfaces.operated_entry(self.history.entries()) else {
+            let Some(index) = self.surfaces.operated_entry(self.chat.entries()) else {
                 return;
             };
-            let Some(rows) = self.history.lines().entry_line_range(index) else {
+            let Some(rows) = self.chat.lines().entry_line_range(index) else {
                 return;
             };
             let Some(super::Entry::Surface(SurfaceEntry {
                 view: Some(view), ..
-            })) = self.history.get(index)
+            })) = self.chat.get(index)
             else {
                 return;
             };
@@ -230,15 +230,10 @@ impl super::App {
             )
         };
         // Move just far enough to show the opened part, never past its title.
-        let current = self
-            .history
-            .scroll_chrome()
-            .visible_start(history_len, height);
+        let current = self.chat.viewport.visible_start(history_len, height);
         let start = current
             .max((top + focus.end).saturating_sub(height))
             .min(top + focus.start);
-        self.history
-            .scroll_chrome_mut()
-            .hold_top_line(history_len, height, start);
+        self.chat.viewport.hold_top_line(history_len, height, start);
     }
 }

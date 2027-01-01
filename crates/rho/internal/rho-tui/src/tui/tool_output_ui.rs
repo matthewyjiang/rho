@@ -3,7 +3,7 @@
 use ratatui::{backend::Backend, Terminal};
 
 use super::{
-    render::padded_content_width, tool_call_batch::LiveToolKey, tool_card_hover::ToolCardTarget,
+    render::padded_content_width, tool_card_hover::ToolCardTarget,
     tool_card_render::card_is_toggleable, App, Entry,
 };
 
@@ -83,11 +83,11 @@ impl App {
     /// Opens or closes the card at `target`, transcript or live.
     pub(super) fn toggle_tool_card(&mut self, target: ToolCardTarget) {
         // What it opens is there to read.
-        self.stay_after_cards();
+        self.chat.stay_after_cards();
         if let ToolCardTarget::Transcript(index) = target {
             return self.toggle_transcript_tool_output(index);
         }
-        let expanded = self.live_card_mut(&target).is_some_and(|pending| {
+        let expanded = self.chat.live_card_mut(&target).is_some_and(|pending| {
             pending.expanded = !pending.expanded;
             pending.expanded
         });
@@ -96,33 +96,6 @@ impl App {
         } else {
             "tool output collapsed"
         });
-    }
-
-    /// The card at `target` while its call has not ended.
-    pub(super) fn live_card_mut(
-        &mut self,
-        target: &ToolCardTarget,
-    ) -> Option<&mut super::ToolEntry> {
-        let key = match target {
-            ToolCardTarget::Transcript(_) => return None,
-            ToolCardTarget::Preview(index) => LiveToolKey::Preview(*index),
-            ToolCardTarget::Running(call_id) => LiveToolKey::Running(call_id.clone()),
-        };
-        self.turn.tool_calls_mut().get_mut(&key)
-    }
-
-    /// Opens or folds the card at `target` and no other, for find.
-    pub(super) fn set_card_open(&mut self, target: &ToolCardTarget, open: bool) {
-        if let ToolCardTarget::Transcript(index) = target {
-            if let Some(Entry::Tool(tool)) = self.history.entries_mut().get_mut(*index) {
-                if tool.expanded != open {
-                    tool.expanded = open;
-                    self.history.lines_mut().resplice_entries([*index]);
-                }
-            }
-        } else if let Some(tool) = self.live_card_mut(target) {
-            tool.expanded = open;
-        }
     }
 
     pub(super) fn toggle_latest_tool_output<B: Backend>(
@@ -140,8 +113,9 @@ impl App {
             .unwrap_or(TOGGLE_WIDTH_FALLBACK);
         let zen_mode = self.info.runtime.is_zen();
         let status = if let Some(pending) = self
-            .turn
-            .latest_tool_mut()
+            .chat
+            .tools
+            .latest_mut()
             .filter(|tool| !zen_mode || tool.visible_in_zen())
         {
             if !tool_output_toggleable(pending, self.info.runtime.max_tool_output_lines, width) {
@@ -162,7 +136,7 @@ impl App {
             return Ok(());
         }
 
-        let Some(index) = self.history.entries().iter().rposition(|entry| {
+        let Some(index) = self.chat.entries().iter().rposition(|entry| {
             matches!(entry, Entry::Tool(tool) if !zen_mode || tool.visible_in_zen())
                 && expandable_tool_entry(entry, self.info.runtime.max_tool_output_lines, width)
         }) else {
@@ -176,9 +150,9 @@ impl App {
     }
 
     pub(super) fn toggle_transcript_tool_output(&mut self, index: usize) {
-        let expand = !matches!(self.history.get(index), Some(Entry::Tool(tool)) if tool.expanded);
+        let expand = !matches!(self.chat.get(index), Some(Entry::Tool(tool)) if tool.expanded);
         let mut changed = Vec::new();
-        for (entry_index, entry) in self.history.entries_mut().iter_mut().enumerate() {
+        for (entry_index, entry) in self.chat.entries_mut().iter_mut().enumerate() {
             if let Entry::Tool(tool) = entry {
                 // Accordion: at most one tool body expanded. Only entries whose
                 // expanded bit actually flips need a cache resplice.
@@ -192,7 +166,7 @@ impl App {
         if !changed.is_empty() {
             // Surgical height update — do not rebuild assistant markdown (etc.)
             // after the toggled tool(s).
-            self.history.lines_mut().resplice_entries(changed);
+            self.chat.lines_mut().resplice_entries(changed);
         }
         self.set_status(if expand {
             "tool output expanded"

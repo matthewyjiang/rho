@@ -7,6 +7,7 @@ use ratatui::Frame;
 
 use super::{
     attachment::AttachmentApp,
+    conversation::Focus,
     process_peek::ProcessPeekView,
     setup_screen::{SetupScreen, SetupStep},
     window::{Area, Window},
@@ -114,13 +115,25 @@ impl View {
 }
 
 impl App {
+    pub(super) fn focus_conversation(&mut self, focus: Focus) {
+        self.input_ui.reset_paint();
+        self.chat.focus = focus;
+    }
+
     pub(super) fn message_focused(&self) -> bool {
-        matches!(self.window.focused(), View::Session)
+        self.chat.focus.on_composer()
+            && matches!(self.window.focused(), View::Session)
             && matches!(self.input_ui.composer(), ComposerMode::Input)
     }
 
+    pub(super) fn request_band_visible(&self) -> bool {
+        self.window.panel().is_none() && !self.chat.focus.searching()
+    }
+
+    /// Only a message or a selected card can keep the keyboard while a
+    /// turn starts or a request waits above it.
     pub(super) fn lets_request_wait(&self) -> bool {
-        self.window.panel().is_none() && self.input_ui.composer().lets_request_wait()
+        self.request_band_visible() && matches!(self.input_ui.composer(), ComposerMode::Input)
     }
 
     /// Shared by idle and running input. Full-window screens have already
