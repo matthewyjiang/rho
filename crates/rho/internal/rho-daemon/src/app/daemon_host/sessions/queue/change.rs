@@ -94,7 +94,7 @@ impl LoadedSession {
     /// Call under the turn lock.
     pub(super) fn queue_sent_again(&self, turn: &TurnId, owner: &Owner) {
         self.queued_by(owner);
-        if self.queue.lock().held {
+        if self.queue.lock().hold.is_some() {
             self.change_queue(|queue| queue.edit(|state| state.resume(owner, turn)));
         }
     }

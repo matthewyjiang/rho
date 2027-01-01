@@ -69,11 +69,8 @@ async fn a_queue_waits_out_what_keeps_its_session_from_opening() {
             "{opens:?}: held after a failure that passes"
         );
         tokio::time::sleep(all).await;
-        let (held, problem) = {
-            let state = queue.lock();
-            (state.held, state.problem.clone())
-        };
-        assert!(held, "{opens:?}: tried for ever");
-        assert!(problem.unwrap().contains("is writing session"));
+        let listed = queue.listed();
+        assert!(listed.held, "{opens:?}: tried for ever");
+        assert!(listed.problem.unwrap().contains("is writing session"));
     }
 }

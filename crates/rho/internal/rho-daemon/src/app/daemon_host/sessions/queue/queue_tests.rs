@@ -248,11 +248,14 @@ fn a_refused_message_leaves_only_for_good() {
 
         let left = queue.refuse(&refused, &error);
 
-        let state = queue.lock();
-        let waits = texts(&state.messages);
-        let waits: Vec<_> = waits.iter().map(String::as_str).collect();
+        let listed = queue.listed();
+        let waits: Vec<_> = listed
+            .messages
+            .iter()
+            .map(|message| message.text.as_str())
+            .collect();
         assert_eq!(
-            (left, &*waits, state.held, state.problem.as_deref()),
+            (left, &*waits, listed.held, listed.problem.as_deref()),
             expected,
             "{:?}, {error:?}",
             refused.owner

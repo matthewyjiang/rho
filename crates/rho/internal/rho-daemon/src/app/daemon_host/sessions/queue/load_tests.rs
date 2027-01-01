@@ -113,7 +113,7 @@ fn a_new_daemon_goes_on_with_what_the_last_one_left() {
         );
         let same_turn = state.messages[0].turn == first.turn;
         assert_eq!(
-            (texts(&state.messages), state.held, same_turn),
+            (texts(&state.messages), state.hold.is_some(), same_turn),
             (
                 case.waits.iter().map(ToString::to_string).collect(),
                 case.held,

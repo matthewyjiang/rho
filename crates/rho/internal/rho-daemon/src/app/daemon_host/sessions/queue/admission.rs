@@ -151,7 +151,7 @@ impl Sessions {
                     return true;
                 }
                 let state = queue.lock();
-                !state.held
+                state.hold.is_none()
                     && state
                         .waiting()
                         .any(|message| message.owner != Owner::Person)

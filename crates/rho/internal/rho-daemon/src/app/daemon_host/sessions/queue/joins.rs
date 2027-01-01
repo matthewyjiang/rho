@@ -51,7 +51,7 @@ impl State {
     fn offers(&self) -> impl Iterator<Item = &Arc<Message>> {
         self.waiting()
             .filter(|message| message.steers && !self.joins.contains_key(&message.turn))
-            .filter(|_| !self.held)
+            .filter(|_| self.hold.is_none())
     }
 
     /// A steer the model took can no longer move commands aside, even
