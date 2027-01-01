@@ -83,6 +83,12 @@ impl TextSelection {
         }
     }
 
+    pub(super) fn remove_rows(&mut self, rows: &Range<usize>) {
+        for point in [&mut self.anchor, &mut self.focus] {
+            point.line -= point.line.saturating_sub(rows.start).min(rows.len());
+        }
+    }
+
     pub(super) fn has_moved(self) -> bool {
         self.anchor != self.focus
     }

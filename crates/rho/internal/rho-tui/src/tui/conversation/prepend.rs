@@ -2,9 +2,43 @@
 //! indices move now; row positions move as `grow_prefix` wraps the page.
 
 use super::{Conversation, Focus};
+use crate::tui::HistoryScroll;
 use crate::tui::{older_rows::Anchor, Entry};
 
 impl Conversation {
+    /// Remove the standalone rows from bottom to top so the old cache's
+    /// ranges still describe each removal. The header is not loaded yet.
+    pub(in crate::tui) fn collapse_reactions(&mut self, placed: Vec<usize>) {
+        for &at in placed.iter().rev() {
+            let Some(rows) = self.lines.entry_line_range(at) else {
+                continue;
+            };
+            let shift = -(rows.len() as isize);
+            let view = match self.viewport.scroll() {
+                HistoryScroll::Manual { top_line } => {
+                    -(top_line.saturating_sub(rows.start).min(rows.len()) as isize)
+                }
+                HistoryScroll::Bottom | HistoryScroll::Top => 0,
+            };
+            self.viewport.move_rows(shift, view);
+            if let Some(selection) = &mut self.text_selection {
+                selection.remove_rows(&rows);
+            }
+            let card = if self.selected_entry().is_some_and(|index| index < at) {
+                0
+            } else {
+                shift
+            };
+            self.move_selected_card(card, view);
+            if let Focus::Search(search) = &mut self.focus {
+                search.remove_rows(&rows);
+            }
+        }
+        if !placed.is_empty() {
+            self.lines.resplice_entries(placed);
+        }
+    }
+
     pub(in crate::tui) fn prepend_history_entries(&mut self, entries: Vec<Entry>) {
         let count = entries.len();
         if count == 0 {

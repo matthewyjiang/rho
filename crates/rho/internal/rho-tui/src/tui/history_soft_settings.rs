@@ -40,6 +40,7 @@ impl SoftSettingsDelta {
             | Entry::Assistant(_)
             | Entry::Said(_)
             | Entry::Surface(_)
+            | Entry::Reaction(_)
             | Entry::Notice(_)
             | Entry::Alert(_)
             | Entry::Changelog(_)

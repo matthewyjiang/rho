@@ -548,3 +548,36 @@ fn history_pages_keep_reactions_with_their_messages() {
         );
     }
 }
+
+// Covers: a mark without a matching post stays where it was made, even before
+// the reader reaches the beginning of history. Owner: saved bot transcript.
+#[test]
+fn history_pages_keep_unmatched_marks_in_order() {
+    use rho_protocol::{PromptAbout, SearchLocation};
+    let mut app = test_app();
+    app.show_bot_talk(Some(chat_with("Pip")));
+    let mark = PromptAbout::reaction(
+        SearchLocation::ToolCall {
+            id: ToolCallId::new("missing"),
+        },
+        "Missing",
+        "👍",
+    );
+    app.prepend_page(
+        vec![
+            DaemonView::User("before".into()),
+            DaemonView::About("👍 to Missing".into(), Box::new(mark)),
+            DaemonView::User("after".into()),
+        ],
+        /*more*/ true,
+    );
+    let visible = |app: &App| {
+        message_lines(app, app.chat.entries())
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(visible(&app), ["before", "👍 to Missing", "after"]);
+    app.prepend_page(vec![DaemonView::User("first".into())], /*more*/ false);
+    assert_eq!(visible(&app), ["first", "before", "👍 to Missing", "after"]);
+}

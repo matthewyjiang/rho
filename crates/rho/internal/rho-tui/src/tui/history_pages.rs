@@ -1,12 +1,8 @@
 //! Intent belongs to the reader. The page itself may finish after they
 //! leave search or cancel a jump, but must not take the keyboard back.
 use super::{
-    bot_talk::{Reaction, Speaker},
-    conversation::Conversation,
-    daemon_events::DaemonView,
-    daemon_session::Load,
-    turn_end::TurnReceipt,
-    App, CardFold, Entry, HistoryScroll, ToolEntry,
+    bot_talk::Speaker, conversation::Conversation, daemon_events::DaemonView, daemon_session::Load,
+    turn_end::TurnReceipt, App, CardFold, Entry, HistoryScroll, ToolEntry,
 };
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseEventKind};
 use rho_protocol::display::Presentation;
@@ -87,13 +83,7 @@ impl App {
     fn history_entries(&mut self, mut views: Vec<DaemonView>, earlier: bool) -> Vec<Entry> {
         self.prepend_surfaces(&mut views);
         let mut rows = Conversation::default();
-        let reactions = std::mem::take(&mut self.chat.earlier_reactions)
-            .into_iter()
-            .map(|reaction| match reaction {
-                Reaction::OnPost(text, about) => DaemonView::About(text, about),
-                Reaction::FromBot(said) => DaemonView::Said(said),
-            });
-        for view in views.into_iter().chain(reactions) {
+        for view in views {
             let entry = match view {
                 DaemonView::User(text) => Entry::User(text),
                 DaemonView::Said(said) if said.by == Speaker::Reaction => {
@@ -162,11 +152,71 @@ impl App {
                     };
                     Entry::Tool(history_tool(presentation))
                 }
-                _ => continue,
+                // Live state, requests and controls never belong in a saved page.
+                DaemonView::History { .. }
+                | DaemonView::Clear
+                | DaemonView::InputsReset
+                | DaemonView::BotTalk(..)
+                | DaemonView::ToolRunning { .. }
+                | DaemonView::ReplayEnded
+                | DaemonView::PullRequests(..)
+                | DaemonView::CompactionStarted { .. }
+                | DaemonView::HandoffStarted { .. }
+                | DaemonView::CompactTurnOver
+                | DaemonView::StoppedHere
+                | DaemonView::LaunchSwitch(..)
+                | DaemonView::Plan(..)
+                | DaemonView::Context { .. }
+                | DaemonView::Spend(..)
+                | DaemonView::Tokens(..)
+                | DaemonView::CacheWarm { .. }
+                | DaemonView::Title(..)
+                | DaemonView::Suggestion(..)
+                | DaemonView::Options(..)
+                | DaemonView::ChildSessions(..)
+                | DaemonView::Extensions(..)
+                | DaemonView::PersistentReasoning(..)
+                | DaemonView::Engine(..)
+                | DaemonView::McpInventory(..)
+                | DaemonView::McpMarked { .. }
+                | DaemonView::McpReloaded(..)
+                | DaemonView::ToolSourcesLoaded
+                | DaemonView::Report { .. }
+                | DaemonView::MissingHooks(..)
+                | DaemonView::HooksReloaded { .. }
+                | DaemonView::Login(..)
+                | DaemonView::SubagentAdded(..)
+                | DaemonView::Jobs(..)
+                | DaemonView::SessionCalls(..)
+                | DaemonView::Processes { .. }
+                | DaemonView::Background(..)
+                | DaemonView::Queue(..)
+                | DaemonView::SettingsLoaded(..)
+                | DaemonView::SettingsChanged(..)
+                | DaemonView::SettingRefused(..)
+                | DaemonView::Sync(..)
+                | DaemonView::ModelsChanged(..)
+                | DaemonView::ConfigureFinished { .. }
+                | DaemonView::RewindMoved(..)
+                | DaemonView::RewindPreview { .. }
+                | DaemonView::Turn(..)
+                | DaemonView::SteerApplied(..)
+                | DaemonView::SteerDelivered(..)
+                | DaemonView::InputOpened(..)
+                | DaemonView::InputClosed { .. }
+                | DaemonView::InputHeld(..)
+                | DaemonView::InputHolderChanged { .. }
+                | DaemonView::InputTimeoutStarted { .. }
+                | DaemonView::TurnSince(..)
+                | DaemonView::Requesting
+                | DaemonView::Retrying(..)
+                | DaemonView::Status(..)
+                | DaemonView::Reconnected(..) => continue,
             };
             rows.record(entry);
         }
-        self.chat.earlier_reactions = std::mem::take(&mut rows.earlier_reactions);
+        self.chat
+            .place_reactions(&mut rows, &self.info.runtime, self.pending.queue(), earlier);
         rows.into_entries()
     }
 }

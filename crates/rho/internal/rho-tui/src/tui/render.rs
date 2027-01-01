@@ -503,7 +503,11 @@ fn render_non_assistant_entry(
         Entry::User(text) => {
             push_user_message(lines, links, text, width, linker, LineFill::PadToWidth)
         }
-        Entry::Assistant(_) | Entry::Said(_) | Entry::Reasoning(_) | Entry::Surface(_) => {
+        Entry::Assistant(_)
+        | Entry::Said(_)
+        | Entry::Reaction(_)
+        | Entry::Reasoning(_)
+        | Entry::Surface(_) => {
             unreachable!("markdown and surfaces are rendered before this")
         }
         Entry::Tool(tool) => super::tool_card_render::push_tool_entry(

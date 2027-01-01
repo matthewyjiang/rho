@@ -59,7 +59,7 @@ pub(in crate::tui) struct Conversation {
     pub(in crate::tui) turn_start: Option<usize>,
     closed_rows: Option<usize>,
     transcript: Vec<Entry>,
-    pub(super) earlier_reactions: Vec<super::bot_talk::Reaction>,
+    pub(super) earlier_reactions: Vec<usize>,
     lines: HistoryLineCache,
     images: markdown_image::MarkdownImageCache,
     images_dirty_from: Option<usize>,
@@ -130,6 +130,12 @@ impl Conversation {
         let Some(first) = change(&mut self.transcript) else {
             return false;
         };
+        if self.earlier_reactions.last().is_some_and(|at| *at >= first) {
+            self.earlier_reactions.retain(|at| *at < first);
+            self.earlier_reactions.extend(
+                (first..self.len()).filter(|&at| matches!(self.transcript[at], Entry::Reaction(_))),
+            );
+        }
         self.removed_from = Some(
             self.removed_from
                 .map_or(first, |earlier| earlier.min(first)),
