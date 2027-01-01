@@ -10,6 +10,9 @@
 
 use std::io;
 
+#[path = "tree_page.rs"]
+mod page;
+
 use rho_protocol::{
     self as wire, ErrorCode, RpcError, SessionCapability, SessionRewindPreviewParams,
     SessionRewindPreviewResponse, SessionTreeParams, SessionTreeResponse, TreeNodeId,
@@ -34,7 +37,7 @@ use rho_sessions::{
     },
     session::{
         settled_turn::TurnEnd,
-        tree::{NodeId, RowPrompt, SessionTreeItemContent},
+        tree::{NodeId, RowPrompt, SessionTreeItemContent, TreePrompts},
         workspace_checkpoint::{
             AuditResult, CheckpointFileBudgetExceeded, RestoreClassification, RestorePlanEntry,
             UntrackedEffect, UntrackedEffectKind, WorkspaceCheckpointSummary,
@@ -61,31 +64,45 @@ impl Sessions {
     ) -> Result<SessionTreeResponse, RpcError> {
         self.refuse_when_stopping()?;
         let id = parse_session(&params.session)?;
+        let prompts = match params.full_text {
+            Some(_) => TreePrompts::Full,
+            None => TreePrompts::Summary(PROMPT_CHARS),
+        };
         let loaded = self.loaded().get(&id).cloned();
         let rows = match loaded {
             Some(session) => {
                 session.require(SessionCapability::Rewind)?;
-                self.loaded_rows(&session).await?
+                self.loaded_rows(&session, prompts).await?
             }
             None => None,
         };
         let rows = match rows {
             Some(rows) => rows,
-            None => self.rows_from_file(&id).await?,
+            None => self.rows_from_file(&id, prompts).await?,
         };
         let current = rows
             .iter()
             .find(|row| row.item.active)
             .map(|row| node_to_wire(&row.item.id));
-        Ok(SessionTreeResponse::new(
-            rows.into_iter().map(row_to_wire).collect(),
-            current,
-        ))
+        let rows = rows.into_iter().map(row_to_wire);
+        if let Some(page) = params.full_text {
+            // Counting JSON escapes across a whole page can scan megabytes.
+            return tokio::task::spawn_blocking(move || {
+                page::read(rows, current, page.cursor, super::ANSWER_LIMIT)
+            })
+            .await
+            .map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))?;
+        }
+        Ok(SessionTreeResponse::new(rows.collect(), current))
     }
 
     /// The rows of loaded `session`'s tree, or `None` once it closed, as
     /// when it was unloaded meanwhile.
-    async fn loaded_rows(&self, session: &LoadedSession) -> Result<Option<Vec<TreeRow>>, RpcError> {
+    async fn loaded_rows(
+        &self,
+        session: &LoadedSession,
+        prompts: TreePrompts,
+    ) -> Result<Option<Vec<TreeRow>>, RpcError> {
         // A turn of its own, or another job writing it.
         let written = || matches!(self.jobs.session_job(&session.id), SessionJob::Busy(_));
         let checkpoints = if written() {
@@ -97,7 +114,7 @@ impl Sessions {
         // for a change being applied: the tree is then as it was before or
         // after the change, and a client reads it again once one is done.
         let tree = session.handle.saved_tree().clone();
-        let mut rows = tokio::task::spawn_blocking(move || tree.rows(checkpoints))
+        let mut rows = tokio::task::spawn_blocking(move || tree.rows(checkpoints, prompts))
             .await
             .map_err(anyhow::Error::from)
             .flatten()
@@ -124,11 +141,15 @@ impl Sessions {
     /// nothing in the answer. An agent runtime's session is refused as a
     /// loaded one is, and as a reopen refuses it when this rho does not know
     /// the runtime.
-    async fn rows_from_file(&self, id: &SessionId) -> Result<Vec<TreeRow>, RpcError> {
+    async fn rows_from_file(
+        &self,
+        id: &SessionId,
+        prompts: TreePrompts,
+    ) -> Result<Vec<TreeRow>, RpcError> {
         let _only_read = self.tree_reads.lock(id).await;
         let file = saved_file(&self.rho_home, id).await?;
         let home = self.rho_home.clone();
-        let read = tokio::task::spawn_blocking(move || rows_in_file(&home, &file)).await;
+        let read = tokio::task::spawn_blocking(move || rows_in_file(&home, &file, prompts)).await;
         read.map_err(anyhow::Error::from)
             .flatten()
             .map_err(|error| match error.downcast_ref::<io::Error>() {
@@ -246,14 +267,11 @@ fn node_to_wire(node: &NodeId) -> TreeNodeId {
 }
 
 fn row_to_wire(TreeRow { item, checkpoints }: TreeRow) -> wire::SessionTreeRow {
-    let content = match &item.content {
+    let content = match item.content {
         SessionTreeItemContent::SessionStart => wire::TreeRowContent::SessionStart,
-        SessionTreeItemContent::Turn { prompt, end } => {
-            wire::TreeRowContent::Turn(wire::TreeTurn::new(
-                prompt.as_ref().map(prompt_to_wire),
-                end.map(turn_end_to_wire),
-            ))
-        }
+        SessionTreeItemContent::Turn { prompt, end } => wire::TreeRowContent::Turn(
+            wire::TreeTurn::new(prompt.map(prompt_to_wire), end.map(turn_end_to_wire)),
+        ),
         SessionTreeItemContent::Compaction(facts) => match &facts.handoff {
             Some(handoff) => wire::TreeRowContent::Handoff {
                 counts: facts.counts(),
@@ -271,17 +289,12 @@ fn row_to_wire(TreeRow { item, checkpoints }: TreeRow) -> wire::SessionTreeRow {
     )
 }
 
-/// The prompt as a replay shows it, cut to [`PROMPT_CHARS`].
-fn prompt_to_wire(prompt: &RowPrompt) -> wire::TreePrompt {
-    let text = prompt.text.as_deref().unwrap_or_default();
-    let text = match text.char_indices().nth(PROMPT_CHARS) {
-        Some((cut, _)) => format!("{}…", &text[..cut]),
-        None => text.to_owned(),
-    };
+fn prompt_to_wire(prompt: RowPrompt) -> wire::TreePrompt {
     wire::TreePrompt::new(
         row_user_message_id(&prompt.origin, prompt.key.as_ref()),
-        text,
+        prompt.text.unwrap_or_default(),
     )
+    .with_source(prompt.source)
 }
 
 fn turn_end_to_wire(end: TurnEnd) -> wire::TreeTurnEnd {

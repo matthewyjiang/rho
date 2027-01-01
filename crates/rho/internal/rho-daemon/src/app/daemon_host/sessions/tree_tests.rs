@@ -470,6 +470,157 @@ fn a_rewind_answers_what_became_of_each_file_and_the_conversation() {
     );
 }
 
+// Covers: search and expansion on a branch left behind use all the
+// display text, not a preview or the model's stamped/contextual copy.
+// Owner: daemon session tree.
+#[tokio::test]
+async fn full_tree_prompts_keep_their_authors_and_only_their_display_text() {
+    use wire::{MessageOrigin, TreePromptSource as Source};
+
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let session = load(&sessions, &root, Load::Saved).await;
+    let id = session_to_wire(session.id.clone());
+    let params = || SessionTreeParams::new(id.clone());
+    prompt(&session, "first", None).await;
+    let first = sessions.tree(params()).await.unwrap().current.unwrap();
+    let prefix = "界".repeat(200);
+    let long = format!("  {prefix}needle\n");
+    {
+        let mut engine = session.engine.lock().await;
+        let runtime = engine.as_mut().unwrap().as_rho_mut().unwrap();
+        let sender = MessageOrigin::session(wire::SessionId::new("sender"), None);
+        let notice = MessageOrigin::rho(wire::RhoNotice::Notification);
+        let discord = MessageOrigin::discord(
+            "id",
+            "asker",
+            "room",
+            vec![
+                wire::DiscordMessage::new("other", "earlier", false),
+                wire::DiscordMessage::new("asker", "question", false),
+            ],
+            false,
+        );
+        for (text, origin) in [
+            (long.as_str(), sender),
+            ("notice", notice),
+            ("private model context", discord),
+        ] {
+            runtime
+                .keep_prompt(
+                    &rho_sdk::UserInput::text(text),
+                    Some(origin),
+                    /*about*/ None,
+                    /*key*/ None,
+                )
+                .unwrap();
+        }
+    }
+    sessions
+        .configure(SessionConfigureParams {
+            session: id.clone(),
+            change: SessionChange::SelectNode {
+                node: first.to_string(),
+            },
+        })
+        .await
+        .unwrap();
+    prompt(&session, "branch", None).await;
+    let prompts = |tree: wire::SessionTreeResponse| {
+        tree.rows
+            .into_iter()
+            .filter_map(|row| match row.content {
+                TreeRowContent::Turn(turn) => {
+                    turn.prompt.map(|prompt| (prompt.source, prompt.text))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let summary = sessions.tree(params()).await.unwrap();
+    let full = sessions.tree(params().with_full_text(None)).await.unwrap();
+    assert_eq!((&full.current, &full.next), (&summary.current, &None));
+    assert_eq!(
+        prompts(summary)[1],
+        (Some(Source::Agent), format!("{prefix}…"))
+    );
+    assert_eq!(
+        prompts(full),
+        [
+            (Some(Source::Person), "first".into()),
+            (Some(Source::Agent), long),
+            (Some(Source::Automatic), "notice".into()),
+            (Some(Source::Person), "question".into()),
+            (Some(Source::Person), "branch".into()),
+        ]
+    );
+}
+
+// Covers: escaped and multibyte text larger than a page is recovered
+// exactly across cursor reads, and a stale or misaligned cursor fails.
+// Owner: daemon tree page boundary.
+#[test]
+fn tree_pages_resume_whole_rows_and_split_prompts_on_character_boundaries() {
+    use wire::{SessionTreeRow, TreeNodeId, TreePrompt, TreeTextCursor, TreeTurn};
+
+    let row = |id: &str, text: &str| {
+        SessionTreeRow::new(
+            TreeNodeId::new(id),
+            /*parent*/ None,
+            /*saved_at*/ None,
+            TreeRowContent::Turn(TreeTurn::new(
+                Some(TreePrompt::new(MessageId::new(id), text.into())),
+                /*end*/ None,
+            )),
+            Vec::new(),
+        )
+    };
+    let first = row("first", "start");
+    let limit = serde_json::to_vec(&first).unwrap().len() * 2;
+    let body = "界\u{1}\"".repeat(limit);
+    let last = row("last", &body);
+    let read = |cursor| {
+        super::page::read(
+            [first.clone(), last.clone()].into_iter(),
+            Some(last.id.clone()),
+            cursor,
+            limit,
+        )
+    };
+    let page = read(None).unwrap();
+    assert_eq!(page.rows, [first.clone()]);
+    let mut next = page.next;
+    assert_eq!(next, Some(TreeTextCursor::new(last.id.clone(), 0)));
+    let mut text = String::new();
+    while let Some(cursor) = next {
+        assert_eq!(cursor.offset, text.len() as u64);
+        let page = read(Some(cursor)).unwrap();
+        assert!(serde_json::to_vec(&page.rows).unwrap().len() <= limit + 1);
+        let [only] = page.rows.as_slice() else {
+            panic!("expected a prompt fragment")
+        };
+        let TreeRowContent::Turn(turn) = &only.content else {
+            panic!("expected a turn")
+        };
+        let fragment = &turn.prompt.as_ref().unwrap().text;
+        assert!(!fragment.is_empty());
+        text.push_str(fragment);
+        next = page.next;
+    }
+    assert_eq!(text, body);
+    for (row, error) in [
+        ("gone", ErrorCode::ConversationMoved),
+        ("last", ErrorCode::InvalidParams),
+    ] {
+        let cursor = TreeTextCursor::new(TreeNodeId::new(row), 1);
+        assert_eq!(read(Some(cursor)).unwrap_err().error_code(), Some(error));
+    }
+}
+
 /// Each prompt of `tree` with how many checkpoints its row has, and the
 /// row the conversation stands at.
 fn listed(tree: wire::SessionTreeResponse) -> (Vec<(String, usize)>, Option<wire::TreeNodeId>) {

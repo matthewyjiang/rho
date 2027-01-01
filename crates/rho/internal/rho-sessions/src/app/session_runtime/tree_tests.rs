@@ -6,7 +6,7 @@ use crate::{
     app::session_runtime::{test_support::idle_runtime, SessionRuntime},
     config::Config,
     session::{
-        tree::{NodeId, SessionTreeItemContent},
+        tree::{NodeId, SessionTreeItemContent, TreePrompts},
         workspace_checkpoint::CheckpointOutcome,
     },
 };
@@ -152,7 +152,7 @@ async fn each_checkpoint_lists_on_the_row_its_turn_started_on() {
     let rows = runtime
         .handle()
         .saved_tree()
-        .rows(ListCheckpoints::Yes)
+        .rows(ListCheckpoints::Yes, TreePrompts::Picker)
         .unwrap()
         .unwrap()
         .into_iter()

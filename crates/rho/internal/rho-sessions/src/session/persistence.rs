@@ -21,7 +21,7 @@ use rho_sdk::{CompactionState, Revision, SessionSnapshot};
 use super::agent_identity::{SavedAgent, SessionAgentRole};
 use super::append_cursor::AppendCursor;
 use super::left_on_disk::{left_on_disk, unread};
-use super::tree::{MessageKey, NodeId, SessionNode, SubagentLink};
+use super::tree::{MessageKey, NodeId, SessionNode, SubagentLink, TreePrompts};
 use super::{
     index, Session, SessionEngine, SessionIndexRecord, SessionOrigin, SessionProvenance,
     SessionSummary, SessionTarget,
@@ -373,12 +373,30 @@ impl StoredDisplayMessage {
     /// What whoever asked wrote, if this is a user message. The model reads one
     /// from Discord as data, with what others wrote before it.
     pub(super) fn user_text(&self) -> Option<String> {
-        match &self.message_origin {
-            Some(MessageOrigin::Discord { messages, .. }) if !messages.is_empty() => {
-                messages.last().map(|asked| asked.text.clone())
-            }
-            _ => user_message_text(&self.message),
+        self.prompt_text(TreePrompts::Picker)
+    }
+
+    pub(super) fn prompt_text(&self, prompts: TreePrompts) -> Option<String> {
+        if let Some(MessageOrigin::Discord { messages, .. }) = &self.message_origin {
+            // The model copy also holds other people's words and instructions.
+            return Some(prompts.render([messages.last()?.text.as_str()]));
         }
+        let rho_sdk::model::SemanticMessage::User(blocks) = self.message.semantic() else {
+            return None;
+        };
+        let text = prompts.render(
+            blocks
+                .iter()
+                .filter_map(|block| match block {
+                    ContentBlock::Text(text) => Some(match prompts {
+                        TreePrompts::Full => text.as_str(),
+                        TreePrompts::Picker | TreePrompts::Summary(_) => text.trim(),
+                    }),
+                    ContentBlock::Image(_) | ContentBlock::ToolCall(_) => None,
+                })
+                .filter(|text| !text.is_empty()),
+        );
+        (!text.is_empty()).then_some(text)
     }
 }
 
@@ -940,22 +958,6 @@ fn list_session_summaries_by_scan(dir: &Path, cwd: &Path) -> anyhow::Result<Vec<
             .then_with(|| left.id.cmp(&right.id))
     });
     Ok(summaries)
-}
-
-fn user_message_text(message: &Message) -> Option<String> {
-    let rho_sdk::model::SemanticMessage::User(blocks) = message.semantic() else {
-        return None;
-    };
-    let text = blocks
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text(text) => Some(text.trim()),
-            ContentBlock::Image(_) | ContentBlock::ToolCall(_) => None,
-        })
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    (!text.is_empty()).then_some(text)
 }
 
 pub(super) fn clamp_u64_to_i64(value: u64) -> i64 {

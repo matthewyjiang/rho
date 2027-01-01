@@ -24,7 +24,9 @@ use crate::{
     prompt::model_prompts::ModelPromptProblem,
     session::{
         read_saved_tree,
-        tree::{DisplayRowOrigin, MessageKey, NodeId, ProjectedMessage, SessionTreeItem},
+        tree::{
+            DisplayRowOrigin, MessageKey, NodeId, ProjectedMessage, SessionTreeItem, TreePrompts,
+        },
         workspace_checkpoint::WorkspaceCheckpointSummary,
         KeptByAgent, Session as StoredSession, TreeReader,
     },
@@ -92,7 +94,11 @@ impl SavedTree {
     /// The tree, one row for each prompt, each with the workspace
     /// checkpoints of the turns that started on it if `checkpoints` asks;
     /// empty when nothing is saved, and `None` once the session closed.
-    pub fn rows(&self, checkpoints: ListCheckpoints) -> anyhow::Result<Option<Vec<TreeRow>>> {
+    pub fn rows(
+        &self,
+        checkpoints: ListCheckpoints,
+        prompts: TreePrompts,
+    ) -> anyhow::Result<Option<Vec<TreeRow>>> {
         let Some(reader) = self.0.get() else {
             return Ok(Some(Vec::new()));
         };
@@ -102,7 +108,7 @@ impl SavedTree {
             ListCheckpoints::No => Vec::new(),
         };
         reader.with_tree(|tree| {
-            let items = tree.turn_items()?;
+            let items = tree.turn_items_with(prompts)?;
             // As the loop below leaves them, without holding up a save.
             if checkpoints.is_empty() {
                 return Ok(items
@@ -143,12 +149,13 @@ impl SavedTree {
 pub fn rows_in_file(
     rho_home: &Path,
     path: &Path,
+    prompts: TreePrompts,
 ) -> anyhow::Result<Result<Vec<TreeRow>, KeptByAgent>> {
     let tree = match read_saved_tree(rho_home, path)? {
         Ok(tree) => tree,
         Err(kept) => return Ok(Err(kept)),
     };
-    let items = tree.turn_items()?.into_iter();
+    let items = tree.turn_items_with(prompts)?.into_iter();
     Ok(Ok(items.map(TreeRow::without_checkpoints).collect()))
 }
 

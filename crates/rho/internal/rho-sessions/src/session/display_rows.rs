@@ -13,10 +13,25 @@
 //! reject version 5 headers, so they never see a reference.
 
 use rho_providers::model::Message;
+use rho_sdk::model::{ContentBlock, SemanticMessage};
 use serde::{Deserialize, Serialize, Serializer};
 
 use super::{persistence::StoredDisplayMessage, tree::LoadedNode};
 use crate::tools::todo::is_restatement;
+
+/// What the model reads as the turn that continues an interrupted one
+/// begins, as an approved plan's implementation turn begins with the
+/// host's message. The session saves it as the turn's user message, rho's
+/// (`RhoNotice::Restart`); live, clients see a shorter notice instead.
+pub const RESUME_NOTE: &str =
+    "The rho daemon restarted and interrupted your previous turn. Continue where you left off. \
+     A tool call the restart interrupted may have partly run; check its effects before \
+     repeating it.";
+
+/// Before origins were saved, only this exact user row identified a restart.
+pub(crate) fn is_legacy_restart(message: &SemanticMessage<'_>) -> bool {
+    matches!(message, SemanticMessage::User([ContentBlock::Text(text)]) if text == RESUME_NOTE)
+}
 
 /// First session version whose node display rows may reference model messages.
 pub(super) const MODEL_REF_VERSION: u32 = 5;

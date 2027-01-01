@@ -106,12 +106,58 @@ impl fmt::Display for TreeNodeId {
 #[non_exhaustive]
 pub struct SessionTreeParams {
     pub session: SessionId,
+    /// Ask for a page of whole prompts instead of the summary tree. Older
+    /// daemons ignore this and return prompts without [`TreePrompt::source`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_text: Option<TreeTextPage>,
 }
 
 impl SessionTreeParams {
-    /// Builds it from each of its fields.
+    /// The whole tree with short prompts.
     pub fn new(session: SessionId) -> Self {
-        Self { session }
+        Self {
+            session,
+            full_text: None,
+        }
+    }
+
+    /// The first page with full prompts (`None`), or the next one with the
+    /// cursor the previous answer gave. See [`SessionTreeResponse::next`].
+    pub fn with_full_text(mut self, cursor: Option<TreeTextCursor>) -> Self {
+        self.full_text = Some(TreeTextPage::new(cursor));
+        self
+    }
+}
+
+/// The page of full prompts [`SessionTreeParams::with_full_text`] requests.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct TreeTextPage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<TreeTextCursor>,
+}
+
+impl TreeTextPage {
+    pub fn new(cursor: Option<TreeTextCursor>) -> Self {
+        Self { cursor }
+    }
+}
+
+/// Where to continue a full-text tree read. Copy the previous page's
+/// [`SessionTreeResponse::next`] unchanged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct TreeTextCursor {
+    /// The first row of the following page.
+    pub row: TreeNodeId,
+    /// UTF-8 bytes of its prompt already sent. When nonzero, append that
+    /// row's text to the preceding page's last row instead of adding a row.
+    pub offset: u64,
+}
+
+impl TreeTextCursor {
+    pub fn new(row: TreeNodeId, offset: u64) -> Self {
+        Self { row, offset }
     }
 }
 
@@ -127,12 +173,22 @@ pub struct SessionTreeResponse {
     /// has saved nothing. While a turn runs, the row it last saved to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<TreeNodeId>,
+    /// Another page follows. `current` names the same place in the whole
+    /// tree on every page, not necessarily a row on this page. Each read
+    /// sees the latest save: restart on [`crate::ErrorCode::ConversationMoved`]
+    /// (the cursor row is gone), a changed `current` or a tree change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<TreeTextCursor>,
 }
 
 impl SessionTreeResponse {
-    /// Builds it from each of its fields.
+    /// A tree with no further page.
     pub fn new(rows: Vec<SessionTreeRow>, current: Option<TreeNodeId>) -> Self {
-        Self { rows, current }
+        Self {
+            rows,
+            current,
+            next: None,
+        }
     }
 }
 
@@ -253,15 +309,48 @@ pub struct TreePrompt {
     pub message: MessageId,
     /// The prompt's text, cut to its first 200 characters with a trailing
     /// `…` when longer; empty for a prompt with no text, such as an image
-    /// alone. Of one from Discord, what its asker wrote.
+    /// alone. Of one from Discord, what its asker wrote. With
+    /// [`SessionTreeParams::with_full_text`], the entire text, split only
+    /// for a prompt too large for a message (see [`TreeTextCursor`]).
     pub text: String,
+    /// Who wrote it, as the saved conversation records. Absent on older
+    /// daemons: do not infer a source from the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<TreePromptSource>,
 }
 
 impl TreePrompt {
-    /// Builds it from each of its fields.
+    /// A prompt without a recorded source.
     pub fn new(message: MessageId, text: String) -> Self {
-        Self { message, text }
+        Self {
+            message,
+            text,
+            source: None,
+        }
     }
+
+    pub fn with_source(mut self, source: TreePromptSource) -> Self {
+        self.source = Some(source);
+        self
+    }
+}
+
+/// Who wrote a tree prompt, without copying the message's origin or any
+/// surrounding conversation into the tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum TreePromptSource {
+    /// A person, including on Discord, or a prompt saved without an origin.
+    Person,
+    /// Another session sent it.
+    Agent,
+    /// Rho wrote it, such as a restart notice.
+    Automatic,
+    /// A source this version does not recognize.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// How a [`TreeTurn`] ended.

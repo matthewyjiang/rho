@@ -178,6 +178,7 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
         let run = run.iter().map(|&node| node.clone()).collect::<Vec<_>>();
         let id = run.last().unwrap().clone();
         let prompt = RowPrompt {
+            source: rho_protocol::TreePromptSource::Person,
             origin: DisplayRowOrigin {
                 node: run[0].clone(),
                 row: 0,
@@ -326,6 +327,7 @@ fn a_turn_that_compacts_part_way_ends_on_its_prompts_row() -> anyhow::Result<()>
         .collect::<Vec<_>>();
     let turn = SessionTreeItemContent::Turn {
         prompt: Some(RowPrompt {
+            source: rho_protocol::TreePromptSource::Person,
             origin: DisplayRowOrigin {
                 node: prompt.clone(),
                 row: 0,
@@ -348,6 +350,7 @@ fn a_turn_that_compacts_part_way_ends_on_its_prompts_row() -> anyhow::Result<()>
                 (
                     Some(SessionTreeItemContent::Turn {
                         prompt: Some(RowPrompt {
+                            source: rho_protocol::TreePromptSource::Person,
                             origin: DisplayRowOrigin {
                                 node: branch.clone(),
                                 row: 0,

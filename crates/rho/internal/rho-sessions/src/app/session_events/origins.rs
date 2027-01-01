@@ -7,14 +7,7 @@ use rho_sdk::model::{ContentBlock, SemanticMessage};
 
 use crate::{app::session_runtime::IMPLEMENT_PLAN, session::tree::ProjectedMessage};
 
-/// What the model reads as the turn that continues an interrupted one
-/// begins, as an approved plan's implementation turn begins with the
-/// host's message. The session saves it as the turn's user message, rho's
-/// ([`RhoNotice::Restart`]); live, clients see [`RESUME_NOTICE`] instead.
-pub const RESUME_NOTE: &str =
-    "The rho daemon restarted and interrupted your previous turn. Continue where you left off. \
-     A tool call the restart interrupted may have partly run; check its effects before \
-     repeating it.";
+pub use crate::session::RESUME_NOTE;
 
 /// What clients following the session are told as the continuing turn
 /// begins.
@@ -43,7 +36,7 @@ pub(super) fn replayed_origin(
     }
     match message {
         SemanticMessage::BoundaryInput(_) => Some(MessageOrigin::rho(RhoNotice::Notification)),
-        SemanticMessage::User([ContentBlock::Text(text)]) if text == RESUME_NOTE => {
+        _ if crate::session::is_legacy_restart(message) => {
             Some(MessageOrigin::rho(RhoNotice::Restart))
         }
         _ => None,

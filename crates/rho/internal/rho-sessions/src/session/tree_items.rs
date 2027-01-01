@@ -2,11 +2,45 @@
 
 use std::collections::HashSet;
 
+use rho_protocol::{MessageOrigin, TreePromptSource};
+
 use super::{
     DisplayRowOrigin, HandoffAgent, MessageKey, NodeId, RestoredNode, SessionNodeKind, SessionTree,
     StoredCompactionFacts, StoredDisplayMessage,
 };
 use crate::session::settled_turn::TurnEnd;
+
+/// How much of each display prompt the host needs. The picker uses
+/// trimmed text, full-text reads preserve indentation and newlines.
+#[derive(Clone, Copy, Debug)]
+pub enum TreePrompts {
+    Picker,
+    Summary(usize),
+    Full,
+}
+
+impl TreePrompts {
+    /// Join display blocks, stopping a summary before copying an entire paste.
+    pub(in crate::session) fn render<'a>(
+        self,
+        blocks: impl IntoIterator<Item = &'a str>,
+    ) -> String {
+        let mut blocks = blocks.into_iter();
+        let Some(first) = blocks.next() else {
+            return String::new();
+        };
+        let parts = std::iter::once(first).chain(blocks.flat_map(|block| ["\n", block]));
+        let Self::Summary(limit) = self else {
+            return parts.collect();
+        };
+        let mut chars = parts.flat_map(str::chars);
+        let mut text: String = chars.by_ref().take(limit).collect();
+        if chars.next().is_some() {
+            text.push('…');
+        }
+        text
+    }
+}
 
 /// What a [`SessionTreeItem`] row is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +65,7 @@ pub struct RowPrompt {
     /// shows it as.
     pub origin: DisplayRowOrigin,
     pub key: Option<MessageKey>,
+    pub source: TreePromptSource,
     /// Its text; `None` for a prompt with none, such as an image alone.
     pub text: Option<String>,
 }
@@ -49,6 +84,21 @@ pub struct SessionTreeItem {
     pub saved_at: Option<u64>,
     pub active: bool,
     pub on_active_path: bool,
+}
+
+impl StoredDisplayMessage {
+    fn prompt_source(&self) -> TreePromptSource {
+        match &self.message_origin {
+            Some(MessageOrigin::Session { .. }) => TreePromptSource::Agent,
+            Some(MessageOrigin::Rho { .. }) => TreePromptSource::Automatic,
+            Some(MessageOrigin::Discord { .. }) => TreePromptSource::Person,
+            Some(_) => TreePromptSource::Unknown,
+            None if crate::session::is_legacy_restart(&self.message.semantic()) => {
+                TreePromptSource::Automatic
+            }
+            None => TreePromptSource::Person,
+        }
+    }
 }
 
 impl SessionTree {
@@ -149,6 +199,13 @@ impl SessionTree {
     /// ended, since some hosts save a turn as several nodes, one for each
     /// step.
     pub fn turn_items(&self) -> anyhow::Result<Vec<SessionTreeItem>> {
+        self.turn_items_with(TreePrompts::Picker)
+    }
+
+    pub(crate) fn turn_items_with(
+        &self,
+        prompts: TreePrompts,
+    ) -> anyhow::Result<Vec<SessionTreeItem>> {
         let active_path: HashSet<_> = self
             .active_path()?
             .into_iter()
@@ -196,7 +253,8 @@ impl SessionTree {
                             row,
                         },
                         key: stored.key.clone(),
-                        text: stored.user_text(),
+                        source: stored.prompt_source(),
+                        text: stored.prompt_text(prompts),
                     }),
                     // A turn that compacts part way saves its later steps
                     // after the compaction's node, on its row, which a
