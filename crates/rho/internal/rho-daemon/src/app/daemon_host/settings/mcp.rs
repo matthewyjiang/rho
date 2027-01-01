@@ -16,15 +16,6 @@ use super::{change_error, file, AgentFile, ConfigStore};
 use rho_sessions::config::{mcp_server_entries, mcp_servers_revision, ChangeError, ConfigDocument};
 
 impl ConfigStore {
-    /// `config.toml` as it is now, whether or not it loads.
-    pub(in crate::app::daemon_host) async fn agent_document(
-        &self,
-    ) -> Result<ConfigDocument, RpcError> {
-        self.shared_document(/*recovery*/ None)
-            .await
-            .map_err(Into::into)
-    }
-
     /// Answers `rho/mcp/config/get`.
     pub(in crate::app::daemon_host) async fn mcp_config(
         &self,

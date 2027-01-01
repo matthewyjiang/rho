@@ -128,7 +128,10 @@ async fn wait_for_file(path: &Path, unread: ModeBefore) -> io::Result<Option<Str
 /// [`read`], if nobody wrote the file since the last one; else `None`, and
 /// never waits.
 pub fn read_unchanged(path: &Path) -> Option<io::Result<Option<String>>> {
-    let reading = Reading::start(path, ModeBefore::Unknown).ok()?;
+    let reading = match Reading::start(path, ModeBefore::Unknown) {
+        Ok(reading) => reading,
+        Err(error) => return Some(Err(error)),
+    };
     let unchanged = reading.quiet.is_zero();
     unchanged.then(|| text(reading.look.text))
 }

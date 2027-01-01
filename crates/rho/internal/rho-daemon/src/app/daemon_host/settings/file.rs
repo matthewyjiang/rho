@@ -95,26 +95,22 @@ impl ReadError {
     }
 }
 
-/// The document at `path`, once no save of it is under way; a missing file
-/// is an empty one.
-pub(super) fn read(path: &Path) -> Result<ConfigDocument, ReadError> {
-    Contents::read(path).document()
-}
-
 /// Why nothing can start on the settings file shown as `path`, for a person.
 pub(super) fn still_saving(path: &str) -> String {
     format!("{path} is still being saved; try again")
 }
 
-/// The document at `path`, as a request reads it: a file that is not valid
-/// TOML is `ConfigInvalid`, and one still being saved is a conflict the
-/// client can retry.
-pub(super) fn read_document(path: &Path) -> Result<ConfigDocument, RpcError> {
-    read(path).map_err(|error| match error {
-        ReadError::Saving => RpcError::new(ErrorCode::ConfigConflict, error.message(path)),
-        ReadError::Parse(_) => RpcError::new(ErrorCode::ConfigInvalid, error.message(path)),
-        ReadError::Io(_) => RpcError::new(ErrorCode::InternalError, error.message(path)),
-    })
+impl Contents {
+    pub(super) fn for_request(&self, path: &Path) -> Result<ConfigDocument, RpcError> {
+        self.document().map_err(|error| {
+            let code = match error {
+                ReadError::Saving => ErrorCode::ConfigConflict,
+                ReadError::Parse(_) => ErrorCode::ConfigInvalid,
+                ReadError::Io(_) => ErrorCode::InternalError,
+            };
+            RpcError::new(code, error.message(path))
+        })
+    }
 }
 
 /// A settings file open for a change, under its edit lock, which every
@@ -156,13 +152,13 @@ impl Edit {
     /// writer holds is a conflict the client can retry after reading the
     /// settings again; any other failure is not.
     ///
-    /// Waits out a save under way before it locks, so that no other writer
-    /// is refused meanwhile; the read under the lock then finds the same
-    /// text, which costs no wait.
+    /// The caller waited for this file before taking the edit lock. If a
+    /// new save started meanwhile, return a conflict rather than wait under it.
     pub(super) fn open(path: &Path) -> Result<Self, RpcError> {
-        read_document(path)?;
         let lock = edit_lock(path)?;
-        let doc = read_document(path)?;
+        let doc = Contents::read_unchanged(path)
+            .unwrap_or(Contents::Saving)
+            .for_request(path)?;
         Ok(Self {
             _lock: lock,
             path: path.to_owned(),

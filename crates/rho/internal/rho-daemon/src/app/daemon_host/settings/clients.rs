@@ -90,9 +90,9 @@ impl Clients {
             .or_default()
             .clone();
         let mut entry = entry.lock().await;
-        let now = entry.read(&path, asked).await;
         entry.specs = settings;
         entry.seen = None;
+        let now = entry.read(&path, asked).await;
         entry.take_read(now, &path);
         Ok(())
     }
@@ -116,12 +116,7 @@ impl Clients {
         let path = self.path(name);
         let asked = Instant::now();
         let mut client = self.client(name).await?;
-        if client.read(&path, asked).await == Contents::Saving {
-            return Err(RpcError::new(
-                ErrorCode::ConfigConflict,
-                ReadError::Saving.message(&path),
-            ));
-        }
+        client.read(&path, asked).await.for_request(&path)?;
         // Locked before the revision check, so the file the client read is
         // the one changed.
         let mut edit = Edit::open(&path)?;
