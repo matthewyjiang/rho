@@ -1164,5 +1164,39 @@ impl ModelProvider for Replies {
     }
 }
 
+// Covers: a late task result must not send a refused or failed exchange back
+// to the provider. The next prompt still gets the result. Owner: idle wake.
+#[tokio::test]
+async fn a_late_result_waits_for_a_prompt_after_a_refusal_or_failure() {
+    use rho_sdk::model::{ModelEvent, ModelStopReason};
+
+    let refused = ScriptedTurn::streaming(
+        vec![ModelEvent::Stopped(ModelStopReason::Refusal)],
+        ModelResponse::Assistant(vec![ContentBlock::Text("partial".into())]),
+    );
+    let failed = ScriptedTurn::failed(ProviderError::new(
+        ProviderErrorKind::Other,
+        "provider failed",
+        Retryability::Permanent,
+    ));
+    for stopped in [refused, failed] {
+        let fixture = Fixture::answering(
+            Told::AtTheNextPrompt,
+            Load::Waking,
+            [stopped, answer(NOTED)],
+        )
+        .await;
+        let task = fixture.starts(TASK).await;
+        fixture.prompt().await;
+        fixture.exit(&task).await;
+        let work = fixture.session.background.awaited().unwrap();
+        assert!(work.has_result());
+        let delivery = fixture.sessions.deliver_idle_results(&fixture.session, &work);
+        assert_eq!(delivery, None);
+        fixture.prompt().await;
+        assert!(!work.has_result());
+    }
+}
+
 #[path = "marks_reports_tests.rs"]
 mod reports;
