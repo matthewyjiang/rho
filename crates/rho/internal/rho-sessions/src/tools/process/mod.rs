@@ -60,6 +60,7 @@ pub(super) fn sdk_bundle(
     environment: rho_tools::SharedProcessEnvironment,
     mutation_observer: Arc<dyn rho_tools::WorkspaceMutationObserver>,
     keep_warm: KeepWarmOffer,
+    hooks: Option<Arc<dyn rho_tools::CommandHooks>>,
     caller: super::sdk_registry::ToolCaller,
     text_filter: Arc<dyn rho_sdk::tool::ToolTextFilter>,
 ) -> SdkProcessBundle {
@@ -78,6 +79,7 @@ pub(super) fn sdk_bundle(
         max_output_bytes,
         environment,
         mutation_observer,
+        hooks,
     )];
     SdkProcessBundle { tools, manager }
 }

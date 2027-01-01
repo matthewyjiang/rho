@@ -218,7 +218,22 @@ pub(crate) async fn authorize_for_call(
     let capability = request.kind();
     let audit = &services.audit;
 
-    match services.policy.evaluate(&request) {
+    let policy = services.policy.evaluate(&request);
+    let policy = match (&policy, request.command_restriction()) {
+        (PolicyDecision::Deny { .. }, _) | (_, None) => policy,
+        (_, Some(crate::CommandRestriction::Stop(reason))) => PolicyDecision::Deny {
+            reason: reason.clone(),
+        },
+        (PolicyDecision::Allow, Some(crate::CommandRestriction::Ask { .. })) => {
+            PolicyDecision::RequireApproval {
+                reason: String::new(),
+            }
+        }
+        (PolicyDecision::RequireApproval { .. }, Some(crate::CommandRestriction::Ask { .. })) => {
+            policy
+        }
+    };
+    match policy {
         PolicyDecision::Deny { reason } => {
             audit.record(capability, ApprovalAuditDecision::DeniedByPolicy);
             Err(AuthorizationError::denied(
@@ -315,6 +330,13 @@ async fn prompt_for_approval(
         None => reason,
         Some(purpose) if reason.is_empty() => purpose.to_owned(),
         Some(purpose) => format!("{purpose} ({reason})"),
+    };
+    let reason = match request.command_restriction() {
+        Some(crate::CommandRestriction::Ask { reason: guard, .. }) if !reason.is_empty() => {
+            format!("{guard}\n{reason}")
+        }
+        Some(crate::CommandRestriction::Ask { reason: guard, .. }) => guard.clone(),
+        _ => reason,
     };
     let approval_request = ApprovalRequest::new(request.clone(), reason)
         .with_tool_call_id(tool_call_id.cloned())

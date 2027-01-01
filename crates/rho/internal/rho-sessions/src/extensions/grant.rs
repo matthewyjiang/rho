@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Grant {
-    digest: [u8; 32],
+    pub digest: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<String>,
     runs: Vec<String>,
     writes: Vec<String>,
 }
@@ -28,9 +30,10 @@ pub enum Status {
 }
 
 impl Grant {
-    pub fn new(digest: [u8; 32], definition: Definition) -> Self {
+    pub fn new(name: &str, digest: [u8; 32], definition: Definition) -> Self {
         Self {
             digest,
+            guard: definition.guard.then(|| name.to_owned()),
             runs: definition.runs,
             writes: definition.writes,
         }
@@ -50,6 +53,11 @@ impl Grant {
     pub fn status(scope: Scope, bytes: &[u8], digest: [u8; 32], definition: &Definition) -> Status {
         let approved = Self::approved_digest(scope, bytes);
         if approved == Some(digest) {
+            if definition.guard
+                && !serde_json::from_slice::<Self>(bytes).is_ok_and(|g| g.guard.is_some())
+            {
+                return Status::NeedsApproval;
+            }
             return Status::Enabled;
         }
         let (runs, writes) = if let Ok(grant) = serde_json::from_slice::<Self>(bytes) {

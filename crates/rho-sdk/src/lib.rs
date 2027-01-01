@@ -226,7 +226,7 @@ pub use workspace::{
     ApprovalContext, ApprovalDecision, ApprovalFuture, ApprovalHandler, ApprovalRequest,
     ApprovalRequestReceiver, ApprovalSession, AuthorizationDenialKind, AuthorizationError,
     AuthorizationOutcome, CapabilityKind, CapabilityOperation, CapabilityRequest, CapabilitySource,
-    ChannelApprovalHandler, DenyAllPolicy, DenyApprovals, EnvironmentVariables,
+    ChannelApprovalHandler, CommandRestriction, DenyAllPolicy, DenyApprovals, EnvironmentVariables,
     ExecutableSelection, NetworkTarget, PathScope, PendingApproval, PolicyDecision,
     ProcessEnvironment, ProcessExecution, ProcessInvocation, ProcessOutputLimits,
     ResolvedWorkspacePath, ScopedWorkspacePolicy, SessionControlAction, SessionControlTarget,

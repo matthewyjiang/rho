@@ -29,6 +29,7 @@ pub(super) const DEADLINE: Duration = Duration::from_secs(2);
 static GLOBALS: LazyLock<Globals> = LazyLock::new(|| GlobalsBuilder::standard().with(api).build());
 
 pub(super) struct Loaded {
+    pub guard: bool,
     definition: Definition,
     module: FrozenModule,
 }
@@ -45,6 +46,7 @@ struct Call {
 #[derive(Default)]
 pub(super) struct Reply {
     pub text: Option<String>,
+    pub ask: bool,
     pub log_error: Option<anyhow::Error>,
 }
 
@@ -97,6 +99,12 @@ fn api(builder: &mut GlobalsBuilder) {
     }
     fn change<'v>(text: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
         Ok(eval.heap().alloc(("change", text)))
+    }
+    fn ask<'v>(reason: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
+        Ok(eval.heap().alloc(("ask", reason)))
+    }
+    fn stop<'v>(reason: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
+        Ok(eval.heap().alloc(("stop", reason)))
     }
     fn note<'v>(text: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
         Ok(eval.heap().alloc(("note", text)))
@@ -240,7 +248,11 @@ impl Loaded {
             }
             module.freeze().map_err(|e| anyhow::anyhow!("{e:?}"))
         })?;
-        Ok(Self { definition, module })
+        Ok(Self {
+            guard: definition.guard,
+            definition,
+            module,
+        })
     }
 
     pub fn configure(self: Arc<Self>, path: Option<&std::path::Path>) -> Result<Arc<Configured>> {
@@ -255,7 +267,13 @@ impl Loaded {
 /// The two callbacks of a command must see the same overrides, even across an edit.
 pub(super) struct Configured {
     script: Arc<Loaded>,
-    settings: settings::Snapshot,
+    pub settings: settings::Snapshot,
+}
+
+pub(super) enum Stage {
+    Before,
+    Guard,
+    After(CommandResult),
 }
 
 impl Configured {
@@ -264,13 +282,13 @@ impl Configured {
         input: Arc<Invocation>,
         text: &str,
         changed: bool,
-        result: Option<CommandResult>,
+        stage: Stage,
         deadline: Deadline,
     ) -> Result<Reply> {
-        let (name, expected) = if result.is_some() {
-            ("after_command", "note")
-        } else {
-            ("before_command", "change")
+        let (name, expected, result) = match stage {
+            Stage::After(result) => ("after_command", "note", Some(result)),
+            Stage::Before => ("before_command", "change", None),
+            Stage::Guard => ("guard_command", "ask or stop", None),
         };
         let Some(function) = self.script.module.get_option(name)? else {
             return Ok(Reply::default());
@@ -283,6 +301,7 @@ impl Configured {
             log: OnceCell::new(),
         };
         call.check()?;
+        let mut ask = false;
         let reply = Module::with_temp_heap(|module| -> Result<_> {
             let mut eval = Evaluator::new(&module);
             bound(&mut eval)?;
@@ -356,10 +375,18 @@ impl Configured {
             let [tag, text] = tuple.content() else {
                 anyhow::bail!("expected {expected}(text)")
             };
-            ensure!(
-                tag.unpack_str() == Some(expected),
-                "expected {expected}(text)"
-            );
+            if matches!(stage, Stage::Guard) {
+                ask = tag.unpack_str() == Some("ask");
+                ensure!(
+                    ask || tag.unpack_str() == Some("stop"),
+                    "guard_command must return ask(reason), stop(reason), or None"
+                );
+            } else {
+                ensure!(
+                    tag.unpack_str() == Some(expected),
+                    "expected {expected}(text)"
+                );
+            }
             let text = text.unpack_str().context("expected text")?;
             ensure!(
                 !text.trim().is_empty() && !text.contains('\0'),
@@ -385,6 +412,7 @@ impl Configured {
         };
         Ok(Reply {
             text: reply,
+            ask,
             log_error,
         })
     }

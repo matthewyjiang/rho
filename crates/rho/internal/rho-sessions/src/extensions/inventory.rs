@@ -31,6 +31,7 @@ pub struct Entry {
     pub(super) settings_path: PathBuf,
     pub settings: Option<rho_protocol::ExtensionSettings>,
     pub(super) grant: PathBuf,
+    pub(super) guard: Option<[u8; 32]>,
     pub(super) scope: Scope,
     pub(super) revision: Option<String>,
 }
@@ -56,7 +57,11 @@ pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
         );
         rho_atomic_file::write_bytes_atomically(
             &entry.grant,
-            &serde_json::to_vec(&Grant::new(digest, definition))?,
+            &serde_json::to_vec(&Grant::new(
+                entry.id.split_once('/').unwrap().1,
+                digest,
+                definition,
+            ))?,
         )?;
     } else if let Err(error) = fs::remove_file(&entry.grant) {
         if error.kind() != ErrorKind::NotFound {
@@ -177,12 +182,18 @@ impl Active {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *previous = entries
             .into_iter()
-            .filter(|entry| matches!(entry.status, Status::Disabled) && entry.grant.is_file())
+            .filter(|entry| {
+                entry.guard.is_some()
+                    || matches!(entry.status, Status::Disabled) && entry.grant.is_file()
+            })
             .map(|entry| {
                 let source = previous
                     .remove(&entry.id)
                     .filter(|file| {
-                        file.entry.path == entry.path && file.entry.ambiguous == entry.ambiguous
+                        file.entry.path == entry.path
+                            && file.entry.ambiguous == entry.ambiguous
+                            && file.entry.guard == entry.guard
+                            && file.entry.status == entry.status
                     })
                     .unwrap_or_else(|| Source::shared(entry));
                 (source.entry.id.clone(), source)
@@ -290,11 +301,11 @@ impl Roots {
         for location in &self.locations {
             let root = &location.dir;
             let scope = location.scope;
-            let files = match fs::read_dir(root) {
-                Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                result => result?,
+            let files = |dir: &Path| match fs::read_dir(dir) {
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+                result => result.map(Some),
             };
-            for file in files {
+            for file in files(root)?.into_iter().flatten() {
                 let file = file?;
                 let path = file.path();
                 let kind = file.file_type()?;
@@ -381,6 +392,7 @@ impl Roots {
                     install: None,
                     settings: None,
                     grant,
+                    guard: None,
                     scope,
                     revision: None,
                 };
@@ -391,6 +403,43 @@ impl Roots {
                             Status::Invalid("both a file and a folder define this extension".into())
                     })
                     .or_insert(entry);
+            }
+            // A missing or invalid script must not silently remove a guard.
+            for file in files(&location.grants)?.into_iter().flatten() {
+                let file = file?;
+                if file.file_name().as_encoded_bytes().starts_with(b".") {
+                    continue;
+                }
+                let path = file.path();
+                let Ok(Grant {
+                    guard: Some(name),
+                    digest,
+                    ..
+                }) = serde_json::from_slice(&fs::read(&path)?)
+                else {
+                    continue;
+                };
+                if location.grant(&name) != path {
+                    continue;
+                }
+                let id = format!("{}/{name}", scope.prefix());
+                let entry = entries.entry(id.clone()).or_insert_with(|| Entry {
+                    id,
+                    ambiguous: true,
+                    path: root.join(&name),
+                    status: Status::Invalid("guard file is missing".into()),
+                    definition: None,
+                    pending: Vec::new(),
+                    settings_path: location.settings(&name),
+                    receipt: location.receipt(&name),
+                    install: None,
+                    settings: None,
+                    grant: path,
+                    guard: None,
+                    scope,
+                    revision: None,
+                });
+                entry.guard = Some(digest);
             }
         }
         Ok(entries.into_values().collect())

@@ -59,7 +59,13 @@ impl ApprovalPrompt {
         Self {
             title,
             details: details(&ask.operation),
-            reason: sanitize_controls(ask.reason.trim()),
+            reason: ask
+                .reason
+                .trim()
+                .lines()
+                .map(sanitize_controls)
+                .collect::<Vec<_>>()
+                .join("\n"),
             offer: Offer::Capability,
         }
     }

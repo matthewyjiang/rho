@@ -63,7 +63,9 @@ impl Action {
                 let definition = prepare(&update.package.path)?;
                 let next = update
                     .enabled(root, approval)
-                    .then(|| serde_json::to_vec(&Grant::new(record.script_digest, definition)))
+                    .then(|| {
+                        serde_json::to_vec(&Grant::new(name, record.script_digest, definition))
+                    })
                     .transpose()?;
                 with_backup(temp, destination, &update.installed, "update", || {
                     // Publish last. The old copy is out of inventory and the

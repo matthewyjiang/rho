@@ -19,6 +19,8 @@ pub(super) struct Preview {
 pub struct Sample {
     command: String,
     effective: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    guard: Option<serde_json::Value>,
     note: Option<String>,
     skipped_helper: Option<Vec<String>>,
     skipped_log: Option<String>,
@@ -50,16 +52,30 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
             input.clone(),
             &sample.command,
             /*changed*/ false,
-            /*result*/ None,
+            super::Stage::Before,
             deadline.clone(),
         );
         if preview.helper.get().is_none() {
             let text = before?.text.unwrap_or_else(|| sample.command.clone());
+            let guard = script.invoke(
+                input.clone(),
+                &text,
+                text != sample.command,
+                super::Stage::Guard,
+                deadline.clone(),
+            );
+            if preview.helper.get().is_none() {
+                let guard = guard?;
+                if let Some(reason) = guard.text {
+                    let action = if guard.ask { "ask" } else { "stop" };
+                    sample.guard = Some(serde_json::json!({"action":action,"reason":reason}));
+                }
+            }
             let after = script.invoke(
                 input,
                 &text,
                 /*changed*/ text != sample.command,
-                Some(result),
+                super::Stage::After(result),
                 deadline,
             );
             sample.effective = Some(text);

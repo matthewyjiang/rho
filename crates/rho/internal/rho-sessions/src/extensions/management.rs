@@ -75,7 +75,10 @@ pub fn set_setting(
 }
 
 pub(super) fn wire_definition(d: super::Definition) -> ExtensionDefinition {
-    ExtensionDefinition::new(d.name, d.description, d.version, d.api, d.runs, d.writes)
+    let mut definition =
+        ExtensionDefinition::new(d.name, d.description, d.version, d.api, d.runs, d.writes);
+    definition.guard = d.guard;
+    definition
 }
 
 fn wire_entry(entry: Entry) -> ExtensionEntry {

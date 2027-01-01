@@ -184,7 +184,7 @@ impl ShellPlan {
             .map_err(|error| ToolError::new(ToolErrorKind::PolicyDenied, error.to_string()))?;
         let requested = arguments.command;
         let environment = tool.environment.current();
-        let (command, after) = if let Some(hooks) = &tool.command_hooks {
+        let (command, after, restriction) = if let Some(hooks) = &tool.command_hooks {
             let plan = hooks
                 .before(CommandInput::new(
                     requested.clone(),
@@ -196,9 +196,10 @@ impl ShellPlan {
             (
                 plan.text,
                 Some(Arc::new(shell_command_hooks::Completion::new(plan.after))),
+                plan.restriction,
             )
         } else {
-            (requested.clone(), None)
+            (requested.clone(), None, None)
         };
         let changed = command != requested;
         let execution = ProcessExecution::new(
@@ -206,7 +207,8 @@ impl ShellPlan {
             tool.kind.invocation(command),
             environment,
             ProcessOutputLimits::new(tool.max_output_bytes, timeout),
-        );
+        )
+        .with_restriction(restriction);
         // Hooks see what the model asked for next to what runs.
         let execution = if changed {
             execution.with_requested_command(requested.clone())

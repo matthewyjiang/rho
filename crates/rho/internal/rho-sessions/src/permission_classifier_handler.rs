@@ -353,6 +353,14 @@ enum Escalation {
 impl ApprovalHandler for ClassifierApprovalHandler {
     fn request<'a>(&'a self, request: ApprovalRequest) -> ApprovalFuture<'a> {
         Box::pin(async move {
+            if request.capability().command_restriction().is_some() {
+                if let Some(human) = &self.inner {
+                    if !self.away.is_now() {
+                        return human.request(request).await;
+                    }
+                }
+                return rho_sdk::DenyApprovals.request(request).await;
+            }
             let mut request = request;
             // A request that arrives after the budget is spent skips the
             // classifier.

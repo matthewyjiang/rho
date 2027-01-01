@@ -164,11 +164,11 @@ fn host_approval(inputs: ApprovalInputs, away: Away) -> SessionApproval {
             );
             (handler, receiver)
         }
-        PermissionMode::Supervised => {
+        PermissionMode::Supervised | PermissionMode::Bypass => {
             let (handler, receiver) = channel();
             (Arc::new(handler), receiver)
         }
-        PermissionMode::Bypass | PermissionMode::Plan => {
+        PermissionMode::Plan => {
             return SessionApproval {
                 session: None,
                 receiver: None,

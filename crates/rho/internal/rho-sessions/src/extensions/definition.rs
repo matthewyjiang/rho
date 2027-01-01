@@ -10,6 +10,7 @@ use starlark::syntax::{
 
 #[derive(Default)]
 pub struct Definition {
+    pub guard: bool,
     pub api: String,
     pub name: String,
     pub version: String,
@@ -56,7 +57,10 @@ impl Definition {
         let Some(Stmt::Expression(expr)) = statements.first().map(|s| &s.node) else {
             bail!("start the file with extension()")
         };
-        let mut definition = Self::default();
+        let mut definition = Self {
+            guard: statements.iter().any(|stmt| matches!(&stmt.node, Stmt::Def(def) if def.name.node.ident == "guard_command")),
+            ..Self::default()
+        };
         for (key, value) in named_call(expr, "extension")? {
             match key {
                 "api" => definition.api = literal(value)?.into(),
