@@ -13,22 +13,28 @@ use super::{
 use crate::tui::{
     picker::{DetailBlock, DetailField, DetailSheet, DetailTone},
     text_input::TextInput,
-    App, PickerItem, UiPicker,
+    App, PickerBadge, PickerBadgeTone as Tone, PickerItem, UiPicker,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::tui) struct Edit {
     pub(super) params: ExtensionsSetSettingParams,
+    default: Value,
     list_filter: String,
     settings_filter: String,
 }
 
 impl Edit {
+    pub(super) fn save(mut self: Box<Self>, value: Option<Value>) -> Request {
+        self.params.value = value.filter(|value| value != &self.default);
+        Request::Setting(self)
+    }
+
     pub(super) fn restore(self, entries: Vec<ExtensionEntry>) -> UiPicker {
         let params = self.params;
         let entry = entries
             .iter()
-            .find(|e| e.id == params.id && e.settings.is_some())
+            .find(|e| e.id == params.id && has_page(e))
             .cloned();
         let mut list = pages::list(params.workspace.clone(), entries);
         App::restore_picker_position(&mut list, &params.id, self.list_filter.clone());
@@ -41,70 +47,125 @@ impl Edit {
         let mut manage = selected.clone().manage().with_parent(list);
         App::restore_picker_position(&mut manage, pages::SETTINGS, String::new());
         let mut settings = selected.settings().with_parent(manage);
-        App::restore_picker_position(
-            &mut settings,
-            &format!("edit:{}", params.key),
-            self.settings_filter,
-        );
+        App::restore_picker_position(&mut settings, &params.key, self.settings_filter);
         settings
     }
 }
 
-fn display(value: &Value) -> String {
-    match value {
-        Value::Bool(on) => on.to_string(),
-        Value::Int(n) => n.to_string(),
-        Value::String(text) => format!("{text:?}"),
+pub(super) fn has_page(entry: &ExtensionEntry) -> bool {
+    entry
+        .settings
+        .as_ref()
+        .is_some_and(|settings| settings.error.is_some() || !settings.fields.is_empty())
+}
+
+fn invalid() -> PickerBadge {
+    PickerBadge {
+        text: "invalid".into(),
+        tone: Tone::Error,
     }
 }
 
-fn detail(settings: &ExtensionSettings, field: Option<&ExtensionSetting>) -> DetailSheet {
-    let mut blocks = Vec::new();
-    let mut fields = Vec::new();
-    if let Some(error) = &settings.error {
-        blocks.push(DetailBlock::Error(error.escape_debug().to_string()));
-    }
-    if let Some(field) = field {
-        blocks.push(DetailBlock::Title {
-            text: field.name.escape_debug().to_string(),
-            tag: None,
-        });
-        blocks.push(DetailBlock::Paragraph(
-            field.description.escape_debug().to_string(),
-        ));
-        if let Some(error) = &field.error {
-            blocks.push(DetailBlock::Error(error.escape_debug().to_string()));
+pub(super) fn invalid_badge(entry: &ExtensionEntry) -> Option<PickerBadge> {
+    let settings = entry.settings.as_ref()?;
+    (settings.error.is_some() || settings.fields.iter().any(|field| field.error.is_some()))
+        .then(invalid)
+}
+
+// Errors already quote the offending value. Escape only terminal controls.
+pub(super) fn plain(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        if ch.is_control() {
+            out.extend(ch.escape_debug());
         } else {
-            fields.push(DetailField::new(
-                "Current",
-                display(field.value.as_ref().unwrap_or(&field.default)),
-                DetailTone::Normal,
-            ));
+            out.push(ch);
         }
-        fields.push(DetailField::new(
-            "Default",
-            display(&field.default),
-            DetailTone::Normal,
-        ));
     }
-    fields.push(DetailField::new(
-        "File",
-        settings.path.to_string_lossy().escape_debug().to_string(),
-        DetailTone::Normal,
-    ));
-    blocks.push(DetailBlock::Fields(fields));
-    if field.is_none() && !settings.unused.is_empty() {
+    out
+}
+
+fn string_label(text: &str) -> String {
+    if text.is_empty()
+        || text.trim() != text
+        || text.contains([',', '"', '\\'])
+        || text.contains(char::is_control)
+    {
+        format!("{text:?}")
+    } else {
+        text.into()
+    }
+}
+
+pub(super) fn unused(settings: &ExtensionSettings) -> Option<String> {
+    (!settings.unused.is_empty()).then(|| {
         let keys = settings
             .unused
             .iter()
-            .map(|key| format!("{key:?}"))
+            .map(|key| string_label(key))
             .collect::<Vec<_>>()
             .join(", ");
-        blocks.push(DetailBlock::Muted(format!(
-            "Unused settings (kept): {keys}"
-        )));
+        format!("Unused settings (kept): {keys}")
+    })
+}
+
+fn display(value: &Value) -> String {
+    match value {
+        Value::Bool(true) => "on".into(),
+        Value::Bool(false) => "off".into(),
+        Value::Int(n) => n.to_string(),
+        Value::String(text) => string_label(text),
     }
-    DetailSheet { blocks }
+}
+
+fn field_row(field: &ExtensionSetting, file: &DetailField) -> PickerItem {
+    let label = field.name.escape_debug().to_string();
+    let mut blocks = vec![
+        DetailBlock::Title {
+            text: label.clone(),
+            tag: None,
+        },
+        DetailBlock::Paragraph(plain(&field.description)),
+    ];
+    let mut fields = Vec::new();
+    let badge = if let Some(error) = &field.error {
+        blocks.push(DetailBlock::Error(plain(error)));
+        invalid()
+    } else {
+        let text = display(field.value.as_ref().unwrap_or(&field.default));
+        fields.push(DetailField::new(
+            "Current",
+            text.clone(),
+            DetailTone::Normal,
+        ));
+        PickerBadge {
+            text,
+            tone: if field.value.is_some() {
+                Tone::Normal
+            } else {
+                Tone::Muted
+            },
+        }
+    };
+    fields.push(DetailField::new(
+        "Default",
+        display(&field.default),
+        DetailTone::Normal,
+    ));
+    fields.push(file.clone());
+    blocks.push(DetailBlock::Fields(fields));
+    let verb = match &field.default {
+        Value::Bool(_) if field.error.is_some() => "choose",
+        Value::Bool(_) => "toggle",
+        Value::String(_) if !field.choices.is_empty() => "choose",
+        Value::Int(_) | Value::String(_) => "edit",
+    };
+    PickerItem {
+        selection_verb: Some(verb),
+        badge: Some(badge),
+        detail: Some(DetailSheet { blocks }.into()),
+        ..PickerItem::new(label, field.name.clone())
+    }
 }
 
 impl Selected {
@@ -114,66 +175,89 @@ impl Selected {
             .settings
             .as_ref()
             .expect("Settings opens only for entries with settings");
-        let mut items = Vec::new();
-        if settings.error.is_none() {
-            let mut resets = Vec::new();
-            for field in &settings.fields {
-                let label = field.name.escape_debug().to_string();
-                let verb = match &field.default {
-                    _ if field.error.is_some() => "reset",
-                    Value::Bool(_) => "toggle",
-                    Value::String(_) if !field.choices.is_empty() => "choose",
-                    Value::Int(_) | Value::String(_) => "edit",
-                };
-                let detail = detail(settings, Some(field));
-                if field.value.is_some() || field.error.is_some() {
-                    resets.push(PickerItem {
-                        selection_verb: Some("reset"),
-                        detail: Some(detail.clone().into()),
-                        ..PickerItem::new(format!("Reset {label}"), format!("reset:{}", field.name))
-                    });
-                }
-                items.push(PickerItem {
-                    selection_verb: Some(verb),
-                    detail: Some(detail.into()),
-                    ..PickerItem::new(label, format!("edit:{}", field.name))
-                });
-            }
-            items.extend(resets);
-        }
-        // Keep the unused names in one place, not a copy per declared field.
-        if items.is_empty() || !settings.unused.is_empty() {
-            let label = if settings.unused.is_empty() {
-                "Settings file"
-            } else {
-                "Unused settings (kept)"
-            };
-            items.push(PickerItem {
+        let file = DetailField::new(
+            "File",
+            settings.path.to_string_lossy().escape_debug().to_string(),
+            DetailTone::Normal,
+        );
+        let items = if let Some(error) = &settings.error {
+            let blocks = vec![
+                DetailBlock::Error(plain(error)),
+                DetailBlock::Fields(vec![file]),
+            ];
+            vec![PickerItem {
                 selection_verb: Some("back"),
-                detail: Some(detail(settings, /*field*/ None).into()),
-                ..PickerItem::new(label.into(), "back".into())
-            });
-        }
+                detail: Some(DetailSheet { blocks }.into()),
+                ..PickerItem::new("Settings file".into(), String::new())
+            }]
+        } else {
+            settings
+                .fields
+                .iter()
+                .map(|field| field_row(field, &file))
+                .collect()
+        };
+        let note = unused(settings);
         pages::overlay(
             "settings",
             format!("Settings · {}", self.entry.display_name.escape_debug()),
             items,
             Page::Settings(self),
         )
+        .with_overlay_notes(/*subtitle*/ None, note)
     }
+}
+
+fn choices(field: &ExtensionSetting, edit: Box<Edit>) -> UiPicker {
+    let mut options = match field.default {
+        Value::Bool(_) => vec![Value::Bool(true), Value::Bool(false)],
+        Value::String(_) => field.choices.iter().cloned().map(Value::String).collect(),
+        Value::Int(_) => unreachable!("integer settings open the line editor"),
+    };
+    let can_reset = field.value.is_some() || field.error.is_some();
+    if can_reset {
+        options.retain(|value| value != &field.default);
+        options.insert(0, field.default.clone());
+    }
+    let current = field.value.as_ref().unwrap_or(&field.default);
+    let selected = options.iter().position(|value| value == current);
+    let mut items: Vec<_> = options
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let mut label = display(value);
+            if can_reset && value == &field.default {
+                label = format!("Default ({label})");
+            }
+            PickerItem::new(label, index.to_string())
+        })
+        .collect();
+    if let Some(first) = items.first_mut() {
+        first.section = Some(plain(&field.description));
+    }
+    let mut picker = UiPicker::extensions(
+        field.name.escape_debug().to_string(),
+        items,
+        Page::Choices { edit, options },
+    )
+    .with_confirm_verb("save");
+    if let Some(index) = selected {
+        picker.selected = index;
+    }
+    picker
 }
 
 impl App {
     pub(super) fn edit_extension_setting(
         &mut self,
         selected: Selected,
-        row: &str,
+        key: &str,
         settings_filter: String,
     ) {
         let Some(settings) = &selected.entry.settings else {
             return;
         };
-        let Some((action, key)) = row.split_once(':') else {
+        if settings.error.is_some() {
             self.pop_picker_level();
             return;
         };
@@ -188,31 +272,23 @@ impl App {
                 field.name.clone(),
                 /*value*/ None,
             ),
+            default: field.default.clone(),
             list_filter: selected.filter,
             settings_filter,
         });
-        if action == "reset" || field.error.is_some() {
-            self.request_extensions(Request::Setting(edit));
-            return;
-        }
         let label = key.escape_debug().to_string();
         let value = field.value.as_ref().unwrap_or(&field.default);
         let text = match value {
-            Value::Bool(on) => {
-                edit.params.value = Some(Value::Bool(!on));
-                self.request_extensions(Request::Setting(edit));
+            Value::Bool(_) if field.error.is_some() => {
+                self.open_child_picker(choices(field, edit));
                 return;
             }
-            Value::String(text) if !field.choices.is_empty() => {
-                let items = field
-                    .choices
-                    .iter()
-                    .map(|choice| PickerItem::new(format!("{choice:?}"), choice.clone()))
-                    .collect();
-                let mut picker = UiPicker::extensions(label, items, Page::Choices(edit))
-                    .with_confirm_verb("save");
-                Self::restore_picker_position(&mut picker, text, String::new());
-                self.open_child_picker(picker);
+            Value::Bool(on) => {
+                self.request_extensions(edit.save(Some(Value::Bool(!on))));
+                return;
+            }
+            Value::String(_) if !field.choices.is_empty() => {
+                self.open_child_picker(choices(field, edit));
                 return;
             }
             Value::Int(n) => n.to_string(),
@@ -224,10 +300,16 @@ impl App {
             Value::String(text) => text.clone(),
         };
         edit.params.value = Some(value.clone());
-        self.open_input_over_page(TextInput::extension(edit, label, text));
+        let description = plain(&field.description);
+        let hint = (field.error.is_some() || field.value.is_some()).then_some("empty resets");
+        self.open_input_over_page(TextInput::extension(edit, label, text, description, hint));
     }
 
-    pub(in crate::tui) fn commit_extension_input(&mut self, mut edit: Box<Edit>, text: String) {
+    pub(in crate::tui) fn commit_extension_input(&mut self, edit: Box<Edit>, text: String) {
+        if text.is_empty() {
+            self.request_extensions(edit.save(/*value*/ None));
+            return;
+        }
         let value = match &edit.params.value {
             Some(Value::Int(_)) => text
                 .parse()
@@ -244,10 +326,7 @@ impl App {
             }
         };
         match value {
-            Ok(value) => {
-                edit.params.value = Some(value);
-                self.request_extensions(Request::Setting(edit));
-            }
+            Ok(value) => self.request_extensions(edit.save(Some(value))),
             Err(error) => self.insert_entry(&Request::Setting(edit).failure(error)),
         }
     }

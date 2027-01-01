@@ -2,6 +2,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
+use super::settings;
 use crate::tui::{
     picker::{DetailBlock, DetailField, DetailSheet, DetailTone, OverlayChrome, OverlayShape},
     InlineChoice, InlineChoiceOption, PickerBadge, PickerBadgeTone as Tone, PickerItem,
@@ -24,7 +25,10 @@ pub(in crate::tui) enum Page {
     },
     Manage(Selected),
     Settings(Selected),
-    Choices(Box<super::Edit>),
+    Choices {
+        edit: Box<super::Edit>,
+        options: Vec<rho_protocol::ExtensionSettingValue>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +60,7 @@ impl Selected {
         }
         items.push(PickerItem {
             selection_verb: Some("open"),
+            badge: settings::invalid_badge(entry),
             detail: Some(details(entry).into()),
             ..PickerItem::new("Settings".into(), SETTINGS.into())
         });
@@ -130,12 +135,12 @@ pub(super) fn list(workspace: Option<PathBuf>, entries: Vec<ExtensionEntry>) -> 
                 ExtensionOrigin::Project => Some("Project".into()),
                 _ => None,
             },
-            selection_verb: Some(if item.settings.is_some() {
+            selection_verb: Some(if settings::has_page(item) {
                 "open"
             } else {
                 Action::for_entry(item).verb()
             }),
-            badge: Some(badge(&item.status)),
+            badge: Some(settings::invalid_badge(item).unwrap_or_else(|| badge(&item.status))),
             detail: Some(details(item).into()),
             ..PickerItem::new(
                 item.display_name.escape_debug().to_string(),
@@ -268,6 +273,20 @@ fn details(entry: &ExtensionEntry) -> DetailSheet {
     if let Status::Invalid { error, .. } = &entry.status {
         blocks.push(DetailBlock::Error(error.escape_debug().to_string()));
     }
+    if let Some(settings) = &entry.settings {
+        if let Some(error) = &settings.error {
+            blocks.push(DetailBlock::Error(settings::plain(error)));
+        }
+        for field in &settings.fields {
+            if let Some(error) = &field.error {
+                blocks.push(DetailBlock::Error(format!(
+                    "{} {}",
+                    field.name.escape_debug(),
+                    settings::plain(error)
+                )));
+            }
+        }
+    }
     if let Some(definition) = &entry.definition {
         if !definition.description.is_empty() {
             blocks.push(DetailBlock::Paragraph(
@@ -312,6 +331,9 @@ fn details(entry: &ExtensionEntry) -> DetailSheet {
             "Not yet supported: {}",
             entry.pending.join(", ")
         )));
+    }
+    if let Some(note) = entry.settings.as_ref().and_then(settings::unused) {
+        blocks.push(DetailBlock::Muted(note));
     }
     DetailSheet { blocks }
 }

@@ -26,7 +26,7 @@ fn setup(home: &IsolatedHome) -> Result<()> {
     fs::create_dir_all(&overrides)?;
     fs::write(
         overrides.join("build.toml"),
-        "old_format='plain'\nlines='five'\n",
+        "old_format='plain'\nlines='many'\n",
     )?;
     Ok(())
 }
@@ -68,7 +68,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Phase("toggle"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "false",
+            text: "Current  off",
             timeout: SETTLE,
         },
         Step::Resize {
@@ -83,62 +83,80 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Phase("choose"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "\"full\"",
+            text: "full",
             timeout: SETTLE,
         },
+        Step::AssertText("How much to show"),
         Step::Phase("selected"),
         Step::Key(Key::Down),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Reset format",
+            text: "Current  full",
             timeout: SETTLE,
         },
-        Step::AssertText("\"full\""),
-        Step::Phase("invalid"),
-        Step::Key(Key::Down),
+        Step::Phase("default"),
+        Step::Key(Key::Enter),
         Step::WaitText {
-            text: "expected an integer",
+            text: "Default (short)",
             timeout: SETTLE,
         },
+        Step::Phase("default-narrow"),
+        Step::Resize { rows: 36, cols: 44 },
+        Step::Key(Key::Up),
         Step::Phase("reset"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Enter edit",
+            text: "Current  short",
             timeout: SETTLE,
         },
-        Step::AssertTextGone("expected an integer"),
+        Step::Phase("invalid-narrow"),
+        Step::Key(Key::Down),
+        Step::WaitText {
+            text: "whole number",
+            timeout: SETTLE,
+        },
+        Step::Phase("invalid"),
+        Step::Resize {
+            rows: 36,
+            cols: 100,
+        },
+        Step::AssertText("is \"many\", needs a whole number"),
         Step::Phase("input"),
         Step::Key(Key::Enter),
         Step::WaitText {
             text: "Edit lines",
             timeout: SETTLE,
         },
+        Step::AssertText("Lines to keep"),
         Step::Key(Key::Backspace),
         Step::TypeIntoField("12"),
+        Step::Phase("input-narrow"),
+        Step::Resize { rows: 36, cols: 44 },
         Step::Phase("saved"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Reset lines",
+            text: "Current  12",
             timeout: SETTLE,
         },
-        Step::AssertText("Current  12"),
-        Step::Key(Key::Down),
+        Step::AssertTextGone("invalid"),
+        Step::Resize {
+            rows: 36,
+            cols: 100,
+        },
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Add a note after each build",
+            text: "Edit lines",
             timeout: SETTLE,
         },
-        Step::WaitTextGone {
-            text: "Reset show_note",
-            timeout: SETTLE,
-        },
-        Step::AssertText("Current  true"),
-        Step::Phase("unused"),
-        Step::Key(Key::End),
+        Step::Key(Key::Backspace),
+        Step::Key(Key::Backspace),
+        Step::Key(Key::Enter),
         Step::WaitText {
-            text: "old_format",
+            text: "Current  5",
             timeout: SETTLE,
         },
+        Step::AssertText("old_format"),
+        Step::Phase("close"),
         Step::Key(Key::Esc),
         Step::WaitText {
             text: "ACTIONS",

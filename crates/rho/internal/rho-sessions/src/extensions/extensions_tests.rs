@@ -622,3 +622,37 @@ def after_command(cmd, result):
     assert_eq!(recovered.process_result().unwrap().stdout(), "recovered");
     assert!(recovered.content().starts_with("[short-1]\n"));
 }
+
+// Covers: a computed default, ambiguous key or impossible choice must not
+// reach an approval prompt as a valid, literal settings declaration.
+// Owner: extension inventory, before evaluation.
+#[test]
+fn unusable_settings_cannot_be_approved() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let folder = home.join("extensions");
+    fs::create_dir(&folder).unwrap();
+    let field = "setting(name='format', type='string', default='short', description='Style')";
+    for (case, values) in [
+        ("computed default", field.replace("'short'", "str(1)")),
+        ("wrong type", field.replace("'short'", "1")),
+        ("duplicate name", format!("{field},{field}")),
+        (
+            "default outside choices",
+            field.replace(')', ",choices=['full'])"),
+        ),
+        (
+            "duplicate choice",
+            field.replace(')', ",choices=['short','short'])"),
+        ),
+    ] {
+        fs::write(
+            folder.join("demo.star"),
+            HEADER.replace(')', &format!(",settings=[{values}])")),
+        )
+        .unwrap();
+        let entry = inventory::inspect(&home, /*cwd*/ None).unwrap().remove(0);
+        assert!(matches!(entry.status, Status::Invalid(_)), "{case}");
+        assert!(set_enabled(&entry, /*enabled*/ true).is_err(), "{case}");
+    }
+}

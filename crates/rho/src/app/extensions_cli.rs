@@ -121,15 +121,14 @@ fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
         if let Some(error) = &settings.error {
             writeln!(out, "  Error: {}", error.escape_debug())?;
         }
-        for field in &settings.fields {
-            if let Some(error) = &field.error {
-                writeln!(
-                    out,
-                    "  invalid extension setting {:?}: {}",
-                    field.name,
-                    error.escape_debug()
-                )?;
-            }
+        let invalid: Vec<_> = settings
+            .fields
+            .iter()
+            .filter(|f| f.error.is_some())
+            .map(|f| &f.name)
+            .collect();
+        if !invalid.is_empty() {
+            writeln!(out, "  Invalid settings: {invalid:?}")?;
         }
         if !settings.unused.is_empty() {
             writeln!(out, "  Unused settings: {:?}", settings.unused)?;

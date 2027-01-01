@@ -81,7 +81,7 @@ Then use `if cmd.changed and cmd.settings["show_note"]:` in `after_command`. Eac
 
 Each setting needs a unique name, a `type` (`"bool"`, `"int"` or `"string"`), a matching `default` and a description. Strings may also specify `choices = ["short", "full"]`; include the default in the list. Use signed 64-bit integers. **Don't store secrets here.** The values are plain text, visible to the extension and clients that can list it. Don't use a setting to select a program or log folder outside `runs` or `writes`.
 
-Open `/extensions`, select the extension and choose **Settings**. Toggle a boolean, pick a choice or type a value. Reset removes the override. Saving doesn't turn the extension on or change its permissions. An invalid override stops the extension until you reset or correct the value. Rho keeps settings no longer in the declaration and lists their names as unused.
+Open `/extensions`, select the extension and choose **Settings**. Toggle a boolean, pick a choice or type a value. To reset, toggle back to the default, choose **Default** from the list, or clear the input and press Enter. Saving doesn't turn the extension on or change its permissions. An invalid override stops the extension until you reset or correct the value. Rho keeps settings no longer in the declaration and lists their names as unused.
 
 Rho stores only overrides, outside the package and `config.toml`. A user extension uses `$RHO_HOME/extension-settings/user/<name>.toml`. A project extension uses `$RHO_HOME/extension-settings/project/<project-key>/<name>.toml`. The key identifies the real project root, just like approvals. The settings page shows the exact path. An override for the example above is one TOML line: `show_note = false`.
 

@@ -3,13 +3,14 @@
 mod declaration;
 pub(super) use declaration::declarations;
 
-use anyhow::{bail, ensure, Context, Result};
+use crate::toml_text::document;
+use anyhow::{ensure, Context, Result};
 use rho_protocol::{
     ExtensionSetting, ExtensionSettingValue as Value, ExtensionSettings, ExtensionsSetSettingParams,
 };
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, path::Path};
-use toml_edit::{DocumentMut, Item};
+use toml_edit::Item;
 
 use super::Entry;
 
@@ -22,12 +23,12 @@ fn read(path: &Path) -> Result<Option<String>> {
 
 fn decode(field: &ExtensionSetting, item: &Item) -> Result<Value> {
     match &field.default {
-        Value::Bool(_) => Ok(Value::Bool(item.as_bool().context("expected a boolean")?)),
+        Value::Bool(_) => Ok(Value::Bool(item.as_bool().context("needs true or false")?)),
         Value::Int(_) => Ok(Value::Int(
-            item.as_integer().context("expected an integer")?,
+            item.as_integer().context("needs a whole number")?,
         )),
         Value::String(_) => {
-            let text = item.as_str().context("expected a string")?;
+            let text = item.as_str().context("needs text")?;
             ensure!(
                 field.choices.is_empty() || field.choices.iter().any(|v| v == text),
                 "choose one of: {:?}",
@@ -38,10 +39,18 @@ fn decode(field: &ExtensionSetting, item: &Item) -> Result<Value> {
     }
 }
 
-fn document(raw: Option<&str>) -> Result<DocumentMut> {
-    raw.unwrap_or_default()
-        .parse::<DocumentMut>()
-        .map_err(|error| anyhow::anyhow!("{}", error.message()))
+// Show scalar mistakes only in the settings view, never in runtime diagnostics.
+fn found(item: &Item) -> String {
+    match item.as_value() {
+        Some(toml_edit::Value::String(text)) => format!("{:?}", text.value()),
+        Some(toml_edit::Value::Integer(n)) => n.value().to_string(),
+        Some(toml_edit::Value::Boolean(b)) => b.value().to_string(),
+        Some(toml_edit::Value::Float(n)) => n.value().to_string(),
+        Some(toml_edit::Value::Datetime(_)) => "a date or time".into(),
+        Some(toml_edit::Value::Array(_)) => "a list".into(),
+        None if item.is_array_of_tables() => "a list".into(),
+        Some(toml_edit::Value::InlineTable(_)) | None => "a table".into(),
+    }
 }
 
 fn revision(entry: &Entry, raw: Option<&str>) -> Result<String> {
@@ -67,14 +76,14 @@ pub(super) fn inspect(entry: &Entry) -> Option<ExtensionSettings> {
     );
     match raw.and_then(|raw| {
         settings.revision = revision(entry, raw.as_deref())?;
-        document(raw.as_deref())
+        document(raw.as_deref().unwrap_or_default()).map_err(Into::into)
     }) {
         Ok(doc) => {
             for field in &mut settings.fields {
                 if let Some(item) = doc.get(&field.name) {
                     match decode(field, item) {
                         Ok(value) => field.value = Some(value),
-                        Err(error) => field.error = Some(error.to_string()),
+                        Err(error) => field.error = Some(format!("is {}, {error}", found(item))),
                     }
                 }
             }
@@ -97,7 +106,7 @@ pub(super) fn snapshot(fields: &[ExtensionSetting], path: Option<&Path>) -> Resu
         return Ok(Vec::new());
     }
     let raw = path.map(read).transpose()?.flatten();
-    let doc = document(raw.as_deref())?;
+    let doc = document(raw.as_deref().unwrap_or_default())?;
     fields
         .iter()
         .map(|field| {
@@ -129,7 +138,7 @@ pub(super) fn save(entry: &Entry, params: ExtensionsSetSettingParams) -> Result<
         .iter()
         .find(|f| f.name == params.key)
         .with_context(|| format!("unknown extension setting {:?}", params.key))?;
-    let mut doc = document(raw.as_deref())?;
+    let mut doc = document(raw.as_deref().unwrap_or_default())?;
     if let Some(value) = params.value.filter(|v| v != &field.default) {
         let item = match value {
             Value::Bool(v) => toml_edit::value(v),

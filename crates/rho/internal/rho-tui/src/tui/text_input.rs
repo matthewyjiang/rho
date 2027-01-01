@@ -4,11 +4,15 @@ use rho_protocol::SettingKey;
 
 use super::{
     daemon_settings::SettingsNamespace,
+    display_width,
     line_editor::LineEditor,
     line_editor_view::EditorPresentation,
     picker::UiPicker,
+    styled_line,
     sync_config::ConfigScope,
+    truncate_one_line,
     view_composer::{editor_frame, ComposerFrame},
+    LineFill, Theme,
 };
 
 /// Which overlay owns a [`TextInput`].
@@ -27,6 +31,8 @@ pub(super) enum TextInputTarget {
     Extension {
         edit: Box<super::extensions::Edit>,
         label: String,
+        description: String,
+        hint: Option<&'static str>,
     },
     AgentField(AgentField),
     /// One step of the `/login` endpoint wizard, which owns its own state.
@@ -98,9 +104,16 @@ impl TextInput {
         edit: Box<super::extensions::Edit>,
         label: String,
         value: String,
+        description: String,
+        hint: Option<&'static str>,
     ) -> Self {
         Self {
-            target: TextInputTarget::Extension { edit, label },
+            target: TextInputTarget::Extension {
+                edit,
+                label,
+                description,
+                hint,
+            },
             editor: LineEditor::new(value),
         }
     }
@@ -193,5 +206,27 @@ pub(super) fn text_input_frame(input: &TextInput, width: usize) -> ComposerFrame
         super::composer_chrome::join_footer_parts([input.confirm_verb(), "Esc cancel"])
     );
     let presentation = input.presentation();
-    editor_frame(&prompt, input.editor.viewport(presentation, width), width)
+    let mut frame = editor_frame(&prompt, input.editor.viewport(presentation, width), width);
+    if let TextInputTarget::Extension {
+        description, hint, ..
+    } = &input.target
+    {
+        let title = super::composer_chrome::join_footer_parts([
+            description.as_str(),
+            hint.unwrap_or_default(),
+        ]);
+        let title = if display_width(&title) <= width {
+            title
+        } else {
+            truncate_one_line(description, width)
+        };
+        if !title.is_empty() {
+            frame.lines.insert(
+                0,
+                styled_line(title, width, Theme::text(), LineFill::Natural),
+            );
+            frame.cursor.y += 1;
+        }
+    }
+    frame
 }

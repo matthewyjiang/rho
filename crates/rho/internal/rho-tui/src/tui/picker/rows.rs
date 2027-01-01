@@ -24,6 +24,7 @@ const NAV_BADGE_CAP: usize = 16;
 
 pub(in crate::tui) fn picker_badge_style(tone: PickerBadgeTone) -> Style {
     match tone {
+        PickerBadgeTone::Normal => Theme::text(),
         PickerBadgeTone::Internal | PickerBadgeTone::Editable => Theme::accent(),
         PickerBadgeTone::Selected => Theme::warning(),
         PickerBadgeTone::Favorite | PickerBadgeTone::Healthy => Theme::success(),

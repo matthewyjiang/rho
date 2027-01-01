@@ -191,7 +191,7 @@ impl App {
                     entry: entry.clone().into(),
                     filter: picker.filter.clone(),
                 };
-                if entry.settings.is_some() {
+                if settings::has_page(entry) {
                     self.open_child_picker(selected.manage());
                     return Ok(());
                 }
@@ -206,11 +206,10 @@ impl App {
                 self.edit_extension_setting(selected, value, picker.filter.clone());
                 return Ok(());
             }
-            Page::Choices(mut edit) => {
-                edit.params.value = Some(rho_protocol::ExtensionSettingValue::String(
-                    value.to_owned(),
-                ));
-                self.request_extensions(Request::Setting(edit));
+            Page::Choices { edit, options } => {
+                if let Some(choice) = options.get(picker.selected) {
+                    self.request_extensions(edit.save(Some(choice.clone())));
+                }
                 return Ok(());
             }
         };

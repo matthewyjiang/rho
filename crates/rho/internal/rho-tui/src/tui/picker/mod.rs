@@ -259,6 +259,7 @@ pub(super) struct PickerBadge {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PickerBadgeTone {
+    Normal,
     Internal,
     Editable,
     Selected,
