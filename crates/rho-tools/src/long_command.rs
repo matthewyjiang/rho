@@ -5,6 +5,7 @@
 //! tree, and its output, both what was read and what is still to come. So
 //! either the call owns it or the host does, and its end is told once.
 
+use std::future::Future;
 use std::{collections::VecDeque, sync::Arc, time::Duration, time::Instant};
 
 use tokio::{process::Child, sync::mpsc};
@@ -14,6 +15,12 @@ use crate::process_stream::StreamKind;
 /// A host that runs shell commands on after their call returned, as Rho's
 /// background processes do. The shell tool calls it from a Tokio runtime.
 pub trait LongCommands: Send + Sync {
+    /// Subscribe a newly running child to an early hand-over. Dropping the
+    /// future unregisters it. Hosts without manual hand-over need no listener.
+    fn hand_over_requested(&self) -> Option<std::pin::Pin<Box<dyn Future<Output = ()> + Send>>> {
+        None
+    }
+
     /// Takes over `command`, which still runs, and returns the id the agent
     /// knows it by from now on. The implementor reads its output to the end,
     /// ends it at its timeout, and tells the agent once when it ended.
@@ -35,7 +42,13 @@ pub struct LongCommand {
     #[cfg(windows)]
     pub job: crate::process_supervision::WindowsJob,
     pub started: Instant,
-    /// What is left of the time the model gave it.
+    /// The original timeout on the runtime clock, including time spent
+    /// adopting the command. Use this with [`tokio::time::sleep_until`].
+    pub deadline: Option<tokio::time::Instant>,
+    /// Time left at hand-over. Prefer [`Self::deadline`] so scheduling
+    /// the supervisor does not give the command extra time.
+    ///
+    /// NEXT_MAJOR(rho-tools): remove LongCommand::timeout in favor of deadline.
     pub timeout: Option<Duration>,
     pub output: LongCommandOutput,
     /// Model-only notes about the output, to read again with its end.
@@ -68,6 +81,37 @@ pub(crate) struct HandOver {
     pub(crate) command: String,
     pub(crate) title: Option<String>,
     pub(crate) after: Option<Arc<crate::shell_command_hooks::Completion>>,
+}
+
+impl HandOver {
+    /// Register synchronously, once the child is running. An earlier deadline
+    /// disables only the timer, not a user's request.
+    pub(crate) fn when(
+        command: Option<&Self>,
+        timeout: Option<Duration>,
+    ) -> impl Future<Output = HandOverReason> + 'static {
+        let requested = command.and_then(|to| to.rule.host.hand_over_requested());
+        let after = command
+            .map(|to| to.rule.after)
+            .filter(|after| timeout.is_none_or(|limit| limit > *after));
+        let timer = after.map(|after| (after, tokio::time::sleep(after)));
+        async move {
+            let automatic = async {
+                let Some((after, timer)) = timer else {
+                    return std::future::pending().await;
+                };
+                timer.await;
+                HandOverReason::Timer(after)
+            };
+            let Some(requested) = requested else {
+                return automatic.await;
+            };
+            tokio::select! {
+                () = requested => HandOverReason::Requested,
+                reason = automatic => reason,
+            }
+        }
+    }
 }
 
 /// What ends a command's process tree once its supervisor let it go: nothing
@@ -141,22 +185,41 @@ fn from_words(words: &str) -> Option<Duration> {
     Some(Duration::from_secs(count.checked_mul(seconds)?))
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum HandOverReason {
+    Timer(Duration),
+    Requested,
+}
+
+const REQUESTED: &str = "Moved to the background at the user’s request. Still running as process ";
 const STILL_RUNNING: &str = "Still running after ";
 const NOW_PROCESS: &str = ", now process ";
 
-/// The last line of a call's result when its command goes on.
-pub(crate) fn still_running_line(after: Duration, process_id: &str) -> String {
-    format!(
-        "{STILL_RUNNING}{}{NOW_PROCESS}{process_id}. You'll be told when it ends; `process` can poll or stop it.",
-        in_words(after)
-    )
+/// The footer when a command goes on. Scripts also show its last line alone.
+pub(crate) fn still_running_line(
+    reason: HandOverReason,
+    elapsed: Duration,
+    process_id: &str,
+) -> String {
+    let prefix = match reason {
+        HandOverReason::Timer(after) => format!("{STILL_RUNNING}{}{NOW_PROCESS}", in_words(after)),
+        HandOverReason::Requested => format!("time: {}s\n{REQUESTED}", elapsed.as_secs()),
+    };
+    format!("{prefix}{process_id}. You'll be told when it ends; `process` can poll or stop it.")
 }
 
-/// The output before [`still_running_line`], and the time that names; `None`
-/// for the result of a command that ended in its call.
+/// The output before the footer, and how long the command ran in its call.
 pub(crate) fn split_still_running(content: &str) -> Option<(&str, Duration)> {
-    // A finished command's result ends with its time, whatever it printed.
     let (output, line) = content.rsplit_once("\n\n").unwrap_or(("", content));
+    if let Some((time, message)) = line.split_once('\n') {
+        message.strip_prefix(REQUESTED)?;
+        let seconds = time
+            .strip_prefix("time: ")?
+            .strip_suffix('s')?
+            .parse()
+            .ok()?;
+        return Some((output, Duration::from_secs(seconds)));
+    }
     let (after, _) = line.strip_prefix(STILL_RUNNING)?.split_once(NOW_PROCESS)?;
     Some((output, from_words(after)?))
 }

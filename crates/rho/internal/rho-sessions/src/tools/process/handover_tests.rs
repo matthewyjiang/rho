@@ -72,6 +72,14 @@ impl Shell {
     }
 
     fn with_options(max_live: usize, options: ShellToolOptions) -> Self {
+        Self::with_host(max_live, options, |manager| Arc::new(manager.clone()))
+    }
+
+    fn with_host(
+        max_live: usize,
+        options: ShellToolOptions,
+        host_for: impl FnOnce(&ProcessManager) -> Arc<dyn LongCommands>,
+    ) -> Self {
         let manager = ProcessManager::new(ProcessLimits {
             max_live,
             max_bytes: ROOMY,
@@ -82,7 +90,7 @@ impl Shell {
         let tool = shell_tool(
             options
                 .max_output_bytes(ROOMY)
-                .long_commands(HAND_OVER_AFTER, Arc::new(manager.clone())),
+                .long_commands(HAND_OVER_AFTER, host_for(&manager)),
         );
         let surface = Arc::new(CodeModeSurface::default());
         surface.sync(std::slice::from_ref(&tool));
@@ -271,7 +279,11 @@ async fn an_end_at_the_hand_over_is_told_once() {
         for _ in 0..round * 20 {
             tokio::task::yield_now().await;
         }
-        clock.advance(HAND_OVER_AFTER).await;
+        if round % 3 == 0 {
+            shell.manager.request_hand_over();
+        } else {
+            clock.advance(HAND_OVER_AFTER).await;
+        }
         clock.release();
         let output = tokio::time::timeout(TRIPWIRE, run.outcome()).await.unwrap();
 
@@ -465,6 +477,77 @@ async fn a_timeout_holds_across_the_hand_over() {
     assert_eq!(news[0].state, State::TimedOut);
 }
 
+// Covers: a click reaches the whole live batch even before the first poll,
+// but never a later command or a different session.
+// Owner: process manager hand-over subscription
+#[tokio::test]
+async fn send_now_only_reaches_the_current_batch() {
+    let session = ProcessManager::new(ProcessLimits::default());
+    let other = ProcessManager::new(ProcessLimits::default());
+    let first = session.hand_over_requested().unwrap();
+    let second = session.hand_over_requested().unwrap();
+    let unrelated = other.hand_over_requested().unwrap();
+    assert!(session.request_hand_over());
+    let later = session.hand_over_requested().unwrap();
+    assert_eq!(first.now_or_never(), Some(()));
+    assert_eq!(second.now_or_never(), Some(()));
+    assert_eq!(later.now_or_never(), None);
+    assert_eq!(unrelated.now_or_never(), None);
+    assert!(!session.can_hand_over());
+}
+
+// Covers: a manual move neither resets a short timeout nor uses the automatic delay.
+// Owner: process hand-over
+#[tokio::test]
+async fn send_now_keeps_the_original_short_deadline() {
+    struct Delayed {
+        manager: ProcessManager,
+        pending: Arc<Mutex<Option<LongCommand>>>,
+    }
+    impl LongCommands for Delayed {
+        fn hand_over_requested(
+            &self,
+        ) -> Option<std::pin::Pin<Box<dyn Future<Output = ()> + Send>>> {
+            self.manager.hand_over_requested()
+        }
+
+        fn take_over(&self, command: LongCommand) -> String {
+            *self.pending.lock().unwrap() = Some(command);
+            "pending".into()
+        }
+    }
+
+    let clock = Clock::hold();
+    let pending = Arc::new(Mutex::new(None));
+    let shell = Shell::with_host(/*max_live*/ 16, ShellToolOptions::new(), |manager| {
+        Arc::new(Delayed {
+            manager: manager.clone(),
+            pending: pending.clone(),
+        })
+    });
+    assert!(!shell.manager.request_hand_over());
+    let mut run = shell.start(json!({"command": TWO_PARTS, "timeout_seconds": 60}));
+    shell.ready(&mut run).await;
+    clock.advance(Duration::from_secs(20)).await;
+    assert!(shell.manager.request_hand_over());
+    let output = run.outcome().await.unwrap();
+    assert!(!shell.manager.can_hand_over());
+    let shown = rho_tools::parse_shell_content(output.content());
+    assert!(shown.running && shown.duration_ms.is_some());
+    // Adoption and scheduling use all but the last second of the budget.
+    clock.advance(Duration::from_secs(39)).await;
+    let command = pending.lock().unwrap().take().unwrap();
+    let id = shell.manager.take_over(command);
+    settle().await;
+    assert!(shell.manager.is_live(&id));
+    clock.advance(Duration::from_secs(1)).await;
+    settle().await;
+    clock.release();
+    // A restarted timer would let the command exit normally instead.
+    shell.open_gate();
+    assert_eq!(shell.next_news().await[0].state, State::TimedOut);
+}
+
 // Covers: a command that expires during its handover callback is reported
 // as running, or the timeout starts the callback a second time.
 // Owner: shell handover at the deadline.
@@ -485,31 +568,36 @@ async fn a_command_extension_cannot_extend_the_timeout_during_handover() {
     }
     impl AfterCommand for Wait {
         fn after(&self, result: CommandResult) -> CommandFuture<'_, Vec<String>> {
-            assert!(
-                !result.failed,
-                "timeout invoked the handover callback again"
-            );
+            assert!(!result.failed && !result.finished, "expected only handover");
             self.0.notify_one();
             Box::pin(std::future::pending())
         }
     }
-    let clock = Clock::hold();
-    let entered = Arc::new(tokio::sync::Notify::new());
-    let options = ShellToolOptions::new().command_hooks(Arc::new(Wait(entered.clone())));
-    let shell = Shell::with_options(/*max_live*/ 16, options);
-    let mut run = shell.start(json!({"command": TWO_PARTS, "timeout_seconds": 150}));
-    shell.ready(&mut run).await;
-    clock.advance(HAND_OVER_AFTER).await;
-    let outcome = run.outcome();
-    tokio::pin!(outcome);
-    tokio::select! {
-        () = entered.notified() => (),
-        result = &mut outcome => panic!("handover did not wait for the callback: {result:?}"),
+    for manual in [false, true] {
+        let clock = Clock::hold();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let options = ShellToolOptions::new().command_hooks(Arc::new(Wait(entered.clone())));
+        let shell = Shell::with_options(/*max_live*/ 16, options);
+        let budget = if manual { 30 } else { 150 };
+        let mut run = shell.start(json!({"command": TWO_PARTS, "timeout_seconds": budget}));
+        shell.ready(&mut run).await;
+        if manual {
+            see_output(&clock, &mut run).await;
+            assert!(shell.manager.request_hand_over());
+        } else {
+            clock.advance(HAND_OVER_AFTER).await;
+        }
+        let outcome = run.outcome();
+        tokio::pin!(outcome);
+        tokio::select! {
+            () = entered.notified() => (),
+            result = &mut outcome => panic!("handover did not wait for the callback: {result:?}"),
+        }
+        clock.advance(Duration::from_secs(30)).await;
+        clock.release();
+        assert!(outcome.await.unwrap_err().to_string().contains("timed out"));
+        assert!(shell.manager.kept_summaries().is_empty());
     }
-    clock.advance(Duration::from_secs(30)).await;
-    clock.release();
-    assert!(outcome.await.unwrap_err().to_string().contains("timed out"));
-    assert!(shell.manager.kept_summaries().is_empty());
 }
 
 // Covers: a command handed over to the process manager loses its note or
@@ -518,27 +606,39 @@ async fn a_command_extension_cannot_extend_the_timeout_during_handover() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_command_extension_note_reaches_the_end_too() {
-    let clock = Clock::hold();
-    let home = tempfile::tempdir().unwrap();
-    let hooks = crate::extensions::tests::hooks(
-        home.path(),
-        "def after_command(cmd, result):\n    if not result.finished:\n        return note('partial ' + result.id)\n",
-    );
-    let options = ShellToolOptions::new().command_hooks(hooks);
-    let shell = Shell::with_options(/*max_live*/ 16, options);
+    for manual in [false, true] {
+        let clock = Clock::hold();
+        let home = tempfile::tempdir().unwrap();
+        let hooks = crate::extensions::tests::hooks(
+            home.path(),
+            "def after_command(cmd, result):\n    if not result.finished:\n        return note('partial ' + result.id)\n",
+        );
+        let options = ShellToolOptions::new().command_hooks(hooks);
+        let shell = Shell::with_options(/*max_live*/ 16, options);
 
-    let output = shell.hand_over(&clock, json!({"command": TWO_PARTS})).await;
-    let (note, _) = output.content().split_once('\n').unwrap();
-    assert!(note.starts_with("[partial "), "{note}");
-    clock.release();
-    shell.open_gate();
-    let news = shell.next_news().await;
-    let end = shell.poll(&process_id(&output), /*cursor*/ 0).await;
-    for text in [
-        super::super::notification_prompt(&news),
-        super::super::output::format_snapshot(&end),
-    ] {
-        assert_eq!(text.matches(note).count(), 1, "{text}");
+        let arguments = json!({"command": TWO_PARTS});
+        let output = if manual {
+            let mut run = shell.start(arguments);
+            shell.ready(&mut run).await;
+            see_output(&clock, &mut run).await;
+            assert!(shell.manager.request_hand_over());
+            run.outcome().await.unwrap()
+        } else {
+            shell.hand_over(&clock, arguments).await
+        };
+        let (note, _) = output.content().split_once('\n').unwrap();
+        assert!(note.starts_with("[partial "), "{note}");
+        clock.release();
+        shell.open_gate();
+        let news = shell.next_news().await;
+        let end = shell.poll(&process_id(&output), /*cursor*/ 0).await;
+        for text in [
+            output.content().to_owned(),
+            super::super::notification_prompt(&news),
+            super::super::output::format_snapshot(&end),
+        ] {
+            assert_eq!(text.matches(note).count(), 1, "{text}");
+        }
     }
 }
 
@@ -561,7 +661,8 @@ async fn a_script_sees_that_its_command_still_runs() {
         ))
         .unwrap();
     shell.ready(&mut run).await;
-    clock.advance(HAND_OVER_AFTER).await;
+    assert!(shell.manager.request_hand_over());
+    clock.release();
     let output = run.outcome().await.unwrap();
     let returned = &output.structured_content().unwrap()["return_value"];
     let result = &returned["output"];

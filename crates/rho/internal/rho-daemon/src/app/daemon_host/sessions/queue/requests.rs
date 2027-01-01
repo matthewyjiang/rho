@@ -174,6 +174,22 @@ impl Sessions {
             })
     }
 
+    pub(in crate::app::daemon_host) async fn send_now(
+        &self,
+        session: &rho_protocol::SessionId,
+        turn: &TurnId,
+    ) -> Result<rho_protocol::SessionQueueSendNowResponse, RpcError> {
+        let id = parse_session(session)?;
+        let loaded = self.loaded().get(&id).cloned();
+        let requested = if let Some(session) = loaded {
+            let _joining = session.queue.joining.lock().await;
+            session.send_staged_now(turn)
+        } else {
+            false
+        };
+        Ok(rho_protocol::SessionQueueSendNowResponse::new(requested))
+    }
+
     /// Takes message `turn` out of session `session`'s queue for `asker`,
     /// and back from the turn that is to read it, once that turn said that it
     /// has not.
@@ -302,6 +318,19 @@ impl Sessions {
 }
 
 impl LoadedSession {
+    /// Under `joining`, so a withdrawal cannot race the check and signal.
+    pub(in crate::app::daemon_host::sessions) fn send_staged_now(&self, turn: &TurnId) -> bool {
+        let _slot = self.turn();
+        let Some(processes) = self.native_processes() else {
+            return false;
+        };
+        let state = self.queue.lock();
+        let eligible = state
+            .waiting()
+            .any(|message| message.turn == *turn && state.can_send_now(message));
+        eligible && processes.request_hand_over()
+    }
+
     /// Whether `message` starts with a `/command` the session lists now, as
     /// [`session_commands::resolve`](rho_sessions::app::session_commands::resolve)
     /// finds it: after any context, and in either case. A `$skill` it

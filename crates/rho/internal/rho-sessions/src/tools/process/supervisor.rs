@@ -96,7 +96,7 @@ pub(super) async fn supervise(
     drain: Drain,
     mut rx: mpsc::Receiver<(Stream, Vec<u8>)>,
     mut stop: mpsc::UnboundedReceiver<Duration>,
-    timeout: Option<Duration>,
+    timeout: Option<tokio::time::Sleep>,
     limits: ProcessLimits,
     tree: Arc<ProcessTree>,
     exited: Arc<tokio::sync::Notify>,
@@ -109,7 +109,7 @@ pub(super) async fn supervise(
     // so both modes share one select loop.
     let deadline = async {
         match timeout {
-            Some(timeout) => tokio::time::sleep(timeout).await,
+            Some(timeout) => timeout.await,
             None => std::future::pending::<()>().await,
         }
     };

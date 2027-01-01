@@ -1,13 +1,17 @@
 //! Shell commands that take long: they go on here as `process` tasks, so that
 //! one that hangs doesn't hold its agent.
 
+use std::future::Future;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use rho_tools::{LongCommand, LongCommandOutput, LongCommands, StreamKind};
-use tokio::{sync::mpsc, time::Instant};
+use tokio::{
+    sync::{mpsc, watch, Notify},
+    time::Instant,
+};
 use uuid::Uuid;
 
 use super::{
@@ -42,7 +46,54 @@ pub(super) enum SilenceNotice {
     Told,
 }
 
+/// Only children already subscribed when `notify_waiters` runs hear it.
+#[derive(Clone, Default)]
+pub(super) struct Foreground {
+    requested: Arc<Notify>,
+    active: watch::Sender<usize>,
+}
+
+struct Subscription(watch::Sender<usize>);
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count -= 1);
+    }
+}
+
+impl ProcessManager {
+    pub fn can_hand_over(&self) -> bool {
+        *self.foreground.active.borrow() != 0
+    }
+
+    pub fn foreground_changed(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut changes = self.foreground.active.subscribe();
+        async move {
+            let _ = changes.changed().await;
+        }
+    }
+
+    pub fn request_hand_over(&self) -> bool {
+        let count = self.foreground.active.borrow();
+        if *count == 0 {
+            return false;
+        }
+        self.foreground.requested.notify_waiters();
+        true
+    }
+}
+
 impl LongCommands for ProcessManager {
+    fn hand_over_requested(&self) -> Option<std::pin::Pin<Box<dyn Future<Output = ()> + Send>>> {
+        let subscription = Subscription(self.foreground.active.clone());
+        let requested = self.foreground.requested.clone().notified_owned();
+        subscription.0.send_modify(|count| *count += 1);
+        Some(Box::pin(async move {
+            requested.await;
+            drop(subscription);
+        }))
+    }
+
     /// Lists `command` as a task from now on. The limit on live processes
     /// doesn't stop it: the command runs already.
     fn take_over(&self, command: LongCommand) -> String {
@@ -95,7 +146,7 @@ impl LongCommands for ProcessManager {
             super::supervisor::Drain::Bounded,
             outputs,
             stop_requests,
-            command.timeout,
+            command.deadline.map(tokio::time::sleep_until),
             limits,
             tree,
             self.exited.clone(),

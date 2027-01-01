@@ -26,6 +26,10 @@ pub const SESSION_QUEUE_READ: &str = "rho/session/queue/read";
 /// [`crate::ErrorCode::InvalidParams`].
 pub const SESSION_QUEUE_REMOVE: &str = "rho/session/queue/remove";
 
+/// Ask every eligible shell currently running in the turn to move to the
+/// background. Only a person's client may ask, for their own staged steer.
+pub const SESSION_QUEUE_SEND_NOW: &str = "rho/session/queue/sendNow";
+
 /// A session's whole queue, in the order it runs:
 /// [`super::SessionEvent::Queue`] and
 /// [`super::SessionAttachAnswer::queue`] carry it, each replacing the last.
@@ -78,6 +82,10 @@ pub struct QueuedMessage {
     /// without.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steer: bool,
+    /// A person can request [`SESSION_QUEUE_SEND_NOW`] for this staged steer
+    /// now. Replaced with each snapshot; not a promise of immediate delivery.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_send_now: bool,
     /// What the person replied or reacted to in a bot’s private chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<Box<super::PromptAbout>>,
@@ -102,6 +110,7 @@ impl QueuedMessage {
             attachments,
             from,
             steer: false,
+            can_send_now: false,
             about: None,
         }
     }
@@ -116,7 +125,7 @@ impl QueuedMessage {
     }
 }
 
-/// Params of [`SESSION_QUEUE_READ`] and [`SESSION_QUEUE_REMOVE`]: one
+/// Params of `rho/session/queue/*`: one
 /// message of `session`'s queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -174,6 +183,20 @@ impl SessionQueueReadResponse {
     /// Builds it from each of its fields.
     pub fn new(content: Vec<ContentBlock>) -> Self {
         Self { content }
+    }
+}
+
+/// Result of [`SESSION_QUEUE_SEND_NOW`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionQueueSendNowResponse {
+    /// Whether any shell was signalled. It may have finished in the meantime.
+    pub requested: bool,
+}
+
+impl SessionQueueSendNowResponse {
+    pub fn new(requested: bool) -> Self {
+        Self { requested }
     }
 }
 

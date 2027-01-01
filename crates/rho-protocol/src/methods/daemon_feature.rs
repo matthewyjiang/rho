@@ -562,6 +562,10 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor keeps no queue, so a client tells one
     /// that does by this name until then.
     PromptQueue,
+    /// Serves [`super::SESSION_QUEUE_SEND_NOW`] for staged steers.
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SendNow gate once all daemons support manual hand-over.
+    SendNow,
     /// It keeps the machine's bot and serves `rho/bot/*`.
     ///
     /// # Next major

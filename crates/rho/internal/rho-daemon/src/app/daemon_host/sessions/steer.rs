@@ -328,6 +328,9 @@ impl LoadedSession {
             .map_err(|error| refused(SteerError::from_sdk(error), "steer session"))?;
         // First, so the turn can name the message as it shows it.
         self.queue_staged(&message.turn, &steer_to_wire(&id));
+        if matches!(self.bot, Some(rho_bot::BotSession::Chat(_))) {
+            self.send_staged_now(&message.turn);
+        }
         self.handle.kept_accepted(&key, id.clone());
         self.live()
             .kept_steered(id, &input, written_by, message.about.clone(), key);
@@ -380,6 +383,13 @@ async fn stage(
         .await
         .map_err(|error| refused(SteerError::from_sdk(error), "steer session"))?;
     if let Some(key) = key {
+        let slot = session.turn();
+        if turn.is_some() && slot.active == turn {
+            if let Some(processes) = session.native_processes() {
+                processes.request_hand_over();
+            }
+        }
+        drop(slot);
         session.handle.kept_accepted(&key, id.clone());
         session
             .live()

@@ -6816,6 +6816,11 @@
           "type": "string"
         },
         {
+          "const": "send_now",
+          "description": "Serves [`super::SESSION_QUEUE_SEND_NOW`] for staged steers.\n\nNEXT_MAJOR(rho-protocol): drop the SendNow gate once all daemons support manual hand-over.",
+          "type": "string"
+        },
+        {
           "const": "bot",
           "description": "It keeps the machine's bot and serves `rho/bot/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
@@ -21715,6 +21720,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "can_send_now": {
+          "description": "A person can request [`SESSION_QUEUE_SEND_NOW`] for this staged steer\nnow. Replaced with each snapshot; not a promise of immediate delivery.",
+          "type": "boolean"
+        },
         "from": {
           "anyOf": [
             {
@@ -27692,7 +27701,7 @@
       "type": "object"
     },
     "SessionQueueMessageParams": {
-      "description": "Params of [`SESSION_QUEUE_READ`] and [`SESSION_QUEUE_REMOVE`]: one\nmessage of `session`'s queue.",
+      "description": "Params of `rho/session/queue/*`: one\nmessage of `session`'s queue.",
       "properties": {
         "from": {
           "anyOf": [
@@ -27744,6 +27753,19 @@
       },
       "required": [
         "outcome"
+      ],
+      "type": "object"
+    },
+    "SessionQueueSendNowResponse": {
+      "description": "Result of [`SESSION_QUEUE_SEND_NOW`].",
+      "properties": {
+        "requested": {
+          "description": "Whether any shell was signalled. It may have finished in the meantime.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "requested"
       ],
       "type": "object"
     },
@@ -37362,6 +37384,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionQueueRemoveResponse"
+      }
+    },
+    "rho/session/queue/sendNow": {
+      "params": {
+        "$ref": "#/$defs/SessionQueueMessageParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionQueueSendNowResponse"
       }
     },
     "rho/session/rename": {

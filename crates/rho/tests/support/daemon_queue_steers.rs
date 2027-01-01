@@ -370,3 +370,154 @@ async fn a_message_for_a_turn_a_restart_interrupts_is_read_after_it() {
         sandbox.isolated.daemon_log()
     );
 }
+
+#[derive(Clone, Copy, Debug)]
+enum Delivery {
+    SendNow,
+    Chat,
+    Reaction,
+}
+
+impl Delivery {
+    async fn session(self, sandbox: &Sandbox, client: &Client) -> SessionId {
+        use rho_protocol::{methods::BotOpen, BotOpenParams};
+        match self {
+            Self::SendNow => {
+                sandbox
+                    .new_session_with_setup(
+                        client,
+                        SessionSetup {
+                            idle_wake: IdleWake::Turn,
+                            ..SessionSetup::default()
+                        },
+                    )
+                    .await
+            }
+            Self::Chat | Self::Reaction => {
+                let added = sandbox
+                    .rho("tool-call")
+                    .args(["bot", "add", "--name", "Pip"])
+                    .output()
+                    .unwrap();
+                assert!(added.status.success(), "{added:?}");
+                client
+                    .request::<BotOpen>(&BotOpenParams::default())
+                    .await
+                    .unwrap()
+                    .session
+            }
+        }
+    }
+
+    async fn deliver(
+        self,
+        sandbox: &Sandbox,
+        client: &Client,
+        live: &mut Follower,
+    ) -> rho_protocol::SteerId {
+        use rho_protocol::{
+            methods::SessionQueueSendNow, PromptAbout, SearchLocation, SteerId, ToolCallId,
+        };
+        let session = live.session().clone();
+        let text = "check the workspace";
+        match self {
+            Self::SendNow => {
+                let read = steer(sandbox, client, &session, text).await;
+                live.read_until(|event| {
+                    matches!(event, SessionEvent::Queue(q) if q.messages.iter().any(|m| m.turn == read && m.can_send_now))
+                }).await;
+                let named = SessionQueueMessageParams::new(session, read.clone());
+                let agent = sandbox.connect_as_agent().await;
+                assert!(agent.request::<SessionQueueSendNow>(&named).await.is_err());
+                let moved = client.request::<SessionQueueSendNow>(&named).await.unwrap();
+                assert!(moved.requested);
+                SteerId::new(read.as_str())
+            }
+            Self::Chat => {
+                let query = SessionSteerQuery::new(
+                    SessionSteerParams {
+                        session,
+                        text: text.into(),
+                    },
+                    Vec::new(),
+                );
+                client
+                    .request::<SessionSteerQueried>(&query)
+                    .await
+                    .unwrap()
+                    .id
+            }
+            Self::Reaction => {
+                let target = SearchLocation::ToolCall {
+                    id: ToolCallId::new("posted"),
+                };
+                let reaction = PromptAbout::reaction(target, "Check the workspace?", "👍");
+                let query = keyed(sandbox, &session, text).steering().about(reaction);
+                let (read, queued) = send(client, query).await;
+                assert!(queued);
+                SteerId::new(read.as_str())
+            }
+        }
+    }
+}
+
+// Covers: the model acts on a steer in the same turn before the shell exits,
+// then hears its end. A private chat needs no second request from the person.
+// Owner: daemon queue and private chat hand-over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn send_now_leaves_the_command_running_while_the_turn_acts() {
+    use rho_protocol::methods::SessionQueueSendNow;
+    use serde_json::json;
+    for delivery in [Delivery::SendNow, Delivery::Chat, Delivery::Reaction] {
+        let sandbox = Sandbox::new();
+        sandbox.set_permission_mode("bypass");
+        let client = sandbox.start_daemon("tool-call").await;
+        let session = delivery.session(&sandbox, &client).await;
+        let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+        let dir = sandbox.workspace.display();
+        let command = format!("cd '{dir}' && touch ready && while [ ! -e go ]; do sleep 0.02; done; echo finished; exit 3");
+        let script = json!({"script": [
+            [{"id": "first", "name": "bash", "arguments": {"command": command}}],
+            [{"id": "next", "name": "bash", "arguments": {"command": format!("touch '{dir}/acted'")}}]
+        ]});
+        sandbox.prompt_tool_call(&client, &session, &script).await;
+        sandbox
+            .poll_until("the shell to start", async || {
+                sandbox.workspace.join("ready").exists().then_some(())
+            })
+            .await;
+        let read = delivery.deliver(&sandbox, &client, &mut live).await;
+        live.read_until(is_state(JobState::Completed)).await;
+        assert!(
+            sandbox.workspace.join("acted").exists(),
+            "{delivery:?}: {:?}",
+            live.events
+        );
+        assert!(
+            live.events.iter().any(|(_, event)| {
+                matches!(event, SessionEvent::UserMessage { steer: Some(id), .. } if id == &read)
+            }),
+            "{delivery:?}: {:?}",
+            live.events
+        );
+        if matches!(delivery, Delivery::SendNow) {
+            let named = SessionQueueMessageParams::new(session.clone(), TurnId::new(read.as_str()));
+            let late = client.request::<SessionQueueSendNow>(&named).await.unwrap();
+            assert!(!late.requested);
+        }
+        std::fs::write(sandbox.workspace.join("go"), "").unwrap();
+        sandbox
+            .poll_until("the model to hear the shell exit", async || {
+                sandbox
+                    .session_records(&session)
+                    .iter()
+                    .any(|record| {
+                        let row = record.to_string();
+                        row.contains("[process notification]")
+                            && row.contains(r#"\nexit_code: 3\n"#)
+                    })
+                    .then_some(())
+            })
+            .await;
+    }
+}

@@ -149,6 +149,7 @@ pub use crate::methods::SESSION_PULL_REQUEST_SHOW;
 pub use crate::methods::SESSION_PULL_REQUEST_UNLINK;
 pub use crate::methods::SESSION_QUEUE_READ;
 pub use crate::methods::SESSION_QUEUE_REMOVE;
+pub use crate::methods::SESSION_QUEUE_SEND_NOW;
 pub use crate::methods::SESSION_RENAME;
 pub use crate::methods::SESSION_REPORT;
 pub use crate::methods::SESSION_REWIND;

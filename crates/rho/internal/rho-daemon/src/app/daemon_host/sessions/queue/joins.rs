@@ -31,6 +31,8 @@ pub(super) enum Joining {
     Offered(Arc<Tally>),
     /// It is read at the turn's next model request, unless it is withdrawn.
     Staged(SteerId, Arc<Tally>),
+    /// The model took it before the turn showed it.
+    Taken(SteerId, Arc<Tally>),
     /// The turn showed it, and has yet to save it.
     Shown,
 }
@@ -52,13 +54,21 @@ impl State {
             .filter(|_| !self.held)
     }
 
-    /// The messages the turn under way holds and has not read.
-    fn staged(&self) -> Vec<(TurnId, SteerId)> {
-        let staged = |message: &Arc<Message>| match self.joins.get(&message.turn) {
-            Some(Joining::Staged(steer, _)) => Some((message.turn.clone(), steer.clone())),
-            Some(Joining::Offered(_) | Joining::Shown) | None => None,
-        };
-        self.messages.iter().filter_map(staged).collect()
+    /// A steer the model took can no longer move commands aside, even
+    /// before its user message makes it into the feed.
+    fn taken(&mut self, steer: &SteerId) -> Option<TurnId> {
+        self.joins.iter_mut().find_map(|(turn, joining)| {
+            match joining {
+                Joining::Staged(id, tally) if id == steer => {
+                    *joining = Joining::Taken(id.clone(), Arc::clone(tally));
+                }
+                Joining::Taken(id, _) if id == steer => {}
+                Joining::Offered(_) | Joining::Staged(..) | Joining::Taken(..) | Joining::Shown => {
+                    return None
+                }
+            }
+            Some(turn.clone())
+        })
     }
 }
 
@@ -154,11 +164,19 @@ impl LoadedSession {
             let Some(Joining::Offered(tally)) = state.joins.get(turn) else {
                 return false;
             };
-            let staged = Joining::Staged(steer.clone(), Arc::clone(tally));
-            state.joins.insert(turn.clone(), staged);
             // They are offered one at a time.
-            std::mem::take(&mut state.taken_early).contains(steer)
+            let taken = std::mem::take(&mut state.taken_early).contains(steer);
+            let joined = if taken {
+                Joining::Taken
+            } else {
+                Joining::Staged
+            };
+            state
+                .joins
+                .insert(turn.clone(), joined(steer.clone(), Arc::clone(tally)));
+            taken
         });
+        self.refresh_queue();
         if taken {
             let id = SteerId::new(turn.as_str());
             self.feed
@@ -219,8 +237,7 @@ impl LoadedSession {
             // and shows it only once it is staged.
             let slot = self.turn();
             let read = self.queue.edit(|state| {
-                let staged = state.staged();
-                let read = staged.into_iter().find(|(_, staged)| staged == steer);
+                let read = state.taken(steer);
                 let offers = state
                     .joins
                     .values()
@@ -231,9 +248,10 @@ impl LoadedSession {
                 read
             });
             drop(slot);
-            let Some((read, _)) = read else {
+            let Some(read) = read else {
                 continue;
             };
+            self.refresh_queue();
             *steer = SteerId::new(read.as_str());
             shown.extend(id.map(|id| (read, id.clone())));
         }
@@ -265,7 +283,9 @@ impl LoadedSession {
             let message = state.messages[state.position(read)?].clone();
             match state.joins.get(read)? {
                 Joining::Shown => return Some(message),
-                Joining::Offered(tally) | Joining::Staged(_, tally) => (message, Arc::clone(tally)),
+                Joining::Offered(tally) | Joining::Staged(_, tally) | Joining::Taken(_, tally) => {
+                    (message, Arc::clone(tally))
+                }
             }
         };
         tally.count(&self.jobs, self);
