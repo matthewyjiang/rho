@@ -275,7 +275,15 @@ fn details(entry: &ExtensionEntry) -> DetailSheet {
     }
     if let Some(settings) = &entry.settings {
         if let Some(error) = &settings.error {
-            blocks.push(DetailBlock::Error(settings::plain(error)));
+            if settings.fields.is_empty() {
+                blocks.push(DetailBlock::Muted(format!(
+                    "{}: {}",
+                    settings.path.to_string_lossy().escape_debug(),
+                    settings::plain(error)
+                )));
+            } else {
+                blocks.push(DetailBlock::Error(settings::plain(error)));
+            }
         }
         for field in &settings.fields {
             if let Some(error) = &field.error {

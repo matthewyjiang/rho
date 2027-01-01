@@ -56,7 +56,7 @@ pub(super) fn has_page(entry: &ExtensionEntry) -> bool {
     entry
         .settings
         .as_ref()
-        .is_some_and(|settings| settings.error.is_some() || !settings.fields.is_empty())
+        .is_some_and(|settings| !settings.fields.is_empty())
 }
 
 fn invalid() -> PickerBadge {
@@ -68,8 +68,9 @@ fn invalid() -> PickerBadge {
 
 pub(super) fn invalid_badge(entry: &ExtensionEntry) -> Option<PickerBadge> {
     let settings = entry.settings.as_ref()?;
-    (settings.error.is_some() || settings.fields.iter().any(|field| field.error.is_some()))
-        .then(invalid)
+    (!settings.fields.is_empty()
+        && (settings.error.is_some() || settings.fields.iter().any(|field| field.error.is_some())))
+    .then(invalid)
 }
 
 // Errors already quote the offending value. Escape only terminal controls.
@@ -276,7 +277,7 @@ impl App {
             self.pop_picker_level();
             return;
         }
-        let mut edit = Box::new(Edit {
+        let edit = Box::new(Edit {
             params: ExtensionsSetSettingParams::new(
                 selected.workspace,
                 selected.entry.id.clone(),
@@ -304,15 +305,9 @@ impl App {
                 return;
             }
             Value::Int(n) => n.to_string(),
-            // Never seed a single-line editor with terminal controls. Keep
-            // ordinary text unquoted; use JSON only for escaped values.
-            Value::String(text) if text.contains(char::is_control) => {
-                serde_json::to_string(text).expect("strings serialize")
-            }
             Value::String(text) => text.clone(),
             _ => return,
         };
-        edit.params.value = Some(value.clone());
         let description = plain(&field.description);
         let hint = (field.error.is_some() || field.value.is_some())
             .then(|| format!("empty uses default ({})", display(&field.default)));
@@ -324,17 +319,12 @@ impl App {
             self.request_extensions(edit.save(/*value*/ None));
             return;
         }
-        let value = match &edit.params.value {
-            Some(Value::Int(_)) => text
+        let value = match &edit.default {
+            Value::Int(_) => text
                 .parse()
                 .map(Value::Int)
                 .map_err(|_| "enter a whole number"),
-            Some(Value::String(previous)) if previous.contains(char::is_control) => {
-                serde_json::from_str(&text)
-                    .map(Value::String)
-                    .map_err(|_| "enter a quoted JSON string")
-            }
-            Some(Value::String(_)) => Ok(Value::String(text)),
+            Value::String(_) => Ok(Value::String(text)),
             _ => {
                 unreachable!("only integers and strings open the editor")
             }

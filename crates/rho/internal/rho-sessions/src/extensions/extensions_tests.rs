@@ -611,16 +611,40 @@ def after_command(cmd, result):
     .await
     .unwrap();
     assert_eq!(serde_json::to_value(sample).unwrap()["note"], "short-1");
-    for bad in ["format='unknown'", "offset='2'", "note=1"] {
+    for bad in ["format='unknown'", "offset='2'", "note=1", "note = ["] {
         fs::write(&path, bad).unwrap();
         let output = invoke("printf untouched").await.unwrap();
         assert_eq!(output.process_result().unwrap().stdout(), "untouched");
         assert!(!output.content().starts_with('['));
     }
-    fs::write(path, "note=false").unwrap();
+    fs::write(&path, "note=false").unwrap();
     let recovered = invoke("printf recovered").await.unwrap();
     assert_eq!(recovered.process_result().unwrap().stdout(), "recovered");
     assert!(recovered.content().starts_with("[short-1]\n"));
+
+    // An update can retire the last setting without removing the user's file.
+    fs::write(
+        &script,
+        format!("{HEADER}def before_command(cmd):\n    return change('printf updated')\n"),
+    )
+    .unwrap();
+    set_enabled(
+        &inventory::inspect(&home, Some(&home)).unwrap()[0],
+        /*enabled*/ true,
+    )
+    .unwrap();
+    fs::write(&path, "note = [").unwrap();
+    let updated = inventory::inspect(&home, Some(&home)).unwrap().remove(0);
+    assert!(updated.settings.unwrap().error.is_some());
+    assert_eq!(
+        invoke("printf unchanged")
+            .await
+            .unwrap()
+            .process_result()
+            .unwrap()
+            .stdout(),
+        "updated"
+    );
 }
 
 // Covers: a computed default, ambiguous key or impossible choice must not

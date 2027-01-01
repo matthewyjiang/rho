@@ -162,8 +162,8 @@ impl TextInput {
 
     fn presentation(&self) -> EditorPresentation {
         match self.target {
+            TextInputTarget::Extension { .. } => EditorPresentation::VisibleControls,
             TextInputTarget::Setting { .. }
-            | TextInputTarget::Extension { .. }
             | TextInputTarget::AgentField(_)
             | TextInputTarget::CustomHost(_)
             | TextInputTarget::Machines { .. } => EditorPresentation::Plain,
@@ -195,7 +195,7 @@ pub(super) fn text_input_frame(input: &TextInput, width: usize) -> ComposerFrame
     // Nothing is there to edit yet on a `/machines` page.
     let (verb, separator) = match input.target {
         TextInputTarget::Machines { .. } => ("enter", "  "),
-        TextInputTarget::Extension { .. } => ("Edit", super::composer_chrome::FOOTER_SEPARATOR),
+        TextInputTarget::Extension { .. } => ("edit", super::composer_chrome::FOOTER_SEPARATOR),
         TextInputTarget::Setting { .. }
         | TextInputTarget::AgentField(_)
         | TextInputTarget::CustomHost(_) => ("edit", "  "),

@@ -8283,6 +8283,10 @@
         },
         {
           "type": "string"
+        },
+        {
+          "description": "A value from a newer daemon. Show the setting read-only: serializing\na unit variant as null would silently turn it into a reset.",
+          "x-rho-other": true
         }
       ],
       "description": "A scalar declared or saved for an extension setting."

@@ -14,6 +14,8 @@ pub(super) struct EditorWindow {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum EditorPresentation {
     Plain,
+    /// Keep each stored scalar in the edit buffer but never paint a control verbatim.
+    VisibleControls,
     Masked,
 }
 
@@ -38,6 +40,7 @@ pub(super) fn editor_viewport(
 ) -> EditorViewport {
     let display_value = match presentation {
         EditorPresentation::Plain => value.replace('\n', " "),
+        EditorPresentation::VisibleControls => value.replace(char::is_control, "�"),
         EditorPresentation::Masked => "•".repeat(value.chars().count()),
     };
     let value = display_value.as_str();

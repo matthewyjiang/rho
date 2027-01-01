@@ -19,6 +19,7 @@ fn setup(home: &IsolatedHome) -> Result<()> {
     setting(name="show_note",type="bool",default=True,description="Add a note after each build"),
     setting(name="format",type="string",default="short",choices=["short","full"],description="How much to show"),
     setting(name="lines",type="int",default=5,description="Lines to keep"),
+    setting(name="prefix",type="string",default="Build",description="Start notes with this text"),
 ])
 "#,
     )?;
@@ -26,7 +27,7 @@ fn setup(home: &IsolatedHome) -> Result<()> {
     fs::create_dir_all(&overrides)?;
     fs::write(
         overrides.join("build.toml"),
-        "old_format='plain'\nlines='many'\n",
+        "old_format='plain'\nlines='many'\nprefix=\"x\\t\"\n",
     )?;
     Ok(())
 }
@@ -124,7 +125,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Phase("input"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Edit lines",
+            text: "edit lines",
             timeout: SETTLE,
         },
         Step::AssertText("Lines to keep"),
@@ -146,7 +147,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Edit lines",
+            text: "edit lines",
             timeout: SETTLE,
         },
         Step::Key(Key::Backspace),
@@ -157,6 +158,21 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             timeout: SETTLE,
         },
         Step::AssertText("old_format"),
+        Step::Phase("replace_control"),
+        Step::Key(Key::Down),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "edit prefix · Enter save",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::Backspace),
+        Step::Key(Key::Backspace),
+        Step::TypeIntoField("Done"),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "Current  Done",
+            timeout: SETTLE,
+        },
         Step::Phase("close"),
         Step::Key(Key::Esc),
         Step::WaitText {
