@@ -453,8 +453,8 @@ impl SessionControlAction {
             Self::Prompt => "prompt",
             Self::Steer => "steer",
             Self::Cancel => "cancel",
-            Self::Done => "done",
             Self::Answer => "answer",
+            Self::Done => "done",
         }
     }
 }

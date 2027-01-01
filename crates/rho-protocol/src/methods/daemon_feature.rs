@@ -682,10 +682,6 @@ pub enum DaemonFeature {
     ///
     /// NEXT_MAJOR(rho-protocol): drop the AgentPromptSteers gate and the fallback to a separate steer on busy.
     AgentPromptSteers,
-    /// Accepts [`super::NewSessionMark::DoneBy`] locally and over a link.
-    ///
-    /// NEXT_MAJOR(rho-protocol): drop the AgentDone gate when all daemons check the starter.
-    AgentDone,
     /// Accepts [`super::SessionPromptQuery::about`] in a bot's private chat.
     /// Earlier daemons ignore it, losing the quote or the reaction.
     ///
@@ -701,6 +697,10 @@ pub enum DaemonFeature {
     ///
     /// NEXT_MAJOR(rho-protocol): drop the SwitchKeepsAgent feature gate.
     SwitchKeepsAgent,
+    /// Accepts [`super::NewSessionMark::DoneBy`] locally and over a link.
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the AgentDone gate when all daemons check the starter.
+    AgentDone,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
