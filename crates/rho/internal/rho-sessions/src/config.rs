@@ -80,7 +80,7 @@ pub use mcp_servers::{
 
 #[path = "config_runtime_defaults.rs"]
 mod runtime_defaults;
-pub use runtime_defaults::{RuntimeChoices, RuntimeDefaults};
+pub use runtime_defaults::RuntimeDefaults;
 
 #[path = "config_tables.rs"]
 mod tables;

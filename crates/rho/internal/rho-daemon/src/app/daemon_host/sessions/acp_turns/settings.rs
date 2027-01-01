@@ -3,7 +3,7 @@
 //! and runtime options a client set, or the mode a handoff to the agent
 //! moved it to.
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use rho_protocol as wire;
 use rho_sdk::{model::ModelIdentity, ReasoningLevel};
@@ -261,19 +261,20 @@ impl super::AcpTurns {
         if let Some(model) = model {
             next.set_model(model.model.clone());
         }
-        let mut chosen: std::collections::BTreeMap<_, _> = next.runtime_options().clone().into();
-        chosen.extend(std::collections::BTreeMap::from(options));
+        let mut chosen: BTreeMap<_, _> = next.runtime_options().clone().into();
+        chosen.extend(BTreeMap::from(options));
         if let Some(defaults) = defaults {
             let runtime = next.runtime();
             let name = runtime.display_name();
-            let choices = rho_sessions::config::RuntimeChoices::listed(runtime);
+            let choices = rho_other_agents::runtime_choices::RuntimeChoices::listed(runtime);
             if let Some(model) = defaults
                 .model
                 .as_ref()
                 .filter(|_| next.agent().artifact_identity().model.is_none())
             {
-                if choices.offers_model(model) == Some(false) {
-                    notices.push(wire::SessionEvent::Notice{text:format!("Saved {name} default model {} is no longer available; using {name}'s default.",model.model)});
+                if choices.offers_model(&model.provider, &model.model) == Some(false) {
+                    let text = format!("Saved {name} default model {} is no longer available; using {name}'s default.", model.model);
+                    notices.push(wire::SessionEvent::Notice { text });
                 } else {
                     next.set_model(model.model.clone());
                 }
@@ -286,7 +287,8 @@ impl super::AcpTurns {
                 if choices.accepts_saved_option(id, value) {
                     chosen.insert(id.clone(), value.clone());
                 } else {
-                    notices.push(wire::SessionEvent::Notice{text:format!("Saved {name} option {id} ({value}) is no longer available; using {name}'s default.")});
+                    let text = format!("Saved {name} option {id} ({value}) is no longer available; using {name}'s default.");
+                    notices.push(wire::SessionEvent::Notice { text });
                 }
             }
         }

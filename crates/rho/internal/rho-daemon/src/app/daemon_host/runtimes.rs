@@ -27,6 +27,7 @@ use super::{
     sessions::{new_session_modes, session_environment},
     settings::ConfigStore,
 };
+use rho_other_agents::runtime_choices::RuntimeChoices;
 use rho_other_agents::{
     acp_runtime::{
         adapters::{AdapterFacts, ADAPTERS},
@@ -38,7 +39,6 @@ use rho_other_agents::{
     cli_runtime::CliExecutable,
     runtime_options::RuntimeOptions,
 };
-use rho_sessions::config::RuntimeChoices;
 
 /// Answers `rho/runtime/list` for the client whose environment `params`
 /// carries: every runtime, rho's first.
@@ -231,18 +231,7 @@ pub(super) fn check_listed_model(runtime: AgentRuntime, model: &ModelRef) -> Res
             runtime.display_name()
         ));
     }
-    let listed = match RuntimeChoices::listed(runtime).models {
-        wire::RuntimeModels::Static { models, .. }
-        | wire::RuntimeModels::LastSeen { models, .. } => models,
-        // Nothing to check against before a run lists them: the turn that
-        // runs the model refuses one the agent does not offer.
-        wire::RuntimeModels::Unlisted => return Ok(()),
-        wire::RuntimeModels::ModelList => Vec::new(),
-        // `RuntimeModels` is non-exhaustive; a source this rho does not
-        // build lists nothing.
-        _ => Vec::new(),
-    };
-    if listed.iter().any(|choice| choice.model == *model) {
+    if RuntimeChoices::listed(runtime).offers_model(&model.provider, &model.model) != Some(false) {
         return Ok(());
     }
     Err(format!(

@@ -474,6 +474,24 @@ worktree_from_remote = false
 
 Toggle it in `/config` → **Git**. The change applies to the next worktree.
 
+## Runtime defaults
+
+Set a default model and selectable options for new sessions on external runtimes (`claude-cli`, `antigravity`, `devin`, `kiro`) under `[runtime_defaults.<runtime>]`:
+
+```toml
+[runtime_defaults.claude-cli]
+model = { provider = "claude-code", model = "opus" }
+
+[runtime_defaults.devin.options]
+platform = "macos"
+```
+
+- **New sessions only.** Running sessions keep their current model and options.
+- **Precedence per field.** An explicit choice (or child-session setting) overrides an agent definition, which overrides a saved runtime default, which overrides the program's own default.
+- **Inherit or reset.** Leave out `model` or an option to use the program's own default; remove the `[runtime_defaults.<runtime>]` table to reset everything for that runtime.
+- **Unavailable values.** If a saved model or option is no longer offered when a new session opens, Rho falls back to the program's default for that field and shows a notice without changing `config.toml`. If no list has been seen yet, the saved value is passed through as configured.
+- **Per machine.** Runtime defaults stay on this machine and are not copied by settings sync.
+
 ## Source control forges
 
 The [daemon](/daemon#pull-requests) uses `gh` on github.com and `glab` on gitlab.com without a `[forges]` entry. Install the CLI on the daemon machine and sign in there.
