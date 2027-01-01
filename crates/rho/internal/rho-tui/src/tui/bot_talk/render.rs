@@ -7,10 +7,11 @@ use ratatui::{
     text::{Line, Span},
 };
 
-use super::{Said, Speaker, Transcript};
+use super::{Said, Spacing, Speaker, Transcript};
 use crate::tui::{
     activity::LoadingSpinner,
     feed_image::RenderedImagePlacements,
+    history_cache::HistoryRenderSettings,
     message_render::{quote_line, render_assistant_content_linked, render_said},
     path_links::PathLinker,
     render::{
@@ -26,16 +27,21 @@ use crate::tui::{
 const INSET: usize = 2;
 
 impl Transcript {
-    pub(in crate::tui) fn surface_renderer(self) -> fn(&SurfaceView, usize, u16) -> Block {
-        match self {
-            Self::Chat => card,
-            Self::Standard | Self::Channel => render::render_surface,
+    pub(in crate::tui) fn surface_renderer(self) -> impl Fn(&SurfaceView, usize, u16) -> Block {
+        move |view, width, height| match self {
+            Self::Chat(spacing) => card(view, width, height, spacing),
+            Self::Standard | Self::Channel => render::render_surface(view, width, height),
         }
     }
 }
 
-/// A quote and its reply, or a message and its reaction, share one spacer.
-pub(in crate::tui) fn joined(entry: &Entry, next: Option<&Entry>) -> bool {
+/// Half rows supply their own spacing. Compact messages share a spacer
+/// with any attached quote or reaction.
+pub(in crate::tui) fn joined(entry: &Entry, next: Option<&Entry>, spacing: Spacing) -> bool {
+    if spacing == Spacing::Padded {
+        return matches!(entry, Entry::User(_))
+            || matches!(entry, Entry::Said(said) if said.by != Speaker::Other);
+    }
     matches!(entry, Entry::Said(said) if said.by == Speaker::Quote)
         || (matches!(entry, Entry::User(_))
             && matches!(next, Some(Entry::Said(said)) if said.by == Speaker::Reaction))
@@ -43,12 +49,17 @@ pub(in crate::tui) fn joined(entry: &Entry, next: Option<&Entry>) -> bool {
 
 pub(in crate::tui) fn render_entry(
     entry: &Entry,
-    width: usize,
-    max_tool_output_lines: usize,
-    max_image_height: u16,
+    settings: HistoryRenderSettings,
+    spacing: Spacing,
     trailing_blank: TrailingBlank,
     linker: &mut PathLinker<'_>,
 ) -> RenderedEntry {
+    let HistoryRenderSettings {
+        width,
+        max_tool_output_lines,
+        max_image_height,
+        ..
+    } = settings;
     // Leave the opposite quarter clear, even for wrapped messages. On a wide
     // screen use the same reading width as a form.
     let outer = padded_content_width(width);
@@ -67,15 +78,15 @@ pub(in crate::tui) fn render_entry(
                 linker,
                 LineFill::Natural,
             );
-            bubble(&mut content, Side::Person, width);
+            bubble(&mut content, Side::Person, width, spacing);
             content
         }
-        Entry::Said(said) => message(said, body, width, linker),
+        Entry::Said(said) => message(said, body, width, spacing, linker),
         Entry::Surface(surface) => {
             let Some(view) = &surface.view else {
                 return RenderedEntry::default();
             };
-            let block = card(view, width, max_image_height);
+            let block = card(view, width, max_image_height, spacing);
             RenderedEntry {
                 lines: block.lines,
                 image_placement: RenderedImagePlacements::new(block.pictures),
@@ -105,7 +116,13 @@ pub(in crate::tui) fn render_entry(
     content
 }
 
-fn message(said: &Said, body: usize, width: usize, linker: &mut PathLinker<'_>) -> RenderedEntry {
+fn message(
+    said: &Said,
+    body: usize,
+    width: usize,
+    spacing: Spacing,
+    linker: &mut PathLinker<'_>,
+) -> RenderedEntry {
     let mut content = match said.by {
         Speaker::Bot | Speaker::Unsent => {
             render_assistant_content_linked(&said.text, body + 2, linker)
@@ -134,7 +151,7 @@ fn message(said: &Said, body: usize, width: usize, linker: &mut PathLinker<'_>) 
             Theme::dim_italic(),
         ));
     }
-    bubble(&mut content, Side::Bot, width);
+    bubble(&mut content, Side::Bot, width, spacing);
     if let Some(emoji) = said.post.as_ref().and_then(|post| post.emoji()) {
         content
             .lines
@@ -162,16 +179,16 @@ enum Side {
 }
 
 /// In a terminal without RGB samples, muted text and panel fill can both
-/// be ANSI bright black. Use the panel's muted ink for those spans.
+/// be ANSI bright black. Use the panel text color for those spans.
 fn on_panel(fill: Style, ink: Style) -> Style {
     let mut style = fill.patch(ink);
     if style.bg.is_some() && style.fg == style.bg {
-        style.fg = Theme::activity_rail_dim().fg;
+        style.fg = fill.fg;
     }
     style
 }
 
-fn bubble(content: &mut RenderedEntry, side: Side, pane: usize) {
+fn bubble(content: &mut RenderedEntry, side: Side, pane: usize, spacing: Spacing) {
     let width = widest(&content.lines);
     let (offset, fill) = match side {
         Side::Person => (
@@ -194,19 +211,41 @@ fn bubble(content: &mut RenderedEntry, side: Side, pane: usize) {
         line.spans
             .push(Span::styled(pad_spaces(slack + INSET), fill));
     }
+    let top = usize::from(spacing == Spacing::Padded);
+    if spacing == Spacing::Padded {
+        let edge = |glyph| {
+            Line::from(vec![
+                Span::raw(pad_spaces(left)),
+                cap(glyph, width + 2 * INSET, fill),
+            ])
+        };
+        content.lines.insert(0, edge('▄'));
+        content.lines.push(edge('▀'));
+        for row in &mut content.image_rows {
+            *row += top;
+        }
+    }
     for link in &mut content.links {
-        *link = link.shifted(0, left + INSET);
+        *link = link.shifted(top, left + INSET);
     }
     // The history cache accounts for the common leading gutter.
     for block in &mut content.code_blocks {
+        block.top_line += top;
         block.copy_columns.start += offset + INSET;
         block.copy_columns.end += offset + INSET;
     }
 }
 
+fn cap(glyph: char, width: usize, fill: Style) -> Span<'static> {
+    Span::styled(
+        glyph.to_string().repeat(width),
+        Style::default().fg(fill.bg.unwrap_or_default()),
+    )
+}
+
 /// Keep the same row geometry as a framed surface so keyboard focus and
 /// section markers never move relative to their controls.
-fn card(view: &SurfaceView, width: usize, height: u16) -> Block {
+fn card(view: &SurfaceView, width: usize, height: u16, spacing: Spacing) -> Block {
     surface::layout_with_frame(
         view,
         padded_content_width(width),
@@ -232,6 +271,10 @@ fn card(view: &SurfaceView, width: usize, height: u16) -> Block {
                     span.style = on_panel(fill, span.style);
                 }
                 line.spans.push(Span::styled(pad_spaces(pad), fill));
+            }
+            if spacing == Spacing::Padded {
+                block.lines[0] = Line::from(cap('▄', width, fill));
+                *block.lines.last_mut().unwrap() = Line::from(cap('▀', width, fill));
             }
             block
         },

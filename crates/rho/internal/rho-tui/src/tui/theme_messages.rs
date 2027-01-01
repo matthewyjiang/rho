@@ -11,13 +11,17 @@ impl Theme {
 
     /// Tint the same panel wash as the other speaker, using the active blue.
     pub(in crate::tui) fn chat_prompt() -> Style {
-        let panel = Palette::current().user_background;
+        let palette = Palette::current();
+        if palette.surface.is_none() {
+            return Self::user_message();
+        }
+        let panel = palette.user_background;
         let blue = active_ansi_color(AnsiColor::Blue);
         let fill = match (panel.rgb, blue) {
             (Some(base), Color::Rgb(r, g, b)) => {
                 BlockColor::from_rgb(base.blend_toward(Rgb::new(r, g, b), USER_BACKGROUND_ALPHA))
             }
-            _ => BlockColor::from_color(blue),
+            _ => panel,
         };
         Self::dim_block(fill)
     }

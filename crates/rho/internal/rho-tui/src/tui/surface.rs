@@ -132,7 +132,7 @@ impl Surfaces {
         live: &mut super::live_history::LiveHistory,
         width: usize,
         max_image_height: u16,
-        layout: fn(&SurfaceView, usize, u16) -> Block,
+        layout: impl Fn(&SurfaceView, usize, u16) -> Block,
     ) {
         use super::render::styled_blank_line;
         let lines = &mut live.lines;

@@ -336,7 +336,13 @@ pub(crate) enum Transcript {
     #[default]
     Standard,
     Channel,
-    Chat,
+    Chat(Spacing),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spacing {
+    Compact,
+    Padded,
 }
 
 impl Transcript {
@@ -360,7 +366,12 @@ impl RuntimeModelView {
         match &self.bot {
             Some(talk) if !self.bot_details => match talk.channel {
                 Some(_) => Transcript::Channel,
-                None => Transcript::Chat,
+                None => Transcript::Chat(match self.icon_screen {
+                    super::IconScreen::Scrollback => Spacing::Compact,
+                    super::IconScreen::BundledSymbols | super::IconScreen::FontDependent => {
+                        Spacing::Padded
+                    }
+                }),
             },
             _ => Transcript::Standard,
         }
@@ -391,7 +402,7 @@ impl App {
     /// position, or news about a retry or handoff.
     pub(super) fn bot_typing(&self) -> bool {
         use super::ActivityPhase::*;
-        self.info.runtime.transcript() == Transcript::Chat
+        matches!(self.info.runtime.transcript(), Transcript::Chat(_))
             && self.turn.is_busy()
             && !self.turn.is_queued()
             && !self.input_ui.request_or_composer().is_request()

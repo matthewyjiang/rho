@@ -821,8 +821,7 @@ fn render_cache_entry(
     };
     let entry = substitute.as_ref().unwrap_or(entry);
     let is_last = entry_index + 1 == entries.len();
-    let joined = settings.transcript == Transcript::Chat
-        && chat::joined(entry, entries.get(entry_index + 1));
+    let joined = matches!(settings.transcript, Transcript::Chat(spacing) if chat::joined(entry, entries.get(entry_index + 1), spacing));
     let has_trailing_blank = !(joined || open_stream_tail && is_last);
     let trailing_blank = if has_trailing_blank {
         TrailingBlank::Include
@@ -832,18 +831,19 @@ fn render_cache_entry(
     // Live content links once it ends, when the files it names exist.
     let live = (open_stream_tail && is_last) || entry.is_running_tool();
     let mut linker = links::entry_linker(paths.as_deref().filter(|_| !live), settings);
-    let draw = match settings.transcript {
-        Transcript::Chat => chat::render_entry,
-        Transcript::Channel | Transcript::Standard => render_entry_with_options,
+    let mut rendered = match settings.transcript {
+        Transcript::Chat(spacing) => {
+            chat::render_entry(entry, settings, spacing, trailing_blank, &mut linker)
+        }
+        Transcript::Channel | Transcript::Standard => render_entry_with_options(
+            entry,
+            settings.width,
+            settings.max_tool_output_lines,
+            settings.max_image_height,
+            trailing_blank,
+            &mut linker,
+        ),
     };
-    let mut rendered = draw(
-        entry,
-        settings.width,
-        settings.max_tool_output_lines,
-        settings.max_image_height,
-        trailing_blank,
-        &mut linker,
-    );
     let unlinked_paths = linker.into_unlinked();
     if let Some(paths) = paths {
         paths.want(unlinked_paths.iter().map(String::as_str));

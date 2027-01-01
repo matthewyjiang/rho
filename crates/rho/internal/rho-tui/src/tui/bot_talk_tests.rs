@@ -268,7 +268,10 @@ fn only_written_messages_need_an_answer() {
 }
 
 fn lines(app: &App, entries: &[Entry]) -> Vec<String> {
-    let settings = app.info.runtime.history_render_settings(40, 0);
+    let mut settings = app.info.runtime.history_render_settings(40, 0);
+    if matches!(settings.transcript, Transcript::Chat(_)) {
+        settings.transcript = Transcript::Chat(Spacing::Compact);
+    }
     let (mut cache, mut lines) = (HistoryLineCache::default(), Vec::new());
     let all = HistoryLineSlice {
         start: 0,
@@ -309,6 +312,36 @@ fn a_reaction_stands_under_the_message_that_asked() {
             ""
         ]
     );
+}
+
+// Covers: selection copying the bubble edges or stripping actual block art.
+// Owner: transcript selection
+#[test]
+fn copy_keeps_block_art_but_not_the_padding() {
+    use crate::tui::text_selection::{SelectionPosition, TextSelection};
+    let mut app = test_app();
+    app.show_bot_talk(Some(chat_with("Pip")));
+    let mut rows = Vec::new();
+    HistoryLineCache::default().extend_visible_lines(
+        &[
+            Entry::User("▄▀".into()),
+            Entry::Said(said("Pip", "▀▀", Speaker::Bot)),
+        ],
+        app.info.runtime.history_render_settings(40, 0),
+        HistoryLineSlice {
+            start: 0,
+            count: 40,
+        },
+        &mut rows,
+        &|_, _| Vec::new(),
+    );
+    let mut selection = TextSelection::new(SelectionPosition { line: 0, column: 0 });
+    selection.update(SelectionPosition {
+        line: rows.len() - 1,
+        column: 39,
+    });
+    let text = selection.selected_text(&rows, 0).unwrap();
+    assert_eq!(text.split_whitespace().collect::<Vec<_>>(), ["▄▀", "▀▀"]);
 }
 
 // Alignment is checked in the PTY. Keep the blank rows here: they separate

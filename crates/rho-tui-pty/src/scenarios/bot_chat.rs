@@ -235,13 +235,14 @@ fn wait_for_reaction(harness: &mut PtyHarness) -> Result<()> {
         STREAM,
         |screen| {
             let middle = usize::from(screen.cols()) / 2;
-            screen.rows_text().windows(4).any(|rows| {
+            screen.rows_text().windows(5).any(|rows| {
                 rows[0].trim_end().ends_with(']')
-                    && rows[1].trim() == "👍"
-                    && rows[1].find('👍').is_some_and(|column| column > middle)
-                    && rows[2].trim().is_empty()
-                    && rows[3].trim() == "Ready for review."
-                    && rows[3].find("Ready").is_some_and(|column| column < middle)
+                    && rows[1].trim().starts_with('▀')
+                    && rows[2].trim() == "👍"
+                    && rows[2].find('👍').is_some_and(|column| column > middle)
+                    && rows[3].trim().starts_with('▄')
+                    && rows[4].trim() == "Ready for review."
+                    && rows[4].find("Ready").is_some_and(|column| column < middle)
             })
         },
     )
