@@ -122,10 +122,8 @@ async fn detached_finish_keeps_terminal_attachment_after_queue_overflow() {
             entered.recv_timeout(GATE_BUDGET).unwrap();
         }
 
-        sink.status.state = RunState::Ok;
-        sink.status.mark_finished_now();
         // The gate, not elapsed time, holds the writer beyond this budget.
-        sink.finish_with_join_budget(Some(AttachmentEvent::Completed), Duration::ZERO);
+        sink.finish_with_join_budget(RunEnd::Completed(None), Duration::ZERO);
         let early_status = subagent::read_status(&path).unwrap();
         assert_eq!(early_status.state, RunState::Ok);
         assert_eq!(early_status.attachment_error.is_some(), overflow);
@@ -139,6 +137,10 @@ async fn detached_finish_keeps_terminal_attachment_after_queue_overflow() {
 
         resume.send(()).unwrap();
         let final_status = wait_for_writer(status_rx).await;
+        assert_eq!(
+            final_status.finished_at,
+            Some(early_status.finished_at.unwrap())
+        );
         assert_eq!(final_status.attachment_error, early_status.attachment_error);
         assert_eq!(subagent::read_status(&path).unwrap(), final_status);
         assert_eq!(
@@ -307,4 +309,48 @@ fn a_run_leaving_the_queue_keeps_its_start_time() {
         (status.state, status.started_at),
         (RunState::Starting, Some(1))
     );
+}
+
+// Covers: after an early exit the parent's clock must stop at the saved finish.
+// Owner: run-artifact sink
+#[test]
+fn dropping_a_run_stops_the_live_clock_at_the_saved_finish() {
+    for (activity, expected) in [
+        (None, RunState::Stopped),
+        (Some("reading"), RunState::Error),
+    ] {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join(subagent::RESULT_FILE_NAME);
+        let started = test_identity().starting_status();
+        subagent::initialize_status(&path, &started).unwrap();
+        let (tx, rx) = watch::channel(started.clone());
+        let mut sink = RunArtifactSink::continue_from(
+            path.clone(),
+            started,
+            Some(AttachmentEvent::Prompt("prompt".into())),
+            Some(tx),
+            /*live_title*/ None,
+            JournalStart::New,
+        )
+        .unwrap();
+        if let Some(activity) = activity {
+            sink.mark_running(activity);
+        }
+        drop(sink);
+
+        let live = rx.borrow();
+        let saved = subagent::read_status(&path).unwrap();
+        assert_eq!(live.state, expected);
+        assert_eq!(saved.state, expected);
+        let end = saved.finished_at.unwrap();
+        let elapsed = saved.elapsed_duration(end).unwrap();
+        assert_eq!(
+            (
+                live.finished_at,
+                live.elapsed_duration(end + 1),
+                live.elapsed_duration(end + 2)
+            ),
+            (Some(end), Some(elapsed), Some(elapsed))
+        );
+    }
 }
