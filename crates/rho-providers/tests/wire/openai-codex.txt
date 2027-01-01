@@ -1,9 +1,9 @@
 == openai-codex/codex gpt-6.2-astra Short ==
-GET ws://<codex>/backend-api/codex/responses
+GET wss://chatgpt.com/backend-api/codex/responses
 authorization: Bearer <codex>
 chatgpt-account-id: account
 connection: Upgrade
-host: <codex>
+host: chatgpt.com
 openai-beta: responses_websockets=2026-02-06
 originator: codex_cli_rs
 sec-websocket-key: <nonce>
@@ -19,11 +19,11 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 {"assistant":[{"Text":"hello"}]}
 
 == openai-codex/codex gpt-6.2-astra Unauthorized ==
-GET ws://<codex>/backend-api/codex/responses
+GET wss://chatgpt.com/backend-api/codex/responses
 authorization: Bearer <codex>
 chatgpt-account-id: account
 connection: Upgrade
-host: <codex>
+host: chatgpt.com
 openai-beta: responses_websockets=2026-02-06
 originator: codex_cli_rs
 sec-websocket-key: <nonce>
@@ -32,13 +32,13 @@ upgrade: websocket
 user-agent: codex-cli
 x-codex-routing-hint: model=gpt-6.2-astra
 {"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"parallel_tool_calls":true,"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"],"type":"response.create"}
-POST http://<codex>/backend-api/codex/responses
+POST https://chatgpt.com/backend-api/codex/responses
 accept: */*
 authorization: Bearer <codex>
 chatgpt-account-id: account
 content-length: 385
 content-type: application/json
-host: <codex>
+host: chatgpt.com
 openai-beta: responses=experimental
 originator: codex_cli_rs
 user-agent: codex-cli
@@ -48,11 +48,11 @@ x-codex-routing-hint: model=gpt-6.2-astra
 {"kind":"Authentication","message":"HTTP 401","detail":"{\"error\":{\"code\":\"invalid_api_key\",\"type\":\"invalid_api_key\",\"message\":\"Invalid key\"}}","retryable":false,"retry_after":null,"status":401}
 
 == openai-codex/codex gpt-6.2-astra Busy ==
-GET ws://<codex>/backend-api/codex/responses
+GET wss://chatgpt.com/backend-api/codex/responses
 authorization: Bearer <codex>
 chatgpt-account-id: account
 connection: Upgrade
-host: <codex>
+host: chatgpt.com
 openai-beta: responses_websockets=2026-02-06
 originator: codex_cli_rs
 sec-websocket-key: <nonce>
@@ -61,13 +61,13 @@ upgrade: websocket
 user-agent: codex-cli
 x-codex-routing-hint: model=gpt-6.2-astra
 {"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"parallel_tool_calls":true,"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"],"type":"response.create"}
-POST http://<codex>/backend-api/codex/responses
+POST https://chatgpt.com/backend-api/codex/responses
 accept: */*
 authorization: Bearer <codex>
 chatgpt-account-id: account
 content-length: 385
 content-type: application/json
-host: <codex>
+host: chatgpt.com
 openai-beta: responses=experimental
 originator: codex_cli_rs
 user-agent: codex-cli
@@ -77,11 +77,11 @@ x-codex-routing-hint: model=gpt-6.2-astra
 {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"rate_limit_error\",\"type\":\"rate_limit_error\",\"message\":\"Too many requests\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
 
 == openai-codex/codex gpt-6.2-astra Quota ==
-GET ws://<codex>/backend-api/codex/responses
+GET wss://chatgpt.com/backend-api/codex/responses
 authorization: Bearer <codex>
 chatgpt-account-id: account
 connection: Upgrade
-host: <codex>
+host: chatgpt.com
 openai-beta: responses_websockets=2026-02-06
 originator: codex_cli_rs
 sec-websocket-key: <nonce>
@@ -90,13 +90,13 @@ upgrade: websocket
 user-agent: codex-cli
 x-codex-routing-hint: model=gpt-6.2-astra
 {"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"parallel_tool_calls":true,"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"],"type":"response.create"}
-POST http://<codex>/backend-api/codex/responses
+POST https://chatgpt.com/backend-api/codex/responses
 accept: */*
 authorization: Bearer <codex>
 chatgpt-account-id: account
 content-length: 385
 content-type: application/json
-host: <codex>
+host: chatgpt.com
 openai-beta: responses=experimental
 originator: codex_cli_rs
 user-agent: codex-cli
@@ -106,11 +106,11 @@ x-codex-routing-hint: model=gpt-6.2-astra
 {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
 
 == openai-codex/codex gpt-6.2-astra Overflow ==
-GET ws://<codex>/backend-api/codex/responses
+GET wss://chatgpt.com/backend-api/codex/responses
 authorization: Bearer <codex>
 chatgpt-account-id: account
 connection: Upgrade
-host: <codex>
+host: chatgpt.com
 openai-beta: responses_websockets=2026-02-06
 originator: codex_cli_rs
 sec-websocket-key: <nonce>
@@ -119,13 +119,13 @@ upgrade: websocket
 user-agent: codex-cli
 x-codex-routing-hint: model=gpt-6.2-astra
 {"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"parallel_tool_calls":true,"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"],"type":"response.create"}
-POST http://<codex>/backend-api/codex/responses
+POST https://chatgpt.com/backend-api/codex/responses
 accept: */*
 authorization: Bearer <codex>
 chatgpt-account-id: account
 content-length: 385
 content-type: application/json
-host: <codex>
+host: chatgpt.com
 openai-beta: responses=experimental
 originator: codex_cli_rs
 user-agent: codex-cli
@@ -135,11 +135,11 @@ x-codex-routing-hint: model=gpt-6.2-astra
 {"kind":"ContextOverflow","message":"request exceeds the model context window","detail":"{\"error\":{\"code\":\"context_length_exceeded\",\"type\":\"context_length_exceeded\",\"message\":\"This model's maximum context length is 100 tokens\"}}","retryable":false,"retry_after":null,"status":null}
 
 == openai-codex/codex gpt-6.2-astra Unavailable ==
-GET ws://<codex>/backend-api/codex/responses
+GET wss://chatgpt.com/backend-api/codex/responses
 authorization: Bearer <codex>
 chatgpt-account-id: account
 connection: Upgrade
-host: <codex>
+host: chatgpt.com
 openai-beta: responses_websockets=2026-02-06
 originator: codex_cli_rs
 sec-websocket-key: <nonce>
@@ -148,13 +148,13 @@ upgrade: websocket
 user-agent: codex-cli
 x-codex-routing-hint: model=gpt-6.2-astra
 {"model":"gpt-6.2-astra","store":false,"stream":true,"instructions":"","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system"}]},{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"parallel_tool_calls":true,"prompt_cache_key":"rho:session","reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"],"type":"response.create"}
-POST http://<codex>/backend-api/codex/responses
+POST https://chatgpt.com/backend-api/codex/responses
 accept: */*
 authorization: Bearer <codex>
 chatgpt-account-id: account
 content-length: 385
 content-type: application/json
-host: <codex>
+host: chatgpt.com
 openai-beta: responses=experimental
 originator: codex_cli_rs
 user-agent: codex-cli
@@ -164,11 +164,11 @@ x-codex-routing-hint: model=gpt-6.2-astra
 {"kind":"Unavailable","message":"HTTP 503","detail":"{\"error\":{\"code\":\"server_error\",\"type\":\"server_error\",\"message\":\"Unavailable\"}}","retryable":true,"retry_after":null,"status":503}
 
 == openai-codex/codex gpt-6.2-astra Long ==
-GET ws://<codex>/backend-api/codex/responses
+GET wss://chatgpt.com/backend-api/codex/responses
 authorization: Bearer <codex>
 chatgpt-account-id: account
 connection: Upgrade
-host: <codex>
+host: chatgpt.com
 openai-beta: responses_websockets=2026-02-06
 originator: codex_cli_rs
 sec-websocket-key: <nonce>
@@ -184,11 +184,11 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 {"assistant":[{"Text":"hello"}]}
 
 == openai-codex/codex gpt-6.2-astra Tools ==
-GET ws://<codex>/backend-api/codex/responses
+GET wss://chatgpt.com/backend-api/codex/responses
 authorization: Bearer <codex>
 chatgpt-account-id: account
 connection: Upgrade
-host: <codex>
+host: chatgpt.com
 openai-beta: responses_websockets=2026-02-06
 originator: codex_cli_rs
 sec-websocket-key: <nonce>
@@ -204,11 +204,11 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 {"assistant":[{"Text":"hello"}]}
 
 == openai-codex/codex gpt-6.2-astra Picture ==
-GET ws://<codex>/backend-api/codex/responses
+GET wss://chatgpt.com/backend-api/codex/responses
 authorization: Bearer <codex>
 chatgpt-account-id: account
 connection: Upgrade
-host: <codex>
+host: chatgpt.com
 openai-beta: responses_websockets=2026-02-06
 originator: codex_cli_rs
 sec-websocket-key: <nonce>
@@ -224,11 +224,11 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 {"assistant":[{"Text":"hello"}]}
 
 == openai-codex/codex gpt-6.2-astra Parallel ==
-GET ws://<codex>/backend-api/codex/responses
+GET wss://chatgpt.com/backend-api/codex/responses
 authorization: Bearer <codex>
 chatgpt-account-id: account
 connection: Upgrade
-host: <codex>
+host: chatgpt.com
 openai-beta: responses_websockets=2026-02-06
 originator: codex_cli_rs
 sec-websocket-key: <nonce>
@@ -246,11 +246,11 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 {"assistant":[{"Text":"hello"},{"ToolCall":{"id":"call_0","name":"read","arguments":{"n":0}}},{"ToolCall":{"id":"call_1","name":"read","arguments":{"n":1}}}]}
 
 == openai-codex/codex gpt-6.2-astra Cut ==
-GET ws://<codex>/backend-api/codex/responses
+GET wss://chatgpt.com/backend-api/codex/responses
 authorization: Bearer <codex>
 chatgpt-account-id: account
 connection: Upgrade
-host: <codex>
+host: chatgpt.com
 openai-beta: responses_websockets=2026-02-06
 originator: codex_cli_rs
 sec-websocket-key: <nonce>
@@ -264,13 +264,13 @@ Model(OutputDelta("hello"))
 {"kind":"InvalidResponse","message":"provider stream failed after emitting output","detail":"websocket closed before response.completed","retryable":true,"retry_after":null,"status":null}
 
 == openai-codex/codex gpt-6.2-astra Compact ==
-POST http://<codex>/backend-api/codex/responses
+POST https://chatgpt.com/backend-api/codex/responses
 accept: */*
 authorization: Bearer <codex>
 chatgpt-account-id: account
 content-length: 385
 content-type: application/json
-host: <codex>
+host: chatgpt.com
 openai-beta: responses=experimental
 originator: codex_cli_rs
 user-agent: codex-cli
