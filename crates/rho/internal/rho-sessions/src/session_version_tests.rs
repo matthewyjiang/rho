@@ -162,6 +162,22 @@ fn saves_follow_the_display_row_format_of_the_file_header() {
             .save_snapshot(&next, &[Message::assistant_text("next")])
             .unwrap();
 
+        let written = fs::read_to_string(session.path()).unwrap();
+        let (past, appended) = written.split_at(fixture.len());
+        let mut expected = fixture.to_owned();
+        let digit = expected.find("\"version\":").unwrap() + "\"version\":".len();
+        expected.replace_range(digit..digit + 1, "8");
+        pretty_assertions::assert_eq!(past, expected);
+        // A streaming reader could already have read the previous header.
+        for header in [fixture, past] {
+            let input = format!("{header}{appended}");
+            let tree = tree::SessionTree::read(input.as_bytes(), Some(id), |_| Ok(())).unwrap();
+            pretty_assertions::assert_eq!(
+                tree.active_state().unwrap().snapshot.as_ref(),
+                Some(&next)
+            );
+        }
+
         let Some(SessionEntry::Node { node }) = read_entries(session.path()).unwrap().pop() else {
             panic!("save appends a node");
         };

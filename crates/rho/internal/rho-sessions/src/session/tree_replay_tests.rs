@@ -52,6 +52,7 @@ fn replay_validates_every_delta_even_when_revision_is_unchanged() {
         .collect();
     let original = lines.last().unwrap().clone();
     let cases = [
+        ("metadata", Value::Null),
         ("metadata", json!({"context": "changed"})),
         ("prompt_cache_key", json!("changed-key")),
         (
