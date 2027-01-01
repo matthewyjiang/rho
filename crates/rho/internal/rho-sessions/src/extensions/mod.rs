@@ -53,6 +53,12 @@ fn stamp(path: &Path) -> Result<Stamp> {
     Ok((info.modified()?, info.len()))
 }
 
+enum Issue {
+    Changed,
+    Skipped(anyhow::Error),
+    Log(anyhow::Error),
+}
+
 impl Source {
     fn shared(entry: Entry) -> Arc<Self> {
         static FILES: LazyLock<Mutex<Sources>> = LazyLock::new(Default::default);
@@ -105,12 +111,13 @@ impl Source {
         Ok(current.as_ref().and_then(|version| version.script.clone()))
     }
 
-    fn warn(&self, notices: &Mutex<Vec<String>>, error: Option<anyhow::Error>) {
+    fn warn(&self, notices: &Mutex<Vec<String>>, issue: Issue) {
         self.warned.call_once(|| {
             let id = self.entry.id.escape_debug();
-            let message = match error {
-                Some(error) => format!("extension {id} skipped: {}", error.to_string().escape_debug()),
-                None => format!("extension {id} is off because it changed since you enabled it; run `rho extensions enable {id}` to review it"),
+            let message = match issue {
+                Issue::Log(error) => format!("extension {id} could not write log: {}", error.to_string().escape_debug()),
+                Issue::Skipped(error) => format!("extension {id} skipped: {}", error.to_string().escape_debug()),
+                Issue::Changed => format!("extension {id} is off because it changed since you enabled it; run `rho extensions enable {id}` to review it"),
             };
             notices.lock().unwrap().push(message);
         });
@@ -196,7 +203,7 @@ impl CommandHooks for Extensions {
                     let change = script.invoke(
                         input, &command, /*changed*/ false, /*result*/ None, deadline,
                     )?;
-                    Ok(Some((script, change)))
+                    Ok(Some((script, change.text)))
                 })
                 .await;
                 match result {
@@ -211,8 +218,8 @@ impl CommandHooks for Extensions {
                             changed,
                         });
                     }
-                    Ok(None) => source.warn(&completion.notices, None),
-                    Err(error) => source.warn(&completion.notices, Some(error)),
+                    Ok(None) => source.warn(&completion.notices, Issue::Changed),
+                    Err(error) => source.warn(&completion.notices, Issue::Skipped(error)),
                 }
             }
             CommandPlan::new(completion.text.clone(), Box::new(completion))
@@ -234,9 +241,13 @@ impl AfterCommand for Completion {
                 })
                 .await
                 {
-                    Ok(Some(note)) => notes.push(note),
-                    Ok(None) => {}
-                    Err(error) => pin.source.warn(&self.notices, Some(error)),
+                    Ok(reply) => {
+                        notes.extend(reply.text);
+                        if let Some(error) = reply.log_error {
+                            pin.source.warn(&self.notices, Issue::Log(error));
+                        }
+                    }
+                    Err(error) => pin.source.warn(&self.notices, Issue::Skipped(error)),
                 }
             }
             notes

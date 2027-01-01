@@ -422,7 +422,7 @@ exit 3
     let (notice, text) = output.content().split_once('\n').unwrap();
     assert!(notice.contains("RTK_DISABLED=1;"));
     let projects = home.join("projects");
-    let project = fs::read_dir(projects)
+    let project = fs::read_dir(&projects)
         .unwrap()
         .next()
         .unwrap()
@@ -455,6 +455,15 @@ exit 3
             .stdout(),
         "original"
     );
+    // The rewrite already happened even if the discovery log becomes unwritable.
+    fs::rename(&projects, home.join("saved-projects")).unwrap();
+    fs::write(&projects, "not a directory").unwrap();
+    let output = invoke(command).await.unwrap();
+    assert_eq!(
+        output.content().split_once('\n').map(|(note, _)| note),
+        Some(notice)
+    );
+    assert_eq!(output.presentation().presentation_notices().len(), 1);
     set_enabled(entry, /*enabled*/ false).unwrap();
     assert_eq!(
         invoke(command)
