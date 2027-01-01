@@ -1,4 +1,4 @@
-//! A pane with a title, an action, a field, and a scrolling body.
+//! A docked pane with a header, optional field, footer and scrolling body.
 use crate::Hits;
 use ratatui::{
     layout::{Constraint, Layout, Margin, Position, Rect},
@@ -11,7 +11,6 @@ use ratatui::{
 pub struct Pane {
     pub body: Rect,
     header: Rect,
-    field: Rect,
     pointer: Option<Position>,
 }
 
@@ -26,6 +25,8 @@ impl Pane {
         frame.render_widget(Clear, area);
         let border = if frame.area() == area {
             Borders::NONE
+        } else if area.right() == frame.area().right() {
+            Borders::LEFT
         } else {
             Borders::RIGHT
         };
@@ -35,17 +36,12 @@ impl Pane {
             .style(surface);
         let body = block.inner(area).inner(Margin::new(1, 1));
         frame.render_widget(block, area);
-        let [header, field, body] = Layout::vertical([
-            Constraint::Length(2),
-            Constraint::Length(2),
-            Constraint::Fill(1),
-        ])
-        .areas(body);
+        let [header, body] =
+            Layout::vertical([Constraint::Length(2), Constraint::Fill(1)]).areas(body);
         Self {
             body,
             pointer,
             header,
-            field,
         }
     }
 
@@ -53,12 +49,21 @@ impl Pane {
         &mut self,
         frame: &mut Frame<'_>,
         title: Span<'_>,
-        mut button: Span<'_>,
+        button: Span<'_>,
         target: Option<(&mut Hits<T>, T)>,
     ) {
-        let Some(row) = self.header.rows().next() else {
-            return;
-        };
+        if let Some(row) = self.action(frame, button, target) {
+            frame.render_widget(title, row);
+        }
+    }
+
+    pub fn action<T>(
+        &self,
+        frame: &mut Frame<'_>,
+        mut button: Span<'_>,
+        target: Option<(&mut Hits<T>, T)>,
+    ) -> Option<Rect> {
+        let row = self.header.rows().next()?;
         let row = row.inner(Margin::new(1, 0));
         let width = button.width().min(usize::from(row.width)) as u16;
         let action = Rect::new(row.right() - width, row.y, width, row.height);
@@ -69,13 +74,50 @@ impl Pane {
             }
         }
         frame.render_widget(button, action);
-        frame.render_widget(
-            title,
-            Rect {
-                width: row.width.saturating_sub(width + 1),
-                ..row
-            },
-        );
+        Some(Rect {
+            width: row.width.saturating_sub(width + 1),
+            ..row
+        })
+    }
+
+    /// Whole tabs only. When there is too little room, keep the selected one
+    /// visible and use the same rectangles for paint, hover and clicks.
+    pub fn tabs<T: Copy + Eq>(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        tabs: &[(T, Span<'_>)],
+        selected: T,
+        hits: &mut Hits<T>,
+    ) {
+        let Some(active) = tabs.iter().position(|(id, _)| *id == selected) else {
+            return;
+        };
+        let mut start = active;
+        let mut used = tabs[active].1.width() + 2;
+        while start > 0 {
+            used += tabs[start - 1].1.width() + 3;
+            if used > usize::from(area.width) {
+                break;
+            }
+            start -= 1;
+        }
+        let mut x = area.x;
+        for (id, label) in &tabs[start..] {
+            let width = label.width() + 2;
+            if width > usize::from(area.right().saturating_sub(x)) {
+                break;
+            }
+            let rect = Rect::new(x, area.y, width as u16, 1);
+            let mut style = label.style;
+            if self.pointer.is_some_and(|p| rect.contains(p)) && *id != selected {
+                style = style.add_modifier(Modifier::UNDERLINED);
+            }
+            hits.push(rect, *id);
+            frame.render_widget(Block::new().style(style), rect);
+            frame.render_widget(label.clone().style(style), rect.inner(Margin::new(1, 0)));
+            x = rect.right().saturating_add(1);
+        }
     }
 
     pub fn field<T>(
@@ -85,7 +127,10 @@ impl Pane {
         caret: Option<usize>,
         target: Option<(&mut Hits<T>, T)>,
     ) {
-        let Some(row) = self.field.rows().next() else {
+        let [field, body] =
+            Layout::vertical([Constraint::Length(2), Constraint::Fill(1)]).areas(self.body);
+        self.body = body;
+        let Some(row) = field.rows().next() else {
             return;
         };
         if let Some((hits, key)) = target {
