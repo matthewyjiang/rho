@@ -13,7 +13,7 @@ async fn extension_inventory(
     work: impl FnOnce() -> anyhow::Result<ExtensionsListResponse> + Send + 'static,
 ) -> Result<ExtensionsListResponse, RpcError> {
     rho_sessions::blocking::host_work(move || {
-        let inventory = work().map_err(|error| {
+        let mut inventory = work().map_err(|error| {
             let code = if error.is::<std::io::Error>() {
                 rho_protocol::ErrorCode::InternalError
             } else {
@@ -21,6 +21,9 @@ async fn extension_inventory(
             };
             RpcError::new(code, error.to_string())
         })?;
+        for entry in &mut inventory.entries {
+            entry.path = entry.path.as_deref().map(text_file::shown);
+        }
         text_file::fitting(inventory, || "the extensions".to_owned())
     })
     .await?

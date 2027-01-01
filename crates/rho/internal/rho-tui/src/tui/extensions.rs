@@ -36,9 +36,9 @@ impl Change {
 
     fn verb(&self) -> &'static str {
         if self.params.enabled {
-            "enable"
+            "turn on"
         } else {
-            "disable"
+            "turn off"
         }
     }
 }
@@ -111,8 +111,8 @@ impl App {
         }
         let loading = match request {
             Request::List(_) => "Loading extensions…",
-            Request::Set(change) if change.params.enabled => "Enabling…",
-            Request::Set(_) => "Disabling…",
+            Request::Set(change) if change.params.enabled => "Turning on…",
+            Request::Set(_) => "Turning off…",
         };
         self.input_ui.set_composer(ComposerMode::Picker(
             UiPicker::extensions("Extensions", Vec::new(), Page::Pending(ticket))
@@ -145,12 +145,8 @@ impl App {
                 pages::list(params.workspace, response.entries)
             }
             Request::Set(change) => {
-                let state = if change.params.enabled {
-                    "enabled"
-                } else {
-                    "disabled"
-                };
-                self.set_status(format!("extension {} {state}", change.name));
+                let state = if change.params.enabled { "on" } else { "off" };
+                self.set_status(format!("extension {} is {state}", change.name));
                 if !open {
                     return;
                 }

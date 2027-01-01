@@ -12,13 +12,21 @@ use rho_protocol::{
 use std::path::Path;
 
 fn entries(workspace: Option<&Path>) -> Result<Vec<Entry>> {
+    let home = rho_other_agents::paths::rho_dir()?;
     if let Some(path) = workspace {
         ensure!(
-            path.is_absolute() && path.is_dir(),
+            path.is_absolute(),
             "expected an absolute workspace directory"
         );
+        if path.try_exists()? {
+            ensure!(path.is_dir(), "expected an absolute workspace directory");
+        } else {
+            // A resumed session can outlive its worktree. Never resolve a
+            // missing directory to a surviving ancestor's project.
+            return inventory::inspect(&home, /*cwd*/ None);
+        }
     }
-    inventory::inspect(&rho_other_agents::paths::rho_dir()?, workspace)
+    inventory::inspect(&home, workspace)
 }
 
 pub fn list(workspace: Option<&Path>) -> Result<ExtensionsListResponse> {

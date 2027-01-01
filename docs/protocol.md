@@ -2112,7 +2112,7 @@ It returns no secret: no token's secret or hash, and of a webhook's URL only its
 
 ### Command extensions
 
-Both calls act on the connected daemon. Omit `workspace` for user extensions only or pass an absolute directory on that machine to include its project's extensions. A frontend connected to another machine uses that machine's paths and grants. A linked job reference does not redirect the call.
+Both calls act on the connected daemon. Omit `workspace` for user extensions only or pass an absolute directory on that machine to include its project's extensions. If the directory no longer exists, only user entries are available. A frontend connected to another machine uses that machine's paths and grants. A linked job reference does not redirect the call.
 
 `rho/extensions/list` returns `entries` in command order. Each has a scoped `id` (`project/demo` or `user/demo`), unambiguous `display_name`, `origin`, optional resolved `path`, `pending` folders, `status` and, when readable, a `definition` and opaque `revision`. `definition` contains `name`, `description`, `version`, `api`, `runs` and `writes`. Only `status.kind = "enabled"` means approved. `permissions_changed` includes the previously approved `runs` and `writes`; `invalid` carries `error` and `has_grant`.
 

@@ -227,8 +227,7 @@ async fn approvals_are_scoped_to_the_review_and_leave_config_alone() {
     }
 }
 
-// Covers: losing a project directory
-// must not make user approvals inaccessible through the daemon.
+// Covers: losing a project directory must not hide user approvals.
 // Owner: extension inventory on the wire.
 #[tokio::test]
 async fn user_inventory_survives_a_missing_workspace() {

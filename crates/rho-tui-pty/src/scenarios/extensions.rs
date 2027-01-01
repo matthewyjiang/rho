@@ -84,7 +84,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Key(Key::Down),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "extension build enabled",
+            text: "extension build is on",
             timeout: SETTLE,
         },
         Step::Key(Key::Esc),
@@ -118,7 +118,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Key(Key::Char('y')),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "extension build disabled",
+            text: "extension build is off",
             timeout: SETTLE,
         },
         Step::AssertTextGone("(was: cargo)"),
