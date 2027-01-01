@@ -80,14 +80,6 @@ pub struct Skill {
     pub contents: String,
 }
 
-const BUILTIN_SKILLS: &[&str] = &[
-    include_str!("builtin_skills/rho-config/SKILL.md"),
-    include_str!("builtin_skills/rho-extension-authoring/SKILL.md"),
-    include_str!("builtin_skills/rho-agent-creator/SKILL.md"),
-    include_str!("builtin_skills/rho-init/SKILL.md"),
-    include_str!("builtin_skills/rho-workflow-authoring/SKILL.md"),
-];
-
 /// The skills of `cwd`'s workspace and the user's. Project plugins' are
 /// included only under `trust`'s plugin trust.
 pub fn discover(cwd: &Path, trust: ProjectTrusts) -> Vec<Skill> {
@@ -114,21 +106,19 @@ pub(crate) fn discover_with_plugin_skills(
 }
 
 fn builtin_skills() -> Vec<Skill> {
-    BUILTIN_SKILLS
-        .iter()
-        .map(|contents| read_builtin_skill(contents).expect("embedded skills must be valid"))
-        .collect()
-}
-
-fn read_builtin_skill(contents: &str) -> anyhow::Result<Skill> {
-    let mut skill = parse_skill(contents, SkillSource::BuiltIn, None)?;
-    if skill.name == "rho-extension-authoring" {
-        let (_, reference) = include_str!("../../../../../docs/integrations/extensions.md")
-            .split_once("<!-- extension-authoring -->")
-            .expect("extension authoring reference in docs");
-        skill.contents.push_str(reference);
-    }
-    Ok(skill)
+    [
+        include_str!("builtin_skills/rho-config/SKILL.md"),
+        crate::extensions::AUTHORING_SKILL.as_str(),
+        include_str!("builtin_skills/rho-agent-creator/SKILL.md"),
+        include_str!("builtin_skills/rho-init/SKILL.md"),
+        include_str!("builtin_skills/rho-workflow-authoring/SKILL.md"),
+    ]
+    .into_iter()
+    .map(|contents| {
+        parse_skill(contents, SkillSource::BuiltIn, /*skill_path*/ None)
+            .expect("embedded skills must be valid")
+    })
+    .collect()
 }
 
 /// The SKILL.md instructions the model sees: the document after its YAML

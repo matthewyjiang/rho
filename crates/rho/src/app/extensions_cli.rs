@@ -22,7 +22,8 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
             command,
             failed,
         } => {
-            let result = rho_tools::CommandResult::exited(/*output_bytes*/ 0, *failed);
+            let result =
+                rho_tools::CommandResult::exited(/*output_bytes*/ 0, /*failed*/ *failed);
             let sample = check(file, command.clone(), result).await?;
             writeln!(out, "{}", serde_json::to_string(&sample)?)?;
         }

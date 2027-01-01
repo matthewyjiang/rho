@@ -27,6 +27,17 @@ use std::{
     time::Instant,
 };
 
+pub(crate) static AUTHORING_SKILL: LazyLock<String> = LazyLock::new(|| {
+    let (_, reference) = include_str!("../../../../../../docs/integrations/extensions.md")
+        .split_once("<!-- extension-authoring -->")
+        .expect("extension authoring reference in docs");
+    [
+        include_str!("../builtin_skills/rho-extension-authoring/SKILL.md"),
+        reference,
+    ]
+    .concat()
+});
+
 pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Option<Arc<dyn CommandHooks>> {
     let home = rho_other_agents::paths::rho_dir().ok()?;
     match inventory::active(&home, cwd) {
