@@ -185,7 +185,7 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
         config,
         config_repository,
         first_run,
-        picked_provider,
+        discovered_provider,
         cwd,
         automation_prompt,
         output_file,
@@ -240,7 +240,7 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
         config,
         config_repository,
         first_run,
-        picked_provider,
+        discovered_provider,
         cwd,
         bound_agent,
         bound_reasoning_source,
@@ -464,7 +464,7 @@ struct PreparedStartup {
     config: rho_sessions::config::Config,
     config_repository: ConfigRepository,
     first_run: Option<SetupEntry>,
-    picked_provider: Option<String>,
+    discovered_provider: Option<String>,
     cwd: std::path::PathBuf,
     automation_prompt: Option<String>,
     output_file: Option<std::path::PathBuf>,
@@ -563,7 +563,7 @@ async fn prepare_startup(mut cli: Cli) -> anyhow::Result<Option<PreparedStartup>
     }
     let provider_refresh = cli_config::refresh_model_cache(&cli, &config, &store).await?;
     let permission_mode_before_override = config.permission_mode;
-    let (config_changed, picked_provider) =
+    let (config_changed, discovered_provider) =
         match cli_config::apply_overrides(&mut config, &cli, &store) {
             Err(error)
                 if error.is::<cli_config::ModelChoices>()
@@ -585,9 +585,15 @@ async fn prepare_startup(mut cli: Cli) -> anyhow::Result<Option<PreparedStartup>
                     return Ok(None);
                 };
                 cli.model = Some(choices.models[index].clone());
+                let discovered = match &provider_refresh {
+                    settlement::ProviderRefreshStatus::Attempted { provider } => {
+                        (provider == &choices.provider).then_some(choices.provider)
+                    }
+                    settlement::ProviderRefreshStatus::NotAttempted => None,
+                };
                 (
                     cli_config::apply_overrides(&mut config, &cli, &store)?,
-                    Some(choices.provider),
+                    discovered,
                 )
             }
             result => (result?, None),
@@ -649,7 +655,7 @@ async fn prepare_startup(mut cli: Cli) -> anyhow::Result<Option<PreparedStartup>
         config,
         config_repository,
         first_run,
-        picked_provider,
+        discovered_provider,
         cwd,
         automation_prompt,
         output_file,
@@ -713,7 +719,7 @@ struct InteractiveStartup<'a> {
     config: rho_sessions::config::Config,
     config_repository: ConfigRepository,
     first_run: Option<SetupEntry>,
-    picked_provider: Option<String>,
+    discovered_provider: Option<String>,
     cwd: std::path::PathBuf,
     bound_agent: rho_sessions::app::agent_binding::BoundAgent,
     bound_reasoning_source: rho_providers::model::ReasoningRequestSource,
@@ -728,8 +734,9 @@ async fn run_interactive_startup(startup: InteractiveStartup<'_>) -> anyhow::Res
         .check_for_updates
         .then(|| tokio::spawn(update::update_notice(env!("CARGO_PKG_VERSION"))));
     let mut background_hosts = startup.config.providers.clone();
-    // The launch picker already used this host's fresh list.
-    if let Some(provider) = startup.picked_provider {
+    // Skip only a duplicate fetch. On cache hits the normal background
+    // refresh can still pick up an address change under the same name.
+    if let Some(provider) = startup.discovered_provider {
         background_hosts.take_discovery_host(&provider);
     }
     let pending_custom_models = cli_config::spawn_custom_provider_models_refresh(

@@ -810,25 +810,34 @@ fn cli_custom_host_selection_without_auth_prefers_stored_key() {
 // Owner: CLI selection before launch and --save
 #[test]
 fn bare_provider_requires_a_choice_from_the_requested_list() {
-    with_cached_provider_models("openai", vec!["a-first", "other"], || {
-        for (from, from_auth, to, example) in [
-            ("openai-codex", "codex", "openai", "other"),
-            ("openai", "api-key", "openai-codex", "gpt-6.3-astra"),
-            ("openai", "api-key", "xai", "grok-4.7"),
-        ] {
-            let mut cfg = Config::with_model(from, "gpt-5.5", from_auth);
-            let saved = cfg.conversation_model.clone();
-            let cli = Cli::try_parse_from(["rho", "--provider", to, "--save"]).unwrap();
-            let error =
-                apply_overrides(&mut cfg, &cli, &MemoryCredentialStore::default()).unwrap_err();
-            let message = error.to_string();
-            assert!(
-                message.contains("--model") && message.contains(example),
-                "{message}"
-            );
-            assert_eq!(cfg.conversation_model, saved, "{to}");
-        }
-    });
+    with_cached_provider_models(
+        "openai",
+        vec!["@fast", "bad\nrow", "a-first", "vendor/other"],
+        || {
+            for (from, from_auth, to, example) in [
+                ("openai-codex", "codex", "openai", "vendor/other"),
+                ("openai", "api-key", "openai-codex", "gpt-6.3-astra"),
+                ("openai", "api-key", "xai", "grok-4.7"),
+            ] {
+                let mut cfg = Config::with_model(from, "gpt-5.5", from_auth);
+                let saved = cfg.conversation_model.clone();
+                let cli = Cli::try_parse_from(["rho", "--provider", to, "--save"]).unwrap();
+                let error =
+                    apply_overrides(&mut cfg, &cli, &MemoryCredentialStore::default()).unwrap_err();
+                let choices = error.downcast_ref::<super::ModelChoices>().unwrap();
+                assert_eq!(choices.provider, to);
+                if to == "openai" {
+                    assert_eq!(choices.models, ["a-first", "vendor/other"]);
+                }
+                let message = error.to_string();
+                assert!(
+                    message.contains("--model") && message.contains(example),
+                    "{message}"
+                );
+                assert_eq!(cfg.conversation_model, saved, "{to}");
+            }
+        },
+    );
 }
 
 // Covers: a configured auth with no credentials must not beat another mode of

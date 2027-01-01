@@ -530,13 +530,7 @@ pub(super) struct ModelChoices {
 
 impl std::fmt::Display for ModelChoices {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let examples = self
-            .models
-            .iter()
-            .take(3)
-            .map(|id| id.escape_debug().to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let examples = self.models[..self.models.len().min(3)].join(", ");
         write!(
             f,
             "{} needs a model; add --model MODEL, such as {examples}",
@@ -581,11 +575,15 @@ fn apply_provider_override(
             && (profile.provider.model_source == ProviderModelSource::StaticCatalog
                 || profile.provider.default_model != Some(model.as_str()))
         {
-            let models = catalog::locally_known_models()
-                .into_iter()
-                .filter(|entry| entry.provider == provider)
-                .map(|entry| entry.model)
-                .collect();
+            let models: Vec<_> =
+                catalog::available_models_for_auths(&[profile.auth_id().to_owned()])
+                    .into_iter()
+                    .filter(|entry| entry.provider == provider)
+                    .map(|entry| entry.model)
+                    // Both --model and the saved config interpret a leading @ as an alias.
+                    .filter(|id| !id.starts_with('@') && !id.contains(char::is_control))
+                    .collect();
+            anyhow::ensure!(!models.is_empty(), "{provider} lists no usable model names");
             return Err(ModelChoices {
                 provider: provider.to_owned(),
                 models,
