@@ -11,7 +11,8 @@
 //! In a session another runtime's agent runs, a command of the agent's
 //! leaves its context too (see `acp_turns`). That session keeps it in its
 //! folder, so an unload or a restart loses none, also once it moved to Rho's
-//! loop.
+//! loop. A session that moves to an agent takes what it holds along there
+//! ([`LoadedSession::keep_held_context_in`]).
 
 use std::{
     path::{Path, PathBuf},
@@ -23,7 +24,7 @@ use rho_sessions::app::prompt_content::PromptContext;
 
 /// Where in the folder of a session another runtime's agent runs its context
 /// is kept.
-const HELD_CONTEXT_FILE: &str = "held-context.json";
+pub(super) const HELD_CONTEXT_FILE: &str = "held-context.json";
 
 /// The context a session holds for its next model turn.
 #[derive(Default)]
@@ -165,6 +166,24 @@ fn remove(file: &Path) -> std::io::Result<()> {
 }
 
 impl LoadedSession {
+    /// Moves the context the session holds in memory to its folder
+    /// `artifacts`, for the agent it is handed to. It holds it there too if
+    /// it stays on Rho's loop after all, so one turn sends it either way.
+    pub(super) fn keep_held_context_in(&self, artifacts: &Path) -> anyhow::Result<()> {
+        let mut held = self.lock_held_context();
+        if held.context.is_empty() {
+            return Ok(());
+        }
+        let file = artifacts.join(HELD_CONTEXT_FILE);
+        rho_other_agents::subagent::ensure_private_directory(artifacts)?;
+        write(&file, &held.context.clone().after(read(&file)?))?;
+        *held = HeldContext {
+            context: PromptContext::default(),
+            file: Some(file),
+        };
+        Ok(())
+    }
+
     fn lock_held_context(&self) -> std::sync::MutexGuard<'_, HeldContext> {
         self.held_context
             .lock()

@@ -8,7 +8,10 @@ use std::path::Path;
 use rho_protocol as wire;
 use rho_sdk::{model::ModelIdentity, ReasoningLevel};
 
-use super::{super::LoadedSession, unsent::UnsentPrompt};
+use super::{
+    super::{held_context::HELD_CONTEXT_FILE, LoadedSession},
+    unsent::UnsentPrompt,
+};
 use rho_other_agents::{
     agent_runtime::AgentRuntime,
     claude_runtime::models::EFFORT_CONFIG_ID,
@@ -54,13 +57,20 @@ struct AgentSettings {
 /// instead of starting from the summary, so it moves to the first free
 /// `agent-<n>` beside it, which nothing else touches: its journal is the only
 /// record of all that agent showed. A folder without a journal is no such
-/// record, and goes. Run before the handoff's node is saved, and again by a
+/// record, and goes. The context that waits for the next model turn stays in
+/// the folder, for the agent's first. Run before the handoff's node is saved, and again by a
 /// switch run again after a restart, it leaves the same folder.
 pub(in crate::app::daemon_host::sessions) fn reset(
     artifacts: &Path,
     agent: &ExternalAgent,
     unanswered: Option<&CliPrompt>,
 ) -> anyhow::Result<()> {
+    let held = artifacts.join(HELD_CONTEXT_FILE);
+    let context = match std::fs::read(&held) {
+        Ok(context) => Some(context),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => anyhow::bail!("could not read {}: {error}", held.display()),
+    };
     let cleared = match artifacts.join(ATTACHMENT_FILE_NAME).exists() {
         true => set_aside(artifacts),
         false => std::fs::remove_dir_all(artifacts),
@@ -71,6 +81,10 @@ pub(in crate::app::daemon_host::sessions) fn reset(
         Err(error) => anyhow::bail!("could not clear {}: {error}", artifacts.display()),
     }
     write(artifacts, agent)?;
+    if let Some(context) = context {
+        rho_atomic_file::write_bytes_atomically(&held, &context)
+            .map_err(|error| anyhow::anyhow!("could not save {}: {error}", held.display()))?;
+    }
     if let Some(prompt) = unanswered {
         UnsentPrompt::in_folder(artifacts).keep(prompt)?;
     }

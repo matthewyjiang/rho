@@ -221,7 +221,9 @@ impl Sessions {
         let unanswered = runtime
             .unanswered_prompt()
             .and_then(|prompt| CliPrompt::from_user_input(&prompt).ok());
+        let holder = Arc::clone(session);
         super::store::store_blocking("ready the agent's folder", move || {
+            holder.keep_held_context_in(&agents)?;
             settings::reset(&agents, &agent, unanswered.as_ref())
         })
         .await?;
