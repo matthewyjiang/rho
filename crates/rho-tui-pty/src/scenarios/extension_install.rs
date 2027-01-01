@@ -46,7 +46,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Extension to add",
+            text: "Add: rtk",
             timeout: SETTLE,
         },
         Step::TypeIntoField("./build.star"),
@@ -72,7 +72,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Add Build?",
+            text: "Add build?",
             timeout: SETTLE,
         },
         Step::AssertText("Stays off until"),
@@ -91,7 +91,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Add Build?",
+            text: "Add build?",
             timeout: SETTLE,
         },
         Step::Phase("installed"),
@@ -114,7 +114,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Key(Key::Down),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Remove Build?",
+            text: "Remove build?",
             timeout: SETTLE,
         },
         Step::AssertText("Settings are kept."),
@@ -132,7 +132,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Remove Build?",
+            text: "Remove build?",
             timeout: SETTLE,
         },
         Step::Phase("removed"),

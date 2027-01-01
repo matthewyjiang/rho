@@ -50,7 +50,7 @@ impl App {
             Input::Source { workspace, project },
             "Add extension".into(),
             String::new(),
-            "Extension to add: rtk, owner/repo, Git URL or ./my-extension.star".into(),
+            "Add: rtk, owner/repo, Git URL, ./file.star".into(),
             /*hint*/ None,
         ));
     }
@@ -155,7 +155,13 @@ fn review(
     preview: ExtensionReview,
 ) -> UiPicker {
     let definition = preview.definition;
-    let name = definition.name.escape_debug().to_string();
+    let name = preview
+        .id
+        .rsplit('/')
+        .next()
+        .unwrap_or(&preview.id)
+        .escape_debug()
+        .to_string();
     let apply = Box::new(Apply {
         params: ExtensionsApplyParams::new(params, preview.revision),
         id: preview.id,
