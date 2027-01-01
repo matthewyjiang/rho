@@ -212,7 +212,7 @@ impl Method for SessionAnswerQueried {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+/// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
 pub struct SessionAttachQueried;
 
 impl Method for SessionAttachQueried {
@@ -227,7 +227,7 @@ impl Method for SessionAttachQueried {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+/// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
 pub struct SessionObserveQueried;
 
 impl Method for SessionObserveQueried {

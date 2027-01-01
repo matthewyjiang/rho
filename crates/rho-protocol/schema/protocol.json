@@ -23340,7 +23340,7 @@
       "type": "object"
     },
     "SessionAttachAnswer": {
-      "description": "What a [`super::SESSION_ATTACH`] or [`super::SESSION_OBSERVE`] answer\ncarries: [`SessionAttachResponse`], flat, and what that struct cannot take\nin a protocol minor. A client that reads only [`SessionAttachResponse`]\nignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachResponse` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes both methods' result as this type.",
+      "description": "What a [`super::SESSION_ATTACH`] or [`super::SESSION_OBSERVE`] answer\ncarries: [`SessionAttachResponse`], flat, and what that struct cannot take\nin a protocol minor. A client that reads only [`SessionAttachResponse`]\nignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachResponse` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes both methods' result as this type.",
       "properties": {
         "background": {
           "description": "The session's background work when the attachment began; a later\n[`super::SessionEvent::Background`] replaces it.",
@@ -23461,7 +23461,7 @@
       "type": "object"
     },
     "SessionAttachQuery": {
-      "description": "What [`super::SESSION_ATTACH`] reads: [`SessionAttachParams`], flat, and\nwhat that struct cannot take in a protocol minor. A daemon that reads\nonly [`SessionAttachParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_ATTACH`] with this type, and a client sends\nit with [`super::SessionAttachQueried`].",
+      "description": "What [`super::SESSION_ATTACH`] reads: [`SessionAttachParams`], flat, and\nwhat that struct cannot take in a protocol minor. A daemon that reads\nonly [`SessionAttachParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_ATTACH`] with this type, and a client sends\nit with [`super::SessionAttachQueried`].",
       "properties": {
         "after": {
           "anyOf": [
@@ -23499,6 +23499,17 @@
         "environment": {
           "$ref": "#/$defs/ClientEnvironment",
           "description": "The environment the session opens with if this attach reopens it\n(#1661): its processes run with it until a prompt brings another.\nA session the daemon has loaded keeps its own."
+        },
+        "known_surfaces": {
+          "description": "IDs of the surfaces this client still has for this session, not every\nsurface it has seen. On a resume the first update to a missing surface\ncarries it whole. An empty list means none; omit to receive updates\nunchanged. Resets and older daemons ignore this field.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -26871,7 +26882,7 @@
       "type": "object"
     },
     "SessionObserveQuery": {
-      "description": "What [`super::SESSION_OBSERVE`] reads: [`SessionObserveParams`], flat,\nwith [`SessionAttachQuery`]'s `after_entry`, `window` and\n`defer_tool_output` beside it. A\nsession observed unloaded has no stream, so it resumes from an entry\nalone, and resets without one.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionObserveParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_OBSERVE`] with this type, and a client sends\nit with [`super::SessionObserveQueried`].",
+      "description": "What [`super::SESSION_OBSERVE`] reads: [`SessionObserveParams`], flat,\nwith [`SessionAttachQuery`]'s `after_entry`, `window`, `known_surfaces` and\n`defer_tool_output` beside it. A\nsession observed unloaded has no stream, so it resumes from an entry\nalone, and resets without one.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionObserveParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_OBSERVE`] with this type, and a client sends\nit with [`super::SessionObserveQueried`].",
       "properties": {
         "after": {
           "anyOf": [
@@ -26905,6 +26916,17 @@
             }
           ],
           "description": "As [`SessionAttachQuery::defer_tool_output`]."
+        },
+        "known_surfaces": {
+          "description": "As [`SessionAttachQuery::known_surfaces`].",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true
         },
         "session": {
           "$ref": "#/$defs/SessionId"

@@ -194,6 +194,7 @@ struct FeedState {
 pub(super) struct ResumeFrom<'a> {
     pub(super) after: Option<&'a Cursor>,
     pub(super) entry: Option<&'a EntryId>,
+    pub(super) known_surfaces: Option<&'a std::collections::BTreeSet<String>>,
     pub(super) window: Option<wire::ReplayWindow>,
     pub(super) deferral: Option<wire::ToolOutputDeferral>,
 }

@@ -226,6 +226,7 @@ fn resumed(
     let replayed = feed.state().replay_from(ResumeFrom {
         after: after.as_ref(),
         entry: entry.as_ref(),
+        known_surfaces: None,
         window: max_bytes.map(wire::ReplayWindow::new),
         deferral: None,
     });

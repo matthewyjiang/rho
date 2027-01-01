@@ -9,7 +9,7 @@
 //! replay ([`OwedSurfaces`]).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -28,6 +28,7 @@ pub struct SavedSurfaces(Arc<[Arc<SavedTurn>]>);
 /// Makes the surfaces of one replay's saved events whole, in order.
 pub struct WholeSurfaces {
     saved: SavedSurfaces,
+    known: BTreeSet<String>,
     /// The first call the replay showed each surface in, by surface.
     first: HashMap<String, FirstCall>,
 }
@@ -39,7 +40,7 @@ struct FirstCall {
     messages: Option<Vec<Value>>,
 }
 
-/// The surfaces an attached client was not shown, as a window cut them off,
+/// The surfaces a window omitted or a resuming client still lacks,
 /// each owed to it whole with the first live call that shows it.
 ///
 /// Empty for any other client, and it only ever empties.
@@ -129,9 +130,10 @@ impl SavedTranscript {
 
     /// The surfaces the session has that no event from the `from`th on
     /// shows, for a client whose replay starts there.
-    pub fn owed_surfaces(&self, from: usize) -> OwedSurfaces {
+    pub fn owed_surfaces(&self, from: usize, known: &BTreeSet<String>) -> OwedSurfaces {
         let owed = self.surfaces.last.iter();
-        let owed = owed.filter(|(_, last)| last.index < from && !last.deleted);
+        let owed =
+            owed.filter(|(id, last)| last.index < from && !last.deleted && !known.contains(*id));
         OwedSurfaces {
             owed: owed.map(|(surface, _)| surface.clone()).collect(),
             running: HashMap::new(),
@@ -187,6 +189,9 @@ impl WholeSurfaces {
     /// goes as it is.
     pub fn complete(&mut self, event: &WireEvent) -> Option<WireEvent> {
         let shown = Shown::of(event)?;
+        if self.known.contains(shown.surface) {
+            return None;
+        }
         let call = &shown.update.id;
         if !self.first.contains_key(shown.surface) {
             let first = FirstCall {
@@ -202,6 +207,10 @@ impl WholeSurfaces {
 }
 
 impl OwedSurfaces {
+    pub fn is_empty(&self) -> bool {
+        self.owed.is_empty() && self.running.is_empty()
+    }
+
     /// `event`, the next of the turn under way that the client's replay
     /// ends with, as [`WholeSurfaces::complete`] sends a saved one.
     pub fn replayed(&mut self, event: &WireEvent, saved: &SavedSurfaces) -> Option<WireEvent> {
@@ -230,7 +239,7 @@ impl OwedSurfaces {
         event: &WireEvent,
         whole: impl FnOnce(&Shown<'_>) -> Option<Vec<Value>>,
     ) -> Option<WireEvent> {
-        if self.owed.is_empty() && self.running.is_empty() {
+        if self.is_empty() {
             return None;
         }
         let WireEvent::ToolCall(update) = event else {
@@ -260,7 +269,13 @@ impl OwedSurfaces {
 impl SavedSurfaces {
     /// For one replay, which starts anywhere in the transcript.
     pub fn replay(&self) -> WholeSurfaces {
+        self.replay_except(BTreeSet::new())
+    }
+
+    /// Keep changes to a surface the client holds, including unsent text.
+    pub fn replay_except(&self, known: BTreeSet<String>) -> WholeSurfaces {
         WholeSurfaces {
+            known,
             saved: self.clone(),
             first: HashMap::new(),
         }

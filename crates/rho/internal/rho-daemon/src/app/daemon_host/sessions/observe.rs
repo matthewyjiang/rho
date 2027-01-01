@@ -40,6 +40,7 @@ impl Sessions {
         let from = ResumeFrom {
             after,
             entry: query.after_entry.as_ref(),
+            known_surfaces: query.known_surfaces.as_ref(),
             window: query.window,
             deferral: query.defer_tool_output,
         };
