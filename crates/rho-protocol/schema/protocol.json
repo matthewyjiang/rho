@@ -23317,6 +23317,10 @@
         "probe_sign_in": {
           "description": "Allow the daemon to run `devin auth status` and `kiro-cli whoami`\nfrom this environment in the background and report their last results\nin [`RuntimeInfo::signed_out`].\nRequires [`ClientCapability::Answer`](super::ClientCapability::Answer).",
           "type": "boolean"
+        },
+        "refresh_path": {
+          "description": "On a missing program, ask the daemon to refresh its machine search path.\nOnly for a person opening the picker or checking again, never a passive\nlist. Requires [`ClientCapability::Answer`](super::ClientCapability::Answer).",
+          "type": "boolean"
         }
       },
       "required": [
