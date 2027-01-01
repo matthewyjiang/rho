@@ -23,6 +23,17 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
             text: "No tasks in this session",
             timeout: STREAM,
         },
+        Step::AssertText("q close"),
+        Step::Key(Key::Char('q')),
+        Step::WaitTextGone {
+            text: "No tasks in this session",
+            timeout: STREAM,
+        },
+        Step::SubmitText("/todo"),
+        Step::WaitText {
+            text: "No tasks in this session",
+            timeout: STREAM,
+        },
         Step::Key(Key::Esc),
         Step::WaitTextGone {
             text: "←→ tab",
@@ -30,6 +41,23 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
         },
         Step::Phase("draft_beside_tabs"),
         Step::TypeText("keep my draft"),
+        Step::Key(Key::Alt('j')),
+        Step::WaitTextGone {
+            text: "No tasks in this session",
+            timeout: STREAM,
+        },
+        Step::AssertText("keep my draft"),
+        Step::Key(Key::Alt('j')),
+        Step::WaitText {
+            text: "Nothing in the background",
+            timeout: STREAM,
+        },
+        Step::AssertText("q close"),
+        Step::Key(Key::Char('q')),
+        Step::WaitTextGone {
+            text: "Nothing in the background",
+            timeout: STREAM,
+        },
         Step::Key(Key::Alt('j')),
         Step::WaitText {
             text: "Nothing in the background",

@@ -58,6 +58,8 @@ impl Window<View> {
     }
 }
 
+pub(super) const TAB_HINTS: &str = "←→ tab  q close  Esc chat";
+
 impl Dock {
     fn tab(&self) -> Tab {
         match self {
@@ -79,6 +81,14 @@ impl App {
             self.close_right();
         } else {
             self.open_right(tab);
+        }
+    }
+
+    pub(super) fn toggle_right_shortcut(&mut self) {
+        if self.window.right().is_some() {
+            self.close_right();
+        } else {
+            self.open_right(Tab::Background);
         }
     }
 
@@ -145,8 +155,9 @@ impl App {
         if focused {
             let hints = match view {
                 Dock::Background(background) => background.footer(),
-                Dock::Todo(_) => "↑↓ scroll · ←→ tab · Esc chat",
+                Dock::Todo(_) => TAB_HINTS.to_owned(),
             };
+
             footer.push(Line::styled(format!(" {hints}"), Theme::dim()));
         }
         pane.footer(frame, footer);
@@ -168,8 +179,10 @@ impl App {
             return false;
         };
         let active = view.tab();
-        if self.info.runtime.keybindings.open_background_matches(key) {
-            self.toggle_right(Tab::Background);
+        if self.info.runtime.keybindings.open_background_matches(key)
+            || (key.modifiers.is_empty() && key.code == KeyCode::Char('q'))
+        {
+            self.close_right();
             return true;
         }
         if key.modifiers == KeyModifiers::NONE && matches!(key.code, KeyCode::Left | KeyCode::Right)

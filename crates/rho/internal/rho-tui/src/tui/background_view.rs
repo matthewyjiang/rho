@@ -132,15 +132,16 @@ impl BackgroundView {
 }
 
 impl BackgroundView {
-    pub(super) fn footer(&self) -> &'static str {
+    pub(super) fn footer(&self) -> String {
+        use super::right_dock::TAB_HINTS;
         if self.confirming.is_some() {
-            "Enter stop · Esc cancel"
+            "Enter stop · Esc cancel · q close".to_owned()
         } else if self.stoppable().is_some() {
-            "Enter open · s stop · ←→ tab · Esc chat"
+            format!("s stop  {TAB_HINTS}")
         } else if self.selected_row().is_some() {
-            "Enter open · ←→ tab · Esc chat"
+            format!("Enter open  {TAB_HINTS}")
         } else {
-            "←→ tab · Esc chat"
+            TAB_HINTS.to_owned()
         }
     }
 
