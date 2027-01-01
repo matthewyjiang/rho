@@ -30,6 +30,15 @@ pub enum ExtensionsCommand {
         #[arg(long)]
         yes: bool,
     },
+    /// Update one extension, or check for updates without changing anything.
+    Update {
+        /// Extension name. Omit it to list available updates.
+        #[arg(value_name = "NAME")]
+        id: Option<String>,
+        /// Show the review and skip confirmation. Needs an extension name.
+        #[arg(long, requires = "id")]
+        yes: bool,
+    },
     /// Remove an extension Rho added, keeping its settings.
     Remove {
         /// Extension name, such as `rtk`. Use `user/rtk` or `project/rtk` when both exist.

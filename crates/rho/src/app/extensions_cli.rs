@@ -1,3 +1,6 @@
+mod display;
+
+use display::{overview, path_text, review};
 use std::io::{self, IsTerminal, Write};
 
 use anyhow::{ensure, Context, Result};
@@ -6,7 +9,7 @@ use rho_protocol::{
     ExtensionsPrepareResponse,
 };
 use rho_sessions::extensions::{
-    apply_install, check, inventory, prepare, set_enabled, Entry, Status,
+    apply_install, check, inventory, permission_list, prepare, set_enabled, Entry, Status,
 };
 
 use crate::cli::ExtensionsCommand;
@@ -51,12 +54,33 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
                     git_ref: git_ref.clone(),
                     origin,
                 },
+                /*name*/ None,
                 *yes,
             )
             .await?;
         }
+        ExtensionsCommand::Update { id: None, .. } => check_updates(entries()?).await?,
+        ExtensionsCommand::Update { id: Some(id), yes } => {
+            let entry = find(id)?;
+            manage(
+                ExtensionAction::Update {
+                    id: entry.id.clone(),
+                },
+                Some(entry.name()),
+                *yes,
+            )
+            .await?
+        }
         ExtensionsCommand::Remove { id, yes } => {
-            manage(ExtensionAction::Remove { id: find(id)?.id }, *yes).await?;
+            let entry = find(id)?;
+            manage(
+                ExtensionAction::Remove {
+                    id: entry.id.clone(),
+                },
+                Some(entry.name()),
+                *yes,
+            )
+            .await?;
         }
         ExtensionsCommand::Check {
             file,
@@ -85,11 +109,19 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
             let entry = find(id)?;
             overview(&mut out, &entry)?;
             match &entry.status {
-                Status::Invalid(_) => anyhow::bail!("invalid extension"),
+                Status::Invalid(_) | Status::Interrupted(_) => anyhow::bail!("invalid extension"),
                 Status::CodeChanged => writeln!(out, "Code changed, permissions unchanged")?,
                 Status::PermissionsChanged { runs, writes } => {
-                    writeln!(out, "Previously allowed programs: {runs:?}")?;
-                    writeln!(out, "Previously allowed log folders: {writes:?}")?;
+                    writeln!(
+                        out,
+                        "Previously allowed programs: {}",
+                        permission_list(runs)
+                    )?;
+                    writeln!(
+                        out,
+                        "Previously allowed log folders: {}",
+                        permission_list(writes)
+                    )?;
                 }
                 Status::NeedsApproval => writeln!(out, "Enable again to approve this exact file")?,
                 Status::Enabled | Status::Disabled | Status::Changed => {}
@@ -118,81 +150,13 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
     Ok(())
 }
 
-fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
-    let status = match entry.status {
-        Status::Invalid(_) => "invalid",
-        Status::Enabled => "enabled",
-        Status::Disabled => "disabled",
-        Status::NeedsApproval => "needs approval again",
-        Status::Changed | Status::CodeChanged | Status::PermissionsChanged { .. } => {
-            "changed since you enabled it"
-        }
+async fn manage(action: ExtensionAction, name: Option<&str>, yes: bool) -> Result<()> {
+    let (verb, past, success) = match &action {
+        ExtensionAction::Add { .. } => ("Add", "added", "Added"),
+        ExtensionAction::Remove { .. } => ("Remove", "removed", "Removed"),
+        ExtensionAction::Update { .. } => ("Update", "updated", "Updated"),
+        _ => anyhow::bail!("unsupported extension action"),
     };
-    // A project's declaration can contain terminal controls or fake prompt lines.
-    writeln!(out, "{} ({status})", entry.id.escape_debug())?;
-    writeln!(out, "  Location: {:?}", entry.path)?;
-    if let Some(install) = &entry.install {
-        provenance(out, install)?;
-    }
-    if let Some(script) = &entry.definition {
-        writeln!(out, "  Script: {}", script.name.escape_debug())?;
-        writeln!(out, "  Version: {}", script.version.escape_debug())?;
-        writeln!(out, "  Format version: {}", script.api.escape_debug())?;
-        if !script.description.is_empty() {
-            writeln!(out, "  Description: {}", script.description.escape_debug())?;
-        }
-        writeln!(out, "  Can run: {:?}", script.runs)?;
-        if !script.runs.is_empty() {
-            writeln!(
-                out,
-                "  Declared programs run with your permissions before command approval. \
-                They are not sandboxed."
-            )?;
-        }
-        writeln!(out, "  Can write to: {:?}", script.writes)?;
-    }
-    if let Some(settings) = &entry.settings {
-        writeln!(out, "  Settings: {:?}", settings.path)?;
-        if let Some(error) = &settings.error {
-            writeln!(out, "  Error: {}", error.escape_debug())?;
-        }
-        let invalid: Vec<_> = settings
-            .fields
-            .iter()
-            .filter(|f| f.error.is_some())
-            .map(|f| &f.name)
-            .collect();
-        if !invalid.is_empty() {
-            writeln!(out, "  Invalid settings: {invalid:?}")?;
-        }
-        if !settings.unused.is_empty() {
-            writeln!(out, "  Unused settings: {:?}", settings.unused)?;
-        }
-    }
-    if !entry.pending.is_empty() {
-        writeln!(out, "  Not yet supported: {:?}", entry.pending)?;
-    }
-    if let Status::Invalid(error) = &entry.status {
-        writeln!(out, "  Error: {}", error.escape_debug())?;
-    }
-    Ok(())
-}
-
-fn provenance(out: &mut impl Write, install: &rho_protocol::ExtensionInstall) -> io::Result<()> {
-    if install.script_changed {
-        writeln!(out, "  Local copy differs from the recorded source")?;
-    }
-    writeln!(out, "  Source: {}", install.source.escape_debug())?;
-    if let Some(path) = &install.path {
-        writeln!(out, "  Path: {}", path.escape_debug())?;
-    }
-    if let Some(commit) = &install.commit {
-        writeln!(out, "  Commit: {}", commit.escape_debug())?;
-    }
-    Ok(())
-}
-
-async fn manage(action: ExtensionAction, yes: bool) -> Result<()> {
     let adding = matches!(action, ExtensionAction::Add { .. });
     let request = ExtensionsPrepareParams::new(Some(std::env::current_dir()?), action);
     let preview = request.clone();
@@ -205,54 +169,138 @@ async fn manage(action: ExtensionAction, yes: bool) -> Result<()> {
             }
             return Ok(());
         }
+        ExtensionsPrepareResponse::Edited { path, .. } => anyhow::bail!(
+            "the copy at {} has changed; move it out of the extensions folder and add it again",
+            path_text(&path)
+        ),
+        ExtensionsPrepareResponse::Unchanged { id } => {
+            writeln!(out, "{} is up to date.", name.unwrap_or(&id).escape_debug())?;
+            return Ok(());
+        }
         ExtensionsPrepareResponse::Review { preview } => preview,
         _ => anyhow::bail!("unsupported extension action"),
     };
-    let id = preview.id.escape_debug().to_string();
-    let definition = preview.definition;
-    let verb = if adding { "Add" } else { "Remove" };
-    writeln!(out, "{id} · {}", definition.version.escape_debug())?;
-    provenance(&mut out, &preview.install)?;
-    writeln!(out, "  Location: {:?}", preview.destination)?;
-    if !definition.description.is_empty() {
-        writeln!(
-            out,
-            "  Description: {}",
-            definition.description.escape_debug()
-        )?;
-    }
-    writeln!(out, "  Can run: {:?}", definition.runs)?;
-    writeln!(out, "  Can write to: {:?}", definition.writes)?;
-    if adding {
-        writeln!(out, "This extension stays off until you turn it on.")?;
-    } else if let Some(path) = &preview.settings_path {
-        writeln!(out, "Settings are kept at {path:?}.")?;
+    let id = name
+        .unwrap_or_else(|| preview.id.rsplit('/').next().unwrap_or(&preview.id))
+        .escape_debug()
+        .to_string();
+    review(&mut out, &preview, &id)?;
+    match request.action {
+        ExtensionAction::Add { .. } => {
+            writeln!(out, "This extension stays off until you turn it on.")?
+        }
+        ExtensionAction::Remove { .. } => {
+            if let Some(path) = &preview.settings_path {
+                writeln!(out, "Settings are kept at {}.", path_text(path))?;
+            }
+        }
+        ExtensionAction::Update { .. } => {
+            let update = preview
+                .update
+                .as_ref()
+                .context("Rho did not return update details")?;
+            writeln!(
+                out,
+                "{}",
+                if update.enabled {
+                    "Stays on with these permissions."
+                } else {
+                    "Stays off until you turn it on."
+                }
+            )?;
+        }
+        _ => anyhow::bail!("unsupported extension action"),
     }
     out.flush()?;
     if !yes {
         ensure!(
             rho_sessions::stdio::stdin_is_terminal() && out.is_terminal(),
-            "adding or removing an extension needs a terminal; review it and pass --yes to confirm"
+            "{} an extension needs a terminal; review it and pass --yes to confirm",
+            if preview.update.is_some() {
+                "updating"
+            } else {
+                "adding or removing"
+            }
         );
         write!(out, "{verb} {id}? [y/N] ")?;
         out.flush()?;
         let mut answer = String::new();
         io::stdin().read_line(&mut answer)?;
-        ensure!(
-            answer.trim().eq_ignore_ascii_case("y"),
-            "not {}",
-            if adding { "added" } else { "removed" }
-        );
+        ensure!(answer.trim().eq_ignore_ascii_case("y"), "not {past}");
     }
     let params = ExtensionsApplyParams::new(request, preview.revision);
     tokio::task::spawn_blocking(move || apply_install(params)).await??;
-    if adding {
-        writeln!(out, "Added {id}. It's off.")?;
-    } else {
-        writeln!(out, "Removed {id}.")?;
-        if let Some(path) = preview.settings_path {
-            writeln!(out, "Kept settings: {path:?}")?;
+    writeln!(
+        out,
+        "{success} {id}.{suffix}",
+        suffix = if adding { " It's off." } else { "" }
+    )?;
+    if let Some(path) = preview.settings_path {
+        writeln!(out, "Kept settings: {}", path_text(&path))?;
+    }
+    Ok(())
+}
+
+async fn check_updates(entries: Vec<Entry>) -> Result<()> {
+    let mut out = io::stdout();
+    let mut current = Vec::new();
+    let mut first_change = None;
+    let mut failed = false;
+    for entry in &entries {
+        if let Status::Interrupted(reason) = &entry.status {
+            eprintln!("{reason}");
+            failed = true;
+            continue;
+        }
+        if entry.install.is_none() {
+            continue;
+        }
+        let name = entry.name().escape_debug().to_string();
+        let request = ExtensionsPrepareParams::new(
+            Some(std::env::current_dir()?),
+            ExtensionAction::Update {
+                id: entry.id.clone(),
+            },
+        );
+        match tokio::task::spawn_blocking(move || prepare(request)).await? {
+            Ok(ExtensionsPrepareResponse::Unchanged { .. }) => current.push(name),
+            Ok(ExtensionsPrepareResponse::Edited { path, .. }) => {
+                eprintln!(
+                    "could not check {name}: the copy at {} has changed; move it out of the extensions folder and add it again",
+                    path_text(&path)
+                );
+                failed = true;
+            }
+            Ok(ExtensionsPrepareResponse::Review { preview }) => {
+                if first_change.is_some() {
+                    writeln!(out)?;
+                }
+                review(&mut out, &preview, &name)?;
+                first_change.get_or_insert(entry.name());
+            }
+            Err(error) => {
+                eprintln!("{name}: {error}");
+                failed = true;
+            }
+            _ => anyhow::bail!("Rho did not return update details"),
         }
     }
+    if first_change.is_some() {
+        writeln!(out)?;
+    }
+    if !current.is_empty() {
+        writeln!(out, "Up to date: {}", current.join(", "))?;
+    }
+    if let Some(name) = first_change {
+        let separator = if name.starts_with('-') { "-- " } else { "" };
+        writeln!(
+            out,
+            "Nothing was updated. To update: rho extensions update {separator}{}",
+            shell_words::quote(name)
+        )?;
+    } else if current.is_empty() && !failed {
+        writeln!(out, "No extensions to check.")?;
+    }
+    ensure!(!failed, "some extensions could not be checked");
     Ok(())
 }

@@ -20,7 +20,7 @@ use engine::{Loaded, DEADLINE};
 pub use grant::Status;
 pub use install::{apply_install, prepare};
 pub use inventory::{inventory, set_enabled, Entry};
-pub use management::{apply, list, set_setting};
+pub use management::{apply, list, permission_list, set_setting};
 use rho_tools::{
     AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
 };

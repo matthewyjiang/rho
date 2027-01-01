@@ -78,7 +78,7 @@ impl Entry {
 
     fn review(&mut self) -> Result<()> {
         let (digest, definition) = self.read()?;
-        self.install = super::install::recorded_source(&self.receipt, digest);
+        self.install = super::install::recorded_source(&self.receipt, Some(digest));
         let grant = self.grant_bytes()?;
         if let Some(bytes) = &grant {
             self.status = Grant::status(self.scope, bytes, digest, &definition);
@@ -177,7 +177,7 @@ impl Active {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *previous = entries
             .into_iter()
-            .filter(|entry| !matches!(entry.status, Status::Invalid(_)) && entry.grant.is_file())
+            .filter(|entry| matches!(entry.status, Status::Disabled) && entry.grant.is_file())
             .map(|entry| {
                 let source = previous
                     .remove(&entry.id)
@@ -272,11 +272,14 @@ impl Roots {
     pub(super) fn inspect(&self) -> Result<Vec<Entry>> {
         let mut entries = self.candidates()?;
         for entry in &mut entries {
-            if matches!(entry.status, Status::Invalid(_)) {
-                continue;
+            if matches!(entry.status, Status::Disabled) {
+                if let Err(error) = entry.review() {
+                    entry.status = Status::Invalid(error.to_string());
+                }
             }
-            if let Err(error) = entry.review() {
-                entry.status = Status::Invalid(error.to_string());
+            if matches!(entry.status, Status::Invalid(_)) {
+                entry.install =
+                    super::install::recorded_source(&entry.receipt, /*digest*/ None);
             }
         }
         Ok(entries)
@@ -297,7 +300,15 @@ impl Roots {
                 let kind = file.file_type()?;
                 let single = path.extension().is_some_and(|e| e == "star");
                 let link = kind.is_symlink();
-                let (name, script, folder) = if kind.is_dir() || (link && path.is_dir()) {
+                let backup = if kind.is_dir() {
+                    super::install::interrupted_backup(&path)
+                } else {
+                    None
+                };
+                let interrupted = backup.is_some();
+                let (name, script, folder) = if let Some(previous) = backup {
+                    (path.file_name(), previous, false)
+                } else if kind.is_dir() || (link && path.is_dir()) {
                     let script = path.join("extension.star");
                     if !script.is_symlink() && !script.is_file() {
                         continue;
@@ -308,21 +319,31 @@ impl Roots {
                 } else {
                     continue;
                 };
-                let (script, error) = match scope {
-                    Scope::Project if link || script.is_symlink() => {
-                        let reason = "project extensions cannot be symlinks; use a copy or put the symlink in ~/.rho/extensions";
-                        (script, Some(reason.to_owned()))
+                let (script, status) = if interrupted {
+                    let reason = format!(
+                        "update interrupted; the previous copy is at {}",
+                        script.to_string_lossy().escape_debug()
+                    );
+                    (script, Status::Interrupted(reason))
+                } else {
+                    match scope {
+                        Scope::Project if link || script.is_symlink() => {
+                            let reason = "project extensions cannot be symlinks; use a copy or put the symlink in ~/.rho/extensions";
+                            (script, Status::Invalid(reason.to_owned()))
+                        }
+                        Scope::Project => (script, Status::Disabled),
+                        Scope::User => match script.canonicalize() {
+                            Ok(resolved) => (resolved, Status::Disabled),
+                            Err(error) => (
+                                script,
+                                Status::Invalid(format!(
+                                    "could not resolve symlink target: {error}"
+                                )),
+                            ),
+                        },
                     }
-                    Scope::Project => (script, None),
-                    Scope::User => match script.canonicalize() {
-                        Ok(resolved) => (resolved, None),
-                        Err(error) => (
-                            script,
-                            Some(format!("could not resolve symlink target: {error}")),
-                        ),
-                    },
                 };
-                let pending = if folder && error.is_none() {
+                let pending = if folder && matches!(status, Status::Disabled) {
                     ["skills", "agents", "prompts"]
                         .into_iter()
                         .filter(|name| path.join(name).is_dir())
@@ -352,7 +373,7 @@ impl Roots {
                     id: id.clone(),
                     ambiguous,
                     path: script,
-                    status: error.map_or(Status::Disabled, Status::Invalid),
+                    status,
                     definition: None,
                     pending,
                     settings_path: location.settings(name),

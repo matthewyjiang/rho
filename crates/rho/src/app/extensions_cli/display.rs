@@ -1,0 +1,173 @@
+use rho_protocol::ExtensionReview;
+use rho_sessions::extensions::{permission_list, Entry, Status};
+use std::{
+    io::{self, Write},
+    path::Path,
+};
+
+const PROGRAM_WARNING: &str =
+    "Declared programs run with your permissions before command approval. They are not sandboxed.";
+
+fn scope(id: &str) -> &'static str {
+    if id.starts_with("project/") {
+        "only this project"
+    } else {
+        "all projects"
+    }
+}
+
+fn plain(value: &str) -> String {
+    let mut text = String::new();
+    for ch in value.chars() {
+        if ch.is_control() {
+            text.extend(ch.escape_debug());
+        } else {
+            text.push(ch);
+        }
+    }
+    text
+}
+
+pub(super) fn path_text(path: &Path) -> String {
+    plain(&rho_other_agents::paths::without_verbatim_prefix(path.to_owned()).to_string_lossy())
+}
+
+pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
+    let status = match entry.status {
+        Status::Invalid(_) | Status::Interrupted(_) => "invalid",
+        Status::Enabled => "enabled",
+        Status::Disabled => "disabled",
+        Status::NeedsApproval => "needs approval again",
+        Status::Changed | Status::CodeChanged | Status::PermissionsChanged { .. } => {
+            "changed since you enabled it"
+        }
+    };
+    // A project's declaration can contain terminal controls or fake prompt lines.
+    writeln!(
+        out,
+        "{} ({status}) · {}",
+        entry.name().escape_debug(),
+        scope(&entry.id)
+    )?;
+    writeln!(out, "  Location: {}", path_text(&entry.path))?;
+    if let Some(install) = &entry.install {
+        provenance(out, install)?;
+    }
+    if let Some(script) = &entry.definition {
+        writeln!(out, "  Script: {}", script.name.escape_debug())?;
+        writeln!(out, "  Version: {}", script.version.escape_debug())?;
+        writeln!(out, "  Format version: {}", script.api.escape_debug())?;
+        if !script.description.is_empty() {
+            writeln!(out, "  Description: {}", script.description.escape_debug())?;
+        }
+        writeln!(out, "  Can run: {}", permission_list(&script.runs))?;
+        if !script.runs.is_empty() {
+            writeln!(out, "  {PROGRAM_WARNING}")?;
+        }
+        writeln!(out, "  Can write to: {}", permission_list(&script.writes))?;
+    }
+    if let Some(settings) = &entry.settings {
+        writeln!(out, "  Settings: {}", path_text(&settings.path))?;
+        if let Some(error) = &settings.error {
+            writeln!(out, "  Error: {}", error.escape_debug())?;
+        }
+        let invalid: Vec<_> = settings
+            .fields
+            .iter()
+            .filter(|f| f.error.is_some())
+            .map(|f| f.name.escape_debug().to_string())
+            .collect();
+        if !invalid.is_empty() {
+            writeln!(out, "  Invalid settings: {}", invalid.join(", "))?;
+        }
+        if !settings.unused.is_empty() {
+            writeln!(
+                out,
+                "  Unused settings: {}",
+                permission_list(&settings.unused)
+            )?;
+        }
+    }
+    if !entry.pending.is_empty() {
+        writeln!(
+            out,
+            "  Not yet supported: {}",
+            permission_list(&entry.pending)
+        )?;
+    }
+    if let Status::Invalid(error) | Status::Interrupted(error) = &entry.status {
+        writeln!(out, "  Error: {}", error.escape_debug())?;
+    }
+    Ok(())
+}
+
+fn provenance(out: &mut impl Write, install: &rho_protocol::ExtensionInstall) -> io::Result<()> {
+    if install.script_changed {
+        writeln!(out, "  Local copy differs from the recorded source")?;
+    }
+    writeln!(out, "  Source: {}", plain(&install.source))?;
+    if let Some(path) = &install.path {
+        writeln!(out, "  Path: {}", path.escape_debug())?;
+    }
+    if let Some(commit) = &install.commit {
+        writeln!(out, "  Commit: {}", commit.escape_debug())?;
+    }
+    Ok(())
+}
+
+pub(super) fn review(
+    out: &mut impl Write,
+    preview: &ExtensionReview,
+    name: &str,
+) -> io::Result<()> {
+    let current = &preview.definition;
+    let old = preview.update.as_ref().map(|update| &update.previous);
+    write!(out, "{name} ")?;
+    if let Some(old) = old.filter(|old| old.version != current.version) {
+        write!(out, "{} → ", old.version.escape_debug())?;
+    }
+    writeln!(
+        out,
+        "{} ({})",
+        current.version.escape_debug(),
+        scope(&preview.id)
+    )?;
+    if old.is_some_and(|old| old.runs == current.runs && old.writes == current.writes) {
+        writeln!(out, "  Permissions unchanged")?;
+    }
+    for (label, values, previous) in [
+        ("Can run", &current.runs, old.map(|d| &d.runs)),
+        ("Can write to", &current.writes, old.map(|d| &d.writes)),
+    ] {
+        write!(out, "  {label}: {}", permission_list(values))?;
+        if let Some(before) = previous.filter(|p| *p != values) {
+            write!(out, " (was: {})", permission_list(before))?;
+        }
+        writeln!(out)?;
+    }
+    if let Some(update) = &preview.update {
+        if update.enabled && !current.runs.is_empty() {
+            writeln!(out, "  {PROGRAM_WARNING}")?;
+        }
+        writeln!(
+            out,
+            "  {}",
+            if update.script_changed {
+                "Script changed"
+            } else {
+                "Only other files changed"
+            }
+        )?;
+        if let Some(commit) = &update.previous_commit {
+            writeln!(out, "  Previous commit: {}", commit.escape_debug())?;
+        }
+        if let Some(url) = &update.compare_url {
+            writeln!(out, "  Compare: {url}")?;
+        }
+    }
+    if !current.description.is_empty() {
+        writeln!(out, "  Description: {}", current.description.escape_debug())?;
+    }
+    provenance(out, &preview.install)?;
+    writeln!(out, "  Location: {}", path_text(&preview.destination))
+}

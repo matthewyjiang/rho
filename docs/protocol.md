@@ -323,7 +323,7 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/agents/file/set` | `id`, `text`, `revision`, `workspace`?, `environment`? | Replaces one of the user's agent files with `text` and returns its `path` and new `revision` ([below](#agents)). Needs capability `answer`. |
 | `rho/agents/file/delete` | `id`, `revision`?, `workspace`?, `environment`? | Deletes one of the user's agent files and returns its `path` and, when another definition of the id now applies, its origin as `revealed` ([below](#agents)). Needs capability `answer`. |
 | `rho/extensions/list` | `workspace`? | [Command extensions](#command-extensions) on this machine, without running them. |
-| `rho/extensions/prepare` | `workspace`?, `action` | Resolve a source or review a removal. Needs `answer`. |
+| `rho/extensions/prepare` | `workspace`?, `action` | Resolve a source or review an update or removal. Needs `answer`. |
 | `rho/extensions/apply` | `request`, `revision` | Apply a confirmed review and return the refreshed list. Needs `answer`. |
 | `rho/extensions/setEnabled` | `workspace`?, `id`, `enabled`, `revision`? | Approve a reviewed extension or revoke approval. Returns the refreshed list. |
 | `rho/extensions/setSetting` | `workspace`?, `id`, `revision`, `key`, `value` | Set or reset one [extension setting](#command-extensions). Returns the refreshed list. |
@@ -2123,7 +2123,9 @@ Extension calls act on the connected daemon. Omit `workspace` for user extension
 
 Entries Rho added include `install`: the local path or Git URL in `source`, plus `path`, optional `git_ref` and resolved `commit` for a repository. If `install.script_changed` is true, warn that the script differs from this recorded source. The record is not an approval.
 
-`rho/extensions/prepare` requires `answer` because it can fetch Git repositories and read local files. Send `action` as `{kind:"add",source,origin,path?,git_ref?}` (`origin` is `user` or `project`) or `{kind:"remove",id}`. With `{kind:"select",names}`, let the person choose and prepare again with `path` set to that name. With `{kind:"review",preview}`, show the `id`, `destination`, `install`, `definition` and any retained `settings_path`. Explain that adding leaves the extension off and removal keeps settings. Ask for confirmation, defaulting to Cancel.
+`rho/extensions/prepare` requires `answer` because it can fetch Git repositories and read local files. Send `action` as `{kind:"add",source,origin,path?,git_ref?}` (`origin` is `user` or `project`), `{kind:"update",id}` or `{kind:"remove",id}`. With `{kind:"select",names}`, let the person choose and prepare again with `path` set to that name. With `{kind:"review",preview}`, show the `id`, `destination`, `install`, `definition` and any retained `settings_path`. Explain that adding leaves the extension off and removal keeps settings. Ask for confirmation, defaulting to Cancel.
+
+Prepare an update only on request, for an entry with `install`. With `{kind:"unchanged",id}`, report that it is up to date. With `{kind:"edited",id,path}`, show the local copy to keep and explain that the user can move it aside and add the extension again. Neither result can be applied. For a review, require `preview.update`. Compare its `previous` definition to `preview.definition`: show changes to `runs` and `writes` before the versions, `previous_commit`, `install.commit` and optional GitHub `compare_url`. `script_changed` distinguishes a script change from changes only to other files. If `enabled`, a single confirmation grants approval to the proposed script as part of the update. Otherwise it stays off.
 
 `rho/extensions/apply` requires `answer`. Send the exact prepare params as `request` and the opaque `preview.revision` as `revision`. The daemon checks the source and installation again. If the review is stale, start a new review rather than retrying automatically.
 

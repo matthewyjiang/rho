@@ -59,7 +59,7 @@ pub(super) fn resolve(
         // itself before canonicalizing, even when spelled with a trailing /.
         let path: PathBuf = absolute.components().collect();
         reject_link(&path)?;
-        let path = path.canonicalize()?;
+        let path = rho_other_agents::paths::without_verbatim_prefix(path.canonicalize()?);
         let name = package_name(&path)?
             .context("expected a .star file or a folder with extension.star")?;
         let source = path
@@ -140,8 +140,12 @@ pub(super) fn resolve(
 }
 
 fn reject_link(path: &Path) -> Result<()> {
-    let metadata =
-        fs::symlink_metadata(path).with_context(|| format!("could not read {path:?}"))?;
+    let metadata = fs::symlink_metadata(path).with_context(|| {
+        format!(
+            "Couldn't read the source: {}",
+            path.to_string_lossy().escape_debug()
+        )
+    })?;
     ensure!(
         !metadata.is_symlink(),
         "extension sources cannot use symlinks: {path:?}"

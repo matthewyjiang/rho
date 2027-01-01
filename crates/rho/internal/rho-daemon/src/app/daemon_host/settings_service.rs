@@ -385,9 +385,13 @@ impl SettingsService for DaemonHost {
         rho_sessions::blocking::host_work(move || {
             let mut response =
                 rho_sessions::extensions::prepare(params).map_err(extension_error)?;
-            if let ExtensionsPrepareResponse::Review { preview } = &mut response {
-                preview.destination = text_file::shown(&preview.destination);
-                preview.settings_path = preview.settings_path.as_deref().map(text_file::shown);
+            match &mut response {
+                ExtensionsPrepareResponse::Review { preview } => {
+                    preview.destination = text_file::shown(&preview.destination);
+                    preview.settings_path = preview.settings_path.as_deref().map(text_file::shown);
+                }
+                ExtensionsPrepareResponse::Edited { path, .. } => *path = text_file::shown(path),
+                _ => {}
             }
             text_file::fitting(response, || "the extensions".to_owned())
         })

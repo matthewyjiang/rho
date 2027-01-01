@@ -139,9 +139,9 @@ fn managed_copies_start_off_and_leave_settings_behind() {
     assert!(added.status.success(), "{added:?}");
     assert_eq!(fs::read_to_string(&installed).unwrap(), SCRIPT);
     let status = || String::from_utf8(cli(&sandbox, &["inspect", "demo"]).stdout).unwrap();
-    assert!(status().contains("user/demo (disabled)"));
+    assert!(status().contains("demo (disabled)"));
     assert!(cli(&sandbox, &enable).status.success());
-    assert!(status().contains("user/demo (enabled)"));
+    assert!(status().contains("demo (enabled)"));
     fs::write(&installed, format!("{SCRIPT}# local edit\n")).unwrap();
     assert!(status().contains("Local copy differs from the recorded source"));
     fs::write(&installed, SCRIPT).unwrap();
@@ -150,7 +150,7 @@ fn managed_copies_start_off_and_leave_settings_behind() {
     assert!(String::from_utf8_lossy(&removed.stdout).contains(settings.to_str().unwrap()));
     assert!(!installed.exists());
     fs::write(&installed, SCRIPT).unwrap();
-    assert!(status().contains("user/demo (disabled)"));
+    assert!(status().contains("demo (disabled)"));
     assert_eq!(fs::read_to_string(settings).unwrap(), "# future settings\n");
     assert_eq!(fs::read_to_string(config).unwrap(), original);
 }
@@ -182,4 +182,108 @@ fn readding_after_manual_deletion_uses_the_new_copy() {
     let removed = cli(&sandbox, &["remove", "demo", "--yes"]);
     assert!(removed.status.success(), "{removed:?}");
     assert!(!dir.join("demo").exists());
+}
+
+// Covers: applying a stale comparison can overwrite an edit, install unseen
+// source or undo a later disable. Owner: daemon update and CLI grant store.
+#[tokio::test]
+async fn update_binds_both_copies_and_the_reviewed_approval() {
+    let sandbox = Sandbox::new();
+    let home = sandbox.isolated.rho_home();
+    let config = &sandbox.isolated.config_path;
+    let original = fs::read(config).unwrap();
+    let installed = home.join("extensions/demo.star");
+    let source = sandbox.workspace.join("demo.star");
+    fs::write(&source, SCRIPT).unwrap();
+    assert!(cli(&sandbox, &["add", "./demo.star", "--yes"])
+        .status
+        .success());
+    let enable = ["enable", "demo", "--yes"];
+    assert!(cli(&sandbox, &enable).status.success());
+    let changed = SCRIPT.replace("cargo", "make");
+    fs::write(&source, &changed).unwrap();
+    let client = sandbox.start_daemon("fixed").await;
+    let request = ExtensionsPrepareParams::new(
+        /*workspace*/ None,
+        ExtensionAction::Update {
+            id: "user/demo".into(),
+        },
+    );
+    let ExtensionsPrepareResponse::Review { preview } =
+        client.request::<ExtensionsPrepare>(&request).await.unwrap()
+    else {
+        panic!("expected update review")
+    };
+    let update = preview.update.unwrap();
+    assert!(update.enabled);
+    assert_eq!(update.previous.runs, ["cargo"]);
+    assert_eq!(preview.definition.runs, ["make"]);
+    let apply = ExtensionsApplyParams::new(request.clone(), preview.revision);
+    let edited = format!("{SCRIPT}# local edits\n");
+    fs::write(&installed, &edited).unwrap();
+    let checked = client.request::<ExtensionsPrepare>(&request).await.unwrap();
+    assert!(matches!(
+        checked,
+        ExtensionsPrepareResponse::Edited { path, .. } if path == installed
+    ));
+    assert!(client.request::<ExtensionsApply>(&apply).await.is_err());
+    assert_eq!(fs::read_to_string(&installed).unwrap(), edited);
+    fs::write(&installed, SCRIPT).unwrap();
+    fs::write(&source, format!("{changed}# branch advanced\n")).unwrap();
+    assert!(client.request::<ExtensionsApply>(&apply).await.is_err());
+    fs::write(&source, &changed).unwrap();
+    assert!(cli(&sandbox, &["disable", "demo"]).status.success());
+    assert!(client.request::<ExtensionsApply>(&apply).await.is_err());
+    assert_eq!(fs::read_to_string(&installed).unwrap(), SCRIPT);
+    assert!(cli(&sandbox, &enable).status.success());
+    let list = client.request::<ExtensionsApply>(&apply).await.unwrap();
+    assert_eq!(list.entries[0].status, ExtensionStatus::Enabled);
+    assert_eq!(fs::read_to_string(&installed).unwrap(), changed);
+    assert!(matches!(
+        client.request::<ExtensionsPrepare>(&request).await.unwrap(),
+        ExtensionsPrepareResponse::Unchanged { .. }
+    ));
+    assert_eq!(fs::read(config).unwrap(), original);
+}
+
+// Covers: a check-all command must not apply any updates, skip a changed
+// companion file, or contact a hand-installed copy. Owner: CLI selection.
+#[test]
+fn check_all_only_reports_differences_and_never_installs() {
+    let sandbox = Sandbox::new();
+    let home = sandbox.isolated.rho_home();
+    let source = sandbox.workspace.join("demo");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("extension.star"), SCRIPT).unwrap();
+    fs::write(source.join("notes"), "before").unwrap();
+    fs::write(sandbox.workspace.join("same.star"), SCRIPT).unwrap();
+    for path in ["./demo", "./same.star"] {
+        assert!(cli(&sandbox, &["add", path, "--yes"]).status.success());
+    }
+    fs::write(home.join("extensions/own.star"), SCRIPT).unwrap();
+    fs::write(source.join("notes"), "after").unwrap();
+    let checked = cli(&sandbox, &["update"]);
+    assert!(checked.status.success(), "{checked:?}");
+    let shown = String::from_utf8(checked.stdout).unwrap();
+    assert!(
+        shown.contains("rho extensions update demo") && shown.contains("Only other files changed"),
+        "{shown}"
+    );
+    assert!(shown.contains("Up to date: same") && !shown.contains("own.star"));
+    let notes = home.join("extensions/demo/notes");
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "before");
+    assert!(!cli(&sandbox, &["update", "own", "--yes"]).status.success());
+    let alias = home.join("extensions/alias.star");
+    std::os::unix::fs::symlink(home.join("extensions/demo/extension.star"), &alias).unwrap();
+    assert!(cli(&sandbox, &["enable", "alias", "--yes"])
+        .status
+        .success());
+    assert!(!cli(&sandbox, &["update", "demo", "--yes"]).status.success());
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "before");
+    assert!(cli(&sandbox, &["disable", "alias"]).status.success());
+    let updated = cli(&sandbox, &["update", "demo", "--yes"]);
+    assert!(updated.status.success(), "{updated:?}");
+    assert_eq!(fs::read_to_string(notes).unwrap(), "after");
+    let status = cli(&sandbox, &["inspect", "demo"]);
+    assert!(String::from_utf8_lossy(&status.stdout).contains("(disabled)"));
 }

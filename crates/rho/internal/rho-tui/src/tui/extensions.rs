@@ -110,8 +110,7 @@ impl Request {
     fn failure(&self, error: &str) -> Entry {
         let action = match self {
             Self::Prepare(_) => "check extension".to_owned(),
-            Self::Apply(apply) if apply.adding() => "add extension".to_owned(),
-            Self::Apply(_) => "remove extension".to_owned(),
+            Self::Apply(apply) => format!("{} extension", apply.words.action.to_ascii_lowercase()),
             Self::List(_) => "load extensions".to_owned(),
             Self::Setting(edit) => format!("save {}", edit.params.key.escape_debug()),
             Self::Set(change) => format!("{} extension {}", change.verb(), change.name),
@@ -132,16 +131,9 @@ impl App {
 
     fn request_extensions(&mut self, request: Request) {
         let ticket = Uuid::new_v4();
-        if let Err(error) = self.info.session.daemon.extensions(ticket, request.clone()) {
-            self.input_ui.set_composer(ComposerMode::Input);
-            self.set_status("error");
-            self.insert_entry(&request.failure(&error.to_string()));
-            return;
-        }
         let loading = match &request {
             Request::Prepare(_) => "Checking extension…",
-            Request::Apply(apply) if apply.adding() => "Adding extension…",
-            Request::Apply(_) => "Removing extension…",
+            Request::Apply(apply) => apply.words.progress,
             Request::List(_) => "Loading extensions…",
             Request::Set(change) if change.params.enabled => "Turning on…",
             Request::Set(_) => "Turning off…",
@@ -156,6 +148,13 @@ impl App {
             self.input_ui.set_composer(ComposerMode::Picker(pending));
         }
         self.set_status_quiet(loading);
+        if let Err(error) = self.info.session.daemon.extensions(ticket, request.clone()) {
+            self.show_extensions(Update {
+                ticket,
+                request,
+                result: Err(error.to_string()),
+            });
+        }
     }
 
     pub(super) fn show_extensions(&mut self, update: Update) {
@@ -170,10 +169,14 @@ impl App {
                 let Request::Prepare(params) = update.request else {
                     unreachable!()
                 };
-                self.show_prepared(params, response);
+                self.show_prepared(params, Ok(response));
                 return;
             }
             Err(error) => {
+                if let Request::Prepare(params) = update.request {
+                    self.show_prepared(params, Err(error));
+                    return;
+                }
                 if open {
                     self.input_ui.set_composer(ComposerMode::Input);
                     self.set_status("error");
@@ -185,7 +188,7 @@ impl App {
         let picker = match update.request {
             Request::Prepare(_) => unreachable!("prepare returns a review or selection"),
             Request::Apply(apply) => {
-                let verb = if apply.adding() { "added" } else { "removed" };
+                let verb = apply.words.completed;
                 self.set_status(format!("{verb} {}", apply.name));
                 if !open {
                     return;
@@ -277,12 +280,16 @@ impl App {
                 }
                 selected
             }
-            Page::Manage(selected) if value == pages::REMOVE => {
+            Page::Manage(selected) if matches!(value, pages::UPDATE | pages::REMOVE) => {
+                let id = selected.entry.id.clone();
+                let action = if value == pages::UPDATE {
+                    rho_protocol::ExtensionAction::Update { id }
+                } else {
+                    rho_protocol::ExtensionAction::Remove { id }
+                };
                 self.request_extensions(Request::Prepare(ExtensionsPrepareParams::new(
                     selected.workspace,
-                    rho_protocol::ExtensionAction::Remove {
-                        id: selected.entry.id.clone(),
-                    },
+                    action,
                 )));
                 return Ok(());
             }

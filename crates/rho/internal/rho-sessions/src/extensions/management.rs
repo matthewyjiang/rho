@@ -90,7 +90,7 @@ fn wire_entry(entry: Entry) -> ExtensionEntry {
         Status::NeedsApproval => ExtensionStatus::NeedsApproval,
         Status::Changed => ExtensionStatus::Changed,
         Status::CodeChanged => ExtensionStatus::CodeChanged,
-        Status::Invalid(error) => ExtensionStatus::Invalid {
+        Status::Invalid(error) | Status::Interrupted(error) => ExtensionStatus::Invalid {
             error,
             has_grant: entry.grant.is_file(),
         },
@@ -107,4 +107,22 @@ fn wire_entry(entry: Entry) -> ExtensionEntry {
     wire.install = entry.install;
     wire.revision = entry.revision;
     wire
+}
+
+/// Show each permission unambiguously in both terminal reviews.
+pub fn permission_list(values: &[String]) -> String {
+    if values.is_empty() {
+        return "nothing".into();
+    }
+    values
+        .iter()
+        .map(|value| {
+            if value == "nothing" || value.contains([',', '(', ')']) || value.trim() != value {
+                format!("{value:?}")
+            } else {
+                value.escape_debug().to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
