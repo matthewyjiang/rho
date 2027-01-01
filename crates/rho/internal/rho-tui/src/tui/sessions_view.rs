@@ -1,6 +1,6 @@
 //! The list of every session, or of one folder's, with its state (Ctrl+T,
-//! `/sessions`, `/jobs` and `/resume`), and beside it what the selected one
-//! wants or last said.
+//! `/sessions`, `/jobs` and `/resume`), docked beside the conversation when
+//! both fit. Requests and failures expand under the selected session.
 //!
 //! It joins the saved sessions, the daemon's jobs, which the rails read
 //! too, and the pull requests ([`nodes`]), orders them ([`rows`]), and

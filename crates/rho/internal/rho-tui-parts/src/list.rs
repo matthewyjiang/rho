@@ -100,6 +100,12 @@ pub struct Viewport {
 }
 
 impl Viewport {
+    pub fn contains(&self, start: usize, count: usize, point: ratatui::layout::Position) -> bool {
+        self.area.contains(point)
+            && (start..start + count)
+                .contains(&(self.visible.start + usize::from(point.y - self.area.y)))
+    }
+
     /// Paint the visible slice and register its actual cells, not the unclipped row.
     pub fn paint<T>(
         &self,

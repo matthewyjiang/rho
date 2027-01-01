@@ -129,7 +129,7 @@ impl SessionsView {
     pub(super) fn key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
         self.notice = None;
         let chord = key.modifiers;
-        // To the app Ctrl+C clears the message box, which the list hides.
+        // Never let the list’s Ctrl+C clear the message box.
         if chord == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             return self.leave();
         }
@@ -195,7 +195,7 @@ impl SessionsView {
         })
     }
 
-    /// Whether the selected row is the bot's private chat.
+    /// Bot chats and channels have no session management actions.
     fn on_bot_chat(&self) -> bool {
         self.selected_node().is_some_and(|node| node.talk.is_some())
     }
@@ -240,7 +240,7 @@ impl SessionsView {
             KeyCode::Left => self.fold(),
             KeyCode::Delete if self.on_bot_chat() => {}
             KeyCode::Delete => self.confirm(Confirm::Delete),
-            // Closing the list opens the session.
+            // The host switches sessions once the chat has the keyboard.
             KeyCode::Enter if self.open_selected() => return PanelKeyOutcome::Close,
             _ => {}
         }

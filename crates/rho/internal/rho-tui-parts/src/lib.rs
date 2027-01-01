@@ -36,3 +36,6 @@ impl<T> Hits<T> {
 
 mod list;
 pub use list::{List, Scroll, Viewport};
+
+mod pane;
+pub use pane::Pane;

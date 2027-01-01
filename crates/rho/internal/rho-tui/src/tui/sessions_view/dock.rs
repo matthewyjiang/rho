@@ -1,6 +1,6 @@
 use super::{
     pane::{about_lines, scrolled},
-    Letters, Node, SessionsView,
+    Letters, Node, Row, SessionsView,
 };
 use crate::tui::{
     render::{display_width, truncate_one_line},
@@ -13,12 +13,11 @@ use ratatui::{
     style::{Modifier, Style},
 };
 use ratatui::{
-    layout::{Margin, Rect},
+    layout::Rect,
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph},
     Frame,
 };
-use rho_tui_parts::{Hits, Viewport};
+use rho_tui_parts::{Hits, Pane, Viewport};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,7 +43,7 @@ impl Node {
         }
     }
 
-    fn dock_item(&self, width: usize, depth: usize) -> Vec<Line<'static>> {
+    fn dock_item(&self, width: usize, row: Row) -> Vec<Line<'static>> {
         let (mark, style) = if self.talk == Some(super::nodes::Talk::Channel) {
             ("#", Theme::dim())
         } else if self.talk.is_some() {
@@ -65,6 +64,16 @@ impl Node {
         };
         let (badge, tone) = if self.asks() {
             ("asks".to_owned(), Theme::warning())
+        } else if self.talk.is_some()
+            && !self.here
+            && matches!(self.state, SessionState::Done | SessionState::Failed)
+        {
+            let mark = if self.state == SessionState::Done {
+                "✓"
+            } else {
+                "✗"
+            };
+            (mark.to_owned(), self.state.style())
         } else if self.talk.is_some() {
             (
                 (if self.in_progress { "typing" } else { "" }).to_owned(),
@@ -73,7 +82,7 @@ impl Node {
         } else {
             (self.time(), Theme::dim())
         };
-        let inset = 1 + (depth * 2).min(width / 2);
+        let inset = 1 + (row.depth * 2).min(width / 2);
         let room = width.saturating_sub(inset + 3 + display_width(&badge));
         let title = truncate_one_line(&self.title, room.saturating_sub(1));
         let gap = room.saturating_sub(display_width(&title));
@@ -92,7 +101,14 @@ impl Node {
             Span::styled(badge, tone),
         ])];
         if self.talk.is_none() {
-            let number = self.pull_request_number();
+            let mut number = self.pull_request_number();
+            if row.children > 0 {
+                if !number.is_empty() {
+                    number.push(' ');
+                }
+                let arrow = if row.unfolded { "▾" } else { "▸" };
+                number.push_str(&format!("{arrow} {}", row.children));
+            }
             let project = truncate_one_line(
                 &self.project,
                 width.saturating_sub(
@@ -200,66 +216,44 @@ impl SessionsView {
     ) -> DockHits {
         let focused = focus == crate::tui::window::Focus::Left;
         let mut targets = Hits::default();
-        frame.render_widget(Clear, area);
-        let border = if frame.area() == area {
-            Borders::NONE
-        } else {
-            Borders::RIGHT
-        };
-        let block = Block::new()
-            .borders(border)
-            .border_style(Theme::dim().add_modifier(Modifier::DIM))
-            .style(Theme::surface());
-        let body = block.inner(area).inner(Margin::new(1, 1));
-        frame.render_widget(block, area);
-        let width = usize::from(body.width);
+        let mut pane = Pane::draw(
+            frame,
+            area,
+            Theme::surface(),
+            Theme::dim().add_modifier(Modifier::DIM),
+            pointer,
+        );
+        let width = usize::from(pane.body.width);
         let title = truncate_one_line(&self.title, width.saturating_sub(8));
-        let gap = width.saturating_sub(display_width(&title) + 7);
-        let new = Rect::new(body.right().saturating_sub(6), body.y, 5, 1).intersection(body);
-        let mut button = Theme::warning();
-        if self.dialog.is_none() {
-            targets.push(new, Target::New);
-            targets.push_row(body, 2, Target::Filter);
-            if pointer.is_some_and(|at| new.contains(at)) {
-                button = button.add_modifier(Modifier::UNDERLINED);
-            }
-        }
-        let header = Line::from(vec![
-            Span::styled(format!(" {title}"), Theme::text_strong()),
-            Span::raw(" ".repeat(gap)),
-            Span::styled("+ New", button),
-        ]);
+        pane.header(
+            frame,
+            Span::styled(title, Theme::text_strong()),
+            Span::styled("+ New", Theme::warning()),
+            self.dialog.is_none().then_some((&mut targets, Target::New)),
+        );
         let (filter, caret) = if self.dialog.is_none() && self.filter.is_empty() {
             (Line::styled(" / Filter", Theme::dim()), None)
         } else {
             self.top_line(width)
         };
-        frame.render_widget(Paragraph::new(vec![header, Line::default(), filter]), body);
-        if let Some(column) = caret.filter(|column| focused && *column < width && body.height >= 3)
-        {
-            frame.set_cursor_position(Position::new(body.x + column as u16, body.y + 2));
-        }
-        let mut rows = Rect::new(
-            body.x,
-            body.y + 4,
-            body.width,
-            body.height.saturating_sub(4),
+        pane.field(
+            frame,
+            filter,
+            caret.filter(|_| focused),
+            self.dialog
+                .is_none()
+                .then_some((&mut targets, Target::Filter)),
         );
         let mut notice = self.notice_lines(width);
         if focused {
             let hint = crate::tui::key_hints::fit(&self.hints(), width.saturating_sub(2));
             notice.push(Line::styled(format!(" {hint}"), Theme::dim()));
         }
-        let bottom = notice.len().min(usize::from(rows.height / 2)) as u16;
-        rows.height -= bottom;
-        frame.render_widget(
-            Paragraph::new(notice),
-            Rect::new(rows.x, rows.bottom(), rows.width, bottom),
-        );
+        pane.footer(frame, notice);
         if self.rows.is_empty() {
-            frame.render_widget(self.empty_line(), rows);
+            pane.empty(frame, self.empty_line());
         }
-        let (viewport, detail) = self.list_frame(rows, now);
+        let (viewport, detail) = self.list_frame(pane.body, now);
         if !focused {
             self.mark_ask(false, now);
         }
@@ -288,13 +282,15 @@ impl SessionsView {
                     None,
                 );
             }
-            let mut lines = node.dock_item(width, row.depth);
+            let mut lines = node.dock_item(width, row);
             let selected = selected == Some(at);
             if selected {
                 lines.extend_from_slice(&detail);
             }
             let style = if focused && selected {
                 Theme::list_selection()
+            } else if pointer.is_some_and(|point| viewport.contains(start, lines.len(), point)) {
+                Style::default().add_modifier(Modifier::UNDERLINED)
             } else {
                 Style::default()
             };
