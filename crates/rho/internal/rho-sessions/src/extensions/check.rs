@@ -55,7 +55,13 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
         );
         if preview.helper.get().is_none() {
             let text = before?.text.unwrap_or_else(|| sample.command.clone());
-            let after = script.invoke(input, &text, text != sample.command, Some(result), deadline);
+            let after = script.invoke(
+                input,
+                &text,
+                /*changed*/ text != sample.command,
+                Some(result),
+                deadline,
+            );
             sample.effective = Some(text);
             if preview.helper.get().is_none() {
                 sample.note = after?.text;
