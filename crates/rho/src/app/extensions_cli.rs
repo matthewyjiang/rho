@@ -257,7 +257,10 @@ async fn check_updates(entries: Vec<Entry>) -> Result<()> {
         match tokio::task::spawn_blocking(move || prepare(request)).await? {
             Ok(ExtensionsPrepareResponse::Unchanged { .. }) => current.push(name),
             Ok(ExtensionsPrepareResponse::Edited { path, .. }) => {
-                eprintln!("could not check {name}: the copy at {} has changed; move it out of the extensions folder and add it again",path_text(&path));
+                eprintln!(
+                    "could not check {name}: the copy at {} has changed; move it out of the extensions folder and add it again",
+                    path_text(&path)
+                );
                 failed = true;
             }
             Ok(ExtensionsPrepareResponse::Review { preview }) => {
