@@ -63,7 +63,7 @@ impl SessionTree {
     ) -> anyhow::Result<Vec<StoredDisplayMessage>> {
         let plan = self.display_plan(target_id, /*after*/ None)?;
         Ok(plan
-            .read_rows(None, &mut RecordReader::default())?
+            .read_rows(/*sources*/ None, &mut RecordReader::default())?
             .into_iter()
             .map(|(_, row)| row)
             .collect())

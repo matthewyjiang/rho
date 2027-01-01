@@ -58,9 +58,20 @@ pub(super) fn saved_replay(
         Ok(turns)
     });
     if result.is_err() && after.is_none() {
-        session.live().forget_replayed();
+        discard_replay(&saved, &mut session.live());
     }
     result
+}
+
+// Capture restores surfaces as it goes. A discarded branch must not leave
+// those surfaces available to actions on a feed that never showed them.
+fn discard_replay(saved: &SavedHistory<'_>, live: &mut LiveEvents) {
+    if live.replayed_through().is_some() {
+        if let Some(surfaces) = saved.tools().surfaces() {
+            surfaces.reset();
+        }
+    }
+    live.forget_replayed();
 }
 
 fn seed_rows(saved: &SavedHistory<'_>, live: &mut LiveEvents, feed: &Feed) -> anyhow::Result<bool> {
@@ -73,7 +84,7 @@ fn seed_rows(saved: &SavedHistory<'_>, live: &mut LiveEvents, feed: &Feed) -> an
         }
         Ok(turns)
     })
-    .inspect_err(|_| live.forget_replayed())?;
+    .inspect_err(|_| discard_replay(saved, live))?;
     let any = !turns.is_empty();
     for turn in turns {
         feed.end_turn(turn);
