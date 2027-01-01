@@ -223,7 +223,7 @@ async fn terminal_helper_claim_holds_its_slot_until_saved() {
         inner.helpers = Some(super::super::helper::Binding::new(home.path(), &session));
         inner.limits.max_records = 1;
         let mut record = record.lock().unwrap();
-        record.helper = true;
+        record.bind_helper();
         record.completed = Some(Instant::now());
         record.chunks.push_back(RetainedChunk {
             chunk: Chunk {
