@@ -28,7 +28,7 @@ pub mod stream_format;
 mod windows_shim_args;
 
 pub use child::OwnedChild;
-pub use executable::{CliExecutable, CliExecutableError};
+pub use executable::{remember_machine_path, CliExecutable, CliExecutableError};
 pub(crate) use log_tail::{read_log_from, read_log_tail};
 pub use overrides::{BackgroundWork, BeforeSpawn, CliSessionOverrides};
 pub use probe::run_bounded_command_with_timeout;

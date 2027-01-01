@@ -48,13 +48,26 @@ pub(super) async fn list(
 ) -> Result<wire::RuntimeListResponse, RpcError> {
     let ambient = session_environment(&params.environment)?;
     let mut modes = new_session_modes(settings, &ambient).await;
-    let runtimes = AgentRuntime::ALL
+    let programs = AgentRuntime::ALL.map(|runtime| (runtime, executable(runtime, &ambient)));
+    let refresh = params.refresh_path
+        && programs
+            .iter()
+            .any(|(_, program)| matches!(program, Some(Err(_))))
+        && ambient.path().is_some_and(|path| !path.is_empty());
+    if refresh {
+        refresh_machine_path().await;
+    }
+    let runtimes = programs
         .into_iter()
-        .map(|runtime| {
+        .map(|(runtime, program)| {
             let permission_modes = modes
                 .remove(&runtime)
                 .map(|modes| modes.into_iter().map(Into::into).collect());
-            let program = executable(runtime, &ambient);
+            let program = if refresh && matches!(program, Some(Err(_))) {
+                executable(runtime, &ambient)
+            } else {
+                program
+            };
             let signed_out = match &program {
                 Some(Ok(program)) if params.probe_sign_in => match runtime {
                     AgentRuntime::Devin => {
@@ -93,6 +106,19 @@ pub(super) async fn list(
         })
         .collect();
     Ok(wire::RuntimeListResponse::new(runtimes))
+}
+
+/// Concurrent picker opens wait for the same account read. Passive calls
+/// never take this lock, including while a login shell is stuck.
+async fn refresh_machine_path() {
+    static READING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let Ok(_reading) = READING.try_lock() else {
+        drop(READING.lock().await);
+        return;
+    };
+    if let Some(path) = rho_host_process::system_path::current().await {
+        rho_other_agents::cli_runtime::remember_machine_path(path);
+    }
 }
 
 /// Why `ambient`'s machine cannot run a session on `runtime`: its program

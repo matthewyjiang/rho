@@ -910,8 +910,10 @@ async fn the_runtime_list_probes_only_for_an_opted_in_frontend() {
     let agent = sandbox.connect_as_agent().await;
     agent.request::<RuntimeList>(&params).await.unwrap();
     let probe = RuntimeListParams::new(environment).with_sign_in_probe();
-    let refused = agent.request::<RuntimeList>(&probe).await.unwrap_err();
-    assert_eq!(refused.error_code(), Some(ErrorCode::CapabilityRequired));
+    for request in [probe.clone(), params.clone().with_path_refresh()] {
+        let refused = agent.request::<RuntimeList>(&request).await.unwrap_err();
+        assert_eq!(refused.error_code(), Some(ErrorCode::CapabilityRequired));
+    }
     let list = async |params: &RuntimeListParams| {
         frontend
             .request::<RuntimeList>(params)

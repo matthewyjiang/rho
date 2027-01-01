@@ -61,7 +61,7 @@ pub enum DevinExecutableError {
 
 /// Locate `devin` on the `PATH` of `environment`, the one it will run in.
 pub fn resolve(environment: &Ambient) -> Result<CliExecutable, DevinExecutableError> {
-    CliExecutable::resolve_in(DEVIN_PROGRAM, environment.path().as_deref()).ok_or(
+    CliExecutable::resolve_agent(DEVIN_PROGRAM, environment.path().as_deref()).ok_or(
         DevinExecutableError::BinaryMissing {
             searched: environment.path_owner(),
         },

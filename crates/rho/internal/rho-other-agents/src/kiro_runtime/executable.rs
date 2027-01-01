@@ -73,7 +73,7 @@ pub enum KiroExecutableError {
 
 /// Locate `kiro-cli` on the `PATH` of `environment`, the one it will run in.
 pub fn resolve(environment: &Ambient) -> Result<CliExecutable, KiroExecutableError> {
-    CliExecutable::resolve_in(KIRO_PROGRAM, environment.path().as_deref()).ok_or(
+    CliExecutable::resolve_agent(KIRO_PROGRAM, environment.path().as_deref()).ok_or(
         KiroExecutableError::BinaryMissing {
             searched: environment.path_owner(),
         },

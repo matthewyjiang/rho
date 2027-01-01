@@ -397,6 +397,10 @@ Commands a session runs use the environment of the terminal or editor you prompt
 - [Claude Code](/subagents/claude-cli), [Antigravity](/subagents/antigravity), Devin, and Kiro subagents get the full environment, API keys included, since they sign in on their own.
 - A workflow run keeps the environment it started with. If a later resume finds a different interpreter for a script on its `PATH`, the run fails with `frozen filesystem identity drift`.
 
+If you installed an external agent while the daemon was running, open `/child-sessions` to check again. A program on the client’s `PATH` still wins. The daemon also checks directories from its last successful machine search. If an agent is missing when the picker opens, the daemon reads the account’s login `PATH` on Unix or the machine and user `Path` registry values on Windows. It passes that path only to agents found through it and their children. A failed read leaves the previous path in place.
+
+The daemon remembers directories, not programs or client variables. New files in known directories are visible on the next lookup. `/limits` uses only machine paths and may need you to open the picker first for a new directory. Background lists, launching an agent and restarting the daemon do not refresh the path. Local-only pickers such as `/agents` still use the terminal’s environment.
+
 Project trust variables (`RHO_TRUST_PROJECT_HOOKS`, `RHO_TRUST_PROJECT_AGENTS`, `RHO_TRUST_PROJECT_PLUGINS`, and `RHO_TRUST_PROJECT_OPENAPI`) come from the terminal that opens the session. A prompt from a terminal with different trust settings is refused, and the error names the variables that differ. Open a new session from that terminal, or set the same variables. One exception: if the daemon opened the session again by itself without the hooks trust it had, a prompt with `RHO_TRUST_PROJECT_HOOKS=1` is accepted, and the session goes on without its project's hooks until it unloads and a client opens it again.
 
 A terminal that doesn't set `RHO_TRUST_PROJECT_HOOKS` leaves hooks to the [`trust_project_hooks`](/hooks/protocol#trust) setting, and can prompt a session whether or not it trusts them.

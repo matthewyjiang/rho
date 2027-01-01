@@ -60,14 +60,14 @@ pub fn resolve_on(path: Option<&OsStr>) -> Result<CliExecutable, Missing> {
 
 /// [`resolve_on`], with Rho's own copy, if installed, at `own_copy`.
 pub fn resolve_in(path: Option<&OsStr>, own_copy: Option<&Path>) -> Result<CliExecutable, Missing> {
-    if let Some(found) = CliExecutable::resolve_in(ADAPTER_PROGRAM, path) {
+    if let Some(found) = CliExecutable::resolve_agent(ADAPTER_PROGRAM, path) {
         return Ok(found);
     }
     let own_copy = own_copy
         .filter(|program| crate::executable::is_executable_file(program))
         .ok_or(Missing::Adapter)?;
-    CliExecutable::resolve_in("node", path).ok_or(Missing::Node)?;
-    Ok(CliExecutable::from_path(own_copy))
+    let node = CliExecutable::resolve_agent("node", path).ok_or(Missing::Node)?;
+    Ok(node.script(own_copy))
 }
 
 /// Where this process's rho home keeps Rho's own copy of the adapter,
