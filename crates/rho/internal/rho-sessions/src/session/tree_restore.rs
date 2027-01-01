@@ -194,7 +194,7 @@ impl super::SessionTree {
                     .collect::<HashSet<_>>(),
             )
         };
-        Ok(move |id| {
+        Ok(move |id: &NodeId| {
             self.node(id)
                 .filter(|_| ancestors.as_ref().is_none_or(|path| path.contains(id)))
                 .ok_or_else(|| {
