@@ -156,8 +156,8 @@ fn cancel_login_overlay(app: &mut crate::tui::App, overlay: CancelOverlay) {
 }
 
 // Covers: Esc on a login overlay restores that setup step's picker (not
-// dismiss_setup_screen); with no selectable models, ChooseModel leaves
-// setup and drops the overlay instead of leaving it stale.
+// dismiss_setup_screen); with no selectable models, ChooseModel returns
+// to the provider picker instead of leaving a stale overlay.
 // Owner: login composer input
 #[test]
 fn cancelling_login_overlay_restores_setup_picker_or_session_input() {
@@ -185,11 +185,10 @@ fn cancelling_login_overlay_restores_setup_picker_or_session_input() {
                 CancelComposer::Picker,
                 true,
             ),
-            // No selectable models: restore leaves setup and must drop the overlay.
             (
                 CancelOccupant::ChooseModel,
-                CancelOccupant::Session,
-                CancelComposer::Input,
+                CancelOccupant::SignIn,
+                CancelComposer::Picker,
                 false,
             ),
         ];

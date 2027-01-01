@@ -832,7 +832,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     .with_args(&["--minimal"]),
     Scenario::new(
         "first_run_decision_host",
-        "Sign in to a decision-model host at first launch, then finish setup with a chat provider",
+        "Offer decision-only sign-in in /login but not first-run chat setup",
         DEFAULT_SIZE,
         FIRST_RUN_DECISION_HOST_STEPS,
         /*smoke*/ false,

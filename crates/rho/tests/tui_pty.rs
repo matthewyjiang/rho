@@ -770,7 +770,7 @@ fn minimal_first_launch_shows_the_session_after_setup() {
 }
 
 #[test]
-fn first_launch_setup_survives_a_decision_host_sign_in() {
+fn first_launch_offers_decision_hosts_only_in_general_login() {
     assert_pass("first_run_decision_host");
 }
 
