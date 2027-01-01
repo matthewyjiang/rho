@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.24.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.23.3...rho-providers-v3.24.0) (2027-01-01)
+
+
+### Features
+
+* **daemon:** switch a session to claude code when its model is out of usage ([#3442](https://github.com/matthewyjiang/rho/issues/3442)) ([8a08b01](https://github.com/matthewyjiang/rho/commit/8a08b01686704bf8bb61a958cf2df3b17619e6ef))
+
 ## [3.23.3](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.23.2...rho-providers-v3.23.3) (2026-12-31)
 
 

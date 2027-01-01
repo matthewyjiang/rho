@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.42.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.41.0...rho-protocol-v1.42.0) (2027-01-01)
+
+
+### Features
+
+* **daemon:** switch a lead to claude code while its workers keep running ([#3443](https://github.com/matthewyjiang/rho/issues/3443)) ([e857071](https://github.com/matthewyjiang/rho/commit/e857071cba3b2305324652747eb0b1156f043eb0))
+* **daemon:** switch a session from claude code back to rho ([#3445](https://github.com/matthewyjiang/rho/issues/3445)) ([2868d2b](https://github.com/matthewyjiang/rho/commit/2868d2b105c3790ef8c4472823bd52d0c044dd4e))
+
 ## [1.41.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.40.0...rho-protocol-v1.41.0) (2026-12-31)
 
 
