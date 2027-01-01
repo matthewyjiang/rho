@@ -6506,6 +6506,11 @@
     "DaemonFeature": {
       "anyOf": [
         {
+          "const": "device_limits",
+          "description": "A paired frontend may opt into direct providers on [`super::LIMITS_READ`].",
+          "type": "string"
+        },
+        {
           "const": "guest_host",
           "description": "Serves the guest management methods. Check [`super::GUEST_STATUS`] for pack readiness.",
           "type": "string"
@@ -12992,6 +12997,11 @@
           "type": "string"
         },
         {
+          "const": "signed_out",
+          "description": "The installed provider CLI reported that it needs sign-in.",
+          "type": "string"
+        },
+        {
           "const": "rate_limited",
           "description": "The read itself was throttled, not a measure of remaining quota.",
           "type": "string"
@@ -13095,6 +13105,10 @@
     },
     "LimitsReadParams": {
       "properties": {
+        "include_direct": {
+          "description": "Include this machine's direct providers on a paired connection.\nOnly send to a daemon advertising [`super::DaemonFeature::DeviceLimits`].",
+          "type": "boolean"
+        },
         "refresh": {
           "anyOf": [
             {

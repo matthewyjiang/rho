@@ -8,6 +8,7 @@ pub(crate) use collector::{Credentials, Limits, Profiles};
 
 use std::{future::Future, marker::PhantomData, pin::Pin, sync::Arc, time::SystemTime};
 
+use rho_protocol::LimitsFailure;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -79,16 +80,6 @@ pub enum UsageProviderKind {
     ClaudeCode,
 }
 
-/// Why a live usage read did not return percentages. Surfaced in `/limits`
-/// headings so a throttled read is not mistaken for a broken one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UsageFailure {
-    /// The usage endpoint throttled the read; retrying later works.
-    RateLimited,
-    /// Any other failure (network, auth, partial data).
-    Other,
-}
-
 #[derive(Debug, Error)]
 pub enum UsageLimitsError {
     #[error("could not select the credential store")]
@@ -108,11 +99,6 @@ pub enum UsageLimitsError {
         provider: &'static str,
         detail: String,
     },
-    #[error("{provider} usage command failed: {detail}")]
-    Command {
-        provider: &'static str,
-        detail: String,
-    },
     #[error("{provider} credentials are no longer valid; run {login}")]
     Unauthorized {
         provider: &'static str,
@@ -122,20 +108,19 @@ pub enum UsageLimitsError {
 
 impl UsageLimitsError {
     /// Only an HTTP 429 from the usage endpoint is a rate limit.
-    pub fn failure(&self) -> UsageFailure {
+    pub fn failure(&self) -> LimitsFailure {
         match self {
             Self::Request { source, .. }
                 if source.status() == Some(reqwest::StatusCode::TOO_MANY_REQUESTS) =>
             {
-                UsageFailure::RateLimited
+                LimitsFailure::RateLimited
             }
             Self::Request { .. }
             | Self::StoreUnavailable
             | Self::InvalidReport
             | Self::Credentials(_)
             | Self::Refresh { .. }
-            | Self::Command { .. }
-            | Self::Unauthorized { .. } => UsageFailure::Other,
+            | Self::Unauthorized { .. } => LimitsFailure::Unavailable,
         }
     }
 

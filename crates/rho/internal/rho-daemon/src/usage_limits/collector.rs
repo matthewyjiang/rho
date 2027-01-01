@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use super::{
     antigravity as agy, claude_probe as usage_probe, now_unix, CodexUsage, CredentialStore,
     KimiUsage, OpenCodeGoUsage, ProviderUsageLimits, TokenAuthSource, TokenUsageSource,
-    UsageFailure, UsageProvider, UsageProviderKind, XaiUsage,
+    UsageProvider, UsageProviderKind, XaiUsage,
 };
 use crate::usage_limits_cache::{Binding, Slot};
 use rho_other_agents::claude_runtime::{
@@ -26,6 +26,7 @@ use rho_sessions::credential_store::{self, AppCredentialStore};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Profiles {
+    pub audience: super::cliproxyapi::Audience,
     pub claude: bool,
     pub agy: bool,
 }
@@ -161,11 +162,7 @@ impl Limits {
                 return Ok(LimitsReadResponse::new(sections));
             }
         }
-        sections.extend(
-            self.monitor
-                .read(super::cliproxyapi::Audience::Local, refresh)
-                .await?,
-        );
+        sections.extend(self.monitor.read(profiles.audience, refresh).await?);
         Ok(LimitsReadResponse::new(sections))
     }
 
@@ -239,7 +236,12 @@ async fn settle<P: UsageProvider>(
     if key(credentials.pinned, selected.as_ref(), active, &current) != updated {
         return None;
     }
-    Some(finish(slot, updated, row, result))
+    Some(finish(
+        slot,
+        updated,
+        row,
+        result.map_err(|error| error.failure()),
+    ))
 }
 
 async fn configured<P: UsageProvider>(
@@ -279,7 +281,7 @@ fn finish(
     slot: &Slot,
     binding: Binding,
     mut row: LimitsSection,
-    result: Result<ProviderUsageLimits, super::UsageLimitsError>,
+    result: Result<ProviderUsageLimits, LimitsFailure>,
 ) -> LimitsSection {
     match result {
         Ok(limits) if limits.partial && limits.windows.is_empty() => {
@@ -306,18 +308,9 @@ fn finish(
             slot.remember(binding, &sample);
             row.sample = Some(sample);
         }
-        Err(error) => row.failure = Some(error.failure().into()),
+        Err(failure) => row.failure = Some(failure),
     }
     row
-}
-
-impl From<UsageFailure> for LimitsFailure {
-    fn from(reason: UsageFailure) -> Self {
-        match reason {
-            UsageFailure::RateLimited => Self::RateLimited,
-            UsageFailure::Other => Self::Unavailable,
-        }
-    }
 }
 
 async fn antigravity(
@@ -379,17 +372,16 @@ async fn claude(
                 row.sample = claude_sample(&state, rate_limit::now_unix());
                 row.refreshable = false;
             }
-            result => {
+            Ok(usage_probe::UsageProbeOutcome::SignedOut) => {
+                row.failure = Some(LimitsFailure::SignedOut);
+            }
+            Err(_) => {
                 row.sample = tokio::task::spawn_blocking(rate_limit::load)
                     .await
                     .ok()
                     .flatten()
                     .and_then(|state| claude_sample(&state, rate_limit::now_unix()));
-                if let Err(error) = result {
-                    row.failure = Some(error.failure().into());
-                } else if row.sample.is_none() {
-                    return None;
-                }
+                row.failure = Some(LimitsFailure::Unavailable);
             }
         }
         Some(row)

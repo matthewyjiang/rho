@@ -219,9 +219,13 @@ impl Connection {
                             declared.permit(SESSION_NEW)?;
                             declared.permit(SESSION_PROMPT)?;
                         }
-                        let query = decode_params::<LimitsRead>(params).map_err(|_| {
+                        let mut query = decode_params::<LimitsRead>(params).map_err(|_| {
                             RpcError::new(ErrorCode::InvalidParams, "invalid limits request")
                         })?;
+                        if caller.bridge_device().is_some() && query.include_direct {
+                            query.include_direct = declared.permit(HOST_SHELL_OPEN).is_ok()
+                                && declared.permit(SESSION_ANSWER).is_ok();
+                        }
                         let models = match query.scope {
                             LimitsScope::Models => self.limits_environment.clone(),
                             LimitsScope::Stored | LimitsScope::Unknown => None,

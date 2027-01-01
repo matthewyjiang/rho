@@ -283,7 +283,7 @@ const NEEDS_ANSWER: &[&str] = &[
     LIMITS_CLIPROXYAPI_ENABLE,
     LIMITS_CLIPROXYAPI_GET,
     LIMITS_CLIPROXYAPI_VALIDATE,
-    // Only a frontend may refresh quota. Local reads can also run a CLI.
+    // Only a frontend may refresh quota, which can run a provider CLI.
     LIMITS_READ,
     // A put may keep a server's secret while pointing the server elsewhere,
     // and the revision of a put that fills a guessed secret tells whether

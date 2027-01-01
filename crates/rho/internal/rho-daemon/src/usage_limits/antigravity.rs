@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::usage_limits::{probe, ProviderUsageLimits, UsageLimitWindow, UsageLimitsError};
+use crate::usage_limits::{probe, ProviderUsageLimits, UsageLimitWindow};
 use rho_other_agents::cli_runtime::CliExecutable;
+use rho_protocol::LimitsFailure;
 
 /// `/limits` section label.
 pub(crate) const PROVIDER: &str = "Antigravity";
@@ -26,7 +27,7 @@ pub(crate) fn installed() -> Option<CliExecutable> {
 
 pub(crate) async fn fetch_limits(
     agy: &CliExecutable,
-) -> Result<ProviderUsageLimits, UsageLimitsError> {
+) -> Result<ProviderUsageLimits, LimitsFailure> {
     Ok(ProviderUsageLimits {
         windows: fetch(agy).await?,
         partial: false,
@@ -34,16 +35,17 @@ pub(crate) async fn fetch_limits(
 }
 
 /// Runs `agy usage --json` and returns its buckets as `/limits` rows.
-async fn fetch(agy: &CliExecutable) -> Result<Vec<UsageLimitWindow>, UsageLimitsError> {
-    let failed = || UsageLimitsError::Command {
-        provider: PROVIDER,
-        detail: "could not read agy usage".into(),
-    };
+async fn fetch(agy: &CliExecutable) -> Result<Vec<UsageLimitWindow>, LimitsFailure> {
     let output = probe::run(agy, USAGE_ARGS, USAGE_BUDGET)
         .await
-        .filter(|output| output.status.success())
-        .ok_or_else(failed)?;
-    parse(&output.stdout).map_err(|()| failed())
+        .ok_or(LimitsFailure::Unavailable)?;
+    if !output.status.success() {
+        if rho_other_agents::antigravity_runtime::auth::asks_for_sign_in(&output) {
+            return Err(LimitsFailure::SignedOut);
+        }
+        return Err(LimitsFailure::Unavailable);
+    }
+    parse(&output.stdout).map_err(|()| LimitsFailure::Unavailable)
 }
 
 /// `agy usage --json` stdout → rows: each group's 5-hour bucket, then its

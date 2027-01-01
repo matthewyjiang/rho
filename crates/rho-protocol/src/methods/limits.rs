@@ -1,5 +1,4 @@
-//! Provider quota, not token totals or spend. A paired frontend can read
-//! only the monitored proxy for models it may use, with `stored` scope.
+//! Provider quota, not token totals or spend. Paired frontends use `stored` scope.
 
 use std::num::{NonZeroU8, NonZeroUsize};
 
@@ -45,13 +44,24 @@ pub struct LimitsReadParams {
     /// Absent for a passive snapshot. Refresh only on an explicit user action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh: Option<LimitsSectionId>,
+    /// Include this machine's direct providers on a paired connection.
+    /// Only send to a daemon advertising [`super::DaemonFeature::DeviceLimits`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_direct: bool,
 }
 
 impl LimitsReadParams {
+    /// Ask for direct provider limits as well as the anonymous proxy monitor.
+    pub fn with_direct_providers(mut self) -> Self {
+        self.include_direct = true;
+        self
+    }
+
     pub fn snapshot(scope: LimitsScope) -> Self {
         Self {
             scope,
             refresh: None,
+            include_direct: false,
         }
     }
 
@@ -59,6 +69,7 @@ impl LimitsReadParams {
         Self {
             scope,
             refresh: Some(id),
+            include_direct: false,
         }
     }
 }
@@ -107,6 +118,8 @@ impl LimitsSection {
 #[non_exhaustive]
 pub enum LimitsFailure {
     Unavailable,
+    /// The installed provider CLI reported that it needs sign-in.
+    SignedOut,
     /// The read itself was throttled, not a measure of remaining quota.
     RateLimited,
     #[serde(other)]

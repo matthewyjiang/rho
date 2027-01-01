@@ -107,6 +107,6 @@ async fn fetch_reads_agy_stdout_and_rejects_failed_exit() {
     );
     assert!(matches!(
         super::fetch(&old).await,
-        Err(crate::usage_limits::UsageLimitsError::Command { .. })
+        Err(rho_protocol::LimitsFailure::Unavailable)
     ));
 }

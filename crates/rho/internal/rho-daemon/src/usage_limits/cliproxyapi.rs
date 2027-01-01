@@ -42,7 +42,7 @@ const QUOTA_BYTES: usize = 64 * 1024;
 const WINDOW_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Audience {
+pub(crate) enum Audience {
     Local,
     Device,
 }
