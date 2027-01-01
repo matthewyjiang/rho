@@ -525,19 +525,24 @@ exit 3
 #[tokio::test]
 async fn undeclared_log_is_diagnosed_without_suppressing_the_live_note() {
     let root = tempfile::tempdir().unwrap();
-    let hooks = hooks(root.path(), "def after_command(cmd, result):\n    append_log('events', [{}])\n    return note('summary')\n");
+    let hooks = hooks(
+        root.path(),
+        "def after_command(cmd, result):\n    append_log('events', [{}])\n    return note('summary')\n",
+    );
     let host = ToolHost::builder()
         .workspace(Workspace::new(root.path()).unwrap())
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(hooks)))
         .build()
         .unwrap();
-    let output = host
-        .invoke(ToolHostCall::new("bash", json!({"command":"true"})))
-        .await
-        .unwrap();
-    assert!(output.content().starts_with("[summary]\n"));
-    assert_eq!(output.presentation().presentation_notices().len(), 1);
+    for count in [1, 0] {
+        let output = host
+            .invoke(ToolHostCall::new("bash", json!({"command":"true"})))
+            .await
+            .unwrap();
+        assert!(output.content().starts_with("[summary]\n"));
+        assert_eq!(output.presentation().presentation_notices().len(), count);
+    }
     assert!(check(
         &root.path().join("extensions/demo.star"),
         "true".into(),
