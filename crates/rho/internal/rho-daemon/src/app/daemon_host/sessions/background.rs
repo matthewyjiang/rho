@@ -338,6 +338,7 @@ impl SessionBackground {
                     kept.summary.command = "background process".into();
                 }
                 let sighting = Sighting::new(process_work(kept.summary), kept.started)
+                    .process_title(kept.title)
                     .stop_asked(kept.stop_asked);
                 match (kept.told, kept.role) {
                     (true, _) => sighting,
@@ -516,9 +517,15 @@ impl Sessions {
             .into_iter()
             .map(|(session, loaded)| {
                 let awaited = loaded.background.awaited();
+                let processes = loaded.background.processes();
                 let work = loaded.feed.background().into_iter().map(|work| {
                     let awaits = awaited::awaits(awaited.as_ref(), &work.item);
-                    wire::ListedBackgroundWork::new(work, awaits)
+                    let mut listed = wire::ListedBackgroundWork::new(work, awaits);
+                    if let wire::BackgroundItem::Process { id } = &listed.work.item {
+                        listed.process_title =
+                            processes.as_ref().and_then(|manager| manager.title(id));
+                    }
+                    listed
                 });
                 let session = wire::SessionId::new(session.to_string());
                 wire::ListedSessionBackground::new(session, work.collect())

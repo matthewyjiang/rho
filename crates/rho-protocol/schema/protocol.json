@@ -7981,6 +7981,13 @@
         "item": {
           "$ref": "#/$defs/BackgroundItem"
         },
+        "process_title": {
+          "description": "A process's short name from the agent, not its command ([`BackgroundWork::title`]).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "started_at": {
           "description": "Unix time, in seconds, when the daemon first saw it: as it started,\nunless it started and ended between two of the daemon's looks.",
           "format": "uint64",
@@ -13681,7 +13688,7 @@
       "type": "object"
     },
     "ListedBackgroundWork": {
-      "description": "One piece of a session's background work, [`BackgroundWork`] flat, and\nwhether the session waits on it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.",
+      "description": "One piece of a session's background work, [`BackgroundWork`] flat, with\nits optional process name and whether the session waits on it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited and process_title to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.",
       "properties": {
         "awaited": {
           "description": "Whether the session waits on it between turns: once it finishes,\nthe daemon or the session's host starts a turn that gives the model\nits result, so while it runs the session does not settle\n([`super::SessionActivity`]), unless its results are held\n([`SESSION_BACKGROUND_HOLD`]). A process started as a service is\nnever awaited: it neither wakes the session nor holds a turn open.\nNor is the work of a session whose prompts hold until their work\nfinishes ([`super::IdleWake::Never`]), which waits on nothing\nbetween turns. Tasks and workflow runs are, and subagents the\ndaemon's turns deliver. So a client that shows sessions from the\njob list tells one whose work it waits on from one that only keeps\na server running. Absent when the daemon can't tell, as one that\npredates it, which a client reads as not knowing.",
@@ -13700,6 +13707,13 @@
         },
         "item": {
           "$ref": "#/$defs/BackgroundItem"
+        },
+        "process_title": {
+          "description": "A process's short name from the agent, not its command ([`BackgroundWork::title`]).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "status": {
           "$ref": "#/$defs/BackgroundStatus"
@@ -13760,8 +13774,99 @@
       ],
       "type": "object"
     },
+    "ListedProcess": {
+      "description": "A process in a [`SessionProcessesAnswer`]. Older daemons send neither\n`title` nor `preview`.",
+      "properties": {
+        "command": {
+          "description": "The command line it runs.",
+          "type": "string"
+        },
+        "elapsed_seconds": {
+          "description": "Seconds since it started; for one that ended, until it ended.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "exit_code": {
+          "description": "Its exit code, once it ended with one.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The id the session's `process` tool names it by.",
+          "type": "string"
+        },
+        "preview": {
+          "description": "The tail of the last nonblank retained output line, independent of\nthe requested cursor. Absent when there is no such output.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "quiet_seconds": {
+          "description": "Seconds since its last output. Absent before any output and once\nit ended.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ProcessState"
+        },
+        "title": {
+          "description": "The agent's short name, separate from the command.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "state",
+        "elapsed_seconds"
+      ],
+      "type": "object"
+    },
+    "ListedProcessOutput": {
+      "description": "[`ProcessOutput`] with the same display metadata as the process list.",
+      "properties": {
+        "chunks": {
+          "items": {
+            "$ref": "#/$defs/ProcessChunk"
+          },
+          "type": "array"
+        },
+        "first_cursor": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "next_cursor": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "process": {
+          "$ref": "#/$defs/ListedProcess"
+        }
+      },
+      "required": [
+        "process",
+        "first_cursor",
+        "next_cursor",
+        "chunks"
+      ],
+      "type": "object"
+    },
     "ListedSessionBackground": {
-      "description": "One loaded session's background work, in a\n[`SessionBackgroundListAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.",
+      "description": "One loaded session's background work, in a\n[`SessionBackgroundListAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited and process_title to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.",
       "properties": {
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -19722,41 +19827,6 @@
       ],
       "type": "object"
     },
-    "ProcessOutput": {
-      "description": "A process and the output the session retains of it from a cursor on.",
-      "properties": {
-        "chunks": {
-          "description": "The retained chunks from [`ProcessOutputParams::from`] on, in order.",
-          "items": {
-            "$ref": "#/$defs/ProcessChunk"
-          },
-          "type": "array"
-        },
-        "first_cursor": {
-          "description": "The cursor of the oldest chunk the session still retains. Above 0,\nearlier output was evicted, and a client drops the chunks it holds\nbelow it.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "next_cursor": {
-          "description": "What to send as [`ProcessOutputParams::from`] to read on from here.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "process": {
-          "$ref": "#/$defs/SessionProcess",
-          "description": "The process as it is now, also once it left\n[`SessionProcessesResponse::processes`]."
-        }
-      },
-      "required": [
-        "process",
-        "first_cursor",
-        "next_cursor",
-        "chunks"
-      ],
-      "type": "object"
-    },
     "ProcessOutputParams": {
       "description": "Which of a process's retained output [`SESSION_PROCESSES`] reads.",
       "properties": {
@@ -23629,7 +23699,7 @@
       "type": "object"
     },
     "SessionBackgroundListAnswer": {
-      "description": "What a [`SESSION_BACKGROUND_LIST`] answer carries: each loaded\nsession's background work, and whether the session waits on each item.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.\n\n`BackgroundWork`, `SessionBackground` and\n`SessionBackgroundListResponse` have only public fields and are not\n`#[non_exhaustive]`, so a field is a major change. Until then this type\nis `SessionBackgroundListResponse` with what `BackgroundWork` cannot\ntake beside each item, and the schema publishes\n[`SESSION_BACKGROUND_LIST`]'s result as it. A client that reads only\n`SessionBackgroundListResponse` ignores the rest; one that reads this\ntype asks with [`super::SessionBackgroundListAnswered`].",
+      "description": "What a [`SESSION_BACKGROUND_LIST`] answer carries: each loaded\nsession's background work, its process names and which items it waits on.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited and process_title to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.\n\n`BackgroundWork`, `SessionBackground` and\n`SessionBackgroundListResponse` have only public fields and are not\n`#[non_exhaustive]`, so a field is a major change. Until then this type\nis `SessionBackgroundListResponse` with what `BackgroundWork` cannot\ntake beside each item, and the schema publishes\n[`SESSION_BACKGROUND_LIST`]'s result as it. A client that reads only\n`SessionBackgroundListResponse` ignores the rest; one that reads this\ntype asks with [`super::SessionBackgroundListAnswered`].",
       "properties": {
         "sessions": {
           "description": "Each loaded session with background work, by session id. A session\nabsent here has none, or is not loaded. A subagent's session lists\nnone while its run is under way; the run is a\n[`BackgroundItem::Subagent`] of its parent's.",
@@ -27112,49 +27182,30 @@
         }
       ]
     },
-    "SessionProcess": {
-      "description": "One background process of a session.",
+    "SessionProcessesAnswer": {
+      "description": "The full answer to [`SESSION_PROCESSES`], including display metadata.\nUse [`super::SessionProcessesAnswered`] to read it. Older clients read\n[`SessionProcessesResponse`] and ignore the extra fields. Its process\nand output structs cannot gain fields in a minor release.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): move title and preview onto SessionProcess and remove ListedProcess, ListedProcessOutput, SessionProcessesAnswer, SessionProcessesAnswered and Service::answer_session_processes.",
       "properties": {
-        "command": {
-          "description": "The command line it runs.",
-          "type": "string"
+        "output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ListedProcessOutput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The requested process, if known, even after it left the list."
         },
-        "elapsed_seconds": {
-          "description": "Seconds since it started; for one that ended, until it ended.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "exit_code": {
-          "description": "Its exit code, once it ended with one.",
-          "format": "int32",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "id": {
-          "description": "The id the session's `process` tool names it by.",
-          "type": "string"
-        },
-        "quiet_seconds": {
-          "description": "Seconds since its last output. Absent before any output and once\nit ended.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "state": {
-          "$ref": "#/$defs/ProcessState"
+        "processes": {
+          "description": "The same rows and order as [`SessionProcessesResponse::processes`].",
+          "items": {
+            "$ref": "#/$defs/ListedProcess"
+          },
+          "type": "array"
         }
       },
       "required": [
-        "id",
-        "command",
-        "state",
-        "elapsed_seconds"
+        "processes"
       ],
       "type": "object"
     },
@@ -27179,33 +27230,6 @@
       },
       "required": [
         "session"
-      ],
-      "type": "object"
-    },
-    "SessionProcessesResponse": {
-      "description": "Result of [`SESSION_PROCESSES`]: a point-in-time read, not a\nsubscription.",
-      "properties": {
-        "output": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProcessOutput"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The output asked for; absent when none was, and when the session\nno longer knows the process."
-        },
-        "processes": {
-          "description": "The processes still running, and those that ended whose result the\nsession's model has not been given yet, oldest first.",
-          "items": {
-            "$ref": "#/$defs/SessionProcess"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "processes"
       ],
       "type": "object"
     },
@@ -37165,7 +37189,7 @@
         "$ref": "#/$defs/SessionProcessesParams"
       },
       "result": {
-        "$ref": "#/$defs/SessionProcessesResponse"
+        "$ref": "#/$defs/SessionProcessesAnswer"
       }
     },
     "rho/session/prompt": {

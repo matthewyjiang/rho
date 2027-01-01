@@ -57,6 +57,7 @@ impl LongCommands for ProcessManager {
             command.job,
         ));
         let (stop, stop_requests) = mpsc::unbounded_channel();
+        record.title = self.display_title(command.title);
         record.state = State::Running;
         record.started = command.started;
         record.stop = Some(stop);

@@ -53,6 +53,7 @@ impl SdkProcess {
         match args {
             ProcessArgs::Start {
                 command,
+                title,
                 timeout_seconds,
                 kind,
                 keep_warm,
@@ -61,6 +62,7 @@ impl SdkProcess {
                 self.execute_start(
                     call,
                     command,
+                    title,
                     timeout_seconds.map(Duration::from_secs),
                     role,
                     context,
@@ -89,6 +91,7 @@ impl SdkProcess {
         &self,
         call: &ToolCallId,
         command: String,
+        title: Option<String>,
         timeout: Option<Duration>,
         role: super::ProcessRole,
         context: &ToolContext,
@@ -135,7 +138,7 @@ impl SdkProcess {
             .mark_untracked_effect(rho_tools::UntrackedWorkspaceEffect::MutatingTool, "process");
         let snapshot = self
             .process
-            .start_execution(execution, role)
+            .start_execution(execution, title, role)
             .await
             .map_err(|error| ToolError::new(ToolErrorKind::Execution, error))?;
         self.process

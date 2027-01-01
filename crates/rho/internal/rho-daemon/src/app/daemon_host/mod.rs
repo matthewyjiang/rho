@@ -569,10 +569,10 @@ impl Service for DaemonHost {
         self.sessions.hold(params).await
     }
 
-    async fn session_processes(
+    async fn answer_session_processes(
         &self,
         params: rho_protocol::SessionProcessesParams,
-    ) -> Result<rho_protocol::SessionProcessesResponse, RpcError> {
+    ) -> Result<rho_protocol::SessionProcessesAnswer, RpcError> {
         self.sessions.processes(params).await
     }
 

@@ -58,6 +58,8 @@ struct Start {
     service: bool,
     #[serde(default)]
     label: String,
+    #[serde(default)]
+    title: Option<String>,
     cwd: Vec<u8>,
     program: Vec<u8>,
     argv0: Vec<u8>,
@@ -147,7 +149,7 @@ async fn start(runs_for: fn(&Path) -> bool) -> io::Result<()> {
         max_bytes: spec.max_bytes,
         ..ProcessLimits::default()
     };
-    let mut owner = Owner::bind(Path::new("."), spec.session, id, spec.service)?;
+    let mut owner = Owner::bind(Path::new("."), spec.session, id, spec.service, spec.title)?;
     owner.label = spec.label;
     owner
         .run(command, spec.timeout, limits, initial, runs_for)
@@ -158,6 +160,8 @@ async fn start(runs_for: fn(&Path) -> bool) -> io::Result<()> {
 pub struct Receipt {
     session: String,
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
     service: bool,
     started: SystemTime,
     end: Option<End>,
@@ -183,7 +187,13 @@ struct Owner {
 }
 
 impl Owner {
-    fn bind(home: &Path, session: String, id: Uuid, service: bool) -> io::Result<Self> {
+    fn bind(
+        home: &Path,
+        session: String,
+        id: Uuid,
+        service: bool,
+        title: Option<String>,
+    ) -> io::Result<Self> {
         let metadata = home.metadata()?;
         let dir = home.join("process-v1");
         if let Err(error) = DirBuilder::new().mode(0o700).create(&dir) {
@@ -208,6 +218,7 @@ impl Owner {
             receipt: Receipt {
                 session,
                 id: id.to_string(),
+                title,
                 service,
                 started: SystemTime::now(),
                 end: None,

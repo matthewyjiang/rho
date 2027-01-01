@@ -479,66 +479,65 @@ pub trait Service: SettingsService + Send + Sync {
         async move { Ok(self.session_mcp_reload(params).await?.into()) }
     }
 
-    /// Handles `rho/session/processes`: read the loaded session's background
-    /// processes, and one's retained output, without waiting for a turn.
+    /// Default for [`Self::answer_session_processes`] without display metadata.
     fn session_processes(
         &self,
-        params: SessionProcessesParams,
+        _params: SessionProcessesParams,
     ) -> impl Future<Output = Result<SessionProcessesResponse, RpcError>> + Send {
-        let _ = params;
         unsupported(SESSION_PROCESSES)
     }
 
-    /// Handles `rho/session/background/list` unless
-    /// [`Self::answer_session_background_list`] is overridden: list the
-    /// background work of every loaded session that has some.
+    /// Handles [`SESSION_PROCESSES`]. Defaults to [`Self::session_processes`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold answer_session_processes into session_processes.
+    fn answer_session_processes(
+        &self,
+        params: SessionProcessesParams,
+    ) -> impl Future<Output = Result<SessionProcessesAnswer, RpcError>> + Send {
+        async move { Ok(self.session_processes(params).await?.into()) }
+    }
+
+    /// Default for [`Self::answer_session_background_list`] without display metadata or wait state.
     fn list_session_background(
         &self,
     ) -> impl Future<Output = Result<SessionBackgroundListResponse, RpcError>> + Send {
         unsupported(SESSION_BACKGROUND_LIST)
     }
 
-    /// Handles `rho/session/background/list` as
-    /// [`Self::list_session_background`] does, also saying which work each
-    /// session waits on ([`SessionBackgroundListAnswer`]). By default, the
-    /// answer of [`Self::list_session_background`], which says of none.
+    /// Handles [`SESSION_BACKGROUND_LIST`]. Defaults to [`Self::list_session_background`].
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
+    /// NEXT_MAJOR(rho-protocol): fold answer_session_background_list into list_session_background.
     fn answer_session_background_list(
         &self,
     ) -> impl Future<Output = Result<SessionBackgroundListAnswer, RpcError>> + Send {
         async move { Ok(self.list_session_background().await?.into()) }
     }
 
-    /// Handles `rho/session/background/stop`: stop one piece of the loaded
-    /// session's background work.
+    /// Handles [`SESSION_BACKGROUND_STOP`].
     fn session_background_stop(
         &self,
-        params: SessionBackgroundStopParams,
+        _params: SessionBackgroundStopParams,
     ) -> impl Future<Output = Result<SessionBackgroundStopResponse, RpcError>> + Send {
-        let _ = params;
         unsupported(SESSION_BACKGROUND_STOP)
     }
 
-    /// Handles `rho/session/background/hold`: hold the loaded session's
-    /// background results for its next turn.
+    /// Handles [`SESSION_BACKGROUND_HOLD`].
     fn session_background_hold(
         &self,
-        params: SessionBackgroundHoldParams,
+        _params: SessionBackgroundHoldParams,
     ) -> impl Future<Output = Result<SessionBackgroundHoldResponse, RpcError>> + Send {
-        let _ = params;
         unsupported(SESSION_BACKGROUND_HOLD)
     }
 
-    /// Handles `rho/session/background/ended`: list the background work a
-    /// session ran that has ended.
+    /// Handles [`SESSION_BACKGROUND_ENDED`].
     fn session_background_ended(
         &self,
-        params: SessionBackgroundEndedParams,
+        _params: SessionBackgroundEndedParams,
     ) -> impl Future<Output = Result<SessionBackgroundEndedResponse, RpcError>> + Send {
-        let _ = params;
         unsupported(SESSION_BACKGROUND_ENDED)
     }
 

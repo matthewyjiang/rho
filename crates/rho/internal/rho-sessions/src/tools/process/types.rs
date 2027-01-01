@@ -186,6 +186,7 @@ pub struct HostProcessView {
 /// A process the manager still keeps, as the daemon records it.
 #[derive(Clone, Debug)]
 pub struct KeptProcess {
+    pub title: Option<String>,
     /// Started under a helper, including after delivery.
     pub helper: bool,
     pub started: std::time::Instant,

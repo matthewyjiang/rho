@@ -97,7 +97,7 @@ pub(crate) fn shell_tool_spec(
             crate::long_command::in_words(after)
         ),
     };
-    ToolSpec {
+    let mut spec = ToolSpec {
         name: name.into(),
         description: format!(
             "{launch} in the session working directory and returns stdout, stderr, and the exit code when nonzero. \
@@ -114,13 +114,20 @@ Output beyond the tool-output limit loses its middle."
             },
             "required": ["command"]
         }),
+    };
+    if hand_over_after.is_some() {
+        spec.input_schema["properties"]["title"] = serde_json::json!({
+            "type": "string", "description": "Short name if backgrounded"
+        });
     }
+    spec
 }
 
 /// Arguments accepted by the application shell tools.
 #[derive(Deserialize)]
 pub(crate) struct ShellArgs {
     pub command: String,
+    pub title: Option<String>,
     pub timeout_seconds: Option<u64>,
 }
 
@@ -295,13 +302,14 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
                 if cancellation.is_cancelled() {
                     continue;
                 }
-                let Some(HandOver { rule, command, note }) = hand_over.take() else {
+                let Some(HandOver { rule, command, title, note }) = hand_over.take() else {
                     continue;
                 };
                 // Nothing awaits from here on: the command has one owner.
                 let (output, reads) = streams.hand_over();
                 let command = LongCommand {
                     command,
+                    title,
                     child,
                     #[cfg(windows)]
                     job: supervisor.let_go(),

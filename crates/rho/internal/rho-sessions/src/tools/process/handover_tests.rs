@@ -197,8 +197,14 @@ async fn a_command_that_takes_long_goes_on_as_a_task() {
     let clock = Clock::hold();
     let shell = Shell::new(/*max_live*/ 0);
 
-    let output = shell.hand_over(&clock, json!({"command": TWO_PARTS})).await;
+    let output = shell
+        .hand_over(
+            &clock,
+            json!({"command": TWO_PARTS, "title": "Run two parts"}),
+        )
+        .await;
     let id = process_id(&output);
+    assert_eq!(shell.manager.title(&id).as_deref(), Some("Run two parts"));
     let shown = rho_tools::parse_shell_content(output.content());
     assert_eq!(
         (shown.running, shown.duration_ms, shown.stdout.trim_end()),

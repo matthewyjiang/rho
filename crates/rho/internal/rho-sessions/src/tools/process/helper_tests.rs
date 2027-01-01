@@ -87,6 +87,7 @@ async fn commands_on_a_stuck_disk_hold_up_no_other_session() {
                 session: session.to_string(),
                 id: Uuid::new_v4().to_string(),
                 service: true,
+                title: None,
                 started: SystemTime::now(),
                 end: None,
             };
@@ -126,6 +127,7 @@ async fn a_peer_with_the_wrong_uid_is_rejected_before_the_handshake() {
         "session".into(),
         Uuid::new_v4(),
         /*service*/ false,
+        /*title*/ None,
     )
     .unwrap();
     // Use the real credentials of a Unix socket against a different expected uid.

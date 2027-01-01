@@ -69,6 +69,7 @@ impl Binding {
                 }
             };
             let mut record = Record::new(receipt.id.clone(), "background process".into(), role);
+            record.title = receipt.title;
             record.started = instant(receipt.started);
             // The conversation committed before history or receipt cleanup.
             // Restore the verdict without offering it to the agent again.
@@ -184,6 +185,7 @@ impl Client {
             session: self.session.to_string(),
             id: self.id.clone(),
             label: record.command.clone(),
+            title: record.title.clone(),
             service: !record.role.is_task(),
             cwd: execution
                 .working_directory()

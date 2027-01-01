@@ -9,6 +9,11 @@ Rho instance. Start it, poll retained output with a cursor, and stop it when
 done. Use this for long-running servers, watchers, and other work that should
 outlive a single foreground `bash` or `powershell` call.
 
+An agent can give `process` on `start`, `bash`, or `powershell` a short
+`title`, such as “Build Rho UI”. If the command runs in the background,
+clients can show that name alongside the command. Rho keeps the name with
+the job, so leave secrets out of it.
+
 The [daemon](/daemon) owns these processes, so they run on after you quit the
 terminal UI. `rho daemon stop` stops them. On Linux and macOS, tasks and services started
 with `process` in a saved session survive a daemon restart, update or crash,
@@ -67,7 +72,7 @@ agent.
 
 | Action | Required | Optional | Result |
 | --- | --- | --- | --- |
-| `start` | `command` | `kind` (`task` or `service`, default `task`), `timeout_seconds` (≥ 1) | Compact snapshot with `process_id`, `command`, and early output |
+| `start` | `command` | `title`, `kind` (`task` or `service`, default `task`), `timeout_seconds` (≥ 1) | Compact snapshot with `process_id`, `command`, and early output |
 | `poll` | `process_id` | `cursor`, `wait_seconds` (0–30) | Compact snapshot of retained output from the cursor |
 | `stop` | `process_id` | | How the process ended, for a task |
 

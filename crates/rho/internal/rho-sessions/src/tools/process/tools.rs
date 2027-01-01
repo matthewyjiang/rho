@@ -77,9 +77,10 @@ impl Process {
     pub(super) async fn start_execution(
         &self,
         execution: rho_sdk::ProcessExecution,
+        title: Option<String>,
         role: ProcessRole,
     ) -> Result<Snapshot, String> {
-        self.manager.start_execution(execution, role).await
+        self.manager.start_execution(execution, title, role).await
     }
 
     /// Records that tool call `call` started process `process`.
@@ -102,6 +103,7 @@ const KEEP_WARM_DESCRIPTION: &str = " Set keep_warm on a task start only when yo
 pub(crate) enum ProcessArgs {
     Start {
         command: String,
+        title: Option<String>,
         timeout_seconds: Option<u64>,
         #[serde(default)]
         kind: ProcessKind,
@@ -168,6 +170,7 @@ impl Tool for Process {
             "properties": {
                 "action": {"type": "string", "enum": ["start", "poll", "stop"]},
                 "command": {"type": "string"},
+                "title": {"type": "string", "description": "Short name on start"},
                 "kind": {"type": "string", "enum": ["task", "service"]},
                 "timeout_seconds": {"type": "integer", "minimum": 1},
                 "process_id": {"type": "string"},
@@ -224,6 +227,7 @@ impl Process {
         match args {
             ProcessArgs::Start {
                 command,
+                title,
                 timeout_seconds,
                 kind,
                 keep_warm,
@@ -233,6 +237,7 @@ impl Process {
                     .manager
                     .start_with_role(
                         command,
+                        title,
                         &context.cwd,
                         timeout_seconds.map(Duration::from_secs),
                         role,

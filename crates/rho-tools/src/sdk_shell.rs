@@ -168,6 +168,7 @@ impl SdkShellTool {
 struct ShellPlan {
     /// The command as the model wrote it.
     requested: String,
+    title: Option<String>,
     execution: ProcessExecution,
     resolved_cwd: ResolvedWorkspacePath,
     /// Set when RTK changed the command, whose result may then need a note.
@@ -228,6 +229,7 @@ impl ShellPlan {
             execution
         };
         Ok(Self {
+            title: arguments.title,
             requested,
             execution,
             resolved_cwd,
@@ -254,6 +256,7 @@ impl ShellPlan {
         context: &ToolContext,
     ) -> Result<ToolOutput, ToolError> {
         let Self {
+            title,
             requested,
             execution,
             resolved_cwd,
@@ -298,6 +301,7 @@ impl ShellPlan {
                 let hand_over = hand_over.map(|rule| HandOver {
                     rule,
                     command: requested,
+                    title,
                     // Its end isn't known yet, nor is all of its output.
                     note: rewrite
                         .as_ref()

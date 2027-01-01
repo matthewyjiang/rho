@@ -3,18 +3,20 @@
 //! view reads.
 
 use rho_protocol::{
-    ErrorCode, ProcessChunk, ProcessOutput, ProcessState, ProcessStream, RpcError, SessionProcess,
-    SessionProcessesParams, SessionProcessesResponse,
+    ErrorCode, ListedProcess, ListedProcessOutput, ProcessChunk, ProcessState, ProcessStream,
+    RpcError, SessionProcess, SessionProcessesAnswer, SessionProcessesParams,
 };
 
 use super::Sessions;
-use rho_sessions::tools::process::{HostProcessView, LiveProcessSummary, State, Stream};
+use rho_sessions::tools::process::{
+    HostProcessView, LiveProcessSummary, ProcessManager, State, Stream,
+};
 
 impl Sessions {
     pub(in crate::app::daemon_host) async fn processes(
         &self,
         params: SessionProcessesParams,
-    ) -> Result<SessionProcessesResponse, RpcError> {
+    ) -> Result<SessionProcessesAnswer, RpcError> {
         self.refuse_when_stopping()?;
         let not_loaded = || {
             RpcError::new(
@@ -33,25 +35,25 @@ impl Sessions {
         drop(turn);
         // A session without the `process` tool has none.
         let Some(manager) = manager else {
-            return Ok(SessionProcessesResponse {
-                processes: Vec::new(),
-                output: None,
-            });
+            return Ok(SessionProcessesAnswer::default());
         };
-        Ok(SessionProcessesResponse {
-            processes: manager
-                .live_summaries()
-                .into_iter()
-                .map(process_to_wire)
-                .collect(),
-            output: params.output.and_then(|output| {
-                manager
-                    .host_view_from(&output.process, output.from)
-                    .ok()
-                    .map(output_to_wire)
-            }),
-        })
+        let processes = manager
+            .live_summaries()
+            .into_iter()
+            .map(|summary| listed(&manager, process_to_wire(summary)))
+            .collect();
+        let output = params.output.and_then(|output| {
+            let view = manager.host_view_from(&output.process, output.from).ok()?;
+            Some(output_to_wire(&manager, view))
+        });
+        Ok(SessionProcessesAnswer::new(processes, output))
     }
+}
+
+fn listed(manager: &ProcessManager, process: SessionProcess) -> ListedProcess {
+    let title = manager.title(&process.id);
+    let preview = manager.preview(&process.id);
+    ListedProcess::new(process, title, preview)
 }
 
 fn process_to_wire(process: LiveProcessSummary) -> SessionProcess {
@@ -65,32 +67,34 @@ fn process_to_wire(process: LiveProcessSummary) -> SessionProcess {
     }
 }
 
-fn output_to_wire(view: HostProcessView) -> ProcessOutput {
+fn output_to_wire(manager: &ProcessManager, view: HostProcessView) -> ListedProcessOutput {
     let snapshot = view.snapshot;
-    ProcessOutput {
-        process: SessionProcess {
-            id: snapshot.process_id,
-            command: snapshot.command,
-            state: state_to_wire(snapshot.state),
-            elapsed_seconds: view.elapsed_seconds,
-            quiet_seconds: view.quiet_seconds,
-            exit_code: snapshot.exit_code,
-        },
-        first_cursor: snapshot.first_cursor,
-        next_cursor: snapshot.next_cursor,
-        chunks: snapshot
-            .chunks
-            .into_iter()
-            .map(|chunk| ProcessChunk {
-                cursor: chunk.cursor,
-                stream: match chunk.stream {
-                    Stream::Stdout => ProcessStream::Stdout,
-                    Stream::Stderr => ProcessStream::Stderr,
-                },
-                text: chunk.text,
-            })
-            .collect(),
-    }
+    let process = SessionProcess {
+        id: snapshot.process_id,
+        command: snapshot.command,
+        state: state_to_wire(snapshot.state),
+        elapsed_seconds: view.elapsed_seconds,
+        quiet_seconds: view.quiet_seconds,
+        exit_code: snapshot.exit_code,
+    };
+    let chunks = snapshot
+        .chunks
+        .into_iter()
+        .map(|chunk| ProcessChunk {
+            cursor: chunk.cursor,
+            stream: match chunk.stream {
+                Stream::Stdout => ProcessStream::Stdout,
+                Stream::Stderr => ProcessStream::Stderr,
+            },
+            text: chunk.text,
+        })
+        .collect();
+    ListedProcessOutput::new(
+        listed(manager, process),
+        snapshot.first_cursor,
+        snapshot.next_cursor,
+        chunks,
+    )
 }
 
 fn state_to_wire(state: State) -> ProcessState {

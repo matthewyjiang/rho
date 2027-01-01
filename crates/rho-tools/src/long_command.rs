@@ -27,6 +27,8 @@ pub trait LongCommands: Send + Sync {
 pub struct LongCommand {
     /// The command as the model wrote it.
     pub command: String,
+    /// A short name the model gave this command, if any.
+    pub title: Option<String>,
     /// Leads a process group of its own on Unix.
     pub child: Child,
     /// Ends the whole process tree, also when dropped.
@@ -65,6 +67,7 @@ pub(crate) struct HandOver {
     pub(crate) rule: HandOverRule,
     /// The command as the model wrote it.
     pub(crate) command: String,
+    pub(crate) title: Option<String>,
     /// See [`LongCommand::note`].
     pub(crate) note: Option<String>,
 }

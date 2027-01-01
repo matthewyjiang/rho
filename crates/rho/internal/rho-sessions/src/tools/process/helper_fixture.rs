@@ -18,7 +18,14 @@ impl Run {
     ) -> (Self, UnixStream) {
         let home = tempfile::tempdir_in("/tmp").unwrap();
         let id = Uuid::new_v4();
-        let owner = Owner::bind(home.path(), "session".into(), id, /*service*/ true).unwrap();
+        let owner = Owner::bind(
+            home.path(),
+            "session".into(),
+            id,
+            /*service*/ true,
+            /*title*/ None,
+        )
+        .unwrap();
         let socket = owner.socket.clone();
         let mut command = Command::new("/bin/sh");
         command

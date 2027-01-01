@@ -78,7 +78,7 @@ fn process(id: &str, command: &str) -> Value {
     json!({
         "id": id,
         "name": "process",
-        "arguments": {"action": "start", "command": command},
+        "arguments": {"action": "start", "command": command, "title": "Check status"},
     })
 }
 
@@ -142,6 +142,12 @@ async fn ended_background_work_is_listed_to_a_client_that_came_later() {
 
     let late = sandbox.connect().await;
     let listed = list(&late, &session).await;
+    let job = listed
+        .work
+        .iter()
+        .find(|ended| matches!(ended.work.item, BackgroundItem::Process { .. }))
+        .unwrap();
+    assert_eq!(job.process_title.as_deref(), Some("Check status"));
     let done = |kind, title: Option<&str>, exit_code, opens| Ended {
         kind,
         title: title.map(str::to_owned),
