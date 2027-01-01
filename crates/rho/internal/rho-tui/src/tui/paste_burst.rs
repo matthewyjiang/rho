@@ -28,15 +28,6 @@ impl PasteBurst {
         !self.pending_text.is_empty()
     }
 
-    pub(super) fn can_continue(&self, now: Instant) -> bool {
-        if !self.has_pending() {
-            return true;
-        }
-
-        self.last_event_at
-            .is_some_and(|last| now.saturating_duration_since(last) <= PASTE_BURST_GAP)
-    }
-
     pub(super) fn push_plain_char(&mut self, ch: char, now: Instant) {
         if !self.has_pending() {
             self.plain_char_count = 0;

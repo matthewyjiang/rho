@@ -625,7 +625,6 @@ impl App {
                 },
             }
         }
-        self.flush_due_paste_burst();
         if self.turn.take_approval_resolved() {
             Ok(StreamControl::ApprovalResolved)
         } else {

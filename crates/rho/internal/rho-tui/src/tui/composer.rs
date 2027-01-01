@@ -47,9 +47,8 @@ impl App {
 
         match burst_key {
             PasteBurstKey::Char(ch) => {
-                if !self.input_ui.paste_burst().can_continue(now) {
-                    self.flush_pending_paste_burst();
-                }
+                // Let the input loops' timers end the burst. A slow frame
+                // between two already queued keys isn't a pause in input.
                 self.input_ui.paste_burst_mut().push_plain_char(ch, now);
                 self.ctrl_c_streak = 0;
                 true

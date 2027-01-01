@@ -217,8 +217,8 @@ impl App {
                 biased;
                 event = self.terminal_session.as_mut().expect("terminal session initialized").next_event() => {
                     self.handle_terminal_event(event?, terminal).await?;
-                    needs_redraw = true;
-                    needs_redraw |= self.flush_due_paste_burst();
+                    // Buffered keys change the composer only when the burst flushes.
+                    needs_redraw = !self.input_ui.paste_burst().has_pending();
                 }
                 views = self.info.session.daemon.next_views() => {
                     self.show_daemon_views(views, terminal).await?;
