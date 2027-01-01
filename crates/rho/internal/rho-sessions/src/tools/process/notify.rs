@@ -60,7 +60,7 @@ impl ProcessNotification {
         self.state.is_live()
     }
 
-    /// Transcript card for one finished process: outcome and name up front,
+    /// Transcript card for one finished process: outcome and command up front,
     /// run time beneath, any terminal detail as the body with the output after
     /// it, identity in the expandable details. Typed as one item, the
     /// process's end or silence, about the process.
@@ -99,12 +99,19 @@ impl ProcessNotification {
                 ("Silent".into(), NotificationTone::Warning, Outcome::Running)
             }
         };
-        let name = self.title.as_deref().unwrap_or(&self.command);
-        let title = format!("{label} · {name}");
+        // Plain clients such as ACP get the card without its details. Only
+        // the typed item, used for a compact transcript row, takes the name.
+        let title = format!("{label} · {}", self.command);
         let subject = NotificationSubject::Process {
             id: self.process_id.clone(),
         };
-        NotificationRow::single(self.card(title, tone), subject, outcome)
+        let text = self
+            .title
+            .as_ref()
+            .map_or_else(|| title.clone(), |name| format!("{label} · {name}"));
+        let item =
+            crate::notification_info::notification_item(outcome, tone, subject.clone(), text);
+        NotificationRow::typed(self.card(title, tone), subject, vec![item])
     }
 
     fn card(&self, title: String, tone: NotificationTone) -> NotificationCard {
