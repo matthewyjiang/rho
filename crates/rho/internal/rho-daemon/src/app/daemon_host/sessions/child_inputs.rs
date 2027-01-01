@@ -135,8 +135,12 @@ async fn take_inputs(
                             inputs.open_child_approval(&control, id, &asker, request);
                         });
                         match saved {
-                            Ok(()) => { approvals.insert(id, response); }
-                            Err(message) => { let _ = response.send(Err(message)); }
+                            Ok(()) => {
+                                approvals.insert(id, response);
+                            }
+                            Err(message) => {
+                                let _ = response.send(Err(message));
+                            }
                         }
                         continue;
                     }

@@ -133,7 +133,7 @@ impl OpenChildQuestions {
             Err(_) => "cancelled",
         };
         let _ = reply.send(answer.map_err(|refusal| {
-            Error::Interrupted {
+            ChildInputError::Unanswered(Error::Interrupted {
                 message: match refusal {
                     HostInputRefusal::Declined => "delegated questionnaire declined by user",
                     HostInputRefusal::Unattended => "nobody is there to answer the delegated questionnaire; do without the answer, or say what you could not do",
@@ -142,7 +142,7 @@ impl OpenChildQuestions {
                 }
                 .into(),
                 source: None,
-            }.into()
+            })
         }));
         Some(format!("{verb} questionnaire for agent {asker}"))
     }

@@ -213,7 +213,10 @@ impl Inputs {
         let Err(error) = jobs.set_next_input_request(&session.job, self.next_id()) else {
             return Ok(());
         };
-        let message = format!("Rho could not save the input request ({}). No decision was made. Check storage and try again.", error.kind());
+        let message = format!(
+            "could not save the input request: {}. No decision was made. Check Rho's storage and try again.",
+            error.kind()
+        );
         self.events.retain(|event| {
             let wire::SessionEvent::InputRequested { request } = event else {
                 return true;

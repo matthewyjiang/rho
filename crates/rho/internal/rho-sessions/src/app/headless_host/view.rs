@@ -500,8 +500,12 @@ impl ParentAsks {
             drop(asking);
             let answer = match answered {
                 Ok(response) => Ok(response),
-                Err(ChildInputError::HostFailed(message)) => return (AskId::Question(id), TurnControl::HostFailed { message }),
-                Err(ChildInputError::Unanswered(rho_sdk::Error::Cancelled)) => Err(HostInputRefusal::Dismissed),
+                Err(ChildInputError::HostFailed(message)) => {
+                    return (AskId::Question(id), TurnControl::HostFailed { message });
+                }
+                Err(ChildInputError::Unanswered(rho_sdk::Error::Cancelled)) => {
+                    Err(HostInputRefusal::Dismissed)
+                }
                 Err(ChildInputError::Unanswered(error)) => {
                     tracing::debug!(target: "rho_coding_agent::app::headless_host::view", %error, "parent did not answer a delegated question");
                     Err(HostInputRefusal::Declined)
