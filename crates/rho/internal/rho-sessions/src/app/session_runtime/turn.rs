@@ -152,9 +152,6 @@ impl SessionRuntime {
             .run_delegated(prompt, start.into(), io, process_config)
             .await;
         self.note_credential_failure(&result);
-        if result.is_err() {
-            self.ask_for_title_again();
-        }
         result
     }
 

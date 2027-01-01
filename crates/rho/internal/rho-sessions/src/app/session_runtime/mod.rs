@@ -312,7 +312,7 @@ impl SessionRuntime {
             providers,
             handle,
             completed_runs: 0,
-            title: TitleState::Unasked,
+            title: TitleState::default(),
             unsaved_compaction: false,
             opening_notices: Vec::new(),
             opening_card: None,

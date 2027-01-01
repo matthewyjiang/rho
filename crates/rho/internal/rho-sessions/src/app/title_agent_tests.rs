@@ -90,7 +90,7 @@ struct Fixture {
 }
 
 const PLAN: &str = "Migrate the billing tables to the ledger schema";
-const TITLE: &str = "Migrate billing tables to ledger";
+const TITLE: &str = "Match the billing tables to the new schema";
 
 impl Fixture {
     async fn new() -> Self {
