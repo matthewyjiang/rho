@@ -1341,6 +1341,22 @@ fn process_rail_click_opens_peek_and_q_returns() {
     assert_pass("process_rail_peek");
 }
 
+// Covers: picking one of several bots must open that chat on the same terminal.
+// Owner: interactive TUI
+#[cfg(unix)]
+#[test]
+fn bot_picker_opens_the_chosen_chat() {
+    assert_pass("bot_pick");
+}
+
+// Covers: a settings edit must return to the targeted bot with its new value.
+// Owner: interactive TUI
+#[cfg(unix)]
+#[test]
+fn bot_settings_shows_the_saved_face() {
+    assert_pass("bot_settings");
+}
+
 // Covers: the bot's own notes stay out of the plain view of its chat, and its
 // unsent answer to the person shows there
 // Owner: interactive TUI

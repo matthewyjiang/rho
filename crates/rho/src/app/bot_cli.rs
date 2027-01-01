@@ -1,39 +1,42 @@
 //! `rho bot`: the machine's bot, from a shell.
 
-use std::{
-    io::IsTerminal as _,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 use crossterm::style::Stylize;
 use futures_util::FutureExt as _;
 use rho_protocol::{
-    methods, Bot, BotAccount, BotAddParams, BotChannel, BotChannelCanReadParams,
-    BotChannelLeadParams, BotChannelLevelParams, BotChannelParams, BotChannelsParams,
-    BotConnection, BotDiscord, BotDiscordAddParams, BotDiscordRemoveParams, BotFace, BotFolder,
-    BotGetParams, BotId, BotLevel, BotOpenParams, BotPart, BotRemoval, BotRemovalParams,
-    BotRemoveParams, BotSetParams, BotState, BotVisibleChannel, Client, ClientError, DaemonFeature,
-    DaemonIdentity, DaemonNotification, MeshListParams, Notifications, SecretValue, SessionId,
+    methods, Bot, BotAccount, BotChannel, BotChannelCanReadParams, BotChannelLeadParams,
+    BotChannelLevelParams, BotChannelParams, BotChannelsParams, BotConnection, BotDiscord,
+    BotDiscordAddParams, BotDiscordRemoveParams, BotFace, BotFolder, BotGetParams, BotId, BotLevel,
+    BotOpenParams, BotPart, BotRemoval, BotRemovalParams, BotRemoveParams, BotSetParams, BotState,
+    BotVisibleChannel, Client, ClientError, DaemonFeature, DaemonIdentity, DaemonNotification,
+    MeshListParams, Notifications, SecretValue, SessionId,
 };
 use rho_providers::auth::browser::{self, BrowserAvailability};
 
 use super::automation::AutomationExit;
 use super::{
-    inline_rows::{choose, Turn},
+    inline_rows::{choose, Row, Turn},
     secret_input,
 };
-use crate::cli::{BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName};
+use crate::cli::{
+    bot_terminal as in_terminal, BotArgs, BotChannelCommand, BotCommand, BotFaceName, BotLevelName,
+    BotLooks, BotServiceName, BotTarget,
+};
 use rho_bot::Refused;
 use rho_daemon_link::daemon::{ConnectAs, Connection};
 use rho_daemon_link::daemon_connect::{self, Reach};
 use rho_other_agents::paths::shown_folder;
 use rho_sessions::app::automation_protocol::TerminalReason;
 use rho_sessions::caller_context::SESSION_ID_ENV;
-use rho_sessions::{presentation::label::plural, stdio::stdin_is_terminal};
+use rho_sessions::presentation::label::plural;
+use selection::Pick;
 
 mod approval;
 mod mode;
+mod selection;
+mod settings;
 mod shell;
 mod web;
 
@@ -45,11 +48,6 @@ const APPS: &str = "https://discord.com/developers/applications";
 const NOT_YET: u8 = 75;
 
 const REMOVED: &str = "the bot was removed meanwhile";
-
-/// Whether a person can choose from rows here.
-fn in_terminal() -> bool {
-    !of_an_agent() && stdin_is_terminal() && std::io::stdout().is_terminal()
-}
 
 /// Whether this runs in the shell of an agent's session, or in what one
 /// started, such as a tmux server. The daemon names its sessions there; a
@@ -63,12 +61,13 @@ fn of_an_agent() -> bool {
 /// it by what it reads. Only the owner may even see a designated lead.
 fn for_a_person(command: &BotCommand) -> Option<&'static str> {
     match command {
-        BotCommand::Add { service: None, .. } => Some("add a bot"),
+        BotCommand::Settings { .. } => Some("change bot settings"),
+        BotCommand::New { .. } | BotCommand::Add { service: None, .. } => Some("add a bot"),
         BotCommand::Add {
             service: Some(BotServiceName::Discord),
             ..
         } => Some("put the bot on Discord"),
-        BotCommand::Rm { service: None, .. } => Some("delete the bot"),
+        BotCommand::Remove { .. } | BotCommand::Rm { service: None, .. } => Some("delete the bot"),
         BotCommand::Rm {
             service: Some(BotServiceName::Discord),
             ..
@@ -104,23 +103,18 @@ fn for_a_person(command: &BotCommand) -> Option<&'static str> {
         | BotCommand::CanRead { rm: true, .. }
         | BotCommand::Channel { command: None }
         | BotCommand::List
-        | BotCommand::Chat
+        | BotCommand::Open { .. }
         | BotCommand::Set { .. } => None,
     }
 }
 
-/// Runs `command`; without one, shows the bot, as JSON when `json`.
-pub(super) async fn run(
-    command: Option<BotCommand>,
-    json: bool,
-    id: Option<&str>,
-) -> anyhow::Result<()> {
-    let refused = command.as_ref().and_then(for_a_person);
+pub(super) async fn run(args: &BotArgs) -> anyhow::Result<()> {
+    let refused = args.command.as_ref().and_then(for_a_person);
     if let Some(what) = refused.filter(|_| of_an_agent()) {
         anyhow::bail!("An agent can't {what}. Do it in Settings, or in a terminal of your own.");
     }
     let mut rho = connect().await?;
-    ask(&mut rho, command, json, id)
+    ask(&mut rho, args)
         .await
         .map_err(|error| match error.downcast::<ClientError>() {
             Ok(error) => plain(error),
@@ -140,58 +134,53 @@ async fn connect() -> anyhow::Result<Connection> {
     Ok(rho)
 }
 
-async fn ask(
-    rho: &mut Connection,
-    command: Option<BotCommand>,
-    json: bool,
-    id: Option<&str>,
-) -> anyhow::Result<()> {
-    let command = command.unwrap_or(BotCommand::List);
+async fn ask(rho: &mut Connection, args: &BotArgs) -> anyhow::Result<()> {
+    let target = args.target()?;
+    let command = args.command.clone().unwrap_or_else(|| {
+        if args.opens_chat() {
+            BotCommand::Open {
+                name: args.name.clone(),
+            }
+        } else {
+            BotCommand::List
+        }
+    });
     if matches!(command, BotCommand::List) {
-        anyhow::ensure!(id.is_none(), "`rho bot list` shows all bots; omit --id");
+        anyhow::ensure!(
+            target == BotTarget::Any,
+            "`rho bot list` shows all bots. Leave out the name or ID."
+        );
         let state = state(&rho.client).await?;
-        match json {
+        match args.json {
             true => println!("{}", serde_json::to_string_pretty(&state)?),
             false => print!("{}", text(&state)),
         }
         return Ok(());
     };
     let client = &rho.client;
-    let multiple = client
-        .daemon_features()
-        .contains(&DaemonFeature::MultipleBots);
     if let BotCommand::Add {
         service: None,
-        looks,
-    } = command
+        looks: BotLooks { name, face },
+    }
+    | BotCommand::New { name, face } = command
     {
-        anyhow::ensure!(id.is_none(), "omit --id to create a new bot");
-        let name = match looks.name {
-            Some(name) => name,
-            None if in_terminal() => typed("Name: ").await?,
-            None => anyhow::bail!("name the bot with `--name`"),
-        };
-        let mut params = BotAddParams::new(name, looks.face.map(face).unwrap_or_default());
-        if multiple {
-            params = params.additional();
-        }
-        let added = client.request::<methods::BotAdd>(&params).await?;
-        let (bot, chat) = if multiple {
-            let [entry] = added.bots.as_slice() else {
-                anyhow::bail!("daemon didn't return the new bot")
-            };
-            (
-                entry.bot.as_ref(),
-                format!("rho bot --id {} chat", entry.id),
+        anyhow::ensure!(args.id.is_none(), "omit --id to create a new bot");
+        let (new, name) = Selected::create(client, name, face).await?;
+        let chat = if matches!(args.command, Some(BotCommand::Add { .. })) {
+            println!("Added {name}");
+            new.id.map_or_else(
+                || "rho bot chat".to_owned(),
+                |id| format!("rho bot --id {id} chat"),
             )
         } else {
-            (added.bot.as_ref(), "rho bot chat".to_owned())
+            println!("Created {name}");
+            let separator = if name.starts_with('-') { "-- " } else { "" };
+            format!("rho bot open {separator}{}", shell_words::quote(&name))
         };
-        println!("Added {}", bot.context(REMOVED)?.name);
         println!("Talk to it with {}", chat.cyan());
         return Ok(());
     }
-    let selected = Selected::resolve(client, id).await?;
+    let selected = Selected::resolve(client, target, Pick::Existing).await?;
     if matches!(
         command,
         BotCommand::Add {
@@ -200,14 +189,37 @@ async fn ask(
         }
     ) {
         anyhow::ensure!(
-            multiple || selected.is_some(),
+            client
+                .daemon_features()
+                .contains(&DaemonFeature::MultipleBots)
+                || selected.is_some(),
             "the running daemon cannot safely create a bot from Discord; {RESTART}"
         );
         return add_discord(client, selected, &mut rho.notifications).await;
     }
-    let client = &selected.ok_or(Refused::NoBot)?;
+    let client = &match target {
+        BotTarget::Script => selected.ok_or(Refused::NoBot)?,
+        BotTarget::Any | BotTarget::Id(_) | BotTarget::Name(_) => {
+            selected.context("No bots yet. Run `rho bot new`.")?
+        }
+    };
     match command {
-        BotCommand::List | BotCommand::Add { .. } | BotCommand::Chat => unreachable!(),
+        BotCommand::Open { .. } => anyhow::bail!("`rho bot open` needs a terminal."),
+        BotCommand::Settings { .. } => {
+            anyhow::ensure!(in_terminal(), "`rho bot settings` needs a terminal.");
+            settings::run(client, &mut rho.notifications).await
+        }
+        command => apply(client, command).await,
+    }
+}
+
+async fn apply(client: &Selected<'_>, command: BotCommand) -> anyhow::Result<()> {
+    match command {
+        BotCommand::List
+        | BotCommand::New { .. }
+        | BotCommand::Add { .. }
+        | BotCommand::Open { .. }
+        | BotCommand::Settings { .. } => unreachable!(),
         BotCommand::Set { looks } => {
             let mut params = BotSetParams::new(looks.name, looks.face.map(face));
             if params == BotSetParams::default() {
@@ -220,7 +232,7 @@ async fn ask(
                 println!("Discord didn't take the picture: {why}");
             }
         }
-        BotCommand::Rm { service: None, yes } => {
+        BotCommand::Remove { yes, .. } | BotCommand::Rm { service: None, yes } => {
             let name = bot(client).await?.name;
             if yes || agreed(client, BotPart::Whole, &format!("Delete {name}?")).await? {
                 let mut params = BotRemoveParams::default();
@@ -408,11 +420,16 @@ fn removed_lines(removal: &BotRemoval) -> Vec<String> {
 }
 
 /// The session of the bot's private chat, started if there is none yet.
-pub(super) async fn open_chat(id: Option<&str>) -> anyhow::Result<SessionId> {
+pub(super) async fn open_chat(target: BotTarget<'_>) -> anyhow::Result<SessionId> {
     let rho = connect().await?;
-    let client = Selected::resolve(&rho.client, id)
-        .await?
-        .ok_or(Refused::NoBot)?;
+    let client = match Selected::resolve(&rho.client, target, Pick::Chat).await? {
+        Some(client) => client,
+        None => {
+            Selected::create(&rho.client, /*name*/ None, /*face*/ None)
+                .await?
+                .0
+        }
+    };
     let mut params = BotOpenParams::default();
     params.bot_id = client.id;
     let opened = rho.client.request::<methods::BotOpen>(&params).await;
@@ -569,9 +586,13 @@ async fn set_up_channel(
     let one_server = channels
         .iter()
         .all(|channel| channel.server == channels[0].server);
-    let line = |channel: &BotVisibleChannel| match one_server {
-        true => format!("#{}", channel.name),
-        false => format!("#{}  {}", channel.name, channel.server.name),
+    let line = |channel: &BotVisibleChannel| Row {
+        label: format!("#{}", channel.name),
+        detail: if one_server {
+            String::new()
+        } else {
+            format!("  {}", channel.server.name)
+        },
     };
     let chosen = choose("Channel", &mut channels, line, |_, _| {}).await?;
     let channel = &channels[chosen];
@@ -607,7 +628,10 @@ async fn choose_access(client: &Selected<'_>, channel: &str) -> anyhow::Result<(
             true => format!(" · {}", account.id),
             false => String::new(),
         };
-        format!("{:<width$}  {}{id}", account.name, access(account))
+        Row {
+            label: format!("{:<width$}  {}{id}", account.name, access(account)),
+            ..Default::default()
+        }
     };
     let header = format!("Access  {}", "←/→".dim());
     choose(&header, &mut accounts, line, |account, turn| {
@@ -763,36 +787,13 @@ async fn set_access(
 }
 
 /// One selection for the whole command, including every prompt and watch update.
+#[derive(Clone)]
 struct Selected<'a> {
     rpc: &'a Client,
     id: Option<BotId>,
 }
 
 impl<'a> Selected<'a> {
-    async fn resolve(rpc: &'a Client, id: Option<&str>) -> anyhow::Result<Option<Self>> {
-        let snapshot = state(rpc).await.map_err(plain)?;
-        if !rpc.daemon_features().contains(&DaemonFeature::MultipleBots) {
-            anyhow::ensure!(
-                id.is_none(),
-                "the running daemon can't select a bot by ID; {RESTART}"
-            );
-            return Ok(snapshot.bot.map(|_| Self { rpc, id: None }));
-        }
-        let entry = match (id, snapshot.bots.as_slice()) {
-            (Some(id), bots) => bots
-                .iter()
-                .find(|bot| bot.id.as_str() == id)
-                .context("unknown bot ID; see `rho bot list`")?,
-            (None, [only]) => only,
-            (None, []) => return Ok(None),
-            (None, _) => anyhow::bail!("choose a bot with `rho bot --id <id>`; see `rho bot list`"),
-        };
-        Ok(Some(Self {
-            rpc,
-            id: Some(entry.id.clone()),
-        }))
-    }
-
     fn read_bot(&self, state: BotState) -> anyhow::Result<Bot> {
         match &self.id {
             Some(id) => state

@@ -317,6 +317,10 @@ use basic_steps::{
 const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     bot_chat::SCENARIO,
+    #[cfg(unix)]
+    bot_chat::PICK,
+    #[cfg(unix)]
+    bot_chat::SETTINGS,
     INIT_COMMAND_SCENARIO,
     INIT_EXISTING_SCENARIO,
     INIT_PLAN_SCENARIO,

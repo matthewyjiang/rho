@@ -32,9 +32,10 @@ pub use tui::workflow::RunnerTuiAdapter;
 #[cfg(debug_assertions)]
 pub use tui::workflow::{show_workflow_matrix, MatrixWorkflowStart};
 pub use tui::{
-    model_prompt_picker, print_exit_report, run, spawn_syntax_warmup, ApplicationServices,
-    DaemonLaunch, DaemonSession, IconScreen, InitialSettings, LaunchChange, ResumeLaunchOptions,
-    RuntimeModelView, SessionBootstrap, SetupEntry, TerminalScreen, TuiBootstrap, TuiSettings,
+    model_prompt_picker, pick_config, print_exit_report, run, spawn_syntax_warmup,
+    ApplicationServices, ConfigChoice, DaemonLaunch, DaemonSession, IconScreen, InitialSettings,
+    LaunchChange, ResumeLaunchOptions, RuntimeModelView, SessionBootstrap, SetupEntry,
+    TerminalScreen, TuiBootstrap, TuiSettings,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use tui::{resume_argv, ResumeSelection};

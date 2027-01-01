@@ -1,11 +1,10 @@
-//! Rows to choose from in the middle of a command's output, with the arrow
-//! keys.
+//! Terminal choices for commands: a settings page or rows inline with their output.
 
 use std::io::{self, Write as _};
 
 use crossterm::{
     cursor,
-    event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
+    event::{Event, KeyCode, KeyEventKind, KeyModifiers},
     execute, queue,
     style::Stylize,
     terminal::{self, ClearType},
@@ -13,13 +12,34 @@ use crossterm::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use rho_tui::InlinePromptInput;
+pub(super) use rho_tui::ConfigChoice;
+use rho_tui::{pick_config, InlinePromptInput};
+
+/// Open a config page and keep its selection when returning from a nested page.
+pub(super) async fn pick<T>(
+    title: &str,
+    choices: Vec<(ConfigChoice, T)>,
+    current: &mut usize,
+) -> anyhow::Result<Option<T>> {
+    let (rows, mut actions): (Vec<_>, Vec<_>) = choices.into_iter().unzip();
+    let Some(index) = pick_config(title, rows, *current).await? else {
+        return Ok(None);
+    };
+    *current = index;
+    Ok(Some(actions.swap_remove(index)))
+}
 
 /// Which way a row is turned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Turn {
     Left,
     Right,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Row {
+    pub label: String,
+    pub detail: String,
 }
 
 /// Shows `rows` under `header`, each as `line` words it, until Enter: the
@@ -32,7 +52,7 @@ pub(super) enum Turn {
 pub(super) async fn choose<T>(
     header: &str,
     rows: &mut [T],
-    line: impl Fn(&T) -> String,
+    line: impl Fn(&T) -> Row,
     turn: impl Fn(&mut T, Turn),
 ) -> anyhow::Result<usize> {
     let mut input = InlinePromptInput::acquire()?;
@@ -57,11 +77,18 @@ pub(super) async fn choose<T>(
         }
         drawn = 0;
         for (index, row) in rows.iter().enumerate().skip(first).take(fit) {
-            let text = cut(&line(row), usize::from(columns).saturating_sub(3));
+            let Row { label, detail } = line(row);
+            let width = usize::from(columns).saturating_sub(3);
+            let text = cut(&label, width);
+            let detail = cut(&detail, width.saturating_sub(text.width()));
             match index == on {
-                true => write!(out, "{}\r\n", format!("> {text}").cyan().bold())?,
-                false => write!(out, "  {text}\r\n")?,
+                true => write!(out, "{}", format!("> {text}").cyan().bold())?,
+                false => write!(out, "  {text}")?,
             }
+            if !detail.is_empty() {
+                write!(out, "{}", detail.dim())?;
+            }
+            write!(out, "\r\n")?;
             drawn += 1;
         }
         out.flush()?;
@@ -83,16 +110,19 @@ pub(super) async fn choose<T>(
                 .get_mut(on)
                 .into_iter()
                 .for_each(|row| turn(row, Turn::Right)),
-            _ if cancels(key) => anyhow::bail!("cancelled"),
+            KeyCode::Esc => return Err(Back.into()),
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                anyhow::bail!("cancelled")
+            }
             _ => {}
         }
     }
 }
 
-fn cancels(key: KeyEvent) -> bool {
-    key.code == KeyCode::Esc
-        || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
-}
+/// Esc goes back one page in settings and cancels a standalone prompt.
+#[derive(Debug, thiserror::Error)]
+#[error("cancelled")]
+pub(super) struct Back;
 
 /// As much of `text` as fits `width` columns, so that a row takes one line.
 fn cut(text: &str, width: usize) -> String {

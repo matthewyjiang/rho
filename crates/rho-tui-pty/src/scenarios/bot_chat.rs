@@ -21,12 +21,11 @@ const AFTER_REMINDER: &str = "fixture response: [Rho]";
 const UNSENT: &str = "not sent as a message";
 
 /// Saves a bot as the daemon does, for the chat to open.
-fn add_bot(home: &IsolatedHome) -> Result<()> {
+fn save_bot(home: &IsolatedHome, bot: &str) -> Result<()> {
     let daemon = home.rho_home().join("daemon");
     // Private, or the daemon refuses it.
     std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
         .create(&daemon)?;
-    let bot = r#"{"bot":{"name":"Pip","face":"cat"}}"#;
     Ok(std::fs::write(daemon.join("bot.json"), bot)?)
 }
 
@@ -105,4 +104,105 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
     /*smoke*/ false,
 )
 .with_args(&["bot", "chat"])
-.with_setup(add_bot);
+.with_setup(|home| save_bot(home, r#"{"bot":{"name":"Pip","face":"cat"}}"#));
+
+fn two_bots(home: &IsolatedHome) -> Result<()> {
+    let first = serde_json::json!({
+        "id":"1cb2b74c-7c12-489a-953a-90e2b977351c",
+        "bot":{"name":"embot","face":"cat","discord":{
+            "application":"9","account":"2","owner":{"id":"1","name":"matt"},
+            "channels":{"100": {
+                "name":"rho-development", "server":{"id":"50","name":"Lab"}, "accounts":{"3":{"name":"Robin","bot":false,"level":"ask"}},
+                "can_read":[home.workspace], "web_access":true, "noticed":"1", "waiting":[], "talk":null, "earlier":[],
+                "answering":null, "to_say":[], "limits":{"bot_turns":0,"told_bots":false}
+            }}
+        }}
+    });
+    save_bot(home, &first.to_string())?;
+    let id = "4a3e31b6-39b2-4627-bdab-72059576722a";
+    let file = home
+        .rho_home()
+        .join("daemon")
+        .join(format!("bot-{id}.json"));
+    let bot = serde_json::json!({"id": id, "bot": {"name": "moon bot", "face": "cloud"}});
+    Ok(std::fs::write(file, bot.to_string())?)
+}
+
+// Covers: the bare command lists instead of opening the selected bot, or
+// the picker leaves the terminal unable to take input in the chat.
+// Owner: interactive TUI
+pub(super) const PICK: Scenario = Scenario::new(
+    "bot_pick",
+    "Choose a bot and continue in its chat",
+    DEFAULT_SIZE,
+    &[
+        Step::Phase("bots"),
+        Step::WaitText {
+            text: "+ New bot",
+            timeout: STARTUP,
+        },
+        Step::AssertText("embot"),
+        Step::AssertText("moon bot"),
+        Step::Phase("chat"),
+        Step::Key(Key::Down),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "Message moon bot",
+            timeout: STARTUP,
+        },
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_args(&["bot"])
+.with_setup(two_bots);
+
+// Covers: editing a face from a name prefix must return to the selected
+// bot's settings with the saved face, without entering a chat.
+// Owner: interactive TUI
+pub(super) const SETTINGS: Scenario = Scenario::new(
+    "bot_settings",
+    "Edit a bot's face from its settings",
+    DEFAULT_SIZE,
+    &[
+        Step::Phase("settings"),
+        Step::WaitText {
+            text: "embot · Settings",
+            timeout: STARTUP,
+        },
+        Step::AssertText("Cat"),
+        Step::Phase("face"),
+        Step::Key(Key::Down),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "Bunny",
+            timeout: STARTUP,
+        },
+        Step::Phase("saved"),
+        Step::Key(Key::Down),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "embot · Settings",
+            timeout: STARTUP,
+        },
+        Step::AssertText("Bunny"),
+        Step::Phase("channel"),
+        Step::TypeIntoField("rho-development"),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "Ask before posting",
+            timeout: STARTUP,
+        },
+        Step::Phase("back"),
+        Step::Key(Key::Esc),
+        Step::WaitText {
+            text: "embot · Settings",
+            timeout: STARTUP,
+        },
+        Step::Key(Key::Esc),
+        Step::WaitExit { timeout: STARTUP },
+    ],
+    /*smoke*/ false,
+)
+.with_args(&["bot", "settings", "EMB"])
+.with_setup(two_bots);
