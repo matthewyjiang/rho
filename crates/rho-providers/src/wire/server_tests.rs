@@ -137,12 +137,26 @@ impl Server {
             target.into()
         };
         let headers = lines
-            .filter_map(|line| line.split_once(": "))
+            .take_while(|line| !line.is_empty())
+            .map(|line| {
+                let (name, value) = line.split_once(':').expect("HTTP header");
+                (name, value.trim_start())
+            })
             .collect::<Vec<_>>();
+        assert!(
+            !headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("transfer-encoding")),
+            "expected a buffered request, got {head}"
+        );
         let length = headers
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-            .map_or(0, |(_, v)| v.parse().unwrap());
+            .map(|(_, v)| v.parse().unwrap())
+            .unwrap_or_else(|| {
+                assert_eq!(method, "GET");
+                0
+            });
         let mut body = vec![0; length];
         socket.read_exact(&mut body).await.unwrap();
         let request = self.request(method, &url, headers, String::from_utf8(body).unwrap());
@@ -180,10 +194,17 @@ impl Server {
         request
     }
 
-    fn request(&self, method: &str, url: &str, headers: Vec<(&str, &str)>, body: String) -> String {
+    fn request(
+        &self,
+        method: &str,
+        url: &str,
+        mut headers: Vec<(&str, &str)>,
+        body: String,
+    ) -> String {
         let mut url = url.to_owned();
+        // Keep duplicate values in wire order and the exact serialized body. Only
+        // the header-name order varies with the HTTP implementation.
         let mut rows = Vec::new();
-        let mut headers = headers;
         headers.sort_by_key(|(name, _)| *name);
         for (name, value) in headers {
             let mut value = value.to_owned();
@@ -227,6 +248,7 @@ impl Server {
             .replace(&self.addr.to_string(), "<codex>")
     }
 }
+
 async fn read_head<S: AsyncRead + Unpin>(socket: &mut BufReader<S>) -> String {
     let mut head = String::new();
     while !head.ends_with("\r\n\r\n") {

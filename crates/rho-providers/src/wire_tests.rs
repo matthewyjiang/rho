@@ -115,12 +115,24 @@ async fn provider_wire() {
         if record {
             fs::write(path, text).unwrap();
         } else {
-            pretty_assertions::assert_eq!(fs::read_to_string(path).unwrap(), text, "{name}");
+            let expected = fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+                .replace("\r\n", "\n");
+            pretty_assertions::assert_eq!(expected, text, "{name}");
         }
     }
+    let files = fs::read_dir(root).unwrap().filter(|entry| {
+        entry
+            .as_ref()
+            .unwrap()
+            .path()
+            .extension()
+            .is_some_and(|ext| ext == "txt")
+    });
     assert_eq!(
-        fs::read_dir(root).unwrap().count(),
-        builtin_providers().len()
+        files.count(),
+        builtin_providers().len(),
+        "stale provider golden"
     );
     fs::write(Path::new(&child_dir).join("checked"), "").unwrap();
 }
