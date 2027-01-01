@@ -273,7 +273,7 @@ impl super::AcpTurns {
                 .filter(|_| next.agent().artifact_identity().model.is_none())
             {
                 if choices.offers_model(&model.provider, &model.model) == Some(false) {
-                    let text = format!("Saved {name} default model {} is no longer available; using {name}'s default.", model.model);
+                    let text = format!("saved {name} default model {} is no longer available; using {name}'s default", model.model);
                     notices.push(wire::SessionEvent::Notice { text });
                 } else {
                     next.set_model(model.model.clone());
@@ -287,7 +287,7 @@ impl super::AcpTurns {
                 if choices.accepts_saved_option(id, value) {
                     chosen.insert(id.clone(), value.clone());
                 } else {
-                    let text = format!("Saved {name} option {id} ({value}) is no longer available; using {name}'s default.");
+                    let text = format!("saved {name} option {id} ({value}) is no longer available; using {name}'s default");
                     notices.push(wire::SessionEvent::Notice { text });
                 }
             }
