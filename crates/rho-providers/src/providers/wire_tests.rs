@@ -192,6 +192,8 @@ enum Case {
     Picture,
     Parallel,
     Cut,
+    BlockedPrompt,
+    StreamError,
     Unauthorized,
     Busy,
     Quota,
@@ -235,8 +237,11 @@ fn cases(name: &str, index: usize) -> Vec<(&'static str, Format, Case)> {
             cases.extend([Long, Tools, Picture, Parallel, Cut, Compact]);
         }
     }
-    if name == "xai" {
-        cases.push(Priority);
+    match name {
+        "xai" => cases.push(Priority),
+        "google" => cases.push(BlockedPrompt),
+        "ollama" if index == 0 => cases.push(StreamError),
+        _ => {}
     }
     if matches!(name, "anthropic" | "openai" | "google" | "kimi-code") {
         cases.extend(ReasoningLevel::ALL.map(Thinking));
@@ -418,6 +423,8 @@ fn history(case: Case) -> Vec<Message> {
         Case::Short
         | Case::Parallel
         | Case::Cut
+        | Case::BlockedPrompt
+        | Case::StreamError
         | Case::Unauthorized
         | Case::Busy
         | Case::Quota
