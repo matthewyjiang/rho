@@ -327,3 +327,51 @@ async fn approvals_stay_in_their_own_chat() {
     until(|| lines(&first) == ["closed"], "no withdrawal stayed").await;
     until(|| lines(&second) == ["refused"], "no refusal stayed").await;
 }
+
+// Covers: another wake during a storage outage must not spin on the same
+// approval; it stays queued until a retry can publish it safely.
+// Owner: daemon bot approvals.
+#[tokio::test]
+async fn an_unsaved_bot_approval_waits_for_the_retry_even_on_other_wakes() {
+    let asking = Asking::new().await;
+    let session = asking.session(BotPlace::Chat).await;
+    asking.sessions.jobs.wait_saved(&session.job);
+    asking
+        .bots
+        .set_level(CHANNEL, JOHN, BotLevel::Work)
+        .await
+        .unwrap();
+    asking
+        .fake
+        .asks_for_work_in(&asking.bots, std::path::Path::new("/code/shop"), "Fix it");
+    let jobs = asking.fake.home().join("jobs");
+    let saved = asking.fake.home().join("saved-jobs");
+    std::fs::rename(&jobs, &saved).unwrap();
+    std::fs::write(&jobs, []).unwrap();
+    tokio::time::pause();
+    let mut retry = Instant::now();
+    asking
+        .sessions
+        .sync_bot_approvals(&asking.bots, &mut retry)
+        .await;
+    assert!(open(&session).is_empty() && !session.has_bot_approvals());
+    assert_eq!(asking.bots.open_approvals().len(), 1);
+    std::fs::remove_file(&jobs).unwrap();
+    std::fs::rename(saved, jobs).unwrap();
+    asking
+        .sessions
+        .sync_bot_approvals(&asking.bots, &mut retry)
+        .await;
+    assert!(open(&session).is_empty());
+    tokio::time::advance(PAUSE).await;
+    asking
+        .sessions
+        .sync_bot_approvals(&asking.bots, &mut retry)
+        .await;
+    assert_eq!(open(&session).len(), 1);
+    asking
+        .answers(&session, InputAnswer::Deny { reason: None })
+        .await
+        .unwrap();
+    assert!(asking.bots.open_approvals().is_empty());
+}

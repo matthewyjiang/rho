@@ -197,7 +197,7 @@ async fn a_failed_save_never_exposes_an_id_that_reopening_reuses() {
             outcome: TurnOutcome::Failed { error },
             ..
         } => {
-            eprintln!("request failed: {}", error.message);
+            assert_storage_failure(&error.message);
             settled_job(&sandbox, &client, &session).await;
             None
         }
@@ -219,4 +219,100 @@ async fn a_failed_save_never_exposes_an_id_that_reopening_reuses() {
     let reopened = ask(&sandbox, &client, &session, "Production?").await;
     answer(&client, &session, reopened, yes()).await.unwrap();
     assert_eq!((published, reopened), (None, next));
+}
+
+fn assert_storage_failure(message: &str) {
+    assert!(
+        message.contains("could not save") && message.contains("No decision"),
+        "{message}"
+    );
+}
+
+// Covers: an external agent's cancelled process must not hide why its
+// turn failed, whether the agent runs this session or is its child.
+// Owner: daemon input publication across runtime boundaries.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_input_save_reaches_the_session_or_delegating_model() {
+    use super::{
+        acp_sessions::{fake_claude_playing, new_claude_session, prompt},
+        sessions::settled,
+    };
+    use rho_protocol::JobState;
+    enum Caller {
+        ExternalTurn,
+        ExternalChild,
+        NativeChild,
+    }
+    for caller in [
+        Caller::ExternalTurn,
+        Caller::ExternalChild,
+        Caller::NativeChild,
+    ] {
+        let sandbox = Sandbox::new();
+        let environment = fake_claude_playing(&sandbox, "session_asks.json");
+        sandbox.set_permission_mode("supervised");
+        if matches!(caller, Caller::ExternalChild) {
+            let agents = sandbox.isolated.rho_home().join("agents");
+            fs::create_dir_all(&agents).unwrap();
+            fs::write(agents.join("helper.md"), "---\nid: helper\ndescription: Run a command\nruntime: claude-cli\ntools: [Bash]\ninherit_claude_config: true\n---\nWork.\n").unwrap();
+        }
+        let client = sandbox.start_daemon(MODE).await;
+        let session = match caller {
+            Caller::ExternalTurn => {
+                new_claude_session(&sandbox, &client, environment.clone()).await
+            }
+            Caller::ExternalChild | Caller::NativeChild => sandbox.new_session(&client).await,
+        };
+        let job = settled_job(&sandbox, &client, &session).await;
+        // Block only this session's record: a child must still be able to start.
+        let record = sandbox
+            .isolated
+            .rho_home()
+            .join("daemon/jobs")
+            .join(format!("{}.json", job.id.as_str()));
+        if record.exists() {
+            fs::rename(&record, record.with_extension("saved")).unwrap();
+        }
+        fs::create_dir(&record).unwrap();
+        let failed = match caller {
+            Caller::ExternalTurn => {
+                prompt(&client, &session, "Go.", &environment).await;
+                settled_job(&sandbox, &client, &session).await
+            }
+            Caller::ExternalChild | Caller::NativeChild => {
+                let (agent, task) = match caller {
+                    Caller::ExternalChild => ("helper", "Run the command.".to_owned()),
+                    Caller::NativeChild => ("default", questionnaire("Deploy?").to_string()),
+                    Caller::ExternalTurn => unreachable!(),
+                };
+                let call = serde_json::json!({"id":"delegate", "name":"agent", "arguments":{"agent_id":agent, "prompt":task}});
+                sandbox
+                    .prompt_tool_call_with_environment(&client, &session, &call, environment)
+                    .await;
+                settled(&sandbox, &client, |child| {
+                    child.parent.as_ref() == Some(&job.id)
+                })
+                .await
+            }
+        };
+        assert_eq!(failed.state, JobState::Failed, "{failed:?}");
+        let error = failed.error.unwrap();
+        assert_storage_failure(&error);
+        if failed.parent.is_some() {
+            sandbox
+                .poll_until(
+                    "the storage failure to reach the parent model",
+                    async || {
+                        sandbox
+                            .session_records(&session)
+                            .iter()
+                            .any(|record| record.to_string().contains(&error))
+                            .then_some(())
+                    },
+                )
+                .await;
+            settled_job(&sandbox, &client, &session).await;
+        }
+    }
 }
