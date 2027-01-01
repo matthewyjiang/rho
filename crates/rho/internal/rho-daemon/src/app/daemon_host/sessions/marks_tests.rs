@@ -1164,39 +1164,63 @@ impl ModelProvider for Replies {
     }
 }
 
-// Covers: a late task result must not send a refused or failed exchange back
-// to the provider. The next prompt still gets the result. Owner: idle wake.
+// Covers: a late result waits for a prompt after the provider rejects the
+// exchange, but can wake a lead after a transient failure. Owner: idle wake.
 #[tokio::test]
 async fn a_late_result_waits_for_a_prompt_after_a_refusal_or_failure() {
     use rho_sdk::model::{ModelEvent, ModelStopReason};
+    use rho_sessions::app::peer_sessions::{PeerTurnEnd, Receipt};
 
     let refused = ScriptedTurn::streaming(
         vec![ModelEvent::Stopped(ModelStopReason::Refusal)],
         ModelResponse::Assistant(vec![ContentBlock::Text("partial".into())]),
     );
-    let failed = ScriptedTurn::failed(ProviderError::new(
-        ProviderErrorKind::Other,
-        "provider failed",
-        Retryability::Permanent,
-    ));
-    for stopped in [refused, failed] {
-        let fixture = Fixture::answering(
-            Told::AtTheNextPrompt,
-            Load::Waking,
-            [stopped, answer(NOTED)],
-        )
-        .await;
-        let task = fixture.starts(TASK).await;
-        fixture.prompt().await;
-        fixture.exit(&task).await;
-        let work = fixture.session.background.awaited().unwrap();
-        assert!(work.has_result());
-        let delivery = fixture
-            .sessions
-            .deliver_idle_results(&fixture.session, &work);
-        assert_eq!(delivery, None);
-        fixture.prompt().await;
-        assert!(!work.has_result());
+    let failed = |kind| {
+        ScriptedTurn::failed(ProviderError::new(
+            kind,
+            "provider failed",
+            Retryability::Permanent,
+        ))
+    };
+    for (stopped, wakes) in [
+        (refused, false),
+        (failed(ProviderErrorKind::ContextOverflow), false),
+        (failed(ProviderErrorKind::Other), false),
+        (failed(ProviderErrorKind::InvalidResponse), true),
+    ] {
+        for peer in [false, true] {
+            let fixture = Fixture::answering(
+                Told::AtTheNextPrompt,
+                Load::Waking,
+                [stopped.clone(), answer(NOTED)],
+            )
+            .await;
+            let session = &fixture.session;
+            if peer {
+                let child = session
+                    .peer_wake
+                    .links
+                    .inbox()
+                    .unwrap()
+                    .expect_for_tests("worker");
+                fixture.prompt().await;
+                child.tell_ended(None, PeerTurnEnd::Cancelled, Receipt::new(|| {}));
+            } else {
+                let task = fixture.starts(TASK).await;
+                fixture.prompt().await;
+                fixture.exit(&task).await;
+            }
+            let work = session.background.awaited().unwrap();
+            assert!(work.has_result());
+            let delivery = fixture.sessions.deliver_idle_results(session, &work);
+            assert_eq!(delivery.is_some(), wakes, "{stopped:?}, peer={peer}");
+            if wakes {
+                fixture.turn_ended(3).await;
+            } else {
+                fixture.prompt().await;
+            }
+            assert!(!work.has_result());
+        }
     }
 }
 
