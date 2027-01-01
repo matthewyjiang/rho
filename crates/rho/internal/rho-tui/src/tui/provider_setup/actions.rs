@@ -112,21 +112,26 @@ impl App {
         value: &str,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        let submit = matches!(value, "save" | "model") || form.secret_field(value);
+        if value == "name" || submit {
+            if let Some(name) = form.editors.get("name") {
+                let name = name.value.trim();
+                if let Some(existing) = self.setup_method(name).filter(|method| {
+                    method.provider.as_deref() == Some(name)
+                        && method.target.saved.contains_key("api")
+                }) {
+                    return self.select_setup_method(existing, terminal).await;
+                }
+            }
+        }
         if value == "clear" {
             form.clear = true;
             form.secret = LineEditor::new("");
             choice = form.choice();
             choice.focus_option(choice.options.len() - 1);
         } else if value == "name" {
-            let name = form.editors["name"].value.trim();
-            if let Some(existing) = self
-                .setup_method(name)
-                .filter(|method| method.target.saved.contains_key("api"))
-            {
-                return self.select_setup_method(existing, terminal).await;
-            }
             choice.focus_option(1);
-        } else if matches!(value, "save" | "model") || form.secret_field(value) {
+        } else if submit {
             let params = form.params();
             if params.key.as_ref().is_some_and(|key| !key.is_empty())
                 && self.begin_store_choice_if_needed(StoreChoiceNext::Form(form.clone()))
