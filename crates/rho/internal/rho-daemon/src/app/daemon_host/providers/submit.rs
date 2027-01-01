@@ -246,7 +246,7 @@ fn commit(
             if let Some(account) = changed {
                 match draft.previous_key.as_deref() {
                     Some(previous) => draft.credentials.set_secret(account, previous),
-                    None => draft.credentials.delete_secret(account),
+                    None => draft.credentials.delete_secret(account).map(|_| ()),
                 }
                 .map_err(|_| failed())?;
             }
