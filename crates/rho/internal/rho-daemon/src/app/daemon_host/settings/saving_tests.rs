@@ -149,3 +149,59 @@ async fn nothing_opens_on_a_file_that_keeps_changing() {
         PermissionMode::Plan
     );
 }
+
+// Covers: concurrent settings reads yield to the executor and share one wait
+// when an editor never finishes saving the same file.
+// Owner: daemon settings store
+#[tokio::test]
+async fn settings_pages_share_the_wait_without_blocking() {
+    use rho_protocol::{ClientName, ConfigRegisterParams, ConfigTable, ConfigTableGetParams};
+    let home = Home::holding(SUPERVISED);
+    let store = home.start_daemon();
+    let name = ClientName::new("tui").unwrap();
+    let clients = home.directory.path().join("clients");
+    fs::create_dir_all(&clients).unwrap();
+    store
+        .register(ConfigRegisterParams {
+            client: name.clone(),
+            settings: Vec::new(),
+        })
+        .await
+        .unwrap();
+    for path in [home.config.clone(), clients.join("tui.toml")] {
+        let agent = path == home.config;
+        fs::write(&path, CUT).unwrap();
+        let pauses = Rc::new(Cell::new(0));
+        let count = Rc::clone(&pauses);
+        clock::on_pause(move |_| {
+            count.set(count.get() + 1);
+            fs::write(&path, format!("{CUT}# {}\n", count.get())).unwrap();
+        });
+        let read = || async {
+            if agent {
+                store
+                    .get_table(ConfigTableGetParams::new(ConfigTable::Providers))
+                    .await
+                    .unwrap_err();
+            } else {
+                store.clients.get(&name).await.unwrap();
+            }
+        };
+        read().await;
+        let alone = pauses.replace(0);
+        let mut first = std::pin::pin!(read());
+        assert!(
+            futures_util::poll!(&mut first).is_pending(),
+            "read blocked the executor: {agent:?}"
+        );
+        let second = async {
+            if agent {
+                store.mcp_config().await.unwrap_err();
+            } else {
+                read().await;
+            }
+        };
+        tokio::join!(first, second);
+        assert_eq!(pauses.get(), alone, "agent: {agent}");
+    }
+}

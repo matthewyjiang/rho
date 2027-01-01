@@ -123,8 +123,8 @@ impl SecretSync {
         // way are not all there, or not yet this server's.
         let _held = self.hold_if_stored(&items).await;
         let doc = match &mcp_revision {
-            Some(revision) => settings.mcp_document_at(revision)?,
-            None => settings.agent_document()?,
+            Some(revision) => settings.mcp_document_at(revision).await?,
+            None => settings.agent_document().await?,
         };
         let saved = self
             .offload(move |stores, _| values::saved_values(stores, &doc, items))
@@ -132,7 +132,7 @@ impl SecretSync {
         // Again after the store: a secret stored for a server that changed
         // meanwhile must not go to the one the client read.
         if let Some(revision) = &mcp_revision {
-            settings.mcp_document_at(revision)?;
+            settings.mcp_document_at(revision).await?;
         }
         let sealed = seal_values(&recipient, saved.items, &saved.values)?;
         tracing::info!(target: "rho_coding_agent::app::daemon_host::sync",
@@ -154,7 +154,7 @@ impl SecretSync {
         let values = open_values(&self.recipients, Instant::now(), &sealed)?;
         let items = sealed.items;
         let _held = self.hold_if_stored(&items).await;
-        let doc = settings.agent_document()?;
+        let doc = settings.agent_document().await?;
         let compared = self
             .offload(move |stores, _| values::compare_values(stores, &doc, items, &values))
             .await?;

@@ -1,6 +1,12 @@
 use super::{agent_picker::InternalAgentModelPickerOrigin, App, ComposerMode, Entry};
 use rho_other_agents::permission::PermissionMode;
-use rho_sessions::config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID;
+use rho_sessions::config::{agent_keys::PERMISSION_CLASSIFIER_AGENT_ID, Config};
+
+#[derive(Clone, Copy)]
+pub(super) enum SaveWait {
+    Wait,
+    RefuseRecent,
+}
 
 const SELECT_CLASSIFIER_MODEL_STARTUP_STATUS: &str =
     "select a permission classifier model for Auto mode";
@@ -42,18 +48,31 @@ impl App {
     }
 
     /// [`Self::refresh_permission_classifier_models`], or why the config
-    /// does not load. Waits out a save under way.
-    pub(super) fn load_permission_classifier_models(&mut self) -> anyhow::Result<()> {
-        let path = self.info.services.config_repository.configured_path()?;
-        let (saved, warnings) = rho_sessions::config::Config::load_with_warnings(&path)?;
-        for warning in warnings {
-            tracing::warn!(target: "rho_coding_agent::tui::permission_mode", path = %path.display(), "{}", warning.message());
-        }
+    /// does not load. Return the same snapshot for the setting change.
+    pub(super) fn load_permission_classifier_models(
+        &mut self,
+    ) -> anyhow::Result<std::sync::Arc<Config>> {
+        let saved = self.permission_config(SaveWait::Wait)?;
         rho_sessions::config::take_permission_classifier_models(
             &mut self.info.runtime.internal_agents,
             &saved,
         );
-        Ok(())
+        Ok(saved)
+    }
+
+    pub(super) fn permission_config(
+        &self,
+        wait: SaveWait,
+    ) -> anyhow::Result<std::sync::Arc<Config>> {
+        let path = self.info.services.config_repository.configured_path()?;
+        let (saved, warnings) = match wait {
+            SaveWait::Wait => Config::load_with_warnings(&path),
+            SaveWait::RefuseRecent => Config::load_unless_saving(&path),
+        }?;
+        for warning in warnings {
+            tracing::warn!(target: "rho_coding_agent::tui::permission_mode", path = %path.display(), "{}", warning.message());
+        }
+        Ok(std::sync::Arc::new(saved))
     }
 
     pub(super) fn permission_classifier_model_configured(&self) -> bool {

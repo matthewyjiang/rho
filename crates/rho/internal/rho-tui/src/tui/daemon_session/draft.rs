@@ -271,8 +271,11 @@ impl DaemonSession {
     /// to the draft, whose options show as the daemon's would; context
     /// waits for the session to open. Either counts as finished now, as
     /// the app counts every change it asked for.
-    pub(super) fn configure_draft(&mut self, change: SessionChange) {
-        let made_on = self.launch.made_on(&change);
+    pub(super) fn configure_draft(
+        &mut self,
+        change: SessionChange,
+        made_on: Option<Arc<rho_sessions::config::Config>>,
+    ) {
         let Following::Draft(draft) = &mut self.following else {
             return;
         };

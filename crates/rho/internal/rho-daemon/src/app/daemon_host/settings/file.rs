@@ -39,8 +39,8 @@ impl Contents {
     }
 
     /// [`Self::read`], of a client's settings rather than `config.toml`.
-    pub(super) fn read_client(path: &Path) -> Self {
-        Self::settled(rho_sessions::settled_file::read_client(path))
+    pub(super) async fn read_client(path: &Path) -> Self {
+        Self::settled(rho_sessions::settled_file::read_client_async(path).await)
     }
 
     /// [`Self::read`], if the file is as rho last read it; never waits.

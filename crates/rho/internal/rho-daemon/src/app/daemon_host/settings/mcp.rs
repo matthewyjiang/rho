@@ -17,13 +17,19 @@ use rho_sessions::config::{mcp_server_entries, mcp_servers_revision, ChangeError
 
 impl ConfigStore {
     /// `config.toml` as it is now, whether or not it loads.
-    pub(in crate::app::daemon_host) fn agent_document(&self) -> Result<ConfigDocument, RpcError> {
-        file::read_document(&self.agent_path)
+    pub(in crate::app::daemon_host) async fn agent_document(
+        &self,
+    ) -> Result<ConfigDocument, RpcError> {
+        self.shared_document(/*recovery*/ None)
+            .await
+            .map_err(Into::into)
     }
 
     /// Answers `rho/mcp/config/get`.
-    pub(in crate::app::daemon_host) fn mcp_config(&self) -> Result<McpConfigGetResponse, RpcError> {
-        let doc = self.agent_document()?;
+    pub(in crate::app::daemon_host) async fn mcp_config(
+        &self,
+    ) -> Result<McpConfigGetResponse, RpcError> {
+        let doc = self.agent_document().await?;
         Ok(McpConfigGetResponse::new(
             mcp_revision(&doc),
             mcp_server_entries(&doc),
@@ -47,11 +53,11 @@ impl ConfigStore {
 
     /// `config.toml` as it is now, refused with `ConfigConflict` unless its
     /// MCP servers are still at `revision`.
-    pub(in crate::app::daemon_host) fn mcp_document_at(
+    pub(in crate::app::daemon_host) async fn mcp_document_at(
         &self,
         revision: &ConfigRevision,
     ) -> Result<ConfigDocument, RpcError> {
-        let doc = self.agent_document()?;
+        let doc = self.agent_document().await?;
         refuse_stale(&doc, revision)?;
         Ok(doc)
     }

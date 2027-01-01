@@ -54,7 +54,7 @@ impl Target {
         sealed: Option<SealedSecrets>,
         sync: Option<&SyncId>,
     ) -> Result<McpConfigSetResponse, RpcError> {
-        let revision = self.settings.mcp_config()?.revision;
+        let revision = self.settings.mcp_config().await?.revision;
         self.put_docs_at(revision, sealed, sync).await
     }
 

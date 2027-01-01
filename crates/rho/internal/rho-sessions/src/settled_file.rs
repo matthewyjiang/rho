@@ -89,17 +89,16 @@ enum ModeBefore {
 /// after someone else changed the file, and fails with
 /// [`io::ErrorKind::ResourceBusy`] if it is still changing then.
 pub fn read(path: &Path) -> io::Result<Option<String>> {
-    read_blocking(path, ModeBefore::Unknown)
+    read_blocking(Reading::start(path, ModeBefore::Unknown)?)
 }
 
 /// [`read`], of a file that sets no permission mode, as a client's settings or
 /// an `AGENTS.md`.
 pub fn read_client(path: &Path) -> io::Result<Option<String>> {
-    read_blocking(path, ModeBefore::Open)
+    read_blocking(Reading::start(path, ModeBefore::Open)?)
 }
 
-fn read_blocking(path: &Path, unread: ModeBefore) -> io::Result<Option<String>> {
-    let mut reading = Reading::start(path, unread)?;
+fn read_blocking(mut reading: Reading<'_>) -> io::Result<Option<String>> {
     while !reading.settled()? {
         clock::pause(STEP);
         reading.look_again()?;
@@ -109,7 +108,16 @@ fn read_blocking(path: &Path, unread: ModeBefore) -> io::Result<Option<String>> 
 
 /// [`read`], waiting without blocking the thread.
 pub async fn read_async(path: &Path) -> io::Result<Option<String>> {
-    let mut reading = Reading::start(path, ModeBefore::Unknown)?;
+    wait_for_file(path, ModeBefore::Unknown).await
+}
+
+/// [`read_client`], waiting without blocking the thread.
+pub async fn read_client_async(path: &Path) -> io::Result<Option<String>> {
+    wait_for_file(path, ModeBefore::Open).await
+}
+
+async fn wait_for_file(path: &Path, unread: ModeBefore) -> io::Result<Option<String>> {
+    let mut reading = Reading::start(path, unread)?;
     while !reading.settled()? {
         clock::pause_async(STEP).await;
         reading.look_again()?;
@@ -125,13 +133,14 @@ pub fn read_unchanged(path: &Path) -> Option<io::Result<Option<String>>> {
     unchanged.then(|| text(reading.look.text))
 }
 
-/// Whether the `config.toml` at `path` was changed too recently to be read
-/// yet, by its times. Never waits; when it answers no, the next [`read`]
-/// waits only for text that lost something, and only [`QUIET`].
-pub fn is_being_saved(path: &Path) -> bool {
-    // Why it cannot be read is for the read to say.
-    Reading::start(path, ModeBefore::Unknown)
-        .is_ok_and(|reading| reading.look.age() < reading.quiet)
+/// Refuse a recent save rather than queue up keypresses behind it. An old
+/// file that lost text still needs the usual short check of its stability.
+pub(crate) fn read_unless_saving(path: &Path) -> io::Result<Option<String>> {
+    let reading = Reading::start(path, ModeBefore::Unknown)?;
+    if reading.look.age() < reading.quiet {
+        return Err(still_saving());
+    }
+    read_blocking(reading)
 }
 
 /// A read under way, which looks at the file every [`STEP`].

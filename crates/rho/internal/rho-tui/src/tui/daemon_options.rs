@@ -3,8 +3,11 @@
 //! Only attach and session events update displayed state. No provider is
 //! replaced here and no local config default is written on behalf of a session.
 
+use super::permission_mode::SaveWait;
 use rho_protocol::{ModelRef, SessionCapability, SessionChange, SessionOptions};
 use rho_providers::model::favorites::{CycleDirection, FavoriteModel};
+use rho_sessions::config::Config;
+use std::sync::Arc;
 
 use super::{
     config_row::{permission_mode_picker, ConfigRow},
@@ -74,12 +77,10 @@ fn next_choice<T: Copy + PartialEq>(current: T, available: &[T]) -> Option<T> {
     available.get((index + 1) % available.len()).copied()
 }
 
-/// The permission modes to choose from.
-struct PermissionChoices {
-    modes: rho_protocol::PermissionModeOptions,
-    /// Why the config does not say whether Auto has a classifier, when this
-    /// screen knows of none.
-    classifier_unknown: Option<anyhow::Error>,
+/// The mode to request and the config that offered it.
+struct PermissionChoice {
+    mode: PermissionMode,
+    made_on: Arc<Config>,
 }
 
 /// The offered model pin cycling moves to from `current`, in pin order, or
@@ -368,7 +369,16 @@ impl App {
     }
 
     pub(super) fn configure_daemon(&mut self, change: SessionChange) -> anyhow::Result<()> {
-        match self.info.session.daemon.configure(change.clone()) {
+        let made_on = self.info.session.daemon.launch().made_on(&change);
+        self.configure_daemon_on(change, made_on)
+    }
+
+    fn configure_daemon_on(
+        &mut self,
+        change: SessionChange,
+        made_on: Option<Arc<Config>>,
+    ) -> anyhow::Result<()> {
+        match self.info.session.daemon.configure(change.clone(), made_on) {
             Ok(()) => {
                 if self.turn.is_provider_turn() {
                     self.set_status(match &change {
@@ -584,17 +594,20 @@ impl App {
     /// offers intact: a full native list can be missing only Auto for this reason.
     /// A config that does not load leaves Auto in: picking it reads the
     /// config again.
-    fn permission_choices(&mut self) -> Option<PermissionChoices> {
-        let options = self.daemon_options.as_ref()?;
-        let mut modes = options.permission_mode.clone();
-        let mut classifier_unknown = None;
+    fn permission_choices(
+        &mut self,
+        file: Option<&Config>,
+    ) -> Option<rho_protocol::PermissionModeOptions> {
+        let mut modes = self.daemon_options.as_ref()?.permission_mode.clone();
         if self.auto_needs_a_classifier() {
             let auto = rho_protocol::PermissionMode::Auto;
-            let loaded = self.load_permission_classifier_models();
-            if !self.permission_classifier_model_configured() {
-                classifier_unknown = loaded.err();
+            if let Some(file) = file {
+                rho_sessions::config::take_permission_classifier_models(
+                    &mut self.info.runtime.internal_agents,
+                    file,
+                );
             }
-            if !self.permission_classifier_model_configured() && classifier_unknown.is_none() {
+            if file.is_some() && !self.permission_classifier_model_configured() {
                 modes.available.retain(|mode| *mode != auto);
             } else if PermissionMode::ALL.iter().all(|mode| {
                 modes.available.contains(&(*mode).into()) || *mode == PermissionMode::Auto
@@ -603,10 +616,7 @@ impl App {
                 modes.available.push(auto);
             }
         }
-        Some(PermissionChoices {
-            modes,
-            classifier_unknown,
-        })
+        Some(modes)
     }
 
     pub(super) fn cycle_daemon_permission(&mut self) -> anyhow::Result<()> {
@@ -614,9 +624,10 @@ impl App {
             return Ok(());
         }
         match self.next_permission_mode() {
-            Ok(Some(mode)) => {
-                self.configure_daemon(SessionChange::PermissionMode { mode: mode.into() })
-            }
+            Ok(Some(PermissionChoice { mode, made_on })) => self.configure_daemon_on(
+                SessionChange::PermissionMode { mode: mode.into() },
+                Some(made_on),
+            ),
             Ok(None) => Ok(()),
             Err(error) => {
                 self.show_permission_mode_error(&error);
@@ -637,18 +648,12 @@ impl App {
     /// Fails rather than wait for a config being saved: keys pressed during
     /// a wait would each move a mode after it, unseen. A file that lost text
     /// long ago still holds up one press for a quarter of a second.
-    fn next_permission_mode(&mut self) -> anyhow::Result<Option<PermissionMode>> {
-        if self.auto_needs_a_classifier() {
-            let path = self.info.services.config_repository.configured_path()?;
-            if rho_sessions::settled_file::is_being_saved(&path) {
-                anyhow::bail!("{} is still being saved; try again", path.display());
-            }
-        }
-        let Some(PermissionChoices {
-            modes,
-            classifier_unknown,
-        }) = self.permission_choices()
-        else {
+    fn next_permission_mode(&mut self) -> anyhow::Result<Option<PermissionChoice>> {
+        let read = match self.permission_config(SaveWait::RefuseRecent) {
+            Err(error) if rho_sessions::settled_file::is_still_saving(&error) => return Err(error),
+            read => read,
+        };
+        let Some(modes) = self.permission_choices(read.as_deref().ok()) else {
             return Ok(None);
         };
         let available = PermissionMode::strictest_first(
@@ -669,10 +674,16 @@ impl App {
         let next = PermissionMode::try_from(current)
             .ok()
             .and_then(|current| next_choice(current, &available));
-        match (next, classifier_unknown) {
-            (Some(PermissionMode::Auto), Some(error)) => Err(error),
-            _ => Ok(next),
-        }
+        let Some(mode) = next else { return Ok(None) };
+        let made_on = if mode == PermissionMode::Auto
+            && self.auto_needs_a_classifier()
+            && !self.permission_classifier_model_configured()
+        {
+            read?
+        } else {
+            read.unwrap_or_else(|_| Arc::clone(&self.info.session.daemon.launch().config_file))
+        };
+        Ok(Some(PermissionChoice { mode, made_on }))
     }
 
     pub(super) fn execute_daemon_option_command(
@@ -715,12 +726,17 @@ impl App {
             let loaded = self.load_permission_classifier_models();
             if !self.permission_classifier_model_configured() {
                 match loaded {
-                    Ok(()) => self.offer_auto_classifier_setup(),
+                    Ok(_) => self.offer_auto_classifier_setup(),
                     Err(error) => self.show_permission_mode_error(&error),
                 }
                 return Ok(());
             }
-            return self.configure_daemon(SessionChange::PermissionMode { mode: mode.into() });
+            let file = loaded
+                .unwrap_or_else(|_| Arc::clone(&self.info.session.daemon.launch().config_file));
+            return self.configure_daemon_on(
+                SessionChange::PermissionMode { mode: mode.into() },
+                Some(file),
+            );
         }
         if self
             .daemon_options
@@ -777,7 +793,11 @@ impl App {
     }
 
     pub(super) fn daemon_permission_picker(&mut self) -> Option<UiPicker> {
-        let modes = self.permission_choices()?.modes;
+        let file = self
+            .auto_needs_a_classifier()
+            .then(|| self.permission_config(SaveWait::Wait).ok())
+            .flatten();
+        let modes = self.permission_choices(file.as_deref())?;
         let mut picker = permission_mode_picker(self.info.runtime.permission_mode);
         picker
             .items

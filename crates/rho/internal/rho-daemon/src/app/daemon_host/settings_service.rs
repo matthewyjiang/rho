@@ -430,7 +430,7 @@ impl SettingsService for DaemonHost {
         &self,
         _params: McpConfigGetParams,
     ) -> Result<McpConfigGetResponse, RpcError> {
-        self.sessions.settings().mcp_config()
+        self.sessions.settings().mcp_config().await
     }
 
     async fn mcp_config_set(

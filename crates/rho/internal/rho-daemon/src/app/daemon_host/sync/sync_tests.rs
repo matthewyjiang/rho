@@ -191,7 +191,7 @@ async fn a_stored_secret_is_exported_for_the_server_the_client_read() {
         SecretItem::mcp_stored("docs", "Token"),
         SecretItem::mcp_stored("docs", "Other"),
     );
-    let read = settings.mcp_config().unwrap().revision;
+    let read = settings.mcp_config().await.unwrap().revision;
     let export = async |items: Vec<SecretItem>, revision: Option<&ConfigRevision>| {
         let params = SyncExportParams::new(recipient(), items);
         let params = match revision {

@@ -38,7 +38,10 @@ impl ConfigDocument {
         Self::settled(path, crate::settled_file::read_client(path))
     }
 
-    fn settled(path: &Path, text: std::io::Result<Option<String>>) -> anyhow::Result<Self> {
+    pub(super) fn settled(
+        path: &Path,
+        text: std::io::Result<Option<String>>,
+    ) -> anyhow::Result<Self> {
         match text {
             Ok(Some(text)) => Self::parse(&text)
                 .with_context(|| format!("failed to parse config file {}", path.display())),

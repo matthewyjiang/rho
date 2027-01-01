@@ -578,7 +578,9 @@ fn cycling_the_mode_never_skips_auto_for_a_config_not_read() {
             std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
         );
         assert_eq!(
-            app.next_permission_mode().map_err(|_| ()),
+            app.next_permission_mode()
+                .map(|choice| choice.map(|choice| choice.mode))
+                .map_err(|_| ()),
             next,
             "from {current:?}"
         );
@@ -621,7 +623,30 @@ fn pressing_for_the_next_mode_during_a_save_moves_none() {
     std::fs::write(&path, SAVED).unwrap();
     clock::set_now(std::time::SystemTime::now() + std::time::Duration::from_secs(3600));
     assert_eq!(
-        app.next_permission_mode().unwrap(),
+        app.next_permission_mode()
+            .unwrap()
+            .map(|choice| choice.mode),
         Some(PermissionMode::Auto)
     );
+}
+
+// Covers: a refresh waits for one save, even if the file never settles.
+// Owner: permission picker refresh under the controlled settings clock
+#[test]
+fn refreshing_the_permission_page_waits_only_once() {
+    use rho_sessions::settled_file::clock;
+    use std::{cell::Cell, rc::Rc};
+    let (mut app, path) = app_in(rho_protocol::PermissionMode::AllowEdits);
+    app.open_daemon_permission_picker();
+    let pauses = Rc::new(Cell::new(0));
+    let count = Rc::clone(&pauses);
+    std::fs::write(&path, "").unwrap();
+    clock::on_pause(move |_| {
+        count.set(count.get() + 1);
+        std::fs::write(&path, format!("# {}\n", count.get())).unwrap();
+    });
+    app.daemon_permission_picker().unwrap();
+    let alone = pauses.replace(0);
+    app.refresh_open_config_page();
+    assert_eq!(pauses.get(), alone);
 }

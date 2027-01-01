@@ -26,7 +26,7 @@ impl ConfigStore {
         params: ConfigTableGetParams,
     ) -> Result<ConfigTableGetResponse, RpcError> {
         let table = editable(params.table)?;
-        let (revision, entries) = read_table(&file::read_document(&self.agent_path)?, table);
+        let (revision, entries) = read_table(&self.agent_document().await?, table);
         Ok(ConfigTableGetResponse::new(revision, entries))
     }
 
