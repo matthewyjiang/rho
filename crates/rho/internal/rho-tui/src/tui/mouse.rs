@@ -6,6 +6,7 @@ use ratatui::{backend::Backend, layout::Position, Terminal};
 use super::{
     agent_rail::{AgentRailTarget, ChildTarget},
     copy_interaction::{selection_position, selection_position_clamped},
+    history_cache::HistoryLineSlice,
     picker::PickerMouseEvent,
     pointer_map::PointerMap,
     render::TRANSCRIPT_LEADING_GUTTER,
@@ -172,8 +173,8 @@ impl App {
                     return Ok(());
                 }
                 self.screen_selection = None;
-                let code_target = copy_line
-                    .and_then(|line| self.code_block_copy_target_at_line(width, settings, line));
+                let code_target =
+                    copy_line.and_then(|line| self.history_rows(settings).copy_target(line));
                 let scrollbar = layout
                     .history_scrollbar
                     .filter(|scrollbar| scrollbar.contains(column, row))
@@ -362,11 +363,11 @@ impl App {
                         let selected_lines = selection.selected_line_range();
                         let live_history =
                             self.live_history_layout(width, settings.max_image_height);
-                        let lines = self.visible_history_lines_with_live(
-                            width,
-                            settings,
-                            selected_lines.start,
-                            selected_lines.len(),
+                        let lines = self.history_rows(settings).visible(
+                            HistoryLineSlice {
+                                start: selected_lines.start,
+                                count: selected_lines.len(),
+                            },
                             &live_history.lines,
                         );
                         if let Some(text) =

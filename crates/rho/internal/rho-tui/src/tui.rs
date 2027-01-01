@@ -48,6 +48,7 @@ mod composer_vim;
 mod config_input;
 mod config_row;
 mod context_overlay;
+mod conversation;
 mod copy_interaction;
 // The TUI as a daemon client (#1667).
 mod daemon_answers;
@@ -323,7 +324,7 @@ use types::*;
 
 use activity::{ActivityPhase, ActivityStatus, BackgroundCounts};
 use agent_rail::AgentRail;
-use app_state::{HistoryUi, InputUi, PendingWorkUi, TurnUi};
+use app_state::{InputUi, PendingWorkUi, TurnUi};
 use approval::approval_frame;
 use chat_media::{
     ChatMedia, ChatTextDocument, ComposerAttachment, MediaAttachId, PendingAttachmentSource,
@@ -629,7 +630,7 @@ struct App {
     image_picker: Option<ratatui_image::picker::Picker>,
     pending: PendingWorkUi,
     pending_inline_shells: Vec<inline_shell::PendingShellTask>,
-    history: HistoryUi,
+    history: conversation::Transcript,
     /// Minimal mode's writer of committed rows into native scrollback;
     /// `None` on the alternate screen.
     scrollback: Option<scrollback_feed::ScrollbackFeed>,

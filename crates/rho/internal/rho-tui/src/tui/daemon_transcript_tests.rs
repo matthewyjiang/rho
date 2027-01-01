@@ -121,14 +121,12 @@ fn linked_paths_after_checks(app: &mut crate::tui::App) -> usize {
         start: 0,
         count: usize::MAX,
     };
-    app.history.with_lines_and_images_mut(|cache, entries, _| {
-        let mut links = cache.visible_links(entries, settings, all, &|_, _| Vec::new());
-        while let Some(check) = cache.take_path_check() {
-            cache.apply_path_check(check.run());
-            links = cache.visible_links(entries, settings, all, &|_, _| Vec::new());
-        }
-        links.len()
-    })
+    let mut links = app.history_rows(settings).links(all);
+    while let Some(check) = app.history.lines_mut().take_path_check() {
+        app.history.lines_mut().apply_path_check(check.run());
+        links = app.history_rows(settings).links(all);
+    }
+    links.len()
 }
 
 // Covers: a path a reply named before the file existed links once the turn

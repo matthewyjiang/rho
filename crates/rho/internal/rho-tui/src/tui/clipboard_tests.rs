@@ -451,7 +451,8 @@ fn replacing_history_retires_copy_targets_until_repaint() {
         let ctx = app.frame_context(area);
         let (line, target) = (0..ctx.history_len)
             .find_map(|line| {
-                app.code_block_copy_target_at_line(ctx.width, ctx.settings, line)
+                app.history_rows(ctx.settings)
+                    .copy_target(line)
                     .map(|hit| (line, hit))
             })
             .expect("painted copy button");
