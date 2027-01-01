@@ -421,6 +421,96 @@ fn a_quiet_compaction_is_no_activity() -> anyhow::Result<()> {
     Ok(())
 }
 
+// Covers: a separator added to a complete last line, or a torn record
+// repaired before a save, must not shift the records used when rewinding.
+// Owner: session persistence.
+#[test]
+fn branches_remain_selectable_across_tail_repair() -> anyhow::Result<()> {
+    for tail in ["", "\n\n{\"type\":\"node\""] {
+        let (_root, _cwd, session) = create_session();
+        let save = |revision, text: &str| {
+            let snapshot = snapshot(
+                &session,
+                revision,
+                vec![Message::user_text(text.to_owned())],
+            );
+            session.save_snapshot_node(&snapshot, &[], DisplayMarks::default(), UserRow::Context)
+        };
+        let first = save(1, "first")?;
+        let file = std::fs::read_to_string(session.path())?;
+        std::fs::write(session.path(), format!("{}{tail}", file.trim_end()))?;
+        let second = save(2, "second")?;
+        save(3, "third")?;
+        for (id, text) in [(first, "first"), (second, "second")] {
+            session.set_leaf(&id)?;
+            let tree = SessionTree::load(session.path())?;
+            assert_eq!(
+                tree.active_state().unwrap().model,
+                vec![Message::user_text(text)]
+            );
+        }
+    }
+    Ok(())
+}
+
+// Covers: an old branch is read before a runtime rebuild. A later save
+// must not be lost by publishing that now-stale selection.
+// Owner: session persistence.
+#[test]
+fn a_branch_selection_cannot_overtake_a_save() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let first = snapshot(&session, 1, vec![Message::user_text("old")]);
+    session.save_snapshot(&first, &[])?;
+    let target = session.session_tree()?.active_leaf_id().unwrap().clone();
+    let next = snapshot(&session, 2, vec![Message::user_text("new")]);
+    session.save_snapshot(&next, &[])?;
+    let prepared = session.prepare_selection(&target)?;
+    let newest = snapshot(&session, 3, vec![Message::user_text("latest")]);
+    session.save_snapshot(&newest, &[])?;
+    assert!(session.select_prepared(prepared).is_err());
+    assert_eq!(
+        SessionTree::load(session.path())?
+            .active_state()
+            .unwrap()
+            .model,
+        newest.history()
+    );
+    session.set_leaf(&target)?;
+    assert_eq!(
+        session.session_tree()?.active_state().unwrap().model,
+        first.history()
+    );
+    Ok(())
+}
+
+// Covers: a replaced file must not supply another node at the same
+// offset when reading a prepared selection.
+// Owner: session record reader.
+#[test]
+fn a_changed_record_cannot_supply_an_old_branch() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let first = snapshot(&session, 1, vec![Message::user_text("first prompt")]);
+    session.save_snapshot(&first, &[])?;
+    let target = session.session_tree()?.active_leaf_id().unwrap().clone();
+    let next = snapshot(&session, 2, vec![Message::user_text("current prompt")]);
+    session.save_snapshot(&next, &[])?;
+    let tree = session.session_tree()?;
+    let plan = tree.restore_plan(&target)?;
+    let file = std::fs::read_to_string(session.path())?;
+    let other = tree.active_leaf_id().unwrap();
+    std::fs::write(
+        session.path(),
+        file.replacen(target.as_str(), other.as_str(), 1),
+    )?;
+    assert!(plan
+        .read()
+        .unwrap_err()
+        .to_string()
+        .contains("file changed"));
+    assert_eq!(tree.active_state().unwrap().model, next.history());
+    Ok(())
+}
+
 // Covers: saves leave the cached active state as a pending replay. Deltas,
 // rewritten prefixes, and compactions built on it, and readers after it, must
 // match a fresh reload, without depending on a stale disk parse.
@@ -807,9 +897,9 @@ fn a_saved_checklist_restatement_is_shown_nowhere() -> anyhow::Result<()> {
         kept
     );
     assert_eq!(
-        tree.state_for(tree.active_leaf_id().unwrap())?
-            .display
-            .len(),
+        tree.summary_record(session.path(), cwd.path())?
+            .summary
+            .message_count,
         3
     );
     // The last node shows no prompt of its own, so it has no row of its own.
@@ -870,5 +960,101 @@ fn metadata_follows_the_parent_across_branches_and_rewrites() -> anyhow::Result<
         .map(|v| v.map(str::to_owned))
     );
     assert_eq!(tree.newest_node_metadata("host"), Some("edited"));
+    Ok(())
+}
+
+// Covers: a branch switch while a child settings edit is being prepared
+// must neither discard the selection nor reject the unrelated edit.
+// Owner: session persistence.
+#[test]
+fn a_branch_switch_during_a_metadata_edit_keeps_both() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let first = session.save_snapshot_node(
+        &snapshot(&session, 1, vec![]),
+        &[],
+        DisplayMarks::default(),
+        UserRow::Context,
+    )?;
+    session.save_snapshot(
+        &snapshot(&session, 2, vec![Message::user_text("next")]),
+        &[],
+    )?;
+    let switching = session.clone();
+    let target = first.clone();
+    super::BEFORE_METADATA_PUBLISH
+        .with(|hook| hook.set(Some(Box::new(move || switching.set_leaf(&target).unwrap()))));
+    assert!(session.replace_session_metadata(&[("host", "edited")])?);
+    for tree in [session.session_tree()?, SessionTree::load(session.path())?] {
+        assert_eq!(tree.active_leaf_id(), Some(&first));
+        assert_eq!(tree.newest_node_metadata("host"), Some("edited"));
+    }
+    Ok(())
+}
+
+// Covers: a child edit during runtime rebuild cannot make a valid rewind
+// fail or leave stale settings on its target.
+// Owner: session persistence.
+#[test]
+fn a_metadata_edit_during_selection_keeps_both() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let first = session.save_snapshot_node(
+        &snapshot(&session, 1, vec![]),
+        &[],
+        DisplayMarks::default(),
+        UserRow::Context,
+    )?;
+    let target = session.save_snapshot_node(
+        &snapshot(&session, 2, vec![Message::user_text("next")]),
+        &[],
+        DisplayMarks::default(),
+        UserRow::Context,
+    )?;
+    session.set_leaf(&first)?;
+    let key = super::super::child_choice::STARTED_SESSION_DEFAULTS_METADATA;
+    let prepared = session.prepare_selection(&target)?;
+    session.replace_session_metadata(&[(key, "edited")])?;
+    session.select_prepared(prepared)?;
+    for tree in [session.session_tree()?, SessionTree::load(session.path())?] {
+        assert_eq!(tree.active_leaf_id(), Some(&target));
+        assert_eq!(
+            tree.active_state()
+                .unwrap()
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .metadata()
+                .get(key)
+                .map(String::as_str),
+            Some("edited")
+        );
+    }
+    Ok(())
+}
+
+// Covers: a second cursor appending just after a settings rename must not
+// leave the first cursor stamped as current without the new branch.
+// Owner: session persistence.
+#[test]
+fn a_side_save_after_settings_publication_is_visible_to_the_next_save() -> anyhow::Result<()> {
+    let (home, cwd, session) = create_session();
+    let prompt = Message::user_text("prompt");
+    session.save_snapshot(&snapshot(&session, 1, vec![prompt.clone()]), &[])?;
+    let side = Session::from_parts(
+        home.path(),
+        cwd.path(),
+        session.id().into(),
+        session.path().to_owned(),
+    )?;
+    let answer = snapshot(&session, 2, vec![prompt, Message::assistant_text("answer")])
+        .with_metadata("host", "edited");
+    let next = answer.clone();
+    super::AFTER_METADATA_PUBLISH.set(Some(Box::new(move || {
+        side.save_snapshot(&next, &[]).unwrap()
+    })));
+    session.replace_session_metadata(&[("host", "edited")])?;
+    assert_eq!(
+        session.session_tree()?.active_state().unwrap().model,
+        answer.history()
+    );
     Ok(())
 }

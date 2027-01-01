@@ -34,11 +34,27 @@ pub(super) struct AppendCursor {
 }
 
 impl AppendCursor {
+    /// A rewrite can keep the same length, modification time and tail.
+    pub(super) fn take_matching(
+        &mut self,
+        path: &Path,
+        stamp: CacheStamp,
+        source: &std::sync::Arc<Path>,
+    ) -> Option<SessionTree> {
+        if self.cached_stamp != Some(stamp)
+            || !std::sync::Arc::ptr_eq(self.tree.as_ref()?.source.as_ref()?, source)
+            || CacheStamp::of(path) != stamp
+        {
+            return None;
+        }
+        self.tree.take()
+    }
+
     /// Takes the cached tree when the file still matches the state it was
     /// parsed from, or loads it. An unchanged one goes back with
     /// [`Self::keep_tree`].
     pub(super) fn take_tree(&mut self, path: &Path) -> anyhow::Result<SessionTree> {
-        self.take_tree_or(path, SessionTree::load)
+        self.take_tree_or(path, SessionTree::load_indexed)
     }
 
     fn take_tree_or(
@@ -52,7 +68,9 @@ impl AppendCursor {
             Some(tree) => Ok(tree),
             None => {
                 self.cached_stamp = Some(stamp);
-                load(path)
+                let mut tree = load(path)?;
+                tree.index_records(path);
+                Ok(tree)
             }
         }
     }
@@ -61,10 +79,9 @@ impl AppendCursor {
         self.tree = Some(tree);
     }
 
-    pub(super) fn store_tree(&mut self, tree: SessionTree, path: &Path) {
-        // Re-stamp against current disk state so the next validation reflects
-        // the append that just landed, not an older snapshot of the file.
-        self.cached_stamp = Some(CacheStamp::of(path));
+    /// Bind the tree to the bytes we published, never a later sibling save.
+    pub(super) fn store_tree(&mut self, tree: SessionTree, stamp: CacheStamp) {
+        self.cached_stamp = Some(stamp);
         self.tree = Some(tree);
     }
 
@@ -73,8 +90,9 @@ impl AppendCursor {
     /// record.
     pub(super) fn seed_loaded_tree(&mut self, tree: SessionTree, stamp: CacheStamp, path: &Path) {
         let len = stamp.len();
-        self.cached_stamp = Some(stamp);
-        self.tree = Some(tree);
+        let mut tree = tree;
+        tree.index_records(path);
+        self.store_tree(tree, stamp);
         if len == 0 || file_ends_with_newline(path) {
             self.valid_len = Some(len);
         }
@@ -115,7 +133,7 @@ impl CacheStamp {
         }
     }
 
-    fn len(&self) -> u64 {
+    pub(super) fn len(&self) -> u64 {
         self.len
     }
 }

@@ -87,7 +87,7 @@ pub struct StartedModel {
     pub model: String,
 }
 
-const FOLLOWING: &str = "rho.session.follows_starter";
+pub(super) const FOLLOWING: &str = "rho.session.follows_starter";
 const COPY_FILE: &str = "started_sessions.json";
 const MARK_FILE: &str = "follows_starter.json";
 

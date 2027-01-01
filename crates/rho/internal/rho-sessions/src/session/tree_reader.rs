@@ -97,7 +97,7 @@ pub(super) fn with_tree_at<R>(
     drop(open);
     match cursor {
         Some(cursor) => read_cached_tree(&cursor, path, visit),
-        None => visit(&SessionTree::load(path)?),
+        None => visit(&SessionTree::load_indexed(path)?),
     }
 }
 

@@ -10,6 +10,15 @@ use rho_protocol::MessageOrigin;
 use rho_sdk::{CompactionState, Revision, SessionSnapshot};
 use serde::{Deserialize, Serialize};
 
+#[path = "tree_index.rs"]
+mod index;
+#[path = "tree_metadata.rs"]
+pub(super) mod metadata;
+#[path = "tree_records.rs"]
+mod records;
+use records::NodeBody;
+pub(super) use records::Span;
+
 #[path = "tree_items.rs"]
 mod items;
 #[path = "tree_projection.rs"]
@@ -171,10 +180,9 @@ impl StoredCompactionFacts {
     }
 }
 
-/// One tree node record. `D` is the display row type: stored rows as read
-/// from or written to disk, or rows resolved to full messages once loaded.
+/// A node as stored on disk, before resolving references in its display rows.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct SessionNode<D = StoredDisplayRow> {
+pub(crate) struct SessionNode {
     pub(crate) id: NodeId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) parent_id: Option<NodeId>,
@@ -183,11 +191,8 @@ pub(crate) struct SessionNode<D = StoredDisplayRow> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) compaction_facts: Option<StoredCompactionFacts>,
     pub(crate) transition: StoredStateTransition,
-    /// Display rows: stored rows may reference `transition` messages (see
-    /// `display_rows`); loaded rows are full messages.
-    /// `Vec::new` instead of `default` keeps serde from bounding `D: Default`.
-    #[serde(default = "Vec::new")]
-    pub(crate) display_messages: Vec<D>,
+    #[serde(default)]
+    pub(crate) display_messages: Vec<StoredDisplayRow>,
     /// The [`MessageKey`] of each display row a live turn showed under one,
     /// by row. Rho before keys ignores the field.
     /// Read into [`StoredDisplayMessage::key`] when the node loads.
@@ -220,7 +225,18 @@ pub(crate) struct SessionNode<D = StoredDisplayRow> {
 }
 
 /// A node whose display rows are full messages.
-pub(crate) type LoadedNode = SessionNode<StoredDisplayMessage>;
+#[derive(Clone, Debug)]
+pub(crate) struct LoadedNode {
+    pub(crate) id: NodeId,
+    parent_id: Option<NodeId>,
+    kind: SessionNodeKind,
+    timestamp: String,
+    compaction_facts: Option<StoredCompactionFacts>,
+    transition: NodeBody,
+    pub(crate) display_messages: Vec<StoredDisplayMessage>,
+    display_outputs: DisplayOutputs,
+    turn: TurnMark,
+}
 
 impl SessionNode {
     /// When the session was active, as this save says; `None` when it says
@@ -257,18 +273,14 @@ impl SessionNode {
             self.display_origins.into_vec(),
             self.display_about.into_vec(),
         );
-        Ok(SessionNode {
+        Ok(LoadedNode {
             id: self.id,
             parent_id: self.parent_id,
             timestamp: self.timestamp,
             kind: self.kind,
             compaction_facts: self.compaction_facts,
-            transition: self.transition,
+            transition: NodeBody::Resident(Arc::new(self.transition)),
             display_messages,
-            display_keys: DisplayKeys::new(),
-            display_subagents: DisplaySubagents::new(),
-            display_origins: Default::default(),
-            display_about: Default::default(),
             display_outputs: self.display_outputs,
             turn: self.turn,
         })
@@ -294,12 +306,21 @@ impl NodeFacts {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+struct DisplaySummary {
+    count: u64,
+    first: Option<Arc<str>>,
+    last: Option<Arc<str>>,
+}
+
 /// A node in the loaded tree: its record with display rows resolved, plus
 /// the state facts derived while inserting it.
 #[derive(Clone, Debug)]
 pub(crate) struct RestoredNode {
+    span: Option<Span>,
     record: LoadedNode,
     facts: NodeFacts,
+    summary: DisplaySummary,
 }
 
 impl RestoredNode {
@@ -340,8 +361,9 @@ impl RestoredNode {
         &self.facts
     }
 
+    /// Available while validating a file, before it enters the append cache.
     pub(super) fn transition(&self) -> &StoredStateTransition {
-        &self.record.transition
+        self.record.transition.resident().expect("uncached tree")
     }
 
     pub(super) fn compaction_facts(&self) -> Option<&StoredCompactionFacts> {
@@ -359,6 +381,9 @@ pub struct SessionTreeFacts {
 #[derive(Clone, Debug, Default)]
 pub struct SessionTree {
     nodes: HashMap<NodeId, RestoredNode>,
+    pub(super) source: Option<Arc<Path>>,
+    /// Session settings follow the newest save, not the selected branch.
+    off_branch_metadata: Option<BTreeMap<String, String>>,
     children: HashMap<NodeId, Vec<NodeId>>,
     order: Vec<NodeId>,
     active_leaf_id: Option<NodeId>,
@@ -383,10 +408,11 @@ pub struct SessionTree {
     /// Sequential delta replay, during load and across saves. Load, `set_leaf`,
     /// or a full-snapshot node materializes it; readers copy it via `state_for`.
     /// At most one of `active_state` and `active_replay` is set.
-    active_replay: Option<restore::ReplayState>,
+    active_replay: Option<super::snapshot_delta::SnapshotReplay>,
 }
 
 impl SessionTree {
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn load(path: &Path) -> anyhow::Result<Self> {
         Self::load_with_entry_visitor(path, |_| Ok(()))
     }
@@ -408,31 +434,17 @@ impl SessionTree {
     }
 
     pub(super) fn read(
-        mut reader: impl BufRead,
+        reader: impl BufRead,
         expected_session_id: Option<&str>,
-        mut visit: impl FnMut(&SessionEntry) -> anyhow::Result<()>,
+        visit: impl FnMut(&SessionEntry) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
         let mut tree = Self::default();
-        // Bytes: a save cut off within a character is no text yet.
-        let mut line = Vec::new();
-
-        loop {
-            line.clear();
-            if reader.read_until(b'\n', &mut line)? == 0 {
-                break;
-            }
-            if line.trim_ascii().is_empty() {
-                continue;
-            }
-            let terminated = line.ends_with(b"\n");
-            let entry = match serde_json::from_slice::<SessionEntry>(&line) {
-                Ok(entry) => entry,
-                Err(error) if !terminated && error.is_eof() => break,
-                Err(error) => return Err(error.into()),
-            };
-            visit(&entry)?;
-            tree.apply_entry(entry, expected_session_id)?;
-        }
+        tree.scan(
+            reader,
+            expected_session_id,
+            visit,
+            Self::insert_explicit_node,
+        )?;
         tree.ensure_active_state()?;
         tree.validate_active_leaf()?;
         Ok(tree)
@@ -494,8 +506,19 @@ impl SessionTree {
     /// Every key [`Self::newest_node_metadata`] reads, as the newest node
     /// saved them; `None` for a file with no node.
     pub(super) fn newest_metadata(&self) -> Option<&BTreeMap<String, String>> {
+        if self.source.is_some() {
+            if let Some(metadata) = &self.off_branch_metadata {
+                return Some(metadata);
+            }
+            return self
+                .active_replay
+                .as_ref()
+                .map(|replay| &replay.header)
+                .or_else(|| self.active_state.as_ref()?.snapshot.as_ref())
+                .map(SessionSnapshot::metadata);
+        }
         let node = self.order.last().and_then(|id| self.nodes.get(id))?;
-        Some(match node.transition() {
+        Some(match node.record.transition.resident()? {
             StoredStateTransition::Snapshot { snapshot } => snapshot.metadata(),
             StoredStateTransition::SnapshotRefs(checkpoint) => checkpoint.snapshot.metadata(),
             StoredStateTransition::SnapshotDelta { delta } => delta.metadata(),
@@ -642,16 +665,23 @@ impl SessionTree {
         self.insert_explicit_node(node)
     }
 
-    pub(crate) fn apply_set_leaf(
+    pub(super) fn select_saved(
         &mut self,
-        target_id: NodeId,
-        timestamp_str: &str,
+        id: NodeId,
+        snapshot: SessionSnapshot,
     ) -> anyhow::Result<()> {
-        self.require_header("set_leaf")?;
-        if let Some(ts) = parse_timestamp(timestamp_str) {
+        let state = self.state_from_snapshot(snapshot)?;
+        self.off_branch_metadata = self.newest_metadata().cloned();
+        self.set_active_leaf(id)?;
+        self.active_state = Some(state);
+        self.active_replay = None;
+        Ok(())
+    }
+
+    pub(super) fn observe_leaf_selection(&mut self, timestamp: &str) {
+        if let Some(ts) = parse_timestamp(timestamp) {
             self.observe_timestamp(ts);
         }
-        self.set_active_leaf(target_id)
     }
 
     /// The index record of a file whose header is valid but predates the tree
@@ -726,15 +756,11 @@ impl SessionTree {
             file_mtime.map(|mtime| mtime as u64),
         );
 
-        let (message_count, first_user_message, last_user_message) =
-            if let Some(display) = self.active_display() {
-                let first = display.iter().find_map(|entry| entry.user_text());
-                let last = display.iter().rev().find_map(|entry| entry.user_text());
-                (display.len() as u64, first, last)
-            } else {
-                (0, None, None)
-            };
-
+        let summary = self
+            .active_leaf_id
+            .as_ref()
+            .and_then(|id| self.node(id))
+            .map(|node| &node.summary);
         let facts = self.facts();
         Ok(SessionIndexRecord {
             summary: SessionSummary {
@@ -746,10 +772,10 @@ impl SessionTree {
                     .unwrap_or_else(|| fallback_cwd.to_path_buf()),
                 created_at,
                 updated_at,
-                message_count,
+                message_count: summary.map_or(0, |s| s.count),
                 title: None,
-                first_user_message,
-                last_user_message,
+                first_user_message: summary.and_then(|s| s.first.as_deref()).map(str::to_owned),
+                last_user_message: summary.and_then(|s| s.last.as_deref()).map(str::to_owned),
                 added_dirs: crate::added_dirs::saved_dirs(
                     self.newest_node_metadata(crate::added_dirs::METADATA_KEY),
                 ),
@@ -773,6 +799,7 @@ impl SessionTree {
         &mut self,
         entry: SessionEntry,
         expected_session_id: Option<&str>,
+        insert: impl FnOnce(&mut Self, SessionNode) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         if let Some(ts) = entry.active_at().and_then(parse_timestamp) {
             self.observe_timestamp(ts);
@@ -814,7 +841,7 @@ impl SessionTree {
             }
             SessionEntry::Node { node } => {
                 self.require_header("node")?;
-                self.insert_explicit_node(node)?;
+                insert(self, node)?;
             }
             SessionEntry::SetLeaf { target_id, .. } => {
                 self.require_header("set_leaf")?;
@@ -834,8 +861,17 @@ impl SessionTree {
     fn state_from_snapshot(
         &self,
         snapshot: SessionSnapshot,
-        display: Vec<StoredDisplayMessage>,
     ) -> anyhow::Result<PersistedSessionState> {
+        self.check_session(&snapshot)?;
+        Ok(PersistedSessionState {
+            model: snapshot.history().to_vec(),
+            revision: snapshot.revision(),
+            compaction: snapshot.compaction().clone(),
+            snapshot: Some(snapshot),
+        })
+    }
+
+    fn check_session(&self, snapshot: &SessionSnapshot) -> anyhow::Result<()> {
         let session_id = self
             .session_id
             .as_deref()
@@ -847,13 +883,7 @@ impl SessionTree {
                 session_id
             );
         }
-        Ok(PersistedSessionState {
-            model: snapshot.history().to_vec(),
-            display,
-            revision: snapshot.revision(),
-            compaction: snapshot.compaction().clone(),
-            snapshot: Some(snapshot),
-        })
+        Ok(())
     }
 
     fn insert_restored_node(
@@ -882,11 +912,27 @@ impl SessionTree {
             }
             children.push(node.id.clone());
         }
+        let mut summary = node
+            .parent_id
+            .as_ref()
+            .and_then(|id| self.nodes.get(id))
+            .map(|parent| parent.summary.clone())
+            .unwrap_or_default();
+        for (_, row) in node.shown_rows() {
+            summary.count += 1;
+            if let Some(text) = row.user_text() {
+                let text: Arc<str> = text.into();
+                summary.first.get_or_insert_with(|| Arc::clone(&text));
+                summary.last = Some(text);
+            }
+        }
         let id = node.id.clone();
         self.order.push(id.clone());
         self.nodes.insert(
             id.clone(),
             RestoredNode {
+                summary,
+                span: None,
                 record: node,
                 facts,
             },

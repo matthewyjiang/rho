@@ -127,7 +127,7 @@ impl Session {
                 handed_off: None,
             });
         }
-        let tree = SessionTree::load(&path)?;
+        let tree = SessionTree::load_indexed(&path)?;
         let engine = engine_after(
             &path,
             engine,

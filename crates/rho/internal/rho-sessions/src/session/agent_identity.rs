@@ -339,6 +339,7 @@ impl Session {
             .write_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let publication = self.lease.replacing();
         let (mut entry, mut rest) = self.read_for_rewrite()?;
         let SessionEntry::Session {
             version,
@@ -405,6 +406,7 @@ impl Session {
             rest.push(b'\n');
         }
         self.replace_file(&mut cursor, &entry, &rest)?;
+        drop(publication);
         // The index records the agent the session now runs as, with its
         // transcript stats. Refresh them best-effort, like every other
         // persistence operation.

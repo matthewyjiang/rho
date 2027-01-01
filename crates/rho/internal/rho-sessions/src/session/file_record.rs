@@ -8,7 +8,7 @@ use std::{
 
 use super::{
     layout::resolve_transcript_path,
-    persistence::{clamp_u64_to_i64, PreTreeSession},
+    persistence::{clamp_u64_to_i64, PreTreeSession, ResolvedSession},
     SessionIndexRecord,
 };
 
@@ -28,14 +28,26 @@ pub(super) fn summarize_session_file(
     }
 }
 
-pub(super) fn summarize_session_file_with_tree(
+impl ResolvedSession {
+    pub(super) fn tree(&self) -> anyhow::Result<super::tree::SessionTree> {
+        super::tree::SessionTree::load_indexed(&self.path)
+    }
+    pub(super) fn summary_with_tree(
+        &self,
+        cwd: &Path,
+    ) -> anyhow::Result<(SessionIndexRecord, super::tree::SessionTree)> {
+        summarize_session_file_with_tree(&self.path, cwd)
+    }
+}
+
+fn summarize_session_file_with_tree(
     path: &Path,
     fallback_cwd: &Path,
 ) -> anyhow::Result<(SessionIndexRecord, super::tree::SessionTree)> {
     // Before the read: after an append during it, the record then looks older
     // than the file and is read again, instead of passing for current.
     let stats = session_file_stats(path);
-    let tree = super::tree::SessionTree::load(path)?;
+    let tree = super::tree::SessionTree::load_indexed(path)?;
     #[cfg(test)]
     AFTER_READ.with(|hook| {
         if let Some(hook) = hook.take() {

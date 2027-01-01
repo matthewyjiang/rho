@@ -90,6 +90,10 @@ fn replay_validates_every_delta_even_when_revision_is_unchanged() {
             SessionTree::load(session.path()).is_err(),
             "accepted corrupt delta field {field}"
         );
+        assert!(
+            SessionTree::load_indexed(session.path()).is_err(),
+            "indexed a corrupt delta field {field}"
+        );
     }
 }
 
@@ -221,10 +225,26 @@ fn checkpoint_runs_name_only_inline_ancestors() -> anyhow::Result<()> {
             {"at":2,"source":root.0,"start":0,"count":2},
         ])
     );
+    // Move both checkpoints out of the resident tail, then switch between
+    // them and a sibling whose deltas inherited metadata.
+    save(4, &["last", "new", "one", "two", "tail"])?;
     for (id, saved) in [&root, &other, &first, &second] {
+        session.set_leaf(id)?;
+        let selected = session.session_tree()?;
+        pretty_assertions::assert_eq!(
+            selected.active_state().unwrap().snapshot.as_ref(),
+            Some(saved)
+        );
         let state = tree.state_for(id)?;
         pretty_assertions::assert_eq!(state.snapshot.as_ref(), Some(saved));
     }
+    let indexed = SessionTree::load_indexed(session.path())?;
+    for (id, saved) in [&root, &other, &first, &second] {
+        pretty_assertions::assert_eq!(indexed.state_for(id)?.snapshot.as_ref(), Some(saved));
+    }
+    session.set_leaf(&other.0)?;
+    let rewound = fs::read_to_string(session.path())?;
+    let suffix = rewound.strip_prefix(&text).unwrap();
     for (key, value) in [
         ("/runs/1/source", json!(other.0)),
         ("/runs/1/source", json!("missing")),
@@ -241,6 +261,61 @@ fn checkpoint_runs_name_only_inline_ancestors() -> anyhow::Result<()> {
             SessionTree::read(bytes.as_bytes(), None, |_| Ok(())).is_err(),
             "accepted {key}"
         );
+        // The final selection no longer depends on the corrupt checkpoint.
+        fs::write(session.path(), format!("{bytes}{suffix}"))?;
+        assert!(
+            SessionTree::load_indexed(session.path()).is_err(),
+            "indexed {key}"
+        );
     }
+    Ok(())
+}
+
+// Covers: comparing counts or just the header would let a display-only
+// checkpoint replace a message on an unselected branch at the same revision.
+// Owner: session tree loader, where original sources are still addressable.
+#[test]
+fn indexed_checkpoint_at_same_revision_must_keep_every_message() -> anyhow::Result<()> {
+    use crate::session::snapshot_store::tests::{create_session, snapshot};
+
+    let (_root, cwd, session) = create_session();
+    let first = snapshot(
+        &session,
+        1,
+        vec![Message::user_text("one"), Message::user_text("two")],
+    );
+    session.save_snapshot(&first, first.history())?;
+    let root = session.session_tree()?.active_leaf_id().unwrap().clone();
+    session.save_snapshot(&first, &[])?;
+    let newest = snapshot(&session, 2, vec![Message::user_text("another branch")])
+        .with_metadata("setting", "latest");
+    session.save_snapshot(&newest, newest.history())?;
+    session.set_leaf(&root)?;
+    let text = fs::read_to_string(session.path())?;
+    let mut lines: Vec<Value> = text
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    let inline = snapshot(&session, 1, vec![Message::user_text("two")]);
+    lines[2]["transition"] = json!({
+        "type": "snapshot_refs", "snapshot": inline, "history_len": 2,
+        "runs": [{"at": 0, "source": root, "start": 0, "count": 1}]
+    });
+    let read = |lines: &[Value]| {
+        let contents = lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(session.path(), contents)?;
+        SessionTree::load_indexed(session.path())
+    };
+    let tree = read(&lines)?;
+    pretty_assertions::assert_eq!(tree.active_state().unwrap().snapshot.as_ref(), Some(&first));
+    assert_eq!(tree.newest_node_metadata("setting"), Some("latest"));
+    let summary = tree.summary_record(session.path(), cwd.path())?.summary;
+    assert_eq!(summary.last_user_message.as_deref(), Some("two"));
+    lines[2]["transition"]["runs"][0]["start"] = json!(1);
+    assert!(read(&lines).is_err());
     Ok(())
 }

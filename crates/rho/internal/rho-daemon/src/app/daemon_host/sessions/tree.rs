@@ -183,6 +183,7 @@ impl Sessions {
             returns_to,
         } = runtime
             .preview_rewind(&target)
+            .await
             .map_err(|error| rewind_error(error, "plan the workspace rewind"))?;
         Ok(SessionRewindPreviewResponse::new(
             turns.iter().map(node_to_wire).collect(),

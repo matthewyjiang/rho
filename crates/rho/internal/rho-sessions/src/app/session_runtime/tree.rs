@@ -233,12 +233,13 @@ impl SessionRuntime {
             Some(rho_protocol::AgentRuntime::Rho) => {}
             Some(runtime) => return Err(SelectNodeError::OtherRuntime(runtime)),
         }
-        let conversation = stored
+        let (conversation, selection) = stored
             .snapshot_for_node(
                 node,
                 self.built.provider.identity(),
                 prompt_cache_key(stored.id()),
             )
+            .await
             .map_err(read)?;
         let continuation = super::persistent::Continuation::load(&conversation);
         let previous = self.built.session.snapshot();
@@ -252,7 +253,7 @@ impl SessionRuntime {
             previous_instructions.map(|previous| self.replace_instructions(previous));
             return Err(SelectNodeError::Change(error));
         }
-        if let Err(error) = stored.set_leaf(node) {
+        if let Err(error) = stored.select_prepared(selection) {
             // The file still continues from the old leaf; so must the
             // runtime.
             previous_instructions.map(|previous| self.replace_instructions(previous));

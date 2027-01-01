@@ -23,16 +23,13 @@ use super::append_cursor::AppendCursor;
 use super::left_on_disk::{left_on_disk, unread};
 use super::tree::{MessageKey, NodeId, SessionNode, SubagentLink, TreePrompts};
 use super::{
-    index, Session, SessionEngine, SessionIndexRecord, SessionOrigin, SessionProvenance,
-    SessionSummary, SessionTarget,
+    index, Session, SessionEngine, SessionOrigin, SessionProvenance, SessionSummary, SessionTarget,
 };
 
 pub use super::id_match::NoSessionFound;
 use super::id_match::{matching_session_files, session_id, single_match, single_workspace};
 
-pub(super) use super::file_record::{
-    session_file_stats, summarize_session_file, summarize_session_file_with_tree,
-};
+pub(super) use super::file_record::{session_file_stats, summarize_session_file};
 
 // Layout helpers live in `layout`; re-export the historical `persistence::` surface.
 pub(super) use super::layout::{
@@ -282,18 +279,6 @@ impl SessionStore {
     }
 }
 
-impl ResolvedSession {
-    pub(super) fn tree(&self) -> anyhow::Result<super::tree::SessionTree> {
-        super::tree::SessionTree::load(&self.path)
-    }
-    pub(super) fn summary_with_tree(
-        &self,
-        cwd: &Path,
-    ) -> anyhow::Result<(SessionIndexRecord, super::tree::SessionTree)> {
-        summarize_session_file_with_tree(&self.path, cwd)
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct StoredDisplayMessage {
     pub(crate) timestamp: String,
@@ -490,24 +475,29 @@ impl Session {
                 timestamp,
                 target_id,
             } => {
-                tree.apply_set_leaf(target_id.clone(), timestamp)?;
-                tree.ensure_active_state()?;
+                anyhow::ensure!(
+                    tree.active_leaf_id() == Some(target_id),
+                    "session selection changed before save"
+                );
+                tree.observe_leaf_selection(timestamp);
             }
             SessionEntry::Session { .. } => {
                 anyhow::bail!("append_tree_entry only accepts Node or SetLeaf entries");
             }
         }
-        let upgrade = matches!(entry, SessionEntry::Node { .. })
-            && tree.effective_format_version() < SESSION_VERSION;
-        self.write_jsonl_entry(cursor, &entry, upgrade)?;
+        let inserted = matches!(entry, SessionEntry::Node { .. });
+        let upgrade = inserted && tree.effective_format_version() < SESSION_VERSION;
+        let span = self.write_jsonl_entry(cursor, &entry, upgrade)?;
         if upgrade {
             tree.set_version(SESSION_VERSION);
-            // Don't stamp our view as current if a second writer saved a sibling
-            // while we were upgrading the header.
-            if cursor.valid_len != Some(fs::metadata(&self.path)?.len()) {
-                cursor.valid_len = None;
-                *tree = cursor.take_tree(&self.path)?;
-            }
+        }
+        // A sibling appended through another cursor can move our record,
+        // even without an upgrade. Never publish the offset we expected.
+        if cursor.valid_len != Some(fs::metadata(&self.path)?.len()) {
+            cursor.valid_len = None;
+            *tree = cursor.take_tree(&self.path)?;
+        } else if inserted {
+            tree.note_record(span);
         }
         Ok(())
     }
@@ -523,7 +513,9 @@ impl Session {
         ) {
             anyhow::bail!("tree-mutating entries must use append_tree_entry");
         }
+        let _append = self.lease.appending();
         self.write_jsonl_entry(cursor, entry, /*upgrade*/ false)
+            .map(|_| ())
     }
 
     fn write_jsonl_entry(
@@ -531,7 +523,7 @@ impl Session {
         cursor: &mut AppendCursor,
         entry: &SessionEntry,
         upgrade: bool,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<super::tree::Span> {
         let mut serialized = serde_json::to_vec(entry)?;
         serialized.push(b'\n');
         let mut options = OpenOptions::new();
@@ -576,7 +568,10 @@ impl Session {
             };
         }
         cursor.valid_len = Some(previous_len + serialized.len() as u64);
-        Ok(())
+        Ok(super::tree::Span::new(
+            previous_len + u64::from(needs_separator),
+            serialized.len() - usize::from(needs_separator),
+        ))
     }
 
     /// The file's header, and the records after it as they are, for a
@@ -755,7 +750,6 @@ pub(super) fn read_session_cwd(path: &Path) -> anyhow::Result<PathBuf> {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PersistedSessionState {
     pub(crate) model: Vec<Message>,
-    pub(crate) display: Vec<StoredDisplayMessage>,
     pub(crate) snapshot: Option<SessionSnapshot>,
     pub(crate) revision: Revision,
     pub(crate) compaction: CompactionState,

@@ -32,7 +32,7 @@ use std::{
     fs::{File, OpenOptions},
     num::NonZeroUsize,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
 use super::{index::RootSpelling, layout};
@@ -43,6 +43,7 @@ static HELD: Mutex<BTreeMap<PathBuf, HeldLock>> = Mutex::new(BTreeMap::new());
 
 /// One session lock this process holds.
 struct HeldLock {
+    publication: Arc<RwLock<()>>,
     file: File,
     hold: Hold,
 }
@@ -115,6 +116,7 @@ pub(super) enum LeasePurpose {
 /// handle alone could keep the session looking open.
 #[derive(Debug)]
 pub(crate) struct SessionLease {
+    publication: Arc<RwLock<()>>,
     path: PathBuf,
     /// The session's id, for a refusal to name.
     id: String,
@@ -264,6 +266,7 @@ pub(super) fn acquire(
                     sharing: Sharing::Shared,
                 };
                 Ok(SessionLease {
+                    publication: lock.publication.clone(),
                     path,
                     id: id.to_owned(),
                 })
@@ -311,14 +314,37 @@ pub(super) fn acquire(
         },
         LeasePurpose::Delete => Hold::Delete,
     };
-    held.insert(path.clone(), HeldLock { file, hold });
+    let publication = Arc::new(RwLock::new(()));
+    held.insert(
+        path.clone(),
+        HeldLock {
+            file,
+            hold,
+            publication: publication.clone(),
+        },
+    );
     Ok(SessionLease {
+        publication,
         path,
         id: id.to_owned(),
     })
 }
 
 impl SessionLease {
+    /// Independent cursors may append together, but a rename must not strand
+    /// an open append handle on the old file. Always take the cursor first.
+    pub(super) fn appending(&self) -> RwLockReadGuard<'_, ()> {
+        self.publication
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn replacing(&self) -> RwLockWriteGuard<'_, ()> {
+        self.publication
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Holds the session alone from now on: no other open in this process
     /// shares its lock until this lease and its clones close. Refused while
     /// another open here shares it, which an open that raced this lease's
@@ -404,6 +430,7 @@ impl Clone for SessionLease {
             Hold::Delete => unreachable!("a delete lease is never cloned"),
         }
         Self {
+            publication: self.publication.clone(),
             path: self.path.clone(),
             id: self.id.clone(),
         }
