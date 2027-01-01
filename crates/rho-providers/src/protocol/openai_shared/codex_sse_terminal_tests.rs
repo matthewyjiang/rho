@@ -246,34 +246,36 @@ fn steered_incomplete_completes_with_created_response_id() {
 // retry would replay the pre-steer request and drop the steer.
 // Owner: providers stream parse
 #[test]
-fn empty_turn_retries_only_when_completed_without_steer() {
+fn truncated_stream_retries_but_is_not_a_completed_empty_turn() {
     let cases = [
         (
             "completed",
             r#"data: {"type":"response.completed","response":{"id":"resp_1","status":"completed"}}"#,
-            Some("empty_assistant"),
+            (true, true),
         ),
         (
             "steered incomplete",
             r#"data: {"type":"response.incomplete","response":{"id":"resp_1","status":"incomplete","incomplete_details":{"reason":"steered"}}}"#,
-            None,
+            (false, false),
         ),
         (
             "no terminal event",
             r#"data: {"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}"#,
-            None,
+            (true, false),
         ),
     ];
 
-    for (name, line, expected_retryable_type) in cases {
+    for (name, line, expected) in cases {
         let mut state = CodexSseState::default();
         handle_codex_sse_line(line, &mut state, &mut None).unwrap();
-        let retryable_type = match state.into_response().unwrap_err() {
-            ModelError::RetryableInvalidResponse { error_type, .. } => Some(error_type),
-            ModelError::InvalidResponse(_) => None,
-            other => panic!("{name}: unexpected error {other:?}"),
-        };
-        assert_eq!(retryable_type.as_deref(), expected_retryable_type, "{name}");
+        let error = crate::providers::sdk_contract::provider_error_from_model_error(
+            state.into_response().unwrap_err(),
+        );
+        assert_eq!(
+            (error.is_retryable(), error.is_empty_response()),
+            expected,
+            "{name}"
+        );
     }
 }
 

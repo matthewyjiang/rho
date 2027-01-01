@@ -168,11 +168,6 @@ pub(crate) async fn collect_codex_sse_response(
         handle_codex_sse_line(line, &mut state, on_event)
     })
     .await?;
-    if turn.is_some() && !state.completed {
-        return Err(ModelError::InvalidResponse(
-            "persistent stream ended before response.completed".into(),
-        ));
-    }
     state.into_response()
 }
 
@@ -277,7 +272,17 @@ impl CodexSseState {
                 )
     }
 
+    pub(crate) fn require_terminal_event(&self) -> Result<(), ModelError> {
+        if !self.completed {
+            return Err(ModelError::stream_ended_before(
+                "a terminal Responses event",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn into_response(self) -> Result<CodexSseResponse, ModelError> {
+        self.require_terminal_event()?;
         let has_text = !self.text.is_empty()
             || self
                 .completed_text
@@ -320,7 +325,7 @@ impl CodexSseState {
     /// assistant turn (models do this when told to end their turn and wait),
     /// so it is retryable like every other protocol's empty turn. A steered
     /// `response.incomplete` stays permanent because a retry would replay the
-    /// pre-steer request, as does a stream with no terminal event. An answer
+    /// pre-steer request. An answer
     /// the provider ended before it held anything fails with that reason: the
     /// same request would end the same way.
     ///
@@ -334,7 +339,7 @@ impl CodexSseState {
             "missing response content in SSE ({})",
             self.empty_content_diagnostic()
         );
-        if self.completed && !self.steered {
+        if !self.steered {
             ModelError::empty_assistant_because(message)
         } else {
             ModelError::InvalidResponse(message)

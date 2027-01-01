@@ -15,6 +15,7 @@ const MAX_STREAM_BLOCK_INDEX: usize = 4096;
 #[derive(Default)]
 pub(crate) struct AnthropicSseState {
     blocks: Vec<StreamedBlock>,
+    message_stopped: bool,
     last_output_tokens: u64,
     last_reported_cost_usd_micros: u64,
 }
@@ -81,6 +82,9 @@ pub(crate) async fn collect_anthropic_sse_response(
         handle_anthropic_stream_line(line, &mut state, on_event)
     })
     .await?;
+    if !state.message_stopped {
+        return Err(ModelError::stream_ended_before("message_stop"));
+    }
     state.into_response()
 }
 
@@ -299,8 +303,8 @@ pub(crate) fn handle_anthropic_stream_line(
                 })?;
             }
         }
-        Some("message_stop") | Some("ping") | None => {}
-        Some(_) => {}
+        Some("message_stop") => state.message_stopped = true,
+        Some(_) | None => {}
     }
     Ok(true)
 }

@@ -54,6 +54,7 @@ pub(crate) struct ChatStreamAccumulator {
     /// publishing each report downstream would double-count. `finish` derives
     /// and publishes one `ModelUsage` snapshot plus one throughput carrier.
     usage_snapshot: Option<RawUsage>,
+    finished: bool,
 }
 
 impl Default for ChatStreamAccumulator {
@@ -78,6 +79,7 @@ impl ChatStreamAccumulator {
             policy,
             hidden_reasoning_risk,
             usage_snapshot: None,
+            finished: false,
         }
     }
 
@@ -90,12 +92,21 @@ impl ChatStreamAccumulator {
         let Some(data) = sse_data(line) else {
             return Ok(false);
         };
-        if data == "[DONE]" {
+        if data.trim() == "[DONE]" {
+            self.finished = true;
             return Ok(true);
         }
         let Some(value) = serde_json::from_str::<serde_json::Value>(data).ok() else {
             return Ok(false);
         };
+        // Ollama and LiteLLM can send [DONE] after an upstream failure.
+        if !value["error"].is_null() {
+            return Err(ModelError::ProviderReported {
+                kind: ProviderReportedErrorKind::Unavailable,
+                error_type: "stream_error".into(),
+                message: "provider reported an error during generation".into(),
+            });
+        }
         if let Some(usage) = extract_raw_usage(&value) {
             self.usage_snapshot = Some(
                 self.usage_snapshot
@@ -119,6 +130,8 @@ impl ChatStreamAccumulator {
                 message: "provider stopped the generation with finish_reason \"error\"".into(),
             });
         }
+        // Some compatible hosts omit [DONE]. Keep reading for trailing usage.
+        self.finished |= finish_reason.is_some_and(|reason| !reason.trim().is_empty());
         let stop_reason = match finish_reason {
             // Mistral reports a context-limited stop as `model_length`.
             Some("length" | "model_length") => Some(ModelStopReason::MaxTokens),
@@ -226,6 +239,9 @@ impl ChatStreamAccumulator {
 
     /// Pure finalization: builds response + reasoning without event side effects.
     pub(crate) fn into_finish(self) -> Result<ChatAssistantFinish, ModelError> {
+        if !self.finished {
+            return Err(ModelError::stream_ended_before("finish_reason or [DONE]"));
+        }
         finalize_chat_assistant(self.text, self.reasoning, self.tool_calls, self.policy)
     }
 

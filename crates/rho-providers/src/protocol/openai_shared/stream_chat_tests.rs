@@ -29,7 +29,7 @@ fn chat_stream_emits_reasoning_content_provider_context() {
         .unwrap();
     chat_stream
         .handle_line(
-            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"pwd\"}"}}]}}]}"#,
+            r#"data: {"choices":[{"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"pwd\"}"}}]}}]}"#,
             &mut on_event,
         )
         .unwrap();
@@ -72,7 +72,7 @@ fn accumulates_streamed_tool_call_deltas() {
     chat_stream
         .handle_line(
             // Some hosts repeat a literal "null" id on continuation fragments.
-            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"null","function":{"arguments":"\"pwd\"}"}}]}}]}"#,
+            r#"data: {"choices":[{"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":0,"id":"null","function":{"arguments":"\"pwd\"}"}}]}}]}"#,
             &mut |_| Ok(()),
         )
         .unwrap();
@@ -142,7 +142,7 @@ fn partial_final_usage_snapshot_keeps_input_buckets_disjoint() {
 
     chat_stream
         .handle_line(
-            r#"data: {"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":50},"completion_tokens":1},"choices":[{"delta":{"content":"a"}}]}"#,
+            r#"data: {"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":50},"completion_tokens":1},"choices":[{"finish_reason":"stop","delta":{"content":"a"}}]}"#,
             &mut on_event,
         )
         .unwrap();
@@ -177,7 +177,7 @@ fn streamed_tool_calls_tolerate_qwen_style_quirks() {
         .unwrap();
     chat_stream
         .handle_line(
-            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":2,"id":"dup","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.rs\"}"}}]}}]}"#,
+            r#"data: {"choices":[{"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":2,"id":"dup","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.rs\"}"}}]}}]}"#,
             &mut |_| Ok(()),
         )
         .unwrap();
@@ -207,7 +207,7 @@ fn chat_tool_calls_reject_non_object_arguments() {
     let mut chat_stream = ChatStreamAccumulator::default();
     chat_stream
         .handle_line(
-            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"bash","arguments":"42"}}]}}]}"#,
+            r#"data: {"choices":[{"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"bash","arguments":"42"}}]}}]}"#,
             &mut |_| Ok(()),
         )
         .unwrap();

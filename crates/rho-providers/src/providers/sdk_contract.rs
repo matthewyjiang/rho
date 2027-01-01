@@ -71,7 +71,7 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
         // fresh request may well succeed.
         ModelError::StreamFailedAfterOutput { message } => ProviderError::new(
             ProviderErrorKind::InvalidResponse,
-            "provider stream failed after emitting output",
+            "the provider connection ended before the answer was complete",
             Retryability::Retryable,
         )
         .with_diagnostic(sanitize_diagnostic(&message)),

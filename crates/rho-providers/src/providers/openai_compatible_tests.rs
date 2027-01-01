@@ -304,7 +304,7 @@ fn chat_reasoning_replay_field_follows_dialect() {
         };
         for line in [
             format!(r#"data: {{"choices":[{{"delta":{{"{streamed}":"read it first"}}}}]}}"#),
-            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"read","arguments":"{}"}}]}}]}"#.into(),
+            r#"data: {"choices":[{"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"read","arguments":"{}"}}]}}]}"#.into(),
         ] {
             stream.handle_line(&line, &mut on_event).unwrap();
         }

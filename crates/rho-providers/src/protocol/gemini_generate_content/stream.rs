@@ -19,12 +19,16 @@ pub async fn collect_stream(
     events
         .finish(&mut collector, on_event)
         .map_err(|error| stream_error(&collector, error))?;
+    if !events.finished {
+        return Err(ModelError::stream_ended_before("finishReason"));
+    }
     collector.finish()
 }
 
 #[derive(Default)]
 struct SseEventDecoder {
     buffer: String,
+    finished: bool,
 }
 
 impl SseEventDecoder {
@@ -78,6 +82,10 @@ impl SseEventDecoder {
         let response = response_result.map_err(|error| {
             ModelError::InvalidResponse(format!("invalid Gemini stream event: {error}"))
         })?;
+        self.finished |= response
+            .candidates
+            .iter()
+            .any(|candidate| candidate.finish_reason.is_some());
         collector.apply(response, Some(on_event))
     }
 }
