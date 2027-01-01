@@ -69,14 +69,17 @@ impl App {
                 self.fail_sign_in("login failed", error.to_string());
                 self.show_login_choice(
                     InlineChoice::new(
-                        "Couldn't load the list of models.",
+                        "Select provider to login",
                         "",
                         vec![super::InlineChoiceOption::without_shortcut(
                             "retry",
                             "Try again",
                         )],
                     )?,
-                    InlineChoicePending::Providers,
+                    InlineChoicePending::RetryProviders {
+                        purpose: loaded.purpose,
+                        requested: loaded.requested,
+                    },
                 );
                 return Ok(());
             }

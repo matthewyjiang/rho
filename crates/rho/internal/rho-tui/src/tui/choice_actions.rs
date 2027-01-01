@@ -35,7 +35,7 @@ impl App {
                     unreachable!("inline choice checked above");
                 };
                 match modal.pending {
-                    InlineChoicePending::Providers => {
+                    InlineChoicePending::Providers | InlineChoicePending::RetryProviders { .. } => {
                         self.tasks
                             .abort(|id| *id == super::background_tasks::TaskId::Providers);
                         self.dismiss_setup_screen();
@@ -162,8 +162,9 @@ impl App {
             unreachable!("inline choice checked above");
         };
         match modal.pending {
-            InlineChoicePending::Providers => {
-                self.open_login_picker(super::provider_picker::LoginPurpose::AnySignIn)
+            InlineChoicePending::Providers => unreachable!("loading notice has no actions"),
+            InlineChoicePending::RetryProviders { purpose, requested } => {
+                self.load_providers(purpose, requested)
             }
             InlineChoicePending::ProviderForm(form) => {
                 self.provider_action(form, modal.choice, &value, terminal)
