@@ -7,17 +7,12 @@
 use std::time::Instant;
 
 use crate::tui::DefaultTerminal;
-use crossterm::event::{
-    Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
-use ratatui::{
-    layout::Rect,
-    widgets::{Clear, Paragraph},
-};
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseEvent};
+use ratatui::widgets::{Clear, Paragraph};
 
 use super::{
-    apply_picker_key, input::apply_overlay_pointer, overlay_layout::picker_overlay_layout,
-    overlay_scroll_targets, picker_overlay_frame, PickerKeyEffect, PickerMouseEvent, UiPicker,
+    apply_picker_key, input::apply_overlay_pointer, overlay_scroll_targets, picker_overlay_frame,
+    OverlayHits, PickerKeyEffect, PickerMouseEvent, UiPicker,
 };
 use crate::{
     terminal_input::terminal_events::TerminalEvents,
@@ -35,10 +30,12 @@ pub(super) async fn run(
     let mut events = TerminalEvents::new();
     let mut clicks = ClickSequence::default();
     loop {
+        let mut hits = None;
         terminal.draw(|frame| {
             let area = frame.area();
             frame.render_widget(Clear, area);
             if let Some(overlay) = picker_overlay_frame(&picker, area) {
+                hits = Some(overlay.hits);
                 frame.render_widget(
                     Paragraph::new(overlay.lines).style(Theme::text()),
                     overlay.outer,
@@ -67,9 +64,10 @@ pub(super) async fn run(
             continue;
         }
         if let Event::Mouse(mouse) = &event {
-            let size = terminal.size()?;
-            let area = Rect::new(0, 0, size.width, size.height);
-            let effect = apply_mouse(&mut picker, area, *mouse, Instant::now(), &mut clicks);
+            let Some(hits) = hits else {
+                continue;
+            };
+            let effect = apply_mouse(&mut picker, &hits, *mouse, Instant::now(), &mut clicks);
             match effect {
                 MouseEffect::Submit => {
                     if let Some(item) = picker.selected_item() {
@@ -118,29 +116,15 @@ enum MouseEffect {
 /// ([`apply_overlay_pointer`]) and pairs nav-row clicks into a double click.
 fn apply_mouse(
     picker: &mut UiPicker,
-    area: Rect,
+    hits: &OverlayHits,
     mouse: MouseEvent,
     now: Instant,
     clicks: &mut ClickSequence,
 ) -> MouseEffect {
-    if !picker.is_overlay() {
+    let Some(event) = PickerMouseEvent::from_kind(mouse.kind, now) else {
         return MouseEffect::None;
-    }
-    let event = match mouse.kind {
-        MouseEventKind::ScrollUp => PickerMouseEvent::Wheel(-1),
-        MouseEventKind::ScrollDown => PickerMouseEvent::Wheel(1),
-        MouseEventKind::Down(MouseButton::Left) => PickerMouseEvent::Click(now),
-        MouseEventKind::Drag(MouseButton::Left) => PickerMouseEvent::Drag,
-        MouseEventKind::Up(MouseButton::Left) => PickerMouseEvent::Release,
-        MouseEventKind::Moved => PickerMouseEvent::Move,
-        MouseEventKind::Down(MouseButton::Right | MouseButton::Middle)
-        | MouseEventKind::Up(MouseButton::Right | MouseButton::Middle)
-        | MouseEventKind::Drag(MouseButton::Right | MouseButton::Middle)
-        | MouseEventKind::ScrollLeft
-        | MouseEventKind::ScrollRight => return MouseEffect::None,
     };
-    let layout = picker_overlay_layout(area, picker.overlay_sizing());
-    let clicked = apply_overlay_pointer(picker, layout, event, mouse.column, mouse.row);
+    let clicked = apply_overlay_pointer(picker, hits, event, mouse.column, mouse.row);
     match event {
         PickerMouseEvent::Click(_) => match clicked {
             // The item keeps a double click from pairing two rows that share

@@ -397,6 +397,11 @@ impl App {
 
         frame.render_widget(Paragraph::new(header).style(Theme::surface()), column);
         frame.render_widget(Paragraph::new(body.lines).style(Theme::surface()), origin);
+        self.input_ui
+            .record_pointer_map(super::pointer_map::PointerMap::Setup {
+                body: origin,
+                copy: body.copy_hit.map(Into::into),
+            });
         // Setup draws only what has the keyboard, never a request beside it.
         if self.input_ui.composer().is_request() {
             self.input_ui.mark_request_drawn(now);

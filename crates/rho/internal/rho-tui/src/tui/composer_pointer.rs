@@ -20,7 +20,7 @@ use ratatui::{
 };
 
 use super::{
-    app_state::PointerAction, approval::ApprovalChoice, frame_context::FrameContext,
+    app_state::PointerAction, approval::ApprovalChoice, pointer_map::SessionHits,
     questionnaire::QuestionnaireTarget, tool_card_hover, App, ComposerMode,
 };
 
@@ -162,7 +162,7 @@ impl App {
     pub(super) fn handle_choice_composer_mouse(
         &mut self,
         kind: MouseEventKind,
-        ctx: &FrameContext,
+        ctx: &SessionHits,
         column: u16,
         row: u16,
         now: Instant,
@@ -170,25 +170,17 @@ impl App {
         // The setup screen paints its picker away from the session layout
         // these hits are mapped through.
         if kind != MouseEventKind::Down(MouseButton::Left)
-            || !self.input_ui.composer_painted()
-            || (ctx.request.is_some() && !self.input_ui.request_drawn())
+            || (ctx.request_above && !self.input_ui.request_drawn())
             || self.setup_step().is_some()
         {
             return false;
         }
-        let (hits, area, start) = match &ctx.request {
-            Some(request) => (
-                &request.choice_hits,
-                ctx.layout.request,
-                ctx.layout.request_start,
-            ),
-            None => (
-                &ctx.composer.choice_hits,
-                ctx.layout.composer,
-                ctx.layout.composer_start,
-            ),
+        let (area, start) = if ctx.request_above {
+            (ctx.layout.request, ctx.layout.request_start)
+        } else {
+            (ctx.layout.composer, ctx.layout.composer_start)
         };
-        let Some(target) = composer_target_at(hits, area, start, column, row) else {
+        let Some(target) = composer_target_at(&ctx.choices, area, start, column, row) else {
             return false;
         };
         // A click on a choice of the request beside the message goes to it.

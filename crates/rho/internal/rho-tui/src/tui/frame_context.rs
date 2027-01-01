@@ -1,4 +1,4 @@
-//! One geometry path for draw, mouse, and scroll.
+//! One geometry path for draw and scroll.
 //!
 //! Composer wrap, suggestion lines, history settings, and the screen layout are
 //! computed together so every consumer of a frame sees the same chrome.
@@ -32,11 +32,8 @@ pub(super) struct FrameContext {
 }
 
 impl App {
-    /// Compute the frame geometry used by draw, mouse, and scroll.
-    ///
-    /// Recomputed per event or frame. Do not cache across events: composer text,
-    /// live history, and theme can all change between them. Pointer hover is
-    /// not part of the snapshot; paint applies it on top.
+    /// Measure the current state. Pointer events use the last paint’s targets,
+    /// not a new measurement of text that could have changed since.
     pub(super) fn frame_context(&mut self, area: Rect) -> FrameContext {
         let width = area.width as usize;
         let height = area.height as usize;

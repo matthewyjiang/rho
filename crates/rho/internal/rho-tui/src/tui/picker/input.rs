@@ -1,18 +1,15 @@
 use std::time::Instant;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::layout::Rect;
 
 use crate::tui::DefaultTerminal;
 
 use super::{
-    overlay_layout::{
-        clamp_overlay_scroll, picker_overlay_layout, OverlayLayout, OverlayPane,
-        OverlayScrollTargets, OverlayScrollbarState,
-    },
-    OverlayFocus, OverlayScrollbarDrag, TabKey, UiPicker,
+    overlay_layout::{picker_overlay_layout, OverlayLayout, OverlayPane, OverlayScrollTargets},
+    OverlayFocus, OverlayHits, OverlayScrollbarDrag, TabKey, UiPicker,
 };
-use crate::tui::{app_state::PointerAction, scrollbar::HistoryScrollbar, App, ComposerMode};
+use crate::tui::{app_state::PointerAction, App, ComposerMode};
 
 /// Lines one wheel event scrolls in either overlay pane. Tied to the history
 /// wheel speed so the two cannot drift.
@@ -32,6 +29,24 @@ pub(in crate::tui) enum PickerMouseEvent {
     Release,
     /// Pointer movement.
     Move,
+}
+
+impl PickerMouseEvent {
+    pub(in crate::tui) fn from_kind(kind: MouseEventKind, now: Instant) -> Option<Self> {
+        Some(match kind {
+            MouseEventKind::ScrollUp => PickerMouseEvent::Wheel(-1),
+            MouseEventKind::ScrollDown => PickerMouseEvent::Wheel(1),
+            MouseEventKind::Down(MouseButton::Left) => PickerMouseEvent::Click(now),
+            MouseEventKind::Drag(MouseButton::Left) => PickerMouseEvent::Drag,
+            MouseEventKind::Up(MouseButton::Left) => PickerMouseEvent::Release,
+            MouseEventKind::Moved => PickerMouseEvent::Move,
+            MouseEventKind::Down(MouseButton::Right | MouseButton::Middle)
+            | MouseEventKind::Up(MouseButton::Right | MouseButton::Middle)
+            | MouseEventKind::Drag(MouseButton::Right | MouseButton::Middle)
+            | MouseEventKind::ScrollLeft
+            | MouseEventKind::ScrollRight => return None,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,52 +234,6 @@ pub(in crate::tui) fn apply_picker_key(
     }
 }
 
-fn nav_scrollbar(picker: &UiPicker, layout: OverlayLayout) -> Option<HistoryScrollbar> {
-    let viewport_rows = layout.nav_viewport_rows();
-    let matching = picker.matching_indices();
-    let total_rows = super::rows::picker_row_count(&picker.items, &matching);
-    let nav_rect = layout.nav_body_rect();
-    OverlayScrollbarState::nav(
-        nav_rect.width as usize,
-        total_rows,
-        viewport_rows,
-        picker.nav_window_start(viewport_rows),
-    )
-    .map(|scrollbar| scrollbar.hitbox(nav_rect))
-}
-fn detail_scrollbar(picker: &UiPicker, layout: OverlayLayout) -> Option<HistoryScrollbar> {
-    let viewport = layout.detail_viewport()?;
-    let detail_rect = layout.detail_body_rect()?;
-    let line_count = {
-        let lines = picker.wrapped_detail_lines(viewport.width);
-        super::overlay::detail_content_line_count(
-            lines.len(),
-            picker.selected_detail_badge().is_some(),
-        )
-    };
-    let scroll = clamp_overlay_scroll(picker.detail_scroll, line_count, viewport.rows);
-    OverlayScrollbarState::detail(line_count, viewport.rows, scroll)
-        .map(|scrollbar| scrollbar.hitbox(detail_rect))
-}
-
-fn apply_nav_scrollbar_top(picker: &mut UiPicker, layout: OverlayLayout, top_line: usize) {
-    picker.scroll_nav_to(top_line, layout.nav_viewport_rows());
-}
-
-fn apply_detail_scrollbar_top(picker: &mut UiPicker, layout: OverlayLayout, top_line: usize) {
-    let Some(viewport) = layout.detail_viewport() else {
-        return;
-    };
-    let line_count = {
-        let lines = picker.wrapped_detail_lines(viewport.width);
-        super::overlay::detail_content_line_count(
-            lines.len(),
-            picker.selected_detail_badge().is_some(),
-        )
-    };
-    picker.detail_scroll = clamp_overlay_scroll(top_line, line_count, viewport.rows);
-}
-
 /// Applies one pointer event to an overlay picker laid out as `layout`, and
 /// returns the item a click selected on a nav row.
 ///
@@ -275,11 +244,12 @@ fn apply_detail_scrollbar_top(picker: &mut UiPicker, layout: OverlayLayout, top_
 /// pair the returned item into a double click to submit.
 pub(super) fn apply_overlay_pointer(
     picker: &mut UiPicker,
-    layout: OverlayLayout,
+    hits: &OverlayHits,
     event: PickerMouseEvent,
     column: u16,
     row: u16,
 ) -> Option<usize> {
+    let layout = hits.layout;
     let mut clicked = None;
     match event {
         PickerMouseEvent::Wheel(delta) => {
@@ -308,29 +278,27 @@ pub(super) fn apply_overlay_pointer(
             picker.set_hovered_nav_row(overlay_nav_row_at(picker, layout, column, row));
         }
         PickerMouseEvent::Click(_) => {
-            if let Some(scrollbar) =
-                nav_scrollbar(picker, layout).filter(|scrollbar| scrollbar.contains(column, row))
-            {
+            if let Some(scrollbar) = hits.nav.filter(|scrollbar| scrollbar.contains(column, row)) {
                 let drag = scrollbar.begin_drag(row);
                 let top = scrollbar.top_line_for_pointer(row, drag);
-                apply_nav_scrollbar_top(picker, layout, top);
+                picker.scroll_nav_to(top, layout.nav_viewport_rows());
                 picker.set_overlay_scrollbar_drag(Some(OverlayScrollbarDrag::Nav(drag)));
                 picker.focus_overlay_pane(OverlayFocus::Nav);
-            } else if let Some(scrollbar) =
-                detail_scrollbar(picker, layout).filter(|scrollbar| scrollbar.contains(column, row))
+            } else if let Some(scrollbar) = hits
+                .detail
+                .filter(|scrollbar| scrollbar.contains(column, row))
             {
                 let drag = scrollbar.begin_drag(row);
                 let top = scrollbar.top_line_for_pointer(row, drag);
-                apply_detail_scrollbar_top(picker, layout, top);
+                picker.detail_scroll = top;
                 picker.set_overlay_scrollbar_drag(Some(OverlayScrollbarDrag::Detail(drag)));
                 picker.focus_overlay_pane(OverlayFocus::Detail);
             } else {
                 picker.set_overlay_scrollbar_drag(None);
                 match layout.pane_hit(column, row) {
                     Some(hit) if hit.pane == OverlayPane::Nav => {
-                        let viewport_rows = layout.scroll_targets().nav_rows;
-                        let row_index = picker.nav_window_start(viewport_rows) + hit.pane_row;
-                        if picker.select_nav_row(row_index, viewport_rows) {
+                        let item = hits.items.get(hit.pane_row).copied().flatten()?;
+                        if picker.select_item_in_window(item, hits.start) {
                             picker.focus_overlay_pane(OverlayFocus::Nav);
                             clicked = Some(picker.selected);
                         }
@@ -346,21 +314,16 @@ pub(super) fn apply_overlay_pointer(
         }
         PickerMouseEvent::Drag => match picker.overlay_scrollbar_drag() {
             Some(OverlayScrollbarDrag::Nav(drag)) => {
-                if let Some(scrollbar) = nav_scrollbar(picker, layout) {
-                    apply_nav_scrollbar_top(
-                        picker,
-                        layout,
+                if let Some(scrollbar) = hits.nav {
+                    picker.scroll_nav_to(
                         scrollbar.top_line_for_pointer(row, drag),
+                        layout.nav_viewport_rows(),
                     );
                 }
             }
             Some(OverlayScrollbarDrag::Detail(drag)) => {
-                if let Some(scrollbar) = detail_scrollbar(picker, layout) {
-                    apply_detail_scrollbar_top(
-                        picker,
-                        layout,
-                        scrollbar.top_line_for_pointer(row, drag),
-                    );
+                if let Some(scrollbar) = hits.detail {
+                    picker.detail_scroll = scrollbar.top_line_for_pointer(row, drag);
                 }
             }
             None => {}
@@ -370,7 +333,16 @@ pub(super) fn apply_overlay_pointer(
         }
         PickerMouseEvent::Move => {
             if picker.overlay_scrollbar_drag().is_none() {
-                let hovered = overlay_nav_row_at(picker, layout, column, row);
+                let hovered = layout
+                    .pane_hit(column, row)
+                    .filter(|hit| hit.pane == OverlayPane::Nav)
+                    .and_then(|hit| {
+                        hits.items
+                            .get(hit.pane_row)
+                            .copied()
+                            .flatten()
+                            .map(|_| hits.start + hit.pane_row)
+                    });
                 picker.set_hovered_nav_row(hovered);
             }
         }
@@ -399,8 +371,7 @@ impl App {
         event: PickerMouseEvent,
         column: u16,
         row: u16,
-        width: u16,
-        height: u16,
+        hits: Option<&OverlayHits>,
     ) -> bool {
         // Item a click selected on an overlay nav row, for double click pairing.
         let mut clicked_item = None;
@@ -420,9 +391,10 @@ impl App {
                     | PickerMouseEvent::Move => return false,
                 }
             } else {
-                let layout =
-                    picker_overlay_layout(Rect::new(0, 0, width, height), picker.overlay_sizing());
-                clicked_item = apply_overlay_pointer(picker, layout, event, column, row);
+                let Some(hits) = hits else {
+                    return false;
+                };
+                clicked_item = apply_overlay_pointer(picker, hits, event, column, row);
                 matches!(
                     event,
                     PickerMouseEvent::Click(_) | PickerMouseEvent::Wheel(_)

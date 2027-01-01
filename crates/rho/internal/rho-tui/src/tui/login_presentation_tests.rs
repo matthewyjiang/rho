@@ -172,6 +172,7 @@ fn session_copy_button_hover_follows_pointer() {
     let width = ctx.layout.composer.width as usize;
     let height = ctx.layout.composer.height as usize;
 
+    terminal.draw(|frame| app.draw(frame)).unwrap();
     app.handle_mouse_event(MouseEventKind::Moved, column, on_row, &mut terminal)
         .unwrap();
     pretty_assertions::assert_eq!(app.input_ui.hovered_composer_copy(), true);

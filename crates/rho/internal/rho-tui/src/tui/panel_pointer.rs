@@ -141,7 +141,7 @@ impl PanelPointer {
     pub(super) fn paint_overlay(
         self,
         frame: &mut Frame<'_>,
-        mut overlay: OverlayPanelFrame,
+        overlay: &mut OverlayPanelFrame,
         at: Option<Position>,
     ) -> Option<Position> {
         // Clear punches host defaults; repaint the surface so light schemes
@@ -151,7 +151,8 @@ impl PanelPointer {
             Paragraph::new(std::mem::take(&mut overlay.lines)).style(Theme::surface()),
             overlay.outer,
         );
-        self.paint_feedback(frame, &overlay, at);
+        self.paint_feedback(frame, overlay, at);
+        overlay.retain_targets(self.selection.dragging_lines());
         overlay.cursor
     }
 

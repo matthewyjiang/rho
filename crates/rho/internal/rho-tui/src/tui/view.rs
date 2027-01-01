@@ -18,6 +18,7 @@ use super::{
     highlight_selection,
     palette::PaletteFrame,
     picker::picker_overlay_frame,
+    pointer_map::{Hits, PointerMap, SessionHits},
     render::{pad_display_line, padded_content_width, truncate_one_line},
     render_copy_notice,
     request_band::TextCaret,
@@ -110,6 +111,7 @@ impl App {
 
     pub(super) fn draw(&mut self, frame: &mut Frame<'_>) {
         let now = Instant::now();
+        self.input_ui.clear_pointer_map();
         let area = frame.area();
         frame.render_widget(
             ratatui::widgets::Block::default().style(Theme::surface()),
@@ -150,6 +152,7 @@ impl App {
             layout: &ctx.layout,
             caret: self.text_caret(&ctx),
         };
+        let history = self.history_hits(&ctx, history_start);
         self.draw_history(
             frame,
             ctx.settings,
@@ -159,16 +162,37 @@ impl App {
                 count: history_count,
             },
             &ctx.live_history,
+            &history,
         );
-        self.draw_panels(frame, surface);
+        let rails = self.draw_panels(frame, surface);
         if let Some((rect, hint)) = self.surface_hint(&ctx) {
             frame.render_widget(Paragraph::new(hint), rect);
         }
-        if let Some(request) = ctx.request {
+        if let Some(request) = &mut ctx.request {
             self.draw_request_band(frame, surface.layout, &ctx.palette, request);
         }
-        self.draw_composer(frame, surface, ctx.composer, ctx.palette);
-        self.draw_cursor(frame, surface);
+        self.draw_composer(frame, surface, &mut ctx.composer, &mut ctx.palette);
+        let map = self.draw_cursor(frame, surface).unwrap_or_else(|| {
+            PointerMap::Session(
+                SessionHits {
+                    area,
+                    layout: ctx.layout,
+                    settings: ctx.settings,
+                    history_start,
+                    scrollbar_visible: self.should_render_history_scrollbar(now),
+                    history,
+                    rails,
+                    palette: ctx.palette.hits,
+                    request_above: ctx.request.is_some(),
+                    choices: ctx
+                        .request
+                        .map_or(ctx.composer.choice_hits, |request| request.choice_hits),
+                    copy: ctx.composer.copy_hit,
+                }
+                .into(),
+            )
+        });
+        self.input_ui.record_pointer_map(map);
         self.input_ui.mark_request_drawn(now);
         if let Some(selection) = self.screen_selection {
             highlight_selection(frame.buffer_mut(), area, 0, selection, &[]);
@@ -182,6 +206,7 @@ impl App {
         surface: DrawSurface<'_>,
         slice: HistoryLineSlice,
         live_history: &LiveHistory,
+        hits: &super::pointer_map::HistoryHits,
     ) {
         let DrawSurface {
             width, now, layout, ..
@@ -233,11 +258,8 @@ impl App {
                             && self.should_render_history_scrollbar(now)
                     })
             })
-            .and_then(|(_, row)| {
-                let line = history_start + usize::from(row - layout.history_content.y);
-                self.tool_card_hit_at_history_line(line, width, settings, live_history)
-                    .map(|hit| hit.lines)
-            })
+            .and_then(|position| hits.cards.at(position.into()))
+            .map(|hit| hit.lines.clone())
         {
             tool_card_hover::lift_lines(
                 frame.buffer_mut(),
@@ -296,30 +318,21 @@ impl App {
     fn stacked_band_lines(
         &mut self,
         band: StackedBand,
-        width: usize,
         layout: &super::screen_layout::ScreenLayout,
+        hits: &mut Hits<super::mouse::SessionRailPointer>,
     ) -> Vec<Line<'static>> {
-        let height = layout.band(band).height as usize;
+        let area = layout.band(band);
+        let height = usize::from(area.height);
         if height == 0 {
             return Vec::new();
         }
+        let continues = layout.rail_continues_below(band);
         match band {
-            StackedBand::Agents => self.agent_rail.lines(
-                width,
-                height,
-                super::subagent_attach::ACTION_HINT,
-                layout.rail_continues_below(band),
-            ),
-            StackedBand::Processes => {
-                self.process_panel
-                    .lines(width, height, layout.rail_continues_below(band))
-            }
-            StackedBand::Workflows => {
-                self.workflow_panel
-                    .lines(width, height, layout.rail_continues_below(band))
-            }
+            StackedBand::Agents => self.agent_rail.lines(area, continues, hits),
+            StackedBand::Processes => self.process_panel.lines(area, continues, hits),
+            StackedBand::Workflows => self.workflow_panel.lines(area, continues, hits),
             StackedBand::PendingInput => self
-                .pending_input_lines(width)
+                .pending_input_lines(usize::from(area.width))
                 .into_iter()
                 .take(height)
                 .collect(),
@@ -340,7 +353,12 @@ impl App {
         }
     }
 
-    fn draw_panels(&mut self, frame: &mut Frame<'_>, surface: DrawSurface<'_>) {
+    fn draw_panels(
+        &mut self,
+        frame: &mut Frame<'_>,
+        surface: DrawSurface<'_>,
+    ) -> Hits<super::mouse::SessionRailPointer> {
+        let mut rails = Hits::default();
         let DrawSurface {
             width, now, layout, ..
         } = surface;
@@ -383,7 +401,7 @@ impl App {
             if rect.height == 0 {
                 continue;
             }
-            let lines = self.stacked_band_lines(band, width, layout);
+            let lines = self.stacked_band_lines(band, layout, &mut rails);
             frame.render_widget(Paragraph::new(lines).style(band.style()), rect);
             if let Some((row, state)) = self.stacked_band_highlight(band, rect.height as usize) {
                 paint_rail_highlight(frame, rect, row, state);
@@ -396,14 +414,15 @@ impl App {
                 layout.top_divider,
             );
         }
+        rails
     }
 
     fn draw_composer(
         &mut self,
         frame: &mut Frame<'_>,
         surface: DrawSurface<'_>,
-        mut composer: ComposerFrame,
-        palette: PaletteFrame,
+        composer: &mut ComposerFrame,
+        palette: &mut PaletteFrame,
     ) {
         let DrawSurface {
             area,
@@ -413,20 +432,15 @@ impl App {
             ..
         } = surface;
         let start = layout.composer_start;
-        self.retain_composer_window(
-            &mut composer,
-            start..start + usize::from(layout.composer.height),
-        );
-        let composer_visible = composer
-            .lines
+        self.retain_composer_window(composer, start..start + usize::from(layout.composer.height));
+        let composer_visible = std::mem::take(&mut composer.lines)
             .into_iter()
             .skip(layout.composer_start)
             .take(layout.composer.height as usize)
             .collect::<Vec<_>>();
         frame.render_widget(
             Paragraph::new(
-                palette
-                    .lines
+                std::mem::take(&mut palette.lines)
                     .into_iter()
                     .take(layout.commands.height as usize)
                     .collect::<Vec<_>>(),
@@ -438,9 +452,6 @@ impl App {
             Paragraph::new(composer_visible).style(Style::default()),
             layout.composer,
         );
-        if layout.composer.height > 0 {
-            self.input_ui.mark_composer_painted();
-        }
         // Hover is one pass over the painted rows, from the same hits clicks
         // resolve against, so renderers never know where the pointer is.
         lift_hovered_hit(
@@ -487,7 +498,12 @@ impl App {
         self.render_status_overlay(frame, area, now);
     }
 
-    fn draw_cursor(&mut self, frame: &mut Frame<'_>, surface: DrawSurface<'_>) {
+    fn draw_cursor(
+        &mut self,
+        frame: &mut Frame<'_>,
+        surface: DrawSurface<'_>,
+    ) -> Option<PointerMap> {
+        let mut map = None;
         let DrawSurface {
             area, now, caret, ..
         } = surface;
@@ -504,40 +520,41 @@ impl App {
                     Paragraph::new(overlay.lines).style(Theme::surface()),
                     overlay.outer,
                 );
+                map = Some(PointerMap::Picker(overlay.hits.into()));
                 overlay.cursor
             }),
             // Single-pane overlays share pointer feedback. The copy notice is
             // painted with the composer, under the overlay, so repaint it on top.
-            ComposerMode::Panel(panel) => self.panel_overlay_frame(area, now).map(|overlay| {
+            ComposerMode::Panel(panel) => self.panel_overlay_frame(area, now).map(|mut overlay| {
                 let at = self.last_mouse_position.map(Position::from);
-                let cursor = panel.pointer().paint_overlay(frame, overlay, at);
+                let cursor = panel.pointer().paint_overlay(frame, &mut overlay, at);
+                map = Some(PointerMap::Panel(overlay.into()));
                 if let Some(notice) = self.history.copy_notice() {
                     render_copy_notice(frame, area, notice, now);
                 }
                 cursor
             }),
-            ComposerMode::Side => self.prepare_side_overlay_for_paint(area).map(|overlay| {
-                let pointer = self.side_overlay_pointer().unwrap_or_default();
-                let at = self.last_mouse_position.map(Position::from);
-                let cursor = pointer.paint_overlay(frame, overlay, at);
-                if let Some(notice) = self.history.copy_notice() {
-                    render_copy_notice(frame, area, notice, now);
-                }
-                cursor
-            }),
+            ComposerMode::Side => self
+                .prepare_side_overlay_for_paint(area)
+                .map(|mut overlay| {
+                    let pointer = self.side_overlay_pointer().unwrap_or_default();
+                    let at = self.last_mouse_position.map(Position::from);
+                    let cursor = pointer.paint_overlay(frame, &mut overlay.frame, at);
+                    map = Some(PointerMap::Side(overlay.into()));
+                    if let Some(notice) = self.history.copy_notice() {
+                        render_copy_notice(frame, area, notice, now);
+                    }
+                    cursor
+                }),
             _ => None,
         };
 
         match popup_cursor {
-            Some(Some(position)) => {
-                frame.set_cursor_position(position);
-                return;
-            }
-            Some(None) => return,
-            None => {}
+            Some(Some(position)) => frame.set_cursor_position(position),
+            Some(None) => {}
+            None => caret.place(frame),
         }
-
-        caret.place(frame);
+        map
     }
 
     #[cfg(test)]
@@ -595,7 +612,7 @@ impl App {
                 self.jump_to_bottom_line(width);
         }
         for band in StackedBand::ORDER {
-            lines.extend(self.stacked_band_lines(band, width, &layout));
+            lines.extend(self.stacked_band_lines(band, &layout, &mut Hits::default()));
         }
         if let Some(request) = ctx.request.filter(|_| layout.request.height > 0) {
             if layout.request_divider.height > 0 {
@@ -789,24 +806,6 @@ impl App {
                     text: block.text,
                 })
             })
-    }
-
-    /// Hit-test a pointer position against code-block copy buttons.
-    pub(super) fn code_block_copy_target_at_position(
-        &mut self,
-        width: usize,
-        settings: HistoryRenderSettings,
-        history: Rect,
-        history_start: usize,
-        position: Position,
-    ) -> Option<CodeBlockCopyTarget> {
-        if !history.contains(position) {
-            return None;
-        }
-        let line = history_start.saturating_add(position.y.saturating_sub(history.y) as usize);
-        let relative_column = position.x.saturating_sub(history.x) as usize;
-        self.code_block_copy_target_at_line(width, settings, line)
-            .filter(|target| target.columns.contains(&relative_column))
     }
 
     /// Live feed lines plus the clickable card spans in the same walk that paints them.

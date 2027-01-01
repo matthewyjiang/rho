@@ -306,22 +306,8 @@ impl HistoryLineCache {
         self.projected_code_blocks.as_deref().unwrap_or(&[])
     }
 
-    pub(super) fn entry_index_at_line(
-        &mut self,
-        entries: &[Entry],
-        settings: HistoryRenderSettings,
-        line: usize,
-        image_resolver: EntryImageResolver<'_>,
-    ) -> Option<usize> {
-        self.ensure_current(entries, settings, image_resolver);
-        self.entry_at_cached_line(line).map(|(index, _)| index)
-    }
-
-    /// Cached line span of transcript `index`. Valid only while the cache is
-    /// current (call after [`Self::entry_index_at_line`] ensured it).
-    ///
-    /// `index` is a transcript index, the same space [`Self::entry_index_at_line`]
-    /// returns. Unmeasured prefix entries have no range.
+    /// Cached lines of transcript entry `transcript_index` while the cache is
+    /// current. Unmeasured prefix entries have no range.
     pub(super) fn entry_line_range(&self, transcript_index: usize) -> Option<Range<usize>> {
         let cache_index = self.cache_index(transcript_index)?;
         self.entry_ranges.get(cache_index).cloned()
@@ -356,6 +342,24 @@ impl HistoryLineCache {
     #[cfg(test)]
     pub(super) fn entry_render_count(&self) -> u64 {
         self.entry_renders
+    }
+
+    /// Entries intersecting an already measured viewport, in transcript coordinates.
+    pub(super) fn visible_entries(
+        &self,
+        window: Range<usize>,
+    ) -> impl Iterator<Item = (usize, &Range<usize>, &CachedEntry)> {
+        let first = self
+            .entry_ranges
+            .partition_point(|range| range.end <= window.start);
+        self.entry_ranges[first..]
+            .iter()
+            .zip(&self.entries[first..])
+            .take_while(move |(range, _)| range.start < window.end)
+            .enumerate()
+            .map(move |(offset, (range, entry))| {
+                (self.measured_from + first + offset, range, entry)
+            })
     }
 
     pub(super) fn extend_visible_lines(

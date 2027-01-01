@@ -3,9 +3,7 @@ use pretty_assertions::assert_eq;
 use ratatui::layout::Rect;
 
 use super::{
-    super::{
-        overlay_layout::picker_overlay_layout, PickerAction, PickerItem, PickerKeyHints, UiPicker,
-    },
+    super::{overlay::render_picker_overlay, PickerAction, PickerItem, PickerKeyHints, UiPicker},
     apply_picker_key, OverlayScrollTargets, OverlayScrollbarDrag, PickerKeyEffect,
     PickerMouseEvent,
 };
@@ -227,7 +225,8 @@ fn detail_scrollbar_click_and_drag_scroll_the_right_pane() {
     let width = 120;
     let height = 40;
     let picker = overlay_picker_with_detail();
-    let layout = picker_overlay_layout(Rect::new(0, 0, width, height), picker.overlay_sizing());
+    let hits = render_picker_overlay(&picker, Rect::new(0, 0, width, height)).hits;
+    let layout = hits.layout;
     let detail = layout.detail_body_rect().expect("detail pane");
     let scrollbar_column = detail.x + detail.width - 1;
     let bottom_row = detail.y + detail.height - 1;
@@ -239,8 +238,7 @@ fn detail_scrollbar_click_and_drag_scroll_the_right_pane() {
         PickerMouseEvent::Click(std::time::Instant::now()),
         scrollbar_column,
         bottom_row,
-        width,
-        height,
+        Some(&hits),
     ));
     let ComposerMode::Picker(picker) = app.input_ui.composer() else {
         panic!("picker closed after detail scrollbar click");
@@ -256,8 +254,7 @@ fn detail_scrollbar_click_and_drag_scroll_the_right_pane() {
         PickerMouseEvent::Drag,
         scrollbar_column,
         top_row,
-        width,
-        height,
+        Some(&hits),
     ));
     let ComposerMode::Picker(picker) = app.input_ui.composer() else {
         panic!("picker closed during detail scrollbar drag");
@@ -271,8 +268,7 @@ fn detail_scrollbar_click_and_drag_scroll_the_right_pane() {
         PickerMouseEvent::Release,
         scrollbar_column,
         top_row,
-        width,
-        height,
+        Some(&hits),
     ));
     let ComposerMode::Picker(picker) = app.input_ui.composer() else {
         panic!("picker closed after detail scrollbar release");

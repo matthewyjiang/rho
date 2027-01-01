@@ -292,8 +292,6 @@ impl InputUi {
         }
         self.set_composer(request);
         self.request_focus_mut().hold = KeyHold::Released;
-        // It was on screen already, so the click that chose it counts.
-        self.mark_composer_painted();
     }
 
     /// Gives the keyboard back to a request that waited while the list of all

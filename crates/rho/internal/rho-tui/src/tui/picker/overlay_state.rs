@@ -102,27 +102,7 @@ impl UiPicker {
         super::rows::item_index_at_row(&self.items, &matching, row_index)
     }
 
-    /// Select the item at a row-space nav row (mouse click).
-    ///
-    /// Pins the current window first so the click never shifts the viewport.
-    pub(in crate::tui) fn select_nav_row(
-        &mut self,
-        row_index: usize,
-        viewport_rows: usize,
-    ) -> bool {
-        let Some(index) = self.nav_item_at_row(row_index) else {
-            return false;
-        };
-        self.nav_scroll = self.nav_window_start(viewport_rows);
-        self.nav_follows_selection = true;
-        if index != self.selected {
-            self.selected = index;
-            self.on_selection_changed();
-        }
-        true
-    }
-
-    /// Select item `item` (a click on an inline list row), pinning the nav
+    /// Select item `item`, pinning the nav
     /// window at `window_start`, the row-space start it was painted with, so
     /// the rows stay put under the pointer. `false` when `item` no longer
     /// matches the filter.

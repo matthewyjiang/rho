@@ -7,8 +7,10 @@ use ratatui::{
 
 use super::{
     activity,
+    mouse::SessionRailPointer,
+    pointer_map::Hits,
     render::{display_width, truncate_one_line},
-    stacked_rail::{RailHit, RailItem, RailPointerPolicy, StackedRail},
+    stacked_rail::{RailItem, RailPointerPolicy, StackedRail},
     theme::Theme,
 };
 use rho_other_agents::subagent::format_elapsed_secs;
@@ -81,13 +83,6 @@ impl WorkflowPanel {
         self.rail.highlighted_row(height)
     }
 
-    pub(super) fn watch_target_at(&self, area: Rect, column: u16, row: u16) -> Option<String> {
-        match self.rail.hit_at(area, column, row)? {
-            RailHit::Item(run_id) => Some(run_id),
-            RailHit::Overflow => None,
-        }
-    }
-
     /// Pointer routing is synchronous. Only idle input clicks may arm this;
     /// the idle loop rechecks eligibility and drops stale requests.
     pub(super) fn request_watch(&mut self, run_id: String) {
@@ -100,10 +95,12 @@ impl WorkflowPanel {
 
     pub(super) fn lines(
         &self,
-        width: usize,
-        height: usize,
+        area: Rect,
         continues_below: bool,
+        hits: &mut Hits<SessionRailPointer>,
     ) -> Vec<Line<'static>> {
+        let width = usize::from(area.width);
+        let height = usize::from(area.height);
         if width == 0 || height == 0 {
             return Vec::new();
         }
@@ -111,6 +108,11 @@ impl WorkflowPanel {
         let visible_count = rows.len() + usize::from(hidden.is_some());
         let mut lines = Vec::with_capacity(visible_count);
         for (index, run) in rows.into_iter().enumerate() {
+            hits.push_row(
+                area,
+                index,
+                SessionRailPointer::Workflow(run.run_id.clone()),
+            );
             let row_state = self.rail.row_state(&run.run_id);
             let row_style = Theme::activity_rail_row(row_state);
             let elapsed = format_elapsed_secs(run.elapsed_seconds);

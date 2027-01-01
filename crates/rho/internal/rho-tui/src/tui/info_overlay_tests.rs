@@ -203,21 +203,21 @@ fn drag_copies_the_selected_span() {
 
     app.handle_panel_overlay_mouse(
         MouseEventKind::Down(MouseButton::Left),
-        screen,
+        &frame,
         start,
         row,
         Instant::now(),
     );
     app.handle_panel_overlay_mouse(
         MouseEventKind::Drag(MouseButton::Left),
-        screen,
+        &frame,
         start.saturating_add(3),
         row,
         Instant::now(),
     );
     app.handle_panel_overlay_mouse(
         MouseEventKind::Up(MouseButton::Left),
-        screen,
+        &frame,
         start.saturating_add(3),
         row,
         Instant::now(),

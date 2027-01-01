@@ -95,7 +95,7 @@ impl App {
     pub(super) fn scroll_request_preview(
         &mut self,
         kind: MouseEventKind,
-        ctx: &FrameContext,
+        ctx: &super::pointer_map::SessionHits,
         pointer: Position,
     ) -> bool {
         let rows = HISTORY_MOUSE_SCROLL_LINES as isize;
@@ -104,10 +104,10 @@ impl App {
             MouseEventKind::ScrollDown => rows,
             _ => return false,
         };
-        let area = match &ctx.request {
-            Some(_) => ctx.layout.request,
-            None if self.input_ui.composer().is_request() => ctx.layout.composer,
-            None => return false,
+        let area = match ctx.request_above {
+            true => ctx.layout.request,
+            false if self.input_ui.composer().is_request() => ctx.layout.composer,
+            false => return false,
         };
         if !area.contains(pointer) {
             return false;
@@ -148,7 +148,7 @@ impl App {
         frame: &mut Frame<'_>,
         layout: &ScreenLayout,
         palette: &PaletteFrame,
-        mut request: ComposerFrame,
+        request: &mut ComposerFrame,
     ) {
         if layout.request.height == 0 {
             return;
@@ -156,12 +156,16 @@ impl App {
         let width = usize::from(layout.request.width);
         let height = usize::from(layout.request.height);
         let start = layout.request_start;
-        self.retain_composer_window(&mut request, start..start + height);
+        self.retain_composer_window(request, start..start + height);
         frame.render_widget(
             Paragraph::new(self.request_divider_line(width, palette)),
             layout.request_divider,
         );
-        let lines: Vec<_> = request.lines.into_iter().skip(start).take(height).collect();
+        let lines: Vec<_> = std::mem::take(&mut request.lines)
+            .into_iter()
+            .skip(start)
+            .take(height)
+            .collect();
         frame.render_widget(Paragraph::new(lines), layout.request);
         lift_hovered_hit(
             frame.buffer_mut(),

@@ -12,6 +12,7 @@ use crate::tui::{
     feed_image::FeedImage,
     inline_shell::InlineShellMode,
     paste_burst::PasteBurst,
+    pointer_map::PointerMap,
     request_focus::RequestFocus,
     ChatMedia, ComposerAttachment, ComposerMode, InputDraft, InputSubmissionMode, MediaAttachId,
     PasteSegment, PendingAttachmentSource,
@@ -69,9 +70,8 @@ pub(in crate::tui) struct InputUi {
 struct ComposerPointerState {
     clicks: ClickSequence,
     hovered_copy: bool,
-    /// Whether this mode has reached the screen. Clicks on composer choices
-    /// wait for this so they never land on rows the user has not seen yet.
-    painted: bool,
+    /// A replacement mode cannot receive clicks until it has been painted.
+    map: Option<PointerMap>,
     /// One-shot async follow-up a pointer event asked for. The pointer
     /// handler is sync and backend-generic, so the event loop takes this right
     /// after the mouse event and runs it with the terminal and runtime.
@@ -273,12 +273,16 @@ impl InputUi {
         self.pointer.action.take()
     }
 
-    pub(in crate::tui) fn composer_painted(&self) -> bool {
-        self.pointer.painted
+    pub(in crate::tui) fn pointer_map(&self) -> Option<PointerMap> {
+        self.pointer.map.clone()
     }
 
-    pub(in crate::tui) fn mark_composer_painted(&mut self) {
-        self.pointer.painted = true;
+    pub(in crate::tui) fn record_pointer_map(&mut self, map: PointerMap) {
+        self.pointer.map = Some(map);
+    }
+
+    pub(in crate::tui) fn clear_pointer_map(&mut self) {
+        self.pointer.map = None;
     }
 
     pub(in crate::tui) fn hovered_composer_copy(&self) -> bool {
