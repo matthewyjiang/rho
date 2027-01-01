@@ -47,7 +47,7 @@ fn unknown_metadata_does_not_synthesize_reasoning_and_non_configurable_omits_it(
     let optional = XaiReasoningProfile::from_metadata("grok-4.3", None);
     assert_eq!(optional.effort(ReasoningLevel::Off), Some("none"));
 
-    for model in ["grok-build-0.1", "grok-composer-2.5-fast", "future-grok"] {
+    for model in ["grok-composer-2.5-fast", "future-grok"] {
         let profile = XaiReasoningProfile::from_metadata(model, None);
         assert_eq!(profile.effort(ReasoningLevel::High), None);
     }

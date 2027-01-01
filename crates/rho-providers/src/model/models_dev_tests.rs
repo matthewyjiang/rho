@@ -2411,6 +2411,10 @@ fn grok_5_beta_uses_promotional_tiers_only_until_catalog_publication() {
                 })
             );
         }
+        assert_eq!(
+            CachedPrices::open().unwrap().lookup("xai", model),
+            Some(metadata)
+        );
         let published = ModelMetadata {
             advertised_context_window: Some(600_000),
             reasoning_metadata_complete: true,

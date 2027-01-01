@@ -20,10 +20,15 @@ pub(super) fn apply_builtin_overrides(
     model: &str,
     metadata: ModelMetadata,
 ) -> ModelMetadata {
-    merge_optional_toml_override(metadata, builtin_override_table(provider, model))
+    merge_optional_toml_override(metadata, builtin_table("models", provider, model))
 }
 
-pub(super) fn builtin_override_table(provider: &str, model: &str) -> Option<&'static toml::Table> {
+pub(super) fn fallback_metadata(provider: &str, model: &str) -> Option<ModelMetadata> {
+    let table = builtin_table("fallbacks", provider, model)?;
+    Some(merge_toml_override(ModelMetadata::default(), table))
+}
+
+fn builtin_table(section: &str, provider: &str, model: &str) -> Option<&'static toml::Table> {
     // Parse as a document (`Table`): in toml 1.x, `Value::from_str` parses a single value.
     static OVERRIDES: OnceLock<toml::Table> = OnceLock::new();
     let overrides = OVERRIDES.get_or_init(|| {
@@ -33,7 +38,7 @@ pub(super) fn builtin_override_table(provider: &str, model: &str) -> Option<&'st
     });
     let key = format!("{provider}/{model}");
     overrides
-        .get("models")
+        .get(section)
         .and_then(|models| models.get(&key))
         .and_then(toml::Value::as_table)
 }

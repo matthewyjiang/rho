@@ -52,11 +52,21 @@ XAI_ACCESS_TOKEN=...
 
 ## Models
 
-SpaceXSI uses a static allowlist rather than a refreshable API list. `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-build-0.1`, `grok-composer-2.5-fast`, and `grok-4.3` are available to both auth modes. Picking SpaceXSI without a model selects `grok-4.7`:
+SpaceXSI uses a static allowlist rather than a refreshable API list. `grok-4.7`, `grok-5-beta`, `grok-4.6`, `grok-4.5`, `grok-composer-2.5-fast`, and `grok-4.3` are available to both auth modes. Picking SpaceXSI without a model selects `grok-4.7`:
 
 ```text
 /model xai/grok-4.7
 ```
+
+[Grok 5 Beta](https://docs.grok.com/developers/grok-5-beta) requires beta access. Rho lists it for both sign-in methods, but the list does not check your account. If the API says the model does not exist or your team lacks access, check your team's access or switch back to `/model xai/grok-4.7`.
+
+```text
+/model xai/grok-5-beta
+```
+
+Grok 5 Beta accepts text and images. Its 576,000-token window includes both input and output. The default output limit is 128,000 tokens, including reasoning and tool calls. Choose `low`, `medium` (default), `high`, or `max` with `--reasoning`. Rho replays encrypted reasoning on subsequent turns.
+
+Until models.dev lists the model, Rho estimates beta costs at $1 per million input tokens, $0.10 for cached input, and $3 for output. At 256,000 prompt tokens or more, all three rates double for the entire request.
 
 On SpaceXSI OAuth, `/fast` turns on faster serving for `grok-4.7`. Rho still shows `grok-4.7` and sends `grok-4.7-build-fast` on the request. That id is grok-4.7 on faster serving, billed at twice the grok-4.7 token price. models.dev has no row for it, so Rho reads the grok-4.7 catalog entry and doubles its input, cached-input, and output rates, including the long-context tier. `GET /v1/models` omits the id. API-key login cannot use that serving path. `/fast` with no argument toggles. The choice is saved as `model.fast_mode` and shows as `(fast)` after the model name.
 
