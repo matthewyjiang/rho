@@ -480,6 +480,7 @@ impl ServiceCall {
             | Self::GetMcpConfig(_)
             | Self::SetMcpConfig(_)
             | Self::SetMcpSecret(_)
+            | Self::GetMcpSecretStatus(_)
             | Self::DeleteMcpSecret(_)
             | Self::ProbeMcpServer(_)
             | Self::ReadHooksFile(_)

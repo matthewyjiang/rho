@@ -135,6 +135,7 @@ pub(crate) enum ServiceCall {
     GetMcpConfig(McpConfigGetParams),
     SetMcpConfig(McpConfigSetParams),
     SetMcpSecret(McpSecretSetParams),
+    GetMcpSecretStatus(McpSecretStatusParams),
     DeleteMcpSecret(McpSecretDeleteParams),
     ProbeMcpServer(McpProbeParams),
     ListHooks(HooksListParams),
@@ -348,6 +349,9 @@ impl ServiceCall {
             MCP_CONFIG_GET => decode_params::<McpConfigGet>(params).map(Self::GetMcpConfig),
             MCP_CONFIG_SET => decode_params::<McpConfigSet>(params).map(Self::SetMcpConfig),
             MCP_SECRET_SET => decode_params::<McpSecretSet>(params).map(Self::SetMcpSecret),
+            MCP_SECRET_STATUS => {
+                decode_params::<McpSecretStatus>(params).map(Self::GetMcpSecretStatus)
+            }
             MCP_SECRET_DELETE => {
                 decode_params::<McpSecretDelete>(params).map(Self::DeleteMcpSecret)
             }
@@ -509,6 +513,7 @@ impl ServiceCall {
             | Self::GetMcpConfig(_)
             | Self::SetMcpConfig(_)
             | Self::SetMcpSecret(_)
+            | Self::GetMcpSecretStatus(_)
             | Self::DeleteMcpSecret(_)
             | Self::ProbeMcpServer(_)
             | Self::RefreshModels(_)
@@ -823,6 +828,9 @@ impl ServiceCall {
             }
             Self::SetMcpConfig(params) => {
                 answer::<McpConfigSet, _>(|| service.mcp_config_set(params))
+            }
+            Self::GetMcpSecretStatus(params) => {
+                answer::<McpSecretStatus, _>(|| service.mcp_secret_status(params))
             }
             Self::SetMcpSecret(params) => {
                 answer::<McpSecretSet, _>(|| service.mcp_secret_set(params))

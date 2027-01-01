@@ -185,6 +185,7 @@ rho/mcp/login/complete no: for a client on another machine
 rho/mcp/probe gap: testing an MCP server before saving it
 rho/mcp/secret/delete cli: rho mcp secret delete
 rho/mcp/secret/set cli: rho mcp secret set
+rho/mcp/secret/status no: the CLI only sets or deletes a key on explicit request
 rho/mesh/accept_vouched cli: rho machines allow-vouched
 rho/mesh/away no: between machines
 rho/mesh/device/mint no: between machines

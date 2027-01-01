@@ -770,6 +770,7 @@ protocol! {
         McpConfigGet = MCP_CONFIG_GET: McpConfigGetParams => McpConfigGetResponse,
         McpConfigSet = MCP_CONFIG_SET: McpConfigSetParams => McpConfigSetResponse,
         McpSecretSet = MCP_SECRET_SET: McpSecretSetParams => McpSecretSetResponse,
+        McpSecretStatus = MCP_SECRET_STATUS: McpSecretStatusParams => McpSecretStatusResponse,
         McpProbe = MCP_PROBE: McpProbeParams => McpProbeResponse,
         McpLogin = MCP_LOGIN: McpLoginParams => McpLoginResponse,
         McpLoginComplete = MCP_LOGIN_COMPLETE: McpLoginCompleteParams => McpLoginCompleteResponse,

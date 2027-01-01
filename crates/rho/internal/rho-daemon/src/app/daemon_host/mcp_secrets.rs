@@ -1,4 +1,4 @@
-//! `rho/mcp/secret/set` and `rho/mcp/secret/delete`: the secrets MCP servers
+//! `rho/mcp/secret/*`: the secrets MCP servers
 //! read from the daemon's own credential store (#2103,
 //! [`rho_sessions::tools::mcp::secrets`]).
 //!
@@ -10,7 +10,7 @@
 
 use rho_protocol::{
     ErrorCode, McpSecretDeleteParams, McpSecretDeleteResponse, McpSecretSetParams,
-    McpSecretSetResponse, RpcError,
+    McpSecretSetResponse, McpSecretStatusParams, McpSecretStatusResponse, RpcError,
 };
 
 use rho_providers::credentials::CredentialError;
@@ -25,6 +25,20 @@ use rho_sessions::{
     credential_store::UntrackedCredentialStore,
     tools::mcp::{secrets, McpSightings},
 };
+
+pub(super) async fn status(
+    params: McpSecretStatusParams,
+) -> Result<McpSecretStatusResponse, RpcError> {
+    let McpSecretStatusParams { server, name, .. } = params;
+    validate(&server, &name)?;
+    off_workers(move || {
+        open_store()?;
+        let stored =
+            secrets::stored(&UntrackedCredentialStore, &server, &name).map_err(store_error)?;
+        Ok(McpSecretStatusResponse::new(stored.is_some()))
+    })
+    .await?
+}
 
 pub(super) async fn set(
     params: McpSecretSetParams,

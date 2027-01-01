@@ -63,6 +63,7 @@ impl ServiceCall {
             | Self::ListMcpServers(_)
             | Self::GetMcpStatus(_)
             | Self::GetMcpConfig(_)
+            | Self::GetMcpSecretStatus(_)
             | Self::ListHooks(_)
             | Self::ReadHooksFile(_)
             | Self::GetHooksConfig(_)

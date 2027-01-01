@@ -270,6 +270,41 @@ fn store_secret(sandbox: &super::sessions::Sandbox, server: &str, name: &str, va
     );
 }
 
+// Covers: before adding a server a client can see a key another config
+// uses, even when this daemon has never seen the server.
+// Owner: MCP credential store through the CLI and daemon socket.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_secret_status_finds_keys_outside_the_server_list() {
+    use rho_protocol::{
+        methods::{McpSecretDelete, McpSecretStatus},
+        McpSecretDeleteParams, McpSecretStatusParams,
+    };
+
+    let sandbox = super::sessions::Sandbox::new();
+    let client = sandbox.start_daemon("fixed").await;
+    let stored = |server, name| {
+        let client = &client;
+        async move {
+            client
+                .request::<McpSecretStatus>(&McpSecretStatusParams::new(server, name))
+                .await
+                .unwrap()
+                .stored
+        }
+    };
+    store_secret(&sandbox, "shared", "X-Key", "fixture");
+    assert!(stored("shared", "X-Key").await);
+    assert!(!stored("other", "X-Key").await);
+    assert!(!stored("shared", "Other").await);
+    let removed = client
+        .request::<McpSecretDelete>(&McpSecretDeleteParams::new("shared", "X-Key"))
+        .await
+        .unwrap();
+    assert!(removed.deleted);
+    assert!(!stored("shared", "X-Key").await);
+}
+
 // Covers: a secret stored on one machine with `rho mcp secret set` reaches
 // another with the server that reads it, over a client that sees only
 // ciphertext: a session there starts the server with the value, the daemon

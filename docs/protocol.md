@@ -289,6 +289,7 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/mcp/list` | `workspace`?, `environment`? | The MCP servers a session would configure, without loading a session or starting a server: `config_path` and `servers` ([below](#configured-mcp-servers-and-hooks)). |
 | `rho/mcp/config/get` | none | The config's `[mcp.servers]` as `servers`, each with its secret values left out, and their `revision` ([below](#copying-mcp-servers)). |
 | `rho/mcp/config/set` | `revision`, `changes`, `sealed`?, `sync`? | Puts or removes every server, or none, filling secret values from the file or from a bundle sealed to this daemon, and returns the new `revision` ([below](#copying-mcp-servers)). Needs capability `answer`. |
+| `rho/mcp/secret/status` | `server`, `name` | Whether a value is `stored`, even for a server outside `config.toml` ([below](#stored-mcp-secrets)). |
 | `rho/mcp/secret/set` | `server`, `name`, `value` | Stores secret `name` of MCP server `server` in the daemon's own credential store, replacing any ([below](#stored-mcp-secrets)). |
 | `rho/mcp/secret/delete` | `server`, `name` | Deletes it, and returns `deleted`, whether one was stored ([below](#stored-mcp-secrets)). |
 | `rho/mcp/probe` | `server`, `environment`? | Starts a saved or draft MCP server once, lists its tools, and stops it, writing nothing; returns how the start ended as `outcome` ([below](#testing-an-mcp-server)). Needs capability `answer`. |
@@ -2013,6 +2014,10 @@ What the daemon leaves to the client and the person:
 - **A downgrade.** A daemon that predates stored secrets cannot read a journal that holds one and deletes the whole journal, so nothing of that sync can be reverted. Journals without stored secrets are unaffected.
 
 ### Stored MCP secrets
+
+Config files that use the same credential store share keys by server identity and secret name, not by server address. Before adding a server, check each name with `rho/mcp/secret/status` (`server`, `name`). The reply is `{"stored":true}` or `{"stored":false}`, never the value. A key may already exist even if `rho/mcp/config/get` lists no such server. Ask before replacing or deleting an unexpected key: another config file may still use it. A different server name keeps the keys separate.
+
+The check requires the same access as setting or deleting the key. It does not reserve the name: another writer can change it before a save. A store error or `MethodNotFound` from an older daemon does not mean the key is absent.
 
 A server's `env_from_secret` and `headers_from_secret` name secrets it reads from the daemon's own credential store when it connects ([MCP](/integrations/mcp#stored-secrets)). `rho/mcp/secret/set` stores one: `server` is the server's identity, `name` the secret's name as the server lists it (ASCII letters, digits, `-` and `_`), and `value` a non-empty value, which replaces any stored before. `rho/mcp/secret/delete` deletes one and returns `deleted`. The store is the one the daemon's config selects when the request runs, never one the client's `RHO_CREDENTIAL_STORE` names, since the servers that read it run on the daemon's machine; a store the daemon cannot reach gets `CredentialStoreUnavailable`, and a malformed `server` or `name`, or an empty `value`, gets `InvalidParams`. Neither needs a capability, as `rho/auth/key` needs none: neither returns a value, and the daemon never logs one. A session's servers read a value when they next connect, so a running session's servers keep what they started with. A client copying a server to another daemon can copy its stored secrets too ([above](#copying-stored-mcp-secrets)). A daemon that predates them answers `MethodNotFound`.
 

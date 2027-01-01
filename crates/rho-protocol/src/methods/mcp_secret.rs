@@ -11,6 +11,9 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// Check whether a secret is stored, even for a server outside `config.toml`.
+/// Returns no value. Older daemons answer [`crate::ErrorCode::MethodNotFound`].
+pub const MCP_SECRET_STATUS: &str = "rho/mcp/secret/status";
 /// Store a secret of an MCP server, replacing any. A session's servers read
 /// it when they next connect. Like [`super::AUTH_KEY`], it needs no
 /// capability: it writes a value and reads none back. A daemon that predates
@@ -18,6 +21,41 @@ use serde::{Deserialize, Serialize};
 pub const MCP_SECRET_SET: &str = "rho/mcp/secret/set";
 /// Delete a secret of an MCP server.
 pub const MCP_SECRET_DELETE: &str = "rho/mcp/secret/delete";
+
+/// Params of [`MCP_SECRET_STATUS`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct McpSecretStatusParams {
+    /// The server's identity.
+    pub server: String,
+    /// The name in `env_from_secret` or `headers_from_secret`.
+    pub name: String,
+}
+
+impl McpSecretStatusParams {
+    /// Names the stored secret to check.
+    pub fn new(server: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            server: server.into(),
+            name: name.into(),
+        }
+    }
+}
+
+/// Result of [`MCP_SECRET_STATUS`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct McpSecretStatusResponse {
+    /// Whether the daemon's credential store held a value at the time of the check.
+    pub stored: bool,
+}
+
+impl McpSecretStatusResponse {
+    /// Reports presence without returning the secret.
+    pub fn new(stored: bool) -> Self {
+        Self { stored }
+    }
+}
 
 /// Params of [`MCP_SECRET_SET`].
 ///

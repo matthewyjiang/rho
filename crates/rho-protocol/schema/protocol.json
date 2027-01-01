@@ -14893,6 +14893,37 @@
       ],
       "type": "object"
     },
+    "McpSecretStatusParams": {
+      "description": "Params of [`MCP_SECRET_STATUS`].",
+      "properties": {
+        "name": {
+          "description": "The name in `env_from_secret` or `headers_from_secret`.",
+          "type": "string"
+        },
+        "server": {
+          "description": "The server's identity.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "server",
+        "name"
+      ],
+      "type": "object"
+    },
+    "McpSecretStatusResponse": {
+      "description": "Result of [`MCP_SECRET_STATUS`].",
+      "properties": {
+        "stored": {
+          "description": "Whether the daemon's credential store held a value at the time of the check.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stored"
+      ],
+      "type": "object"
+    },
     "McpSeenOutcome": {
       "anyOf": [
         {
@@ -36519,6 +36550,14 @@
       },
       "result": {
         "$ref": "#/$defs/McpSecretSetResponse"
+      }
+    },
+    "rho/mcp/secret/status": {
+      "params": {
+        "$ref": "#/$defs/McpSecretStatusParams"
+      },
+      "result": {
+        "$ref": "#/$defs/McpSecretStatusResponse"
       }
     },
     "rho/mesh/accept_vouched": {
