@@ -96,7 +96,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         let list = harness.insert(spawn(&plan.clone().with_arg("--resume"))?);
         list.set_phase("list_at_start");
         list.wait_for_text("Sessions · ", STARTUP)?;
-        list.wait_for_text(CURRENT_PROMPT, STREAM)?;
+        list.wait_for_text("current session", STREAM)?;
         let code = list.quit_with_exit_command()?;
         anyhow::ensure!(code == 0, "the session exited with code {code}");
         Ok(())

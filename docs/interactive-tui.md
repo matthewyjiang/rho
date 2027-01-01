@@ -99,7 +99,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `tab` | Complete the selected command, skill, or file path, or complete a workspace path in shell mode. When the empty message box suggests your next message in gray, put it in the box to edit or send; the suggestion is never sent by itself |
 | `shift-tab` | Cycle the active model's reasoning levels and save the choice |
 | `ctrl-p` | Cycle to the next pinned model. `ctrl-shift-p` cycles backward on terminals that report it. Does nothing when no models are pinned |
-| `Ctrl+T` | Open or close the [list of all sessions](#all-sessions), also during a turn; configurable as `open_sessions` |
+| `Ctrl+T` | Open, focus, or close the [list of all sessions](#all-sessions), also during a turn; configurable as `open_sessions` |
 | `Alt+M` | Cycle permission modes until Rho exits (not saved); during a turn, queue the next mode. Skips Auto without a classifier; configurable as `cycle_permission_mode` |
 | `Alt+U` | Go to the next part that needs you, then the latest [surface](/tools-workspace#surfaces-in-the-terminal-ui). If none do, go straight to the latest. `tab` and the arrow keys move between controls, `enter` or `space` operates one, and `esc` returns to the composer. What you entered there and haven't sent [comes back](/tools-workspace#surfaces-in-the-terminal-ui) after another session or a restart |
 | `Alt+S` | Cycle output streaming for this TUI, without saving: live → paragraph → off → live. Works during a turn; configurable as `cycle_streaming_mode` |
@@ -184,7 +184,7 @@ Commands that begin or replace agent work, such as `/compact`, `/handoff`, `/ini
 | `/persistent [on\|off]` | Toggle [persistent reasoning](/providers/openai#persistent-reasoning-gpt-6-3-astra-beta) for GPT-6.3 Astra (beta). Up to 24 hours per turn, potentially much higher cost. Only for the loaded session; Codex endpoint unverified. |
 | `/fast [on\|off]` | Toggle or set fast mode for models that support it. The choice saves to configuration, appears as `(fast)` after the model name, and bills at a higher rate. Codex sends a priority service tier. SpaceXSI OAuth `grok-4.7` sends `grok-4.7-build-fast` and stays selected as `grok-4.7`. Subagents do not inherit it; set `fast: true` on an agent instead. |
 | `/resume [id]` | List this folder's sessions in the [list of sessions](#all-sessions). With a UUID or prefix, open that session at once, whichever folder it's from. Works while a turn runs: [the turn goes on](/sessions#leave-a-session). If the session reopens on a model that cannot read its history, as after the configured model changed, the first prompt hands the conversation off before it is sent. |
-| `/sessions`, `/jobs` | Open the [list of all sessions](#all-sessions), as `Ctrl+T` does. |
+| `/sessions`, `/jobs` | Toggle the [list of all sessions](#all-sessions). |
 | `/side [prompt]` | Open a side chat overlay to ask about the session without changing it. Its first message [forks](/daemon#forks) the session as last saved, so the session needs a message of its own first, and a session started with `--no-save` has no side chat. The fork reads the workspace freely, and the overlay denies every approval it asks for, such as an edit or a command, since it can't show one; tools that need no approval, such as MCP tools, still run. It has no subagents, questions, or `ui` surfaces, and the daemon keeps it in memory only. Nothing in it goes back to the session. Messages use the main transcript renderer, including Markdown in streamed replies and the same user-message styling. Click COPY on a code block to copy its source text. Tool activity shows names, not result cards. Empty `/side` opens the overlay, or closes it when already open (a running aside keeps going). `/side <prompt>` opens and sends. Switching to another session keeps it for when you return, until you quit. |
 | `/btw [prompt]` | Alias for `/side`. |
 | `/tree` | Navigate turns and compaction states in the current session. Continuing from an older state creates a branch. |
@@ -375,32 +375,32 @@ another question or an approval then gets its whole timeout.
 
 ## All sessions {#all-sessions}
 
-`Ctrl+T` opens a list of every session on this machine, in any folder, and closes it again. `/sessions` and `/jobs` open it too, and `/resume` opens it with only the sessions of this folder and of the worktrees Rho made from it. It works during a turn too. Each row leads with what the session is doing, and rows sort by it:
+`Ctrl+T` opens or focuses **Sessions** from the chat, and closes it from the list. `/sessions` and `/jobs` toggle it with every session on this machine, in any folder, and `/resume` toggles it with only the sessions of this folder and of the worktrees Rho made from it. It works during a turn too. At 100 columns or wider, the list and chat show side by side; in a narrower window, only the focused pane shows. Rows group into **Bots** (including their channels), **Needs you**, **Working** (with queued sessions after active ones), and **Recent** (newest first).
 
 | State | Meaning |
 | --- | --- |
-| `needs you` | An approval, a question or something on its [surfaces](/tools-workspace#surfaces) waits for a person |
-| `failed`, `done` | Its last turn ended so, and nobody has seen it since |
-| `working`, `queued` | A turn runs, or waits for a slot |
-| `watching` | Between turns, while its agent watches an open pull request |
+| `!` | An approval, a question or something on its [surfaces](/tools-workspace#surfaces) waits for a person |
+| `✗`, `✓` | Its last turn failed or finished, and nobody has seen it since |
+| `●`, `○` | A turn runs, or waits for a slot |
+| `◌` | Between turns, while its agent watches an open pull request |
 | none | At rest |
 
-After the title come the project, the pull request, and how long the turn has run or how long ago the session changed. What a session started is folded under it (`▸ 3`), except when it needs you. The selected session shows beside the list: what it asks, why it failed, or its last prompt and the end of its last reply, and how much waits on its surfaces (`2 waiting`). In a smaller window that goes below the list, and in a narrow one only an ask, an error or that count shows, under its row.
+After the title come the project, the pull request, and how long the turn has run or how long ago the session changed. What a session started is folded under it (`▸ 3`), except when it needs you. The current session is bold, and the selection highlight shows only while the list is focused. Under a row, the list shows what it asks, why it failed, or how many items wait on its surfaces (`2 waiting`).
 
 | Key | Action |
 | --- | --- |
 | Letters | Filter by title, project, folder, state, branch, agent, model, pull request number, session id, or first and last message |
 | `Up` / `Down`, `PgUp` / `PgDn`, `Home` / `End` | Select |
 | `Right` / `Left` | Unfold or fold what a session started |
-| `Enter` | Open the session. The TUI moves to its folder. A subagent's run opens read-only in place |
+| `Enter` | Open the session and focus the chat (keeping the list docked in a wide window). The TUI moves to its folder. A subagent's run opens read-only in place |
 | `Del` | Delete the session, after `Enter` |
 | `Tab` | Make letters act on the selected session, as below; the footer shows them. `Tab` again selects the next one that needs you |
-| `Esc` | Back, clear the filter, then close |
-| `Ctrl+C` | Back from a field or a confirmation, else close |
+| `Esc` | Back out, clear the filter, then return to the chat (keeping the list docked in a wide window; closing it in a narrow one) |
+| `Ctrl+C` | Back out of a field or confirmation, then return to the chat without clearing the filter (keeping the list docked in a wide window; closing it in a narrow one) |
 
 After `Tab`, `y`, `a`, and `d` allow an approval once, allow it for the session, or deny it. `m` sends a message, `s` stops the turn after `Enter`, `r` renames, `n` starts a session, in its own [worktree](/daemon#sessions-in-worktrees) if you press `Tab` while typing, and `c` copies the session's id. To answer a question or a plan, open its session.
 
-Click a row to select it, and double-click to open it.
+Click a row once to open it, or click the chat while the list is open to type there. Drag the divider to resize the list, and use the scroll wheel over whichever pane the pointer is on.
 
 The list leaves out sessions whose folder is gone, unless it was a worktree the daemon removed, which opening the session [adds back](/daemon#sessions-in-worktrees). `rho sessions cleanup` offers to delete every session whose folder is gone, those included, and `rho sessions rm <ID>...` deletes several at once, such as all of a folder's. See [sessions](/sessions#listing-renaming-exporting-and-deleting-sessions).
 

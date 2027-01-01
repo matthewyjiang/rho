@@ -67,7 +67,7 @@ fn setup_leaves_a_resumed_sessions_approval_on_screen() {
         let mut harness = PtyHarness::spawn_named(&plan, "setup_resumed_approval").unwrap();
         if picked {
             harness
-                .wait_for_text("→ needs you", WaitTimeout::secs(20, "the list of sessions"))
+                .wait_for_text("Needs you", WaitTimeout::secs(20, "the list of sessions"))
                 .unwrap();
             harness.inject_key(&Key::Enter).unwrap();
         }

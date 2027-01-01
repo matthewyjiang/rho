@@ -36,6 +36,11 @@
       "reason": "the terminal UI runs without the application, its command-line parser, the live daemon or the ACP server"
     },
     {
+      "manifest": "crates/rho/internal/rho-tui-parts/Cargo.toml",
+      "packages": ["rho-acp", "rho-herdr", "rho-tui", "rho-daemon", "rho-daemon-link", "rho-coding-agent", "rho-atomic-file", "rho-bot", "rho-daemon-records", "rho-gateways", "rho-git", "rho-host-process", "rho-local-ipc", "rho-other-agents", "rho-pull-requests", "rho-sessions", "rho-workflow", "rho-sdk", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-browser", "rho-tui-pty"],
+      "reason": "terminal parts take data, never the application, daemon or other Rho crates"
+    },
+    {
       "manifest": "crates/rho/internal/rho-herdr/Cargo.toml",
       "packages": ["rho-acp", "rho-tui", "rho-daemon", "rho-daemon-link", "rho-coding-agent", "rho-atomic-file", "rho-bot", "rho-daemon-records", "rho-gateways", "rho-git", "rho-host-process", "rho-local-ipc", "rho-other-agents", "rho-pull-requests", "rho-sessions", "rho-workflow", "rho-sdk", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-browser", "rho-tui-pty"],
       "reason": "reporting to Herdr needs no other part of rho"
@@ -137,6 +142,49 @@
     }
   ],
   "forbidden_source_patterns": [
+    {
+      "roots": ["crates/rho/internal/rho-tui/src"],
+      "production_only": true,
+      "sequences": [["render_widget"], ["render_stateful_widget"], ["set_cursor_position"], ["Rect", "::", "new"], ["Block", "::", "new"], ["frame", "buffer_mut"], ["Block", "::", "default"]],
+      "allow": [
+        "crates/rho/internal/rho-tui/src/tui/attachment/app.rs",
+        "crates/rho/internal/rho-tui/src/tui/bot_talk/render.rs",
+        "crates/rho/internal/rho-tui/src/tui/card_selection.rs",
+        "crates/rho/internal/rho-tui/src/tui/composer_attachments.rs",
+        "crates/rho/internal/rho-tui/src/tui/feed_image.rs",
+        "crates/rho/internal/rho-tui/src/tui/markdown/math.rs",
+        "crates/rho/internal/rho-tui/src/tui/overlay_panel.rs",
+        "crates/rho/internal/rho-tui/src/tui/panel_pointer.rs",
+        "crates/rho/internal/rho-tui/src/tui/picker/input.rs",
+        "crates/rho/internal/rho-tui/src/tui/picker/lifecycle.rs",
+        "crates/rho/internal/rho-tui/src/tui/picker/overlay_layout.rs",
+        "crates/rho/internal/rho-tui/src/tui/picker/runner.rs",
+        "crates/rho/internal/rho-tui/src/tui/pointer_map.rs",
+        "crates/rho/internal/rho-tui/src/tui/process_peek.rs",
+        "crates/rho/internal/rho-tui/src/tui/request_band.rs",
+        "crates/rho/internal/rho-tui/src/tui/screen_layout.rs",
+        "crates/rho/internal/rho-tui/src/tui/scrollback_feed.rs",
+        "crates/rho/internal/rho-tui/src/tui/scrollbar.rs",
+        "crates/rho/internal/rho-tui/src/tui/setup_screen.rs",
+        "crates/rho/internal/rho-tui/src/tui/side_chat/mod.rs",
+        "crates/rho/internal/rho-tui/src/tui/status_overlay.rs",
+        "crates/rho/internal/rho-tui/src/tui/surface/render/collapsible.rs",
+        "crates/rho/internal/rho-tui/src/tui/surface/render/controls.rs",
+        "crates/rho/internal/rho-tui/src/tui/surface/render/layout.rs",
+        "crates/rho/internal/rho-tui/src/tui/surface/render/search.rs",
+        "crates/rho/internal/rho-tui/src/tui/surface/render.rs",
+        "crates/rho/internal/rho-tui/src/tui/surface/waiting.rs",
+        "crates/rho/internal/rho-tui/src/tui/synced_backend.rs",
+        "crates/rho/internal/rho-tui/src/tui/text_selection.rs",
+        "crates/rho/internal/rho-tui/src/tui/transcript_links.rs",
+        "crates/rho/internal/rho-tui/src/tui/transcript_search.rs",
+        "crates/rho/internal/rho-tui/src/tui/view.rs",
+        "crates/rho/internal/rho-tui/src/tui/view_scroll.rs",
+        "crates/rho/internal/rho-tui/src/tui/window.rs",
+        "crates/rho/internal/rho-tui/src/tui/workflow/view.rs"
+      ],
+      "reason": "use rho-tui-parts for layout, drawing and hit targets. Only the window, terminal host and unmigrated views paint cells directly; remove each view here as it moves."
+    },
     {
       "roots": ["crates/rho/internal/rho-tui/src/tui/conversation"],
       "sequences": [["App"], ["TuiBootstrap"], ["rho_daemon_link"], ["DaemonClient"]],

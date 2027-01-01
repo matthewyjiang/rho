@@ -18,7 +18,7 @@ use crate::tui::{
     agent_rail::ChildTarget,
     daemon_job::{self, child_run, waits_on, ChildAgent, Waits},
     pull_request_set::{found_in_repos, is_open, name_in},
-    session_states::{is_child, is_listed, newest_jobs, state_of, SessionState},
+    session_states::{is_child, newest_jobs, state_of, SessionState},
 };
 use rho_bot::asked_by_bot;
 
@@ -34,6 +34,12 @@ pub(super) struct Sources<'a> {
     pub(super) followed: Option<&'a SessionId>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Talk {
+    Chat,
+    Channel,
+}
+
 /// One session, or a run one of them started.
 #[derive(Clone, Debug)]
 pub(super) struct Node {
@@ -41,9 +47,8 @@ pub(super) struct Node {
     pub(super) key: String,
     /// The session itself; `None` for a run.
     pub(super) session: Option<SessionId>,
-    /// Whether it is the private chat of this machine's bot, whose name and
-    /// end are the bot's: it is opened and answered here, no more.
-    pub(super) bot_chat: bool,
+    /// Only the session the bot record names, never a previous one in the same folder.
+    pub(super) talk: Option<Talk>,
     /// What Enter opens; `None` for a run of no session the daemon knows.
     pub(super) opens: Option<ChildTarget>,
     /// The key of the entry that started it, when that is listed.
@@ -75,8 +80,6 @@ pub(super) struct Node {
     /// The branch, agent, model and cost, those that are known.
     pub(super) facts: Vec<String>,
     pub(super) prompt: Option<String>,
-    /// Unix seconds of its last save; `None` when nothing is saved to read.
-    pub(super) saved_at: Option<u64>,
     /// What the filter matches, in lowercase.
     pub(super) search: String,
 }
@@ -84,7 +87,7 @@ pub(super) struct Node {
 impl Node {
     /// Whether it is renamed, stopped, written to and deleted from the list.
     pub(super) fn is_managed(&self) -> bool {
-        self.session.is_some() && !self.bot_chat
+        self.session.is_some() && self.talk.is_none()
     }
 
     /// Whether it asks something that has to be answered first, unlike what
@@ -171,9 +174,23 @@ pub(super) fn nodes(sources: &Sources<'_>) -> Vec<Node> {
             nodes.push(node(sources, &jobs, Entry::Job(job), None));
         }
     }
-    nodes.retain(|node| sources.scope.holds(node) && is_listed(node.bot_chat, node.state));
+    nodes.retain(|node| sources.scope.holds(node));
     let keys: HashSet<String> = nodes.iter().map(|node| node.key.clone()).collect();
+    let chats: HashMap<_, _> = nodes
+        .iter()
+        .filter(|node| node.talk == Some(Talk::Chat))
+        .map(|node| (node.path.clone(), node.key.clone()))
+        .collect();
     for node in &mut nodes {
+        // A channel's workspace is directly below its bot's private workspace.
+        // A bot can have a channel before anyone opens a private chat with it.
+        if let Some(talk) = node.talk {
+            node.parent = match talk {
+                Talk::Chat => None,
+                Talk::Channel => node.path.parent().and_then(|path| chats.get(path)).cloned(),
+            };
+            continue;
+        }
         // A starter that is not listed, such as a deleted one, is none.
         node.parent = node
             .parent
@@ -237,9 +254,10 @@ fn node(
         .map(|saved| saved.summary.cwd.clone())
         .or_else(|| job.map(|job| job.workspace.clone()))
         .unwrap_or_default();
-    let bot_chat = session
+    let talk = session
         .as_ref()
-        .is_some_and(|session| rho_bot::is_saved_chat(session.as_str(), &path));
+        .and_then(|session| rho_bot::saved_talk(session.as_str(), &path));
+
     let project = job.map_or(path.as_path(), JobSummary::project);
     let updated = saved.map_or(0, |saved| saved.summary.updated_at);
     let since = match job {
@@ -253,7 +271,17 @@ fn node(
     let mut node = Node {
         here,
         in_progress: job.is_some_and(|job| job.state.in_progress()),
-        title: title(job, saved),
+        talk: talk.as_ref().map(|talk| {
+            if talk.channel.is_some() {
+                Talk::Channel
+            } else {
+                Talk::Chat
+            }
+        }),
+        title: talk.map_or_else(
+            || title(job, saved),
+            |talk| talk.channel.unwrap_or(talk.bot),
+        ),
         project: rho_other_agents::paths::dir_name(project),
         project_path: project.to_path_buf(),
         state,
@@ -279,11 +307,9 @@ fn node(
             .map(|job| job.error.clone().unwrap_or_else(|| "failed".to_owned())),
         facts: job.map(facts).unwrap_or_default(),
         prompt: saved.and_then(|saved| saved.summary.last_user_message.clone()),
-        saved_at: saved.map(|saved| saved.summary.updated_at),
         search: String::new(),
         key,
         session,
-        bot_chat,
         opens,
         parent,
         path,

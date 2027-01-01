@@ -67,6 +67,51 @@ impl App {
         let Some(map) = self.input_ui.pointer_map() else {
             return Ok(());
         };
+        let at = Position::new(column, row);
+        let left = match &map {
+            PointerMap::Sessions(left) => Some(left.as_ref()),
+            PointerMap::Session(ctx) => ctx.left.as_ref(),
+            PointerMap::Setup { .. }
+            | PointerMap::Picker(_)
+            | PointerMap::Panel(_)
+            | PointerMap::Side(_) => None,
+        };
+        if let Some(hits) = left {
+            if let PointerMap::Session(ctx) = &map {
+                if self.window.divider(hits.area, ctx.screen, kind, column) {
+                    return Ok(());
+                }
+            }
+            if hits.area.contains(at) {
+                self.clear_hovered_copy_buttons();
+                self.clear_rail_pointer_state();
+                if kind == MouseEventKind::Down(MouseButton::Left) {
+                    self.flush_pending_paste_burst();
+                    if self.input_ui.composer().is_request() {
+                        self.put_request_aside();
+                    }
+                    self.window.focus = super::window::Focus::Left;
+                }
+                if self
+                    .window
+                    .sessions_mut()
+                    .is_some_and(|list| list.pointer(hits, at, kind))
+                {
+                    self.return_to_chat();
+                    if let Some(child) = self.sessions_view_opens.take() {
+                        self.input_ui.request_pointer_action(
+                            super::app_state::PointerAction::AttachChild(child),
+                        );
+                    }
+                }
+                return Ok(());
+            }
+            if kind == MouseEventKind::Down(MouseButton::Left)
+                && self.window.focus == super::window::Focus::Left
+            {
+                self.return_to_chat();
+            }
+        }
         let composer_copy = map.copy_at(column, row);
         let ctx = match &map {
             PointerMap::Panel(panel) => {
@@ -102,6 +147,7 @@ impl App {
                 }
                 return Ok(());
             }
+            PointerMap::Sessions(_) => return Ok(()),
             PointerMap::Session(ctx) => ctx,
         };
         // A press on the message goes to it from the request above it.

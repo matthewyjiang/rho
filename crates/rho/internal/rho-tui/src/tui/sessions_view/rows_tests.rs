@@ -51,7 +51,7 @@ fn shown(jobs: &[JobSummary], unfolded: &[&str], filter: &str, kept: Option<&str
         .collect()
 }
 
-// Covers: sessions list by state, then newest first; what a session started
+// Covers: sessions list by section, then newest first; what a session started
 // is folded under it and says nothing when it ends, but one that needs the
 // person shows, and brings its family to the top; the filter shows a match
 // inside a fold with the row it hangs under, a child that failed by that
@@ -93,11 +93,11 @@ fn rows_go_by_state_and_fold_by_family() {
             &[
                 "working|lead|2",
                 "└ needs you|asker|0",
-                "failed|failed|0",
-                "done|done|0",
                 "working|newer|0",
                 "working|older|0",
                 "|rest|0",
+                "failed|failed|0",
+                "done|done|0",
             ],
         ),
         (
@@ -164,4 +164,32 @@ fn the_kept_row_stays_when_its_ask_is_answered() {
             "└ working|answered|0",
         ]
     );
+}
+
+#[test]
+fn filtering_channels_keeps_the_bot_and_pending_asks() {
+    use super::super::nodes::Talk;
+    let mut nodes = joined(&[
+        job("bot", None, JobState::Completed, 1),
+        job("support", Some("bot"), JobState::Completed, 2),
+        job("general", Some("bot"), JobState::Completed, 3),
+        job("deploy", Some("bot"), JobState::WaitingForInput, 4),
+    ]);
+    for node in &mut nodes {
+        node.talk = Some(if node.parent.is_some() {
+            Talk::Channel
+        } else {
+            Talk::Chat
+        });
+    }
+    for (filter, expected) in [
+        ("bot", &["bot", "deploy"][..]),
+        ("support", &["bot", "deploy", "support"][..]),
+    ] {
+        let shown = rows(&nodes, &HashSet::new(), filter, /*kept*/ None)
+            .into_iter()
+            .map(|row| nodes[row.node].title.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(shown, expected, "{filter}");
+    }
 }

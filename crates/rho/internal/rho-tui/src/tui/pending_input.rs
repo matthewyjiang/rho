@@ -59,8 +59,8 @@ impl App {
     }
 
     pub(super) fn handle_pending_input_key(&mut self, key: KeyEvent) -> bool {
-        // An open panel covers the queue and has the keys.
-        if self.window.panel().is_some() {
+        // Pending input only receives keys in the conversation.
+        if !matches!(self.window.focused(), super::host_view::View::Session) {
             return false;
         }
         if self

@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use crossterm::event::Event;
-use ratatui::Frame;
+use ratatui::{layout::Rect, Frame};
 
 use super::{
     attachment::AttachmentApp,
@@ -17,6 +17,7 @@ use super::{
 /// The session still keeps its transcript in `App` until it becomes a conversation view.
 pub(super) enum View {
     Session,
+    Sessions(Box<super::sessions_view::SessionsView>),
     Panel(Box<PanelOverlay>),
     Setup(SetupScreen),
     Attach {
@@ -32,41 +33,62 @@ impl Window<View> {
     pub(super) fn show(&mut self, view: View) {
         let area = match view {
             View::Session => Area::Main,
+            View::Sessions(_) => Area::Left,
             View::Panel(_) => Area::Popup,
             View::Setup(_) | View::Attach { .. } | View::Peek { .. } => Area::Whole,
         };
         self.open(area, view);
     }
 
+    pub(super) fn sessions_mut(&mut self) -> Option<&mut super::sessions_view::SessionsView> {
+        let View::Sessions(view) = self.left.as_mut()? else {
+            return None;
+        };
+        Some(view)
+    }
+
     pub(super) fn panel(&self) -> Option<&PanelOverlay> {
         match self.popup()? {
             View::Panel(panel) => Some(panel),
-            View::Session | View::Setup(_) | View::Attach { .. } | View::Peek { .. } => None,
+            View::Sessions(_)
+            | View::Session
+            | View::Setup(_)
+            | View::Attach { .. }
+            | View::Peek { .. } => None,
         }
     }
 
     pub(super) fn panel_mut(&mut self) -> Option<&mut PanelOverlay> {
         match self.popup_mut()? {
             View::Panel(panel) => Some(panel),
-            View::Session | View::Setup(_) | View::Attach { .. } | View::Peek { .. } => None,
+            View::Sessions(_)
+            | View::Session
+            | View::Setup(_)
+            | View::Attach { .. }
+            | View::Peek { .. } => None,
         }
+    }
+
+    /// A focused list replaces the chat only when the two cannot fit together.
+    pub(super) fn shows_session(&self, area: Rect) -> bool {
+        super::screen_layout::terminal_meets_minimum(area)
+            && match self.focused() {
+                View::Sessions(_) => !self.columns(area).covers_main(),
+                View::Session | View::Panel(_) => true,
+                View::Setup(_) | View::Attach { .. } | View::Peek { .. } => false,
+            }
     }
 }
 
 impl View {
-    /// Whether the session view is on screen, rather than a screen that
-    /// replaces it.
-    pub(super) fn shows_session(&self) -> bool {
-        match self {
-            Self::Session | Self::Panel(_) => true,
-            Self::Setup(_) | Self::Attach { .. } | Self::Peek { .. } => false,
-        }
-    }
-
     pub(super) fn setup_step(&self) -> Option<SetupStep> {
         match self {
             Self::Setup(screen) => Some(screen.step()),
-            Self::Session | Self::Panel(_) | Self::Attach { .. } | Self::Peek { .. } => None,
+            Self::Sessions(_)
+            | Self::Session
+            | Self::Panel(_)
+            | Self::Attach { .. }
+            | Self::Peek { .. } => None,
         }
     }
 
@@ -81,35 +103,55 @@ impl View {
             Self::Attach {
                 parent_turn_armed, ..
             } => Some(*parent_turn_armed),
-            Self::Session | Self::Panel(_) | Self::Setup(_) | Self::Peek { .. } => None,
+            Self::Sessions(_)
+            | Self::Session
+            | Self::Panel(_)
+            | Self::Setup(_)
+            | Self::Peek { .. } => None,
         }
     }
 
     pub(super) fn attach_view(&self) -> Option<&AttachmentApp> {
         match self {
             Self::Attach { view, .. } => Some(view),
-            Self::Session | Self::Panel(_) | Self::Setup(_) | Self::Peek { .. } => None,
+            Self::Sessions(_)
+            | Self::Session
+            | Self::Panel(_)
+            | Self::Setup(_)
+            | Self::Peek { .. } => None,
         }
     }
 
     pub(super) fn attach_view_mut(&mut self) -> Option<&mut AttachmentApp> {
         match self {
             Self::Attach { view, .. } => Some(view),
-            Self::Session | Self::Panel(_) | Self::Setup(_) | Self::Peek { .. } => None,
+            Self::Sessions(_)
+            | Self::Session
+            | Self::Panel(_)
+            | Self::Setup(_)
+            | Self::Peek { .. } => None,
         }
     }
 
     pub(super) fn peek_view(&self) -> Option<&ProcessPeekView> {
         match self {
             Self::Peek { view } => Some(view),
-            Self::Session | Self::Panel(_) | Self::Setup(_) | Self::Attach { .. } => None,
+            Self::Sessions(_)
+            | Self::Session
+            | Self::Panel(_)
+            | Self::Setup(_)
+            | Self::Attach { .. } => None,
         }
     }
 
     pub(super) fn peek_view_mut(&mut self) -> Option<&mut ProcessPeekView> {
         match self {
             Self::Peek { view } => Some(view),
-            Self::Session | Self::Panel(_) | Self::Setup(_) | Self::Attach { .. } => None,
+            Self::Sessions(_)
+            | Self::Session
+            | Self::Panel(_)
+            | Self::Setup(_)
+            | Self::Attach { .. } => None,
         }
     }
 }
@@ -143,10 +185,10 @@ impl App {
         key: crossterm::event::KeyEvent,
         terminal: &mut super::DefaultTerminal,
     ) -> bool {
-        if self.handle_sessions_key(key) || self.handle_paste_burst_key(key) {
-            return true;
-        }
-        if !self.handle_panel_overlay_key(key, terminal) {
+        if !self.handle_sessions_key(key)
+            && !self.handle_paste_burst_key(key)
+            && !self.handle_panel_overlay_key(key, terminal)
+        {
             return false;
         }
         if self.sessions_view_opens.is_some() {
@@ -163,7 +205,11 @@ impl App {
     pub(super) fn take_panel(&mut self) -> Option<PanelOverlay> {
         let panel = match self.window.take_popup()? {
             View::Panel(panel) => panel,
-            View::Session | View::Setup(_) | View::Attach { .. } | View::Peek { .. } => {
+            View::Sessions(_)
+            | View::Session
+            | View::Setup(_)
+            | View::Attach { .. }
+            | View::Peek { .. } => {
                 unreachable!("only panels open as popups")
             }
         };
@@ -180,7 +226,7 @@ impl App {
             }
             View::Attach { .. } => self.draw_attach_screen(frame),
             View::Peek { .. } => self.draw_peek_screen(frame),
-            View::Session | View::Panel(_) => false,
+            View::Sessions(_) | View::Session | View::Panel(_) => false,
         }
     }
 
@@ -197,7 +243,7 @@ impl App {
                 screen.observe(&event);
                 Err(event)
             }
-            View::Session | View::Panel(_) => Err(event),
+            View::Sessions(_) | View::Session | View::Panel(_) => Err(event),
         }
     }
 
@@ -218,7 +264,7 @@ impl App {
         match self.window.focused() {
             View::Attach { view, .. } => view.should_redraw(now),
             View::Peek { view } => view.should_redraw(now),
-            View::Session | View::Panel(_) | View::Setup(_) => false,
+            View::Sessions(_) | View::Session | View::Panel(_) | View::Setup(_) => false,
         }
     }
 
@@ -229,7 +275,7 @@ impl App {
                 Ok(changed || view.should_redraw(Instant::now()))
             }
             View::Peek { view } => Ok(view.refresh() || view.should_redraw(Instant::now())),
-            View::Session | View::Panel(_) | View::Setup(_) => Ok(false),
+            View::Sessions(_) | View::Session | View::Panel(_) | View::Setup(_) => Ok(false),
         }
     }
 }

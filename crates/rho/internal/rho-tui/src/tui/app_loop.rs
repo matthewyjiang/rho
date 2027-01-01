@@ -207,7 +207,7 @@ impl App {
             }
             if self
                 .notifier
-                .take_seen(self.window.focused().shows_session())
+                .take_seen(self.window.shows_session(terminal.get_frame().area()))
             {
                 self.info.session.daemon.mark_seen();
             }
@@ -227,7 +227,7 @@ impl App {
                     self.show_daemon_views(views, terminal).await?;
                     needs_redraw = true;
                 }
-                () = super::panel_overlay::advance(self.window.panel_mut(), self.input_ui.composer_mut(), &mut self.sessions_leftovers) => {
+                () = super::panel_overlay::advance(self.window.sessions_mut(), self.input_ui.composer_mut(), &mut self.sessions_leftovers) => {
                     needs_redraw = true;
                 }
                 outcome = media_attach::next_media_attach_completion(&mut self.media_attach_tasks), if media_attach_pending => {

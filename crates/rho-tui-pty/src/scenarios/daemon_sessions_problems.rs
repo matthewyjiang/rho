@@ -17,9 +17,8 @@ use crate::{
 
 const ENV: &[(&str, &str)] = &[("OPENAI_API_KEY", "sk-test-matrix")];
 
-// Covers: in the list a session whose turn failed reads `failed`, the pane
-// says why, in a small window all of it with PgDn, and the filter finds it
-// by that word; a start the daemon refuses keeps the folder, the worktree
+// Covers: the filter finds a failed turn by state. The list shows why it
+// failed, with PgDn in a small window. A refused start keeps the folder, the worktree
 // choice and the prompt for the next `n`, or the prompt alone for `m` once
 // the session opened; text the list still holds as it closes is in the
 // message box of the session it was for, and a refused start's, whose folder
@@ -67,7 +66,7 @@ const REFUSED_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::WaitText {
-        text: "→ failed",
+        text: "✗ ",
         timeout: STREAM,
     },
     Step::Key(Key::Char('m')),
@@ -91,22 +90,21 @@ const REFUSED_STEPS: &[Step] = &[
         text: "Prompt  >",
         timeout: SETTLE,
     },
-    Step::TypeIntoField("fixture provider diagnostic"),
-    Step::Key(Key::Enter),
-    Step::WaitText {
-        text: "Search  >",
+    Step::SubmitText("fixture provider diagnostic"),
+    Step::WaitTextGone {
+        text: "Prompt  >",
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
     Step::TypeIntoField("failed diagnostic"),
     Step::WaitText {
-        text: "deterministic provider failure",
+        text: "deterministic provider",
         timeout: STREAM,
     },
-    Step::AssertText("→ failed"),
+    Step::AssertText("✗ "),
     // Too long for a small window, whose last line says so until its end
     // shows.
-    Step::Resize { rows: 11, cols: 40 },
+    Step::Resize { rows: 11, cols: 26 },
     Step::WaitText {
         text: "PgDn for",
         timeout: SETTLE,
@@ -149,8 +147,20 @@ const REFUSED_STEPS: &[Step] = &[
         text: "could not start the session",
         timeout: STREAM,
     },
-    // The daemon's reason names the folder.
-    Step::AssertText("missing:"),
+    // The path can wrap in the middle of a folder name.
+    Step::Custom(|harness| {
+        let list = harness
+            .screen()
+            .rows_text()
+            .iter()
+            .filter_map(|row| row.split_once('│').map(|(left, _)| left.trim()))
+            .collect::<String>();
+        ensure!(
+            list.contains("/missing:"),
+            "missing folder not named: {list}"
+        );
+        Ok(())
+    }),
     Step::Key(Key::Char('n')),
     // Only the form says this; the refusal on screen names the folder too.
     Step::WaitText {
@@ -160,7 +170,7 @@ const REFUSED_STEPS: &[Step] = &[
     Step::AssertText("/missing"),
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "Prompt  > keep this prompt",
+        text: "keep this prompt",
         timeout: SETTLE,
     },
     Step::AssertText("Tab no worktree"),
@@ -170,7 +180,7 @@ const REFUSED_STEPS: &[Step] = &[
     Step::Key(Key::Esc),
     Step::TypeIntoField("failed diagnostic"),
     Step::WaitText {
-        text: "→ failed",
+        text: "✗ ",
         timeout: SETTLE,
     },
     Step::Key(Key::Tab),
@@ -187,7 +197,7 @@ const REFUSED_STEPS: &[Step] = &[
     },
     Step::Key(Key::Enter),
     Step::WaitTextGone {
-        text: "Search  >",
+        text: "Esc",
         timeout: STREAM,
     },
     Step::WaitText {
@@ -220,7 +230,7 @@ pub(super) const STOPPED_SCENARIO: Scenario = Scenario::new(
 // answers what they ask.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run_stopped(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
-    const STOPPED: &str = "could not list sessions: rho daemon is not running";
+    const STOPPED: &str = "could not list sessions:";
 
     let home = IsolatedHome::new()?;
     write_daemon_config_in_mode(&home, "supervised")?;
@@ -252,7 +262,7 @@ pub(super) fn run_stopped(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let result = (|| -> Result<()> {
         harness.set_phase("launch");
         harness.wait_for_text("gpt-5.5", STARTUP)?;
-        for (prompted, listed) in [(false, "Search  >"), (true, "→ here")] {
+        for (prompted, listed) in [(false, "+ New"), (true, "Recent")] {
             if prompted {
                 harness.set_phase("prompt");
                 harness.submit_text("hello")?;
@@ -266,7 +276,7 @@ pub(super) fn run_stopped(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
             harness.wait_for_text(STOPPED, STREAM)?;
 
             harness.set_phase("open_while_stopped");
-            harness.inject_key(&Key::Esc)?;
+            harness.inject_key(&Key::Ctrl('t'))?;
             harness.wait_for_text_gone(STOPPED, SETTLE)?;
             harness.submit_text("/jobs")?;
             harness.wait_for_text(STOPPED, STREAM)?;
@@ -275,26 +285,26 @@ pub(super) fn run_stopped(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
                 "the list of sessions started the daemon"
             );
             if !prompted {
-                harness.inject_key(&Key::Esc)?;
+                harness.inject_key(&Key::Ctrl('t'))?;
                 harness.wait_for_text_gone(STOPPED, SETTLE)?;
             }
         }
 
         harness.set_phase("start_again");
         rho(&["run", "--detach", "fixture tool"])?;
-        harness.wait_for_text("needs you", STREAM)?;
+        harness.wait_for_text("Needs you", STREAM)?;
         // The list may have selected this TUI's session, had it come back
         // before the other opened; one opened now selects the other.
-        harness.inject_key(&Key::Esc)?;
-        harness.wait_for_text_gone("Search  >", SETTLE)?;
-        harness.submit_text("/jobs")?;
-        harness.wait_for_text("→ needs you", STREAM)?;
-        harness.inject_key(&Key::Tab)?;
-        harness.wait_for_text("y allow once", SETTLE)?;
-        harness.inject_key(&Key::Char('y'))?;
-        harness.wait_for_text_gone("needs you", STREAM)?;
         harness.inject_key(&Key::Ctrl('t'))?;
-        harness.wait_for_text_gone("Search  >", SETTLE)?;
+        harness.wait_for_text_gone("+ New", SETTLE)?;
+        harness.submit_text("/jobs")?;
+        harness.wait_for_text("Needs you", STREAM)?;
+        harness.inject_key(&Key::Tab)?;
+        harness.wait_for_text("y once", SETTLE)?;
+        harness.inject_key(&Key::Char('y'))?;
+        harness.wait_for_text_gone("Needs you", STREAM)?;
+        harness.inject_key(&Key::Ctrl('t'))?;
+        harness.wait_for_text_gone("+ New", SETTLE)?;
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "the TUI exited with code {code}");
         Ok(())

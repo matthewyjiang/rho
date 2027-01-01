@@ -35,6 +35,7 @@ impl App {
     /// Measure the current state. Pointer events use the last paint’s targets,
     /// not a new measurement of text that could have changed since.
     pub(super) fn frame_context(&mut self, area: Rect) -> FrameContext {
+        let area = self.window.columns(area).main;
         let width = area.width as usize;
         let height = area.height as usize;
         let composer = self.composer_frame(width, height);

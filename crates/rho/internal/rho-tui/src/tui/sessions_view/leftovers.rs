@@ -59,7 +59,6 @@ impl Leftover {
             Update::Saved { .. }
             | Update::SavedUnreadable(_)
             | Update::PullRequests(_)
-            | Update::Preview { .. }
             | Update::Changed
             | Update::Deleted(_) => return Self::default(),
         };
@@ -211,16 +210,22 @@ impl SessionsView {
     }
 }
 
-/// However the list closes, what it holds outlives it.
-impl Drop for SessionsView {
-    fn drop(&mut self) {
-        self.leave_dialog();
+impl SessionsView {
+    pub(super) fn leave_drafts(&mut self) {
         for (session, text) in self.drafts.drain() {
             self.outlet.leave(Leftover::message(session, text));
         }
         if let Some(new) = self.new_draft.take() {
             self.outlet.leave(Leftover::start(new));
         }
+    }
+}
+
+/// However the list closes, what it holds outlives it.
+impl Drop for SessionsView {
+    fn drop(&mut self) {
+        self.leave_dialog();
+        self.leave_drafts();
         // Closed first: a request that ends from here on sees that.
         self.arrived.close();
         while let Ok(update) = self.arrived.try_recv() {

@@ -12,7 +12,7 @@ use super::{
     super::{nodes::tests::job, Scope, SessionsView},
     Letters,
 };
-use crate::tui::{overlay_panel::PanelBody, request_focus::KEY_HOLD};
+use crate::tui::request_focus::KEY_HOLD;
 use rho_daemon_link::daemon_client::Daemon;
 
 /// The list with one session, where the bot asks for work that is `task`.
@@ -46,7 +46,7 @@ fn asking_for(task: &str) -> SessionsView {
 async fn the_bots_chat_is_only_opened_and_answered() {
     let mut view = asking_for("    Fix it");
     let mut opens_dialog = |is_bot_chat: bool| {
-        view.nodes[0].bot_chat = is_bot_chat;
+        view.nodes[0].talk = is_bot_chat.then_some(super::super::nodes::Talk::Chat);
         [KeyCode::Char('r'), KeyCode::Char('n'), KeyCode::Delete].map(|code| {
             view.act_key(KeyEvent::new(code, KeyModifiers::NONE));
             view.dialog.take().is_some()
@@ -68,7 +68,7 @@ async fn work_is_allowed_only_where_all_of_its_task_shows() {
         let mut view = asking_for(task);
         if is_drawn {
             let long_ago = Instant::now() - KEY_HOLD * 2;
-            view.frame(Rect::new(0, 0, 100, 24), long_ago);
+            view.list_frame(Rect::new(0, 0, 31, 20), long_ago);
         }
         view.act_key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
         view.answered.len()

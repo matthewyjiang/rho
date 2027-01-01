@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::Rect;
 
 use super::{
     composer_pointer::{ComposerChoice, ComposerHit},
@@ -25,6 +25,7 @@ use super::{
 #[derive(Clone)]
 pub(super) enum PointerMap {
     Session(Arc<SessionHits>),
+    Sessions(Arc<super::sessions_view::DockHits>),
     Setup {
         body: Rect,
         copy: Option<Arc<CopyHit>>,
@@ -35,6 +36,8 @@ pub(super) enum PointerMap {
 }
 
 pub(super) struct SessionHits {
+    pub(super) screen: Rect,
+    pub(super) left: Option<super::sessions_view::DockHits>,
     pub(super) area: Rect,
     pub(super) layout: ScreenLayout,
     pub(super) settings: HistoryRenderSettings,
@@ -59,43 +62,12 @@ impl PointerMap {
             Self::Setup { body, copy } => {
                 copy.as_ref()?.text_at(*body, /*start*/ 0, column, row)
             }
-            Self::Picker(_) | Self::Panel(_) | Self::Side(_) => None,
+            Self::Sessions(_) | Self::Picker(_) | Self::Panel(_) | Self::Side(_) => None,
         }
     }
 }
 
-/// Targets are recorded in paint order, so the last one covering a cell wins.
-#[derive(Clone, Debug)]
-pub(super) struct Hits<T>(Vec<(Rect, T)>);
-
-impl<T> Default for Hits<T> {
-    fn default() -> Self {
-        Self(Vec::new())
-    }
-}
-
-impl<T> Hits<T> {
-    pub(super) fn push_row(&mut self, area: Rect, row: usize, target: T) {
-        if row < usize::from(area.height) {
-            self.push(
-                Rect::new(area.x, area.y + row as u16, area.width, 1),
-                target,
-            );
-        }
-    }
-
-    pub(super) fn push(&mut self, area: Rect, target: T) {
-        self.0.push((area, target));
-    }
-
-    pub(super) fn at(&self, position: Position) -> Option<&T> {
-        self.0
-            .iter()
-            .rev()
-            .find(|(area, _)| area.contains(position))
-            .map(|(_, target)| target)
-    }
-}
+pub(super) use rho_tui_parts::Hits;
 
 #[derive(Default)]
 pub(super) struct HistoryHits {

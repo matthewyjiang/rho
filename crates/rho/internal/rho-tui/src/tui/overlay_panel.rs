@@ -45,7 +45,6 @@ pub(super) struct OverlayPanelFrame {
     pub(super) cursor: Option<Position>,
     /// Targets in panel-body coordinates, before scrolling.
     pub(super) copy_hits: Vec<CopyHit>,
-    pub(super) rows: super::pointer_map::Hits<String>,
     body: Rect,
     /// Rows pinned under the scrolled body, outside its scroll and scrollbar.
     pinned: Rect,
@@ -58,26 +57,6 @@ pub(super) struct OverlayPanelFrame {
 }
 
 impl OverlayPanelFrame {
-    /// A frame a panel drew whole, borders and all ([`PanelBody::frame`]).
-    /// It has no body for the shared pointer code to scroll or select in.
-    pub(super) fn whole(outer: Rect, lines: Vec<Line<'static>>, cursor: Option<Position>) -> Self {
-        let none = Rect::new(outer.x, outer.y, 0, 0);
-        Self {
-            outer,
-            lines,
-            cursor,
-            copy_hits: Vec::new(),
-            rows: Default::default(),
-            body: none,
-            pinned: none,
-            scroll: 0,
-            body_len: 0,
-            first_line: 0,
-            body_lines: Vec::new(),
-            scrollbar: None,
-        }
-    }
-
     pub(super) fn body(&self) -> Rect {
         self.body
     }
@@ -237,7 +216,6 @@ pub(super) fn render_overlay_panel(
         outer: layout.outer,
         lines,
         copy_hits: Vec::new(),
-        rows: Default::default(),
         body: Rect::new(track.x, track.y, content_width as u16, track.height),
         pinned: Rect::new(
             track.x,
@@ -291,12 +269,6 @@ pub(super) trait PanelBody {
     fn footer(&self, width: usize) -> Cow<'_, str>;
     /// Every body row at `width`, which already reserves the scrollbar column.
     fn body_lines(&self, width: usize, now: std::time::Instant) -> Vec<Line<'static>>;
-    /// The whole panel at `area`, for one that lays out its own frame rather
-    /// than one scrolling body. Such a panel scrolls itself, and takes the
-    /// pointer in [`Self::handle_mouse`].
-    fn frame(&self, _area: Rect, _now: std::time::Instant) -> Option<OverlayPanelFrame> {
-        None
-    }
     /// Plain text for the copy key; `None` when there is nothing to copy.
     fn copy_text(&self) -> Option<String> {
         None
@@ -317,17 +289,6 @@ pub(super) trait PanelBody {
     fn handle_key(&mut self, _key: crossterm::event::KeyEvent) -> PanelKeyOutcome {
         PanelKeyOutcome::Unhandled
     }
-    /// Pointer input at a cell of the screen, checked before the shared
-    /// scrolling and selecting.
-    fn handle_mouse(
-        &mut self,
-        _kind: crossterm::event::MouseEventKind,
-        _at: Position,
-        _row: Option<&str>,
-        _now: std::time::Instant,
-    ) -> PanelMouseOutcome {
-        PanelMouseOutcome::Unhandled
-    }
     /// Runs after the panel left the composer, which is plain input by
     /// then. Override to drop background work or restore a parent view.
     fn close(self: Box<Self>, _app: &mut super::App) {}
@@ -343,24 +304,12 @@ pub(super) enum PanelKeyOutcome {
     Close,
 }
 
-/// What a panel did with the pointer in [`PanelBody::handle_mouse`].
-pub(super) enum PanelMouseOutcome {
-    Handled,
-    /// Fall through to the shared scrolling and selecting.
-    Unhandled,
-    /// The panel is done: close it.
-    Close,
-}
-
 /// The panel's frame at `area`, body wrapped with the scrollbar column reserved.
 pub(super) fn panel_frame(
     panel: &dyn PanelBody,
     area: Rect,
     now: std::time::Instant,
 ) -> OverlayPanelFrame {
-    if let Some(frame) = panel.frame(area, now) {
-        return frame;
-    }
     let width = overlay_panel_body_width(area);
     render_overlay_panel(
         panel.title(),

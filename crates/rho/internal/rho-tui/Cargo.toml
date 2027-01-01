@@ -7,6 +7,7 @@ license = "MIT AND Apache-2.0"
 publish = false
 
 [dependencies]
+rho-tui-parts = { path = "../rho-tui-parts" }
 rho-atomic-file = { path = "../rho-atomic-file" }
 rho-bot = { path = "../rho-bot" }
 rho-daemon-link = { path = "../rho-daemon-link" }

@@ -149,17 +149,17 @@ const STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::WaitText {
-        text: "resume delete target",
+        text: "Fixture session title",
         timeout: SETTLE,
     },
     Step::AssertTextGone("foreign workspace target"),
     Step::Phase("filter_with_a_d"),
     Step::TypeIntoField("delete target"),
     Step::WaitText {
-        text: "Search  > delete target",
+        text: "/ delete target",
         timeout: SETTLE,
     },
-    Step::AssertText("resume delete target"),
+    Step::AssertText("Fixture session title"),
     Step::Phase("cancel_delete"),
     Step::Key(Key::Delete),
     Step::WaitText {
@@ -171,7 +171,7 @@ const STEPS: &[Step] = &[
         text: "Enter delete",
         timeout: SETTLE,
     },
-    Step::AssertText("resume delete target"),
+    Step::AssertText("Fixture session title"),
     Step::Phase("confirm_delete"),
     Step::Key(Key::Delete),
     Step::WaitText {
@@ -188,7 +188,7 @@ const STEPS: &[Step] = &[
         text: "no sessions",
         timeout: SETTLE,
     },
-    Step::Key(Key::Esc),
+    Step::Key(Key::Ctrl('t')),
     Step::WaitTextGone {
         text: "Sessions · ",
         timeout: SETTLE,
@@ -196,7 +196,7 @@ const STEPS: &[Step] = &[
     Step::Phase("every_folders_sessions"),
     Step::SubmitText("/sessions"),
     Step::WaitText {
-        text: "Fix the foreign workspace target",
+        text: "Fix the foreign",
         timeout: SETTLE,
     },
     Step::AssertTextGone("misplaced foreign"),

@@ -74,7 +74,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_text("gpt-5.5", STARTUP)?;
         harness.submit_text("/jobs")?;
         harness.wait_for_text("no sessions", SETTLE)?;
-        harness.inject_key(&Key::Esc)?;
+        harness.inject_key(&Key::Ctrl('t'))?;
         harness.wait_for_text_gone("no sessions", SETTLE)?;
 
         harness.set_phase("settings_before_the_first_prompt");
@@ -98,14 +98,14 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         );
         // The one listed is the session the prompt opened, on the chosen model.
         harness.submit_text("/jobs")?;
-        harness.wait_for_text("→ here", STREAM)?;
+        harness.wait_for_text("Recent", STREAM)?;
         harness.type_into_field("grok-4.6")?;
         harness.wait_for_screen("the session, found by its model", SETTLE, |screen| {
             let text = screen.contents();
-            text.contains("Search  > grok-4.6") && text.contains("→ here")
+            text.contains("/ grok-4.6") && text.contains("Recent")
         })?;
         harness.inject_key(&Key::Ctrl('t'))?;
-        harness.wait_for_text_gone("→ here", SETTLE)?;
+        harness.wait_for_text_gone("+ New", SETTLE)?;
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "the prompted session exited with code {code}");
         harness.assert_raw_contains(b"rho --resume ")?;

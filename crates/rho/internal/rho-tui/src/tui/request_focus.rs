@@ -337,6 +337,10 @@ impl App {
     /// must follow, also one drawn just before the pause ended.
     pub(super) fn request_awaits_keys(&self) -> bool {
         self.request_band_visible()
+            && !matches!(
+                self.input_ui.pointer_map(),
+                Some(super::pointer_map::PointerMap::Sessions(_))
+            )
             && self.input_ui.request_on_screen()
             && matches!(self.input_ui.request_focus().hold, KeyHold::Until(_))
     }
@@ -362,7 +366,7 @@ impl App {
         // and so does a first Ctrl+C.
         self.flush_pending_paste_burst();
         self.ctrl_c_streak = 0;
-        let interrupted = if self.sessions_view_open() {
+        let interrupted = if matches!(self.window.focused(), super::host_view::View::Sessions(_)) {
             Interrupted::Sessions
         } else if self.take_panel().is_some() || self.chat.focus.searching() {
             Interrupted::Other
@@ -397,7 +401,7 @@ impl App {
         }
         if beside.is_some() {
             // `/side` comes back once the list of sessions closes.
-            if self.sessions_view_open() {
+            if matches!(self.window.focused(), super::host_view::View::Sessions(_)) {
                 self.input_ui.request_focus_mut().interrupted = interrupted;
             }
             return beside;
