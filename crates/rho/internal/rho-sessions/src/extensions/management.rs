@@ -93,6 +93,10 @@ fn wire_entry(entry: Entry) -> ExtensionEntry {
         Status::NeedsApproval => ExtensionStatus::NeedsApproval,
         Status::Changed => ExtensionStatus::Changed,
         Status::CodeChanged => ExtensionStatus::CodeChanged,
+        Status::MissingGuard => ExtensionStatus::Invalid {
+            error: "guard file is missing".into(),
+            has_grant: true,
+        },
         Status::Invalid(error) | Status::Interrupted(error) => ExtensionStatus::Invalid {
             error,
             has_grant: entry.grant.is_file(),

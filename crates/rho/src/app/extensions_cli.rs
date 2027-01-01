@@ -109,7 +109,9 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
             let entry = find(id)?;
             overview(&mut out, &entry)?;
             match &entry.status {
-                Status::Invalid(_) | Status::Interrupted(_) => anyhow::bail!("invalid extension"),
+                Status::Invalid(_) | Status::Interrupted(_) | Status::MissingGuard => {
+                    anyhow::bail!("invalid extension")
+                }
                 Status::CodeChanged => writeln!(out, "Code changed, permissions unchanged")?,
                 Status::PermissionsChanged { runs, writes } => {
                     writeln!(

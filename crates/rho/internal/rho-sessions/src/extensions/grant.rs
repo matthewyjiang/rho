@@ -15,6 +15,7 @@ pub(super) struct Grant {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Status {
     Invalid(String),
+    MissingGuard,
     /// The original copy is in the update staging directory, not installed.
     Interrupted(String),
     Disabled,

@@ -246,9 +246,15 @@ fn review(previous: Previous<'_>, definition: &ExtensionDefinition) -> Vec<Permi
         row("Can write to", &definition.writes, writes),
     ];
     if definition.guard || old_guard == Some(true) {
-        let answer = |yes| if yes { "yes" } else { "no" };
+        let answer = |yes| {
+            if yes {
+                rho_sessions::extensions::GUARD_ACTION
+            } else {
+                "no"
+            }
+        };
         rows.push(Permission {
-            label: "Command guard",
+            label: "Checks commands",
             value: answer(definition.guard).into(),
             previous: old_guard
                 .filter(|v| *v != definition.guard)
@@ -278,9 +284,11 @@ pub(super) fn confirmation(
         _ => {}
     }
     if !definition.runs.is_empty() {
+        lines.push(String::new());
         lines.push(WARNING.into());
     }
     if definition.guard {
+        lines.push(String::new());
         lines.push(rho_sessions::extensions::GUARD_SCOPE.into());
     }
     let (title, options) = if matches!(status, Status::Disabled) {

@@ -10,6 +10,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 
+const TRAIN: &str = r#"fixture tools call {"tool":"process","arguments":{"action":"start","command":"python train.py --device cuda"}}"#;
 const FILE: &str = ".rho/extensions/build.star";
 const SCRIPT: &str = r#"extension(api="experimental-1", name="Build", version="0.1.0", description="Summarize build failures", runs=["cargo"])
 def guard_command(cmd):
@@ -26,6 +27,16 @@ fn setup(home: &IsolatedHome) -> Result<()> {
     fs::write(
         dir.join("rtk.star"),
         r#"extension(api="experimental-1",name="RTK",version="0.1.0",runs=["rtk"])"#,
+    )?;
+    Ok(())
+}
+
+fn remove_guard(harness: &mut PtyHarness) -> Result<()> {
+    fs::remove_file(
+        harness
+            .working_directory()
+            .context("missing workspace")?
+            .join(FILE),
     )?;
     Ok(())
 }
@@ -96,14 +107,34 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             timeout: SETTLE,
         },
         Step::Phase("gpu-approval"),
-        Step::SubmitText(r#"fixture tools call {"tool":"process","arguments":{"action":"start","command":"python train.py --device cuda"}}"#),
-        Step::WaitText {text:"Training takes the lab GPU. Is it free?",timeout:SETTLE},
-        Step::WaitText {text:"Enter confirm",timeout:SETTLE},
+        Step::SubmitText(TRAIN),
+        Step::WaitText {
+            text: "build: Training takes the lab GPU. Is it free?",
+            timeout: SETTLE,
+        },
+        Step::WaitText {
+            text: "Enter confirm",
+            timeout: SETTLE,
+        },
         Step::AssertText("Allow for session"),
         Step::AssertText("→ Deny"),
         Step::Phase("deny-training"),
         Step::Key(Key::Enter),
-        Step::WaitText {text:"Type a message",timeout:SETTLE},
+        Step::WaitText {
+            text: "Type a message",
+            timeout: SETTLE,
+        },
+        Step::Phase("missing-guard"),
+        Step::Custom(remove_guard),
+        Step::SubmitText(TRAIN),
+        Step::WaitText {
+            text: "project/build is missing",
+            timeout: SETTLE,
+        },
+        Step::WaitText {
+            text: "Type a message",
+            timeout: SETTLE,
+        },
         Step::Custom(edit),
         Step::Phase("changed"),
         Step::SubmitText("/extensions"),

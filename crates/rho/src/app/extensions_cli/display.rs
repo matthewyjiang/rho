@@ -1,5 +1,5 @@
 use rho_protocol::ExtensionReview;
-use rho_sessions::extensions::{permission_list, Entry, Status};
+use rho_sessions::extensions::{permission_list, Entry, Status, GUARD_ACTION, GUARD_SCOPE};
 use std::{
     io::{self, Write},
     path::Path,
@@ -34,7 +34,7 @@ pub(super) fn path_text(path: &Path) -> String {
 
 pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
     let status = match entry.status {
-        Status::Invalid(_) | Status::Interrupted(_) => "invalid",
+        Status::Invalid(_) | Status::Interrupted(_) | Status::MissingGuard => "invalid",
         Status::Enabled => "enabled",
         Status::Disabled => "disabled",
         Status::NeedsApproval => "needs approval again",
@@ -60,18 +60,17 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
         if !script.description.is_empty() {
             writeln!(out, "  Description: {}", script.description.escape_debug())?;
         }
-        if script.guard {
-            writeln!(
-                out,
-                "  Command guard: yes\n  {}",
-                rho_sessions::extensions::GUARD_SCOPE
-            )?;
-        }
         writeln!(out, "  Can run: {}", permission_list(&script.runs))?;
-        if !script.runs.is_empty() {
-            writeln!(out, "  {PROGRAM_WARNING}")?;
-        }
         writeln!(out, "  Can write to: {}", permission_list(&script.writes))?;
+        if script.guard {
+            writeln!(out, "  Checks commands: {GUARD_ACTION}")?;
+        }
+        if !script.runs.is_empty() {
+            writeln!(out, "\n  {PROGRAM_WARNING}")?;
+        }
+        if script.guard {
+            writeln!(out, "\n  {GUARD_SCOPE}")?;
+        }
     }
     if let Some(settings) = &entry.settings {
         writeln!(out, "  Settings: {}", path_text(&settings.path))?;
@@ -101,6 +100,9 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
             "  Not yet supported: {}",
             permission_list(&entry.pending)
         )?;
+    }
+    if entry.status == Status::MissingGuard {
+        writeln!(out, "  Error: guard file is missing")?;
     }
     if let Status::Invalid(error) | Status::Interrupted(error) = &entry.status {
         writeln!(out, "  Error: {}", error.escape_debug())?;
@@ -144,20 +146,6 @@ pub(super) fn review(
     }) {
         writeln!(out, "  Permissions unchanged")?;
     }
-    if current.guard {
-        let before = if old.is_some_and(|d| !d.guard) {
-            " (was: no)"
-        } else {
-            ""
-        };
-        writeln!(
-            out,
-            "  Command guard: yes{before}\n  {}",
-            rho_sessions::extensions::GUARD_SCOPE
-        )?;
-    } else if old.is_some_and(|d| d.guard) {
-        writeln!(out, "  Command guard: no (was: yes)")?;
-    }
     for (label, values, previous) in [
         ("Can run", &current.runs, old.map(|d| &d.runs)),
         ("Can write to", &current.writes, old.map(|d| &d.writes)),
@@ -168,9 +156,22 @@ pub(super) fn review(
         }
         writeln!(out)?;
     }
+    if current.guard {
+        let before = if old.is_some_and(|d| !d.guard) {
+            " (was: no)"
+        } else {
+            ""
+        };
+        writeln!(out, "  Checks commands: {GUARD_ACTION}{before}")?;
+    } else if old.is_some_and(|d| d.guard) {
+        writeln!(out, "  Checks commands: no (was: {GUARD_ACTION})")?;
+    }
     if let Some(update) = &preview.update {
-        if update.enabled && !current.runs.is_empty() {
-            writeln!(out, "  {PROGRAM_WARNING}")?;
+        if !current.runs.is_empty() {
+            writeln!(out, "\n  {PROGRAM_WARNING}")?;
+        }
+        if current.guard {
+            writeln!(out, "\n  {GUARD_SCOPE}")?;
         }
         writeln!(
             out,

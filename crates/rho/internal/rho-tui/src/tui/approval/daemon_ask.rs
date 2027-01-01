@@ -33,7 +33,6 @@ impl ApprovalPrompt {
                     primary: ask.reason.lines().map(sanitize_controls).collect(),
                     ..ApprovalDetails::default()
                 },
-                reason: String::new(),
                 offer: Offer::Bot { allow },
             };
         }
@@ -56,16 +55,13 @@ impl ApprovalPrompt {
             Operation::AgentTool { .. } => title_doing(actor, "use a tool"),
             operation => title(actor, kind(operation)),
         };
+        let mut details = details(&ask.operation);
+        details
+            .primary
+            .splice(0..0, ask.reason.trim().lines().map(sanitize_controls));
         Self {
             title,
-            details: details(&ask.operation),
-            reason: ask
-                .reason
-                .trim()
-                .lines()
-                .map(sanitize_controls)
-                .collect::<Vec<_>>()
-                .join("\n"),
+            details,
             offer: Offer::Capability,
         }
     }

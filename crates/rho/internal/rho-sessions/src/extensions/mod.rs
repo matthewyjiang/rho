@@ -34,7 +34,8 @@ use std::{
     time::Instant,
 };
 
-pub const GUARD_SCOPE: &str = "Guards Rho's bash, PowerShell, and process start, not other tools or runtimes. Checks command text only; if it fails or changes, it blocks those commands.";
+pub const GUARD_SCOPE: &str = "Covers Rho's bash, PowerShell, and process start command text only; if it fails or changes, it blocks them.";
+pub const GUARD_ACTION: &str = "can stop them or ask you";
 
 pub(crate) static AUTHORING_SKILL: LazyLock<String> = LazyLock::new(|| {
     let (_, reference) = include_str!("../../../../../../docs/integrations/extensions.md")
@@ -261,7 +262,7 @@ impl Completion {
                 Ok(reply) => reply,
                 Err(error) => return Some(pin.source.failed(&self.input, error)),
             };
-            let id = pin.source.entry.id.escape_debug();
+            let id = pin.source.entry.name().escape_debug();
             let plain = |reason: &str| {
                 rho_other_agents::control_chars::escape_controls(
                     &self.input.secrets.filter_str(reason),
@@ -276,8 +277,9 @@ impl Completion {
                         plain(&reason)
                     )))
                 }
-                Some(Guard::Ask(reason)) => asks.push(format!("Guard {id}: {}", plain(&reason))),
+                Some(Guard::Ask(reason)) => asks.push(format!("{id}: {}", plain(&reason))),
             }
+            key.update(pin.source.entry.id.as_bytes());
             key.update(digest);
             key.update(
                 serde_json::to_vec(&pin.script.settings).expect("serializable extension settings"),
@@ -293,6 +295,11 @@ impl Completion {
 impl Source {
     fn failed(&self, input: &Invocation, error: anyhow::Error) -> CommandRestriction {
         let id = self.entry.id.escape_debug();
+        if matches!(self.entry.status, Status::Invalid(_)) && !self.entry.path.exists() {
+            return CommandRestriction::Stop(format!(
+                "Command not run: guard {id} is missing. Turn it off in /extensions, then retry."
+            ));
+        }
         let detail = error.to_string();
         let detail = input.secrets.filter_str(&detail);
         CommandRestriction::Stop(format!("Command not run: guard {id} failed ({}). Open /extensions to review or turn it off, then retry.",detail.escape_debug()))
@@ -324,6 +331,10 @@ impl CommandHooks for Extensions {
             for source in files {
                 if completion.input.command.guard_only && source.entry.guard.is_none() {
                     continue;
+                }
+                if source.entry.status == Status::MissingGuard {
+                    let id = source.entry.id.escape_debug();
+                    return completion.plan(Some(CommandRestriction::Stop(format!("Command not run: guard {id} is missing. Turn it off in /extensions, then retry."))));
                 }
                 let file = source.clone();
                 let input = completion.input.clone();

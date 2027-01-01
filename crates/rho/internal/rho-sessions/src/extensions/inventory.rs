@@ -422,11 +422,7 @@ impl Roots {
                 }
                 let id = format!("{}/{name}", scope.prefix());
                 let entry = entries.entry(id).or_insert_with(|| {
-                    location.entry(
-                        &name,
-                        root.join(&name),
-                        Status::Invalid("guard file is missing".into()),
-                    )
+                    location.entry(&name, root.join(&name), Status::MissingGuard)
                 });
                 entry.guard = Some(digest);
             }

@@ -431,10 +431,7 @@ async fn guard_asks_a_person_before_launch_in_auto_and_delegated_bypass() {
         let Ask::Approval(approval) = request.ask else {
             panic!("expected approval")
         };
-        assert_eq!(
-            approval.reason.lines().next(),
-            Some("Guard user/lab: Shared GPU")
-        );
+        assert_eq!(approval.reason.lines().next(), Some("lab: Shared GPU"));
         assert_eq!(request.subagent.is_some(), delegated);
         assert!(!sandbox.workspace.join("ran").exists());
         answer(

@@ -118,7 +118,7 @@ impl ApprovalHandler for Review {
         assert_eq!(execution.requested_command(), Some("printf original"));
         assert_eq!(
             request.reason().lines().next(),
-            Some("Guard user/demo: Review final command")
+            Some("demo: Review final command")
         );
         fs::write(
             &self.0,
@@ -789,10 +789,6 @@ async fn session_answers_cover_only_the_same_asking_guards() {
     assert_eq!(fs::read_to_string(home.join("ran")).unwrap(), "xxxx");
     assert_eq!(
         *person.0.lock().unwrap(),
-        [
-            "Guard user/demo: First",
-            "Guard user/demo: First",
-            "Guard user/demo: First\nGuard user/lab: Second"
-        ]
+        ["demo: First", "demo: First", "demo: First\nlab: Second"]
     );
 }

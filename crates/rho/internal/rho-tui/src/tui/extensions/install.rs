@@ -327,13 +327,13 @@ fn review_details(
             definition,
             pages::Previous::Installed(old),
         ));
+        if !definition.runs.is_empty() {
+            blocks.push(DetailBlock::Warning(pages::WARNING.into()));
+        }
         if definition.guard {
             blocks.push(DetailBlock::Warning(
                 rho_sessions::extensions::GUARD_SCOPE.into(),
             ));
-        }
-        if update.enabled && !definition.runs.is_empty() {
-            blocks.push(DetailBlock::Warning(pages::WARNING.into()));
         }
         blocks.push(DetailBlock::Paragraph(
             if update.enabled {
