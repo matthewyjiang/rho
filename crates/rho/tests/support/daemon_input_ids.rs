@@ -4,10 +4,12 @@
 //! answer that echoes a push's fingerprint reaches only the request that
 //! push showed.
 
+use std::fs;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     AskFingerprint, Client, DaemonFeature, ErrorCode, InputAnswer, InputRequestId,
-    SessionAnswerParams, SessionAnswerQuery, SessionEvent, SessionId,
+    SessionAnswerParams, SessionAnswerQuery, SessionEvent, SessionId, TurnOutcome,
 };
 
 use super::sessions::{
@@ -33,6 +35,14 @@ enum LetGo {
     Restart,
 }
 
+fn questionnaire(question: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": format!("ask-{question}"),
+        "name": "questionnaire",
+        "arguments": {"questions": [{"id": "go", "question": question, "choices": ["Yes", "No"]}]},
+    })
+}
+
 /// Prompts `session` to ask `question`, with the same question id and
 /// choices every time, so an answer to one fits any of them; returns the
 /// request's id once it opens.
@@ -45,11 +55,7 @@ async fn ask(
     // Attached only until the request opens: a client that follows the
     // session would keep it loaded.
     let (mut follower, _) = Follower::attach(sandbox, session, Vec::new(), None).await;
-    let call = serde_json::json!({
-        "id": format!("ask-{question}"),
-        "name": "questionnaire",
-        "arguments": {"questions": [{"id": "go", "question": question, "choices": ["Yes", "No"]}]},
-    });
+    let call = questionnaire(question);
     sandbox.prompt_tool_call(client, session, &call).await;
     follower
         .read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
@@ -137,4 +143,67 @@ async fn an_old_input_id_never_answers_a_later_request() {
             sandbox.isolated.daemon_log()
         );
     }
+}
+
+// Covers: a failed job write followed by a crash must not give a later
+// question the id a client saw before the crash.
+// Owner: daemon input requests.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_save_never_exposes_an_id_that_reopening_reuses() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho(MODE), &[]).await;
+    let session = sandbox.new_session(&client).await;
+    let first = ask(&sandbox, &client, &session, "Dry run?").await;
+    answer(&client, &session, first, yes()).await.unwrap();
+    let job = settled_job(&sandbox, &client, &session).await;
+    let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+
+    // Refuse atomic replacements even as root, including every later save
+    // that could repair the mark before the process exits.
+    let jobs = sandbox.isolated.rho_home().join("daemon/jobs");
+    let name = format!("{}.json", job.id.as_str());
+    let saved = jobs.with_file_name("saved-jobs");
+    fs::rename(&jobs, &saved).unwrap();
+    fs::write(&jobs, []).unwrap();
+    let record = || fs::read(saved.join(&name)).unwrap();
+    let before = record();
+    let job: serde_json::Value = serde_json::from_slice(&before).unwrap();
+    let next = InputRequestId(first.0 + 1);
+    assert_eq!(job["next_input_request"], next.0);
+
+    sandbox
+        .prompt_tool_call(&client, &session, &questionnaire("Staging?"))
+        .await;
+    follower
+        .read_until(|event| {
+            matches!(
+                event,
+                SessionEvent::InputRequested { .. } | SessionEvent::TurnEnded { .. }
+            )
+        })
+        .await;
+    let published = match &follower.events.last().unwrap().1 {
+        SessionEvent::InputRequested { request } => Some(request.id),
+        SessionEvent::TurnEnded {
+            outcome: TurnOutcome::Failed { error },
+            ..
+        } => {
+            eprintln!("request failed: {}", error.message);
+            settled_job(&sandbox, &client, &session).await;
+            None
+        }
+        event => panic!("unexpected end: {event:?}"),
+    };
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let log = sandbox.isolated.daemon_log();
+    assert!(log.lines().any(|line| line.contains(&name) && line.contains("could not save a record")), "{log}");
+    assert_eq!(record(), before);
+    fs::remove_file(&jobs).unwrap();
+    fs::rename(&saved, &jobs).unwrap();
+
+    let client = sandbox.start_daemon(MODE).await;
+    let reopened = ask(&sandbox, &client, &session, "Production?").await;
+    answer(&client, &session, reopened, yes()).await.unwrap();
+    assert_eq!((published, reopened), (None, next));
 }
