@@ -825,7 +825,7 @@ fn bare_provider_requires_a_choice_from_the_requested_list() {
                 let error =
                     apply_overrides(&mut cfg, &cli, &MemoryCredentialStore::default()).unwrap_err();
                 let choices = error.downcast_ref::<super::ModelChoices>().unwrap();
-                assert_eq!(choices.provider, to);
+                assert_eq!(choices.provider.name, to);
                 if to == "openai" {
                     assert_eq!(choices.models, ["a-first", "vendor/other"]);
                 }

@@ -464,7 +464,7 @@ struct PreparedStartup {
     config: rho_sessions::config::Config,
     config_repository: ConfigRepository,
     first_run: Option<SetupEntry>,
-    discovered_provider: Option<String>,
+    discovered_provider: Option<&'static str>,
     cwd: std::path::PathBuf,
     automation_prompt: Option<String>,
     output_file: Option<std::path::PathBuf>,
@@ -568,6 +568,7 @@ async fn prepare_startup(mut cli: Cli) -> anyhow::Result<Option<PreparedStartup>
             Err(error)
                 if error.is::<cli_config::ModelChoices>()
                     && cli.opens_terminal()
+                    && cli.prompt.is_none()
                     && rho_sessions::stdio::stdin_is_foreground_terminal()
                     && io::stdout().is_terminal() =>
             {
@@ -580,14 +581,14 @@ async fn prepare_startup(mut cli: Cli) -> anyhow::Result<Option<PreparedStartup>
                         ..Default::default()
                     })
                     .collect();
-                let title = format!("Choose a model from {}.", choices.provider);
+                let title = format!("Choose a model from {}", choices.provider.display_name);
                 let Some(index) = rho_tui::pick_config(&title, rows, /*selected*/ 0).await? else {
                     return Ok(None);
                 };
                 cli.model = Some(choices.models[index].clone());
                 let discovered = match &provider_refresh {
                     settlement::ProviderRefreshStatus::Attempted { provider } => {
-                        (provider == &choices.provider).then_some(choices.provider)
+                        (provider == choices.provider.name).then_some(choices.provider.name)
                     }
                     settlement::ProviderRefreshStatus::NotAttempted => None,
                 };
@@ -719,7 +720,7 @@ struct InteractiveStartup<'a> {
     config: rho_sessions::config::Config,
     config_repository: ConfigRepository,
     first_run: Option<SetupEntry>,
-    discovered_provider: Option<String>,
+    discovered_provider: Option<&'static str>,
     cwd: std::path::PathBuf,
     bound_agent: rho_sessions::app::agent_binding::BoundAgent,
     bound_reasoning_source: rho_providers::model::ReasoningRequestSource,
@@ -737,7 +738,7 @@ async fn run_interactive_startup(startup: InteractiveStartup<'_>) -> anyhow::Res
     // Skip only a duplicate fetch. On cache hits the normal background
     // refresh can still pick up an address change under the same name.
     if let Some(provider) = startup.discovered_provider {
-        background_hosts.take_discovery_host(&provider);
+        background_hosts.take_discovery_host(provider);
     }
     let pending_custom_models = cli_config::spawn_custom_provider_models_refresh(
         background_hosts,

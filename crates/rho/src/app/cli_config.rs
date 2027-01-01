@@ -524,7 +524,7 @@ fn cli_auth_profile(cli: &Cli) -> anyhow::Result<Option<&'static provider::Provi
 
 #[derive(Debug)]
 pub(super) struct ModelChoices {
-    pub(super) provider: String,
+    pub(super) provider: &'static provider::ProviderDescriptor,
     pub(super) models: Vec<String>,
 }
 
@@ -534,7 +534,7 @@ impl std::fmt::Display for ModelChoices {
         write!(
             f,
             "{} needs a model; add --model MODEL, such as {examples}",
-            self.provider
+            self.provider.name
         )
     }
 }
@@ -585,7 +585,7 @@ fn apply_provider_override(
                     .collect();
             anyhow::ensure!(!models.is_empty(), "{provider} lists no usable model names");
             return Err(ModelChoices {
-                provider: provider.to_owned(),
+                provider: profile.provider,
                 models,
             }
             .into());
