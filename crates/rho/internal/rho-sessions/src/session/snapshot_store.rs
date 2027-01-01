@@ -541,13 +541,9 @@ impl Session {
             } else {
                 continue;
             };
-            match &mut node.transition {
-                StoredStateTransition::Snapshot { snapshot }
-                | StoredStateTransition::SnapshotRefs { snapshot, .. } => {
-                    for &(key, value) in entries {
-                        **snapshot = snapshot.as_ref().clone().with_metadata(key, value);
-                    }
-                }
+            let snapshot = match &mut node.transition {
+                StoredStateTransition::Snapshot { snapshot } => Some(snapshot.as_mut()),
+                StoredStateTransition::SnapshotRefs(checkpoint) => Some(&mut checkpoint.snapshot),
                 StoredStateTransition::SnapshotDelta { delta } => {
                     let Some(StoredStateTransition::SnapshotDelta { delta: original }) =
                         tree.node(&node.id).map(|stored| stored.transition())
@@ -555,7 +551,15 @@ impl Session {
                         anyhow::bail!("session changed while saving child settings");
                     };
                     delta.replace_metadata(original, entries);
+                    None
                 }
+            };
+            if let Some(snapshot) = snapshot {
+                let mut changed = snapshot.clone();
+                for &(key, value) in entries {
+                    changed = changed.with_metadata(key, value);
+                }
+                *snapshot = changed;
             }
             let mut record = serde_json::to_vec(&SessionEntry::Node { node })?;
             record.push(b'\n');

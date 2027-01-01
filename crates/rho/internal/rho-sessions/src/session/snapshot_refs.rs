@@ -12,6 +12,15 @@ use super::{
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Checkpoint {
+    pub(super) snapshot: SessionSnapshot,
+    pub(super) history_len: usize,
+    pub(super) runs: Vec<HistoryRun>,
+    #[serde(skip)]
+    pub(super) resolved: Option<SessionSnapshot>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct HistoryRun {
     at: usize,
     source: NodeId,
@@ -127,10 +136,10 @@ impl SessionTree {
                     id = node.parent_id().expect("delta has a parent");
                 }
                 StoredStateTransition::Snapshot { .. } => break inline.collect::<Vec<_>>(),
-                StoredStateTransition::SnapshotRefs { runs, .. } => {
+                StoredStateTransition::SnapshotRefs(checkpoint) => {
                     let mut all = Vec::new();
                     let mut inline = inline;
-                    for run in runs {
+                    for run in &checkpoint.runs {
                         all.extend(inline.by_ref().take(run.at - all.len()));
                         all.extend(
                             (run.start..run.start + run.count).map(|index| (&run.source, index)),
@@ -172,11 +181,11 @@ impl SessionTree {
         if runs.is_empty() {
             return Ok(full());
         }
-        Ok(StoredStateTransition::SnapshotRefs {
-            snapshot: Box::new(SnapshotReplay::new(snapshot, inline).into_snapshot()),
+        Ok(StoredStateTransition::SnapshotRefs(Box::new(Checkpoint {
+            snapshot: SnapshotReplay::new(snapshot, inline).into_snapshot(),
             history_len: snapshot.history().len(),
             runs,
             resolved: None,
-        })
+        })))
     }
 }

@@ -25,6 +25,19 @@ fn shown(node: &LoadedNode) -> impl Iterator<Item = StoredDisplayMessage> + '_ {
     node.shown_rows().map(|(_, row)| row.clone())
 }
 
+impl StoredStateTransition {
+    fn restored_snapshot(&self) -> anyhow::Result<&SessionSnapshot> {
+        match self {
+            Self::Snapshot { snapshot } => Ok(snapshot),
+            Self::SnapshotRefs(checkpoint) => checkpoint
+                .resolved
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("unresolved snapshot references")),
+            Self::SnapshotDelta { .. } => anyhow::bail!("expected a checkpoint, found a delta"),
+        }
+    }
+}
+
 impl super::SessionTree {
     pub(super) fn insert_explicit_node(&mut self, mut node: SessionNode) -> anyhow::Result<()> {
         if node.kind == SessionNodeKind::Commit && node.compaction_facts.is_some() {
@@ -43,8 +56,7 @@ impl super::SessionTree {
                 }
                 self.state_from_snapshot(snapshot.as_ref().clone(), shown(&node).collect())?
             }
-            (_, StoredStateTransition::SnapshotRefs { resolved: None, .. })
-            | (None, StoredStateTransition::SnapshotRefs { .. }) => anyhow::bail!(
+            (None, StoredStateTransition::SnapshotRefs(_)) => anyhow::bail!(
                 "snapshot references on '{}' require an earlier parent",
                 node.id
             ),
@@ -58,14 +70,7 @@ impl super::SessionTree {
                 self.active_replay = Some(replay);
                 return Ok(());
             }
-            (
-                Some(parent_id),
-                StoredStateTransition::Snapshot { snapshot }
-                | StoredStateTransition::SnapshotRefs {
-                    resolved: Some(snapshot),
-                    ..
-                },
-            ) => {
+            (Some(parent_id), transition) => {
                 self.ensure_active_state()?;
                 let parent_facts = self
                     .nodes
@@ -75,7 +80,7 @@ impl super::SessionTree {
                     })?
                     .facts()
                     .clone();
-                let snapshot = snapshot.as_ref().clone();
+                let snapshot = transition.restored_snapshot()?.clone();
                 let state_changed = snapshot != *self.parent_snapshot(parent_id)?;
                 if state_changed && snapshot.revision() <= parent_facts.revision {
                     anyhow::bail!(
@@ -115,26 +120,16 @@ impl super::SessionTree {
                 StoredStateTransition::SnapshotDelta { delta },
                 StoredStateTransition::SnapshotDelta { delta: earlier },
             ) => delta.share_metadata(earlier),
-            (
-                StoredStateTransition::SnapshotDelta { delta },
-                StoredStateTransition::Snapshot { snapshot }
-                | StoredStateTransition::SnapshotRefs { snapshot, .. },
-            ) => delta.inherit_snapshot(snapshot),
-            (
-                StoredStateTransition::SnapshotRefs {
-                    snapshot,
-                    history_len,
-                    runs,
-                    resolved,
-                },
-                _,
-            ) => {
-                *resolved = Some(Box::new(self.expand_checkpoint(
+            (StoredStateTransition::SnapshotDelta { delta }, earlier) => {
+                delta.inherit_snapshot(earlier.restored_snapshot()?)
+            }
+            (StoredStateTransition::SnapshotRefs(checkpoint), _) => {
+                checkpoint.resolved = Some(self.expand_checkpoint(
                     parent_id,
-                    snapshot,
-                    *history_len,
-                    runs,
-                )?));
+                    &checkpoint.snapshot,
+                    checkpoint.history_len,
+                    &checkpoint.runs,
+                )?);
             }
             (StoredStateTransition::Snapshot { snapshot }, _) => {
                 self.ensure_active_state()?;
@@ -336,14 +331,9 @@ impl super::SessionTree {
                 .get(id)
                 .ok_or_else(|| anyhow::anyhow!("session tree is missing node '{id}'"))?;
             match node.transition() {
-                StoredStateTransition::SnapshotRefs { resolved: None, .. } => {
-                    anyhow::bail!("unresolved snapshot at '{id}'")
-                }
-                StoredStateTransition::Snapshot { snapshot }
-                | StoredStateTransition::SnapshotRefs {
-                    resolved: Some(snapshot),
-                    ..
-                } => {
+                transition @ (StoredStateTransition::Snapshot { .. }
+                | StoredStateTransition::SnapshotRefs(_)) => {
+                    let snapshot = transition.restored_snapshot()?;
                     let mut replay = SnapshotReplay::new(snapshot, snapshot.history().to_vec());
                     for delta in deltas.into_iter().rev() {
                         delta.apply(&mut replay)?;

@@ -474,8 +474,9 @@ fn sequential_saves_match_fresh_reload() {
         .nodes_in_storage_order()
         .map(|node| {
             let stored = match node.transition() {
-                StoredStateTransition::Snapshot { .. }
-                | StoredStateTransition::SnapshotRefs { .. } => "snapshot",
+                StoredStateTransition::Snapshot { .. } | StoredStateTransition::SnapshotRefs(_) => {
+                    "snapshot"
+                }
                 StoredStateTransition::SnapshotDelta { .. } => "delta",
             };
             let previous_messages = node.compaction_facts().map(|facts| facts.previous_messages);
