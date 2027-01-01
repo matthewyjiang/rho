@@ -10,6 +10,8 @@
 
 use ratatui::{style::Style, text::Span};
 use rho_protocol::SessionCapability;
+use rho_sessions::keybindings::{KeyBinding, Keybindings};
+use std::borrow::Cow;
 
 use super::theme::Theme;
 
@@ -32,28 +34,28 @@ impl HintTone {
 }
 
 /// One line of the header hint block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Hint {
-    pub(super) text: &'static str,
+    pub(super) text: Cow<'static, str>,
     pub(super) tone: HintTone,
 }
 
 impl Hint {
     const fn reference(text: &'static str) -> Self {
         Self {
-            text,
+            text: Cow::Borrowed(text),
             tone: HintTone::Reference,
         }
     }
 
     const fn next_step(text: &'static str) -> Self {
         Self {
-            text,
+            text: Cow::Borrowed(text),
             tone: HintTone::NextStep,
         }
     }
 
-    pub(super) fn style(self) -> Style {
+    pub(super) fn style(&self) -> Style {
         self.tone.style()
     }
 }
@@ -83,16 +85,22 @@ const SIGNED_OUT_HEADLINE: &str = " Not signed in. Rho needs a provider before i
 
 /// Whether the session header shows its keyboard hint block, from
 /// `show_header_hints` in `clients/tui.toml`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum HeaderHints {
-    Shown,
+    Shown {
+        sessions: Option<KeyBinding>,
+        background: Option<KeyBinding>,
+    },
     Hidden,
 }
 
 impl HeaderHints {
-    pub(super) fn from_enabled(enabled: bool) -> Self {
+    pub(super) fn from_enabled(enabled: bool, keys: &Keybindings) -> Self {
         if enabled {
-            Self::Shown
+            Self::Shown {
+                sessions: keys.open_sessions.clone(),
+                background: keys.open_background.clone(),
+            }
         } else {
             Self::Hidden
         }
@@ -147,14 +155,34 @@ impl SetupState {
 
     /// Header hint lines. Hiding hints only drops the ready-session reference
     /// block; a signed-out session keeps `/login`, the step that unblocks it.
-    pub(super) fn hints(self, header_hints: HeaderHints) -> Vec<Hint> {
+    pub(super) fn hints(self, header_hints: &HeaderHints) -> Vec<Hint> {
         match (self.signed_in, header_hints) {
             (false, _) => SIGNED_OUT_HINTS.to_vec(),
-            (true, HeaderHints::Shown) => self
+            (
+                true,
+                HeaderHints::Shown {
+                    sessions,
+                    background,
+                },
+            ) => self
                 .takes_reasoning
                 .then_some(REASONING_HINT)
                 .into_iter()
-                .chain(READY_HINTS.iter().copied())
+                .chain(READY_HINTS.iter().cloned())
+                .chain(
+                    [
+                        (sessions, "Show all sessions"),
+                        (background, "Show background work"),
+                    ]
+                    .into_iter()
+                    .filter_map(|(binding, label)| {
+                        let key = binding.as_ref()?.to_string();
+                        Some(Hint {
+                            text: Cow::Owned(format!(" {key:<12} {label}")),
+                            tone: HintTone::Reference,
+                        })
+                    }),
+                )
                 .collect(),
             (true, HeaderHints::Hidden) => Vec::new(),
         }

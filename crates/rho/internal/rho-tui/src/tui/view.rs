@@ -88,6 +88,7 @@ impl super::TuiBootstrap {
             setup,
             hints: HeaderHints::from_enabled(
                 self.runtime.show_header_hints && self.runtime.bot.is_none(),
+                &self.runtime.keybindings,
             ),
         })
     }

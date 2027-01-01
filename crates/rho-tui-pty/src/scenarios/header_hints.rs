@@ -46,6 +46,10 @@ pub(super) const HEADER_HINTS_SCENARIO: Scenario = Scenario::new(
 
 fn setup_hidden_hints(home: &IsolatedHome) -> Result<()> {
     write_daemon_config(home)?;
+    std::fs::write(
+        &home.tui_path,
+        "[keybindings]\nopen_sessions = \"alt+n\"\nopen_background = \"alt+b\"\n",
+    )?;
     writeln!(
         OpenOptions::new()
             .append(true)
@@ -63,5 +67,20 @@ fn assert_hints_hidden(harness: &mut PtyHarness) -> Result<()> {
 
 fn toggle_hints_on(harness: &mut PtyHarness) -> Result<()> {
     toggle_display_setting(harness, "header", "header hints: on")?;
-    harness.wait_for_text(HINT_TEXT, SETTLE)
+    harness.wait_for_text(HINT_TEXT, SETTLE)?;
+    for (key, action) in [
+        ("alt+n", "Show all sessions"),
+        ("alt+b", "Show background work"),
+    ] {
+        anyhow::ensure!(
+            harness
+                .screen()
+                .rows_text()
+                .iter()
+                .any(|line| line.trim_start().starts_with(key) && line.contains(action)),
+            "missing shortcut for {action}: {}",
+            harness.screen().contents()
+        );
+    }
+    Ok(())
 }

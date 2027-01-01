@@ -31,21 +31,19 @@ fn only_a_signed_out_session_adds_a_headline() {
 /// a turn. A signed-in session must never be told to log in.
 #[test]
 fn login_is_the_next_step_exactly_while_signed_out() {
+    let shown = HeaderHints::from_enabled(/*enabled*/ true, &Keybindings::default());
     let cases = [(READY, 0), (SIGNED_OUT, 1)];
 
     for (setup, expected) in cases {
         let next_steps = setup
-            .hints(HeaderHints::Shown)
+            .hints(&shown)
             .iter()
             .filter(|hint| hint.tone == HintTone::NextStep)
             .count();
         assert_eq!(next_steps, expected, "next-step hints for {setup:?}");
         if expected > 0 {
             assert_eq!(
-                setup
-                    .hints(HeaderHints::Shown)
-                    .first()
-                    .map(|hint| hint.tone),
+                setup.hints(&shown).first().map(|hint| hint.tone),
                 Some(HintTone::NextStep),
                 "the next step must lead the hint block for {setup:?}"
             );
@@ -57,9 +55,10 @@ fn login_is_the_next_step_exactly_while_signed_out() {
 /// unblocks a signed-out session.
 #[test]
 fn hidden_header_hints_keep_the_signed_out_next_step() {
-    assert_eq!(READY.hints(HeaderHints::Hidden), Vec::<Hint>::new());
+    let shown = HeaderHints::from_enabled(/*enabled*/ true, &Keybindings::default());
+    assert_eq!(READY.hints(&HeaderHints::Hidden), Vec::<Hint>::new());
     assert_eq!(
-        SIGNED_OUT.hints(HeaderHints::Hidden),
-        SIGNED_OUT.hints(HeaderHints::Shown)
+        SIGNED_OUT.hints(&HeaderHints::Hidden),
+        SIGNED_OUT.hints(&shown)
     );
 }

@@ -64,16 +64,16 @@ impl Header<'_> {
                 talk: talk.cloned(),
                 notice: notice.map(str::to_owned),
                 setup,
-                hints,
                 width,
                 theme,
                 lines: session_header_lines(
                     talk.map(crate::tui::bot_talk::title),
                     notice,
                     setup,
-                    hints,
+                    &hints,
                     width,
                 ),
+                hints,
             });
         }
         &cache.as_ref().expect("header populated above").lines
