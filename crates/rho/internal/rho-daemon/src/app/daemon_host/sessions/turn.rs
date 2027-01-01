@@ -23,7 +23,7 @@ use super::{
     handoff::Gate,
     held_context::UnsentContext,
     marks,
-    opening::saved_replay,
+    opening::{replay_selected_branch, saved_suffix},
     options::available_auths,
     pull_request_wake::AtTurnEnd,
     queue::Message,
@@ -518,8 +518,10 @@ pub(super) fn client_error(
 pub(super) fn save_transcript(session: &LoadedSession, runtime: &SessionRuntime) {
     // A turn that saved no rows stays in the buffer, as one whose rows could
     // not be read does, until a later turn saves.
-    if let Some(saved) = saved_replay(&mut session.live(), runtime, &session.job) {
-        session.feed.end_turn(saved);
+    match saved_suffix(session, runtime) {
+        Ok(Some(turn)) => session.feed.end_turn(turn),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "could not read saved rows; keeping the live replay"),
     }
 }
 
@@ -535,33 +537,23 @@ pub(super) fn save_transcript(session: &LoadedSession, runtime: &SessionRuntime)
 ///
 /// [`Feed::restart`]: super::feed::Feed::restart
 pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &SessionRuntime) {
-    let (saved, usage) = {
-        let mut live = session.live();
-        live.forget_replayed();
-        // The branch's own `ui` calls show its surfaces, as the replay
-        // below reaches them.
-        if let Some(surfaces) = runtime.tools().surfaces() {
-            surfaces.reset();
-        }
-        let saved = saved_replay(&mut live, runtime, &session.job);
-        if let Some(surfaces) = runtime.tools().surfaces() {
-            surfaces.tell_waiting(rho_sessions::tools::ui::Found::Again);
-        }
-        (
-            saved,
-            live.context_usage(
-                runtime.configured_context_window(),
-                runtime.context_estimate(),
-            ),
-        )
-    };
-    // The conversation moved either way, so the old transcript cannot
-    // stay. Rows that could not be read leave it empty, which must not
-    // read as a conversation with nothing in it.
-    let unread = saved.is_none()
-        && runtime
-            .saved_history()
-            .is_some_and(|saved| saved.display_rows().is_err());
+    session.live().forget_replayed();
+    if let Some(surfaces) = runtime.tools().surfaces() {
+        surfaces.reset();
+    }
+    let replay = replay_selected_branch(session, runtime);
+    if let Some(surfaces) = runtime.tools().surfaces() {
+        surfaces.tell_waiting(rho_sessions::tools::ui::Found::Again);
+    }
+    let unread = replay.is_err();
+    let saved = replay.unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not read the selected branch");
+        Vec::new()
+    });
+    let usage = session.live().context_usage(
+        runtime.configured_context_window(),
+        runtime.context_estimate(),
+    );
     let usage = cost::priced(vec![usage], &session.id).await;
     // A move waits for the turn under way, so the job is at rest. Rested
     // as the feed restarts, so a client that finds the job idle in the job

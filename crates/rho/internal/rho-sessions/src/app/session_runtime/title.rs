@@ -140,12 +140,17 @@ impl SessionRuntime {
         // The first message as its sender wrote it, from the transcript the
         // session saved: `prompt` itself in a new session. The model's
         // history holds it with whatever context its client added.
-        let shown = stored.active_display_history().unwrap_or_else(|error| {
-            tracing::debug!(target: "rho_coding_agent::app::session_runtime::title", %error, "could not read the session's first message");
-            Vec::new()
-        });
-        let first =
-            first_user_message(shown.iter().map(|row| &row.message)).unwrap_or(prompt.blocks());
+        let input = stored
+            .with_session_tree(|tree| tree.first_user_input())
+            .unwrap_or_else(|error| {
+                tracing::debug!(
+                    target: "rho_coding_agent::app::session_runtime::title",
+                    %error,
+                    "could not read the session's first message"
+                );
+                None
+            })
+            .unwrap_or_else(|| crate::title::session_input(prompt.blocks()));
         Some(self.title.request(
             TitleRequest {
                 session_host: self.build.host.session_host,
@@ -155,7 +160,7 @@ impl SessionRuntime {
                 added_dirs: self.added_dirs.clone(),
                 environment: self.build.host.environment.clone(),
                 session: self.built.session.id().clone(),
-                input: crate::title::session_input(first),
+                input,
             },
             stored.id().to_owned(),
         ))

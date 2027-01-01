@@ -116,6 +116,9 @@ impl SessionTree {
         latest: Option<Pending>,
         reader: &mut RecordReader,
     ) -> anyhow::Result<Pending> {
+        // A later record takes over the warm tail. Keep only the earlier
+        // rows' locations and the facts used to form replay groups.
+        self.release_display();
         self.check_node(&node)?;
         let node = node.resolve_display(self.display_row_format())?;
         let parent = node

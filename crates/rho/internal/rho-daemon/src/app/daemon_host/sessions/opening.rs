@@ -20,48 +20,87 @@ use super::{
     prompt_keys::PromptKeys,
     self_questions::OwnQuestions,
     t3_wake::{T3Wake, WakeDir},
-    JobId, JobRecord,
+    JobRecord, LoadedSession,
 };
 use crate::app::daemon_host::wire::state_event;
 use rho_sessions::app::served_tools::ServedTools;
 use rho_sessions::{
     app::{
         session_commands::CommandScope,
-        session_events::{LiveEvents, SavedTurn},
+        session_events::{LiveEvents, ReplayTools, SavedTurn},
         session_mcp::SessionMcp,
         session_options::{CommandMenu, DAEMON_COMMANDS},
         session_runtime::{SavedHistory, SessionHandle, SessionRuntime},
     },
     config::Config,
-    session::tree::ProjectedMessage,
+    session::tree::DisplayRows,
 };
 
-/// The rows `runtime` has saved that `live` has not replayed yet, as a turn
-/// of the feed's transcript, or `None` when it has saved none since or they
-/// could not be read.
-pub(super) fn saved_replay(
-    live: &mut LiveEvents,
+/// A live save may have no cursor after an open failed. Its surfaces and
+/// queued actions still belong to the running session, not a fresh branch.
+pub(super) fn saved_suffix(
+    session: &LoadedSession,
     runtime: &SessionRuntime,
-    job: &JobId,
-) -> Option<SavedTurn> {
-    let saved = runtime.saved_history()?;
-    let rows = saved_rows(&saved, job)?;
-    live.replay(&rows, saved.cwd(), saved.tools())
+) -> anyhow::Result<Option<SavedTurn>> {
+    let Some(saved) = runtime.saved_history() else {
+        return Ok(None);
+    };
+    let after = session.live().replayed_through();
+    rho_daemon_records::in_place(|| {
+        let rows = saved.replay_suffix(after.as_ref())?;
+        let replay = ReplayTools::new(saved.tools());
+        Ok(session
+            .live()
+            .replay_saved(&rows, saved.cwd(), saved.tools(), &replay))
+    })
 }
 
-/// The rows of `saved` along the session's branch, or `None` when they
-/// could not be read.
-fn saved_rows(saved: &SavedHistory<'_>, job: &JobId) -> Option<Vec<ProjectedMessage>> {
-    saved
-        .display_rows()
-        .inspect_err(|error| {
-            tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::opening",
-                %job,
-                error = format!("{error:#}"),
-                "could not read the session's saved rows; a reset replays only the turns since, live, until a later turn saves"
-            );
-        })
-        .ok()
+/// Only opening and rewinding start with an empty surface host. A later
+/// group can close an earlier call, so publish only a complete branch.
+fn branch_replay(
+    saved: &SavedHistory<'_>,
+    mut capture: impl FnMut(&DisplayRows, &ReplayTools) -> Option<SavedTurn>,
+) -> anyhow::Result<Vec<SavedTurn>> {
+    rho_daemon_records::in_place(|| {
+        let replay = ReplayTools::new(saved.tools());
+        let mut turns = Vec::new();
+        for rows in saved.replay_groups()? {
+            turns.extend(capture(&rows?, &replay));
+        }
+        Ok(turns)
+    })
+    .inspect_err(|_| {
+        if let Some(surfaces) = saved.tools().surfaces() {
+            surfaces.reset();
+        }
+    })
+}
+
+pub(super) fn replay_selected_branch(
+    session: &LoadedSession,
+    runtime: &SessionRuntime,
+) -> anyhow::Result<Vec<SavedTurn>> {
+    let Some(saved) = runtime.saved_history() else {
+        return Ok(Vec::new());
+    };
+    branch_replay(&saved, |rows, replay| {
+        session
+            .live()
+            .replay_saved(rows, saved.cwd(), saved.tools(), replay)
+    })
+    .inspect_err(|_| session.live().forget_replayed())
+}
+
+fn seed_rows(saved: &SavedHistory<'_>, live: &mut LiveEvents, feed: &Feed) -> anyhow::Result<bool> {
+    let turns = branch_replay(saved, |rows, replay| {
+        live.replay_saved(rows, saved.cwd(), saved.tools(), replay)
+    })
+    .inspect_err(|_| live.forget_replayed())?;
+    let any = !turns.is_empty();
+    for turn in turns {
+        feed.end_turn(turn);
+    }
+    Ok(any)
 }
 
 /// The feed of a session opened as `runtime` with `config`, whose turns are
@@ -94,7 +133,6 @@ pub(super) fn opening_feed(
     );
     feed.seed_persistent_reasoning(runtime.persistent_reasoning());
     let saved = runtime.saved_history();
-    let rows = saved.as_ref().and_then(|saved| saved_rows(saved, &job.id));
     let saved_keys = saved.as_ref().map_or_else(Vec::new, |saved| {
         saved.message_keys().unwrap_or_else(|error| {
             tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::opening",
@@ -106,11 +144,12 @@ pub(super) fn opening_feed(
         })
     });
     let keys = PromptKeys::loaded(job, &saved_keys);
-    if let Some(turn) = saved
-        .zip(rows)
-        .and_then(|(saved, rows)| live.replay(&rows, saved.cwd(), saved.tools()))
-    {
-        feed.end_turn(turn);
+    if saved.is_some_and(|saved| {
+        seed_rows(&saved, &mut live, &feed).unwrap_or_else(|error| {
+            tracing::warn!(job=%job.id,%error,"could not read saved rows");
+            false
+        })
+    }) {
         feed.seed_usage(&live.context_usage(
             runtime.configured_context_window(),
             runtime.context_estimate(),

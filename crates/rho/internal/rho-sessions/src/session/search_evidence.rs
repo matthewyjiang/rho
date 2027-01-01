@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     display_rows::DisplayRowFormat,
-    loaded_history::{active_display_from_tree, projected},
+    loaded_history::projected,
     persistence::{discord_text, SessionEntry},
     search::TOOL_NAME,
     search_refresh::{end_queries, LONGEST},
@@ -117,7 +117,9 @@ pub(super) fn write(
 
 /// All evidence of the transcript at `path`, as it is now.
 pub(super) fn read(path: &Path) -> anyhow::Result<Vec<Evidence>> {
-    let rows = with_tree_at(path, active_display_from_tree)?;
+    let rows = with_tree_at(path, super::tree::SessionTree::active_display_plan)?
+        .settled()?
+        .rows;
     let locations = vec![None; rows.len()];
     Ok(extract(&rows, locations))
 }

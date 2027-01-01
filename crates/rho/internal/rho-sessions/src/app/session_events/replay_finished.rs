@@ -131,6 +131,7 @@ pub(super) struct JoinedEvents<I> {
     /// How many events capture counted a client is sent, and how many were.
     expected: usize,
     sent: usize,
+    missing_through: usize,
 }
 
 impl<I> JoinedEvents<I> {
@@ -142,21 +143,35 @@ impl<I> JoinedEvents<I> {
             ready: VecDeque::new(),
             expected,
             sent: 0,
+            missing_through: 0,
         }
     }
 }
 
-impl<I: Iterator<Item = FeedEvent>> Iterator for JoinedEvents<I> {
+impl<I: Iterator<Item = Result<FeedEvent, usize>>> Iterator for JoinedEvents<I> {
     type Item = FeedEvent;
 
     fn next(&mut self) -> Option<FeedEvent> {
         loop {
+            if self.sent < self.missing_through {
+                self.sent += 1;
+                return Some(
+                    WireEvent::Notice {
+                        text: "could not show this part of the session: the saved messages are no longer available".into(),
+                    }
+                    .into(),
+                );
+            }
             if let Some(event) = self.ready.pop_front() {
                 self.sent += 1;
                 return Some(event);
             }
             match self.events.next() {
-                Some(event) => self.finished_calls.push(event, &mut self.ready),
+                Some(Ok(event)) => self.finished_calls.push(event, &mut self.ready),
+                Some(Err(through)) => {
+                    self.finished_calls.held.clear();
+                    self.missing_through = through;
+                }
                 None if !self.finished_calls.held.is_empty() => {
                     self.finished_calls.finish(&mut self.ready);
                 }

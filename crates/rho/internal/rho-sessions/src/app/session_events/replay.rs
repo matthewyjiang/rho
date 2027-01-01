@@ -55,13 +55,10 @@ use crate::{
 /// Display rows a session saved together, such as one turn's, kept to
 /// replay to a client that attaches with a reset ([`SavedTranscript`]).
 ///
-/// The rows share their messages with the session's history. The events
-/// they replay as would not: each tool output appears in them twice, as the
-/// call's content and in its card. So the turn keeps the rows, and with
-/// them what replay could not derive from the rows again, as it was when
-/// they saved: each call's wire id and start metadata, the session's MCP
-/// names and its plan. A replay renders the same events from them every
-/// time, a row at a time as its client takes them.
+/// The transcript keeps record locations, not copies of tool output or
+/// rendered cards. Alongside them it keeps what the file cannot reproduce:
+/// wire ids and start metadata, the session's MCP names and its plan. A
+/// client renders rows as it takes them, starting at a settled boundary.
 ///
 /// Each saved message replays whole: one event per message, never chunks.
 /// A compaction replays as the completed compaction event alone. Message
@@ -84,7 +81,12 @@ use crate::{
 /// and its result together ([`FinishedCalls`]).
 #[derive(Debug)]
 pub struct SavedTurn {
-    rows: Vec<ProjectedMessage>,
+    rows: Vec<crate::session::tree::SavedRow>,
+    recent: Option<Arc<[ProjectedMessage]>>,
+    person: Vec<String>,
+    pub first_message: Option<String>,
+    starts: Vec<ReplayStart>,
+    final_results: Vec<bool>,
     /// Session working directory; titles show paths relative to it.
     workspace: PathBuf,
     /// The tools' MCP names: they identify MCP calls, whose capped names
@@ -92,6 +94,7 @@ pub struct SavedTurn {
     mcp_tools: McpToolNames,
     /// Each call the rows open, in the order replay opens them.
     calls: Vec<OpenedCall>,
+    closes: Vec<ToolCallId>,
     /// The session's background processes, which each replay asks whether
     /// a call's process still runs.
     processes: Option<ProcessManager>,
@@ -148,6 +151,7 @@ pub use capture::ReplayTools;
 /// What capture counts as it renders a turn, without holding its events.
 #[derive(Default)]
 struct Count {
+    first_message: Option<String>,
     /// Where the events JSON cannot hold are among those rendered.
     unencodable: Vec<usize>,
     rendered: usize,
@@ -161,6 +165,18 @@ struct Count {
     surfaces: ShownSurfaces,
     finished_calls: FinishedCalls,
     ready: VecDeque<FeedEvent>,
+}
+
+/// The text of a user message of `content`: its text blocks, a line apart.
+pub fn message_text(content: &[rho_protocol::ContentBlock]) -> String {
+    content
+        .iter()
+        .filter_map(|block| match block {
+            rho_protocol::ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 impl Count {
@@ -180,6 +196,11 @@ impl Count {
     /// Counts the events `FinishedCalls` let go as sent.
     fn send_ready(&mut self) {
         for event in self.ready.drain(..) {
+            if self.first_message.is_none() {
+                if let WireEvent::UserMessage { content, .. } = &event.event {
+                    self.first_message = crate::title::placeholder(&message_text(content));
+                }
+            }
             let index = self.sent;
             self.sent += 1;
             // A joined call holds two encodable events, and one event is far
@@ -198,75 +219,9 @@ impl Count {
     }
 }
 
-/// The events replay renders of one [`SavedTurn`], those no client can be
-/// sent dropped, a row at a time as they are taken. [`JoinedEvents`] sends
-/// them on.
-struct TurnEvents {
-    turn: Arc<SavedTurn>,
-    replay: Replay,
-    /// The next row to render.
-    row: usize,
-    /// The next of the turn's calls to open.
-    call: usize,
-    finished: bool,
-    /// Rendered and not taken yet.
-    pending: VecDeque<FeedEvent>,
-    /// How many events were rendered before `pending`'s first.
-    rendered: usize,
-}
-
-impl TurnEvents {
-    fn new(turn: Arc<SavedTurn>) -> Self {
-        Self {
-            replay: Replay::new(&turn.workspace, &turn.mcp_tools, turn.processes.clone()),
-            turn,
-            row: 0,
-            call: 0,
-            finished: false,
-            pending: VecDeque::new(),
-            rendered: 0,
-        }
-    }
-}
-
-impl Iterator for TurnEvents {
-    type Item = FeedEvent;
-
-    fn next(&mut self) -> Option<FeedEvent> {
-        loop {
-            if let Some(event) = self.pending.pop_front() {
-                let index = self.rendered;
-                self.rendered += 1;
-                if self.turn.unencodable.binary_search(&index).is_err() {
-                    return Some(event);
-                }
-                continue;
-            }
-            let mut calls = Recorded {
-                calls: &self.turn.calls,
-                next: &mut self.call,
-            };
-            match self.turn.rows.get(self.row) {
-                Some(row) => {
-                    self.replay.row(row, &mut calls);
-                    self.row += 1;
-                }
-                None if !self.finished => {
-                    self.replay.finish(&self.turn.plan);
-                    self.finished = true;
-                }
-                None => {
-                    // Rendering from the rows alone, the replay opens the
-                    // calls capture recorded and sends what it counted.
-                    debug_assert_eq!(self.call, self.turn.calls.len());
-                    debug_assert_eq!(self.rendered, self.turn.rendered);
-                    return None;
-                }
-            }
-            self.pending.extend(self.replay.take_events());
-        }
-    }
-}
+#[path = "replay_render.rs"]
+mod render;
+use render::{ReplayStart, TurnEvents};
 
 /// The turns a session saved, in order, as a client that resets replays
 /// them.
@@ -275,6 +230,8 @@ pub struct SavedTranscript {
     /// Shared with the replays under way, which render them as their
     /// clients take the events.
     turns: Vec<Arc<SavedTurn>>,
+    /// Only the last record of the newest turn stays hot.
+    recent: Option<Arc<[ProjectedMessage]>>,
     /// How many events a replay sends.
     sent: usize,
     /// Where a replay's events pass each saved entry, counted from its
@@ -308,13 +265,8 @@ impl SavedTranscript {
         self.surfaces
             .append(offset, std::mem::take(&mut turn.surfaces));
         self.sent += turn.sent;
+        self.recent = turn.recent.take();
         self.turns.push(Arc::new(turn));
-    }
-
-    /// The events that replay the last turn pushed, as [`Self::events_from`]
-    /// does.
-    pub fn last_turn_events(&self) -> impl Iterator<Item = FeedEvent> + Send + Sync + 'static {
-        self.turns.last().cloned().into_iter().flat_map(turn_events)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -611,19 +563,24 @@ impl Replay {
         self.events.push(event);
     }
 
-    /// Ends the replay: closes the calls the rows left open, in the order
-    /// they opened, then sends `plan` when it has entries.
-    fn finish(&mut self, plan: &[PlanEntry]) {
+    /// A group boundary is not the end of replay. Only the last group
+    /// closes the calls left open, in the order they opened.
+    fn unfinished(&mut self) -> impl Iterator<Item = ToolCallId> {
         let mut unfinished: Vec<_> = std::mem::take(&mut self.calls)
             .into_values()
             .filter(|call| call.status == ToolStatus::InProgress)
             .collect();
         unfinished.sort_by_key(|call| call.opened_at);
-        self.events.extend(
-            unfinished
-                .into_iter()
-                .map(|call| FeedEvent::from(call.closed())),
-        );
+        unfinished.into_iter().map(|call| call.id)
+    }
+
+    fn finish(&mut self, closes: &[ToolCallId], plan: &[PlanEntry]) {
+        self.events.extend(closes.iter().map(|id| {
+            FeedEvent::from(WireEvent::tool_call(status_update(
+                id.clone(),
+                Some(ToolStatus::Failed),
+            )))
+        }));
         if !plan.is_empty() {
             self.events.push(
                 WireEvent::Plan {
@@ -924,6 +881,9 @@ mod rows;
 #[path = "replay_surfaces.rs"]
 mod surfaces;
 
+#[cfg(test)]
+#[path = "replay_disk_tests.rs"]
+mod disk_tests;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "replay_fixtures.rs"]
 pub(super) mod fixtures;

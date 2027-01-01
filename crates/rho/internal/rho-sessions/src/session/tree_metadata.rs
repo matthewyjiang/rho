@@ -201,6 +201,23 @@ impl Replacement {
         tree: &mut SessionTree,
         entries: &[(&str, &str)],
     ) -> anyhow::Result<CacheStamp> {
+        // Only a settings rewrite moves records named by an existing feed.
+        // Lock their locations over the rename, not the copy or the sync.
+        let records: Vec<_> = tree
+            .order
+            .iter()
+            .skip_while(|id| !self.lengths.contains_key(*id))
+            .filter_map(|id| {
+                tree.nodes[id]
+                    .display_record
+                    .get()
+                    .map(|record| (id.clone(), record.clone()))
+            })
+            .collect();
+        let locations: Vec<_> = records
+            .iter()
+            .map(|(id, record)| (id, record.location()))
+            .collect();
         self.file.persist(path)?;
         let mut old_end = 0;
         let mut new_end = 0;
@@ -216,6 +233,11 @@ impl Replacement {
                 span.length = *length;
             }
             new_end = offset + span.length as u64;
+        }
+        for (id, mut location) in locations {
+            if let NodeBody::Stored { span, .. } = tree.nodes[id].record.transition {
+                *location = span;
+            }
         }
         tree.source = Some(path.into());
         if let Some(metadata) = &mut tree.off_branch_metadata {

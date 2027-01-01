@@ -360,7 +360,7 @@ async fn forward(
             Wake::Next(None) => break true,
             Wake::Flush(done) => {
                 // Whatever was published before the request is taken now.
-                while let Next::Event(event) = subscription.try_next() {
+                while let Next::Event(event) = subscription.drain_next().await {
                     if !send_event(*event).await {
                         return;
                     }
@@ -372,7 +372,7 @@ async fn forward(
     };
     if !published_all {
         loop {
-            match subscription.try_next() {
+            match subscription.drain_next().await {
                 Next::Event(event) => {
                     if !send_event(*event).await {
                         return;

@@ -669,7 +669,7 @@ fn saved_outputs_load_on_their_calls_results() {
                 &snapshot(&session, revision as u64 + 1, history.clone()),
                 &rows,
                 marks,
-                TurnSave::Step.into(),
+                TurnMark::settling(TurnSave::Step, TurnEnd::Completed.into()),
             )
             .unwrap();
     }
@@ -685,6 +685,14 @@ fn saved_outputs_load_on_their_calls_results() {
         diffs,
         vec![diff("a1"), diff("b1"), None, None, diff("a3"), None]
     );
+    let grouped = super::super::TreeReader::of(&session)
+        .feed_plan(/*after*/ None)
+        .unwrap()
+        .unwrap()
+        .groups()
+        .flat_map(|group| group.unwrap().rows)
+        .collect::<Vec<_>>();
+    assert_eq!(grouped, active_display_from_tree(&tree).unwrap());
     let leaf = tree.active_leaf_id().unwrap();
     assert_eq!(session.history_for_node(leaf).unwrap(), history);
 }

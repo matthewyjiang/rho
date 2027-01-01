@@ -585,8 +585,11 @@ impl Feed {
     /// all under the feed's lock, as [`Self::publish_change`] does: a
     /// client never attaches to the new stream before them. Call between
     /// turns: the buffer holds no turn in progress then.
-    pub(super) fn restart<E, I>(&self, transcript: Option<SavedTurn>, change: impl FnOnce() -> I)
-    where
+    pub(super) fn restart<E, I>(
+        &self,
+        transcript: impl IntoIterator<Item = SavedTurn>,
+        change: impl FnOnce() -> I,
+    ) where
         E: Into<FeedEvent>,
         I: IntoIterator<Item = E>,
     {
@@ -598,7 +601,7 @@ impl Feed {
         // The moved conversation's, which a rewind of its first message
         // may change.
         state.first_message = None;
-        if let Some(turn) = transcript {
+        for turn in transcript {
             state.save(turn);
         }
         state.buffer = ReplayBuffer::default();
@@ -764,15 +767,6 @@ impl Feed {
     }
 }
 
-/// The first message of `events`, a session's, as [`message_name`] names
-/// it.
-fn first_message(mut events: impl Iterator<Item = FeedEvent>) -> Option<String> {
-    events.find_map(|event| match &event.event {
-        wire::SessionEvent::UserMessage { content, .. } => message_name(content),
-        _ => None,
-    })
-}
-
 /// What a user message of `content` names an untitled session as: its
 /// first line, as plain text, as the job list shows an untitled child
 /// ([`rho_sessions::title::placeholder`]); `None` when it has no text, as an
@@ -781,17 +775,7 @@ pub(super) fn message_name(content: &[wire::ContentBlock]) -> Option<String> {
     rho_sessions::title::placeholder(&message_text(content))
 }
 
-/// The text of a user message of `content`: its text blocks, a line apart.
-pub(super) fn message_text(content: &[wire::ContentBlock]) -> String {
-    content
-        .iter()
-        .filter_map(|block| match block {
-            wire::ContentBlock::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
+pub(super) use rho_sessions::app::session_events::message_text;
 
 /// `event` as a client gets it whose events leave `deferral`'s tool output
 /// out.
@@ -828,11 +812,11 @@ impl FeedState {
     /// Adds `turn` to the transcript, and names the session by its first
     /// message if no earlier turn could.
     fn save(&mut self, turn: SavedTurn) {
+        if self.first_message.is_none() {
+            self.first_message.clone_from(&turn.first_message);
+        }
         self.transcript.push(turn);
         self.entry_stamp = self.transcript.final_entry();
-        if self.first_message.is_none() {
-            self.first_message = first_message(self.transcript.last_turn_events());
-        }
     }
 
     /// Sends `event` to every attached client, timed now, and buffers it.

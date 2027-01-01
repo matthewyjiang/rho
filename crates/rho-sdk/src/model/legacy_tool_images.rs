@@ -57,8 +57,9 @@ pub fn attach_legacy_tool_images<T>(
     }
 }
 
-/// The call id and images of a 5.x tool-image user message.
-fn legacy_tool_images(message: &Message) -> Option<(String, Vec<ImageContent>)> {
+/// The tool call a 5.x image supplement belongs to. A streaming loader can
+/// keep it with its preceding result for [`attach_legacy_tool_images`].
+pub fn legacy_tool_image_call_id(message: &Message) -> Option<String> {
     let Message::User(content) = message else {
         return None;
     };
@@ -66,15 +67,33 @@ fn legacy_tool_images(message: &Message) -> Option<(String, Vec<ImageContent>)> 
         return None;
     };
     let encoded = text.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
-    let attribution: Attribution = serde_json::from_str(encoded).ok()?;
-    let images = blocks
+    if blocks.is_empty()
+        || !blocks
+            .iter()
+            .all(|block| matches!(block, ContentBlock::Image(_)))
+    {
+        return None;
+    }
+    Some(
+        serde_json::from_str::<Attribution>(encoded)
+            .ok()?
+            .tool_call_id,
+    )
+}
+
+fn legacy_tool_images(message: &Message) -> Option<(String, Vec<ImageContent>)> {
+    let call_id = legacy_tool_image_call_id(message)?;
+    let Message::User(content) = message else {
+        unreachable!()
+    };
+    let images = content
         .iter()
-        .map(|block| match block {
+        .filter_map(|block| match block {
             ContentBlock::Image(image) => Some(image.clone()),
             ContentBlock::Text(_) | ContentBlock::ToolCall(_) => None,
         })
-        .collect::<Option<Vec<_>>>()?;
-    (!images.is_empty()).then_some((attribution.tool_call_id, images))
+        .collect();
+    Some((call_id, images))
 }
 
 #[cfg(test)]

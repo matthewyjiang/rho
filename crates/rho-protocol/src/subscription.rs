@@ -65,7 +65,7 @@ where
         reason: Arc::clone(&reason),
     };
     let subscription = Subscription {
-        replay: Box::new(replay.into_iter()),
+        replay: Replay::Ready(Box::new(replay.into_iter())),
         events: receiver,
         reason,
     };
@@ -219,9 +219,76 @@ impl Publisher {
 /// forwards its events, then its detach reason, if any.
 pub struct Subscription {
     /// Sent before any live event.
-    replay: Box<dyn Iterator<Item = StreamEvent> + Send + Sync>,
+    replay: Replay,
     events: mpsc::Receiver<StreamEvent>,
     reason: Arc<OnceLock<DetachReason>>,
+}
+
+type ReplayEvents = Box<dyn Iterator<Item = StreamEvent> + Send + Sync>;
+
+/// A flush can interrupt `next`. Keep the outstanding read in the subscription
+/// so the drain picks up that exact event, not the one after it.
+enum Replay {
+    Ready(ReplayEvents),
+    Reading {
+        ready: mpsc::Receiver<Box<StreamEvent>>,
+        worker: tokio::task::JoinHandle<Option<(ReplayEvents, Box<StreamEvent>)>>,
+    },
+    Done,
+}
+
+impl Replay {
+    async fn next(&mut self) -> Option<Box<StreamEvent>> {
+        // A saved replay may read disk and render tool results. Admit one
+        // renderer per available CPU; never hold a worker while sending.
+        static RENDERERS: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+        if matches!(self, Self::Ready(_)) {
+            let renderers = RENDERERS.get_or_init(|| {
+                tokio::sync::Semaphore::new(
+                    std::thread::available_parallelism().map_or(1, usize::from),
+                )
+            });
+            let permit = renderers
+                .acquire()
+                .await
+                .expect("replay semaphore stays open");
+            let Self::Ready(mut events) = std::mem::replace(self, Self::Done) else {
+                unreachable!()
+            };
+            // One event ready and one being rendered. Keep the same worker
+            // while the client keeps up, but never park it on a slow socket.
+            let (send, ready) = mpsc::channel(1);
+            let worker = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                while !send.is_closed() {
+                    let event = events.next()?;
+                    match send.try_send(Box::new(event)) {
+                        Ok(()) => (),
+                        Err(TrySendError::Full(event)) => return Some((events, event)),
+                        Err(TrySendError::Closed(_)) => break,
+                    }
+                }
+                None
+            });
+            *self = Self::Reading { ready, worker };
+        }
+        let Self::Reading { ready, worker } = self else {
+            return None;
+        };
+        if let Some(event) = ready.recv().await {
+            return Some(event);
+        }
+        match worker.await.expect("session replay failed") {
+            Some((events, event)) => {
+                *self = Self::Ready(events);
+                Some(event)
+            }
+            None => {
+                *self = Self::Done;
+                None
+            }
+        }
+    }
 }
 
 impl fmt::Debug for Subscription {
@@ -238,16 +305,16 @@ impl Subscription {
     /// The next event, replayed ones first, or `None` once the publisher is
     /// gone and every published event was taken.
     pub(crate) async fn next(&mut self) -> Option<StreamEvent> {
-        match self.replay.next() {
-            Some(event) => Some(event),
+        match self.replay.next().await {
+            Some(event) => Some(*event),
             None => self.events.recv().await,
         }
     }
 
-    /// The next event already published, without waiting.
-    pub(crate) fn try_next(&mut self) -> Next {
-        if let Some(event) = self.replay.next() {
-            return Next::Event(Box::new(event));
+    /// Drain replay first, then live events without waiting for a new one.
+    pub(crate) async fn drain_next(&mut self) -> Next {
+        if let Some(event) = self.replay.next().await {
+            return Next::Event(event);
         }
         match self.events.try_recv() {
             Ok(event) => Next::Event(Box::new(event)),
@@ -257,14 +324,14 @@ impl Subscription {
     }
 
     /// Why the publisher ended the subscription, once [`Self::next`] has
-    /// returned `None` or [`Self::try_next`] [`Next::Ended`]; `None` when it
+    /// returned `None` or [`Self::drain_next`] [`Next::Ended`]; `None` when it
     /// dropped without a reason.
     pub(crate) fn reason(&self) -> Option<DetachReason> {
         self.reason.get().copied()
     }
 }
 
-/// What [`Subscription::try_next`] found.
+/// What [`Subscription::drain_next`] found.
 pub(crate) enum Next {
     /// Boxed: an event is far larger than the other variants.
     Event(Box<StreamEvent>),

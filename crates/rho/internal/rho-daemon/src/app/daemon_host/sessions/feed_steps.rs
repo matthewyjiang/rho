@@ -61,7 +61,7 @@ impl Steps {
             .before_reply(after, previous.reply)
             .await;
         let rows = match rows {
-            Ok(Some(rows)) if !rows.is_empty() => rows,
+            Ok(Some(rows)) if !rows.rows.is_empty() => rows,
             Ok(_) => return,
             Err(error) => {
                 tracing::warn!(%error, "could not read saved steps; replaying live events");

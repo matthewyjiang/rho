@@ -193,13 +193,19 @@ impl LoadedNode {
     /// clients hold name rows by them. A row with a key or an origin is a
     /// message someone sent, whatever its text.
     pub(super) fn shown_rows(&self) -> impl Iterator<Item = (usize, &StoredDisplayMessage)> {
-        self.display_messages.iter().enumerate().filter(|(_, row)| {
-            row.key.is_some()
-                || row.message_origin.is_some()
-                || row.about.is_some()
-                || !is_restatement(&row.message)
-        })
+        shown_rows(&self.display_messages)
     }
+}
+
+pub(super) fn shown_rows(
+    rows: &[StoredDisplayMessage],
+) -> impl Iterator<Item = (usize, &StoredDisplayMessage)> {
+    rows.iter().enumerate().filter(|(_, row)| {
+        row.key.is_some()
+            || row.message_origin.is_some()
+            || row.about.is_some()
+            || !is_restatement(&row.message)
+    })
 }
 
 /// JSON shape shared by both variants; exactly one of `model` and `message`.
