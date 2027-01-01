@@ -121,7 +121,7 @@ async fn discover(draft: &Draft, params: &Params) -> Result<Discovery, Response>
                     "key",
                     "Key was rejected or lacks access. Check your key and try again.",
                 )),
-                Some(403 | 404 | 405)
+                Some(403..=405)
                     if descriptor.model_source == ProviderModelSource::CachedProviderModels =>
                 {
                     Ok(Discovery::Manual)

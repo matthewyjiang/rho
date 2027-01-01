@@ -63,3 +63,20 @@ impl<T: Clone> Field<T> {
         slot
     }
 }
+
+impl crate::List {
+    /// A form follows the focused control, with its title and footer outside the list.
+    pub fn field_viewport(
+        &self,
+        width: u16,
+        height: u16,
+        selected: Option<usize>,
+    ) -> crate::Viewport {
+        self.viewport(
+            Rect::new(0, 0, width, height),
+            &mut crate::Scroll::default(),
+            selected,
+            0,
+        )
+    }
+}
