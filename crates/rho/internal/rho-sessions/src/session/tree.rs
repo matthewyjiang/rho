@@ -410,6 +410,7 @@ pub struct SessionTree {
 }
 
 impl SessionTree {
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn load(path: &Path) -> anyhow::Result<Self> {
         Self::load_with_entry_visitor(path, |_| Ok(()))
     }
