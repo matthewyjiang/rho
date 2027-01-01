@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 use super::{
     daemon_events::DaemonView,
     daemon_settings::{tui_client, DaemonSettings, ListedModels, SettingsNamespace},
+    exclusive_screen::ExclusiveOccupant,
     settings_screen::SettingsUpdate,
     sync_state::{SyncReading, SyncUpdate},
     App,
@@ -66,23 +67,27 @@ impl App {
     /// The credential store choice edited config.toml outside the daemon's
     /// settings writer. Read the agent values and their revision together now,
     /// so the first model save still detects edits made during sign-in.
-    pub(super) async fn refresh_setup_settings(&mut self) {
+    pub(super) async fn refresh_setup_settings(&mut self) -> anyhow::Result<()> {
+        let ExclusiveOccupant::Setup(screen) = &mut self.exclusive else {
+            return Ok(());
+        };
+        if !screen.store_needs_read {
+            return Ok(());
+        }
         let daemon = self.info.session.daemon.daemon();
         let params = ConfigGetParams {
             namespace: SettingsNamespace::Agent.wire(),
         };
         let read = ask::<ConfigGet>(&daemon, &params);
-        let update = match tokio::time::timeout(DAEMON_RESTART_TIMEOUT, read).await {
-            Ok(Ok(agent)) => SettingsUpdate::Changed(Box::new(ConfigChangedParams {
-                namespace: params.namespace,
-                revision: agent.revision,
-                values: agent.values,
-                errors: agent.errors,
-            })),
-            Ok(Err(error)) => SettingsUpdate::Unreadable(error.to_string()),
-            Err(error) => SettingsUpdate::Unreadable(error.to_string()),
-        };
-        self.show_daemon_settings(update);
+        let agent = tokio::time::timeout(DAEMON_RESTART_TIMEOUT, read).await??;
+        screen.store_needs_read = false;
+        self.show_daemon_settings(SettingsUpdate::Changed(Box::new(ConfigChangedParams {
+            namespace: params.namespace,
+            revision: agent.revision,
+            values: agent.values,
+            errors: agent.errors,
+        })));
+        Ok(())
     }
 }
 

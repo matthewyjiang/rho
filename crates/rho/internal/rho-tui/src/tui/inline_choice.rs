@@ -116,6 +116,7 @@ pub(super) enum InlineChoicePending {
     CredentialStore {
         next: super::login::StoreChoiceNext,
     },
+    RefreshSetupSettings(super::login::StoreChoiceNext),
     ClaudeCodeLogin,
     ClaudeCodeRelogin,
     ClaudeCodeLogout,
@@ -177,6 +178,7 @@ impl InlineChoicePending {
             | Self::TrustHooks { .. } => true,
             Self::ProxyApi(_)
             | Self::CredentialStore { .. }
+            | Self::RefreshSetupSettings(_)
             | Self::ClaudeCodeLogin
             | Self::ClaudeCodeRelogin
             | Self::ClaudeCodeLogout

@@ -31,8 +31,12 @@ pub(super) enum StoreChoiceNext {
     },
     /// Continue login for a normal Rho provider after the store is chosen.
     Provider(String),
+    CustomHost(provider::OpenAiCompatibleApi),
     /// Persist an already-collected API key after the store is chosen.
-    SaveApiKey { login: KeyLogin, key: String },
+    SaveApiKey {
+        login: KeyLogin,
+        key: String,
+    },
 }
 
 fn credential_store_inline_choice(
@@ -208,6 +212,19 @@ impl App {
         self.set_status("select provider to login");
     }
 
+    fn show_login_choice(&mut self, choice: InlineChoice, pending: InlineChoicePending) {
+        let parent_picker = match self.input_ui.take_composer() {
+            ComposerMode::Picker(picker) => Some(Box::new(picker)),
+            _ => None,
+        };
+        self.input_ui
+            .set_composer(ComposerMode::InlineChoice(InlineChoiceModal {
+                choice,
+                pending,
+                parent_picker,
+            }));
+    }
+
     fn begin_store_choice_if_needed(&mut self, next: StoreChoiceNext) -> bool {
         let Some(config) = self.config_or_error() else {
             self.set_status("login failed");
@@ -218,16 +235,7 @@ impl App {
         };
         match credential_store_inline_choice(request) {
             Ok(choice) => {
-                let parent_picker = match self.input_ui.take_composer() {
-                    ComposerMode::Picker(picker) => Some(Box::new(picker)),
-                    _ => None,
-                };
-                self.input_ui
-                    .set_composer(ComposerMode::InlineChoice(InlineChoiceModal {
-                        choice,
-                        pending: InlineChoicePending::CredentialStore { next },
-                        parent_picker,
-                    }));
+                self.show_login_choice(choice, InlineChoicePending::CredentialStore { next });
                 self.set_status("choose credential store before login");
             }
             Err(err) => self.fail_sign_in("login failed", err.to_string()),
@@ -277,8 +285,28 @@ impl App {
             }
         }
 
-        if self.setup_step().is_some() {
-            self.refresh_setup_settings().await;
+        if let exclusive_screen::ExclusiveOccupant::Setup(screen) = &mut self.exclusive {
+            screen.store_needs_read = true;
+        }
+        self.continue_provider_login(next, terminal).await
+    }
+
+    /// A failed read holds the pending login, not the store write. A login
+    /// started after Esc also comes through here, without the old key.
+    pub(super) async fn continue_provider_login(
+        &mut self,
+        next: StoreChoiceNext,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        if let Err(error) = self.refresh_setup_settings().await {
+            tracing::warn!(%error, "could not refresh settings after choosing a credential store");
+            let choice = InlineChoice::new(
+                "Saved your choice, but couldn't read settings. Sign-in isn't saved yet.",
+                "",
+                vec![InlineChoiceOption::without_shortcut("retry", "Try again")],
+            )?;
+            self.show_login_choice(choice, InlineChoicePending::RefreshSetupSettings(next));
+            return Ok(());
         }
 
         match next {
@@ -286,7 +314,11 @@ impl App {
                 self.commit_proxy_login(*login, key, terminal).await
             }
             StoreChoiceNext::Provider(provider) => {
-                self.start_login_for_provider(&provider, terminal).await
+                self.begin_provider_login(&provider, terminal).await
+            }
+            StoreChoiceNext::CustomHost(api) => {
+                self.start_custom_provider_onboarding(api);
+                Ok(())
             }
             StoreChoiceNext::SaveApiKey { login, key } => {
                 let typed = key.clone();
@@ -311,8 +343,8 @@ impl App {
             login_target::SignInTarget::Devin => self.execute_devin_login(terminal).await,
             login_target::SignInTarget::Kiro => self.execute_kiro_login(terminal).await,
             login_target::SignInTarget::NewCustomHost { api } => {
-                self.start_custom_provider_onboarding(api);
-                Ok(())
+                self.continue_provider_login(StoreChoiceNext::CustomHost(api), terminal)
+                    .await
             }
             login_target::SignInTarget::Provider(provider) => {
                 self.start_login_for_provider(&provider, terminal).await
@@ -325,6 +357,15 @@ impl App {
     /// Callers resolve [`login_target::SignInTarget`] first, so external
     /// runtimes never reach this path.
     pub(super) async fn start_login_for_provider(
+        &mut self,
+        provider: &str,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        self.continue_provider_login(StoreChoiceNext::Provider(provider.to_owned()), terminal)
+            .await
+    }
+
+    async fn begin_provider_login(
         &mut self,
         provider: &str,
         terminal: &mut DefaultTerminal,
