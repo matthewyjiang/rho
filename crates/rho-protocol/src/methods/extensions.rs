@@ -230,6 +230,9 @@ pub struct ExtensionDefinition {
     pub runs: Vec<String>,
     /// Folders the extension may write logs to.
     pub writes: Vec<String>,
+    /// Checks the final command and can stop it or require human approval.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guard: bool,
 }
 
 impl ExtensionDefinition {
@@ -248,6 +251,7 @@ impl ExtensionDefinition {
             api,
             runs,
             writes,
+            guard: false,
         }
     }
 }
