@@ -1166,6 +1166,33 @@ async fn a_prompted_session_is_titled_for_its_clients() {
     );
 }
 
+// Covers: a successful conversation turn must not leave a session unnamed
+// forever when the title agent returns nothing. Only the first prompt makes
+// the fixture return an empty title, so both attempts must use that prompt.
+// Owner: daemon session titles.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_untitled_session_retries_from_its_first_message() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_titling_daemon("fixed").await;
+    let session = sandbox.new_session(&client).await;
+    for (attempt, prompt) in [(1, "fixture-untitled-session"), (2, "continue")] {
+        sandbox
+            .prompt_text(&client, &session, prompt)
+            .await
+            .unwrap();
+        settled_job(&sandbox, &client, &session).await;
+        sandbox
+            .poll_until("the title failure", async || {
+                let log = sandbox.isolated.daemon_log();
+                let warnings = log
+                    .lines()
+                    .filter(|line| line.contains("could not title session"));
+                (warnings.count() >= attempt).then_some(())
+            })
+            .await;
+    }
+}
+
 // Covers: a child job lists the title it shows as, a subagent's task and a
 // started session's title, once it ended and after the daemon restarted,
 // when nothing has it loaded and no live state remains to read it from,
