@@ -226,3 +226,63 @@ async fn approvals_are_scoped_to_the_review_and_leave_config_alone() {
         );
     }
 }
+
+// Covers: losing a project directory
+// must not make user approvals inaccessible through the daemon.
+// Owner: extension inventory on the wire.
+#[tokio::test]
+async fn user_inventory_survives_a_missing_workspace() {
+    use rho_protocol::{
+        methods::{ExtensionsList, ExtensionsSetEnabled},
+        ExtensionStatus, ExtensionsListParams, ExtensionsSetEnabledParams,
+    };
+    let sandbox = Sandbox::new();
+    let dir = sandbox.isolated.rho_home().join("extensions");
+    fs::create_dir_all(&dir).unwrap();
+    let source = "extension(api='experimental-1',name='User',version='0.1.0')\n";
+    fs::write(dir.join("demo.star"), source).unwrap();
+    let client = sandbox.start_daemon("fixed").await;
+    let workspace = Some(sandbox.workspace.join("pruned"));
+    let list = client
+        .request::<ExtensionsList>(&ExtensionsListParams::new(workspace.clone()))
+        .await
+        .unwrap();
+    let entry = &list.entries[0];
+    assert_eq!(entry.id, "user/demo");
+    let approved = client
+        .request::<ExtensionsSetEnabled>(&ExtensionsSetEnabledParams::enable(
+            workspace,
+            entry.id.clone(),
+            entry.revision.clone().unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(approved.entries[0].status, ExtensionStatus::Enabled);
+}
+
+// Covers: a user symlink to a non-Unicode path breaks the entire JSON response.
+// Owner: extension inventory on the wire.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_non_unicode_target_does_not_break_the_inventory() {
+    use rho_protocol::{methods::ExtensionsList, ExtensionsListParams};
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+    let sandbox = Sandbox::new();
+    let dir = sandbox.isolated.rho_home().join("extensions");
+    fs::create_dir_all(&dir).unwrap();
+    let target = sandbox
+        .workspace
+        .join(std::ffi::OsStr::from_bytes(b"file-\xff"));
+    fs::write(
+        &target,
+        "extension(api='experimental-1',name='User',version='0.1.0')\n",
+    )
+    .unwrap();
+    symlink(target, dir.join("linked.star")).unwrap();
+    let client = sandbox.start_daemon("fixed").await;
+    let list = client
+        .request::<ExtensionsList>(&ExtensionsListParams::default())
+        .await
+        .unwrap();
+    assert_eq!(list.entries[0].id, "user/linked");
+}
