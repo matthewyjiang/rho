@@ -219,7 +219,7 @@ pub(super) async fn store_status(client: &Client) -> CredentialStoreStatus {
         .credential_store
 }
 
-async fn choose_store(
+pub(super) async fn choose_store(
     client: &Client,
     store: CredentialStoreKind,
 ) -> Result<AuthChooseStoreResponse, RpcError> {

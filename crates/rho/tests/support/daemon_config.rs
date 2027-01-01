@@ -787,6 +787,60 @@ async fn until_a_model_is_set_up_only_a_session_that_names_one_opens() {
     );
 }
 
+// Covers: after choosing a credential store, setup can save its next setting
+// without rereading, but cannot overwrite an unseen hand edit.
+// Owner: daemon Agent settings publication over the socket.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn choosing_a_store_publishes_the_revision_for_the_next_save() {
+    let sandbox = Sandbox::new();
+    let mut command = sandbox.rho("fixed");
+    command.env_remove("RHO_CREDENTIAL_STORE");
+    let (_, chooser) = sandbox.spawn_daemon(command, &[]).await;
+    let (reader, mut changes) = sandbox.connect_following().await;
+    let before = get(&chooser, ConfigNamespace::Agent).await;
+    assert_eq!(get(&reader, ConfigNamespace::Agent).await, before);
+
+    super::auth::choose_store(&chooser, rho_protocol::CredentialStoreKind::File)
+        .await
+        .unwrap();
+    let DaemonNotification::ConfigChanged(changed) = next_notification(&mut changes).await else {
+        panic!("expected the credential store change");
+    };
+    assert_eq!(changed.namespace, ConfigNamespace::Agent);
+    assert_ne!(changed.revision, before.revision);
+    assert_eq!(
+        changed.values[&SettingKey::new("behavior.credential_store")],
+        global(SettingValue::Text("file".into()))
+    );
+
+    let save = async |revision| {
+        set(
+            &reader,
+            ConfigNamespace::Agent,
+            &revision,
+            vec![change(
+                "behavior.keep_cache_warm",
+                SettingValue::Bool(false),
+            )],
+        )
+        .await
+    };
+    let revision = save(changed.revision).await.unwrap();
+    let path = &sandbox.isolated.config_path;
+    let saved = std::fs::read_to_string(path).unwrap();
+    let mut doc = saved.parse::<toml_edit::DocumentMut>().unwrap();
+    assert_eq!(doc["behavior"]["keep_cache_warm"].as_bool(), Some(false));
+    doc["behavior"]["keep_cache_warm"] = toml_edit::value(true);
+    let outside = doc.to_string();
+    std::fs::write(path, &outside).unwrap();
+    assert_eq!(
+        save(revision).await.unwrap_err().error_code(),
+        Some(ErrorCode::ConfigConflict)
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), outside);
+}
+
 // Covers: a change against a stale revision is refused as a conflict, and
 // one with a bad value or an unknown key as invalid params naming them, as
 // is a credential store change, which must go through
