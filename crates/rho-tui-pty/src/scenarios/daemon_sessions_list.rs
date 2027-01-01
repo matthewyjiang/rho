@@ -160,7 +160,7 @@ const ACTIONS_STEPS: &[Step] = &[
         text: "no sessions",
         timeout: STREAM,
     },
-    Step::Key(Key::Esc),
+    Step::Key(Key::Ctrl('t')),
     Step::WaitTextGone {
         text: "no sessions",
         timeout: SETTLE,
@@ -313,6 +313,20 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
                 && asking(&text) == 2
         })?;
 
+        harness.set_phase("esc_returns_to_the_running_chat");
+        harness.inject_key(&Key::Esc)?;
+        harness.wait_for_screen("the turn still running beside the list", SETTLE, |screen| {
+            screen.contains_text("+ New")
+                && screen.contains_text("esc abort")
+                && !screen.contains_text("Tab answer")
+        })?;
+        harness.resize_and_wait_full_repaint(28, 80)?;
+        harness.wait_for_text_gone("+ New", SETTLE)?;
+        harness.wait_for_text("esc abort", SETTLE)?;
+        harness.resize_and_wait_full_repaint(DEFAULT_SIZE.rows, DEFAULT_SIZE.cols)?;
+        harness.wait_for_text("+ New", SETTLE)?;
+        harness.inject_key(&Key::Ctrl('t'))?;
+        harness.wait_for_text("Tab answer", SETTLE)?;
         harness.set_phase("letters_filter_until_tab");
         harness.inject_key(&Key::Char('y'))?;
         harness.wait_for_text("/ y", SETTLE)?;
@@ -381,7 +395,10 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.mouse(MouseButton::Left, 20, row, /*press*/ false)?;
         harness.wait_for_screen("the other project's session", STREAM, |screen| {
             let text = screen.contents();
-            !text.contains("+ New") && text.contains("fixture tool") && text.contains(OTHER_PROJECT)
+            text.contains("+ New")
+                && !text.contains("Tab actions")
+                && text.contains("fixture tool")
+                && text.contains(OTHER_PROJECT)
         })?;
 
         harness.set_phase("list_over_an_open_request");

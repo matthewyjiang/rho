@@ -142,7 +142,6 @@ impl App {
             && self.window.panel().is_none()
             && matches!(self.input_ui.composer(), ComposerMode::Input)
         {
-            self.window.focus = super::window::Focus::Left;
             if let Some(left) = self.draw_left(frame, columns.left, now) {
                 self.input_ui
                     .record_pointer_map(PointerMap::Sessions(left.into()));
@@ -158,6 +157,9 @@ impl App {
         area: Rect,
         now: Instant,
     ) -> Option<super::sessions_view::DockHits> {
+        if area.is_empty() {
+            return None;
+        }
         let focus = self.window.focus;
         let pointer = self.last_mouse_position.map(Position::from);
         Some(

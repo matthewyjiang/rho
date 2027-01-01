@@ -102,7 +102,9 @@ pub(super) struct Columns {
 
 impl<V> Window<V> {
     pub(super) fn columns(&self, area: Rect) -> Columns {
-        if self.left.is_none() {
+        if self.left.is_none()
+            || (area.width < DEFAULT_LEFT + MIN_MAIN && self.focus == Focus::Main)
+        {
             return Columns {
                 main: area,
                 left: Rect::default(),

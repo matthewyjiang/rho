@@ -187,7 +187,7 @@ const REFUSED_STEPS: &[Step] = &[
     },
     Step::Key(Key::Enter),
     Step::WaitTextGone {
-        text: "+ New",
+        text: "Esc",
         timeout: STREAM,
     },
     Step::WaitText {
@@ -266,7 +266,7 @@ pub(super) fn run_stopped(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
             harness.wait_for_text(STOPPED, STREAM)?;
 
             harness.set_phase("open_while_stopped");
-            harness.inject_key(&Key::Esc)?;
+            harness.inject_key(&Key::Ctrl('t'))?;
             harness.wait_for_text_gone(STOPPED, SETTLE)?;
             harness.submit_text("/jobs")?;
             harness.wait_for_text(STOPPED, STREAM)?;
@@ -275,7 +275,7 @@ pub(super) fn run_stopped(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
                 "the list of sessions started the daemon"
             );
             if !prompted {
-                harness.inject_key(&Key::Esc)?;
+                harness.inject_key(&Key::Ctrl('t'))?;
                 harness.wait_for_text_gone(STOPPED, SETTLE)?;
             }
         }
@@ -285,7 +285,7 @@ pub(super) fn run_stopped(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_text("Needs you", STREAM)?;
         // The list may have selected this TUI's session, had it come back
         // before the other opened; one opened now selects the other.
-        harness.inject_key(&Key::Esc)?;
+        harness.inject_key(&Key::Ctrl('t'))?;
         harness.wait_for_text_gone("+ New", SETTLE)?;
         harness.submit_text("/jobs")?;
         harness.wait_for_text("Needs you", STREAM)?;

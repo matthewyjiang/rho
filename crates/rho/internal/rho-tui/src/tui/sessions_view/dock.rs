@@ -1,6 +1,6 @@
 use super::{
     pane::{about_lines, scrolled},
-    Node, SessionsView,
+    Letters, Node, SessionsView,
 };
 use crate::tui::{
     render::{display_width, truncate_one_line},
@@ -260,6 +260,9 @@ impl SessionsView {
             frame.render_widget(self.empty_line(), rows);
         }
         let (viewport, detail) = self.list_frame(rows, now);
+        if !focused {
+            self.mark_ask(false, now);
+        }
         let selected = self.selected_row();
         for at in viewport.items.clone() {
             let row = self.rows[at];

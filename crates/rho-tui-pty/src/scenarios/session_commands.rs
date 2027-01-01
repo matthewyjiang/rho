@@ -188,7 +188,7 @@ const STEPS: &[Step] = &[
         text: "no sessions",
         timeout: SETTLE,
     },
-    Step::Key(Key::Esc),
+    Step::Key(Key::Ctrl('t')),
     Step::WaitTextGone {
         text: "Sessions · ",
         timeout: SETTLE,

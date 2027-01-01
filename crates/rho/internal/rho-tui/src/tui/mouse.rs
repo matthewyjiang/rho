@@ -94,7 +94,7 @@ impl App {
                     .sessions_mut()
                     .is_some_and(|list| list.pointer(hits, at, kind))
                 {
-                    self.close_sessions();
+                    self.return_to_chat();
                     if let Some(child) = self.sessions_view_opens.take() {
                         self.input_ui.request_pointer_action(
                             super::app_state::PointerAction::AttachChild(child),
@@ -106,8 +106,7 @@ impl App {
             if kind == MouseEventKind::Down(MouseButton::Left)
                 && self.window.focus == super::window::Focus::Left
             {
-                self.window.focus = super::window::Focus::Main;
-                self.resume_after_sessions();
+                self.return_to_chat();
             }
         }
         let composer_copy = map.copy_at(column, row);

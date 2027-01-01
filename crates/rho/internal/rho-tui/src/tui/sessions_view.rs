@@ -128,7 +128,7 @@ pub(super) struct SessionsView {
     /// What the last key could not do, until the next.
     notice: Option<String>,
     scroll: Scroll,
-    /// What closing the list opens.
+    /// What the host opens when the keyboard returns to the conversation.
     opens: Option<ChildTarget>,
     updates: Updates,
     arrived: mpsc::UnboundedReceiver<Update>,
@@ -650,7 +650,29 @@ impl App {
         self.owe_daemon_jobs();
     }
 
-    pub(super) fn close_sessions(&mut self) {
+    pub(super) fn return_to_chat(&mut self) {
+        if matches!(
+            self.input_ui.pointer_map(),
+            Some(super::pointer_map::PointerMap::Sessions(_))
+        ) {
+            self.close_sessions();
+            return;
+        }
+        if let Some(view) = self.window.sessions_mut() {
+            self.sessions_view_opens = view.opens.take();
+            if self.sessions_view_opens.is_some() {
+                view.leave_drafts();
+                view.filter.clear();
+                view.order();
+            }
+            view.letters = Letters::Filter;
+            view.mark_ask(false, Instant::now());
+        }
+        self.window.focus = super::window::Focus::Main;
+        self.resume_after_sessions();
+    }
+
+    fn close_sessions(&mut self) {
         let Some(View::Sessions(mut view)) = self.window.close_left() else {
             return;
         };
@@ -673,7 +695,7 @@ impl App {
             return false;
         }
         if self.info.runtime.keybindings.open_sessions_matches(key) {
-            if let Some(view) = self.window.sessions_mut() {
+            if let View::Sessions(view) = self.window.focused_mut() {
                 if view.holds_text() {
                     view.say("Enter sends it, Esc goes back");
                 } else {
@@ -689,7 +711,11 @@ impl App {
                 return false;
             }
             self.flush_pending_paste_burst();
-            self.open_sessions_view(Scope::All);
+            if self.sessions_view_open() {
+                self.window.focus = super::window::Focus::Left;
+            } else {
+                self.open_sessions_view(Scope::All);
+            }
             return true;
         }
         let View::Sessions(view) = self.window.focused_mut() else {
@@ -697,7 +723,7 @@ impl App {
         };
         match view.key(key) {
             PanelKeyOutcome::Handled => {}
-            PanelKeyOutcome::Close => self.close_sessions(),
+            PanelKeyOutcome::Close => self.return_to_chat(),
             PanelKeyOutcome::Unhandled => {
                 if let Some(id) = view
                     .selected_node()
@@ -715,6 +741,12 @@ impl App {
     /// list.
     pub(super) fn show_sessions_view(&mut self, jobs: &Result<Vec<JobSummary>, String>) {
         if let Some(view) = self.window.sessions_mut() {
+            let session = &self.info.session.daemon;
+            if view.followed.as_ref().map(SessionId::as_str) != session.id() {
+                view.followed = session.id().map(SessionId::new);
+                view.launch = session.launch().clone();
+                view.rebuild();
+            }
             match jobs {
                 Ok(jobs) => view.show_jobs(jobs),
                 Err(error) => view.show_jobs_unreadable(error),
@@ -722,7 +754,7 @@ impl App {
         }
     }
 
-    /// Opens what the list that just closed asked for.
+    /// Opens what the list asked for.
     pub(super) async fn open_from_sessions_view(&mut self, terminal: &mut DefaultTerminal) {
         if let Some(opens) = self.sessions_view_opens.take() {
             self.attach_child(opens, terminal).await;

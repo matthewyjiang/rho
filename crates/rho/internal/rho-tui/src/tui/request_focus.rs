@@ -337,6 +337,10 @@ impl App {
     /// must follow, also one drawn just before the pause ended.
     pub(super) fn request_awaits_keys(&self) -> bool {
         self.request_band_visible()
+            && !matches!(
+                self.input_ui.pointer_map(),
+                Some(super::pointer_map::PointerMap::Sessions(_))
+            )
             && self.input_ui.request_on_screen()
             && matches!(self.input_ui.request_focus().hold, KeyHold::Until(_))
     }
