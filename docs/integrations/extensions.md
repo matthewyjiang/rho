@@ -19,6 +19,10 @@ rho extensions disable user/demo
 
 Only the script runs in this version. The overview flags `skills/`, `agents/` and `prompts/` folders as not yet supported. Extensions cannot yet declare MCP servers.
 
+Ask Rho to write or edit a command extension. Its built-in `rho-extension-authoring` skill checks the file and leaves the decision to enable it to you.
+
+<!-- extension-authoring -->
+
 ## What an extension can do
 
 **Read the script before you enable it.** It sees the command, working directory and environment available to the command. It can propose a different command. The ordinary permission check, approval prompt and execution use that final command. The card keeps what the agent wrote. [Hooks](/hooks/protocol) and the Auto classifier see both: `shell_command` is what will run and `requested_command`, when present, is the original. Deny hooks can still stop the call.
@@ -54,10 +58,19 @@ These callbacks apply to `bash` and `powershell`, including calls from [codemode
 
 Rho calls `before_command` in extension ID order (`project/` before `user/`). Each sees the previous one's result. `after_command` runs in reverse order with the final command. `changed` says whether this extension changed it. Calls share no mutable script state. An error, invalid reply or timeout skips that callback, not the command. Rho reports the problem once per session.
 
-## Project trust and reloading
+## Try an extension without running commands
+
+```sh
+rho extensions check demo.star --command 'git status --short'
+rho extensions check demo.star --command 'git status' --failed
+```
+
+`check` loads just this file, installed or not. It gives `before_command` the sample, the current directory and an empty environment. Then `after_command` sees the effective command and a finished result with zero output bytes, successful unless you pass `--failed`. The JSON reports `command`, `effective` and `note`. The sample never runs. A call to `run` stops the simulation at `skipped_helper` with its argument list; later results are unknown, not tested. `skipped_log` names a requested log folder. No helpers run, no logs are written and no approval changes.
+
+## When a file changes
 
 `rho extensions enable project/demo` grants permission only for that script at that real project path. The grant lives in your Rho home, never in the project. A second clone needs its own approval. If a pull changes the script, Rho stops using it. Run `rho extensions enable project/demo` again to review it.
 
 A worktree Rho creates uses the original project's extensions and approvals. Editing an extension **inside that worktree** does not change what runs there. A separately created Git worktree has its own project root.
 
-For user extensions, edit the code and the next command picks it up. Changing `runs`, `writes` or the format requires another approval. A command already in progress keeps the version it started with.
+User and project approvals cover the exact script you reviewed. Even a code-only edit stops it on the next command. An in-flight command keeps its original version. The next `enable` shows the previous programs and log folders if they changed, or says the permissions are unchanged. Older user approvals covered permissions only: run `rho extensions enable user/demo` once to approve the current file.

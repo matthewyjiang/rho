@@ -182,11 +182,11 @@ def after_command(cmd, result):
     );
 }
 
-// Covers: a user code edit needs no restart, but it cannot add authority;
+// Covers: a user code edit must suspend execution until approved again;
 // a broken script must neither veto a command nor lose other scripts' changes.
 // Owner: extension chain and per-call result validation.
 #[tokio::test]
-async fn user_reload_preserves_the_last_valid_command_not_stale_authority() {
+async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
     let folder = home.join("extensions");
@@ -219,14 +219,35 @@ async fn user_reload_preserves_the_last_valid_command_not_stale_authority() {
             json!({"command":"printf original"}),
         ))
     };
+    let entry = || inventory::inspect(&home, &home).unwrap().remove(1);
+    assert_eq!(
+        invoke().await.unwrap().process_result().unwrap().stdout(),
+        "first-second"
+    );
+    let previous = fs::metadata(&file).unwrap().modified().unwrap();
+    fs::write(
+        &file,
+        format!("{HEADER}{rewrite}").replace("second", "edited"),
+    )
+    .unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(previous)
+        .unwrap();
+    assert!(matches!(entry().review, Some(super::Review::CodeChanged)));
+    let refused = invoke().await.unwrap();
+    assert_eq!(refused.process_result().unwrap().stdout(), "first");
+    assert_eq!(refused.presentation().presentation_notices().len(), 1);
     for (body, expected) in [
-        (rewrite, "first-second"),
         ("def before_command(cmd):\n    return note('wrong phase')", "first"),
         ("def before_command(cmd):\n    return run(['not-declared'], timeout = 1)", "first"),
         ("def before_command(cmd):\n    for i in range(10000000):\n        pass\n    return change('false')", "first"),
         ("def before_command(cmd):\n    return change('printf third')", "third"),
     ] {
         fs::write(&file, format!("{HEADER}{body}")).unwrap();
+        set_enabled(&entry(), /*enabled*/true).unwrap();
         assert_eq!(invoke().await.unwrap().process_result().unwrap().stdout(), expected);
     }
     for permission in ["runs=['printf']", "writes=['~/logs']"] {
@@ -242,10 +263,10 @@ async fn user_reload_preserves_the_last_valid_command_not_stale_authority() {
             invoke().await.unwrap().process_result().unwrap().stdout(),
             "first"
         );
-        assert_eq!(
-            inventory::inspect(&home, &home).unwrap()[1].status,
-            Status::Changed
-        );
+        assert!(matches!(
+            entry().review,
+            Some(super::Review::PermissionsChanged { .. })
+        ));
     }
 }
 

@@ -82,6 +82,7 @@ pub struct Skill {
 
 const BUILTIN_SKILLS: &[&str] = &[
     include_str!("builtin_skills/rho-config/SKILL.md"),
+    include_str!("builtin_skills/rho-extension-authoring/SKILL.md"),
     include_str!("builtin_skills/rho-agent-creator/SKILL.md"),
     include_str!("builtin_skills/rho-init/SKILL.md"),
     include_str!("builtin_skills/rho-workflow-authoring/SKILL.md"),
@@ -120,7 +121,14 @@ fn builtin_skills() -> Vec<Skill> {
 }
 
 fn read_builtin_skill(contents: &str) -> anyhow::Result<Skill> {
-    parse_skill(contents, SkillSource::BuiltIn, None)
+    let mut skill = parse_skill(contents, SkillSource::BuiltIn, None)?;
+    if skill.name == "rho-extension-authoring" {
+        let (_, reference) = include_str!("../../../../../docs/integrations/extensions.md")
+            .split_once("<!-- extension-authoring -->")
+            .expect("extension authoring reference in docs");
+        skill.contents.push_str(reference);
+    }
+    Ok(skill)
 }
 
 /// The SKILL.md instructions the model sees: the document after its YAML
@@ -295,6 +303,7 @@ mod tests {
         for (name, disable_model_invocation) in [
             ("rho-config", false),
             ("rho-agent-creator", true),
+            ("rho-extension-authoring", false),
             ("rho-init", true),
             ("rho-workflow-authoring", false),
         ] {
@@ -344,6 +353,7 @@ mod tests {
                 "project-skill",
                 "rho-agent-creator",
                 "rho-config",
+                "rho-extension-authoring",
                 "rho-init",
                 "rho-skill",
                 "rho-workflow-authoring",

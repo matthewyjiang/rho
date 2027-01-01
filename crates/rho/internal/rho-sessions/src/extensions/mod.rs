@@ -1,15 +1,19 @@
 //! Native Rho extensions. A session selects files; each command pins the
 //! frozen modules it consulted until its result has been annotated.
+mod check;
 mod definition;
 mod engine;
+mod grant;
 mod inventory;
 mod log;
 mod run;
 
 use crate::session_secrets::SecretFilter;
-use anyhow::{ensure, Result};
+use anyhow::Result;
+pub use check::{check, Sample};
 pub use definition::Definition;
 use engine::{Loaded, DEADLINE};
+pub use grant::Review;
 pub use inventory::{inventory, set_enabled, Entry, Status};
 use rho_tools::{
     AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
@@ -20,7 +24,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, Once, Weak},
-    time::{Instant, SystemTime},
+    time::Instant,
 };
 
 pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Option<Arc<dyn CommandHooks>> {
@@ -41,16 +45,9 @@ struct Source {
 }
 type Cache = Mutex<Option<Version>>;
 type Sources = HashMap<(PathBuf, PathBuf), Weak<Cache>>;
-type Stamp = (SystemTime, u64);
 struct Version {
-    stamp: [Stamp; 2],
     digest: [u8; 32],
-    script: Option<Arc<Loaded>>,
-}
-fn stamp(path: &Path) -> Result<Stamp> {
-    let info = fs::symlink_metadata(path)?;
-    ensure!(info.is_file(), "expected a regular extension file");
-    Ok((info.modified()?, info.len()))
+    script: Arc<Loaded>,
 }
 
 enum Issue {
@@ -86,29 +83,23 @@ impl Source {
             .current
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let stamp = [stamp(&self.entry.path)?, stamp(&self.entry.grant)?];
-        // A checkout may preserve timestamps and lengths. Only the user's
-        // own files may take the metadata shortcut.
-        if matches!(self.entry.scope, inventory::Scope::Project)
-            || current.as_ref().is_none_or(|v| v.stamp != stamp)
-        {
-            let source = self.entry.source()?;
-            let digest = Sha256::digest(source.as_bytes()).into();
-            if let Some(previous) = current
-                .as_mut()
-                .filter(|v| v.stamp[1] == stamp[1] && v.digest == digest)
-            {
-                previous.stamp = stamp;
-            } else {
-                let script = self.entry.approved_module(source, &digest)?.map(Arc::new);
-                *current = Some(Version {
-                    stamp,
-                    digest,
-                    script,
-                });
-            }
+        // Neither the script nor its grant is identified by a timestamp.
+        let source = inventory::source(&self.entry.path)?;
+        let digest = Sha256::digest(source.as_bytes()).into();
+        let grant = fs::read(&self.entry.grant)?;
+        if !grant::Grant::allows(self.entry.scope, &grant, &digest) {
+            return Ok(None);
         }
-        Ok(current.as_ref().and_then(|version| version.script.clone()))
+        if let Some(version) = current.as_ref().filter(|v| v.digest == digest) {
+            return Ok(Some(version.script.clone()));
+        }
+        let (ast, definition) = inventory::parse(&self.entry.path, source)?;
+        let script = Arc::new(Loaded::load(ast, definition)?);
+        *current = Some(Version {
+            digest,
+            script: script.clone(),
+        });
+        Ok(Some(script))
     }
 
     fn warn(&self, notices: &Mutex<Vec<String>>, issue: Issue) {
@@ -129,6 +120,7 @@ struct Extensions {
     secrets: SecretFilter,
 }
 struct Invocation {
+    preview: Option<check::Preview>,
     command: CommandInput,
     secrets: SecretFilter,
 }
@@ -144,6 +136,7 @@ struct Completion {
     notices: Mutex<Vec<String>>,
 }
 
+#[derive(Clone)]
 struct Deadline {
     until: Instant,
     cancelled: rho_sdk::CancellationToken,
@@ -179,6 +172,7 @@ impl CommandHooks for Extensions {
                 text: input.text.clone(),
                 input: Arc::new(Invocation {
                     command: input,
+                    preview: None,
                     secrets: self.secrets.clone(),
                 }),
                 callbacks: Vec::new(),

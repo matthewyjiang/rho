@@ -125,6 +125,12 @@ fn api(builder: &mut GlobalsBuilder) {
             "timeout must be positive and at most {} s, got {timeout}",
             DEADLINE.as_secs()
         );
+        if let Some(preview) = &call.input.preview {
+            let _ = preview
+                .helper
+                .set(argv.into_iter().map(str::to_owned).collect());
+            anyhow::bail!("sample stopped before running a helper");
+        }
         let remaining = call
             .deadline
             .until
@@ -160,6 +166,10 @@ fn api(builder: &mut GlobalsBuilder) {
     ) -> anyhow::Result<NoneType> {
         let call = guest(eval)?;
         ensure!(call.result.is_some(), "append_log needs after_command");
+        ensure!(
+            !call.script.definition.writes.is_empty(),
+            "append_log needs a declared log directory"
+        );
         let mut text = String::new();
         let limit = EngineLimits::default().max_heap_bytes;
         for value in ListRef::from_value(records)
@@ -329,7 +339,14 @@ impl Loaded {
         call.check()?;
         // A valid note describes a command that already ran. A failed log
         // write must not suppress it or turn it into an invocation failure.
-        let log_error = call.log.get().and_then(|log| log.write(&call).err());
+        let log_error = call.log.get().and_then(|log| {
+            if let Some(preview) = &call.input.preview {
+                let _ = preview.log.set(log.directory.clone());
+                None
+            } else {
+                log.write(&call).err()
+            }
+        });
         Ok(Reply {
             text: reply,
             log_error,

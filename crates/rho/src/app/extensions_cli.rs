@@ -1,11 +1,22 @@
 use std::io::{self, IsTerminal, Write};
 
 use anyhow::{ensure, Context, Result};
-use rho_sessions::extensions::{inventory, set_enabled, Entry};
+use rho_sessions::extensions::{check, inventory, set_enabled, Entry, Review};
 
 use crate::cli::ExtensionsCommand;
 
-pub(super) fn run(command: &ExtensionsCommand) -> Result<()> {
+pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
+    if let ExtensionsCommand::Check {
+        file,
+        command,
+        failed,
+    } = command
+    {
+        let result = rho_tools::CommandResult::exited(/*output_bytes*/ 0, *failed);
+        let sample = check(file, command.clone(), result).await?;
+        writeln!(io::stdout().lock(), "{}", serde_json::to_string(&sample)?)?;
+        return Ok(());
+    }
     let entries = inventory(&std::env::current_dir()?)?;
     let find = |id: &str| {
         entries
@@ -17,6 +28,7 @@ pub(super) fn run(command: &ExtensionsCommand) -> Result<()> {
     };
     let mut out = io::stdout().lock();
     match command {
+        ExtensionsCommand::Check { .. } => unreachable!(),
         ExtensionsCommand::List => {
             if entries.is_empty() {
                 writeln!(out, "No extensions found. Put one in `~/.rho/extensions/` or a project's `.rho/extensions/`.")?;
@@ -32,6 +44,15 @@ pub(super) fn run(command: &ExtensionsCommand) -> Result<()> {
         ExtensionsCommand::Enable { id, yes } => {
             let entry = find(id)?;
             overview(&mut out, entry)?;
+            match &entry.review {
+                Some(Review::CodeChanged) => writeln!(out, "Code changed, permissions unchanged")?,
+                Some(Review::PermissionsChanged { runs, writes }) => {
+                    writeln!(out, "Previously allowed programs: {runs:?}")?;
+                    writeln!(out, "Previously allowed log folders: {writes:?}")?;
+                }
+                Some(Review::Unpinned) => writeln!(out, "Enable again to approve this exact file")?,
+                None => {}
+            }
             out.flush()?;
             if !yes {
                 ensure!(

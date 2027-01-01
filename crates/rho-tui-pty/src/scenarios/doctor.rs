@@ -40,7 +40,7 @@ const DOCTOR_OVERLAY_STEPS: &[Step] = &[
         text: "Extensions",
         timeout: SETTLE,
     },
-    Step::AssertText("/integrations/rtk"),
+    Step::AssertText("/rho-extensions"),
     Step::Phase("dismiss"),
     Step::Key(Key::Esc),
     // Esc can sit in the input parser before the overlay redraws; wait until

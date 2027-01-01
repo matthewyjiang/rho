@@ -47,3 +47,53 @@ def before_command(cmd):
     cli(&["run", &command.to_string()]);
     assert_eq!(fs::read_to_string(&answer).unwrap(), "original");
 }
+
+// Covers: checking a script must neither execute a sample or its helper nor
+// append a log. Owner: the CLI through the production extension evaluator.
+#[test]
+fn check_previews_the_rewrite_and_stops_at_external_effects() {
+    let sandbox = Sandbox::new();
+    let file = sandbox.workspace.join("sample.star");
+    fs::write(&file, r#"extension(api="experimental-1",name="Test",version="0.1.0",runs=["touch"],writes=["$LOG_BASE/logs"])
+def before_command(cmd):
+    if cmd.text == "helper":
+        run(["touch", "ran"], timeout = 1)
+    if cmd.env:
+        fail("sample inherited environment")
+    return change("touch changed")
+def after_command(cmd, result):
+    append_log("attempt", [{"command":cmd.text}])
+    if cmd.changed and result.failed:
+        return note(cmd.text)
+"#).unwrap();
+    let check = |command| {
+        let output = sandbox
+            .rho("tool-call")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .env("LOG_BASE", &sandbox.workspace)
+            .args([
+                "extensions",
+                "check",
+                "sample.star",
+                "--command",
+                command,
+                "--failed",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(
+        check("touch original"),
+        json!({"command":"touch original","effective":"touch changed","note":"touch changed","skipped_helper":null,"skipped_log":"attempt"})
+    );
+    assert_eq!(
+        check("helper"),
+        json!({"command":"helper","effective":null,"note":null,"skipped_helper":["touch","ran"],"skipped_log":null})
+    );
+    for path in ["original", "changed", "ran", "logs"] {
+        assert!(!sandbox.workspace.join(path).exists(), "unexpected {path}");
+    }
+}
