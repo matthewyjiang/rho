@@ -42,7 +42,37 @@ pub(super) enum Interrupted {
 pub(crate) struct Selection {
     target: NodeId,
     stamp: CacheStamp,
+    source: std::sync::Arc<std::path::Path>,
     snapshot: SessionSnapshot,
+}
+
+impl Selection {
+    fn read(
+        reader: super::TreeReader,
+        path: std::path::PathBuf,
+        target: NodeId,
+    ) -> anyhow::Result<Self> {
+        let stamp = CacheStamp::of(&path);
+        let (source, plan) = reader
+            .with_tree(|tree| {
+                Ok((
+                    tree.source.clone().expect("indexed tree"),
+                    tree.restore_plan(&target)?,
+                ))
+            })?
+            .ok_or_else(|| anyhow::anyhow!("session unloaded"))?;
+        let snapshot = plan.read()?;
+        anyhow::ensure!(
+            stamp == CacheStamp::of(&path),
+            "the session file changed while reading this part of its history"
+        );
+        Ok(Self {
+            target,
+            stamp,
+            source,
+            snapshot,
+        })
+    }
 }
 
 impl Session {
@@ -427,24 +457,18 @@ impl Session {
     }
 
     fn prepare_selection(&self, target: &NodeId) -> anyhow::Result<Selection> {
-        let stamp = CacheStamp::of(&self.path);
-        let plan = self.with_session_tree(|tree| tree.restore_plan(target))?;
-        let snapshot = plan.read()?;
-        anyhow::ensure!(
-            stamp == CacheStamp::of(&self.path),
-            "the session file changed while reading this part of its history"
-        );
-        Ok(Selection {
-            target: target.clone(),
-            stamp,
-            snapshot,
-        })
+        Selection::read(
+            super::TreeReader::of(self),
+            self.path.clone(),
+            target.clone(),
+        )
     }
 
     pub(crate) async fn read_selection(&self, target: &NodeId) -> anyhow::Result<Selection> {
-        let source = self.clone();
+        let reader = super::TreeReader::of(self);
+        let path = self.path.clone();
         let target = target.clone();
-        tokio::task::spawn_blocking(move || source.prepare_selection(&target)).await?
+        tokio::task::spawn_blocking(move || Selection::read(reader, path, target)).await?
     }
 
     pub(crate) async fn snapshot_for_node(
@@ -494,6 +518,15 @@ impl Session {
             "the session file changed before switching branches"
         );
         let mut tree = cursor.take_tree(&self.path)?;
+        // A rewrite can keep both the byte length and the tail fingerprint.
+        if !tree
+            .source
+            .as_ref()
+            .is_some_and(|path| std::sync::Arc::ptr_eq(path, &selection.source))
+        {
+            cursor.keep_tree(tree);
+            anyhow::bail!("the session file was replaced before switching branches");
+        }
         let target_id = selection.target;
         if tree.active_leaf_id() == Some(&target_id) {
             cursor.keep_tree(tree);

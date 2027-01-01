@@ -806,3 +806,45 @@ fn a_kept_steer_a_compaction_took_is_saved_as_read() {
         )
     );
 }
+
+// Covers: changing the defaults for children as a refusal returns to its
+// previous node must keep the edit and drop the refused prompt.
+// Owner: session runtime persistence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_child_edit_during_refusal_rollback_keeps_both_changes() {
+    tokio::spawn(async {
+        let home = tempfile::tempdir().unwrap();
+        let runtime = idle_runtime(home.path(), &Config::with_test_model()).await;
+        let stored = runtime.storage.file().unwrap();
+        let first = Message::user_text("first");
+        stored.append_message(&first).unwrap();
+        let base = stored
+            .session_tree()
+            .unwrap()
+            .active_leaf_id()
+            .unwrap()
+            .clone();
+        stored
+            .append_message(&Message::user_text("refused"))
+            .unwrap();
+        let editor = runtime.choice_editor();
+        let next = ChildChoice::Own(
+            StartedSessions::default().with_permission_mode(Some(PermissionMode::Plan)),
+        );
+        let asked = next.clone();
+        let disk = SlowDisk::under(stored.clone());
+        // The edit runs on the replacement worker once the rollback waits
+        // for the cursor. Neither operation may invalidate the other's read.
+        tokio::task::yield_now().await;
+        let edit = tokio::spawn(async move {
+            disk.answer().unwrap();
+            editor.save(asked, ChoiceWrite::Edit)
+        });
+        runtime.started_sessions.select_leaf(stored, &base).unwrap();
+        edit.await.unwrap().unwrap();
+        assert_eq!(model_reads(stored), vec![first]);
+        assert_eq!(ChildChoice::saved_in(stored).unwrap(), next);
+    })
+    .await
+    .unwrap();
+}

@@ -377,7 +377,7 @@ pub struct SessionTreeFacts {
 #[derive(Clone, Debug, Default)]
 pub struct SessionTree {
     nodes: HashMap<NodeId, RestoredNode>,
-    source: Option<Arc<Path>>,
+    pub(super) source: Option<Arc<Path>>,
     /// Session settings follow the newest save, not the selected branch.
     off_branch_metadata: Option<BTreeMap<String, String>>,
     children: HashMap<NodeId, Vec<NodeId>>,

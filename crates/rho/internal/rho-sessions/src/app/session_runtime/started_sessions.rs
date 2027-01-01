@@ -204,6 +204,19 @@ impl SharedChoice {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// A refusal moves back to the previous prompt. A choice edit may
+    /// rewrite that very record; serialize it as for a checkpoint commit.
+    pub(super) fn select_leaf(
+        &self,
+        stored: &StoredSession,
+        target: &crate::session::tree::NodeId,
+    ) -> anyhow::Result<()> {
+        rho_daemon_records::in_place(|| {
+            let _choice = self.state();
+            stored.set_leaf(target)
+        })
+    }
+
     pub(super) fn refresh_initial(&self, runtime: &SessionRuntime) {
         let mut state = self.state();
         if state.initial.is_some() {

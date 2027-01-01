@@ -372,7 +372,7 @@ impl SessionRuntime {
         io.emit(SessionEvent::RunFinished { context });
         match outcome {
             Ok(outcome) => {
-                if let Err(error) = self.settle_turn(prompt, checkpoint, &outcome).await {
+                if let Err(error) = self.settle_turn(prompt, checkpoint, &outcome) {
                     self.dispatch_failed(&error.to_string());
                     return Err(error);
                 }

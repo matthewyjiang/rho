@@ -364,7 +364,7 @@ impl SessionRuntime {
     /// Saves a completed turn, then rolls back a refused prompt as a
     /// refusal requires. A refused turn that ran tools or took other input
     /// stays, since its effects are already real.
-    pub(super) async fn settle_turn(
+    pub(super) fn settle_turn(
         &mut self,
         prompt: &PromptScope,
         checkpoint: &TurnCheckpoint,
@@ -405,14 +405,14 @@ impl SessionRuntime {
         // Durable first, as tree selection does: if the leaf commit fails, the
         // live session still matches the refusal branch the file selects.
         let refused_leaf = stored.with_session_tree(|tree| Ok(tree.active_leaf_id().cloned()))?;
-        stored.select_prepared(stored.read_selection(base).await?)?;
+        self.started_sessions.select_leaf(stored, base)?;
         if let Err(error) = self
             .built
             .session
             .replace_history(history[..start].to_vec())
         {
             if let Some(leaf) = refused_leaf {
-                stored.select_prepared(stored.read_selection(&leaf).await?)?;
+                self.started_sessions.select_leaf(stored, &leaf)?;
             }
             return Err(error.into());
         }
