@@ -289,6 +289,11 @@ impl App {
                     ..ComposerFrame::new(view.lines, Position { x: 0, y: 0 })
                 }
             }
+            ComposerMode::InlineChoice(super::InlineChoiceModal {
+                pending: super::InlineChoicePending::ProviderForm(form),
+                choice,
+                ..
+            }) => form.frame(choice, width, viewport_height),
             ComposerMode::InlineChoice(modal) => inline_choice_frame(
                 &modal.choice,
                 width,

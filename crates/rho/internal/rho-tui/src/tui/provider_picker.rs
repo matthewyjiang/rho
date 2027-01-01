@@ -151,7 +151,7 @@ fn login_method_items(group: catalog::LoginGroup) -> Vec<PickerItem> {
 }
 
 /// Agent runtimes offered under one login group.
-fn runtime_methods(
+pub(super) fn runtime_methods(
     group_id: &str,
 ) -> impl Iterator<Item = super::login_target::ExternalLoginMethod> + '_ {
     super::login_target::external_login_methods()
@@ -195,7 +195,9 @@ pub(super) fn logout_provider_picker(
     Ok(picker)
 }
 
-fn external_login_picker_item(method: super::login_target::ExternalLoginMethod) -> PickerItem {
+pub(super) fn external_login_picker_item(
+    method: super::login_target::ExternalLoginMethod,
+) -> PickerItem {
     PickerItem {
         detail: Some(method.detail.into()),
         ..PickerItem::new(method.label(), method.value.into())

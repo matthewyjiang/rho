@@ -149,6 +149,9 @@ impl App {
                 let PickerCommit::Idle { terminal } = commit else {
                     unreachable!("login provider commit is idle-only");
                 };
+                if let Some(method) = self.setup_method(value) {
+                    return self.select_setup_method(method, terminal).await;
+                }
                 self.start_sign_in(SignInTarget::parse(value), terminal)
                     .await
             }
@@ -265,6 +268,9 @@ impl App {
         value: &str,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        if self.open_setup_methods(value, terminal).await? {
+            return Ok(());
+        }
         // A single-method group short-circuits to that method's value,
         // which may name the external runtime or new-host onboarding
         // rather than a group id.

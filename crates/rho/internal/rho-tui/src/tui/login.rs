@@ -25,6 +25,8 @@ fn resolve_blank_optional_key(mut target: LoginTarget, has_reachable_key: bool) 
 
 #[derive(Clone, Debug)]
 pub(super) enum StoreChoiceNext {
+    Setup(String),
+    Form(Box<super::provider_setup::Form>),
     Proxy {
         login: Box<super::custom_provider_login::ProxySignIn>,
         key: String,
@@ -129,11 +131,12 @@ impl App {
             self.open_login_picker(provider_picker::LoginPurpose::AnySignIn);
             return Ok(());
         }
-        self.start_sign_in(
-            login_target::SignInTarget::parse(&invocation.args),
-            terminal,
-        )
-        .await
+        let target = login_target::SignInTarget::parse(&invocation.args);
+        if let login_target::SignInTarget::Provider(id) = target {
+            self.load_providers(provider_picker::LoginPurpose::AnySignIn, Some(id));
+            return Ok(());
+        }
+        self.start_sign_in(target, terminal).await
     }
 
     pub(super) async fn execute_logout_command(
@@ -203,13 +206,7 @@ impl App {
     }
 
     pub(super) fn open_login_picker(&mut self, purpose: provider_picker::LoginPurpose) {
-        // Always show the login group picker first. Credential-store choice
-        // happens only after a normal provider is selected, never for claude-code.
-        self.input_ui
-            .set_composer(ComposerMode::Picker(provider_picker::login_group_picker(
-                purpose,
-            )));
-        self.set_status("select provider to login");
+        self.load_providers(purpose, None);
     }
 
     pub(super) fn show_login_choice(&mut self, choice: InlineChoice, pending: InlineChoicePending) {
@@ -225,7 +222,7 @@ impl App {
             }));
     }
 
-    fn begin_store_choice_if_needed(&mut self, next: StoreChoiceNext) -> bool {
+    pub(super) fn begin_store_choice_if_needed(&mut self, next: StoreChoiceNext) -> bool {
         let Some(config) = self.config_or_error() else {
             self.set_status("login failed");
             return true;
@@ -311,6 +308,11 @@ impl App {
         }
 
         match next {
+            StoreChoiceNext::Setup(id) => {
+                self.load_providers(provider_picker::LoginPurpose::AnySignIn, Some(id));
+                Ok(())
+            }
+            StoreChoiceNext::Form(form) => self.resume_provider_form(form).await,
             StoreChoiceNext::Proxy { login, key } => {
                 self.commit_proxy_login(*login, key, terminal).await
             }

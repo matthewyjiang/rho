@@ -113,6 +113,8 @@ pub(super) struct InlineChoiceModal {
 
 #[derive(Debug)]
 pub(super) enum InlineChoicePending {
+    Providers,
+    ProviderForm(Box<super::provider_setup::Form>),
     ProxyApi(Box<rho_sessions::config::ProxySetup>),
     CredentialStore {
         next: super::login::StoreChoiceNext,
@@ -180,7 +182,9 @@ impl InlineChoicePending {
             | Self::SyncShareKept(_)
             | Self::SyncStop(_)
             | Self::TrustHooks { .. } => true,
-            Self::SetupModel
+            Self::Providers
+            | Self::ProviderForm(_)
+            | Self::SetupModel
             | Self::ProxyApi(_)
             | Self::CredentialStore { .. }
             | Self::RefreshSetupSettings(_)

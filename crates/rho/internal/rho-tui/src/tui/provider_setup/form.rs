@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, fmt};
 use url::Url;
 use zeroize::Zeroize;
 
+#[derive(Clone)]
 pub(in crate::tui) struct Form {
     pub(super) method: SetupMethod,
     pub(super) title: String,
@@ -86,7 +87,7 @@ impl Form {
     }
 
     pub(super) fn choice(&self) -> InlineChoice {
-        let row = InlineChoiceOption::without_shortcut;
+        let row = |id: &str, label: &str| InlineChoiceOption::without_shortcut(id, label);
         let mut rows = if self.manual.is_some() {
             vec![row("model", "Model name")]
         } else {

@@ -213,7 +213,9 @@ mod prompt_history;
 mod prompt_history_search;
 mod provider_actions;
 mod provider_attempt;
+mod provider_form;
 mod provider_picker;
+mod provider_setup;
 mod proxy_monitor;
 mod pull_request_set;
 mod pull_request_view;
@@ -694,6 +696,7 @@ struct App {
     pull_requests: pull_requests::PullRequests,
     pull_request_acts: pull_request_view::Acts,
     /// The interactive login the daemon runs for this TUI, if any.
+    provider_offers: Vec<rho_protocol::ProviderEntry>,
     daemon_login: Option<daemon_login::DaemonLogin>,
     /// The daemon's settings, once read.
     daemon_settings: Option<daemon_settings::DaemonSettings>,

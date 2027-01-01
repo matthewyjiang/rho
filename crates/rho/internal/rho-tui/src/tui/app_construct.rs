@@ -127,6 +127,7 @@ impl App {
             daemon_rail: Default::default(),
             pull_requests: PullRequests::launched(Instant::now()),
             pull_request_acts: Default::default(),
+            provider_offers: Vec::new(),
             daemon_login: None,
             daemon_settings: None,
             machines: Default::default(),

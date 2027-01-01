@@ -13,7 +13,14 @@ impl App {
             return Ok(true);
         }
         let outcome = match self.input_ui.composer_mut() {
-            ComposerMode::InlineChoice(modal) => modal.choice.handle_key(key),
+            ComposerMode::InlineChoice(modal) => {
+                if let InlineChoicePending::ProviderForm(form) = &mut modal.pending {
+                    if form.key(&mut modal.choice, key) {
+                        return Ok(true);
+                    }
+                }
+                modal.choice.handle_key(key)
+            }
             _ => return Ok(false),
         };
 
@@ -28,6 +35,12 @@ impl App {
                     unreachable!("inline choice checked above");
                 };
                 match modal.pending {
+                    InlineChoicePending::Providers => {
+                        self.tasks
+                            .abort(|id| *id == super::background_tasks::TaskId::Providers);
+                        self.dismiss_setup_screen();
+                    }
+                    InlineChoicePending::ProviderForm(_) => self.restore_after_cancelled_login(),
                     InlineChoicePending::SetupModel => self.choose_model_recovery("skip"),
                     InlineChoicePending::ProxyApi(_)
                     | InlineChoicePending::RefreshSetupSettings(_)
@@ -149,6 +162,13 @@ impl App {
             unreachable!("inline choice checked above");
         };
         match modal.pending {
+            InlineChoicePending::Providers => {
+                self.open_login_picker(super::provider_picker::LoginPurpose::AnySignIn)
+            }
+            InlineChoicePending::ProviderForm(form) => {
+                self.provider_action(form, modal.choice, &value, terminal)
+                    .await?
+            }
             InlineChoicePending::SetupModel => self.choose_model_recovery(&value),
             InlineChoicePending::ProxyApi(setup) => self.select_proxy_api(*setup, &value),
             InlineChoicePending::CredentialStore { next } => {

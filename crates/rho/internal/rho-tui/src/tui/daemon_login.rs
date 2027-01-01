@@ -269,6 +269,23 @@ impl App {
         .await
     }
 
+    pub(super) async fn start_setup_login(
+        &mut self,
+        target: LoginTarget,
+        params: rho_protocol::ProviderSetupParams,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        let label = target.label.clone();
+        self.begin_daemon_login(
+            LoginSubject::Provider(target),
+            label,
+            /*host*/ None,
+            async move |session: &mut DaemonSession| session.start_setup_login(params).await,
+            terminal,
+        )
+        .await
+    }
+
     /// Starts MCP server `identity`'s OAuth sign-in in the daemon, for
     /// `/mcp login`, the one place the TUI opens a browser for a server.
     /// The daemon listens for the browser on its own loopback, which this

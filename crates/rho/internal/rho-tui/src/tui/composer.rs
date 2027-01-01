@@ -570,6 +570,11 @@ impl App {
                 Focus::Cards(_) => {}
             },
             ComposerMode::SecretInput(secret) => secret.editor.insert_text(text),
+            ComposerMode::InlineChoice(super::InlineChoiceModal {
+                pending: super::InlineChoicePending::ProviderForm(form),
+                choice,
+                ..
+            }) => form.paste(choice, text),
             ComposerMode::ProxyMonitor(wizard) => wizard.paste(text),
             ComposerMode::SecretAsk(ask) => ask.insert_text(text),
             ComposerMode::TextInput(input) => input.editor.insert_text(text),
@@ -598,6 +603,14 @@ impl App {
         // A secret goes straight into its masked field: never to a
         // surface, and never read as a media path to attach.
         match self.input_ui.composer_mut() {
+            ComposerMode::InlineChoice(super::InlineChoiceModal {
+                pending: super::InlineChoicePending::ProviderForm(form),
+                choice,
+                ..
+            }) => {
+                form.paste(choice, &text);
+                return;
+            }
             ComposerMode::SecretInput(SecretInput { editor, .. }) => {
                 editor.insert_text(&text);
                 return;

@@ -108,6 +108,22 @@ impl DaemonSession {
         .await
     }
 
+    pub(in crate::tui) async fn start_setup_login(
+        &mut self,
+        params: rho_protocol::ProviderSetupParams,
+    ) -> anyhow::Result<LoginId> {
+        self.start_relayed_login(async |link: Arc<Link>| {
+            match ask_on::<rho_protocol::methods::ProviderSetup>(&link, &params).await? {
+                rho_protocol::ProviderSetupResponse::LoginStarted { login } => Ok(login),
+                rho_protocol::ProviderSetupResponse::Invalid { message, .. } => {
+                    anyhow::bail!(message)
+                }
+                _ => anyhow::bail!("Update Rho to use this sign-in method."),
+            }
+        })
+        .await
+    }
+
     /// Starts MCP server `identity`'s OAuth sign-in in the daemon, on the
     /// daemon's own loopback listener, which this machine's browser
     /// reaches. Its steps all arrive as `DaemonView::Login`: the first
