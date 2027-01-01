@@ -63,9 +63,13 @@ pub(in crate::tui) fn surface_layout(
     width: usize,
     max_image_height: u16,
 ) -> Block {
-    layout_with_frame(view, width, max_image_height, |block, width, border| {
-        block.framed(width, border, "│ ")
-    })
+    layout_with_frame(
+        view,
+        width,
+        max_image_height,
+        Some("Alt+U interact"),
+        |block, width, border| block.framed(width, border, "│ "),
+    )
 }
 
 /// The surround owns the outer rows, so focus and pictures travel with the content.
@@ -73,6 +77,7 @@ pub(in crate::tui) fn layout_with_frame(
     view: &SurfaceView,
     width: usize,
     max_image_height: u16,
+    focus_hint: Option<&'static str>,
     frame: impl FnOnce(Block, usize, Style) -> Block,
 ) -> Block {
     let width = width.clamp(1, MAX_WIDTH);
@@ -100,7 +105,7 @@ pub(in crate::tui) fn layout_with_frame(
     };
     let content = painter.card(content, frame_inner(width) - margin);
     let mut block = frame(content, width, border);
-    if let Some(hint) = painter.hint() {
+    if let Some(hint) = painter.hint(focus_hint) {
         push_wrapped_text(
             &mut block.lines,
             hint,
@@ -132,6 +137,21 @@ struct Painter<'a> {
     /// The stop of a long list's row that has the keyboard and no control: the
     /// first line drawn of it takes the marker.
     row: Option<&'a Cell<Option<usize>>>,
+}
+
+impl SurfaceView {
+    pub(in crate::tui) fn awaits_answer(&self) -> bool {
+        let controls = &self.tree.focusables;
+        !controls
+            .iter()
+            .any(|stop| matches!(stop.control, Control::Button(Button::Sent | Button::Locked)))
+            || controls.iter().any(|stop| {
+                matches!(
+                    stop.control,
+                    Control::Button(Button::Ready { .. } | Button::Invalid)
+                )
+            })
+    }
 }
 
 impl Painter<'_> {
@@ -208,10 +228,10 @@ impl Painter<'_> {
         }
     }
 
-    fn hint(&self) -> Option<&'static str> {
+    fn hint(&self, focus_hint: Option<&'static str>) -> Option<&'static str> {
         match &self.view.keyboard {
             Keyboard::Away { reachable: false } => None,
-            Keyboard::Away { reachable: true } => Some("Alt+U interact"),
+            Keyboard::Away { reachable: true } => focus_hint,
             Keyboard::On {
                 editing: Some(_), ..
             } => Some("Enter/Esc done"),
