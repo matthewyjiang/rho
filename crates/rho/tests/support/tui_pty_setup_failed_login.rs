@@ -119,6 +119,52 @@ fn a_failed_sign_in_in_setup_says_why_and_can_be_tried_again() {
     assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
 }
 
+// Covers: choosing the credential store during setup must not invalidate the
+// first model save, even when login also writes a custom provider.
+// Owner: interactive setup and login lifecycle.
+#[test]
+fn first_launch_saves_the_model_after_choosing_a_store() {
+    let address = key_checking_provider::spawn_provider(Arc::new(Mutex::new("right-key".into())));
+    let home = IsolatedHome::new().unwrap();
+    std::fs::write(&home.config_path, "web_search.mode = \"off\"\n").unwrap();
+    let plan = RhoLaunchPlan::matrix(
+        PathBuf::from(env!("CARGO_BIN_EXE_rho")),
+        &home,
+        PtySize {
+            rows: 28,
+            cols: 100,
+        },
+    );
+    let mut tui = PtyHarness::spawn_named(&plan, "setup_store_and_model").unwrap();
+    tui.wait_for_text(PROVIDERS, STEP).unwrap();
+    enter(&mut tui, "Chat Completions", "edit provider name");
+    enter(&mut tui, "lab", "edit base URL");
+    erase(&mut tui, "http://127.0.0.1:8000/v1");
+    enter(&mut tui, &format!("http://{address}/v1"), "enter API key");
+    tui.type_text("right-key").unwrap();
+    tui.inject_key(&Key::Enter).unwrap();
+    tui.wait_for_text("Local file", STEP).unwrap();
+    tui.inject_key(&Key::Char('f')).unwrap();
+    tui.wait_for_text("mock-model", STEP).unwrap();
+    tui.inject_key(&Key::Enter).unwrap();
+    tui.wait_for_text("Type a message", STEP).unwrap();
+
+    let config = || {
+        std::fs::read_to_string(&home.config_path)
+            .ok()?
+            .parse::<toml::Table>()
+            .ok()
+    };
+    tui.wait_for_screen("saved conversation model", STEP, |_| {
+        config().is_some_and(|saved| saved.contains_key("model"))
+    })
+    .unwrap();
+    let saved = config().unwrap();
+    assert_eq!(saved["model"]["provider"].as_str(), Some("lab"));
+    assert_eq!(saved["model"]["model"].as_str(), Some("mock-model"));
+    assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
+}
+
 // Covers: moving a host already signed in to onto an address that refuses
 // the key puts back the address it had, for Ollama and for a custom host.
 // Owner: interactive login lifecycle.
