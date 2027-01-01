@@ -403,8 +403,10 @@ agent held to a permission mode while the turn runs in a more permissive one.
 Earlier releases had a `steer` action for joining a running turn. It is still
 accepted.
 
-The [MCP server](/mcp-server) offers these actions except `done`, which needs a calling session. It keeps `steer` and has different rules for `answer`. Know these before you approve
-one:
+The [MCP server](/mcp-server) offers these actions except `done`, which needs
+a calling session. It keeps `steer` and has different rules for `answer`.
+
+Before you approve a call to Rho's `sessions` tool:
 
 - `new`, `prompt`, `cancel`, `done`, and `answer` ask for approval, and
   `plan` mode refuses them. `list`, `read`, and `wait` ask for read access to
