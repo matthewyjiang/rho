@@ -113,10 +113,12 @@ fn retry_planned_run(harness: &mut PtyHarness) -> Result<()> {
     let config = isolated.join("home/.rho/config.toml");
     let original_config = fs::read_to_string(&config)?;
 
+    // The first prompt opens the daemon session. Only the background
+    // workflow should encounter Auto without a classifier.
+    harness.submit_text("open chat")?;
+    wait_for_turn_completion_after(harness, "fixture response: open chat")?;
+
     harness.set_phase("fail_background_start_after_run_creation");
-    // Planning command-only workflows succeeds in Auto, but the background
-    // runtime cannot start without a classifier. Change the isolated config
-    // after chat startup so its own classifier setup does not intercept us.
     fs::write(
         &config,
         original_config.replacen(
