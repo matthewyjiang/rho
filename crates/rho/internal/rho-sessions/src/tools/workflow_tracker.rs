@@ -510,10 +510,10 @@ impl WorkflowRunTracker {
         if entry
             .terminal_revisions
             .contains(&run.state.last_event_sequence)
-            && !entry
+            && entry
                 .finished
                 .as_ref()
-                .is_some_and(|result| result.error.is_some())
+                .is_none_or(|result| result.error.is_none())
         {
             entry.notice = Notice::Observed;
         }
