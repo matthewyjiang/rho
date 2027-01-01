@@ -15,7 +15,7 @@
 
 use std::{collections::VecDeque, ops::Range};
 
-use super::{App, CommandChoice, CommandChoiceKind, ComposerMode};
+use super::{App, CommandChoice, CommandChoiceKind};
 use rho_sessions::{
     commands,
     tools::mcp::{
@@ -146,7 +146,7 @@ impl App {
         // or a shell line is holding the composer, or the palette was dismissed
         // for this keystroke. The checks are the cheapest available, and they
         // run before the catalog is touched.
-        if !matches!(self.input_ui.composer(), ComposerMode::Input)
+        if !self.message_focused()
             || self.input_ui.shell_mode().is_some()
             || self.input_ui.command_palette_dismissed()
         {

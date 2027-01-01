@@ -299,7 +299,7 @@ impl App {
                         self.draw_running_frame(terminal, &mut frame_scheduler)?;
                     }
                 }
-                () = super::panel_overlay::advance(self.input_ui.composer_mut(), &mut self.sessions_leftovers) => {
+                () = super::panel_overlay::advance(self.window.panel_mut(), self.input_ui.composer_mut(), &mut self.sessions_leftovers) => {
                     self.draw_running_frame(terminal, &mut frame_scheduler)?;
                 }
                 // An attachment pasted during the turn, which a steer carries.

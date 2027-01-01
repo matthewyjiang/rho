@@ -23,7 +23,8 @@ impl App {
     pub(super) fn refresh_daemon_processes(&mut self) {
         let session = &self.info.session.daemon;
         let output = self
-            .exclusive
+            .window
+            .focused()
             .peek_view()
             .filter(|view| view.reads_on())
             .map(|view| {
@@ -66,7 +67,8 @@ impl App {
         };
         // The person may have left the view, or opened another, since.
         if let Some(view) = self
-            .exclusive
+            .window
+            .focused()
             .peek_view_mut()
             .filter(|view| view.daemon_cursor() == (asked.process.as_str(), asked.from))
         {

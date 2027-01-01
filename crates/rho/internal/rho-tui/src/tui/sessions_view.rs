@@ -23,7 +23,7 @@ use tokio::sync::mpsc;
 use super::{
     agent_rail::ChildTarget, click_sequence::ClickSequence, daemon_launch::DaemonLaunch,
     listed_pull_requests::ListedPullRequests, request_focus::KeyHold, session_states::SessionState,
-    App, ComposerMode, DefaultTerminal, PanelOverlay,
+    App, DefaultTerminal, PanelOverlay,
 };
 use rho_daemon_link::daemon_client::Daemon;
 
@@ -670,17 +670,13 @@ impl App {
             session.launch().clone(),
             self.sessions_leftovers.outlet(),
         );
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::Sessions(Box::new(view))));
+        self.open_panel(PanelOverlay::Sessions(Box::new(view)));
         // The first list is owed now, not at the rail's next poll.
         self.owe_daemon_jobs();
     }
 
     pub(super) fn sessions_view_open(&self) -> bool {
-        matches!(
-            self.input_ui.composer(),
-            ComposerMode::Panel(PanelOverlay::Sessions(_))
-        )
+        matches!(self.window.panel(), Some(PanelOverlay::Sessions(_)))
     }
 
     /// The key that opens the list from the message box or the cards, and
@@ -689,17 +685,18 @@ impl App {
         if !self.info.runtime.keybindings.open_sessions_matches(key) {
             return false;
         }
-        match self.input_ui.composer_mut() {
-            ComposerMode::Panel(PanelOverlay::Sessions(view)) if view.holds_text() => {
+        match self.window.panel_mut() {
+            Some(PanelOverlay::Sessions(view)) if view.holds_text() => {
                 view.say("Enter sends it, Esc goes back");
             }
-            ComposerMode::Panel(PanelOverlay::Sessions(_)) => self.close_panel_overlay(),
-            composer => {
-                if composer.is_request() {
+            Some(PanelOverlay::Sessions(_)) => self.close_panel_overlay(),
+            Some(_) => return false,
+            None => {
+                if self.input_ui.composer().is_request() {
                     self.put_request_aside();
                 }
                 self.leave_cards();
-                if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+                if !self.message_focused() {
                     return false;
                 }
                 self.flush_pending_paste_burst();
@@ -712,7 +709,7 @@ impl App {
     /// Shows the daemon's `jobs`, or why they could not be read, in an open
     /// list.
     pub(super) fn show_sessions_view(&mut self, jobs: &Result<Vec<JobSummary>, String>) {
-        if let ComposerMode::Panel(PanelOverlay::Sessions(view)) = self.input_ui.composer_mut() {
+        if let Some(PanelOverlay::Sessions(view)) = self.window.panel_mut() {
             match jobs {
                 Ok(jobs) => view.show_jobs(jobs),
                 Err(error) => view.show_jobs_unreadable(error),

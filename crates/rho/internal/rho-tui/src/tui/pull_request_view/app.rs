@@ -13,7 +13,7 @@ use super::{
     super::{
         background_tasks::{OnCancel, TaskId, UiOutput},
         pull_requests::{Answer, Sent, Subject},
-        App, ComposerMode, Entry, PanelOverlay,
+        App, Entry, PanelOverlay,
     },
     act::{Act, Ended},
     CommentDrafts, PullRequestView, Scope,
@@ -63,10 +63,7 @@ impl App {
             let hash = if bare { "#" } else { "" };
             view.want(Act::Link(format!("{hash}{text}")));
         }
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::PullRequest(Box::new(
-                view,
-            ))));
+        self.open_panel(PanelOverlay::PullRequest(Box::new(view)));
         self.set_status_quiet("pull request");
         self.refresh_pull_request_view();
         Ok(())
@@ -75,8 +72,8 @@ impl App {
     /// Whose the pull request on screen is: the session's it was opened of
     /// over the list, else the followed one's.
     fn pull_request_view_subject(&self) -> Option<Subject> {
-        let opened = match self.input_ui.composer() {
-            ComposerMode::Panel(PanelOverlay::PullRequest(view)) => view.opened().cloned(),
+        let opened = match self.window.panel() {
+            Some(PanelOverlay::PullRequest(view)) => view.opened().cloned(),
             _ => None,
         };
         opened
@@ -85,15 +82,15 @@ impl App {
     }
 
     pub(super) fn pull_request_view_mut(&mut self) -> Option<&mut PullRequestView> {
-        match self.input_ui.composer_mut() {
-            ComposerMode::Panel(PanelOverlay::PullRequest(view)) => Some(view),
+        match self.window.panel_mut() {
+            Some(PanelOverlay::PullRequest(view)) => Some(view),
             _ => None,
         }
     }
 
     /// How long from `now` until an open `/pr` has something to do.
     pub(in crate::tui) fn pull_request_view_due_in(&self, now: Instant) -> Option<Duration> {
-        let ComposerMode::Panel(PanelOverlay::PullRequest(view)) = self.input_ui.composer() else {
+        let Some(PanelOverlay::PullRequest(view)) = self.window.panel() else {
             return None;
         };
         let asking = self.tasks.contains(|id| *id == TaskId::PullRequestShow)

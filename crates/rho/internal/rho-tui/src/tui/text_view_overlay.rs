@@ -70,15 +70,12 @@ impl App {
             }
         };
         self.set_status_quiet(title.clone());
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::TextView(Box::new(
-                TextViewOverlay {
-                    title,
-                    text,
-                    panel: PanelState::default(),
-                    parent: Box::new(parent),
-                },
-            ))));
+        self.open_panel(PanelOverlay::TextView(Box::new(TextViewOverlay {
+            title,
+            text,
+            panel: PanelState::default(),
+            parent: Box::new(parent),
+        })));
     }
 }
 

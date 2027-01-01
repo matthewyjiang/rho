@@ -214,7 +214,7 @@ impl super::App {
     /// Watching suspends the terminal and replaces the composer. Never defer a
     /// busy-turn click or drop a form/picker to honor an earlier pointer event.
     pub(super) fn can_open_workflow_watch_from_rail(&self) -> bool {
-        !self.is_ui_busy() && matches!(self.input_ui.composer(), super::ComposerMode::Input)
+        !self.is_ui_busy() && self.message_focused()
     }
 }
 

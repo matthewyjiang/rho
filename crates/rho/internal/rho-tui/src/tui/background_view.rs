@@ -24,7 +24,7 @@ use super::{
     process_panel::command_identity,
     process_peek::Listed,
     render::truncate_one_line,
-    App, ComposerMode, DefaultTerminal, PanelOverlay, Theme,
+    App, DefaultTerminal, PanelOverlay, Theme,
 };
 use rho_other_agents::subagent::format_elapsed_secs;
 use rho_sessions::keybindings::KeyBinding;
@@ -300,10 +300,9 @@ impl App {
     /// Opens `/background`.
     pub(super) fn execute_background_command(&mut self) -> anyhow::Result<()> {
         let toggle = self.info.runtime.keybindings.open_background.clone();
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::Background(Box::new(
-                BackgroundView::new(toggle),
-            ))));
+        self.open_panel(PanelOverlay::Background(Box::new(BackgroundView::new(
+            toggle,
+        ))));
         self.read_ended_background();
         self.update_background_view();
         self.set_status_quiet("background");
@@ -311,8 +310,8 @@ impl App {
     }
 
     pub(super) fn background_view_mut(&mut self) -> Option<&mut BackgroundView> {
-        match self.input_ui.composer_mut() {
-            ComposerMode::Panel(PanelOverlay::Background(view)) => Some(view),
+        match self.window.panel_mut() {
+            Some(PanelOverlay::Background(view)) => Some(view),
             _ => None,
         }
     }
@@ -341,10 +340,7 @@ impl App {
     }
 
     pub(super) fn background_view_open(&self) -> bool {
-        matches!(
-            self.input_ui.composer(),
-            ComposerMode::Panel(PanelOverlay::Background(_))
-        )
+        matches!(self.window.panel(), Some(PanelOverlay::Background(_)))
     }
 
     /// The key that opens `/background`, as a hint names it.

@@ -85,7 +85,7 @@ impl App {
     /// Parses a pointer-issued command. Only an idle `Input` composer runs
     /// one, so a click never discards a modal the user is in the middle of.
     fn pointer_command(&mut self, text: &str) -> Option<commands::CommandInvocation> {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             return None;
         }
         match commands::parse_command(text) {

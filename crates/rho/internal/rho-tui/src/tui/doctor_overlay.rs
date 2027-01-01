@@ -20,7 +20,7 @@ use super::{
     panel_text::{heading_with_status, indented_wrapped_lines, truncate_to},
     render::display_width,
     theme::Theme,
-    App, ComposerMode, PanelOverlay,
+    App, PanelOverlay,
 };
 use crate::doctor::{
     build_report, mcp_check, plan_probes, probe_checks, run_probe, DoctorCheck, DoctorInputs,
@@ -159,21 +159,17 @@ impl App {
         for id in probes {
             self.spawn_doctor_probe(id.clone(), run_probe(id, self.credential_store.clone()));
         }
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::Doctor(DoctorOverlay {
-                report,
-                panel: PanelState::default(),
-                checking_started: Instant::now(),
-            })));
+        self.open_panel(PanelOverlay::Doctor(DoctorOverlay {
+            report,
+            panel: PanelState::default(),
+            checking_started: Instant::now(),
+        }));
         self.set_status("doctor");
         Ok(())
     }
 
     pub(super) fn doctor_overlay_open(&self) -> bool {
-        matches!(
-            self.input_ui.composer(),
-            ComposerMode::Panel(PanelOverlay::Doctor(_))
-        )
+        matches!(self.window.panel(), Some(PanelOverlay::Doctor(_)))
     }
 
     /// Spawn one probe. A join error reads as a failed probe.
@@ -236,8 +232,8 @@ impl App {
     }
 
     fn doctor_overlay_mut(&mut self) -> Option<&mut DoctorOverlay> {
-        match self.input_ui.composer_mut() {
-            ComposerMode::Panel(PanelOverlay::Doctor(overlay)) => Some(overlay),
+        match self.window.panel_mut() {
+            Some(PanelOverlay::Doctor(overlay)) => Some(overlay),
             _ => None,
         }
     }

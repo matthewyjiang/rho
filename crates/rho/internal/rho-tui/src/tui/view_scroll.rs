@@ -159,7 +159,8 @@ impl App {
         terminal: &mut Terminal<B>,
     ) -> Result<bool, B::Error> {
         // Minimal mode leaves scrolling to the terminal's scrollback.
-        if self.input_ui.composer().is_centered_overlay()
+        if self.window.panel().is_some()
+            || self.input_ui.composer().is_centered_overlay()
             || self.terminal_owns_scrollback()
             || self.is_approvals_own(key)
         {

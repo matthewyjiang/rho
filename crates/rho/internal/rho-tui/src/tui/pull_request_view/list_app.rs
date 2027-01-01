@@ -13,7 +13,7 @@ use super::{
         listed_pull_requests::{self, Answered},
         overlay_panel::{reveal_panel_cursor, terminal_area},
         pull_requests::Subject,
-        App, ComposerMode, DefaultTerminal, PanelOverlay,
+        App, DefaultTerminal, PanelOverlay,
     },
     list::List,
     tree::Tree,
@@ -30,8 +30,8 @@ impl App {
     /// Whether an open `/pr` goes by the daemon's jobs: it lists them, or
     /// does not know yet whether to.
     pub(in crate::tui) fn pull_request_list_open(&self) -> bool {
-        match self.input_ui.composer() {
-            ComposerMode::Panel(PanelOverlay::PullRequest(view)) => view.follows_jobs(),
+        match self.window.panel() {
+            Some(PanelOverlay::PullRequest(view)) => view.follows_jobs(),
             _ => false,
         }
     }

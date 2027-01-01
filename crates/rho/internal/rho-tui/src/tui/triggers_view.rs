@@ -28,7 +28,7 @@ use super::{
     overlay_panel::{reveal_panel_cursor, terminal_area, PanelBody, PanelKeyOutcome, PanelState},
     panel_text::indented_wrapped_lines,
     render::truncate_one_line,
-    App, ComposerMode, DefaultTerminal, PanelOverlay, Theme,
+    App, DefaultTerminal, PanelOverlay, Theme,
 };
 use rho_daemon_link::daemon_client::Daemon;
 use rho_other_agents::subagent::unix_now_secs;
@@ -404,23 +404,19 @@ impl App {
         let daemon = Arc::new(Daemon::for_frontend_if_running());
         let mut view = TriggersView::new(daemon, session.id().map(SessionId::new));
         view.poll();
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::Triggers(Box::new(view))));
+        self.open_panel(PanelOverlay::Triggers(Box::new(view)));
         self.set_status_quiet("triggers");
         Ok(())
     }
 
     pub(super) fn triggers_view_open(&self) -> bool {
-        matches!(
-            self.input_ui.composer(),
-            ComposerMode::Panel(PanelOverlay::Triggers(_))
-        )
+        matches!(self.window.panel(), Some(PanelOverlay::Triggers(_)))
     }
 
     /// Brings an open `/triggers` up to date, its selection in view.
     /// Returns whether it changed.
     pub(super) fn refresh_triggers_view(&mut self, terminal: &DefaultTerminal) -> bool {
-        let ComposerMode::Panel(PanelOverlay::Triggers(view)) = self.input_ui.composer_mut() else {
+        let Some(PanelOverlay::Triggers(view)) = self.window.panel_mut() else {
             return false;
         };
         let changed = view.poll();

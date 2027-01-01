@@ -20,8 +20,8 @@ use ratatui::{
 };
 
 use super::{
-    exclusive_screen::ExclusiveOccupant,
     first_run::SetupEntry,
+    host_view::View,
     render::{truncate_one_line, wrap_text_lines},
     status_overlay::should_toast,
     theme::Theme,
@@ -148,16 +148,16 @@ const STEP_LABELS: [&str; 2] = ["Sign in to a provider", "Choose a model"];
 
 impl App {
     pub(super) fn setup_step(&self) -> Option<SetupStep> {
-        self.exclusive.setup_step()
+        self.window.focused().setup_step()
     }
 
     fn enter_setup(&mut self, step: SetupStep) {
-        self.exclusive = ExclusiveOccupant::Setup(SetupScreen::at(step));
+        self.window.show(View::Setup(SetupScreen::at(step)));
     }
 
     fn leave_setup(&mut self) {
-        if matches!(self.exclusive, ExclusiveOccupant::Setup(_)) {
-            self.exclusive = ExclusiveOccupant::Session;
+        if matches!(self.window.focused(), View::Setup(_)) {
+            self.window.close_whole();
         }
     }
 
@@ -213,7 +213,7 @@ impl App {
 
     /// Says `text` on the setup screen, if it is open.
     pub(super) fn note_in_setup(&mut self, tone: NoticeTone, text: impl Into<String>) {
-        if let ExclusiveOccupant::Setup(screen) = &mut self.exclusive {
+        if let View::Setup(screen) = self.window.focused_mut() {
             screen.notice = Some(SetupNotice {
                 tone,
                 text: text.into(),
@@ -226,9 +226,9 @@ impl App {
     /// stays open while its choice runs, and the Enter that made the choice
     /// cleared any earlier notice.
     pub(super) fn close_ended_setup_choice(&mut self) {
-        let ExclusiveOccupant::Setup(SetupScreen {
+        let View::Setup(SetupScreen {
             notice: Some(_), ..
-        }) = &self.exclusive
+        }) = self.window.focused()
         else {
             return;
         };
@@ -242,7 +242,7 @@ impl App {
     /// no key there. Runs on every loop pass, so no way a sign-in ends has
     /// to remember to. Returns whether anything changed.
     pub(super) fn keep_setup_usable(&mut self) -> bool {
-        let ExclusiveOccupant::Setup(screen) = &self.exclusive else {
+        let View::Setup(screen) = self.window.focused() else {
             return false;
         };
         if !matches!(self.input_ui.composer(), ComposerMode::Input) {
@@ -267,12 +267,12 @@ impl App {
     ) {
         // A login from the model step or from a normal session changes
         // credentials, not which step the user is on.
-        if let ExclusiveOccupant::Setup(
+        if let View::Setup(
             screen @ SetupScreen {
                 step: SetupStep::SignIn,
                 ..
             },
-        ) = &mut self.exclusive
+        ) = self.window.focused_mut()
         {
             // The notice stays: it says when a key was saved unchecked.
             screen.step = SetupStep::ChooseModel;
@@ -395,7 +395,6 @@ impl App {
             | ComposerMode::InlineChoice(_)
             | ComposerMode::Questionnaire(_)
             | ComposerMode::Approval(_)
-            | ComposerMode::Panel(_)
             | ComposerMode::TranscriptSearch(_)
             | ComposerMode::Cards(_)
             | ComposerMode::Side => None,
@@ -439,7 +438,7 @@ impl App {
 
     /// Where the setup screen paints its parts in `area`, if it is open.
     pub(super) fn setup_layout(&self, area: Rect) -> Option<SetupLayout> {
-        let ExclusiveOccupant::Setup(screen) = &self.exclusive else {
+        let View::Setup(screen) = self.window.focused() else {
             return None;
         };
         let roomy = area.height >= ROOMY_ROWS;

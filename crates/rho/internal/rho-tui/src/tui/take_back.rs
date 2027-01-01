@@ -16,7 +16,7 @@ use rho_providers::model::ImageContent;
 
 use super::{
     chat_media::ChatTextDocument, daemon_failure::DaemonFailure, drafts, App, ChatMedia,
-    ComposerMode, DefaultTerminal,
+    DefaultTerminal,
 };
 use rho_sessions::drafts::Draft;
 
@@ -90,8 +90,7 @@ impl App {
     /// another client took, says enough there.
     pub(super) async fn take_back_after_stop(&mut self) {
         let queue = self.pending.queue();
-        let has_room = matches!(self.input_ui.composer(), ComposerMode::Input)
-            && !self.input_ui.has_pending_attachments();
+        let has_room = self.message_focused() && !self.input_ui.has_pending_attachments();
         if !queue.held || !has_room {
             return;
         }

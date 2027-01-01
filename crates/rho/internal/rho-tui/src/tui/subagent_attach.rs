@@ -7,7 +7,7 @@ use ratatui::Frame;
 use super::{
     agent_rail::SubagentAttachTarget,
     attachment::{AttachInput, AttachmentApp, AttachmentDisplaySettings, ParentNotice},
-    exclusive_screen::ExclusiveOccupant,
+    host_view::View,
     App, ComposerMode,
 };
 
@@ -88,7 +88,7 @@ fn composer_wait(composer: &ComposerMode) -> Option<ParentWait> {
 
 impl App {
     pub(super) fn draw_attach_screen(&mut self, frame: &mut Frame<'_>) -> bool {
-        let Some(parent_turn_armed) = self.exclusive.parent_turn_armed() else {
+        let Some(parent_turn_armed) = self.window.focused().parent_turn_armed() else {
             return false;
         };
         let notice = parent_notice(
@@ -96,7 +96,7 @@ impl App {
             parent_turn_armed,
             self.is_ui_busy(),
         );
-        let Some(view) = self.exclusive.attach_view_mut() else {
+        let Some(view) = self.window.focused_mut().attach_view_mut() else {
             return false;
         };
         view.draw(frame, notice);
@@ -119,18 +119,18 @@ impl App {
     ) -> anyhow::Result<()> {
         let display = AttachmentDisplaySettings::from_runtime(&self.info.runtime);
         let view = open_view(target, display)?;
-        let parent_turn_armed = match &self.exclusive {
-            ExclusiveOccupant::Attach {
+        let parent_turn_armed = match self.window.focused() {
+            View::Attach {
                 parent_turn_armed, ..
             } => *parent_turn_armed,
-            ExclusiveOccupant::Session
-            | ExclusiveOccupant::Setup(_)
-            | ExclusiveOccupant::Peek { .. } => self.is_ui_busy(),
+            View::Session | View::Panel(_) | View::Setup(_) | View::Peek { .. } => {
+                self.is_ui_busy()
+            }
         };
-        self.exclusive = ExclusiveOccupant::Attach {
+        self.window.show(View::Attach {
             view: Box::new(view),
             parent_turn_armed,
-        };
+        });
         self.notify_status(format!(
             "attached to {} · {}",
             target.agent_id, target.run_id
@@ -139,8 +139,8 @@ impl App {
     }
 
     pub(super) fn leave_attach_view(&mut self) {
-        if matches!(self.exclusive, ExclusiveOccupant::Attach { .. }) {
-            self.exclusive = ExclusiveOccupant::Session;
+        if matches!(self.window.focused(), View::Attach { .. }) {
+            self.window.close_whole();
         }
     }
 
@@ -157,7 +157,7 @@ impl App {
                 return resize;
             }
         }
-        let Some(view) = self.exclusive.attach_view_mut() else {
+        let Some(view) = self.window.focused_mut().attach_view_mut() else {
             return resize;
         };
         match view.handle_event(event) {
@@ -182,7 +182,8 @@ impl App {
             })
             .collect::<Vec<_>>();
         let Some(current) = self
-            .exclusive
+            .window
+            .focused()
             .attach_view()
             .map(|view| view.run_id().to_owned())
         else {

@@ -96,7 +96,7 @@ impl App {
             (Some(_), PreviewAsked::Picked) => true,
             (Some(open), PreviewAsked::Again(_)) => open.checkpoint == *checkpoint,
             (None, _) => {
-                matches!(self.input_ui.composer(), ComposerMode::Input)
+                self.message_focused()
                     && self.input_ui.text().is_empty()
                     && self.input_ui.attachments().is_empty()
             }

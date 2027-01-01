@@ -520,7 +520,7 @@ impl App {
     /// back to where the session is headed closes.
     pub(super) fn cycle_daemon_model(&mut self, direction: CycleDirection) -> anyhow::Result<()> {
         let asking = self.cycle_switch_target().cloned();
-        if asking.is_none() && !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if asking.is_none() && !self.message_focused() {
             return Ok(());
         }
         let (Some(options), Some(settled)) = (&self.daemon_options, self.settled_model()) else {

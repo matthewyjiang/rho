@@ -22,7 +22,7 @@ use super::{
     panel_text::{heading_with_status, indented_wrapped_lines, truncate_to},
     render::display_width,
     theme::Theme,
-    App, ComposerMode, PanelOverlay,
+    App, PanelOverlay,
 };
 use rho_daemon_link::daemon_client::Link;
 use rho_other_agents::claude_runtime::rate_limit::format_age_since;
@@ -208,14 +208,13 @@ impl App {
             panel: PanelState::default(),
             checking_started: Instant::now(),
         };
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::Limits(overlay)));
+        self.open_panel(PanelOverlay::Limits(overlay));
         self.set_status("usage limits");
     }
 
     pub(super) async fn cancel_limits_command(&mut self) {
         self.pending_limits = None;
-        if let ComposerMode::Panel(PanelOverlay::Limits(overlay)) = self.input_ui.composer_mut() {
+        if let Some(PanelOverlay::Limits(overlay)) = self.window.panel_mut() {
             overlay.view = Arc::new(LimitsView::Error(
                 "credentials changed; reopen usage limits",
             ));
@@ -258,10 +257,7 @@ impl App {
             } else {
                 // Closing before the passive snapshot arrived withdraws the
                 // request to start probes. Already-started rows can finish.
-                if !matches!(
-                    self.input_ui.composer(),
-                    ComposerMode::Panel(PanelOverlay::Limits(_))
-                ) {
+                if !matches!(self.window.panel(), Some(PanelOverlay::Limits(_))) {
                     return false;
                 }
                 pending.view = Arc::new(match result {
@@ -293,8 +289,7 @@ impl App {
         if view.is_checking() {
             self.pending_limits = Some(pending);
         }
-        let ComposerMode::Panel(PanelOverlay::Limits(overlay)) = self.input_ui.composer_mut()
-        else {
+        let Some(PanelOverlay::Limits(overlay)) = self.window.panel_mut() else {
             return false;
         };
         overlay.view = view;

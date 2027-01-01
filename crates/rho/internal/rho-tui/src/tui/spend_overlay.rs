@@ -19,7 +19,7 @@ use super::{
     panel_text::indented_wrapped_lines,
     spend_view::{range_tabs_line, spend_body_lines},
     theme::Theme,
-    App, ComposerMode, PanelOverlay,
+    App, PanelOverlay,
 };
 use rho_sessions::usage::report::{
     catalog_route_pricing, load_spend_reports, SpendRange, SpendReports,
@@ -209,22 +209,19 @@ impl App {
         } else {
             LoadStatus::Done
         };
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::Spend(Box::new(
-                SpendOverlay {
-                    reports: self.spend.reports.clone(),
-                    load,
-                    range: SpendRange::Today,
-                    panel: PanelState::default(),
-                },
-            ))));
+        self.open_panel(PanelOverlay::Spend(Box::new(SpendOverlay {
+            reports: self.spend.reports.clone(),
+            load,
+            range: SpendRange::Today,
+            panel: PanelState::default(),
+        })));
         self.set_status_quiet("spend");
         Ok(())
     }
 
     fn spend_overlay_mut(&mut self) -> Option<&mut SpendOverlay> {
-        match self.input_ui.composer_mut() {
-            ComposerMode::Panel(PanelOverlay::Spend(overlay)) => Some(overlay),
+        match self.window.panel_mut() {
+            Some(PanelOverlay::Spend(overlay)) => Some(overlay),
             _ => None,
         }
     }

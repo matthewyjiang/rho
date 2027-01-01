@@ -44,12 +44,9 @@ fn opening_info_paints_local_fields_before_probes() {
     let mut app = super::super::tests::test_app();
     app.execute_info_command().unwrap();
 
-    assert!(matches!(
-        app.input_ui.composer(),
-        ComposerMode::Panel(PanelOverlay::Info(_))
-    ));
+    assert!(matches!(app.window.panel(), Some(PanelOverlay::Info(_))));
     assert!(!app.tasks.has_pending());
-    let ComposerMode::Panel(PanelOverlay::Info(overlay)) = app.input_ui.composer() else {
+    let Some(PanelOverlay::Info(overlay)) = app.window.panel() else {
         unreachable!("overlay just opened");
     };
     assert_eq!(
@@ -80,7 +77,7 @@ async fn finished_runtime_probe_fills_the_open_overlay() {
 
     assert!(app.apply_finished_ui_tasks());
     assert!(!app.tasks.has_pending());
-    let ComposerMode::Panel(PanelOverlay::Info(overlay)) = app.input_ui.composer() else {
+    let Some(PanelOverlay::Info(overlay)) = app.window.panel() else {
         panic!("probe closed the overlay");
     };
     assert_eq!(
@@ -105,7 +102,7 @@ fn info_opened_during_a_turn_defers_the_tree_read_until_idle() {
 
     assert!(app.info_tree_deferred);
     assert!(!app.tasks.has_pending());
-    let ComposerMode::Panel(PanelOverlay::Info(overlay)) = app.input_ui.composer() else {
+    let Some(PanelOverlay::Info(overlay)) = app.window.panel() else {
         panic!("overlay did not open");
     };
     assert!(!overlay.info.tree_loading());
@@ -114,7 +111,7 @@ fn info_opened_during_a_turn_defers_the_tree_read_until_idle() {
     app.end_busy_ui();
     assert!(app.start_deferred_info_tree());
     assert!(!app.info_tree_deferred);
-    let ComposerMode::Panel(PanelOverlay::Info(overlay)) = app.input_ui.composer() else {
+    let Some(PanelOverlay::Info(overlay)) = app.window.panel() else {
         panic!("overlay closed before the deferred read");
     };
     assert!(overlay.info.tree_loading());
@@ -148,10 +145,7 @@ async fn closing_info_clears_probe_handles() {
     app.close_panel_overlay();
 
     assert!(!app.tasks.has_pending());
-    assert!(!matches!(
-        app.input_ui.composer(),
-        ComposerMode::Panel(PanelOverlay::Info(_))
-    ));
+    assert!(!matches!(app.window.panel(), Some(PanelOverlay::Info(_))));
     tokio::task::yield_now().await;
 }
 
@@ -168,10 +162,7 @@ fn copy_key_writes_the_report_without_closing() {
 
     app.copy_panel_overlay(Instant::now());
 
-    assert!(matches!(
-        app.input_ui.composer(),
-        ComposerMode::Panel(PanelOverlay::Info(_))
-    ));
+    assert!(matches!(app.window.panel(), Some(PanelOverlay::Info(_))));
     let text = copied.lock().expect("clipboard lock").clone();
     assert!(
         text.contains("openai"),
@@ -229,8 +220,5 @@ fn drag_copies_the_selected_span() {
         !text.contains("Workspace"),
         "drag copied the whole report:\n{text}"
     );
-    assert!(matches!(
-        app.input_ui.composer(),
-        ComposerMode::Panel(PanelOverlay::Info(_))
-    ));
+    assert!(matches!(app.window.panel(), Some(PanelOverlay::Info(_))));
 }

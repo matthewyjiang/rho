@@ -130,7 +130,6 @@ impl App {
             | ComposerMode::InlineChoice(_)
             | ComposerMode::Questionnaire(_)
             | ComposerMode::Approval(_)
-            | ComposerMode::Panel(_)
             | ComposerMode::Cards(_)
             | ComposerMode::Side => {}
         }
@@ -141,10 +140,10 @@ impl App {
         let style = match self.input_ui.composer() {
             // The message's own rules, while the request above it has the
             // keyboard.
+            _ if self.window.panel().is_some() => Theme::input_prompt(),
             _ if self.input_ui.message_below_request() => Theme::dim(),
             ComposerMode::Input => Theme::reasoning_input_border(self.info.runtime.reasoning),
             ComposerMode::Picker(_)
-            | ComposerMode::Panel(_)
             | ComposerMode::Side
             | ComposerMode::Questionnaire(_)
             | ComposerMode::Approval(_)
@@ -202,7 +201,7 @@ impl App {
                 .into_iter()
                 .collect();
         }
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             return Vec::new();
         }
         let shell = self
@@ -224,6 +223,9 @@ impl App {
     /// Deriving both from the same walk keeps layout and cursor paint agreeing
     /// without wrapping the composer text twice per frame.
     pub(super) fn composer_frame(&mut self, width: usize, viewport_height: usize) -> ComposerFrame {
+        if self.window.panel().is_some() {
+            return ComposerFrame::new(Vec::new(), Position::default());
+        }
         self.refresh_composer_attachment_layout_cache(width);
         let composer_copy_hovered = self.input_ui.hovered_composer_copy();
         let in_setup = self.setup_step().is_some();
@@ -286,9 +288,7 @@ impl App {
             | ComposerMode::SecretAsk(_)) => self
                 .request_frame(request, width, self.viewport_under_rails(viewport_height))
                 .expect("a request has a frame"),
-            ComposerMode::Panel(_) | ComposerMode::Side => {
-                ComposerFrame::new(Vec::new(), Position { x: 0, y: 0 })
-            }
+            ComposerMode::Side => ComposerFrame::new(Vec::new(), Position { x: 0, y: 0 }),
         }
     }
 
@@ -387,7 +387,6 @@ impl App {
             | ComposerMode::TextInput(_)
             | ComposerMode::InteractivePending(_)
             | ComposerMode::InlineChoice(_)
-            | ComposerMode::Panel(_)
             | ComposerMode::TranscriptSearch(_)
             | ComposerMode::Cards(_)
             | ComposerMode::Side => None,

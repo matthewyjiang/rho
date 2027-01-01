@@ -97,7 +97,7 @@ impl App {
             scrollback,
             credential_store,
             available_auths,
-            exclusive: super::exclusive_screen::ExclusiveOccupant::Session,
+            window: super::window::Window::new(super::host_view::View::Session),
             tasks,
             info_tree_deferred: false,
             spend: Default::default(),

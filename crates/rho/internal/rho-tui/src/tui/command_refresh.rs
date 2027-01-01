@@ -14,8 +14,7 @@ use rho_protocol::SessionCommand;
 use tokio::task::JoinHandle;
 
 use super::{
-    daemon_session::RefreshedCommands, during_turn::Delivery, App, ComposerMode, DefaultTerminal,
-    Entry,
+    daemon_session::RefreshedCommands, during_turn::Delivery, App, DefaultTerminal, Entry,
 };
 
 /// The reads of the session's commands, and the submit that waits on one.
@@ -106,8 +105,7 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<bool> {
-        let begins_command = matches!(self.input_ui.composer(), ComposerMode::Input)
-            && self.input_ui.text().starts_with('/');
+        let begins_command = self.message_focused() && self.input_ui.text().starts_with('/');
         if !begins_command {
             self.command_refresh.palette_asked = false;
         } else if !self.command_refresh.palette_asked {

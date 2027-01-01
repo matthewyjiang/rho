@@ -426,9 +426,51 @@ fn panel_overlays_swallow_right_click_paste() {
 
         assert_eq!(paste_calls.load(Ordering::Relaxed), 0, "{name}");
         assert_eq!(app.input_ui.text(), "", "{name}");
-        assert!(
-            matches!(app.input_ui.composer(), super::ComposerMode::Panel(_)),
-            "{name}"
-        );
+        assert!(app.window.panel().is_some(), "{name}");
+    }
+}
+
+// Covers: a click on a removed block must not copy text from its unpainted
+// replacement. A PTY cannot place a reset between paint and a queued click.
+// Owner: transcript pointer lifetime.
+#[test]
+fn replacing_history_retires_copy_targets_until_repaint() {
+    use crate::tui::Entry;
+    let block = |body: &str| Entry::Assistant(format!("```text\n{body}\n```").into());
+    for replace in [true, false] {
+        let mut app = test_app();
+        app.clipboard = Box::new(FakeClipboard {
+            text: "unchanged".into(),
+            paste_error: None,
+            paste_calls: Arc::default(),
+        });
+        app.set_history_entries(vec![block("old")]);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let area = terminal.get_frame().area();
+        let ctx = app.frame_context(area);
+        let (line, target) = (0..ctx.history_len)
+            .find_map(|line| {
+                app.code_block_copy_target_at_line(ctx.width, ctx.settings, line)
+                    .map(|hit| (line, hit))
+            })
+            .expect("painted copy button");
+        let x = ctx.layout.history_content.x + target.columns.start as u16;
+        let y = ctx.layout.history_content.y + line as u16;
+        if replace {
+            app.set_history_entries(vec![block("new")]);
+        } else {
+            app.history.change_entries(|entries| {
+                entries.clear();
+                Some(0)
+            });
+            app.insert_entry(&block("new"));
+        }
+        for expected in ["unchanged", "new"] {
+            app.handle_mouse_event(MouseEventKind::Down(MouseButton::Left), x, y, &mut terminal)
+                .unwrap();
+            assert_eq!(app.clipboard.paste().unwrap().trim(), expected);
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+        }
     }
 }

@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use super::{App, CommandChoice, CommandChoiceKind, ComposerMode};
+use super::{App, CommandChoice, CommandChoiceKind};
 
 /// The `$` token under the cursor: its char range, sigil included, and the
 /// name typed before the cursor.
@@ -42,7 +42,7 @@ impl App {
     /// The mention the composer cursor sits in, when a palette could show
     /// for it.
     pub(super) fn skill_mention_cursor(&self) -> Option<SkillMentionCursor> {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input)
+        if !self.message_focused()
             || self.input_ui.shell_mode().is_some()
             || self.input_ui.command_palette_dismissed()
         {

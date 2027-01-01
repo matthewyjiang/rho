@@ -464,7 +464,7 @@ impl App {
             }
             PickerKeyEffect::Escape => {
                 self.handle_picker_escape(/*running*/ false)?;
-                if matches!(self.input_ui.composer(), ComposerMode::Input) {
+                if self.message_focused() {
                     self.reconcile_auto_classifier_gate()?;
                 }
                 self.input_ui.clear_paste_burst();

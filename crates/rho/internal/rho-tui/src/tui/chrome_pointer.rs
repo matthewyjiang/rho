@@ -18,7 +18,7 @@ use super::{
     composer_attachments::attachment_target_at,
     screen_layout::{terminal_meets_minimum, ScreenLayout},
     statusline::{StatusClick, FIELDS_ROW},
-    App, ComposerMode,
+    App,
 };
 
 /// Row-relative column on the statusline fields row under (`column`, `row`).
@@ -36,9 +36,7 @@ impl App {
     /// composer, so neither a hover nor a click ever acts behind a modal the
     /// user is in the middle of. Hover and clicks share this one gate.
     pub(super) fn chrome_pointer_live(&self, screen: Rect) -> bool {
-        matches!(self.input_ui.composer(), ComposerMode::Input)
-            && self.setup_step().is_none()
-            && terminal_meets_minimum(screen)
+        self.message_focused() && terminal_meets_minimum(screen)
     }
 
     /// Handle a primary press on a statusline field or an attachment's remove

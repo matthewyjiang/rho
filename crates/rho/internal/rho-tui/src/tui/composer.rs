@@ -74,10 +74,12 @@ impl App {
     }
 
     fn insert_paste_burst_newline(&mut self) {
+        if self.window.panel().is_some() {
+            return self.insert_paste("\n");
+        }
         match self.input_ui.composer_mut() {
             ComposerMode::Input => self.insert_input_char('\n'),
             ComposerMode::Side => self.insert_side_paste_newline(),
-            ComposerMode::Panel(PanelOverlay::PullRequest(view)) => view.paste("\n"),
             ComposerMode::Questionnaire(questionnaire) => {
                 questionnaire.insert_char('\n');
             }
@@ -89,7 +91,6 @@ impl App {
             | ComposerMode::TranscriptSearch(_)
             | ComposerMode::Cards(_)
             | ComposerMode::Picker(_)
-            | ComposerMode::Panel(_)
             | ComposerMode::InlineChoice(_)
             | ComposerMode::InteractivePending(_) => {}
         }
@@ -112,12 +113,14 @@ impl App {
     }
 
     fn composer_accepts_paste_burst_char(&self, ch: char) -> bool {
+        if let Some(panel) = self.window.panel() {
+            return matches!(panel, PanelOverlay::PullRequest(view) if view.is_typing());
+        }
         match self.input_ui.composer() {
             ComposerMode::Input => {
                 !self.surfaces.has_keyboard() && self.composer_vim_mode() != Some(VimMode::Normal)
             }
             ComposerMode::Side => true,
-            ComposerMode::Panel(PanelOverlay::PullRequest(view)) => view.is_typing(),
             ComposerMode::Questionnaire(questionnaire) => {
                 questionnaire.accepts_paste_burst_char(ch)
             }
@@ -129,17 +132,18 @@ impl App {
             | ComposerMode::TranscriptSearch(_)
             | ComposerMode::Cards(_)
             | ComposerMode::Picker(_)
-            | ComposerMode::Panel(_)
             | ComposerMode::InlineChoice(_)
             | ComposerMode::InteractivePending(_) => false,
         }
     }
 
     fn composer_accepts_paste_burst_enter(&self) -> bool {
+        if let Some(panel) = self.window.panel() {
+            return matches!(panel, PanelOverlay::PullRequest(view) if view.is_typing());
+        }
         match self.input_ui.composer() {
             ComposerMode::Input => !self.surfaces.has_keyboard(),
             ComposerMode::Side => true,
-            ComposerMode::Panel(PanelOverlay::PullRequest(view)) => view.is_typing(),
             ComposerMode::Questionnaire(questionnaire) => {
                 questionnaire.active_text_entry_active()
                     || (self.input_ui.paste_burst().has_pending()
@@ -153,7 +157,6 @@ impl App {
             | ComposerMode::TranscriptSearch(_)
             | ComposerMode::Cards(_)
             | ComposerMode::Picker(_)
-            | ComposerMode::Panel(_)
             | ComposerMode::InlineChoice(_)
             | ComposerMode::InteractivePending(_) => false,
         }
@@ -309,8 +312,7 @@ impl App {
     /// The vim mode to show and obey, when vim editing applies to the
     /// composer as it is now.
     pub(super) fn composer_vim_mode(&self) -> Option<VimMode> {
-        (self.vim_enabled() && matches!(self.input_ui.composer(), ComposerMode::Input))
-            .then(|| self.input_ui.vim().mode())
+        (self.vim_enabled() && self.message_focused()).then(|| self.input_ui.vim().mode())
     }
 
     /// Whether Esc leaves vim insert mode or drops a half-typed vim command
@@ -385,7 +387,7 @@ impl App {
         row: u16,
         clamp_to_composer: bool,
     ) -> Option<usize> {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             return None;
         }
         let composer = layout.composer;
@@ -440,7 +442,7 @@ impl App {
         column: u16,
         row: u16,
     ) -> bool {
-        matches!(self.input_ui.composer(), ComposerMode::Input)
+        self.message_focused()
             && layout
                 .composer
                 .contains(ratatui::layout::Position { x: column, y: row })
@@ -539,6 +541,14 @@ impl App {
     }
 
     pub(super) fn insert_paste(&mut self, text: &str) {
+        if let Some(panel) = self.window.panel_mut() {
+            match panel {
+                PanelOverlay::PullRequest(view) => view.paste(text),
+                PanelOverlay::Sessions(view) => view.paste(text),
+                _ => {}
+            }
+            return;
+        }
         if self.insert_side_paste(text) {
             return;
         }
@@ -553,11 +563,9 @@ impl App {
                 questionnaire.insert_text(text);
             }
             ComposerMode::Side => {}
-            ComposerMode::Panel(PanelOverlay::PullRequest(view)) => view.paste(text),
             ComposerMode::Cards(_)
             | ComposerMode::Approval(_)
             | ComposerMode::Picker(_)
-            | ComposerMode::Panel(_)
             | ComposerMode::InteractivePending(_)
             | ComposerMode::InlineChoice(_) => {}
         }
@@ -566,6 +574,9 @@ impl App {
     pub(super) fn apply_external_paste(&mut self, text: &str) {
         self.flush_pending_paste_burst();
         let text = normalize_paste(text);
+        if self.window.panel().is_some() {
+            return self.insert_paste(&text);
+        }
         if self.settle_request_paste(&text, Instant::now()) {
             return;
         }
@@ -584,10 +595,6 @@ impl App {
             }
             ComposerMode::ProxyMonitor(wizard) => {
                 wizard.paste(&text);
-                return;
-            }
-            ComposerMode::Panel(PanelOverlay::Sessions(view)) => {
-                view.paste(&text);
                 return;
             }
             _ => {}

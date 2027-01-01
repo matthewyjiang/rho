@@ -68,6 +68,9 @@ impl App {
         height: usize,
         message_rows: usize,
     ) -> Option<ComposerFrame> {
+        if self.window.panel().is_some() {
+            return None;
+        }
         let request = self.input_ui.request_above_message()?;
         self.request_frame(request, width, viewport_beside(message_rows, height))
     }
@@ -126,7 +129,7 @@ impl App {
         let (caption, style) = match self.input_ui.request_keys(Instant::now()) {
             // `Tab` completes paths in shell mode, and the row of a palette.
             RequestKeys::InMessage
-                if matches!(self.input_ui.composer(), ComposerMode::Input)
+                if self.message_focused()
                     && (self.input_ui.shell_mode().is_some() || !palette.lines.is_empty()) =>
             {
                 (Vec::new(), Theme::dim())

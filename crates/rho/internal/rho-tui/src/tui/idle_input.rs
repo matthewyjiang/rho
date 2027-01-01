@@ -86,11 +86,6 @@ impl App {
             ComposerMode::SecretAsk(_) => Ok(self.handle_secret_ask_key(key)),
             ComposerMode::TextInput(_) => self.handle_text_input_key(key, terminal).await,
             ComposerMode::Picker(_) => self.handle_picker_key(key, terminal).await,
-            ComposerMode::Panel(_) => {
-                let handled = self.handle_panel_overlay_key(key, terminal);
-                self.open_from_sessions_view(terminal).await;
-                Ok(handled)
-            }
             ComposerMode::Side => Ok(self.handle_side_chat_key(key, terminal)),
             ComposerMode::TranscriptSearch(_) => Ok(self.handle_transcript_search_key(key)),
             ComposerMode::Cards(_) => Ok(self.handle_card_key(key, terminal)?),
@@ -104,8 +99,7 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         if self.ignores_stale_press(key, std::time::Instant::now())
-            || self.handle_sessions_key(key)
-            || self.handle_paste_burst_key(key)
+            || self.handle_window_key(key, terminal).await
         {
             return Ok(());
         }
@@ -411,7 +405,8 @@ impl App {
     ) -> anyhow::Result<bool> {
         // The session may be running a turn another client or a background
         // result started; the held one waits for it to end.
-        if self.input_ui.composer().blocks_held_turn_start()
+        if self.window.panel().is_some()
+            || self.input_ui.composer().blocks_held_turn_start()
             || self.is_ui_busy()
             || self.tool_sources_pending()
             || self.launch_switch_waits()

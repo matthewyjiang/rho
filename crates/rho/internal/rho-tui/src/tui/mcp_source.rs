@@ -8,7 +8,7 @@
 //! composer begins an `@` mention or an MCP prompt command, and one more
 //! once the session's tool sources loaded, if the first ran before they had.
 
-use super::{daemon_session::DaemonMcp, file_picker::PathTokenSource, App, ComposerMode};
+use super::{daemon_session::DaemonMcp, file_picker::PathTokenSource, App};
 use rho_sessions::{
     commands,
     tools::mcp::{catalog::McpPrompt, prompt_command, McpCompletionSupport, McpResource},
@@ -103,7 +103,7 @@ impl App {
         }
 
         let text = self.input_ui.text();
-        let reads_mcp = matches!(self.input_ui.composer(), ComposerMode::Input)
+        let reads_mcp = self.message_focused()
             && (self
                 .active_path_token()
                 .is_some_and(|token| token.source == PathTokenSource::Mention)
