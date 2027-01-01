@@ -52,6 +52,7 @@ fn replay_validates_every_delta_even_when_revision_is_unchanged() {
         .collect();
     let original = lines.last().unwrap().clone();
     let cases = [
+        ("metadata", Value::Null),
         ("metadata", json!({"context": "changed"})),
         ("prompt_cache_key", json!("changed-key")),
         (
@@ -151,11 +152,12 @@ fn a_loaded_session_shares_what_its_nodes_repeat() {
         let restored = tree.state_for(node.id()).unwrap().snapshot.unwrap();
         pretty_assertions::assert_eq!(restored.to_json().unwrap(), saved.to_json().unwrap());
     }
-    let [StoredStateTransition::Snapshot { snapshot: first }, StoredStateTransition::SnapshotDelta { delta: second }, StoredStateTransition::SnapshotDelta { delta: third }, StoredStateTransition::Snapshot { snapshot: last }] =
+    let [StoredStateTransition::Snapshot { snapshot: first }, StoredStateTransition::SnapshotDelta { delta: second }, StoredStateTransition::SnapshotDelta { delta: third }, last] =
         [0, 1, 2, 3].map(|index| nodes[index].transition())
     else {
         panic!("unexpected transitions");
     };
+    let last = last.restored_snapshot().unwrap();
     assert!(std::ptr::eq(second.metadata(), third.metadata()));
     let earlier = [
         first.history(),
@@ -174,4 +176,71 @@ fn a_loaded_session_shares_what_its_nodes_repeat() {
         })
         .collect();
     pretty_assertions::assert_eq!(shared, [true, true, false, false, true]);
+}
+
+// Covers: a checkpoint on a rewound branch can copy retained messages from
+// several records, but never from a sibling or from another reference. A
+// corrupt run must fail instead of restoring a partial history.
+// Owner: session tree persistence.
+#[test]
+fn checkpoint_runs_name_only_inline_ancestors() -> anyhow::Result<()> {
+    use crate::session::{
+        settled_turn::UserRow,
+        snapshot_store::tests::{create_session, snapshot},
+        tree::DisplayMarks,
+    };
+    let (_root, _cwd, session) = create_session();
+    let save = |revision, messages: &[&str]| {
+        let history = messages
+            .iter()
+            .map(|text| Message::user_text(*text))
+            .collect();
+        let saved = snapshot(&session, revision, history);
+        let id = session.save_snapshot_node(
+            &saved,
+            saved.history(),
+            DisplayMarks::default(),
+            UserRow::Context,
+        )?;
+        anyhow::Ok((id, saved))
+    };
+    let root = save(1, &["one", "two"])?;
+    let other = save(2, &["one", "two", "sibling", "other"])?;
+    session.set_leaf(&root.0)?;
+    let first = save(2, &["new", "one", "two"])?;
+    let second = save(3, &["last", "new", "one", "two"])?;
+    let tree = SessionTree::load(session.path())?;
+    let text = fs::read_to_string(session.path())?;
+    let (prefix, tail) = text.trim_end().rsplit_once('\n').unwrap();
+    let original: Value = serde_json::from_str(tail)?;
+    let transition = &original["transition"];
+    pretty_assertions::assert_eq!(
+        transition["runs"],
+        json!([
+            {"at":1,"source":first.0,"start":0,"count":1},
+            {"at":2,"source":root.0,"start":0,"count":2},
+        ])
+    );
+    for (id, saved) in [&root, &other, &first, &second] {
+        let state = tree.state_for(id)?;
+        pretty_assertions::assert_eq!(state.snapshot.as_ref(), Some(saved));
+    }
+    for (key, value) in [
+        ("/runs/1/source", json!(other.0)),
+        ("/runs/1/source", json!("missing")),
+        ("/runs/1/source", json!(first.0)),
+        ("/runs/1/start", json!(1)),
+        ("/runs/1/at", json!(1)),
+        ("/runs/1/count", json!(1)),
+        ("/history_len", json!(3)),
+    ] {
+        let mut bad = original.clone();
+        *bad["transition"].pointer_mut(key).unwrap() = value;
+        let bytes = format!("{prefix}\n{bad}\n");
+        assert!(
+            SessionTree::read(bytes.as_bytes(), None, |_| Ok(())).is_err(),
+            "accepted {key}"
+        );
+    }
+    Ok(())
 }

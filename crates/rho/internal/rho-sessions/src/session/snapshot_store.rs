@@ -227,25 +227,16 @@ impl Session {
             None => None,
         };
         // A compacted baseline shares no delta continuity with its predecessor.
-        let transition = if compaction_changed {
-            StoredStateTransition::Snapshot {
-                snapshot: Box::new(snapshot.clone()),
-            }
-        } else {
-            parent
-                .and_then(|parent| StoredSnapshotDelta::after(&parent, snapshot))
-                .map_or_else(
-                    || StoredStateTransition::Snapshot {
-                        snapshot: Box::new(snapshot.clone()),
-                    },
-                    |delta| StoredStateTransition::SnapshotDelta {
-                        delta: Box::new(delta),
-                    },
-                )
+        let transition = match parent
+            .filter(|_| !compaction_changed)
+            .and_then(|parent| StoredSnapshotDelta::after(&parent, snapshot))
+        {
+            Some(delta) => StoredStateTransition::SnapshotDelta {
+                delta: Box::new(delta),
+            },
+            None => tree.checkpoint(snapshot)?,
         };
         let saving = self.lease.saving();
-        // Before the node's rows are encoded in the header's format.
-        self.prepare_header_for(compaction_facts.as_ref(), &mut cursor, &mut tree)?;
         let node_timestamp = timestamp();
         let display_messages = StoredDisplayRow::encode(
             display_tail,
@@ -509,6 +500,22 @@ impl Session {
             .filter(|node| node.facts().revision == newest.facts().revision)
             .map(|node| node.id().clone())
             .collect();
+        // A child on another branch may inherit from a node we are changing.
+        // Pin its original map so the rewrite stops at the revision boundary.
+        let mut children: std::collections::HashSet<_> = update
+            .iter()
+            .flat_map(|id| tree.children(id))
+            .filter(|id| {
+                !update.contains(*id)
+                    && tree.node(id).is_some_and(|node| {
+                        matches!(
+                            node.transition(),
+                            StoredStateTransition::SnapshotDelta { .. }
+                        )
+                    })
+            })
+            .cloned()
+            .collect();
         let (header, mut rest) = self.read_for_rewrite()?;
         let mut replacements = Vec::new();
         let mut start = rest.len();
@@ -527,32 +534,42 @@ impl Session {
                 Err(error) if !line.ends_with('\n') && error.is_eof() => continue,
                 Err(error) => return Err(error.into()),
             };
-            if !update.remove(&node.id) {
+            let entries = if update.remove(&node.id) {
+                entries
+            } else if children.remove(&node.id) {
+                &[]
+            } else {
                 continue;
-            }
-            match node.transition {
-                StoredStateTransition::Snapshot { snapshot } => {
-                    let mut snapshot = *snapshot;
-                    for &(key, value) in entries {
-                        snapshot = snapshot.with_metadata(key, value);
-                    }
-                    node.transition = StoredStateTransition::Snapshot {
-                        snapshot: Box::new(snapshot),
+            };
+            let snapshot = match &mut node.transition {
+                StoredStateTransition::Snapshot { snapshot } => Some(snapshot.as_mut()),
+                StoredStateTransition::SnapshotRefs(checkpoint) => Some(&mut checkpoint.snapshot),
+                StoredStateTransition::SnapshotDelta { delta } => {
+                    let Some(StoredStateTransition::SnapshotDelta { delta: original }) =
+                        tree.node(&node.id).map(|stored| stored.transition())
+                    else {
+                        anyhow::bail!("session changed while saving child settings");
                     };
+                    delta.replace_metadata(original, entries);
+                    None
                 }
-                StoredStateTransition::SnapshotDelta { ref mut delta } => {
-                    delta.replace_metadata(entries);
+            };
+            if let Some(snapshot) = snapshot {
+                let mut changed = snapshot.clone();
+                for &(key, value) in entries {
+                    changed = changed.with_metadata(key, value);
                 }
+                *snapshot = changed;
             }
             let mut record = serde_json::to_vec(&SessionEntry::Node { node })?;
             record.push(b'\n');
             replacements.push((start..end, record));
-            if update.is_empty() {
+            if update.is_empty() && children.is_empty() {
                 break;
             }
         }
         anyhow::ensure!(
-            update.is_empty(),
+            update.is_empty() && children.is_empty(),
             "session changed while saving child settings"
         );
         for (range, record) in replacements {

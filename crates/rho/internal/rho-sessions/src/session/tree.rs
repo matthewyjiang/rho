@@ -16,6 +16,7 @@ mod items;
 mod projection;
 #[path = "tree_restore.rs"]
 mod restore;
+pub(super) use restore::matching_messages;
 
 pub use items::{RowPrompt, SessionTreeItem, SessionTreeItemContent, TreePrompts};
 
@@ -95,14 +96,16 @@ pub(crate) enum SessionNodeKind {
 pub(crate) enum StoredStateTransition {
     Snapshot { snapshot: Box<SessionSnapshot> },
     SnapshotDelta { delta: Box<StoredSnapshotDelta> },
+    SnapshotRefs(Box<super::snapshot_refs::Checkpoint>),
 }
 
 impl StoredStateTransition {
     /// Model messages this record stores itself, which `StoredDisplayRow::Model`
-    /// indexes: a delta's appended history or a snapshot's full history.
+    /// indexes: a delta's appended history or a snapshot's inline history.
     pub(crate) fn model_messages(&self) -> &[rho_providers::model::Message] {
         match self {
             Self::Snapshot { snapshot } => snapshot.history(),
+            Self::SnapshotRefs(checkpoint) => checkpoint.snapshot.history(),
             Self::SnapshotDelta { delta } => delta.appended_history(),
         }
     }
@@ -468,6 +471,15 @@ impl SessionTree {
         self.active_state.as_ref()
     }
 
+    /// Model history at a particular save, including checkpoint references.
+    #[cfg(feature = "test-support")]
+    pub fn history_at_for_tests(
+        &self,
+        id: &NodeId,
+    ) -> anyhow::Result<Vec<rho_providers::model::Message>> {
+        Ok(self.state_for(id)?.model)
+    }
+
     pub(crate) fn node(&self, id: &NodeId) -> Option<&RestoredNode> {
         self.nodes.get(id)
     }
@@ -485,6 +497,7 @@ impl SessionTree {
         let node = self.order.last().and_then(|id| self.nodes.get(id))?;
         Some(match node.transition() {
             StoredStateTransition::Snapshot { snapshot } => snapshot.metadata(),
+            StoredStateTransition::SnapshotRefs(checkpoint) => checkpoint.snapshot.metadata(),
             StoredStateTransition::SnapshotDelta { delta } => delta.metadata(),
         })
     }

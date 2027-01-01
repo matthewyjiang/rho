@@ -61,23 +61,19 @@ fn header_version(session: &Session) -> u32 {
     }
 }
 
-// Covers: a handoff that moves a session's turns to another runtime raises
-// the header to version 6 before its node, which older releases refuse,
-// also for a version 4 file, whose rows still read; one that keeps the
-// runtime leaves the header, which older releases read as a compaction. One
-// that keeps the session's agent raises it to version 7, also from 6, which
-// releases that would run the runtime's own agent refuse.
-// Saves after the rewrite append and reopen as before.
+// Covers: continuing an older file raises the header before saving new
+// records, preserving old rows and later handoffs across a reopen.
 // Owner: session engine change.
 #[test]
-fn a_handoff_to_another_runtime_raises_the_header() {
+fn continuing_older_sessions_preserves_rows_and_handoffs() {
     use HandoffAgent::{Runtimes, Sessions};
     let cases = [
-        ("another model", 5, rho_on("incoming"), Runtimes, 5),
-        ("another runtime", 5, claude(), Runtimes, 6),
-        ("a version 4 file keeps its rows", 4, claude(), Runtimes, 6),
-        ("its agent kept", 5, claude(), Sessions, 7),
-        ("its agent kept after a switch", 6, claude(), Sessions, 7),
+        ("retained agent", 7, claude(), Sessions),
+        ("another model", 5, rho_on("incoming"), Runtimes),
+        ("another runtime", 5, claude(), Runtimes),
+        ("a version 4 file keeps its rows", 4, claude(), Runtimes),
+        ("its agent kept", 5, claude(), Sessions),
+        ("its agent kept after a switch", 6, claude(), Sessions),
     ];
     let shown = vec![
         Message::user_text("do the task"),
@@ -85,7 +81,7 @@ fn a_handoff_to_another_runtime_raises_the_header() {
         Message::assistant_text("next"),
     ];
 
-    for (name, created_version, to, agent, expected_version) in cases {
+    for (name, created_version, to, agent) in cases {
         let (root, cwd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
         let mut created = header(&session);
@@ -134,7 +130,7 @@ fn a_handoff_to_another_runtime_raises_the_header() {
             .collect();
         assert_eq!(
             (header_version(&reopened), rows),
-            (expected_version, shown.clone()),
+            (8, shown.clone()),
             "{name}"
         );
     }

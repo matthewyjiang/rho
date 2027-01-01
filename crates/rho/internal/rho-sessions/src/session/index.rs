@@ -306,7 +306,7 @@ pub(super) fn record_created(
         node_count: 0,
         branch_count: 0,
         active_leaf_id: None,
-        effective_format_version: SessionEngine::header_version(engine),
+        effective_format_version: super::persistence::SESSION_VERSION,
         parent_session: provenance.parent,
     };
     record_snapshot_record(session, &record)
@@ -433,6 +433,7 @@ struct IndexedFile {
     added_dirs_read_at: Option<FileStamp>,
     /// The transcript stamp `agent_starter` was read at, if it was.
     agent_starter_read_at: Option<FileStamp>,
+    runs_on: Option<rho_protocol::AgentRuntime>,
     message_count: i64,
     /// Whether the row's last user message may be a checklist restatement, as
     /// an older Rho took one for a message.
@@ -589,11 +590,40 @@ fn indexed_file_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(IndexKey,
             file_size: row.get(4)?,
             file_mtime: row.get(5)?,
             added_dirs_read_at: StampedDirs::decode(row.get(6)?).map(|dirs| dirs.read_at),
+            runs_on: stamped.as_ref().and_then(|facts| facts.runs_on),
             agent_starter_read_at: stamped.and_then(|stamped| stamped.current_at(format_version)),
             message_count: row.get(9)?,
             may_end_in_restatement: reads_as_restatement && !knows_restatements,
         },
     ))
+}
+
+/// The header suffices if the active branch has no handoff or just
+/// switched models on Rho. A missing or stale row cannot prove that.
+pub(super) fn header_names_engine(
+    root: &Path,
+    cwd: &Path,
+    id: &str,
+    path: &Path,
+    engine: Option<&SessionEngine>,
+) -> anyhow::Result<bool> {
+    let index = open_spelled(root)?;
+    let key = workspace_key(cwd);
+    let row = {
+        let db = index
+            .reader
+            .lock()
+            .expect("session index connection poisoned");
+        indexed_file(&db, &key, id)?
+    };
+    let (size, mtime) = session_file_stats(path);
+    Ok(row.is_some_and(|row| {
+        size.is_some()
+            && mtime.is_some()
+            && (row.runs_on.is_none()
+                || (row.runs_on == Some(rho_protocol::AgentRuntime::Rho) && engine.is_none()))
+            && row.is_current(&index.spelling.to_stored(path), size, mtime)
+    }))
 }
 
 /// The index row `workspace_key` and `id` name, if there is one.

@@ -3,7 +3,10 @@ use std::{borrow::Cow, collections::HashSet};
 use rho_providers::model::Message;
 use rho_sdk::SessionSnapshot;
 
-use super::super::snapshot_delta::{SnapshotDeltaBase, SnapshotReplay};
+use super::super::{
+    snapshot_delta::{SnapshotDeltaBase, SnapshotReplay},
+    snapshot_refs::{self, HistoryRun},
+};
 
 use super::{
     LoadedNode, NodeId, PersistedSessionState, SessionNode, SessionNodeKind, StoredDisplayMessage,
@@ -25,6 +28,19 @@ fn shown(node: &LoadedNode) -> impl Iterator<Item = StoredDisplayMessage> + '_ {
     node.shown_rows().map(|(_, row)| row.clone())
 }
 
+impl StoredStateTransition {
+    fn restored_snapshot(&self) -> anyhow::Result<&SessionSnapshot> {
+        match self {
+            Self::Snapshot { snapshot } => Ok(snapshot),
+            Self::SnapshotRefs(checkpoint) => checkpoint
+                .resolved
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("unresolved snapshot references")),
+            Self::SnapshotDelta { .. } => anyhow::bail!("expected a checkpoint, found a delta"),
+        }
+    }
+}
+
 impl super::SessionTree {
     pub(super) fn insert_explicit_node(&mut self, mut node: SessionNode) -> anyhow::Result<()> {
         if node.kind == SessionNodeKind::Commit && node.compaction_facts.is_some() {
@@ -43,6 +59,10 @@ impl super::SessionTree {
                 }
                 self.state_from_snapshot(snapshot.as_ref().clone(), shown(&node).collect())?
             }
+            (None, StoredStateTransition::SnapshotRefs(_)) => anyhow::bail!(
+                "snapshot references on '{}' require an earlier parent",
+                node.id
+            ),
             (None, StoredStateTransition::SnapshotDelta { .. }) => {
                 anyhow::bail!("root node '{}' cannot store a snapshot delta", node.id)
             }
@@ -53,7 +73,7 @@ impl super::SessionTree {
                 self.active_replay = Some(replay);
                 return Ok(());
             }
-            (Some(parent_id), StoredStateTransition::Snapshot { snapshot }) => {
+            (Some(parent_id), transition) => {
                 self.ensure_active_state()?;
                 let parent_facts = self
                     .nodes
@@ -63,7 +83,7 @@ impl super::SessionTree {
                     })?
                     .facts()
                     .clone();
-                let snapshot = snapshot.as_ref().clone();
+                let snapshot = transition.restored_snapshot()?.clone();
                 let state_changed = snapshot != *self.parent_snapshot(parent_id)?;
                 if state_changed && snapshot.revision() <= parent_facts.revision {
                     anyhow::bail!(
@@ -103,15 +123,62 @@ impl super::SessionTree {
                 StoredStateTransition::SnapshotDelta { delta },
                 StoredStateTransition::SnapshotDelta { delta: earlier },
             ) => delta.share_metadata(earlier),
-            (StoredStateTransition::SnapshotDelta { .. }, _) => {}
+            (StoredStateTransition::SnapshotDelta { delta }, earlier) => {
+                delta.inherit_snapshot(earlier.restored_snapshot()?)
+            }
+            (StoredStateTransition::SnapshotRefs(checkpoint), _) => {
+                checkpoint.resolved = Some(self.expand_checkpoint(
+                    parent_id,
+                    &checkpoint.snapshot,
+                    checkpoint.history_len,
+                    &checkpoint.runs,
+                )?);
+            }
             (StoredStateTransition::Snapshot { snapshot }, _) => {
                 self.ensure_active_state()?;
                 let earlier = self.parent_snapshot(parent_id)?;
-                let history = share_messages(snapshot.history(), earlier.history());
+                let history = matching_messages(snapshot.history(), earlier.history())
+                    .map(|(message, index)| {
+                        index.map_or(message, |i| &earlier.history()[i]).clone()
+                    })
+                    .collect();
                 **snapshot = SnapshotReplay::new(snapshot, history).into_snapshot();
             }
         }
         Ok(())
+    }
+
+    fn expand_checkpoint(
+        &self,
+        parent: &NodeId,
+        snapshot: &SessionSnapshot,
+        history_len: usize,
+        runs: &[HistoryRun],
+    ) -> anyhow::Result<SessionSnapshot> {
+        // On a straight line ending at the parent every prior node is an
+        // ancestor. A rewind can create the first branch, so check the tip too.
+        let linear = self.branch_count == 0 && self.order.last() == Some(parent);
+        let ancestors = if linear {
+            None
+        } else {
+            Some(
+                self.path_to(parent)?
+                    .into_iter()
+                    .map(|node| node.id())
+                    .collect::<HashSet<_>>(),
+            )
+        };
+        snapshot_refs::expand(snapshot, history_len, runs, |id| {
+            let source = self
+                .node(id)
+                .filter(|_| ancestors.as_ref().is_none_or(|path| path.contains(id)))
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "snapshot source '{id}' is missing or not an ancestor of this checkpoint"
+                    )
+                })?;
+            Ok(source.transition().model_messages().to_vec())
+        })
     }
 
     /// Keep one growable history during JSONL replay and across saves instead
@@ -300,7 +367,9 @@ impl super::SessionTree {
                 .get(id)
                 .ok_or_else(|| anyhow::anyhow!("session tree is missing node '{id}'"))?;
             match node.transition() {
-                StoredStateTransition::Snapshot { snapshot } => {
+                transition @ (StoredStateTransition::Snapshot { .. }
+                | StoredStateTransition::SnapshotRefs(_)) => {
+                    let snapshot = transition.restored_snapshot()?;
                     let mut replay = SnapshotReplay::new(snapshot, snapshot.history().to_vec());
                     for delta in deltas.into_iter().rev() {
                         delta.apply(&mut replay)?;
@@ -318,36 +387,33 @@ impl super::SessionTree {
     }
 }
 
-/// `history` with each message that `earlier` holds too taken from there, so
-/// that both share its content. A compaction keeps messages in order, so each
-/// search starts after the last match.
-fn share_messages(history: &[Message], earlier: &[Message]) -> Vec<Message> {
+/// Match retained messages in order, preserving tool argument key order.
+pub(in crate::session) fn matching_messages<'a>(
+    history: &'a [Message],
+    earlier: &'a [Message],
+) -> impl Iterator<Item = (&'a Message, Option<usize>)> {
     let mut rest = earlier;
-    history
-        .iter()
-        .map(|message| {
-            if let (Message::ToolResult(new), [Message::ToolResult(old), after @ ..]) =
-                (message, rest)
-            {
-                // Taken for the stub of an elided result, which stands in its
-                // place: searching for each one would make a long history
-                // quadratic. Where a provider reuses call ids it can be a kept
-                // result instead, which then stays a copy.
-                if new.id == old.id && new != old {
-                    rest = after;
-                    return message.clone();
-                }
+    history.iter().map(move |message| {
+        if let (Message::ToolResult(new), [Message::ToolResult(old), after @ ..]) = (message, rest)
+        {
+            // Taken for the stub of an elided result, which stands in its
+            // place: searching for each one would make a long history
+            // quadratic. Where a provider reuses call ids it can be a kept
+            // result instead, which then stays a copy.
+            if new.id == old.id && new != old {
+                rest = after;
+                return (message, None);
             }
-            match rest.iter().position(|old| is_same(old, message)) {
-                Some(index) => {
-                    let shared = rest[index].clone();
-                    rest = &rest[index + 1..];
-                    shared
-                }
-                None => message.clone(),
+        }
+        match rest.iter().position(|old| is_same(old, message)) {
+            Some(index) => {
+                let shared = earlier.len() - rest.len() + index;
+                rest = &rest[index + 1..];
+                (message, Some(shared))
             }
-        })
-        .collect()
+            None => (message, None),
+        }
+    })
 }
 
 /// Whether both messages reach a model as the same bytes. `==` ignores the

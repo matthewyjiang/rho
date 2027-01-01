@@ -20,9 +20,7 @@ use rho_sdk::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    agent_identity,
-    persistence::{ENGINE_CHANGE_VERSION, SESSION_VERSION},
-    session_root,
+    agent_identity, session_root,
     settled_turn::TurnMark,
     tree::{DisplayMarks, MessageKey},
     unix_timestamp_secs, SavedAgent, Session, SessionProvenance, SessionStore,
@@ -59,8 +57,7 @@ pub enum SessionEngine {
     },
     /// As [`Self::AcpSession`], for an agent that isn't `runtime`'s own
     /// ([`AgentRuntime::session_agent`]): the header names both, and keeps
-    /// the instructions the agent opened with. Its header is of version
-    /// [`ENGINE_CHANGE_VERSION`], and a release that knows no such engine
+    /// the instructions the agent opened with. Its header is at least version 6, and a release that knows no such engine
     /// reads it as unknown: either refuses the file rather than run the
     /// agent on Rho's own loop.
     ///
@@ -81,17 +78,6 @@ impl SessionEngine {
         match self {
             Self::AgentSession { runtime, .. } => Some(*runtime),
             Self::Acp { .. } | Self::AcpSession { .. } | Self::Unknown => None,
-        }
-    }
-
-    /// The version of the header of a new file on `engine`: the oldest whose
-    /// releases do not misread it.
-    pub(super) fn header_version(engine: Option<&Self>) -> u32 {
-        match engine {
-            Some(Self::AgentSession { .. }) => ENGINE_CHANGE_VERSION,
-            Some(Self::Acp { .. } | Self::AcpSession { .. } | Self::Unknown) | None => {
-                SESSION_VERSION
-            }
         }
     }
 }
