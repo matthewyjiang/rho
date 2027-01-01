@@ -2,19 +2,23 @@
 //! after the daemon restarts, which forgets the connection's subscription
 //! and the TUI's registration.
 
-use crate::tui::daemon_failure::ask_on;
+use crate::tui::daemon_failure::{ask, ask_on};
 use rho_protocol::{
     methods::{ConfigGet, ConfigRegister, ConfigSchemaAnswered, ModelListMethod},
-    ClientEnvironment, ConfigGetParams, ConfigRegisterParams, ConfigSchemaParams, DaemonFeature,
-    ModelListParams,
+    ClientEnvironment, ConfigChangedParams, ConfigGetParams, ConfigRegisterParams,
+    ConfigSchemaParams, DaemonFeature, ModelListParams,
 };
 use tokio::sync::mpsc;
 
 use super::{
     daemon_events::DaemonView,
     daemon_settings::{tui_client, DaemonSettings, ListedModels, SettingsNamespace},
+    exclusive_screen::ExclusiveOccupant,
+    settings_screen::SettingsUpdate,
     sync_state::{SyncReading, SyncUpdate},
+    App,
 };
+use rho_daemon_link::daemon::DAEMON_RESTART_TIMEOUT;
 use rho_daemon_link::daemon_client::{Daemon, Link, SettingsChange};
 use rho_daemon_link::machines_sync::View;
 
@@ -57,6 +61,34 @@ impl DaemonView {
 /// The view of a settings read.
 pub(super) fn settings_loaded(settings: anyhow::Result<DaemonSettings>) -> DaemonView {
     DaemonView::SettingsLoaded(settings.map(Box::new).map_err(|error| format!("{error:#}")))
+}
+
+impl App {
+    /// The credential store choice edited config.toml outside the daemon's
+    /// settings writer. Read the agent values and their revision together now,
+    /// so the first model save still detects edits made during sign-in.
+    pub(super) async fn refresh_setup_settings(&mut self) -> anyhow::Result<()> {
+        let ExclusiveOccupant::Setup(screen) = &mut self.exclusive else {
+            return Ok(());
+        };
+        if !screen.store_needs_read {
+            return Ok(());
+        }
+        let daemon = self.info.session.daemon.daemon();
+        let params = ConfigGetParams {
+            namespace: SettingsNamespace::Agent.wire(),
+        };
+        let read = ask::<ConfigGet>(&daemon, &params);
+        let agent = tokio::time::timeout(DAEMON_RESTART_TIMEOUT, read).await??;
+        screen.store_needs_read = false;
+        self.show_daemon_settings(SettingsUpdate::Changed(Box::new(ConfigChangedParams {
+            namespace: params.namespace,
+            revision: agent.revision,
+            values: agent.values,
+            errors: agent.errors,
+        })));
+        Ok(())
+    }
 }
 
 /// Registers the `tui` client's settings, and reads the agent schema,

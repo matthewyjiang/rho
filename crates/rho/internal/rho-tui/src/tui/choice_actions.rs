@@ -29,6 +29,7 @@ impl App {
                 };
                 match modal.pending {
                     InlineChoicePending::ProxyApi(_)
+                    | InlineChoicePending::RefreshSetupSettings(_)
                     | InlineChoicePending::CredentialStore { .. } => {
                         if let Some(parent) = modal.parent_picker {
                             self.set_status_quiet(parent.title.clone());
@@ -154,6 +155,13 @@ impl App {
                 }
                 self.submit_credential_store_choice(modal.choice, next, terminal)
                     .await?;
+                self.close_ended_setup_choice();
+            }
+            InlineChoicePending::RefreshSetupSettings(next) => {
+                if let Some(parent) = modal.parent_picker {
+                    self.input_ui.set_composer(ComposerMode::Picker(*parent));
+                }
+                self.continue_provider_login(next, terminal).await?;
                 self.close_ended_setup_choice();
             }
             InlineChoicePending::ClaudeCodeLogin => {

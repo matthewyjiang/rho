@@ -49,11 +49,17 @@ pub(super) const SETUP_ESCAPE_VERB: &str = "skip setup";
 pub(super) struct SetupScreen {
     step: SetupStep,
     notice: Option<SetupNotice>,
+    /// Esc cancels a login, not the store edit the next login needs to see.
+    pub(super) store_needs_read: bool,
 }
 
 impl SetupScreen {
     pub(super) fn at(step: SetupStep) -> Self {
-        Self { step, notice: None }
+        Self {
+            step,
+            notice: None,
+            store_needs_read: false,
+        }
     }
 
     pub(super) fn step(&self) -> SetupStep {

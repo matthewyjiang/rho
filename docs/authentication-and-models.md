@@ -78,9 +78,11 @@ Welcome. Two steps and you are ready to work.
   Esc skip setup
 ```
 
-Each step drives the same picker the matching command opens, so sign-in behaves exactly as `/login` does, including method pickers, the credential-store question, and OAuth. A sign-in that fails or is cancelled shows why and returns to the provider list. Choosing a model ends setup and hands off to a normal session. While no model is set up, it also saves the choice as `[model]` in `config.toml`, so new sessions and later launches run on it.
+Each step drives the same picker the matching command opens, so sign-in behaves exactly as `/login` does, including method pickers, the credential-store question, and OAuth. A sign-in that fails or is cancelled shows why and returns to the provider list. Choosing a model ends setup and hands off to a normal session. If no model is already set, Rho saves your choice under `[model]` in `config.toml` for new sessions and later launches, even if you just chose a credential store. If another session has already saved a model, setup leaves that default alone.
 
-Setup opens at whichever step can do something. A launch whose available credentials, stored or from the environment, already list models starts at the model step rather than asking for a login that is done; a launch with no models to offer starts at sign-in. Esc on either step's list leaves setup. Nothing is saved then, so the next launch opens setup again, and a prompt sent meanwhile says no model is set up until you choose one with `/model`. `--model`, or an agent that names its own model, starts a session without setup.
+If Rho saves the credential store but cannot read the updated settings, choose **Try again** to reload them and continue signing in. Esc cancels the pending sign-in and keeps the store choice.
+
+Setup opens at whichever step can do something. A launch whose available credentials, stored or from the environment, already list models starts at the model step rather than asking for a login that is done; a launch with no models to offer starts at sign-in. Esc on either step's list leaves setup without choosing a model. A credential store or sign-in you already saved stays in place. Without a saved model, the next launch opens setup again, and a prompt sent meanwhile says no model is set up until you choose one with `/model`. `--model`, or an agent that names its own model, starts a session without setup.
 
 ## Signed-out sessions
 
