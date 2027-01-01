@@ -53,6 +53,7 @@ pub(in crate::tui) fn render_entry(
     spacing: Spacing,
     trailing_blank: TrailingBlank,
     linker: &mut PathLinker<'_>,
+    load_images: impl FnOnce(&mut RenderedEntry, usize),
 ) -> RenderedEntry {
     let HistoryRenderSettings {
         width,
@@ -81,7 +82,7 @@ pub(in crate::tui) fn render_entry(
             bubble(&mut content, Side::Person, width, spacing);
             content
         }
-        Entry::Said(said) => message(said, body, width, spacing, linker),
+        Entry::Said(said) => message(said, body, width, spacing, linker, load_images),
         Entry::Surface(surface) => {
             let Some(view) = &surface.view else {
                 return RenderedEntry::default();
@@ -101,14 +102,16 @@ pub(in crate::tui) fn render_entry(
         | Entry::Notice(_)
         | Entry::Error(_)
         | Entry::Changelog(_) => {
-            return render::render_entry_with_options(
+            let mut rendered = render::render_entry_with_options(
                 entry,
                 width,
                 max_tool_output_lines,
                 max_image_height,
                 trailing_blank,
                 linker,
-            )
+            );
+            load_images(&mut rendered, width);
+            return rendered;
         }
     };
     if trailing_blank.is_included() {
@@ -123,6 +126,7 @@ fn message(
     width: usize,
     spacing: Spacing,
     linker: &mut PathLinker<'_>,
+    load_images: impl FnOnce(&mut RenderedEntry, usize),
 ) -> RenderedEntry {
     let mut content = match said.by {
         Speaker::Bot | Speaker::Unsent => {
@@ -152,6 +156,9 @@ fn message(
             Theme::dim_italic(),
         ));
     }
+    // Reserve the picture at the same width as the Markdown, before the
+    // bubble fills the reserved rows and moves everything into place.
+    load_images(&mut content, body + 2);
     bubble(&mut content, Side::Bot, width, spacing);
     if let Some(emoji) = said.post.as_ref().and_then(|post| post.emoji()) {
         content
@@ -190,7 +197,14 @@ fn on_panel(fill: Style, ink: Style) -> Style {
 }
 
 fn bubble(content: &mut RenderedEntry, side: Side, pane: usize, spacing: Spacing) {
-    let width = widest(&content.lines);
+    let top = usize::from(spacing == Spacing::Padded);
+    let mut width = widest(&content.lines);
+    if let Some(pictures) = &mut content.image_placement {
+        for picture in pictures.iter_mut() {
+            width = width.max(picture.columns.len());
+            picture.move_by(top, INSET);
+        }
+    }
     let (offset, fill) = match side {
         Side::Person => (
             padded_content_width(pane).saturating_sub(width + 2 * INSET),
@@ -212,7 +226,6 @@ fn bubble(content: &mut RenderedEntry, side: Side, pane: usize, spacing: Spacing
         line.spans
             .push(Span::styled(pad_spaces(slack + INSET), fill));
     }
-    let top = usize::from(spacing == Spacing::Padded);
     if spacing == Spacing::Padded {
         let edge = |glyph| {
             Line::from(vec![
@@ -223,9 +236,6 @@ fn bubble(content: &mut RenderedEntry, side: Side, pane: usize, spacing: Spacing
         content.lines.insert(0, edge('▄'));
         content.lines.push(edge('▀'));
         content.decoration_rows = Box::new([0, content.lines.len() - 1]);
-        for row in &mut content.image_rows {
-            *row += top;
-        }
     }
     for link in &mut content.links {
         *link = link.shifted(top, left + INSET);

@@ -319,17 +319,11 @@ fn a_loaded_picture_stays_inside_the_reply() {
         let [picture] = pictures.as_slice() else {
             panic!("missing picture")
         };
-        let mut lines = Vec::new();
-        cache.extend_visible_lines(
-            &entries,
-            settings,
-            HistoryLineSlice {
-                start: picture.row,
-                count: picture.height,
-            },
-            &mut lines,
-            &images,
-        );
+        let lines = cache
+            .measured_lines(&entries, settings, &images)
+            .skip(picture.row)
+            .take(picture.height);
+        assert_eq!(picture.row, usize::from(spacing == Spacing::Padded));
         assert_eq!(picture.columns.start, 3);
         assert!(picture.columns.end < settings.width * 3 / 4);
         for line in lines {

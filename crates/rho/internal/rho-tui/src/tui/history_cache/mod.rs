@@ -841,31 +841,37 @@ fn render_cache_entry(
     // Live content links once it ends, when the files it names exist.
     let live = (open_stream_tail && is_last) || entry.is_running_tool();
     let mut linker = links::entry_linker(paths.as_deref().filter(|_| !live), settings);
-    let mut rendered = match settings.transcript {
-        Transcript::Chat(spacing) => {
-            chat::render_entry(entry, settings, spacing, trailing_blank, &mut linker)
+    let load_images = |rendered: &mut RenderedEntry, width| {
+        if !rendered.image_sources.is_empty() {
+            let images = image_resolver(entry_index, &rendered.image_sources);
+            apply_markdown_images(rendered, &images, width, settings.max_image_height);
         }
-        Transcript::Channel | Transcript::Standard => render_entry_with_options(
+    };
+    let rendered = match settings.transcript {
+        Transcript::Chat(spacing) => chat::render_entry(
             entry,
-            settings.width,
-            settings.max_tool_output_lines,
-            settings.max_image_height,
+            settings,
+            spacing,
             trailing_blank,
             &mut linker,
+            load_images,
         ),
+        Transcript::Channel | Transcript::Standard => {
+            let mut rendered = render_entry_with_options(
+                entry,
+                settings.width,
+                settings.max_tool_output_lines,
+                settings.max_image_height,
+                trailing_blank,
+                &mut linker,
+            );
+            load_images(&mut rendered, settings.width);
+            rendered
+        }
     };
     let unlinked_paths = linker.into_unlinked();
     if let Some(paths) = paths {
         paths.want(unlinked_paths.iter().map(String::as_str));
-    }
-    if !rendered.image_sources.is_empty() {
-        let images = image_resolver(entry_index, &rendered.image_sources);
-        apply_markdown_images(
-            &mut rendered,
-            &images,
-            settings.width,
-            settings.max_image_height,
-        );
     }
     // Height only moves with the budget when a real placement (or tool image)
     // is reserved. Unloaded markdown placeholders stay one row tall.

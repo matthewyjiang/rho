@@ -442,9 +442,15 @@ impl App {
         self.row_inserted(at);
         self.history.change_entries(|entries| {
             entries.insert(at, Entry::Said(said));
-            // The reaction replaces the space just below the message.
-            Some(at.saturating_sub(1))
+            Some(at)
         });
+        // Compact chat drops the spacer above the reaction. Only its cached
+        // layout changed: the message itself may already be in scrollback.
+        if let (Some(index), Transcript::Chat(Spacing::Compact)) =
+            (asked, self.info.runtime.transcript())
+        {
+            self.history.lines_mut().invalidate_from(index);
+        }
         // It no longer stands between the text before the call and after it.
         self.turn.close_rows(len + 1);
     }
