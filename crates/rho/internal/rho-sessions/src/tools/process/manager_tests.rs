@@ -2,6 +2,29 @@ use super::*;
 use crate::tools::process::{record::RetainedChunk, Chunk};
 use pretty_assertions::assert_eq;
 
+// Covers: a partial line split across reads, terminal progress updates and
+// trailing blank lines must not hide the last output or split a UTF-8 character.
+// Owner: process manager's host preview.
+#[test]
+fn preview_follows_the_last_nonblank_line_across_chunks() {
+    let (manager, record) = manager_with_record(State::Running);
+    let push = |text: &str| {
+        super::super::supervisor::push(
+            &record,
+            Stream::Stdout,
+            text.as_bytes().to_vec(),
+            &manager.limits(),
+        )
+    };
+    push("  \r\n");
+    assert_eq!(manager.preview("fixture"), None);
+    push("old\n10%\r20");
+    push("%\r\n\n");
+    assert_eq!(manager.preview("fixture").as_deref(), Some("20%"));
+    push(&"🦀".repeat(81));
+    assert_eq!(manager.preview("fixture"), Some("🦀".repeat(80)));
+}
+
 // Covers: exact page boundaries across empty/mixed streams and cursor digit widths.
 // Owner: process snapshot paging; OS tests do not exercise exact byte boundaries.
 #[test]

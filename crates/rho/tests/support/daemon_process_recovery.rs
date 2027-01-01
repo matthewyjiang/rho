@@ -30,7 +30,7 @@ pub(super) async fn start(
     let session = sandbox.new_session_with_setup(client, setup).await;
     let call = json!({
         "id": "start", "name": "process",
-        "arguments": {"action": "start", "kind": kind, "command": command},
+        "arguments": {"action": "start", "kind": kind, "command": command, "title": "Run fixture"},
     });
     sandbox.prompt_tool_call(client, &session, &call).await;
     let pids = sandbox
@@ -63,12 +63,15 @@ async fn restart_preserves_the_stream_and_stop_ends_the_group() {
         panic!("expected shell and child");
     };
     let listed = client
-        .request::<rho_protocol::methods::SessionBackgroundList>(
+        .request::<rho_protocol::methods::SessionBackgroundListAnswered>(
             &rho_protocol::SessionBackgroundListParams {},
         )
         .await
         .unwrap();
-    let rho_protocol::BackgroundItem::Process { id } = &listed.sessions[0].work[0].item else {
+    let row = &listed.sessions[0].work[0];
+    assert_eq!(row.process_title.as_deref(), Some("Run fixture"));
+    assert_eq!(row.work.title, command);
+    let rho_protocol::BackgroundItem::Process { id } = &row.work.item else {
         panic!("expected a process");
     };
     let poll = |cursor: u64| {
@@ -111,6 +114,25 @@ if suffix == "A" and stream == "BA":
     sandbox.prompt_tool_call(&client, &session, &call).await;
     settled_job(&sandbox, &client, &session).await;
     assert!(sandbox.workspace.join("matched").exists());
+    let processes = client
+        .request::<rho_protocol::methods::SessionProcessesAnswered>(
+            &rho_protocol::SessionProcessesParams {
+                session: session.clone(),
+                output: Some(rho_protocol::ProcessOutputParams {
+                    process: id.clone(),
+                    from: cursor.trim().parse().unwrap(),
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let row = &processes.processes[0];
+    assert_eq!(row.title.as_deref(), Some("Run fixture"));
+    assert_eq!(row.process.command, command);
+    assert_eq!(row.preview.as_deref(), Some("BA"));
+    let output = processes.output.unwrap();
+    assert_eq!(output.process.preview, row.preview);
+    assert_eq!(output.process.title, row.title);
     assert!(running(shell) && running(child));
     drop(client);
     stop(&sandbox);

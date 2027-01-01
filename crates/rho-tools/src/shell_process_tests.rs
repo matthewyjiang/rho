@@ -22,6 +22,7 @@ fn shell_args_timeout_rejects_zero() {
     for (timeout_seconds, expected) in cases {
         let args = ShellArgs {
             command: "true".into(),
+            title: None,
             timeout_seconds,
         };
         let result = args.timeout().map_err(|error| error.to_string());

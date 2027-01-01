@@ -73,6 +73,7 @@ struct Run {
 /// when its latest run started.
 #[derive(Clone, Debug)]
 pub(crate) struct Sighting {
+    process_title: Option<String>,
     work: wire::BackgroundWork,
     started: Instant,
     /// What work whose end the agent does not have is to its session.
@@ -86,8 +87,16 @@ impl Sighting {
         Self {
             work,
             started,
+            process_title: None,
             untold: None,
             stop_asked: false,
+        }
+    }
+
+    pub(crate) fn process_title(self, process_title: Option<String>) -> Self {
+        Self {
+            process_title,
+            ..self
         }
     }
 
@@ -132,6 +141,8 @@ pub(super) enum DaemonPhase {
 /// One piece of work as recorded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    process_title: Option<String>,
     work: wire::BackgroundWork,
     /// Unix seconds when the daemon first saw it.
     started_at: u64,
@@ -154,7 +165,10 @@ impl Entry {
     }
 
     fn listed(&self) -> wire::EndedBackgroundWork {
-        wire::EndedBackgroundWork::new(self.work.clone(), self.started_at, self.ended_at)
+        let mut ended =
+            wire::EndedBackgroundWork::new(self.work.clone(), self.started_at, self.ended_at);
+        ended.process_title.clone_from(&self.process_title);
+        ended
     }
 
     /// The same work, ended out of the daemon's sight.
@@ -303,6 +317,7 @@ impl Record {
         let mut changed = false;
         let mut sighted = HashSet::new();
         for Sighting {
+            process_title,
             work,
             started,
             untold,
@@ -361,6 +376,7 @@ impl Record {
                         continue;
                     }
                     let entry = Entry {
+                        process_title: process_title.clone(),
                         work,
                         started_at: now,
                         ended_at: ended_at.filter(|_| !running),

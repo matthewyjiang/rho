@@ -225,3 +225,7 @@ impl From<SessionProcessesResponse> for SessionProcessesAnswer {
         Self::new(processes, output)
     }
 }
+
+#[cfg(test)]
+#[path = "process_tests.rs"]
+mod tests;

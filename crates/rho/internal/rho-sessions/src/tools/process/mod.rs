@@ -9,6 +9,7 @@ mod exact;
 mod handover;
 #[cfg(unix)]
 pub mod helper;
+mod host;
 mod manager;
 mod notify;
 mod output;

@@ -110,7 +110,8 @@ impl ProcessManager {
         let role = ProcessRole::Task {
             keep_warm: KeepWarm::Off,
         };
-        self.start_with_role(command, cwd, timeout, role).await
+        self.start_with_role(command, /*title*/ None, cwd, timeout, role)
+            .await
     }
 
     /// [`Self::start`] as `role` says, for tests outside this module that
@@ -123,7 +124,8 @@ impl ProcessManager {
         timeout: Option<Duration>,
         role: ProcessRole,
     ) -> Result<Snapshot, String> {
-        self.start_with_role(command, cwd, timeout, role).await
+        self.start_with_role(command, /*title*/ None, cwd, timeout, role)
+            .await
     }
 
     /// Starts a shell command as `role` says: a task or a service, and
@@ -131,6 +133,7 @@ impl ProcessManager {
     pub(super) async fn start_with_role(
         &self,
         command: String,
+        title: Option<String>,
         cwd: &Path,
         timeout: Option<Duration>,
         role: ProcessRole,
@@ -144,17 +147,18 @@ impl ProcessManager {
         );
         // Keep the user-facing command, not the platform wrapper PowerShell
         // injects for UTF-8 and exit codes.
-        self.spawn_execution(execution, label, role).await
+        self.spawn_execution(execution, label, title, role).await
     }
 
     /// Starts a process from an already authorized execution plan.
     pub(crate) async fn start_execution(
         &self,
         execution: ProcessExecution,
+        title: Option<String>,
         role: ProcessRole,
     ) -> Result<Snapshot, String> {
         let command = record_command(execution.invocation())?;
-        self.spawn_execution(execution, command, role).await
+        self.spawn_execution(execution, command, title, role).await
     }
 
     /// True while any live process asked to keep the prompt cache warm. The
@@ -175,6 +179,7 @@ impl ProcessManager {
         &self,
         execution: ProcessExecution,
         command: String,
+        title: Option<String>,
         role: ProcessRole,
     ) -> Result<Snapshot, String> {
         // Build the spawn plan before registering a live record so setup failures
@@ -195,7 +200,9 @@ impl ProcessManager {
         let timeout = execution.output_limits().timeout();
 
         let id = Uuid::new_v4().to_string();
-        let rec = Arc::new(Mutex::new(Record::new(id.clone(), command, role)));
+        let mut record = Record::new(id.clone(), command, role);
+        record.title = self.display_title(title);
+        let rec = Arc::new(Mutex::new(record));
         #[cfg(unix)]
         let client;
         #[cfg(unix)]
@@ -573,6 +580,7 @@ impl ProcessManager {
                 let (elapsed_seconds, quiet_seconds) = record.host_timing();
                 let exit_code = is_terminal.then_some(record.exit_code).flatten();
                 Some(super::KeptProcess {
+                    title: record.title.clone(),
                     started: record.started,
                     role: record.role,
                     told: record.told && (record.released || !record.helper),
@@ -638,29 +646,6 @@ impl ProcessManager {
     pub(crate) fn is_live(&self, process: &str) -> bool {
         self.get(process)
             .is_ok_and(|record| record.lock().unwrap().state.is_live())
-    }
-
-    /// Retained output from chunk `cursor` on for the host peek view; a host
-    /// that keeps the earlier chunks itself passes where it left off.
-    ///
-    /// Host UI only. Unlike [`Self::poll_bounded`], this does not wait, mark a
-    /// terminal process observed, or consume an agent-visible cursor.
-    pub fn host_view_from(&self, id: &str, cursor: u64) -> Result<super::HostProcessView, String> {
-        let rec = self.get(id)?;
-        let mut snapshot = snapshot(&rec, cursor);
-        // Chunk by chunk, as the host appends them: a secret two reads
-        // split shows here unmasked, to the people the session's clients
-        // show it to, never to the agent.
-        for chunk in &mut snapshot.chunks {
-            chunk.text = self.text_filter.filter(&chunk.text).into_owned();
-        }
-        let record = rec.lock().unwrap();
-        let (elapsed_seconds, quiet_seconds) = record.host_timing();
-        Ok(super::HostProcessView {
-            snapshot,
-            elapsed_seconds,
-            quiet_seconds,
-        })
     }
 
     pub(super) fn limits(&self) -> ProcessLimits {

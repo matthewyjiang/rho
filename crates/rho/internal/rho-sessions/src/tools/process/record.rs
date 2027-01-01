@@ -23,6 +23,7 @@ pub(super) struct Record {
     pub(super) id: String,
     pub(super) helper: bool,
     pub(super) command: String,
+    pub(super) title: Option<String>,
     pub(super) state: State,
     pub(super) started: Instant,
     /// When the process exited; its output can end later, at `completed`.
@@ -70,6 +71,7 @@ impl Record {
             id,
             helper: false,
             command,
+            title: None,
             state: State::Starting,
             started: Instant::now(),
             exited_at: None,
