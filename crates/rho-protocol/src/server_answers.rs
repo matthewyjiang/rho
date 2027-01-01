@@ -99,6 +99,7 @@ impl ServiceCall {
             | Self::ChooseStore(_)
             | Self::SetMcpConfig(_)
             | Self::SetMcpSecret(_)
+            | Self::GetMcpSecretStatus(_)
             | Self::DeleteMcpSecret(_)
             | Self::Sync(_) => Answers::Eventually,
             // They ask other machines.

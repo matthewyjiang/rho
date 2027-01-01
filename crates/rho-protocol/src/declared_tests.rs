@@ -19,6 +19,7 @@ fn the_methods_that_need_answer_are_in_name_order() {
 // Covers: only a person's frontend may inspect or commit inference setup, vouch for a device,
 // read a pull request, its changes or artifacts with the person's sign-in, manage guest links or change
 // plugins, triggers or the bot, while an agent may still read those.
+// A linked machine cannot check, store or delete MCP secrets.
 // Owner: daemon protocol admission, before params are decoded.
 #[test]
 fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
@@ -122,7 +123,14 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             Opener::LinkedMachine => Err(ErrorCode::NotForLinkedMachines),
             Opener::Device | Opener::Client => Ok(()),
         };
-        for method in [PLUGINS_LIST, TRIGGERS_LIST, BOT_GET] {
+        for method in [
+            PLUGINS_LIST,
+            TRIGGERS_LIST,
+            BOT_GET,
+            MCP_SECRET_STATUS,
+            MCP_SECRET_SET,
+            MCP_SECRET_DELETE,
+        ] {
             assert_eq!(
                 client
                     .permit(method)

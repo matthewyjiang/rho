@@ -431,6 +431,14 @@ impl SettingsService for DaemonHost {
         self.sync.set_mcp(params, self.sessions.settings()).await
     }
 
+    async fn mcp_secret_status(
+        &self,
+        params: McpSecretStatusParams,
+    ) -> Result<McpSecretStatusResponse, RpcError> {
+        let _held = self.sync.hold_stored_secrets().await;
+        mcp_secrets::status(params).await
+    }
+
     async fn mcp_secret_set(
         &self,
         params: McpSecretSetParams,

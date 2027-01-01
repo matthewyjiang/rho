@@ -666,6 +666,15 @@ pub trait SettingsService: Send + Sync {
         unsupported(MCP_CONFIG_SET)
     }
 
+    /// Handles `rho/mcp/secret/status`: check for a stored value without returning it.
+    fn mcp_secret_status(
+        &self,
+        params: McpSecretStatusParams,
+    ) -> impl Future<Output = Result<McpSecretStatusResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(MCP_SECRET_STATUS)
+    }
+
     /// Handles `rho/mcp/secret/set`: store a server's secret in the
     /// daemon's own credential store.
     fn mcp_secret_set(

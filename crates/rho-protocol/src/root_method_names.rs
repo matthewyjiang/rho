@@ -81,6 +81,7 @@ pub use crate::methods::MCP_LOGIN_COMPLETE;
 pub use crate::methods::MCP_PROBE;
 pub use crate::methods::MCP_SECRET_DELETE;
 pub use crate::methods::MCP_SECRET_SET;
+pub use crate::methods::MCP_SECRET_STATUS;
 pub use crate::methods::MESH_ACCEPT_VOUCHED;
 pub use crate::methods::MESH_DEVICE_MINT;
 pub use crate::methods::MESH_DEVICE_REVOKE;

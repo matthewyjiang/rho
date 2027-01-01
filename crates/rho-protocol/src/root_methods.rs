@@ -412,6 +412,8 @@ pub use crate::methods::McpSecretKind;
 pub use crate::methods::McpSecretSetParams;
 pub use crate::methods::McpSecretSetResponse;
 pub use crate::methods::McpSecretSlot;
+pub use crate::methods::McpSecretStatusParams;
+pub use crate::methods::McpSecretStatusResponse;
 pub use crate::methods::McpSeenOutcome;
 pub use crate::methods::McpServeClient;
 pub use crate::methods::McpServeDelivery;
