@@ -91,7 +91,7 @@ impl App {
     /// [`FeedRows::Hold`]: super::scrollback_feed::FeedRows::Hold
     pub(super) fn paint(&mut self, terminal: &mut super::DefaultTerminal) -> std::io::Result<()> {
         if self.terminal_owns_scrollback() {
-            let feed_rows = if self.exclusive.shows_session() {
+            let feed_rows = if self.window.focused().shows_session() {
                 super::scrollback_feed::FeedRows::Write
             } else {
                 super::scrollback_feed::FeedRows::Hold
@@ -173,6 +173,7 @@ impl App {
         }
         self.draw_composer(frame, surface, &mut ctx.composer, &mut ctx.palette);
         let map = self.draw_cursor(frame, surface).unwrap_or_else(|| {
+            self.history.record_hits(history);
             PointerMap::Session(
                 SessionHits {
                     area,
@@ -180,7 +181,6 @@ impl App {
                     settings: ctx.settings,
                     history_start,
                     scrollbar_visible: self.should_render_history_scrollbar(now),
-                    history,
                     rails,
                     palette: ctx.palette.hits,
                     request_above: ctx.request.is_some(),
@@ -193,7 +193,9 @@ impl App {
             )
         });
         self.input_ui.record_pointer_map(map);
-        self.input_ui.mark_request_drawn(now);
+        if self.window.panel().is_none() {
+            self.input_ui.mark_request_drawn(now);
+        }
         if let Some(selection) = self.screen_selection {
             highlight_selection(frame.buffer_mut(), area, 0, selection, &[]);
         }
@@ -509,23 +511,10 @@ impl App {
         } = surface;
         // Outer None: no overlay, fall through to the composer caret.
         // Inner None: the active surface has no text field; hide the caret.
-        let popup_cursor = match self.input_ui.composer() {
-            // The choice cursor tracks scrolling focus, not a text insertion point.
-            ComposerMode::InlineChoice(_) | ComposerMode::Cards(_) => Some(None),
-            ComposerMode::Picker(picker) => picker_overlay_frame(picker, area).map(|overlay| {
-                // Clear punches host defaults; fixed themes must repaint their surface
-                // or light schemes leave dark holes under dark body ink.
-                frame.render_widget(Clear, overlay.outer);
-                frame.render_widget(
-                    Paragraph::new(overlay.lines).style(Theme::surface()),
-                    overlay.outer,
-                );
-                map = Some(PointerMap::Picker(overlay.hits.into()));
-                overlay.cursor
-            }),
+        let popup_cursor = if let Some(panel) = self.window.panel() {
             // Single-pane overlays share pointer feedback. The copy notice is
             // painted with the composer, under the overlay, so repaint it on top.
-            ComposerMode::Panel(panel) => self.panel_overlay_frame(area, now).map(|mut overlay| {
+            self.panel_overlay_frame(area, now).map(|mut overlay| {
                 let at = self.last_mouse_position.map(Position::from);
                 let cursor = panel.pointer().paint_overlay(frame, &mut overlay, at);
                 map = Some(PointerMap::Panel(overlay.into()));
@@ -533,20 +522,37 @@ impl App {
                     render_copy_notice(frame, area, notice, now);
                 }
                 cursor
-            }),
-            ComposerMode::Side => self
-                .prepare_side_overlay_for_paint(area)
-                .map(|mut overlay| {
-                    let pointer = self.side_overlay_pointer().unwrap_or_default();
-                    let at = self.last_mouse_position.map(Position::from);
-                    let cursor = pointer.paint_overlay(frame, &mut overlay.frame, at);
-                    map = Some(PointerMap::Side(overlay.into()));
-                    if let Some(notice) = self.history.copy_notice() {
-                        render_copy_notice(frame, area, notice, now);
-                    }
-                    cursor
+            })
+        } else {
+            match self.input_ui.composer() {
+                // The choice cursor tracks scrolling focus, not a text insertion point.
+                ComposerMode::InlineChoice(_) | ComposerMode::Cards(_) => Some(None),
+                ComposerMode::Picker(picker) => picker_overlay_frame(picker, area).map(|overlay| {
+                    // Clear punches host defaults; fixed themes must repaint their surface
+                    // or light schemes leave dark holes under dark body ink.
+                    frame.render_widget(Clear, overlay.outer);
+                    frame.render_widget(
+                        Paragraph::new(overlay.lines).style(Theme::surface()),
+                        overlay.outer,
+                    );
+                    map = Some(PointerMap::Picker(overlay.hits.into()));
+                    overlay.cursor
                 }),
-            _ => None,
+                ComposerMode::Side => {
+                    self.prepare_side_overlay_for_paint(area)
+                        .map(|mut overlay| {
+                            let pointer = self.side_overlay_pointer().unwrap_or_default();
+                            let at = self.last_mouse_position.map(Position::from);
+                            let cursor = pointer.paint_overlay(frame, &mut overlay.frame, at);
+                            map = Some(PointerMap::Side(overlay.into()));
+                            if let Some(notice) = self.history.copy_notice() {
+                                render_copy_notice(frame, area, notice, now);
+                            }
+                            cursor
+                        })
+                }
+                _ => None,
+            }
         };
 
         match popup_cursor {

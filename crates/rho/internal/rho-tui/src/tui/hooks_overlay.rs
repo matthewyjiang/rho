@@ -23,7 +23,7 @@ use super::{
     panel_text::{heading_with_status, indented_wrapped_lines, truncate_to},
     render::{display_width, wrap_line_at_whitespace},
     theme::Theme,
-    App, ComposerMode, PanelOverlay,
+    App, PanelOverlay,
 };
 use rho_sessions::hooks::{
     HookActivityView, HookContractView, HookListedStatus, HookReport, InvalidHooksFileView,
@@ -111,14 +111,13 @@ impl PanelBody for HooksOverlay {
 impl App {
     pub(super) fn show_hooks_report(&mut self, report: HookReport) {
         let overlay = HooksOverlay::new(report, self.hooks_trust());
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::Hooks(overlay)));
+        self.open_panel(PanelOverlay::Hooks(overlay));
         self.set_status_quiet("hooks");
     }
 
     fn hooks_overlay_mut(&mut self) -> Option<&mut HooksOverlay> {
-        match self.input_ui.composer_mut() {
-            ComposerMode::Panel(PanelOverlay::Hooks(overlay)) => Some(overlay),
+        match self.window.panel_mut() {
+            Some(PanelOverlay::Hooks(overlay)) => Some(overlay),
             _ => None,
         }
     }

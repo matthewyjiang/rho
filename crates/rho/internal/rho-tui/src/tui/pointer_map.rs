@@ -40,7 +40,6 @@ pub(super) struct SessionHits {
     pub(super) settings: HistoryRenderSettings,
     pub(super) history_start: usize,
     pub(super) scrollbar_visible: bool,
-    pub(super) history: HistoryHits,
     pub(super) rails: Hits<SessionRailPointer>,
     pub(super) palette: Vec<ComposerHit<PaletteRow>>,
     pub(super) choices: Vec<ComposerHit<ComposerChoice>>,

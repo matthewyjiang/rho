@@ -149,7 +149,7 @@ impl App {
                     if open_sessions_after_draw {
                         self.open_sessions_at_start();
                         // Nothing to pick, so the new session stays.
-                        if matches!(self.input_ui.composer(), ComposerMode::Input) {
+                        if self.message_focused() {
                             self.start_setup_screen(terminal);
                             self.reconcile_auto_classifier_gate()?;
                         }
@@ -174,7 +174,7 @@ impl App {
                 || self.mcp_argument_completions.is_pending()
                 || self.daemon_mcp_offers.is_pending()
                 || self.command_refresh.is_pending()
-                || self.exclusive.wants_fast_ticks()
+                || self.window.focused().wants_fast_ticks()
                 || !self.pending_inline_shells.is_empty()
                 || self.history.images().has_pending()
                 || self.surfaces.reads_pictures()
@@ -205,7 +205,10 @@ impl App {
             if let Some(notification) = self.notifier.take_ready() {
                 self.send_notification(notification);
             }
-            if self.notifier.take_seen(self.exclusive.shows_session()) {
+            if self
+                .notifier
+                .take_seen(self.window.focused().shows_session())
+            {
                 self.info.session.daemon.mark_seen();
             }
             let resting = self.resting_program_status();
@@ -224,7 +227,7 @@ impl App {
                     self.show_daemon_views(views, terminal).await?;
                     needs_redraw = true;
                 }
-                () = super::panel_overlay::advance(self.input_ui.composer_mut(), &mut self.sessions_leftovers) => {
+                () = super::panel_overlay::advance(self.window.panel_mut(), self.input_ui.composer_mut(), &mut self.sessions_leftovers) => {
                     needs_redraw = true;
                 }
                 outcome = media_attach::next_media_attach_completion(&mut self.media_attach_tasks), if media_attach_pending => {
@@ -400,16 +403,16 @@ impl App {
                 .as_ref()
                 .is_some_and(|overlay| overlay.is_visible(now))
             || matches!(
-                self.input_ui.composer(),
-                ComposerMode::Panel(PanelOverlay::Limits(overlay)) if overlay.is_checking()
+                self.window.panel(),
+                Some(PanelOverlay::Limits(overlay)) if overlay.is_checking()
             )
             || matches!(
-                self.input_ui.composer(),
-                ComposerMode::Panel(PanelOverlay::Doctor(overlay)) if overlay.is_checking()
+                self.window.panel(),
+                Some(PanelOverlay::Doctor(overlay)) if overlay.is_checking()
             )
             || matches!(
-                self.input_ui.composer(),
-                ComposerMode::Panel(PanelOverlay::Spend(overlay)) if overlay.shows_spinner()
+                self.window.panel(),
+                Some(PanelOverlay::Spend(overlay)) if overlay.shows_spinner()
             )
             || self.side_chat_busy()
             || self.history.scrollbar_hovered()
@@ -583,7 +586,6 @@ impl App {
             ComposerMode::SecretAsk(_) => Some(UserWait::Secret),
             ComposerMode::Input
             | ComposerMode::Picker(_)
-            | ComposerMode::Panel(_)
             | ComposerMode::Side
             | ComposerMode::SecretInput(_)
             | ComposerMode::ProxyMonitor(_)

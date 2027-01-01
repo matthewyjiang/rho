@@ -4,8 +4,8 @@ use super::*;
 
 impl App {
     fn spend_overlay(&self) -> Option<&SpendOverlay> {
-        match self.input_ui.composer() {
-            ComposerMode::Panel(PanelOverlay::Spend(overlay)) => Some(overlay),
+        match self.window.panel() {
+            Some(PanelOverlay::Spend(overlay)) => Some(overlay),
             _ => None,
         }
     }

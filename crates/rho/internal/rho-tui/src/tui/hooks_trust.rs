@@ -139,13 +139,20 @@ impl App {
             return Ok(());
         }
         let choice = question()?;
-        let (hooks, parent_picker) = match self.input_ui.take_composer() {
-            ComposerMode::Panel(PanelOverlay::Hooks(overlay)) => (Some(Box::new(overlay)), None),
-            ComposerMode::Picker(picker) => (None, Some(Box::new(picker))),
-            other => {
-                self.input_ui.set_composer(other);
-                return Ok(());
+        let (hooks, parent_picker) = match self.window.panel() {
+            Some(PanelOverlay::Hooks(_)) => {
+                let Some(PanelOverlay::Hooks(overlay)) = self.take_panel() else {
+                    unreachable!()
+                };
+                (Some(Box::new(overlay)), None)
             }
+            None if matches!(self.input_ui.composer(), ComposerMode::Picker(_)) => {
+                let ComposerMode::Picker(picker) = self.input_ui.take_composer() else {
+                    unreachable!()
+                };
+                (None, Some(Box::new(picker)))
+            }
+            _ => return Ok(()),
         };
         self.input_ui
             .set_composer(ComposerMode::InlineChoice(InlineChoiceModal {
@@ -178,8 +185,7 @@ impl App {
         let Some(hooks) = hooks else {
             return self.restore_choice_parent_picker(parent);
         };
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::Hooks(*hooks)));
+        self.open_panel(PanelOverlay::Hooks(*hooks));
         self.set_status_quiet("hooks");
         self.refresh_hooks_overlay();
     }
@@ -193,10 +199,7 @@ impl App {
             }
         );
         // `/hooks` says it on the row itself.
-        let says_so = matches!(
-            self.input_ui.composer(),
-            ComposerMode::Panel(PanelOverlay::Hooks(_))
-        );
+        let says_so = matches!(self.window.panel(), Some(PanelOverlay::Hooks(_)));
         let words = SettingsWords {
             saved: (!says_so).then(|| {
                 format!(

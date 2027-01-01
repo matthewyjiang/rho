@@ -45,7 +45,7 @@ impl App {
             desired_statusline_height: self.statusline.height(),
             composer_line_count: composer.lines.len(),
             command_line_count: palette.lines.len(),
-            message_rows_kept: usize::from(self.input_ui.composer().lets_request_wait()),
+            message_rows_kept: usize::from(self.lets_request_wait()),
             desired_request: desired_rows(request.as_ref()),
             desired_pending: self.pending_input_height(),
             desired_agents: self.agent_rail.desired_height(),

@@ -10,7 +10,7 @@ pub(super) use crate::clipboard::{CopyOutcome, SystemClipboard};
 use super::{
     feed_image::{DecodedFeedImage, FeedImage},
     media_attach::{MediaAttachOutcome, MediaAttachTask},
-    App, ChatMedia, ChatTextDocument, ComposerMode, MediaAttachId, PendingAttachmentSource,
+    App, ChatMedia, ChatTextDocument, MediaAttachId, PendingAttachmentSource,
 };
 
 enum PastedImageOutcome {
@@ -54,7 +54,7 @@ impl App {
     /// Attaches the clipboard's image to the composer, during a turn too,
     /// where Enter steers the turn with it.
     pub(super) fn paste_clipboard_image(&mut self) {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             self.notify_status("image paste is only available in the message box");
             return;
         }
@@ -69,7 +69,7 @@ impl App {
     /// Starts background extraction when the paste is a path to a regular
     /// file, during a turn too.
     pub(super) fn start_pasted_media_path(&mut self, text: &str) -> bool {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             return false;
         }
         let Some(path) = paste_text_as_file_path(text, &self.info.runtime.cwd) else {

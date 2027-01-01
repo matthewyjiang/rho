@@ -123,6 +123,11 @@ impl App {
         let history = layout.history_content;
         let history_start = ctx.history_start;
         let position = Position::new(column, row);
+        let Some(hits) = self.history.painted_hits() else {
+            return Ok(());
+        };
+        let copy_line = hits.copies.at(position).copied();
+        let card = hits.cards.at(position).map(|hit| hit.target.clone());
         let rail = ctx
             .rails
             .at(position)
@@ -167,10 +172,8 @@ impl App {
                     return Ok(());
                 }
                 self.screen_selection = None;
-                let code_target =
-                    ctx.history.copies.at(position).and_then(|line| {
-                        self.code_block_copy_target_at_line(width, settings, *line)
-                    });
+                let code_target = copy_line
+                    .and_then(|line| self.code_block_copy_target_at_line(width, settings, line));
                 let scrollbar = layout
                     .history_scrollbar
                     .filter(|scrollbar| scrollbar.contains(column, row))
@@ -253,10 +256,7 @@ impl App {
                     // copied text; trailing gutter spaces are trimmed on copy.
                     self.history.press(
                         TextSelection::with_leading_gutter(position, TRANSCRIPT_LEADING_GUTTER),
-                        ctx.history
-                            .cards
-                            .at((column, row).into())
-                            .map(|hit| hit.target.clone()),
+                        card,
                     );
                 } else {
                     self.input_ui.clear_selection();
@@ -291,8 +291,7 @@ impl App {
                         selection.update(position);
                     }
                 } else {
-                    let hovered = ctx.history.copies.at(position).copied();
-                    self.history.set_hovered_code_block_copy(hovered);
+                    self.history.set_hovered_code_block_copy(copy_line);
                     self.input_ui
                         .set_hovered_composer_copy(composer_copy.is_some());
                     if let (Some(selection), Some(position)) = (
@@ -322,8 +321,7 @@ impl App {
                 self.set_rail_hover(released_rail.as_ref());
                 let activate_rail = released_rail
                     .filter(|target| pressed_rail_id.as_deref() == Some(target.pointer_id()));
-                let hovered = ctx.history.copies.at(position).copied();
-                self.history.set_hovered_code_block_copy(hovered);
+                self.history.set_hovered_code_block_copy(copy_line);
                 self.input_ui
                     .set_hovered_composer_copy(composer_copy.is_some());
                 if let Some(target) = activate_rail {
@@ -377,13 +375,10 @@ impl App {
                             self.copy_text(&text, now);
                             *self.history.text_selection_mut() = Some(selection);
                         }
-                    } else if let Some(card) = ctx
-                        .history
-                        .cards
-                        .at(position)
-                        .filter(|card| Some(&card.target) == pressed_card.as_ref())
+                    } else if let Some(card) =
+                        pressed_card.filter(|pressed| Some(pressed) == card.as_ref())
                     {
-                        self.toggle_tool_card(card.target.clone());
+                        self.toggle_tool_card(card);
                         self.clamp_history_scroll_for_terminal(terminal)?;
                     }
                 } else if let Some(mut selection) = self.screen_selection.take() {
@@ -412,8 +407,7 @@ impl App {
             MouseEventKind::Moved => {
                 self.input_ui.cancel_pointer_click_sequence();
                 self.update_history_scrollbar_hover(layout.history_scrollbar, column, row);
-                let hovered = ctx.history.copies.at(position).copied();
-                self.history.set_hovered_code_block_copy(hovered);
+                self.history.set_hovered_code_block_copy(copy_line);
                 self.input_ui
                     .set_hovered_composer_copy(composer_copy.is_some());
                 self.set_rail_hover(rail);

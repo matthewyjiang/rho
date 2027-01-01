@@ -163,9 +163,7 @@ impl App {
         terminal: &mut Terminal<B>,
     ) -> Result<(), B::Error> {
         // In minimal mode the terminal owns most of the transcript.
-        if self.terminal_owns_scrollback()
-            || !matches!(self.input_ui.composer(), ComposerMode::Input)
-        {
+        if self.terminal_owns_scrollback() || !self.message_focused() {
             return Ok(());
         }
         // Keys still pending as a paste belong to the message.
@@ -183,7 +181,7 @@ impl App {
     /// Selects the lowest card on screen or the nearest one above, or, with
     /// every row measured, below. Returns false while older rows may have it.
     pub(super) fn reach_card(&mut self, ctx: &FrameContext, area: Rect) -> bool {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             return true;
         }
         let height = view_height(ctx);

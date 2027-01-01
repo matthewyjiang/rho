@@ -525,7 +525,7 @@ impl super::App {
     /// Shell mode is explicit App state. The composer stores only the command
     /// text, so cursor/home/delete/word/paste coordinates stay ordinary.
     pub(super) fn try_enter_shell_mode_from_bang(&mut self) -> bool {
-        if !matches!(self.input_ui.composer(), super::ComposerMode::Input)
+        if !self.message_focused()
             || self.input_ui.cursor() != 0
             || !self.input_ui.text().is_empty()
             || !self.input_ui.paste_segments().is_empty()

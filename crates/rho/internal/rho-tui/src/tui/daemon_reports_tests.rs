@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::SessionReport;
 
-use crate::tui::{tests::test_app, ComposerMode, Entry, PanelOverlay};
+use crate::tui::{tests::test_app, Entry, PanelOverlay};
 
 // Covers: a report's answer opens its overlay only while the person still
 // waits on that report. One they asked for before another, or before
@@ -26,10 +26,7 @@ fn only_the_awaited_report_opens_its_overlay() {
         let mut app = test_app();
         app.awaited_daemon_report = awaited;
         app.show_daemon_report(SessionReport::Hooks, Ok(hooks.clone()));
-        matches!(
-            app.input_ui.composer(),
-            ComposerMode::Panel(PanelOverlay::Hooks(_))
-        )
+        matches!(app.window.panel(), Some(PanelOverlay::Hooks(_)))
     })
     .collect();
 
@@ -61,10 +58,7 @@ fn a_refused_hooks_reload_shows_with_its_awaited_report() {
                 .iter()
                 .filter(|entry| matches!(entry, Entry::Error(_)))
                 .count();
-            let overlay = matches!(
-                app.input_ui.composer(),
-                ComposerMode::Panel(PanelOverlay::Hooks(_))
-            );
+            let overlay = matches!(app.window.panel(), Some(PanelOverlay::Hooks(_)));
             (errors, overlay)
         })
         .collect();

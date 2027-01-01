@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use super::{
     daemon_events::DaemonView,
     daemon_settings::{tui_client, DaemonSettings, ListedModels, SettingsNamespace},
-    exclusive_screen::ExclusiveOccupant,
+    host_view,
     settings_screen::SettingsUpdate,
     sync_state::{SyncReading, SyncUpdate},
     App,
@@ -68,7 +68,7 @@ impl App {
     /// settings writer. Read the agent values and their revision together now,
     /// so the first model save still detects edits made during sign-in.
     pub(super) async fn refresh_setup_settings(&mut self) -> anyhow::Result<()> {
-        let ExclusiveOccupant::Setup(screen) = &mut self.exclusive else {
+        let host_view::View::Setup(screen) = self.window.focused_mut() else {
             return Ok(());
         };
         if !screen.store_needs_read {

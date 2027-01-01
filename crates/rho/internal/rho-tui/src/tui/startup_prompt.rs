@@ -2,7 +2,7 @@
 
 use crate::tui::DefaultTerminal;
 
-use super::{exclusive_screen::ExclusiveOccupant, App};
+use super::{host_view::View, App};
 
 impl App {
     /// Start the take-once CLI prompt after first paint.
@@ -15,7 +15,7 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<bool> {
-        if !matches!(self.exclusive, ExclusiveOccupant::Session)
+        if !matches!(self.window.focused(), View::Session)
             || self.input_ui.composer().blocks_held_turn_start()
             || self.is_ui_busy()
             || self.launch_switch_waits()

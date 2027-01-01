@@ -13,7 +13,7 @@ use super::{
     composer_pointer::ComposerHit,
     file_picker::{FilePaletteMatches, PathTokenSource, WorkspacePathCache},
     types::CommandChoice,
-    App, ComposerMode,
+    App,
 };
 
 /// How long a palette discovery pass stays valid for keystroke and render reuse.
@@ -163,7 +163,7 @@ impl PaletteFrame {
 impl App {
     /// Resolve the active palette, computing its matches at most once per ask.
     pub(super) fn active_palette(&mut self) -> Option<ActivePalette> {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             return None;
         }
         if self.input_ui.shell_mode().is_none() {

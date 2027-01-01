@@ -88,11 +88,16 @@ impl PanelOverlay {
 /// Lets the open view take what its own background work has to say. Both
 /// event loops wait on it beside the terminal, and closing the view drops
 /// what it still waits for, but `leftovers`.
-pub(super) async fn advance(composer: &mut ComposerMode, leftovers: &mut Leftovers) {
+pub(super) async fn advance(
+    panel: Option<&mut PanelOverlay>,
+    composer: &mut ComposerMode,
+    leftovers: &mut Leftovers,
+) {
     let view = async {
-        match composer {
-            ComposerMode::Panel(PanelOverlay::Sessions(view)) => view.update().await,
-            composer => super::proxy_monitor::advance(composer).await,
+        if let Some(PanelOverlay::Sessions(view)) = panel {
+            view.update().await;
+        } else {
+            super::proxy_monitor::advance(composer).await;
         }
     };
     tokio::select! {
@@ -102,20 +107,6 @@ pub(super) async fn advance(composer: &mut ComposerMode, leftovers: &mut Leftove
 }
 
 impl App {
-    fn panel_overlay(&self) -> Option<&PanelOverlay> {
-        match self.input_ui.composer() {
-            ComposerMode::Panel(panel) => Some(panel),
-            _ => None,
-        }
-    }
-
-    fn panel_overlay_mut(&mut self) -> Option<&mut PanelOverlay> {
-        match self.input_ui.composer_mut() {
-            ComposerMode::Panel(panel) => Some(panel),
-            _ => None,
-        }
-    }
-
     /// Routes a key to the open panel: its feature keys first, then copy,
     /// then the shared close/scroll table. `false` when no panel is open or
     /// the panel passes the key through (Ctrl+C).
@@ -124,7 +115,7 @@ impl App {
         key: KeyEvent,
         terminal: &DefaultTerminal,
     ) -> bool {
-        let Some(panel) = self.panel_overlay_mut() else {
+        let Some(panel) = self.window.panel_mut() else {
             return false;
         };
         match panel.body_mut().handle_key(key) {
@@ -168,7 +159,8 @@ impl App {
     /// Copies the open panel's report, when it has one, as plain text.
     pub(super) fn copy_panel_overlay(&mut self, now: Instant) {
         if let Some(text) = self
-            .panel_overlay()
+            .window
+            .panel()
             .and_then(|panel| panel.body().copy_text())
         {
             self.copy_text(&text, now);
@@ -177,9 +169,8 @@ impl App {
 
     /// Closes the open panel and runs its close policy. No-op without one.
     pub(super) fn close_panel_overlay(&mut self) {
-        match self.input_ui.take_composer() {
-            ComposerMode::Panel(panel) => panel.into_body().close(self),
-            other => self.input_ui.set_composer(other),
+        if let Some(panel) = self.take_panel() {
+            panel.into_body().close(self);
         }
     }
 
@@ -196,7 +187,7 @@ impl App {
         area: Rect,
         now: Instant,
     ) -> Option<OverlayPanelFrame> {
-        Some(panel_frame(self.panel_overlay()?.body(), area, now))
+        Some(panel_frame(self.window.panel()?.body(), area, now))
     }
 
     /// Pointer input while a panel is open: wheel and scrollbar drag scroll
@@ -217,7 +208,7 @@ impl App {
         self.clear_rail_pointer_state();
         self.history.set_scrollbar_drag(None);
         let at = Position::new(column, row);
-        let outcome = self.panel_overlay_mut().map(|panel| {
+        let outcome = self.window.panel_mut().map(|panel| {
             panel
                 .body_mut()
                 .handle_mouse(kind, at, frame.rows.at(at).map(String::as_str), now)
@@ -239,7 +230,7 @@ impl App {
         let Some(event) = PanelPointerEvent::from_kind(kind) else {
             return;
         };
-        let Some(panel) = self.panel_overlay_mut() else {
+        let Some(panel) = self.window.panel_mut() else {
             return;
         };
         let state = panel.body_mut().state_mut();
@@ -255,7 +246,7 @@ impl App {
     }
 
     fn scroll_panel_overlay(&mut self, area: Rect, target: PanelScrollTarget) {
-        if let Some(panel) = self.panel_overlay_mut() {
+        if let Some(panel) = self.window.panel_mut() {
             scroll_panel(panel.body_mut(), area, target);
         }
     }

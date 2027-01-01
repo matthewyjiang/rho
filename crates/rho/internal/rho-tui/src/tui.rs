@@ -132,7 +132,6 @@ mod copy_actions;
 mod custom_provider_login;
 mod devin_login;
 mod during_turn;
-mod exclusive_screen;
 mod exit_receipt;
 mod help_picker;
 mod herdr_resume;
@@ -142,6 +141,7 @@ mod history_soft_settings;
 mod hook_actions;
 mod hooks_overlay;
 mod hooks_trust;
+mod host_view;
 mod info_command;
 mod info_overlay;
 mod inline_choice;
@@ -306,6 +306,7 @@ mod usage_cost;
 mod view;
 mod view_composer;
 mod view_scroll;
+mod window;
 mod window_title;
 mod workflow_hub;
 mod workflow_panel;
@@ -634,8 +635,7 @@ struct App {
     scrollback: Option<scrollback_feed::ScrollbackFeed>,
     credential_store: Arc<dyn CredentialStore>,
     available_auths: Vec<String>,
-    /// Who owns the full terminal. Setup and attach replace session chrome.
-    exclusive: exclusive_screen::ExclusiveOccupant,
+    window: window::Window<host_view::View>,
     /// Background task handles; see `background_tasks`.
     tasks: background_tasks::BackgroundTasks,
     /// `/info` opened while a turn was still writing the tree. Start the read

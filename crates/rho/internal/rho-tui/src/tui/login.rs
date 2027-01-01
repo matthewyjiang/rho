@@ -285,7 +285,7 @@ impl App {
             }
         }
 
-        if let exclusive_screen::ExclusiveOccupant::Setup(screen) = &mut self.exclusive {
+        if let host_view::View::Setup(screen) = self.window.focused_mut() {
             screen.store_needs_read = true;
         }
         self.continue_provider_login(next, terminal).await

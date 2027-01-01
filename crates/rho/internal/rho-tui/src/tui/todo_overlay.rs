@@ -16,7 +16,7 @@ use super::{
     },
     panel_text::indented_wrapped_lines,
     render::wrap_text_lines,
-    App, ComposerMode, DefaultTerminal, PanelOverlay, Theme,
+    App, DefaultTerminal, PanelOverlay, Theme,
 };
 
 #[derive(Debug)]
@@ -109,8 +109,7 @@ impl App {
                 );
             }
         }
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::Todo(overlay)));
+        self.open_panel(PanelOverlay::Todo(overlay));
         self.set_status_quiet("todo");
         Ok(())
     }
@@ -122,7 +121,7 @@ impl App {
             return false;
         }
         self.todo_list = list;
-        if let ComposerMode::Panel(PanelOverlay::Todo(overlay)) = self.input_ui.composer_mut() {
+        if let Some(PanelOverlay::Todo(overlay)) = self.window.panel_mut() {
             overlay.list.clone_from(&self.todo_list);
             // Selection coordinates belonged to the previous checklist.
             overlay.panel.pointer = Default::default();

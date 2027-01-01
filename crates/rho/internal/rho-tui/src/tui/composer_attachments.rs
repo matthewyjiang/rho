@@ -18,8 +18,8 @@ use ratatui::{
 use super::{
     display_width,
     feed_image::{FeedImage, ImageRowBudget},
-    truncate_one_line, App, ChatMedia, ComposerAttachment, ComposerMode, MediaAttachId,
-    PendingAttachmentSource, Theme,
+    truncate_one_line, App, ChatMedia, ComposerAttachment, MediaAttachId, PendingAttachmentSource,
+    Theme,
 };
 
 /// Gap in columns between side-by-side composer image previews.
@@ -400,8 +400,7 @@ impl App {
         width: usize,
         composer_start: usize,
     ) {
-        let message_shown = matches!(self.input_ui.composer(), ComposerMode::Input)
-            || self.input_ui.message_below_request();
+        let message_shown = self.message_focused() || self.input_ui.message_below_request();
         if composer_area.height == 0 || !message_shown {
             return;
         }

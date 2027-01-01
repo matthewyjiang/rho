@@ -13,7 +13,7 @@ use super::{
     background_tasks::{TaskId, UiOutput},
     info_command::{info_copy_text, load_external_runtimes, runtime_info_lines, RuntimeInfo},
     overlay_panel::{PanelBody, PanelState},
-    App, ComposerMode, PanelOverlay,
+    App, PanelOverlay,
 };
 
 const TITLE: &str = "Info";
@@ -57,13 +57,10 @@ impl PanelBody for InfoOverlay {
 
 impl App {
     pub(super) fn show_info_overlay(&mut self, info: RuntimeInfo) {
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::Info(Box::new(
-                InfoOverlay {
-                    info,
-                    panel: PanelState::default(),
-                },
-            ))));
+        self.open_panel(PanelOverlay::Info(Box::new(InfoOverlay {
+            info,
+            panel: PanelState::default(),
+        })));
         self.set_status_quiet("info");
     }
 
@@ -92,7 +89,7 @@ impl App {
         &mut self,
         report: Result<rho_sessions::app::compaction_report::CompactionReport, String>,
     ) {
-        let ComposerMode::Panel(PanelOverlay::Info(overlay)) = self.input_ui.composer_mut() else {
+        let Some(PanelOverlay::Info(overlay)) = self.window.panel_mut() else {
             return;
         };
         overlay.info.set_compaction(report);
@@ -118,10 +115,7 @@ impl App {
     /// Approvals and other composer replacements do not go through close;
     /// drop leftover reads once the overlay is gone.
     pub(super) async fn cancel_orphaned_info_refresh(&mut self) {
-        if !matches!(
-            self.input_ui.composer(),
-            ComposerMode::Panel(PanelOverlay::Info(_))
-        ) {
+        if !matches!(self.window.panel(), Some(PanelOverlay::Info(_))) {
             self.cancel_info_refresh().await;
         }
     }
@@ -165,10 +159,7 @@ impl App {
             return false;
         }
         self.info_tree_deferred = false;
-        if !matches!(
-            self.input_ui.composer(),
-            ComposerMode::Panel(PanelOverlay::Info(_))
-        ) {
+        if !matches!(self.window.panel(), Some(PanelOverlay::Info(_))) {
             return false;
         }
         let Some(session_id) = self.current_session_id() else {
@@ -189,7 +180,7 @@ impl App {
     }
 
     fn apply_info_runtimes(&mut self, lines: Vec<String>) -> bool {
-        let ComposerMode::Panel(PanelOverlay::Info(overlay)) = self.input_ui.composer_mut() else {
+        let Some(PanelOverlay::Info(overlay)) = self.window.panel_mut() else {
             return false;
         };
         overlay.info.set_external_runtimes(lines);
@@ -202,7 +193,7 @@ impl App {
         tree: Option<rho_sessions::session::tree::SessionTreeFacts>,
         error: Option<String>,
     ) -> bool {
-        let ComposerMode::Panel(PanelOverlay::Info(overlay)) = self.input_ui.composer_mut() else {
+        let Some(PanelOverlay::Info(overlay)) = self.window.panel_mut() else {
             return false;
         };
         overlay.info.set_tree(tree, error);
@@ -211,14 +202,14 @@ impl App {
     }
 
     fn mark_info_tree_loading(&mut self) {
-        let ComposerMode::Panel(PanelOverlay::Info(overlay)) = self.input_ui.composer_mut() else {
+        let Some(PanelOverlay::Info(overlay)) = self.window.panel_mut() else {
             return;
         };
         overlay.info.begin_tree_load();
     }
 
     fn info_tree_loading(&self) -> bool {
-        let ComposerMode::Panel(PanelOverlay::Info(overlay)) = self.input_ui.composer() else {
+        let Some(PanelOverlay::Info(overlay)) = self.window.panel() else {
             return false;
         };
         overlay.info.tree_loading()

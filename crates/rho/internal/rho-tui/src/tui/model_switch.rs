@@ -103,7 +103,7 @@ impl App {
             SwitchTrigger::Command
             | SwitchTrigger::Cycle
             | SwitchTrigger::SignIn
-            | SwitchTrigger::Launch => matches!(self.input_ui.composer(), ComposerMode::Input),
+            | SwitchTrigger::Launch => self.message_focused(),
         };
         if !free {
             return Ok(SwitchOutcome::Busy);
@@ -328,7 +328,7 @@ impl App {
         let Some(launch) = &self.launch_switch else {
             return Ok(());
         };
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             return Ok(());
         }
         let request = launch.request.clone();

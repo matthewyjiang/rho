@@ -20,7 +20,7 @@ use super::{
     statusline::path::shorten_path_display,
     theme::Theme,
     usage_cost::context_fill_percent,
-    App, ComposerMode, PanelOverlay,
+    App, PanelOverlay,
 };
 use rho_sessions::presentation::number::format_token_count;
 
@@ -98,14 +98,11 @@ impl App {
                     .and_then(ModelMetadata::display_context_window)
             })
             .filter(|window| *window > 0);
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::Context(Box::new(
-                ContextOverlay {
-                    report,
-                    window,
-                    panel: PanelState::default(),
-                },
-            ))));
+        self.open_panel(PanelOverlay::Context(Box::new(ContextOverlay {
+            report,
+            window,
+            panel: PanelState::default(),
+        })));
         self.set_status_quiet("context");
     }
 }

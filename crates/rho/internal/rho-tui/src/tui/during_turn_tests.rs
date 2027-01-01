@@ -6,7 +6,7 @@ use crate::tui::{
     inline_shell::{InlineShellMode, PendingShellTask},
     questionnaire::{QuestionnaireComposer, QuestionnaireResponseChannel},
     tests::test_app,
-    App, PickerItem, UiPicker,
+    App, ComposerMode, PickerItem, UiPicker,
 };
 use rho_sdk::{HostChoice, HostInputRequest, HostQuestion, SelectionMode};
 

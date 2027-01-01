@@ -6,7 +6,7 @@ use rho_providers::{
 
 use crate::tui::{
     custom_provider_login::CustomHostStep,
-    exclusive_screen::ExclusiveOccupant,
+    host_view::View,
     login::SecretInput,
     setup_screen::{SetupScreen, SetupStep},
     tests::{codex_login_target, test_app},
@@ -65,13 +65,13 @@ enum CancelComposer {
 }
 
 fn cancel_occupant(app: &crate::tui::App) -> CancelOccupant {
-    match &app.exclusive {
-        ExclusiveOccupant::Setup(screen) => match screen.step() {
+    match app.window.focused() {
+        View::Setup(screen) => match screen.step() {
             SetupStep::SignIn => CancelOccupant::SignIn,
             SetupStep::ChooseModel => CancelOccupant::ChooseModel,
         },
-        ExclusiveOccupant::Session => CancelOccupant::Session,
-        ExclusiveOccupant::Attach { .. } | ExclusiveOccupant::Peek { .. } => {
+        View::Session => CancelOccupant::Session,
+        View::Panel(_) | View::Attach { .. } | View::Peek { .. } => {
             panic!("unexpected exclusive occupant after login cancel")
         }
     }
@@ -93,13 +93,12 @@ enum CancelOverlay {
 }
 
 fn set_cancel_occupant(app: &mut crate::tui::App, occupant: CancelOccupant) {
-    app.exclusive = match occupant {
-        CancelOccupant::Session => ExclusiveOccupant::Session,
-        CancelOccupant::SignIn => ExclusiveOccupant::Setup(SetupScreen::at(SetupStep::SignIn)),
-        CancelOccupant::ChooseModel => {
-            ExclusiveOccupant::Setup(SetupScreen::at(SetupStep::ChooseModel))
-        }
-    };
+    app.window.close_whole();
+    app.window.show(match occupant {
+        CancelOccupant::Session => View::Session,
+        CancelOccupant::SignIn => View::Setup(SetupScreen::at(SetupStep::SignIn)),
+        CancelOccupant::ChooseModel => View::Setup(SetupScreen::at(SetupStep::ChooseModel)),
+    });
 }
 
 fn test_app_with_selectable_model() -> crate::tui::App {

@@ -9,7 +9,7 @@ impl App {
     pub(super) fn refresh_catalog_chrome(&mut self) {
         self.statusline.update_model(&self.info.runtime);
         self.statusline.refresh_reasoning_capabilities();
-        if let Some(view) = self.exclusive.attach_view_mut() {
+        if let Some(view) = self.window.focused_mut().attach_view_mut() {
             view.refresh_reasoning_capabilities();
         }
     }

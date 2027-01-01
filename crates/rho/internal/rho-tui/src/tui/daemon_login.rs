@@ -393,7 +393,7 @@ impl App {
         else {
             return false;
         };
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             return false;
         }
         let shown = shown.clone();
@@ -578,7 +578,9 @@ impl App {
         // it: the transcript has the URL, the browser comes back the same,
         // and the command shows the prompt again, where Esc cancels it.
         let composer_free = match self.input_ui.composer() {
-            ComposerMode::Input => !self.input_ui.has_pending_draft(),
+            ComposerMode::Input => {
+                self.window.panel().is_none() && !self.input_ui.has_pending_draft()
+            }
             ComposerMode::InteractivePending(PendingLoginComposer { stage, .. }) => {
                 matches!(stage, PendingLoginStage::Preparing)
             }

@@ -701,13 +701,16 @@ impl App {
     /// Says what could not be saved: on the open page of `/config` or `/mcp`, or `/hooks`,
     /// else in the transcript.
     pub(super) fn show_settings_error(&mut self, message: String) {
+        if let Some(PanelOverlay::Hooks(hooks)) = self.window.panel_mut() {
+            hooks.show_error(message);
+            return;
+        }
         match self.input_ui.composer_mut() {
             ComposerMode::Picker(picker)
                 if picker.config_page().is_some() || picker.mcp_page().is_some() =>
             {
                 picker.show_error(message);
             }
-            ComposerMode::Panel(PanelOverlay::Hooks(hooks)) => hooks.show_error(message),
             _ => self.insert_entry(&Entry::Error(message)),
         }
     }

@@ -144,10 +144,10 @@ impl App {
             }
             return None;
         }
-        if self.exclusive.setup_step().is_some() {
+        if self.window.focused().setup_step().is_some() {
             return None;
         }
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             return None;
         }
         if self.info.runtime.permission_mode != PermissionMode::Auto {

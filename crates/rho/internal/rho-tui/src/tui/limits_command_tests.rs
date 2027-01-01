@@ -14,8 +14,8 @@ fn opening_limits_does_not_queue_model_context() {
 
     assert!(app.pending.is_empty());
     assert!(matches!(
-        app.input_ui.composer(),
-        super::super::ComposerMode::Panel(super::super::PanelOverlay::Limits(_))
+        app.window.panel(),
+        Some(super::super::PanelOverlay::Limits(_))
     ));
     assert!(
         app.history

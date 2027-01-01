@@ -16,7 +16,7 @@ use rho_sessions::tools::mcp::{McpResource, McpResourceContent};
 use super::{
     daemon_session::DaemonMcp,
     media_attach::{MediaAttachOutcome, MediaAttachTask},
-    App, ChatMedia, ChatTextDocument, ComposerMode, MediaAttachId, PendingAttachmentSource,
+    App, ChatMedia, ChatTextDocument, MediaAttachId, PendingAttachmentSource,
 };
 
 impl App {
@@ -28,7 +28,7 @@ impl App {
         // The guard a pasted file gets, for the same reason: an attachment
         // belongs to the message being written, and outside the message box
         // there is none. During a turn, that message steers it.
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             self.notify_status("resources can only be attached from the message box");
             return Ok(());
         }

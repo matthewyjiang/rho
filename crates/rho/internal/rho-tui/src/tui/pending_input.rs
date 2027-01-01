@@ -5,7 +5,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rho_protocol::{QueuedMessage, TurnId};
 
-use super::{bot_talk::from_person, App, ComposerMode};
+use super::{bot_talk::from_person, App};
 
 #[derive(Debug, Default)]
 pub(super) struct PendingInputPanel {
@@ -60,7 +60,7 @@ impl App {
 
     pub(super) fn handle_pending_input_key(&mut self, key: KeyEvent) -> bool {
         // An open panel covers the queue and has the keys.
-        if matches!(self.input_ui.composer(), ComposerMode::Panel(_)) {
+        if self.window.panel().is_some() {
             return false;
         }
         if self
@@ -214,7 +214,7 @@ impl App {
 
     fn edit_selected_pending_input(&mut self) {
         // Its place is taken, by a picker or a question.
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             self.notify_status("return to the message box before editing pending input");
             return;
         }

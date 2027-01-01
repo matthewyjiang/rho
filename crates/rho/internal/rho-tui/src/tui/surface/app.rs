@@ -17,7 +17,7 @@ use super::{
     waiting::Destination,
     Editing, Keyboard, SurfaceEntry, SurfaceFocus, SurfaceView, Surfaces,
 };
-use crate::tui::{line_editor::LineEditor, tool_call_batch::LiveToolKey, App, ComposerMode, Entry};
+use crate::tui::{line_editor::LineEditor, tool_call_batch::LiveToolKey, App, Entry};
 use rho_sessions::drafts::DraftOwner;
 
 /// What a press on a control says while its answer is with the session.
@@ -50,8 +50,7 @@ impl App {
             // user to act on it, so the keyboard goes there unless the user
             // is busy in the composer. A replay shows every call open
             // first, whether or not it waited.
-            let composer_free = matches!(self.input_ui.composer(), ComposerMode::Input)
-                && !self.input_ui.has_pending_draft();
+            let composer_free = self.message_focused() && !self.input_ui.has_pending_draft();
             if first && !replayed && composer_free && self.surfaces.focus.is_free(Instant::now()) {
                 self.surfaces.focus = SurfaceFocus::Navigating {
                     surface: entry.surface.clone(),
@@ -412,7 +411,7 @@ impl App {
     /// would keep. While the keyboard is on a surface but not in a field,
     /// the paste is dropped rather than reaching the composer behind it.
     pub(in crate::tui) fn paste_into_surface(&mut self, text: &str) -> bool {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             return false;
         }
         let Some((surface, index)) = self.surfaces.focus.place() else {
@@ -467,8 +466,7 @@ impl App {
     /// an answer or is gone. Any other key is the composer's, and so is what
     /// follows it. Comes before the composer collects typed text.
     pub(in crate::tui) fn ignores_stale_press(&mut self, key: KeyEvent, now: Instant) -> bool {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input)
-            || !matches!(self.surfaces.focus, SurfaceFocus::Disarmed { .. })
+        if !self.message_focused() || !matches!(self.surfaces.focus, SurfaceFocus::Disarmed { .. })
         {
             return false;
         }
@@ -484,7 +482,7 @@ impl App {
     /// of the TUI, and the others are dropped, so none edits the
     /// composer's draft behind the surface.
     pub(in crate::tui) async fn handle_surface_key(&mut self, key: KeyEvent) -> bool {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !self.message_focused() {
             return false;
         }
         let Some((surface, index)) = self.surfaces.focus.place() else {

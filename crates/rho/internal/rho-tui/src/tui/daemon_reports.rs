@@ -15,7 +15,7 @@
 
 use rho_protocol::SessionReport;
 
-use super::{App, ComposerMode, Entry, PanelOverlay};
+use super::{App, Entry, PanelOverlay};
 use rho_sessions::hooks::HookReport;
 
 /// Why the daemon did not answer a report.
@@ -156,10 +156,7 @@ impl App {
 
     fn step_info_compaction(&mut self, (next, ask): (InfoCompactionRead, bool)) {
         // An overlay that closed, however it did, waits for nothing.
-        if !matches!(
-            self.input_ui.composer(),
-            ComposerMode::Panel(PanelOverlay::Info(_))
-        ) {
+        if !matches!(self.window.panel(), Some(PanelOverlay::Info(_))) {
             self.info_compaction_read = InfoCompactionRead::Idle;
             return;
         }
@@ -216,7 +213,7 @@ impl App {
         }
         self.awaited_daemon_report = None;
         // A late answer must not replace what the person opened meanwhile.
-        if result.is_ok() && !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if result.is_ok() && !self.message_focused() {
             return;
         }
         let shown = result.and_then(|value| match report {

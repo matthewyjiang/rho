@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
-use super::{app_state::InputUi, App, ComposerMode, PanelOverlay};
+use super::{app_state::InputUi, App, ComposerMode};
 use rho_sessions::keybindings::ReservedComposerKey;
 
 /// How long a drawn request ignores the keyboard, and how long a pause ends
@@ -362,14 +362,19 @@ impl App {
         // and so does a first Ctrl+C.
         self.flush_pending_paste_burst();
         self.ctrl_c_streak = 0;
-        let interrupted = match self.input_ui.composer() {
-            ComposerMode::Input if !self.surfaces.has_keyboard() || waits_beside(&request) => {
-                Interrupted::Message
+        let interrupted = if self.sessions_view_open() {
+            Interrupted::Sessions
+        } else if self.take_panel().is_some() {
+            Interrupted::Other
+        } else {
+            match self.input_ui.composer() {
+                ComposerMode::Input if !self.surfaces.has_keyboard() || waits_beside(&request) => {
+                    Interrupted::Message
+                }
+                ComposerMode::Cards(_) => Interrupted::Message,
+                ComposerMode::Side => Interrupted::Side,
+                _ => Interrupted::Other,
             }
-            ComposerMode::Cards(_) => Interrupted::Message,
-            ComposerMode::Side => Interrupted::Side,
-            ComposerMode::Panel(PanelOverlay::Sessions(_)) => Interrupted::Sessions,
-            _ => Interrupted::Other,
         };
         self.close_transcript_search();
         self.input_ui.open_request(request, interrupted);
@@ -592,7 +597,7 @@ impl App {
     /// palette keeps its `Tab`, and so does `!` shell mode, which completes
     /// paths with it: the `Enter` after that must not answer.
     pub(super) fn handle_request_tab(&mut self, key: KeyEvent, now: Instant) -> bool {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input)
+        if !self.message_focused()
             || key.code != KeyCode::Tab
             || !key.modifiers.is_empty()
             || self.input_ui.shell_mode().is_some()

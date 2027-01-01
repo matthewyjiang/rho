@@ -16,7 +16,7 @@ use super::{
     composer_buffer::ComposerEditKey,
     daemon_gate::SentText,
     keybindings::RunningKey,
-    App, ComposerMode, InputSubmissionMode, StreamControl, TurnPrompt,
+    App, InputSubmissionMode, StreamControl, TurnPrompt,
 };
 
 /// What Esc does in the live TUI.
@@ -80,7 +80,7 @@ impl App {
         if self.monitor_key(key, terminal).await? {
             return Ok(());
         }
-        if self.handle_sessions_key(key) || self.handle_paste_burst_key(key) {
+        if self.handle_window_key(key, terminal).await {
             return Ok(());
         }
 
@@ -129,10 +129,6 @@ impl App {
             return Ok(());
         }
         if self.handle_running_picker_key(key, terminal).await? {
-            return Ok(());
-        }
-        if self.handle_panel_overlay_key(key, terminal) {
-            self.open_from_sessions_view(terminal).await;
             return Ok(());
         }
         if self.handle_side_chat_key(key, terminal) {
@@ -649,7 +645,7 @@ impl App {
     fn running_escape_has_overlay_target(&mut self) -> bool {
         self.active_palette().is_some()
             || self.pending_input_focused()
-            || !matches!(self.input_ui.composer(), ComposerMode::Input)
+            || !self.message_focused()
             // Esc first returns the keyboard from a surface to the composer.
             || self.surfaces.has_keyboard()
     }
@@ -657,7 +653,7 @@ impl App {
     /// Empty-composer abort copy. Overlays, shells, and palettes are already
     /// excluded: this path only paints when the input is empty.
     pub(super) fn composer_shows_abort_hint(&self) -> bool {
-        matches!(self.input_ui.composer(), ComposerMode::Input)
+        self.message_focused()
             && self.input_ui.shell_mode().is_none()
             && !self.pending_input_focused()
             && !self.vim_captures_esc()

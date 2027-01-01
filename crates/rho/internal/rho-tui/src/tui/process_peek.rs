@@ -13,7 +13,7 @@ use ratatui::{
 };
 
 use super::{
-    exclusive_screen::ExclusiveOccupant,
+    host_view::View,
     process_panel::{self, ProcessPeekTarget},
     render::{truncate_one_line, wrap_line_hard},
     scrollbar::{HistoryScrollChrome, HistoryScrollbar, ScrollbarMouseInput},
@@ -355,7 +355,7 @@ impl ProcessPeekView {
 
 impl App {
     pub(super) fn draw_peek_screen(&mut self, frame: &mut Frame<'_>) -> bool {
-        let Some(view) = self.exclusive.peek_view_mut() else {
+        let Some(view) = self.window.focused_mut().peek_view_mut() else {
             return false;
         };
         view.draw(frame);
@@ -388,21 +388,21 @@ impl App {
         // Its output is read with the rail's next refresh: now.
         self.daemon_rail.processes.owe();
         let command = process_panel::command_identity(&view.view.snapshot.command).to_owned();
-        self.exclusive = ExclusiveOccupant::Peek {
+        self.window.show(View::Peek {
             view: Box::new(view),
-        };
+        });
         self.notify_status(format!("peeking {command}"));
     }
 
     pub(super) fn leave_peek_view(&mut self) {
-        if matches!(self.exclusive, ExclusiveOccupant::Peek { .. }) {
-            self.exclusive = ExclusiveOccupant::Session;
+        if matches!(self.window.focused(), View::Peek { .. }) {
+            self.window.close_whole();
         }
     }
 
     pub(super) fn route_peek_event(&mut self, event: Event) -> bool {
         let resize = matches!(event, Event::Resize(_, _));
-        let Some(view) = self.exclusive.peek_view_mut() else {
+        let Some(view) = self.window.focused_mut().peek_view_mut() else {
             return resize;
         };
         match view.handle_event(event) {

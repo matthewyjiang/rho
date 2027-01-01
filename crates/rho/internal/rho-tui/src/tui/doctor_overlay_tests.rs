@@ -31,8 +31,8 @@ async fn opening_doctor_does_not_queue_model_context() {
 
     assert!(app.pending.is_empty());
     assert!(matches!(
-        app.input_ui.composer(),
-        super::super::ComposerMode::Panel(super::super::PanelOverlay::Doctor(_))
+        app.window.panel(),
+        Some(super::super::PanelOverlay::Doctor(_))
     ));
     assert!(!app.tasks.has_pending());
     assert!(
@@ -132,7 +132,7 @@ async fn poll_applies_finished_probe_and_failed_join() {
     );
 }
 
-// Covers: approval/questionnaire set_composer must abort live probes, not
+// Covers: replacing the panel with a request must abort live probes, not
 // leave children running until shutdown. PTY cannot observe task lifetime.
 // Owner: interactive TUI (unit seam)
 #[tokio::test]
@@ -146,7 +146,7 @@ async fn replacing_doctor_overlay_aborts_probes() {
         std::future::pending::<DoctorProbeOutcome>().await
     });
 
-    app.input_ui.set_composer(super::super::ComposerMode::Input);
+    app.take_panel();
     app.reconcile_overlays().await.unwrap();
 
     assert!(!app.tasks.has_pending());

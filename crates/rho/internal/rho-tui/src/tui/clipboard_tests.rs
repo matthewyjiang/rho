@@ -14,7 +14,7 @@ use ratatui::{backend::TestBackend, Terminal};
 use crate::tui::media_attach;
 
 use super::{
-    super::{tests::test_app, ComposerAttachment},
+    super::{tests::test_app, ComposerAttachment, ComposerMode},
     ChatMedia, ChatTextDocument, Clipboard, CopyOutcome, ImageContent, MediaAttachId,
     PendingAttachmentSource,
 };
@@ -53,9 +53,9 @@ async fn insert_external_paste_and_finish(app: &mut super::App, text: &str) {
 // Owner: tui clipboard routing
 #[test]
 fn right_click_pastes_clipboard_text_into_composer() {
-    for composer in [super::ComposerMode::Input, super::ComposerMode::Side] {
+    for composer in [ComposerMode::Input, ComposerMode::Side] {
         let mut app = test_app();
-        if matches!(composer, super::ComposerMode::Side) {
+        if matches!(composer, ComposerMode::Side) {
             app.open_side_chat();
         }
         let paste_calls = Arc::new(AtomicUsize::new(0));
@@ -73,7 +73,7 @@ fn right_click_pastes_clipboard_text_into_composer() {
         ] {
             app.handle_mouse_event(kind, 10, 10, &mut terminal).unwrap();
             assert_eq!(paste_calls.load(Ordering::Relaxed), 1, "{composer:?}");
-            let expected_parent = if matches!(composer, super::ComposerMode::Side) {
+            let expected_parent = if matches!(composer, ComposerMode::Side) {
                 assert!(!app.side_composer_is_empty());
                 ""
             } else {
@@ -426,9 +426,51 @@ fn panel_overlays_swallow_right_click_paste() {
 
         assert_eq!(paste_calls.load(Ordering::Relaxed), 0, "{name}");
         assert_eq!(app.input_ui.text(), "", "{name}");
-        assert!(
-            matches!(app.input_ui.composer(), super::ComposerMode::Panel(_)),
-            "{name}"
-        );
+        assert!(app.window.panel().is_some(), "{name}");
+    }
+}
+
+// Covers: a click on a removed block must not copy text from its unpainted
+// replacement. A PTY cannot place a reset between paint and a queued click.
+// Owner: transcript pointer lifetime.
+#[test]
+fn replacing_history_retires_copy_targets_until_repaint() {
+    use crate::tui::Entry;
+    let block = |body: &str| Entry::Assistant(format!("```text\n{body}\n```").into());
+    for replace in [true, false] {
+        let mut app = test_app();
+        app.clipboard = Box::new(FakeClipboard {
+            text: "unchanged".into(),
+            paste_error: None,
+            paste_calls: Arc::default(),
+        });
+        app.set_history_entries(vec![block("old")]);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let area = terminal.get_frame().area();
+        let ctx = app.frame_context(area);
+        let (line, target) = (0..ctx.history_len)
+            .find_map(|line| {
+                app.code_block_copy_target_at_line(ctx.width, ctx.settings, line)
+                    .map(|hit| (line, hit))
+            })
+            .expect("painted copy button");
+        let x = ctx.layout.history_content.x + target.columns.start as u16;
+        let y = ctx.layout.history_content.y + line as u16;
+        if replace {
+            app.set_history_entries(vec![block("new")]);
+        } else {
+            app.history.change_entries(|entries| {
+                entries.clear();
+                Some(0)
+            });
+            app.insert_entry(&block("new"));
+        }
+        for expected in ["unchanged", "new"] {
+            app.handle_mouse_event(MouseEventKind::Down(MouseButton::Left), x, y, &mut terminal)
+                .unwrap();
+            assert_eq!(app.clipboard.paste().unwrap().trim(), expected);
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+        }
     }
 }
