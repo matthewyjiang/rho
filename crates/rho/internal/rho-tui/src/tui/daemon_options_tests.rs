@@ -597,13 +597,13 @@ fn cycling_the_mode_never_skips_auto_for_a_config_not_read() {
     }
 }
 
-// Covers: presses while `config.toml` is being saved neither wait, so none
+// Covers: presses that need the classifier during a save never wait, so none
 // queue up to move several modes at once, nor move a mode; each says why.
 // Once the save is done, a press goes to Auto, whose classifier the file
-// names.
+// names. Leaving Auto needs no classifier and is not refused.
 // Owner: tui daemon session options
 #[test]
-fn pressing_for_the_next_mode_during_a_save_moves_none() {
+fn only_a_press_that_needs_the_classifier_is_refused_during_a_save() {
     use rho_sessions::settled_file::clock;
     const SAVED: &str = "[internal_agents.permission-classifier]\nprovider = \"xai\"\nmodel = \"judge\"\nauth = \"xai-oauth\"\n";
     let (mut app, path) = app_in(rho_protocol::PermissionMode::AllowEdits);
@@ -620,6 +620,16 @@ fn pressing_for_the_next_mode_during_a_save_moves_none() {
         assert!(app.daemon_option_requests.iter().next().is_none());
     }
 
+    app.daemon_options.as_mut().unwrap().permission_mode.current =
+        rho_protocol::PermissionMode::Auto;
+    assert_eq!(
+        app.next_permission_mode()
+            .unwrap()
+            .map(|choice| choice.mode),
+        Some(PermissionMode::Bypass)
+    );
+    app.daemon_options.as_mut().unwrap().permission_mode.current =
+        rho_protocol::PermissionMode::AllowEdits;
     std::fs::write(&path, SAVED).unwrap();
     clock::set_now(std::time::SystemTime::now() + std::time::Duration::from_secs(3600));
     assert_eq!(

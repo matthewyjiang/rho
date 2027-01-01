@@ -645,12 +645,17 @@ impl App {
     /// The mode cycling goes to, or why it cannot tell whether that is Auto:
     /// skipping Auto would go from Allow edits to Bypass.
     ///
-    /// Fails rather than wait for a config being saved: keys pressed during
+    /// When checking the classifier, refuse a recent save: keys pressed during
     /// a wait would each move a mode after it, unseen. A file that lost text
     /// long ago still holds up one press for a quarter of a second.
     fn next_permission_mode(&mut self) -> anyhow::Result<Option<PermissionChoice>> {
         let read = match self.permission_config(SaveWait::RefuseRecent) {
-            Err(error) if rho_sessions::settled_file::is_still_saving(&error) => return Err(error),
+            Err(error)
+                if self.auto_needs_a_classifier()
+                    && rho_sessions::settled_file::is_still_saving(&error) =>
+            {
+                return Err(error)
+            }
             read => read,
         };
         let Some(modes) = self.permission_choices(read.as_deref().ok()) else {
