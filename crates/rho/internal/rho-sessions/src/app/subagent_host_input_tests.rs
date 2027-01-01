@@ -4,7 +4,7 @@ use rho_sdk::{
 };
 use tokio::time::{timeout, Duration};
 
-use super::{ChildAsker, SubagentHostInputBridge};
+use super::{ChildAsker, ChildInputError, SubagentHostInputBridge};
 
 /// Tripwire for a wait on a condition that holds at once unless the bridge
 /// hangs.
@@ -71,7 +71,10 @@ async fn child_cancellation_ends_a_waiting_request() {
         .expect("child join within TEST_BUDGET (10 s)")
         .expect("child task")
         .unwrap_err();
-    assert!(matches!(error, rho_sdk::Error::Cancelled));
+    assert!(matches!(
+        error,
+        ChildInputError::Unanswered(rho_sdk::Error::Cancelled)
+    ));
 }
 
 #[tokio::test]
@@ -91,7 +94,7 @@ async fn reports_a_parent_that_stopped_accepting_requests() {
 
     assert!(matches!(
         error,
-        rho_sdk::Error::Interrupted { message, .. }
+        ChildInputError::Unanswered(rho_sdk::Error::Interrupted { message, .. })
             if message.contains("stopped accepting delegated questionnaires")
     ));
 }
@@ -126,7 +129,7 @@ async fn reports_a_queued_request_the_parent_dropped() {
         .unwrap_err();
     assert!(matches!(
         error,
-        rho_sdk::Error::Interrupted { message, .. }
+        ChildInputError::Unanswered(rho_sdk::Error::Interrupted { message, .. })
             if message.contains("dropped without a response")
     ));
 }

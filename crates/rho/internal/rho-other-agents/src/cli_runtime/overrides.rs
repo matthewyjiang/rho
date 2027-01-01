@@ -5,6 +5,8 @@ use super::CliExecutable;
 /// Seams a session may replace, each unset by default.
 #[derive(Default)]
 pub struct CliSessionOverrides {
+    /// Why this launch's host had to cancel it, if not a normal stop.
+    pub host_failure: Option<tokio::sync::oneshot::Receiver<String>>,
     /// Binary to run instead of the resolved one.
     pub executable: Option<CliExecutable>,
     /// Title generated for this run. The artifact sink reads it; the watch
@@ -75,6 +77,21 @@ pub struct CliSessionOverrides {
 }
 
 impl CliSessionOverrides {
+    /// Record the cause before stopping the process so the terminal write
+    /// reports a failed turn, not a cancellation by the person.
+    pub fn on_host_failure(
+        &mut self,
+        cancellation: rho_tools::cancellation::RunCancellation,
+    ) -> impl FnOnce(String) + use<> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        self.host_failure = Some(receive);
+        move |message| {
+            if !cancellation.is_cancelled() && send.send(message).is_ok() {
+                cancellation.cancel();
+            }
+        }
+    }
+
     /// Puts `text` in the preamble after what it carries.
     pub fn append_preamble(&mut self, text: String) {
         self.preamble = Some(match self.preamble.take() {

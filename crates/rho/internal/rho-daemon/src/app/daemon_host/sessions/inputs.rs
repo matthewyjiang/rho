@@ -201,6 +201,47 @@ impl Inputs {
         self.next
     }
 
+    /// Commit the batch while the requests are still locked. Withdrawals of
+    /// older requests stand even when we cannot publish the new ones.
+    fn commit(&mut self, session: &LoadedSession) -> Result<(), String> {
+        let opening =
+            |event: &wire::SessionEvent| matches!(event, wire::SessionEvent::InputRequested { .. });
+        if !self.events.iter().any(opening) {
+            return Ok(());
+        }
+        let jobs = &session.jobs;
+        let Err(error) = jobs.set_next_input_request(&session.job, self.next_id()) else {
+            return Ok(());
+        };
+        let message = format!(
+            "could not save the input request: {}. No decision was made. Check Rho's storage and try again.",
+            error.kind()
+        );
+        self.events.retain(|event| {
+            let wire::SessionEvent::InputRequested { request } = event else {
+                return true;
+            };
+            self.bot_approvals.remove(&request.id);
+            if let Some(Open {
+                asker: Asker::Turn,
+                control,
+                ..
+            }) = self.open.remove(&request.id)
+            {
+                let failure = TurnControl::HostFailed {
+                    message: message.clone(),
+                };
+                self.answers.push((control, failure));
+            }
+            false
+        });
+        self.timeouts.retain(|(id, _)| self.open.contains_key(id));
+        self.events.push(wire::SessionEvent::Notice {
+            text: message.clone(),
+        });
+        Err(message)
+    }
+
     /// Whether the turn waits on a person.
     pub(super) fn waiting(&self) -> bool {
         self.open.values().any(|open| open.asker == Asker::Turn)
@@ -711,27 +752,24 @@ impl LoadedSession {
         inputs.waiting_for_approval()
     }
 
-    /// Changes the session's open input requests with `change`, tells
-    /// attached clients what it opened and resolved, moves the job between
-    /// running and waiting for input to match, and only then hands the
-    /// turns the answers it accepted. All under the requests' lock, so
-    /// clients see requests open and close, and the job's state follow
-    /// them, in the order they happened, and before anything the turn does
-    /// with an answer. Starts the clock of a request the change brought to
-    /// the front, and the timeouts the change started. The next id is saved
-    /// on the session's job before clients learn of the requests a change
-    /// opened, so no later load, nor a later daemon, gives a request an id
-    /// a client knew.
+    /// A turn receives a save failure on its control channel. Askers sharing
+    /// one channel across runs use [`Self::update_inputs`] to take it directly.
     pub(super) fn change_inputs<T>(self: &Arc<Self>, change: impl FnOnce(&mut Inputs) -> T) -> T {
-        // A panic mid-change leaves the requests as they were or with one
-        // request moved, which the turn's end clears.
+        self.update_inputs(change).0
+    }
+
+    /// Keep the inputs locked through reservation, publication and delivery,
+    /// so a client sees only committed ids and learns of each answer before
+    /// the turn can act on it. A failed reservation leaves older changes
+    /// (including withdrawals) intact.
+    pub(super) fn update_inputs<T>(
+        self: &Arc<Self>,
+        change: impl FnOnce(&mut Inputs) -> T,
+    ) -> (T, Result<(), String>) {
         let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
         let was_waiting = inputs.waiting();
         let result = change(&mut inputs);
-        // Every change, so ids an earlier change that panicked gave out are
-        // saved too; the registry writes only when the mark moves.
-        self.jobs
-            .set_next_input_request(&self.job, inputs.next_id());
+        let saved = inputs.commit(self);
         inputs.start_front_clock(SystemTime::now());
         let mut events = inputs.take_events();
         let mut questions = super::peer_wake::asked_questions(&events);
@@ -777,7 +815,7 @@ impl LoadedSession {
         for (id, after) in inputs.take_timeouts() {
             tokio::spawn(time_out(Arc::downgrade(self), id, after));
         }
-        result
+        (result, saved)
     }
 }
 

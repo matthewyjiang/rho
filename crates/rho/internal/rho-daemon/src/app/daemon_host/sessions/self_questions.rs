@@ -164,8 +164,16 @@ impl Sessions {
         let (control, answers) = mpsc::unbounded_channel();
         let mut opened = Opened::default();
         for (id, form, held_by) in reopening.0 {
-            let request = open(session, &control, &mut opened, id, form);
-            self.restore_holder(session, request, held_by);
+            if let Some(request) = open(
+                session,
+                &control,
+                &mut opened,
+                own.questions.answers(),
+                id,
+                form,
+            ) {
+                self.restore_holder(session, request, held_by);
+            }
         }
         let watcher = take_questions(
             Arc::downgrade(session),
@@ -240,13 +248,19 @@ fn open(
     session: &Arc<LoadedSession>,
     control: &mpsc::UnboundedSender<TurnControl>,
     opened: &mut Opened,
+    inbox: &AnswerInbox,
     id: QuestionId,
     form: Form,
-) -> wire::InputRequestId {
-    let request = form.request.clone();
-    opened.0.push((id.clone(), form));
-    session
-        .change_inputs(|inputs| inputs.open_own_question(id, control, &request, SystemTime::now()))
+) -> Option<wire::InputRequestId> {
+    let (request, saved) = session.update_inputs(|inputs| {
+        inputs.open_own_question(id.clone(), control, &form.request, SystemTime::now())
+    });
+    if let Err(message) = saved {
+        deliver(session, inbox, id, form, message);
+        return None;
+    }
+    opened.0.push((id, form));
+    Some(request)
 }
 
 /// What runs once a turn of `session` took the answer to its question
@@ -297,8 +311,9 @@ async fn take_questions(
                     state: QuestionState::Open { held_by: None },
                 });
                 let request = form.request.clone();
-                open(&session, &control, &mut opened, id, form);
-                hooks.question_requested(&session.id, &request);
+                if open(&session, &control, &mut opened, &inbox, id, form).is_some() {
+                    hooks.question_requested(&session.id, &request);
+                }
             }
             answer = answers.recv() => {
                 let (Some(answer), Some(session)) = (answer, session.upgrade()) else {
@@ -338,6 +353,16 @@ fn answered(
         Ok(response) => answer_content(&response),
         Err(refusal) => refused(refusal).to_owned(),
     };
+    deliver(session, inbox, question, form, content);
+}
+
+fn deliver(
+    session: &LoadedSession,
+    inbox: &AnswerInbox,
+    question: QuestionId,
+    form: Form,
+    content: String,
+) {
     session
         .jobs
         .answer_saved_question(&session.job, &question, content.clone());

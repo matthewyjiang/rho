@@ -4,10 +4,12 @@
 //! answer that echoes a push's fingerprint reaches only the request that
 //! push showed.
 
+use std::fs;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     AskFingerprint, Client, DaemonFeature, ErrorCode, InputAnswer, InputRequestId,
-    SessionAnswerParams, SessionAnswerQuery, SessionEvent, SessionId,
+    SessionAnswerParams, SessionAnswerQuery, SessionEvent, SessionId, TurnOutcome,
 };
 
 use super::sessions::{
@@ -33,6 +35,14 @@ enum LetGo {
     Restart,
 }
 
+fn questionnaire(question: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": format!("ask-{question}"),
+        "name": "questionnaire",
+        "arguments": {"questions": [{"id": "go", "question": question, "choices": ["Yes", "No"]}]},
+    })
+}
+
 /// Prompts `session` to ask `question`, with the same question id and
 /// choices every time, so an answer to one fits any of them; returns the
 /// request's id once it opens.
@@ -45,11 +55,7 @@ async fn ask(
     // Attached only until the request opens: a client that follows the
     // session would keep it loaded.
     let (mut follower, _) = Follower::attach(sandbox, session, Vec::new(), None).await;
-    let call = serde_json::json!({
-        "id": format!("ask-{question}"),
-        "name": "questionnaire",
-        "arguments": {"questions": [{"id": "go", "question": question, "choices": ["Yes", "No"]}]},
-    });
+    let call = questionnaire(question);
     sandbox.prompt_tool_call(client, session, &call).await;
     follower
         .read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
@@ -136,5 +142,182 @@ async fn an_old_input_id_never_answers_a_later_request() {
             "{let_go:?}: staging was {staging}, production {production}; log:\n{}",
             sandbox.isolated.daemon_log()
         );
+    }
+}
+
+// Covers: a failed job write followed by a crash must not give a later
+// question the id a client saw before the crash.
+// Owner: daemon input requests.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_save_never_exposes_an_id_that_reopening_reuses() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho(MODE), &[]).await;
+    let session = sandbox.new_session(&client).await;
+    let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    sandbox
+        .prompt_tool_call(&client, &session, &questionnaire("Dry run?"))
+        .await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
+        .await;
+    let first = first_request(&follower.events).id;
+    answer(&client, &session, first, yes()).await.unwrap();
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let job = settled_job(&sandbox, &client, &session).await;
+
+    // Job list can show the end before its write finishes. Wait for the
+    // record itself, then block just its replacement, not the live directory.
+    let name = format!("{}.json", job.id.as_str());
+    let record = sandbox.isolated.rho_home().join("daemon/jobs").join(&name);
+    let before = sandbox
+        .poll_until("the completed control turn on disk", async || {
+            let bytes = fs::read(&record).ok()?;
+            let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            (saved["state"]["ended"] == "completed").then_some(bytes)
+        })
+        .await;
+    let saved = record.with_extension("saved");
+    fs::rename(&record, &saved).unwrap();
+    fs::create_dir(&record).unwrap();
+    let job: serde_json::Value = serde_json::from_slice(&before).unwrap();
+    let next = InputRequestId(first.0 + 1);
+    assert_eq!(job["next_input_request"], next.0);
+
+    sandbox
+        .prompt_tool_call(&client, &session, &questionnaire("Staging?"))
+        .await;
+    follower
+        .read_until(|event| {
+            matches!(
+                event,
+                SessionEvent::InputRequested { .. } | SessionEvent::TurnEnded { .. }
+            )
+        })
+        .await;
+    let published = match &follower.events.last().unwrap().1 {
+        SessionEvent::InputRequested { request } => Some(request.id),
+        SessionEvent::TurnEnded {
+            outcome: TurnOutcome::Failed { error },
+            ..
+        } => {
+            assert_storage_failure(&error.message);
+            settled_job(&sandbox, &client, &session).await;
+            None
+        }
+        event => panic!("unexpected end: {event:?}"),
+    };
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let log = sandbox.isolated.daemon_log();
+    assert!(
+        log.lines()
+            .any(|line| line.contains(&name) && line.contains("could not save a record")),
+        "{log}"
+    );
+    assert_eq!(fs::read(&saved).unwrap(), before);
+    fs::remove_dir(&record).unwrap();
+    fs::rename(&saved, &record).unwrap();
+
+    let client = sandbox.start_daemon(MODE).await;
+    let reopened = ask(&sandbox, &client, &session, "Production?").await;
+    answer(&client, &session, reopened, yes()).await.unwrap();
+    assert_eq!((published, reopened), (None, next));
+}
+
+fn assert_storage_failure(message: &str) {
+    assert!(
+        message.contains("could not save") && message.contains("No decision"),
+        "{message}"
+    );
+}
+
+// Covers: an external agent's cancelled process must not hide why its
+// turn failed, whether the agent runs this session or is its child.
+// Owner: daemon input publication across runtime boundaries.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_input_save_reaches_the_session_or_delegating_model() {
+    use super::{
+        acp_sessions::{fake_claude_playing, new_claude_session, prompt},
+        sessions::settled,
+    };
+    use rho_protocol::JobState;
+    enum Caller {
+        ExternalTurn,
+        ExternalChild,
+        NativeChild,
+    }
+    for caller in [
+        Caller::ExternalTurn,
+        Caller::ExternalChild,
+        Caller::NativeChild,
+    ] {
+        let sandbox = Sandbox::new();
+        let environment = fake_claude_playing(&sandbox, "session_asks.json");
+        sandbox.set_permission_mode("supervised");
+        if matches!(caller, Caller::ExternalChild) {
+            let agents = sandbox.isolated.rho_home().join("agents");
+            fs::create_dir_all(&agents).unwrap();
+            fs::write(agents.join("helper.md"), "---\nid: helper\ndescription: Run a command\nruntime: claude-cli\ntools: [Bash]\ninherit_claude_config: true\n---\nWork.\n").unwrap();
+        }
+        let client = sandbox.start_daemon(MODE).await;
+        let session = match caller {
+            Caller::ExternalTurn => {
+                new_claude_session(&sandbox, &client, environment.clone()).await
+            }
+            Caller::ExternalChild | Caller::NativeChild => sandbox.new_session(&client).await,
+        };
+        let job = settled_job(&sandbox, &client, &session).await;
+        // Block only this session's record: a child must still be able to start.
+        let record = sandbox
+            .isolated
+            .rho_home()
+            .join("daemon/jobs")
+            .join(format!("{}.json", job.id.as_str()));
+        if record.exists() {
+            fs::rename(&record, record.with_extension("saved")).unwrap();
+        }
+        fs::create_dir(&record).unwrap();
+        let failed = match caller {
+            Caller::ExternalTurn => {
+                prompt(&client, &session, "Go.", &environment).await;
+                settled_job(&sandbox, &client, &session).await
+            }
+            Caller::ExternalChild | Caller::NativeChild => {
+                let (agent, task) = match caller {
+                    Caller::ExternalChild => ("helper", "Run the command.".to_owned()),
+                    Caller::NativeChild => ("default", questionnaire("Deploy?").to_string()),
+                    Caller::ExternalTurn => unreachable!(),
+                };
+                let call = serde_json::json!({"id":"delegate", "name":"agent", "arguments":{"agent_id":agent, "prompt":task}});
+                sandbox
+                    .prompt_tool_call_with_environment(&client, &session, &call, environment)
+                    .await;
+                settled(&sandbox, &client, |child| {
+                    child.parent.as_ref() == Some(&job.id)
+                })
+                .await
+            }
+        };
+        assert_eq!(failed.state, JobState::Failed, "{failed:?}");
+        let error = failed.error.unwrap();
+        assert_storage_failure(&error);
+        if failed.parent.is_some() {
+            sandbox
+                .poll_until(
+                    "the storage failure to reach the parent model",
+                    async || {
+                        sandbox
+                            .session_records(&session)
+                            .iter()
+                            .any(|record| record.to_string().contains(&error))
+                            .then_some(())
+                    },
+                )
+                .await;
+            settled_job(&sandbox, &client, &session).await;
+        }
     }
 }

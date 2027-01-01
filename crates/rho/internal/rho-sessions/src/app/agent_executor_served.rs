@@ -42,7 +42,7 @@ use crate::{
         session_runtime::{
             session_config, ApprovalPolicy, CurrentMcp, QuestionSupport, UnattendedApprovals,
         },
-        subagent_host_input::ChildApproval,
+        subagent_host_input::{ChildApproval, ChildInputError},
         subagent_pool::SubagentPool,
     },
     prompt::agent_session::delegated_tool_instructions,
@@ -250,7 +250,7 @@ struct Asks {
     asker: ChildAsker,
     parent: Option<SubagentHostInputBridge>,
     grants: ToolGrants,
-    pending: FuturesUnordered<BoxFuture<'static, Answer>>,
+    pending: FuturesUnordered<BoxFuture<'static, Result<Answer, String>>>,
     /// Withdraws what each served call still asks, once it ended.
     calls: HashMap<ToolCallId, CancellationToken>,
 }
@@ -267,7 +267,10 @@ impl Asks {
     }
 
     /// The person's answer to `request`; `None` when nobody gives one.
-    fn approve(&self, request: ChildApproval) -> BoxFuture<'static, Option<ApprovalDecision>> {
+    fn approve(
+        &self,
+        request: ChildApproval,
+    ) -> BoxFuture<'static, Option<Result<ApprovalDecision, String>>> {
         let (parent, asker) = (self.parent.clone(), self.asker.clone());
         async move { parent?.approve(asker, request).await }.boxed()
     }
@@ -302,11 +305,11 @@ impl Asks {
                     () = reply.closed() => None,
                     answer = answer => answer,
                 };
-                Answer::Agent {
+                Ok(Answer::Agent {
                     reply,
                     covers: asked.covers,
-                    decision,
-                }
+                    decision: decision.transpose()?,
+                })
             }
             .boxed(),
         );
@@ -327,11 +330,12 @@ impl Asks {
                             () = withdrawn(ended) => None,
                             answer = answer => answer,
                         };
-                        Answer::Served(Box::new(move || {
+                        let decision = decision.transpose()?;
+                        Ok(Answer::Served(Box::new(move || {
                             if let Some(decision) = decision {
                                 let _ = approval.respond(decision);
                             }
-                        }))
+                        })))
                     }
                     .boxed(),
                 );
@@ -344,14 +348,17 @@ impl Asks {
                     async move {
                         let request = input.request().clone();
                         let answer = match parent {
-                            Some(parent) => parent
-                                .request(asker, request, &ended)
-                                .await
-                                .map_err(|_| HostInputRefusal::Dismissed),
+                            Some(parent) => match parent.request(asker, request, &ended).await {
+                                Ok(response) => Ok(response),
+                                Err(ChildInputError::HostFailed(message)) => return Err(message),
+                                Err(ChildInputError::Unanswered(_)) => {
+                                    Err(HostInputRefusal::Dismissed)
+                                }
+                            },
                             None => Err(HostInputRefusal::Unattended),
                         };
                         let question = ServedQuestion { call, input };
-                        Answer::Served(Box::new(move || question.answer(answer)))
+                        Ok(Answer::Served(Box::new(move || question.answer(answer))))
                     }
                     .boxed(),
                 );
@@ -418,6 +425,7 @@ async fn attended(
     // Claude's own Task agents can still make model requests while Claude
     // waits. Keep both permits whenever the run can start one.
     let can_lend = launch.overrides_mut().runtime_children.is_none();
+    let host_failed = launch.overrides_mut().on_host_failure(cancellation.clone());
     let run = delivery::alongside(delivery, launch.run());
     tokio::pin!(run);
     loop {
@@ -429,6 +437,13 @@ async fn attended(
             },
             Some(asked) = served.next() => asks.put_served(asked),
             Some(answer) = asks.pending.next() => {
+                let answer = match answer {
+                    Ok(answer) => answer,
+                    Err(message) => {
+                        host_failed(message);
+                        return run.await.0;
+                    }
+                };
                 // The agent makes its next model request only once every call of
                 // its last reply ended, so an answered call may run without
                 // capacity while another still waits. The last one takes it

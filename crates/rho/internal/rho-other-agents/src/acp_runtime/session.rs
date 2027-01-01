@@ -174,6 +174,21 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
             Err(error) => break Err(error),
         }
     };
+    if let Some(message) = request
+        .overrides
+        .host_failure
+        .take()
+        .and_then(|mut cause| cause.try_recv().ok())
+    {
+        let mut ended = outcome.map_err(|_| message.clone())?;
+        if matches!(ended.classification, TurnClassification::Stopped) {
+            ended.classification = TurnClassification::AgentFailed {
+                message: Some(message),
+                wants_sign_in: false,
+            };
+        }
+        return Ok(ended);
+    }
     match sign_in {
         Some(sign_in) => {
             // A frozen executable runs only as its launch checked it.

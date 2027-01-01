@@ -116,8 +116,10 @@ async fn take_inputs(
     // The children each number approvals from zero. Give them distinct
     // ids on this shared control channel, as a turn does for its tools.
     let mut next = 0;
-    let mut approvals: BTreeMap<ApprovalId, oneshot::Sender<rho_sdk::ApprovalDecision>> =
-        BTreeMap::new();
+    let mut approvals: BTreeMap<
+        ApprovalId,
+        oneshot::Sender<Result<rho_sdk::ApprovalDecision, String>>,
+    > = BTreeMap::new();
     loop {
         tokio::select! {
             asked = asked.recv() => {
@@ -129,10 +131,17 @@ async fn take_inputs(
                     SubagentHostInputRequest::Approval { asker, request, response } => {
                         let id = ApprovalId::nth(next);
                         next += 1;
-                        approvals.insert(id, response);
-                        session.change_inputs(|inputs| {
+                        let ((), saved) = session.update_inputs(|inputs| {
                             inputs.open_child_approval(&control, id, &asker, request);
                         });
+                        match saved {
+                            Ok(()) => {
+                                approvals.insert(id, response);
+                            }
+                            Err(message) => {
+                                let _ = response.send(Err(message));
+                            }
+                        }
                         continue;
                     }
                 };
@@ -144,9 +153,13 @@ async fn take_inputs(
                     call_id: None,
                     request: request.clone(),
                 };
-                session.change_inputs(|inputs| {
+                let ((), saved) = session.update_inputs(|inputs| {
                     inputs.note(asker, &control, &event, SystemTime::now());
                 });
+                if let Err(message) = saved {
+                    open.fail(request.id(), message);
+                    continue;
+                }
                 hooks.question_requested(&id, &request);
             }
             answer = answers.recv() => {
@@ -161,7 +174,7 @@ async fn take_inputs(
                     }
                     Some(TurnControl::RespondApproval { id, decision }) => {
                         if let Some(reply) = approvals.remove(&id) {
-                            let _ = reply.send(decision);
+                            let _ = reply.send(Ok(decision));
                         }
                     }
                     Some(

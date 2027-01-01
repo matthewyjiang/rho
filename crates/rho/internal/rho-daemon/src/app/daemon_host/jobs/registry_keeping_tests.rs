@@ -68,7 +68,7 @@ fn a_job_kept_once_used_is_kept_from_its_first_change_on() {
         ),
         (
             "an input request",
-            |jobs, id| jobs.set_next_input_request(id, InputRequestId(1)),
+            |jobs, id| jobs.set_next_input_request(id, InputRequestId(1)).unwrap(),
             true,
         ),
         (

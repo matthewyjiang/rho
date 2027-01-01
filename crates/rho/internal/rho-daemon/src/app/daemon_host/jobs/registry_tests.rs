@@ -677,7 +677,9 @@ fn a_sessions_next_input_id_is_kept_on_its_jobs_record_across_daemons() {
     let id = job.id.clone();
     registry.register(job).unwrap();
 
-    registry.set_next_input_request(&id, rho_protocol::InputRequestId(3));
+    registry
+        .set_next_input_request(&id, rho_protocol::InputRequestId(3))
+        .unwrap();
     drop(registry);
     let restarted = JobRegistry::open(JobStore::open(home.path()).unwrap());
 

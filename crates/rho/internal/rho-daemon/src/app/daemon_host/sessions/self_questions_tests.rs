@@ -121,3 +121,38 @@ async fn a_saved_question_keeps_a_reloaded_session_from_stopping() {
         assert_eq!(word, Some(expected), "{kept:?}");
     }
 }
+
+// Covers: a session asking without waiting must receive a storage failure
+// in its answer inbox, not stay awake waiting on an invisible question.
+// Owner: daemon self questions.
+#[tokio::test]
+async fn an_unsaved_question_wakes_its_asker_without_a_user_decision() {
+    use super::super::test_sessions::{load, until};
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let session = load(&sessions, &root, Load::Asking).await;
+    sessions.jobs.wait_saved(&session.job);
+    let jobs = home.path().join("jobs");
+    std::fs::rename(&jobs, home.path().join("saved")).unwrap();
+    std::fs::write(jobs, []).unwrap();
+    sessions.watch_self_questions(&session, super::Reopening::default());
+    let inbox = session.own_questions.as_ref().unwrap().questions.answers();
+    until(|| inbox.has_answers(), "the asker's answer").await;
+    assert!(!inbox.expecting());
+    let saved = sessions.jobs.questions_of(&session.job);
+    let [SavedQuestion {
+        state: QuestionState::Answered { answer },
+        ..
+    }] = &saved[..]
+    else {
+        panic!("{saved:?}")
+    };
+    assert!(
+        answer.contains("could not save") && answer.contains("No decision"),
+        "{answer}"
+    );
+}

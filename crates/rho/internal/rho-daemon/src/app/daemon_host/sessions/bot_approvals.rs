@@ -4,6 +4,7 @@
 //! also after a restart.
 
 use std::{sync::Arc, time::Duration};
+use tokio::time::Instant;
 
 use rho_protocol::{
     display::{
@@ -35,26 +36,42 @@ enum Decision {
 impl Sessions {
     /// Keeps open just what waits, until the daemon starts stopping.
     pub(super) async fn show_bot_approvals(&self, bot: &Bots) {
+        let mut retry_at = Instant::now();
         loop {
             // Before the look, so no change after it is missed.
             let changed = bot.changed();
             tokio::pin!(changed);
-            let waiting = self.show_bot_approvals_now(bot).await;
+            let waiting = self.sync_bot_approvals(bot, &mut retry_at).await;
             let settled = waiting
                 .iter()
                 .map(|lead| Box::pin(lead.available_for_lead()));
             let retry_chat = !bot.open_approvals().is_empty()
                 || waiting.is_empty() && !bot.requests(/*waiting*/ false).is_empty();
+            let now = Instant::now();
+            let next = if retry_at > now {
+                retry_at
+            } else {
+                now + PAUSE
+            };
             tokio::select! {
                 () = self.stopping.cancelled() => return,
                 () = changed => {}
                 _ = async { futures_util::future::select_all(settled).await }, if !waiting.is_empty() => {}
-                () = tokio::time::sleep(PAUSE), if retry_chat => {}
+                () = tokio::time::sleep_until(next), if retry_chat => {}
             }
         }
     }
 
+    #[cfg(test)]
     pub(super) async fn show_bot_approvals_now(&self, bot: &Bots) -> Vec<Arc<LoadedSession>> {
+        self.sync_bot_approvals(bot, &mut Instant::now()).await
+    }
+
+    async fn sync_bot_approvals(
+        &self,
+        bot: &Bots,
+        retry_at: &mut Instant,
+    ) -> Vec<Arc<LoadedSession>> {
         let mut waiting = Vec::new();
         let direct = bot.requests(/*waiting*/ false);
         let belongs = |session: &Arc<LoadedSession>| {
@@ -85,14 +102,19 @@ impl Sessions {
             if asks_here {
                 self.reload_chat_hooks(session).await;
             }
-            let gone = session.change_inputs(|inputs| {
+            let (gone, saved) = session.update_inputs(|inputs| {
                 // Read under the requests' lock, as an answer settles.
                 let asks = match asks_here {
                     true => bot.open_approvals(),
                     false => Vec::new(),
                 };
-                inputs.show_bot_approvals(asks, &here)
+                inputs.show_bot_approvals(asks, &here, *retry_at)
             });
+            // Changes and available leads still wake dispatch and close old
+            // approvals, but cannot hurry another failed attempt to open one.
+            if saved.is_err() {
+                *retry_at = Instant::now() + PAUSE;
+            }
             // They go on in the chat that took its place.
             if asks_here {
                 for (question, approval) in &direct {
