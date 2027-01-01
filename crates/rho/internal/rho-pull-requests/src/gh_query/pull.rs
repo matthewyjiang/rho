@@ -173,7 +173,7 @@ pub(super) struct GhDetail {
     #[serde(default)]
     merge_commit: Option<Oid>,
     comments: Connection<GhComment>,
-    reviews: Connection<GhReview>,
+    reviews: Option<Connection<GhReview>>,
     review_threads: Connection<GhThread>,
     #[serde(default)]
     gate: Option<Nodes<GateNode>>,
@@ -542,7 +542,11 @@ impl GhDetail {
             None => (Vec::new(), 0),
         };
         checks.sort_by_key(|check: &CheckRun| check.status);
-        let (posts, older_posts) = timeline(self.comments, self.reviews);
+        let reviews = self.reviews.unwrap_or(Connection {
+            total_count: 0,
+            nodes: Vec::new(),
+        });
+        let (posts, older_posts) = timeline(self.comments, reviews);
         let older_threads = self.review_threads.unread();
         PrDetail {
             posts,
