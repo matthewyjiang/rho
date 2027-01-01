@@ -508,7 +508,7 @@ async fn a_change_outlasts_the_idle_unload() {
 // Owner: daemon session settings.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_requires_a_classifier_even_as_the_default() {
-    use rho_protocol::{methods::SessionNewQueried, AgentRuntime};
+    use rho_protocol::{methods::SessionNewQueried, SessionNewQuery};
 
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("auto");
@@ -517,13 +517,8 @@ async fn auto_requires_a_classifier_even_as_the_default() {
         .try_new_session(&client, sandbox.client_environment())
         .await
         .unwrap_err();
-    let query = super::acp_sessions::on_runtime(
-        AgentRuntime::Rho,
-        &sandbox,
-        sandbox.client_environment(),
-        /*parent*/ None,
-    )
-    .permission_mode(PermissionMode::Supervised);
+    let query = SessionNewQuery::from(sandbox.new_session_params(sandbox.client_environment()))
+        .permission_mode(PermissionMode::Supervised);
     let opened = client.request::<SessionNewQueried>(&query).await.unwrap();
     assert_eq!(
         opened.options.permission_mode.current,

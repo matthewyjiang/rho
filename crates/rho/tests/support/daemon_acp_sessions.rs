@@ -66,7 +66,7 @@ pub(super) fn on_claude_code(
 
 /// A new daemon session on `runtime` in the sandbox's workspace, from
 /// `environment`, started by session `parent` if any.
-pub(super) fn on_runtime(
+fn on_runtime(
     runtime: AgentRuntime,
     sandbox: &Sandbox,
     environment: ClientEnvironment,

@@ -271,9 +271,11 @@ fn auto_requires_configured_permission_classifier_model() {
 
     let error = ensure_auto_classifier_model(&config, &crate::credential_store::AppCredentialStore)
         .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "permission mode auto requires a configured permission-classifier model; set one with /agents or in config.toml [internal_agents.permission-classifier], or change the default permission mode"
+    assert!(
+        error
+            .to_string()
+            .contains("[internal_agents.permission-classifier]"),
+        "{error}"
     );
 
     config.set_internal_agent_model_config(

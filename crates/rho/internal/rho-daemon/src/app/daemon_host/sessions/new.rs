@@ -42,7 +42,9 @@ use crate::app::{
     daemon_http::device_pair::machine_name,
 };
 use rho_bot::paths::BotPlace;
-use rho_other_agents::{agent_runtime::AgentRuntime, permission::PermissionMode};
+use rho_other_agents::{
+    agent_runtime::AgentRuntime, grant_limits::ModeCap, permission::PermissionMode,
+};
 use rho_sessions::{
     agent::SessionAge,
     app::{
@@ -592,6 +594,10 @@ impl Sessions {
                 model: opens_on,
                 asked_mode: opens_in,
                 chosen_mode,
+                cap: match asked {
+                    AskedMode::HeldTo(mode) => Some(ModeCap(mode)),
+                    AskedMode::Unasked | AskedMode::OpensIn(_) => with.grant.scope.max_mode,
+                },
             },
             &with,
             &self.subagents,
