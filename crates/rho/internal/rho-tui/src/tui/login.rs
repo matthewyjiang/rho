@@ -277,6 +277,10 @@ impl App {
             }
         }
 
+        if self.setup_step().is_some() {
+            self.refresh_setup_settings().await;
+        }
+
         match next {
             StoreChoiceNext::Proxy { login, key } => {
                 self.commit_proxy_login(*login, key, terminal).await
