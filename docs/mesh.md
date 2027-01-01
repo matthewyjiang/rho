@@ -136,7 +136,7 @@ A linked machine reaches this one over the link the two keep ([Staying connected
 
 ## Driving another machine's sessions
 
-An agent names the other machine with its `sessions` tool: `new` takes `machine`, and the session it starts there comes back as `mac:<id>`, which `prompt`, `cancel`, `wait`, `read` and `answer` take. `list` and `search` take `machine`, or `"*"` for every machine. See [Sessions on another machine](/sessions#sessions-on-another-machine).
+An agent names the other machine with its `sessions` tool: `new` takes `machine`, and the session it starts there comes back as `mac:<id>`, which `prompt`, `cancel`, `done`, `wait`, `read` and `answer` take. `list` and `search` take `machine`, or `"*"` for every machine. See [Sessions on another machine](/sessions#sessions-on-another-machine).
 
 If you chose Plan for a session's children, a child it starts on a linked machine opens in **at most** Plan, even if that machine and the link both allow Bypass. The same goes for an inherited choice. The other machine uses its own settings within that limit. If the runtime offers no mode within it, the start fails.
 
