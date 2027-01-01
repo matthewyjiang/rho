@@ -58,14 +58,13 @@ fn claude_code_runs_the_agents_that_add_to_its_prompt() {
     let every = "Bash Edit Glob Grep Read TodoWrite WebFetch WebSearch Write";
     let runs = |tools: &str, reasoning| Ok((tools.to_owned(), reasoning));
     let refuses = |id: &str, why: &str| Err(format!("could not open '{id}' on Claude Code: {why}"));
-    let high = Some(ReasoningLevel::High);
 
     let cases = [
         (
             "lead",
             builtin("lead"),
             &none,
-            runs(every, /*reasoning*/ high),
+            runs(every, /*reasoning*/ None),
         ),
         (
             "served tools alone",

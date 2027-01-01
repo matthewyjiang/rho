@@ -99,6 +99,41 @@ fn reasoning_and_plan_exit(request: &Value) -> (String, bool) {
     (reasoning.to_owned(), offers_plan_exit)
 }
 
+// Covers: a built-in lead starts at the configured reasoning level and accepts a session choice.
+// Owner: daemon session creation and configuration.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_uses_the_configured_reasoning_until_the_session_chooses_another() {
+    let sandbox = Sandbox::new();
+    let path = &sandbox.isolated.config_path;
+    let mut config: toml_edit::DocumentMut =
+        std::fs::read_to_string(path).unwrap().parse().unwrap();
+    config["model"]["reasoning"] = toml_edit::value("medium");
+    std::fs::write(path, config.to_string()).unwrap();
+    let client = sandbox.start_daemon("fixed").await;
+    let opened = client
+        .request::<SessionNew>(&SessionNewParams {
+            agent: Some("lead".into()),
+            ..sandbox.new_session_params(sandbox.client_environment())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        opened.options.reasoning.unwrap().current,
+        ReasoningLevel::Medium
+    );
+
+    let changed = configure(
+        &client,
+        &opened.session,
+        SessionChange::Reasoning {
+            level: ReasoningLevel::Low,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(changed.reasoning.unwrap().current, ReasoningLevel::Low);
+}
+
 // Covers: a new session answers with its options, offering only commands
 // the daemon runs; a permission-mode and a reasoning change each answer
 // with the options as they are now, which an attached client receives as

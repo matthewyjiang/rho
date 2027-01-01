@@ -568,6 +568,15 @@ async fn a_claude_leads_workstream_runs_on_claude_code() {
     let orchestrator_folder = stage.folder("orchestrator-work");
     let worker_folder = stage.folder("worker-work");
     let lead = stage.open_lead(&client).await;
+    configure(
+        &client,
+        &lead,
+        SessionChange::RuntimeOptions {
+            options: [("effort".into(), "high".into())].into(),
+        },
+    )
+    .await
+    .unwrap();
     stage.script(1, vec![start("orchestrator", &orchestrator_folder), end()]);
     prompt(&client, &lead, "Run the goal.", &stage.environment).await;
     let orchestrator = stage
