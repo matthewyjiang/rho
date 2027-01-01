@@ -6,15 +6,16 @@ use rho_protocol::display::{NotificationItem, NotificationUrgency};
 
 use super::*;
 
-// Covers: a failed process card leads with outcome and command, and keeps its
+// Covers: a failed process item uses the name, but the plain card keeps the command, and keeps its
 // output as verbatim card output rather than markdown body text; typed, it
 // is one failed item about the process, which needs the reader.
 // Owner: process notification presentation.
 #[test]
-fn failed_process_card_shows_outcome_command_and_verbatim_output() {
+fn failed_process_card_names_the_job_and_keeps_command_and_verbatim_output() {
     let row = ProcessNotification {
         process_id: "891ba4bc".into(),
         command: "cargo test".into(),
+        title: Some("Run tests".into()),
         state: State::Exited,
         exit_code: Some(101),
         output: "```rust\npanic!()\n```\n".into(),
@@ -38,7 +39,7 @@ fn failed_process_card_shows_outcome_command_and_verbatim_output() {
                 NotificationUrgency::NeedsYou,
                 NotificationTone::Error,
                 process(),
-                "Failed (exit 101) · cargo test"
+                "Failed (exit 101) · Run tests"
             )],
         )
     );

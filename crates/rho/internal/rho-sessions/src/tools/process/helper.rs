@@ -149,8 +149,14 @@ async fn start(runs_for: fn(&Path) -> bool) -> io::Result<()> {
         max_bytes: spec.max_bytes,
         ..ProcessLimits::default()
     };
-    let mut owner = Owner::bind(Path::new("."), spec.session, id, spec.service, spec.title)?;
-    owner.label = spec.label;
+    let owner = Owner::bind(
+        Path::new("."),
+        spec.session,
+        id,
+        spec.service,
+        spec.label,
+        spec.title,
+    )?;
     owner
         .run(command, spec.timeout, limits, initial, runs_for)
         .await
@@ -160,6 +166,9 @@ async fn start(runs_for: fn(&Path) -> bool) -> io::Result<()> {
 pub struct Receipt {
     session: String,
     pub id: String,
+    /// Only the display command, never the prepared argv or environment.
+    #[serde(default = "legacy_command")]
+    command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     title: Option<String>,
     service: bool,
@@ -176,8 +185,11 @@ struct End {
     expired: bool,
 }
 
+fn legacy_command() -> String {
+    "background process".into()
+}
+
 struct Owner {
-    label: String,
     receipt: Receipt,
     path: PathBuf,
     socket: PathBuf,
@@ -192,6 +204,7 @@ impl Owner {
         session: String,
         id: Uuid,
         service: bool,
+        command: String,
         title: Option<String>,
     ) -> io::Result<Self> {
         let metadata = home.metadata()?;
@@ -209,7 +222,6 @@ impl Owner {
         let socket = dir.join(id.simple().to_string());
         let listener = UnixListener::bind(&socket)?;
         let owner = Self {
-            label: String::new(),
             path: socket.with_extension("json"),
             socket,
             listener,
@@ -218,6 +230,7 @@ impl Owner {
             receipt: Receipt {
                 session,
                 id: id.to_string(),
+                command,
                 title,
                 service,
                 started: SystemTime::now(),
@@ -275,7 +288,7 @@ impl Owner {
         };
         let record = Arc::new(Mutex::new(Record::new(
             self.receipt.id.clone(),
-            std::mem::take(&mut self.label),
+            self.receipt.command.clone(),
             role,
         )));
         let retention = limits.retention;

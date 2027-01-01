@@ -23,6 +23,7 @@ impl Run {
             "session".into(),
             id,
             /*service*/ true,
+            /*command*/ "fixture".into(),
             /*title*/ None,
         )
         .unwrap();

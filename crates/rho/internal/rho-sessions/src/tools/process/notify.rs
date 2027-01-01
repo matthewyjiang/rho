@@ -24,6 +24,7 @@ const NOTIFICATION_FOOTER: &str = "\n\nAny omitted details remain available thro
 pub struct ProcessNotification {
     pub(crate) process_id: String,
     pub(crate) command: String,
+    pub(crate) title: Option<String>,
     pub(crate) state: State,
     pub(crate) exit_code: Option<i32>,
     pub(crate) output: String,
@@ -38,12 +39,14 @@ impl ProcessNotification {
     pub(super) fn silent(
         process_id: String,
         command: String,
+        title: Option<String>,
         state: State,
         elapsed: Duration,
     ) -> Self {
         Self {
             process_id,
             command,
+            title,
             state,
             exit_code: None,
             output: String::new(),
@@ -96,11 +99,19 @@ impl ProcessNotification {
                 ("Silent".into(), NotificationTone::Warning, Outcome::Running)
             }
         };
+        // Plain clients such as ACP get the card without its details. Only
+        // the typed item, used for a compact transcript row, takes the name.
         let title = format!("{label} · {}", self.command);
         let subject = NotificationSubject::Process {
             id: self.process_id.clone(),
         };
-        NotificationRow::single(self.card(title, tone), subject, outcome)
+        let text = self
+            .title
+            .as_ref()
+            .map_or_else(|| title.clone(), |name| format!("{label} · {name}"));
+        let item =
+            crate::notification_info::notification_item(outcome, tone, subject.clone(), text);
+        NotificationRow::typed(self.card(title, tone), subject, vec![item])
     }
 
     fn card(&self, title: String, tone: NotificationTone) -> NotificationCard {
