@@ -89,6 +89,7 @@ pub(super) fn approval(request: &ApprovalRequest) -> ApprovalAsk {
                 SdkAction::Prompt => SessionControlAction::Prompt,
                 SdkAction::Steer => SessionControlAction::Steer,
                 SdkAction::Cancel => SessionControlAction::Cancel,
+                SdkAction::Done => SessionControlAction::Done,
                 SdkAction::Answer => SessionControlAction::Answer,
                 _ => SessionControlAction::Unknown,
             },

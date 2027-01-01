@@ -93,6 +93,17 @@ pub trait LinkedService: Send + Sync {
         refused(peer, SESSION_STEER)
     }
 
+    /// Marks an inactive descendant of `peer`'s session `by` done.
+    fn done(
+        &self,
+        peer: &DaemonIdentity,
+        session: SessionId,
+        by: SessionId,
+    ) -> impl Future<Output = Result<SessionMarkResponse, RpcError>> + Send {
+        let _ = (session, by);
+        refused(peer, SESSION_MARK)
+    }
+
     /// [`crate::Service::cancel_session`], for `peer`.
     fn cancel(
         &self,
@@ -232,6 +243,11 @@ impl ServiceCall {
                 answer::<SessionPromptAnswered, _>(|| linked.prompt(peer, query))
             }
             Self::SteerSession(query) => answer::<SessionSteer, _>(|| linked.steer(peer, query)),
+            Self::MarkSession(SessionMarkParams {
+                session,
+                mark: Some(NewSessionMark::DoneBy { by }),
+                place: None,
+            }) => answer::<SessionMarkMethod, _>(|| linked.done(peer, session, by)),
             Self::CancelSession(query) => answer::<SessionCancel, _>(|| async move {
                 linked.cancel(peer, query.unguarded()?).await
             }),

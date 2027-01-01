@@ -48,11 +48,12 @@ pub(super) fn approval(request: &ApprovalRequest) -> String {
         }
         CapabilityOperation::LoadSkill { name, .. } => format!("load skill {name}"),
         CapabilityOperation::ControlSession(target) => {
-            use SessionControlAction::{Answer, Cancel, New, Prompt, Steer};
+            use SessionControlAction::{Answer, Cancel, Done, New, Prompt, Steer};
             // One that sends nothing starts neither a session nor a turn.
             let sends_nothing = target.text.is_none();
             let act = match target.action {
                 New | Prompt | Steer | Answer if sends_nothing => "act on",
+                Done => "mark done",
                 action @ (New | Prompt | Steer | Answer | Cancel) => action.label(),
             };
             let session = match &target.session {

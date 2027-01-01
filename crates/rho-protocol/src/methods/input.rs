@@ -404,6 +404,8 @@ pub enum SessionControlAction {
     Steer,
     /// Cancel the turn in progress.
     Cancel,
+    /// Mark an inactive session under the caller as done.
+    Done,
     /// Answer a question the session, one the caller started, asks
     /// ([`SESSION_ANSWER_QUESTION`]).
     Answer,
@@ -421,6 +423,7 @@ impl SessionControlAction {
             Self::Prompt => "prompt",
             Self::Steer => "steer",
             Self::Cancel => "cancel",
+            Self::Done => "done",
             Self::Answer => "answer",
             Self::Unknown => "unknown",
         }
