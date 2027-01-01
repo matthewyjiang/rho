@@ -199,6 +199,11 @@ impl SessionRuntime {
         started_by: Option<SessionId>,
         model_settles: ModelSettles,
     ) -> anyhow::Result<Self> {
+        if matches!(opening.build.run.role, super::SessionRole::Daemon)
+            && opening.process_config.permission_mode == PermissionMode::Auto
+        {
+            super::approval_policy::require_classifier_model(opening.process_config)?;
+        }
         let provenance = SessionProvenance {
             started_by: started_by.map(|session| session.to_string()),
             ..opening.build.run.role.provenance()

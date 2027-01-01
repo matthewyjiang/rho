@@ -273,7 +273,7 @@ fn auto_requires_configured_permission_classifier_model() {
         .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "permission mode auto requires a configured permission-classifier model (set it with /agents, /config in a daemon TUI, or config.toml [internal_agents.permission-classifier])"
+        "permission mode auto requires a configured permission-classifier model; set one with /agents or in config.toml [internal_agents.permission-classifier], or change the default permission mode"
     );
 
     config.set_internal_agent_model_config(

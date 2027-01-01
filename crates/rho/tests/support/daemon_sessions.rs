@@ -58,6 +58,12 @@ pub(super) const UNLOAD_SOON: [&str; 2] = ["--unload-idle-after", "3s"];
 /// session file.
 pub(super) const REPLY: &str = "reply saved by the daemon session";
 
+pub(super) const CLASSIFIER: &str = r#"[internal_agents.permission-classifier]
+provider = "xai"
+model = "grok-fixture"
+auth = "xai-oauth"
+"#;
+
 const CONFIG: &str = r#"[model]
 provider = "xai"
 model = "grok-fixture"

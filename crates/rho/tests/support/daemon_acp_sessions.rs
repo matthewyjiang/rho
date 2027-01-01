@@ -66,7 +66,7 @@ pub(super) fn on_claude_code(
 
 /// A new daemon session on `runtime` in the sandbox's workspace, from
 /// `environment`, started by session `parent` if any.
-fn on_runtime(
+pub(super) fn on_runtime(
     runtime: AgentRuntime,
     sandbox: &Sandbox,
     environment: ClientEnvironment,
@@ -1815,16 +1815,10 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
 async fn the_runtime_list_offers_auto_only_with_a_classifier() {
     let sandbox = Sandbox::new();
     let client = sandbox.start_daemon("tool-call").await;
-    let classifier = r#"[internal_agents.permission-classifier]
-provider = "xai"
-model = "grok-fixture"
-auth = "xai-oauth"
-"#;
-
     let mut offered = Vec::new();
     for (config, tables) in [
         ("no classifier", ""),
-        ("a classifier", classifier),
+        ("a classifier", super::sessions::CLASSIFIER),
         ("one that does not load", "[unclosed"),
     ] {
         sandbox.set_config("supervised", tables);

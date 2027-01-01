@@ -121,12 +121,17 @@ pub fn ensure_auto_classifier_model(
     if config.permission_mode != PermissionMode::Auto {
         return Ok(());
     }
+    require_classifier_model(config)?;
+    crate::permission_classifier::check_screen_config(config, credentials)
+}
+
+pub(super) fn require_classifier_model(config: &Config) -> anyhow::Result<()> {
     if !crate::permission_classifier::model_configured(config) {
         anyhow::bail!(
-            "permission mode auto requires a configured permission-classifier model (set it with /agents, /config in a daemon TUI, or config.toml [internal_agents.permission-classifier])"
+            "permission mode auto requires a configured permission-classifier model; set one with /agents or in config.toml [internal_agents.permission-classifier], or change the default permission mode"
         );
     }
-    crate::permission_classifier::check_screen_config(config, credentials)
+    Ok(())
 }
 
 fn host_approval(inputs: ApprovalInputs, away: Away) -> SessionApproval {

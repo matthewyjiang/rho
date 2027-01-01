@@ -46,7 +46,7 @@ The classifier has two stages. A fast low-reasoning screen answers `allow` or `e
 
 A denial returns a tool error with the chosen option's fixed reason, so the classifier model cannot pass its own text to the agent, and the run continues. After three consecutive denials, or twenty total, Rho opens the human approval prompt in the TUI, or fails closed in a headless run. [Work the bot started](/bot#work) is denied the step instead, and ends if it keeps asking. A human decision clears both counts.
 
-Auto needs a classifier model. Rho does not pick one. Interactive startup opens the picker when none is set; in `/config`, set **Permission classifier model** first. Headless `rho run` fails at startup without one. Escaping the startup picker falls back to Supervised.
+Auto needs a classifier model. Rho does not pick one. Interactive startup opens the picker when none is set; in `/config`, set **Permission classifier model** first. Without one, `rho run` and new daemon sessions refuse Auto even when it is the default. You can still start a session in another mode. Escaping the startup picker falls back to Supervised.
 
 The classifier sees the questionnaire answers you gave next to the questions. Approving an action there covers that action, not unrelated ones. You do not need to repeat it in chat. Unanswered questions and defaults are not consent, and the classifier never sees a [timeout's fallback answers](/interactive-tui#questionnaire-fallbacks) or answers from the session that started this one ([Sessions](/sessions)): neither is yours. Ordinary tool output stays out of the classifier transcript. When [RTK](/integrations/rtk) rewrites a shell command, the classifier sees the command the agent wrote next to the rewritten one that runs.
 

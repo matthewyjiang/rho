@@ -631,7 +631,7 @@ async fn an_auto_claude_child_asks_in_the_parent_session() {
         "---\nid: helper\ndescription: Run a command\nruntime: claude-cli\ntools: [Bash]\n---\nWork.\n",
     )
     .unwrap();
-    sandbox.set_permission_mode("auto");
+    sandbox.set_config("auto", super::sessions::CLASSIFIER);
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
     let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;

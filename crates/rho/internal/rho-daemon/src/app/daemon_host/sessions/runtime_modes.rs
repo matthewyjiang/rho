@@ -2,8 +2,8 @@
 //! `rho/runtime/list` lists them ([`rho_protocol::RuntimeInfo::permission_modes`]).
 //!
 //! Rho's own loop takes every mode, but Auto only with a permission
-//! classifier model: without one, an open that asks for Auto is refused,
-//! though one that asks for no mode still opens in the config's Auto.
+//! classifier model. A screen that needs sign-in is checked at open,
+//! where the refusal names the setting.
 //!
 //! Another runtime's are the modes its built-in agent takes, attended, as a
 //! session a person opens with no parent binds it. No catalog may redefine

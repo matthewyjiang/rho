@@ -133,7 +133,7 @@ pub(super) enum Opening {
     /// the default agent when `None`, on `runtime`, which session `started_by` started
     /// through session control, if one did, on `model` in place of the
     /// conversation model when one names it. An explicit mode takes
-    /// precedence over the starter's; rho's loop applies it after opening.
+    /// precedence over the starter's.
     New {
         workspace: Workspace,
         agent: Option<String>,
@@ -703,6 +703,16 @@ async fn open_runtime(
         rho_providers::model::ReasoningRequestSource::PersistedOrDefault,
     )
     .await?;
+    if let Opening::New {
+        asked_mode,
+        chosen_mode,
+        ..
+    } = &opening
+    {
+        config.permission_mode = asked_mode
+            .or(*chosen_mode)
+            .unwrap_or(config.permission_mode);
+    }
     if is_channel {
         config.drop_xai_summarizer();
     }

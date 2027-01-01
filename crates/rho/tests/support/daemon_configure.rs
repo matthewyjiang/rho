@@ -503,35 +503,49 @@ async fn a_change_outlasts_the_idle_unload() {
     );
 }
 
-// Covers: a session opens in Auto with no permission-classifier model, and
-// refuses Auto again until one is saved; a model saved after the session
-// opened is the one Auto then takes.
+// Covers: missing Auto setup refuses a default just like a mode change,
+// but does not block a Supervised override or a classifier saved later.
 // Owner: daemon session settings.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn auto_opens_without_a_classifier_and_takes_one_saved_later() {
+async fn auto_requires_a_classifier_even_as_the_default() {
+    use rho_protocol::{methods::SessionNewQueried, AgentRuntime};
+
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("auto");
     let client = sandbox.start_daemon("inspect").await;
-    let session = sandbox.new_session(&client).await;
+    let refused = sandbox
+        .try_new_session(&client, sandbox.client_environment())
+        .await
+        .unwrap_err();
+    let query = super::acp_sessions::on_runtime(
+        AgentRuntime::Rho,
+        &sandbox,
+        sandbox.client_environment(),
+        /*parent*/ None,
+    )
+    .permission_mode(PermissionMode::Supervised);
+    let opened = client.request::<SessionNewQueried>(&query).await.unwrap();
+    assert_eq!(
+        opened.options.permission_mode.current,
+        PermissionMode::Supervised
+    );
+    let session = opened.session;
     let auto = SessionChange::PermissionMode {
         mode: PermissionMode::Auto,
     };
+    let change = configure(&client, &session, auto.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(change.error_code(), Some(ErrorCode::InvalidParams));
     assert_eq!(
-        configure(&client, &session, auto.clone()).await,
-        Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            "permission mode auto requires a configured permission-classifier model (set it with /agents, /config in a daemon TUI, or config.toml [internal_agents.permission-classifier])",
-        ))
+        refused,
+        RpcError::new(
+            ErrorCode::SessionOpenFailed,
+            format!("could not open session: {}", change.message)
+        )
     );
 
-    sandbox.set_config(
-        "auto",
-        r#"[internal_agents.permission-classifier]
-provider = "xai"
-model = "grok-fixture"
-auth = "xai-oauth"
-"#,
-    );
+    sandbox.set_config("auto", super::sessions::CLASSIFIER);
     let options = configure(&client, &session, auto).await.unwrap();
     assert_eq!(options.permission_mode.current, PermissionMode::Auto);
 }

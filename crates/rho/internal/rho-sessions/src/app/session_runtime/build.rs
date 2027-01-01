@@ -398,9 +398,8 @@ pub(super) async fn build_session(
 ) -> anyhow::Result<(BuiltSession, SessionPermission)> {
     let credentials = build.host.environment.credentials();
     match build.run.role {
-        // A daemon session opens in Auto without a classifier model: the
-        // classifier denies every gated tool until a client picks a model and
-        // sets Auto again.
+        // New daemon sessions require the model in open_new. A saved
+        // session can still reopen to let its client pick one.
         SessionRole::Daemon => {
             if config.permission_mode == rho_other_agents::permission::PermissionMode::Auto {
                 crate::permission_classifier::check_screen_config(config, credentials.as_ref())?;
