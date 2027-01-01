@@ -69,12 +69,25 @@ impl SignIn {
     /// stays as it is. Antigravity may renew its own, so it is asked only
     /// for a person who chose it.
     pub async fn state(self, program: &CliExecutable, environment: &Ambient) -> SignInState {
+        self.status(program, environment).await.0
+    }
+
+    /// The state and, only for a verified login, the account a person can sign out.
+    pub async fn status(
+        self,
+        program: &CliExecutable,
+        environment: &Ambient,
+    ) -> (SignInState, Option<String>) {
         match self {
-            Self::ClaudeCode => claude_runtime::auth::sign_in_state(program, environment).await,
-            Self::Antigravity => {
-                antigravity_runtime::auth::sign_in_state(program, environment).await
-            }
-            Self::Kiro => kiro_runtime::auth::sign_in_state(program, environment).await,
+            Self::ClaudeCode => claude_runtime::auth::sign_in_status(program, environment).await,
+            Self::Antigravity => (
+                antigravity_runtime::auth::sign_in_state(program, environment).await,
+                None,
+            ),
+            Self::Kiro => (
+                kiro_runtime::auth::sign_in_state(program, environment).await,
+                None,
+            ),
         }
     }
 

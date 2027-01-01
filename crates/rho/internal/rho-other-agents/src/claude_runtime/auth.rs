@@ -60,7 +60,7 @@ pub const STATUS_ARGS: &[&str] = &[
 /// Parsed `claude auth status` payload.
 ///
 /// Every field except `logged_in` is optional. Claude Code's schema is not a
-/// stable contract; only the signed-in bit is load-bearing for Rho.
+/// stable contract; missing account evidence disables daemon sign-out.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeAuthStatus {
@@ -176,6 +176,50 @@ impl ClaudeAuthStatus {
         }
     }
 
+    /// Only the stored Claude account, not an OAuth token, key, helper or
+    /// third party (https://code.claude.com/docs/en/cli-reference#auth).
+    /// Never trim or repair an identifier that will authorize a sign-out.
+    fn account(&self, environment: &Ambient) -> Option<&str> {
+        if !self.logged_in
+            || self.auth_method.as_deref() != Some("claude.ai")
+            || self
+                .api_provider
+                .as_deref()
+                .is_some_and(|provider| provider != "firstParty")
+            || [
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+            ]
+            .iter()
+            .any(|name| {
+                environment
+                    .read_os(name)
+                    .is_some_and(|value| !value.is_empty())
+            })
+        {
+            return None;
+        }
+        let email = self.email.as_deref()?;
+        let (local, domain) = email.split_once('@')?;
+        // A conservative ASCII mailbox, not arbitrary terminal or bidi text.
+        let valid = !local.is_empty()
+            && !local.starts_with('.')
+            && !local.ends_with('.')
+            && !local.contains("..")
+            && local
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+            && domain.contains('.')
+            && domain.split('.').all(|part| {
+                !part.is_empty()
+                    && !part.starts_with('-')
+                    && !part.ends_with('-')
+                    && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            });
+        valid.then_some(email)
+    }
+
     /// `claude code: signed in[ as EMAIL][ (PLAN)]`, the shared prefix of every
     /// signed-in summary.
     fn signed_in_summary(&self) -> String {
@@ -249,7 +293,7 @@ impl ClaudeProbeSnapshot {
 }
 
 /// Run `claude auth status` (bundled CLI) and parse its JSON, for a person
-/// who asked: unlike [`sign_in_state`], it runs whatever an administrator
+/// who asked: unlike [`sign_in_status`], it runs whatever an administrator
 /// set and on every system.
 pub async fn query() -> Result<ClaudeAuthStatus, ClaudeAuthError> {
     let executable = executable::resolve(&Ambient::ThisProcess)?;
@@ -274,36 +318,39 @@ async fn query_in(
 /// The sign-in a session of `executable` in `environment` uses, for a check
 /// nobody typed: it runs nothing where the stored sign-in might not stay as
 /// it is.
-pub(crate) async fn sign_in_state(
+pub(crate) async fn sign_in_status(
     executable: &CliExecutable,
     environment: &Ambient,
-) -> SignInState {
+) -> (SignInState, Option<String>) {
     let Some(managed) = ManagedPlaces::of_this_system() else {
-        return SignInState::Unknown;
+        return (SignInState::Unknown, None);
     };
-    sign_in_state_in(&managed, unattended::store_is_open, executable, environment).await
+    sign_in_status_in(&managed, unattended::store_is_open, executable, environment).await
 }
 
-/// [`sign_in_state`], with an administrator's settings in `managed`, and the
+/// [`sign_in_status`], with an administrator's settings in `managed`, and the
 /// sign-in in a store that `store_is_open` tells of.
-async fn sign_in_state_in(
+async fn sign_in_status_in(
     managed: &ManagedPlaces,
     store_is_open: impl FnOnce() -> bool,
     executable: &CliExecutable,
     environment: &Ambient,
-) -> SignInState {
+) -> (SignInState, Option<String>) {
     if managed.may_apply(environment) || !store_is_open() {
-        return SignInState::Unknown;
+        return (SignInState::Unknown, None);
     }
     match query_in(executable, environment).await {
-        Ok(status) => status.state(chrono::Utc::now()),
+        Ok(status) => (
+            status.state(chrono::Utc::now()),
+            status.account(environment).map(str::to_owned),
+        ),
         Err(error) => {
             // The error may quote the program.
             tracing::debug!(target: "rho_coding_agent::claude_runtime::auth",
                 timed_out = matches!(error, ClaudeAuthError::Probe(ProbeError::Timeout { .. })),
                 "could not read Claude Code's sign-in"
             );
-            SignInState::Unknown
+            (SignInState::Unknown, None)
         }
     }
 }
@@ -330,6 +377,39 @@ pub(crate) fn project_may_sign_in(workspace: &Path, environment: &Ambient) -> bo
         })
 }
 
+/// Uses one resolved program and environment for both guarded checks and
+/// the one mutation. No command output crosses this boundary.
+pub async fn logout_account(
+    executable: &CliExecutable,
+    environment: &Ambient,
+    expected: &str,
+) -> rho_protocol::RuntimeLogoutOutcome {
+    use rho_protocol::RuntimeLogoutOutcome as Outcome;
+    let (state, account) = sign_in_status(executable, environment).await;
+    if state == SignInState::Unknown {
+        return Outcome::Unconfirmed;
+    }
+    if account.as_deref() != Some(expected) {
+        return Outcome::AccountChanged;
+    }
+
+    let result = run_bounded_probe_in(executable, LOGOUT_ARGS, PROBE_TIMEOUT, environment).await;
+    // Timeout means the process tree was stopped and its leader reaped.
+    // Other probe errors don't establish that a mutation has finished.
+    let timed_out = match result {
+        Ok(_) => false,
+        Err(ProbeError::Timeout { .. }) => true,
+        Err(_) => return Outcome::Unconfirmed,
+    };
+    match sign_in_status(executable, environment).await.0 {
+        SignInState::SignedOut => Outcome::SignedOut,
+        SignInState::SignedIn | SignInState::Expired if !timed_out => Outcome::StillSignedIn,
+        SignInState::Unknown | SignInState::SignedIn | SignInState::Expired => Outcome::Unconfirmed,
+    }
+}
+
+const LOGOUT_ARGS: &[&str] = &[CLI, "auth", "logout"];
+
 /// Run `claude auth logout`. Signs the user out of Claude Code globally.
 ///
 /// Callers must treat a follow-up [`query`] as the source of truth for
@@ -340,7 +420,7 @@ pub async fn logout() -> Result<(), ClaudeAuthError> {
 }
 
 pub(crate) async fn logout_executable(executable: &CliExecutable) -> Result<(), ClaudeAuthError> {
-    let output = run_bounded_probe(executable, &[CLI, "auth", "logout"], PROBE_TIMEOUT).await?;
+    let output = run_bounded_probe(executable, LOGOUT_ARGS, PROBE_TIMEOUT).await?;
     if output.status.success() {
         Ok(())
     } else {

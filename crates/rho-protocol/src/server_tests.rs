@@ -684,6 +684,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (RUNTIME_INSTALL, None, CAPABILITY_REQUIRED),
                 (RUNTIME_LOGIN, None, CAPABILITY_REQUIRED),
                 (RUNTIME_LOGIN_CODE, None, CAPABILITY_REQUIRED),
+                (RUNTIME_LOGOUT, None, CAPABILITY_REQUIRED),
                 (RUNTIME_SIGN_IN_STATUS, None, CAPABILITY_REQUIRED),
                 (FORGE_STATUS, None, CAPABILITY_REQUIRED),
                 (FORGE_LIST, None, CAPABILITY_REQUIRED),
@@ -860,6 +861,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 request_line(20, SKILLS_FILE_GET),
                 request_line(21, SKILLS_FILE_SET),
                 request_line(22, SKILLS_DELETE),
+                request_line(32, RUNTIME_LOGOUT),
                 request_line(23, SHARED_FOLLOW),
                 request_with_params(
                     7,
@@ -891,6 +893,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (id(20), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(21), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(22), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(32), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(23), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(7), Err(Some(ErrorCode::NotForLinkedMachines))),
             ],

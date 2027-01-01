@@ -218,6 +218,18 @@ async fn a_client_signs_in_a_runtimes_agent() {
         .unwrap();
     let first = next_prompt(&mut on_claude, &claude_login).await;
     let busy = start(&agy, AgentRuntime::ClaudeCli, &agents).await;
+    let logout = rho_protocol::RuntimeLogoutParams::new(
+        AgentRuntime::ClaudeCli,
+        agents.environment.clone(),
+        "person@example.test".to_owned(),
+    );
+    assert_eq!(
+        agy.request::<rho_protocol::methods::RuntimeLogout>(&logout)
+            .await
+            .unwrap_err()
+            .error_code(),
+        Some(ErrorCode::LoginBusy)
+    );
     let agy_login = start(&agy, AgentRuntime::Antigravity, &agents)
         .await
         .unwrap();

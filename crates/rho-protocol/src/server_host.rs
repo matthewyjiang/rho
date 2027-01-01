@@ -429,6 +429,16 @@ pub trait HostService: Send + Sync {
         unsupported(RUNTIME_INSTALL)
     }
 
+    /// Signs out the confirmed account on this machine, if it still matches.
+    fn runtime_logout(
+        &self,
+        caller: Caller,
+        params: RuntimeLogoutParams,
+    ) -> impl Future<Output = Result<RuntimeLogoutResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(RUNTIME_LOGOUT)
+    }
+
     /// Answers `rho/runtime/sign_in_status`: whether the agent of `params`'
     /// runtime is signed in, once its own check said.
     fn runtime_sign_in_status(
@@ -629,6 +639,7 @@ pub(crate) enum HostCall {
     UpdateResult(DaemonUpdateResultParams),
     UpdateCheck(DaemonUpdateCheckParams),
     InstallRuntime(RuntimeInstallParams),
+    RuntimeLogout(RuntimeLogoutParams),
     RuntimeSignInStatus(RuntimeSignInStatusParams),
     RuntimeLoginCode(RuntimeLoginCodeParams),
     Fs(FsCall),
@@ -643,11 +654,12 @@ impl HostCall {
     pub(crate) const PREFIX: &str = "rho/host/";
 
     /// The host calls named outside a host prefix.
-    const ELSEWHERE: [&str; 6] = [
+    const ELSEWHERE: [&str; 7] = [
         DAEMON_UPDATE,
         DAEMON_UPDATE_RESULT,
         DAEMON_UPDATE_CHECK,
         RUNTIME_INSTALL,
+        RUNTIME_LOGOUT,
         RUNTIME_SIGN_IN_STATUS,
         RUNTIME_LOGIN_CODE,
     ];
@@ -687,6 +699,7 @@ impl HostCall {
             | Self::UpdateCheck(_)
             | Self::InstallRuntime(_)
             | Self::RuntimeSignInStatus(_)
+            | Self::RuntimeLogout(_)
             | Self::RuntimeLoginCode(_)
             | Self::Fs(_)
             | Self::Git(_)
@@ -724,6 +737,7 @@ impl HostCall {
             RUNTIME_INSTALL => {
                 decode_params::<RuntimeInstallMethod>(params).map(Self::InstallRuntime)
             }
+            RUNTIME_LOGOUT => decode_params::<RuntimeLogout>(params).map(Self::RuntimeLogout),
             RUNTIME_SIGN_IN_STATUS => {
                 decode_params::<RuntimeSignInStatus>(params).map(Self::RuntimeSignInStatus)
             }
@@ -796,6 +810,9 @@ impl HostCall {
             }
             Self::InstallRuntime(params) => {
                 encode_result::<RuntimeInstallMethod>(&host.install_runtime(caller, params).await?)
+            }
+            Self::RuntimeLogout(params) => {
+                encode_result::<RuntimeLogout>(&host.runtime_logout(caller, params).await?)
             }
             Self::RuntimeSignInStatus(params) => encode_result::<RuntimeSignInStatus>(
                 &host.runtime_sign_in_status(caller, params).await?,

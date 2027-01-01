@@ -22479,6 +22479,10 @@
     "RuntimeInfo": {
       "description": "One runtime a session may run on. A client labels it by `runtime`.",
       "properties": {
+        "account": {
+          "description": "Supports account identification and [`RUNTIME_LOGOUT`]. No probe runs here.",
+          "type": "boolean"
+        },
         "company": {
           "type": [
             "string",
@@ -22670,6 +22674,61 @@
       },
       "required": [
         "login"
+      ],
+      "type": "object"
+    },
+    "RuntimeLogoutOutcome": {
+      "anyOf": [
+        {
+          "enum": [
+            "signed_out",
+            "still_signed_in",
+            "unconfirmed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "account_changed",
+          "description": "The account no longer matched. No logout was attempted.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "RuntimeLogoutParams": {
+      "description": "Params of [`RUNTIME_LOGOUT`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment"
+        },
+        "expected_account": {
+          "description": "Exact [`RuntimeSignInStatusResponse::account_label`] shown for confirmation.",
+          "type": "string"
+        },
+        "runtime": {
+          "$ref": "#/$defs/AgentRuntime"
+        }
+      },
+      "required": [
+        "runtime",
+        "environment",
+        "expected_account"
+      ],
+      "type": "object"
+    },
+    "RuntimeLogoutResponse": {
+      "description": "Result of [`RUNTIME_LOGOUT`]. Never retry automatically.",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/RuntimeLogoutOutcome"
+        }
+      },
+      "required": [
+        "outcome"
       ],
       "type": "object"
     },
@@ -22879,6 +22938,16 @@
     "RuntimeSignInStatusResponse": {
       "description": "Result of [`RUNTIME_SIGN_IN_STATUS`].",
       "properties": {
+        "account_label": {
+          "description": "The account to show and confirm before [`RUNTIME_LOGOUT`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "can_logout": {
+          "type": "boolean"
+        },
         "command": {
           "description": "What a person runs in a terminal on that machine to sign in by hand,\nquoted for its shell. Present whenever the runtime's program is\nthere, whatever the state.",
           "type": [
@@ -37094,6 +37163,14 @@
       },
       "result": {
         "$ref": "#/$defs/RuntimeLoginCodeResponse"
+      }
+    },
+    "rho/runtime/logout": {
+      "params": {
+        "$ref": "#/$defs/RuntimeLogoutParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RuntimeLogoutResponse"
       }
     },
     "rho/runtime/sign_in_status": {

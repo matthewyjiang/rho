@@ -501,6 +501,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("RhoNotice", reads_as(unseen(), RhoNotice::Unknown)),
         (
+            "RuntimeLogoutOutcome",
+            reads_as(unseen(), RuntimeLogoutOutcome::Unknown),
+        ),
+        (
             "RuntimeModels",
             reads_as(
                 json!({ "source": "from_a_newer_daemon", "models": [] }),

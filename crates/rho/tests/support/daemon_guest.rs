@@ -93,7 +93,7 @@ impl Browser {
 }
 
 // Covers: owner disconnect, idle unload, a stale revoke or running out of open files must not
-// break the current link.
+// break the current link. Even a prompt grant cannot call the runtime account APIs.
 // Owner: daemon lifecycle and browser HTTP boundary.
 #[tokio::test]
 async fn guest_link_outlives_the_owner_but_not_revocation() {
@@ -189,6 +189,24 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
         .await
         .unwrap();
     let key = prompt.url.split_once('#').unwrap().1;
+    for method in [
+        rho_protocol::RUNTIME_SIGN_IN_STATUS,
+        rho_protocol::RUNTIME_LOGOUT,
+    ] {
+        let rpc = json!({"jsonrpc":"2.0", "id":1, "token":key, "method":method,
+            "params":{"runtime":"claude-cli", "environment":{}, "expected_account":"person@example.test"}});
+        for (path, expected) in [(method, 405), ("guest/feed", 422)] {
+            let reply = browser
+                .http
+                .post(format!("http://{}/{path}", browser.address))
+                .header("origin", ORIGIN)
+                .json(&rpc)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(reply.status().as_u16(), expected, "{method} via {path}");
+        }
+    }
     assert_eq!(
         browser
             .feed(token, ORIGIN, None)

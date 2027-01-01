@@ -136,6 +136,7 @@
 //! | [`BOT_LINKED_READ`] | [`BotLinkedReadParams`] | [`BotLinkedReadResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
 //! | [`RUNTIME_INSTALL`] | [`RuntimeInstallParams`] | [`RuntimeInstallResponse`] |
+//! | [`RUNTIME_LOGOUT`] | [`RuntimeLogoutParams`] | [`RuntimeLogoutResponse`] |
 //! | [`RUNTIME_SIGN_IN_STATUS`] | [`RuntimeSignInStatusParams`] | [`RuntimeSignInStatusResponse`] |
 //! | [`RUNTIME_LOGIN`] | [`RuntimeLoginParams`] | [`RuntimeLoginResponse`] |
 //! | [`RUNTIME_LOGIN_CODE`] | [`RuntimeLoginCodeParams`] | [`RuntimeLoginCodeResponse`] |
@@ -731,6 +732,7 @@ protocol! {
         BotLinkedRead = BOT_LINKED_READ: BotLinkedReadParams => BotLinkedReadResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
         RuntimeInstallMethod = RUNTIME_INSTALL: RuntimeInstallParams => RuntimeInstallResponse,
+        RuntimeLogout = RUNTIME_LOGOUT: RuntimeLogoutParams => RuntimeLogoutResponse,
         RuntimeSignInStatus = RUNTIME_SIGN_IN_STATUS: RuntimeSignInStatusParams => RuntimeSignInStatusResponse,
         RuntimeLogin = RUNTIME_LOGIN: RuntimeLoginParams => RuntimeLoginResponse,
         RuntimeLoginCode = RUNTIME_LOGIN_CODE: RuntimeLoginCodeParams => RuntimeLoginCodeResponse,

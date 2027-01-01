@@ -207,7 +207,15 @@ impl Logins {
             let what = match &key {
                 LoginKey::Auth(auth) => format!("'{auth}'"),
                 LoginKey::McpServer(identity) => format!("MCP server `{identity}`"),
-                LoginKey::Runtime(runtime) => runtime.display_name().to_owned(),
+                LoginKey::Runtime(runtime) => {
+                    return Err(RpcError::new(
+                        ErrorCode::LoginBusy,
+                        format!(
+                            "a sign-in or sign-out is already running for {}",
+                            runtime.display_name()
+                        ),
+                    ))
+                }
             };
             return Err(RpcError::new(
                 ErrorCode::LoginBusy,

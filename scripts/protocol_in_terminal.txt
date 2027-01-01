@@ -228,6 +228,7 @@ rho/runtime/install gap: installing a runtime's program
 rho/runtime/list gap: picking a runtime and its model for a new session in the TUI
 rho/runtime/login no: /login runs the runtime's own sign-in
 rho/runtime/login_code no: /login runs the runtime's own sign-in
+rho/runtime/logout no: /logout runs the runtime's own sign-out
 rho/runtime/sign_in_status no: /login asks the runtime itself
 rho/session/answer tui
 rho/session/answer_question no: for agents

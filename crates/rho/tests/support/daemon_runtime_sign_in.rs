@@ -301,3 +301,218 @@ async fn a_turn_that_fails_for_want_of_a_sign_in_is_an_authentication_failure() 
         );
     }
 }
+
+// Covers: a sign-out reaches only the confirmed account in the client's
+// environment. The guarded recheck, not the exit code, decides success.
+// Owner: daemon runtime account calls. Linux never consults an OS Keychain.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn runtime_logout_confirms_the_account_and_checks_the_result() {
+    use rho_protocol::{
+        methods::{RuntimeList, RuntimeLogout},
+        RuntimeListParams, RuntimeLogoutOutcome as Outcome, RuntimeLogoutParams,
+    };
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("fixed").await;
+    let runtime = AgentRuntime::ClaudeCli;
+    let account = "person@example.test";
+    let signed_in = r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"person@example.test"}"#;
+    let signed_out = r#"{"loggedIn":false,"authMethod":"none"}"#;
+    let unreadable = "VENDOR-SECRET";
+    let adapter = r#"
+[ "$0" = "$HOME/claude-agent-acp" ] || exit 71
+case "$*" in
+  '--cli --settings '*127.0.0.1:9*' auth status')
+    echo status >> "$HOME/calls"
+    if test -f "$HOME/ran"; then printf '%s' "$AFTER"; else printf '%s' "$BEFORE"; fi ;;
+  '--cli auth logout')
+    read -r input && exit 72
+    echo logout >> "$HOME/calls"
+    echo VENDOR-SECRET >&2
+    echo VENDOR-SECRET
+    : > "$HOME/ran"
+    exit "$EXIT" ;;
+  *) exit 73 ;;
+esac"#;
+    let adapter_in = |case: &str| {
+        let dir = sandbox.workspace.join(case);
+        program(&dir.join("claude-agent-acp"), adapter);
+        let environment = [
+            ("HOME".to_owned(), dir.display().to_string()),
+            ("PATH".to_owned(), dir.display().to_string()),
+        ];
+        (dir.join("calls"), environment)
+    };
+    let (calls, variables) = adapter_in("discovery");
+    let environment: ClientEnvironment = variables.into_iter().collect();
+    let list = client
+        .request::<RuntimeList>(&RuntimeListParams::new(environment.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        list.runtimes
+            .iter()
+            .filter(|entry| entry.account)
+            .map(|entry| entry.runtime)
+            .collect::<Vec<_>>(),
+        [runtime]
+    );
+    for (target, expected) in [(AgentRuntime::Antigravity, account), (runtime, " ")] {
+        let params = RuntimeLogoutParams::new(target, environment.clone(), expected.into());
+        let error = client.request::<RuntimeLogout>(&params).await.unwrap_err();
+        assert_eq!(error.error_code(), Some(ErrorCode::InvalidParams));
+    }
+    assert!(!calls.exists());
+
+    for (case, before, after, exit, expected, outcome) in [
+        (
+            "nonzero",
+            signed_in,
+            signed_out,
+            1,
+            account,
+            Outcome::SignedOut,
+        ),
+        (
+            "unchanged",
+            signed_in,
+            signed_in,
+            0,
+            account,
+            Outcome::StillSignedIn,
+        ),
+        (
+            "unknown",
+            signed_in,
+            unreadable,
+            0,
+            account,
+            Outcome::Unconfirmed,
+        ),
+        (
+            "changed",
+            signed_in,
+            signed_out,
+            0,
+            "other@example.test",
+            Outcome::AccountChanged,
+        ),
+        (
+            "absent",
+            signed_out,
+            signed_out,
+            0,
+            account,
+            Outcome::AccountChanged,
+        ),
+        (
+            "unreadable",
+            unreadable,
+            signed_out,
+            0,
+            account,
+            Outcome::Unconfirmed,
+        ),
+    ] {
+        let (calls, variables) = adapter_in(case);
+        let environment = variables
+            .into_iter()
+            .chain([
+                ("BEFORE".into(), before.to_owned()),
+                ("AFTER".into(), after.to_owned()),
+                ("EXIT".into(), exit.to_string()),
+            ])
+            .collect();
+        let status = asked(&client, runtime, &environment).await.unwrap();
+        let label = (before == signed_in).then_some(account);
+        assert_eq!(
+            (status.account_label.as_deref(), status.can_logout),
+            (label, label.is_some())
+        );
+        let params = RuntimeLogoutParams::new(runtime, environment, expected.into());
+        let reply = client.request::<RuntimeLogout>(&params).await.unwrap();
+        assert_eq!(reply.outcome, outcome, "{case}");
+        let ran = before == signed_in && expected == account;
+        assert_eq!(
+            std::fs::read_to_string(calls).unwrap(),
+            if ran {
+                "status\nstatus\nlogout\nstatus\n"
+            } else {
+                "status\nstatus\n"
+            },
+            "{case}"
+        );
+    }
+    let log = sandbox.isolated.daemon_log();
+    assert!(!log.contains("@example.test") && !log.contains("VENDOR-SECRET"));
+}
+
+// Covers: even with an email present, an unproven sign-in cannot authorize
+// a logout. A managed override prevents even the status probe.
+// Owner: daemon runtime account calls.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn runtime_logout_refuses_unproven_accounts() {
+    use rho_protocol::{
+        methods::RuntimeLogout, RuntimeLogoutOutcome as Outcome, RuntimeLogoutParams,
+    };
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("fixed").await;
+    let runtime = AgentRuntime::ClaudeCli;
+    let dir = sandbox.workspace.join("only-adapter");
+    program(
+        &dir.join("claude-agent-acp"),
+        r#"
+case "$*" in
+ *'auth status') echo status >> "$HOME/calls"; printf '%s' "$STATUS" ;;
+ *) echo mutation >> "$HOME/calls" ;;
+esac"#,
+    );
+    let email = "person@example.test";
+    for (method, label, extra) in [
+        ("api_key", email, None),
+        ("api_key_helper", email, None),
+        ("third_party", email, None),
+        ("oauth_token", email, None),
+        ("future", email, None),
+        ("claude.ai", "", None),
+        ("claude.ai", "not an email", None),
+        ("claude.ai", "a@b.test\nsecret", None),
+        ("claude.ai", email, Some("ANTHROPIC_API_KEY")),
+        ("claude.ai", email, Some("CLAUDE_CODE_OAUTH_TOKEN")),
+        (
+            "claude.ai",
+            email,
+            Some("CLAUDE_CODE_MANAGED_SETTINGS_PATH"),
+        ),
+    ] {
+        let status = json!({"loggedIn":true,"authMethod":method,"email":label});
+        let environment: ClientEnvironment = [
+            ("HOME".into(), dir.display().to_string()),
+            ("PATH".into(), dir.display().to_string()),
+            ("STATUS".into(), status.to_string()),
+        ]
+        .into_iter()
+        .chain(extra.map(|name| (name.to_owned(), "override".to_owned())))
+        .collect();
+        let calls = dir.join("calls");
+        std::fs::write(&calls, "").unwrap();
+        let status = asked(&client, runtime, &environment).await.unwrap();
+        assert_eq!((status.account_label, status.can_logout), (None, false));
+        let params = RuntimeLogoutParams::new(
+            runtime,
+            environment,
+            if label.is_empty() { email } else { label }.into(),
+        );
+        let result = client.request::<RuntimeLogout>(&params).await.unwrap();
+        let guarded = extra == Some("CLAUDE_CODE_MANAGED_SETTINGS_PATH");
+        assert_eq!(
+            (result.outcome, std::fs::read_to_string(calls).unwrap()),
+            if guarded {
+                (Outcome::Unconfirmed, String::new())
+            } else {
+                (Outcome::AccountChanged, "status\nstatus\n".to_owned())
+            }
+        );
+    }
+}

@@ -61,6 +61,69 @@ pub const RUNTIME_INSTALL: &str = "rho/runtime/install";
 /// [`crate::ErrorCode::MethodNotFound`].
 pub const RUNTIME_SIGN_IN_STATUS: &str = "rho/runtime/sign_in_status";
 
+/// Sign out only the account confirmed by the person. Requires `answer`.
+/// A sign-in or sign-out in progress gets [`crate::ErrorCode::LoginBusy`].
+pub const RUNTIME_LOGOUT: &str = "rho/runtime/logout";
+
+/// Params of [`RUNTIME_LOGOUT`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeLogoutParams {
+    pub runtime: AgentRuntime,
+    pub environment: ClientEnvironment,
+    /// Exact [`RuntimeSignInStatusResponse::account_label`] shown for confirmation.
+    pub expected_account: String,
+}
+
+impl RuntimeLogoutParams {
+    pub fn new(
+        runtime: AgentRuntime,
+        environment: ClientEnvironment,
+        expected_account: String,
+    ) -> Self {
+        Self {
+            runtime,
+            environment,
+            expected_account,
+        }
+    }
+}
+
+impl std::fmt::Debug for RuntimeLogoutParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RuntimeLogoutParams")
+            .field("runtime", &self.runtime)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Result of [`RUNTIME_LOGOUT`]. Never retry automatically.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeLogoutResponse {
+    pub outcome: RuntimeLogoutOutcome,
+}
+
+impl RuntimeLogoutResponse {
+    pub fn new(outcome: RuntimeLogoutOutcome) -> Self {
+        Self { outcome }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RuntimeLogoutOutcome {
+    SignedOut,
+    StillSignedIn,
+    Unconfirmed,
+    /// The account no longer matched. No logout was attempted.
+    AccountChanged,
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
 /// What runs a session's turns. On the wire it is the `runtime:` an agent
 /// definition names. Protocol minors may add values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -161,9 +224,14 @@ impl RuntimeSignInStatusParams {
 }
 
 /// Result of [`RUNTIME_SIGN_IN_STATUS`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct RuntimeSignInStatusResponse {
+    /// The account to show and confirm before [`RUNTIME_LOGOUT`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_label: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_logout: bool,
     pub state: RuntimeSignInState,
     /// What a person runs in a terminal on that machine to sign in by hand,
     /// quoted for its shell. Present whenever the runtime's program is
@@ -172,10 +240,24 @@ pub struct RuntimeSignInStatusResponse {
     pub command: Option<String>,
 }
 
+impl std::fmt::Debug for RuntimeSignInStatusResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RuntimeSignInStatusResponse")
+            .field("state", &self.state)
+            .field("can_logout", &self.can_logout)
+            .finish_non_exhaustive()
+    }
+}
+
 impl RuntimeSignInStatusResponse {
     /// Builds it from each of its fields.
     pub fn new(state: RuntimeSignInState, command: Option<String>) -> Self {
-        Self { state, command }
+        Self {
+            state,
+            command,
+            account_label: None,
+            can_logout: false,
+        }
     }
 }
 
@@ -230,6 +312,9 @@ pub struct RuntimeInfo {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub company: Option<String>,
+    /// Supports account identification and [`RUNTIME_LOGOUT`]. No probe runs here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub account: bool,
     /// Accepts entries in [`super::ConfigTable::RuntimeDefaults`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub defaults: bool,
@@ -304,6 +389,7 @@ impl RuntimeInfo {
             runtime,
             name: None,
             company: None,
+            account: false,
             defaults: false,
             unavailable,
             install: None,
