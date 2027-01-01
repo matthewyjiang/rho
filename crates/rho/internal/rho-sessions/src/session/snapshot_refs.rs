@@ -39,10 +39,17 @@ pub(super) fn expand(
         };
         history.extend_from_slice(before);
         rest = after;
-        let messages = match sources.entry(&run.source) {
+        let (messages, used) = match sources.entry(&run.source) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(source(&run.source)?),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert((source(&run.source)?, 0))
+            }
         };
+        anyhow::ensure!(
+            run.start >= *used,
+            "snapshot repeats messages from '{}'",
+            run.source
+        );
         let Some(copy) = messages
             .get(run.start..)
             .and_then(|tail| tail.get(..run.count))
@@ -56,6 +63,7 @@ pub(super) fn expand(
                 run.start
             );
         };
+        *used = run.start + run.count;
         history.extend_from_slice(copy);
     }
     history.extend_from_slice(rest);
@@ -97,12 +105,13 @@ impl SessionTree {
     /// Reconstruct the origins of just the current model context, stopping at
     /// the nearest checkpoint. Deltas already name their own inline tail.
     pub(super) fn checkpoint(
-        &self,
+        &mut self,
         snapshot: &SessionSnapshot,
     ) -> anyhow::Result<StoredStateTransition> {
         let full = || StoredStateTransition::Snapshot {
             snapshot: Box::new(snapshot.clone()),
         };
+        self.ensure_active_state()?;
         let Some(parent) = self.active_leaf_id() else {
             return Ok(full());
         };
@@ -135,9 +144,9 @@ impl SessionTree {
         origins.extend(tail.into_iter().rev());
         let mut runs: Vec<HistoryRun> = Vec::new();
         let mut inline = Vec::new();
-        let previous = self.parent_snapshot(parent)?;
+        let previous = self.active_state().expect("materialized parent");
         for (at, (message, earlier)) in
-            super::tree::matching_messages(snapshot.history(), previous.history()).enumerate()
+            super::tree::matching_messages(snapshot.history(), &previous.model).enumerate()
         {
             let Some(index) = earlier else {
                 inline.push(message.clone());

@@ -505,7 +505,15 @@ impl Session {
         let mut children: std::collections::HashSet<_> = update
             .iter()
             .flat_map(|id| tree.children(id))
-            .filter(|id| !update.contains(*id))
+            .filter(|id| {
+                !update.contains(*id)
+                    && tree.node(id).is_some_and(|node| {
+                        matches!(
+                            node.transition(),
+                            StoredStateTransition::SnapshotDelta { .. }
+                        )
+                    })
+            })
             .cloned()
             .collect();
         let (header, mut rest) = self.read_for_rewrite()?;

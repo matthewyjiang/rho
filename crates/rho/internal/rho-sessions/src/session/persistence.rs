@@ -41,6 +41,9 @@ pub(super) use super::layout::{
     transcripts_in, unix_timestamp_secs, workspace_key, SessionUnit, SESSION_TRANSCRIPT_FILE_NAME,
 };
 
+#[path = "header_upgrade.rs"]
+mod header_upgrade;
+
 /// Oldest session version this binary opens: the first whose files hold only
 /// explicit tree records (rho 1.11, #474). Versions 1-3 were written by rho
 /// 0.4.0 through 1.10.x and open only in rho 2.x.
@@ -550,7 +553,7 @@ impl Session {
         let mut file = options.open(&self.path)?;
         set_private_file_permissions(&file)?;
         if upgrade {
-            upgrade_header(&mut file)?;
+            header_upgrade::sync_version(&mut file)?;
             anyhow::ensure!(
                 file.seek(SeekFrom::End(0))? == previous_len,
                 "session changed during header upgrade"
@@ -754,45 +757,6 @@ pub(crate) struct PersistedSessionState {
     pub(crate) compaction: CompactionState,
 }
 
-/// Sync the single version digit before appending anything older readers
-/// cannot decode. A crash between the two leaves the old records valid in
-/// either format. The append uses this same file under the writer lock.
-fn upgrade_header(file: &mut fs::File) -> anyhow::Result<()> {
-    let mut line = String::new();
-    BufReader::new(&mut *file).read_line(&mut line)?;
-    let mut header: serde_json::Value = serde_json::from_str(&line)?;
-    let old = header["version"]
-        .as_u64()
-        .filter(|v| SUPPORTED_SESSION_VERSIONS.contains(v))
-        .ok_or_else(|| anyhow::anyhow!("invalid session version"))?;
-    if old != u64::from(SESSION_VERSION) {
-        let (_, rest) = line
-            .split_once("\"version\"")
-            .ok_or_else(|| anyhow::anyhow!("missing session version"))?;
-        let number = rest
-            .trim_start()
-            .strip_prefix(':')
-            .ok_or_else(|| anyhow::anyhow!("invalid session version"))?
-            .trim_start();
-        let offset = line.len() - number.len();
-        let digit = SESSION_VERSION.to_string();
-        anyhow::ensure!(
-            digit.len() == 1 && number.starts_with(&old.to_string()),
-            "session version cannot be updated in place"
-        );
-        line.replace_range(offset..offset + 1, &digit);
-        header["version"] = SESSION_VERSION.into();
-        anyhow::ensure!(
-            serde_json::from_str::<serde_json::Value>(&line)? == header,
-            "session header changed beyond the version"
-        );
-        file.seek(SeekFrom::Start(offset as u64))?;
-        file.write_all(digit.as_bytes())?;
-    }
-    file.sync_data()?;
-    Ok(())
-}
-
 fn restore_file_len(path: &Path, len: u64) -> std::io::Result<()> {
     let file = OpenOptions::new().write(true).open(path)?;
     file.set_len(len)?;
@@ -800,12 +764,24 @@ fn restore_file_len(path: &Path, len: u64) -> std::io::Result<()> {
 }
 
 fn recoverable_jsonl_end(path: &Path) -> anyhow::Result<(u64, bool)> {
-    let Ok(contents) = fs::read(path) else {
-        return Ok((0, false));
+    use std::io::Read;
+
+    let mut file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((0, false)),
+        Err(error) => return Err(error.into()),
     };
-    if contents.is_empty() || contents.ends_with(b"\n") {
-        return Ok((contents.len() as u64, false));
+    let len = file.metadata()?.len();
+    if len == 0 {
+        return Ok((0, false));
     }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0];
+    file.read_exact(&mut last)?;
+    if last == [b'\n'] {
+        return Ok((len, false));
+    }
+    let contents = fs::read(path)?;
     let tail_start = contents
         .iter()
         .rposition(|byte| *byte == b'\n')
