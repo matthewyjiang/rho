@@ -71,7 +71,7 @@ pub(super) fn list(workspace: Option<PathBuf>, entries: Vec<ExtensionEntry>) -> 
                 _ => None,
             },
             selection_verb: Some(Action::for_entry(item).verb()),
-            badge: Some(badge(&item.status, BadgePlace::List)),
+            badge: Some(badge(&item.status)),
             detail: Some(details(item).into()),
             ..PickerItem::new(
                 item.display_name.escape_debug().to_string(),
@@ -96,28 +96,14 @@ pub(super) fn list(workspace: Option<PathBuf>, entries: Vec<ExtensionEntry>) -> 
     })
 }
 
-enum BadgePlace {
-    List,
-    Details,
-}
-fn badge(status: &Status, place: BadgePlace) -> PickerBadge {
+fn badge(status: &Status) -> PickerBadge {
     let (text, tone) = match status {
         Status::Disabled => ("off", Tone::Muted),
         Status::Enabled => ("on", Tone::Healthy),
-        Status::Changed | Status::CodeChanged | Status::PermissionsChanged { .. } => (
-            match place {
-                BadgePlace::List => "changed",
-                BadgePlace::Details => "changed since approval",
-            },
-            Tone::Warning,
-        ),
-        Status::NeedsApproval => (
-            match place {
-                BadgePlace::List => "needs approval",
-                BadgePlace::Details => "needs approval again",
-            },
-            Tone::Warning,
-        ),
+        Status::Changed | Status::CodeChanged | Status::PermissionsChanged { .. } => {
+            ("changed", Tone::Warning)
+        }
+        Status::NeedsApproval => ("needs approval", Tone::Warning),
         Status::Invalid { .. } => ("invalid", Tone::Error),
         _ => ("Not yet supported", Tone::Muted),
     };
@@ -219,7 +205,7 @@ pub(super) fn confirmation(
 fn details(entry: &ExtensionEntry) -> DetailSheet {
     let mut blocks = vec![DetailBlock::Title {
         text: entry.display_name.escape_debug().to_string(),
-        tag: Some(badge(&entry.status, BadgePlace::Details)),
+        tag: Some(badge(&entry.status)),
     }];
     if let Status::Invalid { error, .. } = &entry.status {
         blocks.push(DetailBlock::Error(error.escape_debug().to_string()));
