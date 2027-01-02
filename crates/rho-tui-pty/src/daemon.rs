@@ -76,9 +76,20 @@ const DAEMON_RECORD_TIMEOUT: Duration = Duration::from_secs(5);
 const DAEMON_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 impl IsolatedHome {
+    /// The daemon's folder `name`, which a test may have moved into `state`,
+    /// as Rho 4.0 does.
+    fn kept(&self, name: &str) -> PathBuf {
+        let moved = self.rho_home().join("state").join(name);
+        if moved.exists() {
+            moved
+        } else {
+            self.rho_home().join(name)
+        }
+    }
+
     /// The daemon's log so far, empty before it starts.
     pub fn daemon_log(&self) -> String {
-        fs::read_to_string(self.rho_home().join("logs/daemon.log")).unwrap_or_default()
+        fs::read_to_string(self.kept("logs").join("daemon.log")).unwrap_or_default()
     }
 
     /// What the sandbox's daemon listens on, once one does: a socket file
@@ -100,7 +111,7 @@ impl IsolatedHome {
     pub(crate) fn kill_daemon(&self) -> anyhow::Result<()> {
         let pid = self.daemon_pid().filter(|&pid| pid > 0);
         platform::kill(pid.ok_or_else(|| anyhow::anyhow!("no daemon runs"))?);
-        let lock = self.rho_home().join("daemon/daemon.lock");
+        let lock = self.kept("daemon").join("daemon.lock");
         anyhow::ensure!(
             poll_until(DAEMON_TEARDOWN_TIMEOUT, || !lock_held(&lock)),
             "the killed daemon still holds its lock"
@@ -110,7 +121,7 @@ impl IsolatedHome {
 
     /// The daemon's record, `daemon/daemon.json` in the rho home.
     fn daemon_record(&self) -> Option<serde_json::Value> {
-        let record = fs::read(self.rho_home().join("daemon/daemon.json")).ok()?;
+        let record = fs::read(self.kept("daemon").join("daemon.json")).ok()?;
         serde_json::from_slice(&record).ok()
     }
 }
@@ -134,7 +145,7 @@ enum Holder {
 /// Panics, unless the thread is already panicking, if the daemon outlives
 /// both or never names itself.
 pub(crate) fn stop(home: &IsolatedHome) {
-    let lock = home.rho_home().join("daemon/daemon.lock");
+    let lock = home.kept("daemon").join("daemon.lock");
     let released = || !lock_held(&lock);
     let mut last_recorded = None;
     let holder = poll(DAEMON_RECORD_TIMEOUT, || {
