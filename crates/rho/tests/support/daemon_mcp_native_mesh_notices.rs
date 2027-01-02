@@ -520,9 +520,8 @@ async fn unlinking_tells_the_starter_once_and_detaches_its_remote_child() {
 enum OldBridge {
     /// A rho from before linking: there is no `/link`.
     BeforeLinks,
-    /// A rho that links but names no feature, as before linked machines
-    /// told each other how their sessions' turns end.
-    LinksWithoutFeatures,
+    /// A rho that links but names no protocol, as before 4.0.
+    LinksWithoutProtocol,
 }
 
 /// Serves `answer` to each request on a loopback port, as an older rho's
@@ -534,7 +533,7 @@ async fn serve_old_bridge(answer: OldBridge, id: &DaemonId) -> String {
         OldBridge::BeforeLinks => {
             "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned()
         }
-        OldBridge::LinksWithoutFeatures => {
+        OldBridge::LinksWithoutProtocol => {
             let body = json!({
                 "machine": {"id": id, "name": "old"},
                 "token": format!("rho_daemon_{}", "0".repeat(64)),
@@ -588,19 +587,19 @@ async fn read_request(stream: &mut tokio::net::TcpStream) {
     }
 }
 
-// Covers: a link string of a machine whose rho can't tell this one how
-// its sessions' turns end, one from before linking or one that links but
-// names no feature, is refused as needing an update there, and links
+// Covers: a link string of a machine whose rho speaks an older protocol,
+// one from before linking or one that links but names no protocol, is
+// refused as needing an update there, and links
 // nothing.
-// Owner: mesh linking (the features each side links with), through a real
+// Owner: mesh linking (the protocol each side links with), through a real
 // daemon redeeming a link string at a stand-in for the older bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_machine_whose_rho_cannot_tell_its_turns_is_refused_as_needing_an_update() {
+async fn a_machine_whose_rho_speaks_an_older_protocol_is_refused_as_needing_an_update() {
     let sandbox = Sandbox::new();
     let client: Client = sandbox.start_daemon("tool-call").await;
     let id = DaemonId::new("1b4e28ba-2fa1-11d2-883f-0016d3cca427").unwrap();
     let mut refused = Vec::new();
-    for answer in [OldBridge::BeforeLinks, OldBridge::LinksWithoutFeatures] {
+    for answer in [OldBridge::BeforeLinks, OldBridge::LinksWithoutProtocol] {
         let address = serve_old_bridge(answer, &id).await;
         let pairing = CodePairing::new(
             format!("ws://{address}/ws").parse::<BridgeUrl>().unwrap(),
@@ -633,7 +632,7 @@ async fn a_machine_whose_rho_cannot_tell_its_turns_is_refused_as_needing_an_upda
             vec![
                 (OldBridge::BeforeLinks, Some(ErrorCode::MachineNeedsUpdate)),
                 (
-                    OldBridge::LinksWithoutFeatures,
+                    OldBridge::LinksWithoutProtocol,
                     Some(ErrorCode::MachineNeedsUpdate)
                 ),
             ],

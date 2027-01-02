@@ -173,6 +173,8 @@ fn a_saved_opening_holds_no_secret_and_is_read_whole_or_not_at_all() {
     assert_eq!(
         [
             read(|_| {}),
+            // As Rho 3 saved a session whose host ran its children.
+            read(|job| job["opening"]["child_threads"] = json!("host")),
             // As a job an earlier daemon wrote.
             read(|job| {
                 job.as_object_mut().unwrap().remove("opening");
@@ -185,7 +187,15 @@ fn a_saved_opening_holds_no_secret_and_is_read_whole_or_not_at_all() {
                 trust.remove("hooks");
             }),
         ],
-        [Some(saved), None, None, None, None, None]
+        [
+            Some(saved.clone()),
+            Some(saved),
+            None,
+            None,
+            None,
+            None,
+            None
+        ]
     );
 }
 

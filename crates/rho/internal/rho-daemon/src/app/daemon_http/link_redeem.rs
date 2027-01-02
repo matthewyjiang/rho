@@ -3,8 +3,7 @@
 //! it was handed (`crate::app::mesh::link` has the exchange).
 //!
 //! `POST /link` is served without a token, as `POST /pair` is, under the
-//! same guards: a machine whose rho can't link with this one, as it names
-//! no [`rho_protocol::DaemonFeature::Mesh`], is refused (`426`) before its
+//! same guards: a machine whose rho speaks another protocol is refused (`426`) before its
 //! code is taken; the code dies on its first use, whatever follows; a code
 //! minted for a device is refused, and so is one minted for another
 //! machine a linked machine vouched for; the store work shares the redeems'
@@ -18,7 +17,9 @@
 use std::net::SocketAddr;
 
 use hyper::{Request, Response, StatusCode};
-use rho_protocol::{BridgeToken, BridgeUrl, DaemonIdentity, PairingCode};
+use rho_protocol::{
+    BridgeToken, BridgeUrl, DaemonIdentity, PairingCode, ProtocolVersion, PROTOCOL_VERSION,
+};
 
 use super::{
     device_pair::host_name,
@@ -33,8 +34,8 @@ use crate::app::{
     mesh::{
         identity,
         link::{
-            keeps_links, link_features, mint_token, report, reported_grant, LinkFailed,
-            LinkFinishRequest, LinkRequest, LinkResponse,
+            mint_token, older_of, report, reported_grant, LinkFailed, LinkFinishRequest,
+            LinkRequest, LinkResponse,
         },
         store::{DialToken, Finish, LinkSet},
     },
@@ -44,6 +45,8 @@ use crate::app::{
 enum LinkRefused {
     /// The code is not one to link with now.
     Code(CodeRefused),
+    /// The two machines' rhos speak different protocols: which to update.
+    Outdated(LinkFailed),
     /// The request is not one to link with: why.
     Invalid(String),
     /// The machine is linked already: why, for it.
@@ -59,14 +62,9 @@ fn redeem_link(
     redeemer_accounts: &crate::app::mcp_server::token_store::Accounts,
     state_dir: &std::path::Path,
     code: &PairingCode,
-    machine: DaemonIdentity,
+    (machine, protocol): (DaemonIdentity, Option<ProtocolVersion>),
     now: u64,
 ) -> Result<LinkResponse, LinkRefused> {
-    redeemer_accounts
-        .update(|codes: &mut PairingCodeSet| Ok(codes.take_link(code, &machine.id, now)))
-        .map_err(LinkRefused::Failed)?
-        .map_err(LinkRefused::Code)?;
-    // After the code, which dies whatever follows.
     let this = identity::load(state_dir, host_name)
         .map_err(LinkRefused::Failed)?
         .ok_or_else(|| {
@@ -74,6 +72,13 @@ fn redeem_link(
                 "the daemon has not made its identity on this rho home yet; start it"
             ))
         })?;
+    if let Some(older) = older_of(&this.name, &machine.name, protocol) {
+        return Err(LinkRefused::Outdated(LinkFailed::outdated(older)));
+    }
+    redeemer_accounts
+        .update(|codes: &mut PairingCodeSet| Ok(codes.take_link(code, &machine.id, now)))
+        .map_err(LinkRefused::Failed)?
+        .map_err(LinkRefused::Code)?;
     if machine.id == this.id {
         return Err(LinkRefused::Invalid(
             "a machine cannot link with itself".to_owned(),
@@ -93,7 +98,7 @@ fn redeem_link(
         machine: this,
         token: token.secret().to_owned(),
         grant: report(&link.may_here),
-        features: link_features(),
+        protocol: Some(PROTOCOL_VERSION),
     })
 }
 
@@ -115,10 +120,6 @@ impl Redeemer {
             Ok(link) => link,
             Err(response) => return *response,
         };
-        if !keeps_links(&link.features) {
-            let outdated = LinkFailed::Outdated(link.machine.name.clone());
-            return self.link_refused(peer, StatusCode::UPGRADE_REQUIRED, &outdated.to_string());
-        }
         let code = match link.code.parse::<PairingCode>() {
             Ok(code) => code,
             Err(error) => {
@@ -135,7 +136,13 @@ impl Redeemer {
             let (accounts, state_dir) = (self.accounts.clone(), self.state_dir.clone());
             move || {
                 let _held = held;
-                redeem_link(&accounts, &state_dir, &code, machine, unix_now())
+                redeem_link(
+                    &accounts,
+                    &state_dir,
+                    &code,
+                    (machine, link.protocol),
+                    unix_now(),
+                )
             }
         })
         .await
@@ -151,6 +158,9 @@ impl Redeemer {
                 "the link code expired; run `rho machines link` again for a new one",
             ),
             Err(LinkRefused::Code(why)) => self.code_refused(peer, why),
+            Err(LinkRefused::Outdated(why)) => {
+                self.link_refused(peer, StatusCode::UPGRADE_REQUIRED, &why.to_string())
+            }
             Err(LinkRefused::Invalid(why)) => {
                 self.link_refused(peer, StatusCode::BAD_REQUEST, &why)
             }

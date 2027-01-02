@@ -70,24 +70,19 @@ pub struct SessionSetup {
     /// [`SessionPart::Saving`], which only a new session takes.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub without: BTreeSet<SessionPart>,
-    /// Who runs the children the session's `agent` tool starts: the daemon,
-    /// when absent, or the client's host. Like the MCP servers that host
-    /// threads go through, it is the opening client's and never saved.
-    #[serde(default, skip_serializing_if = "ChildThreads::is_daemon")]
-    pub child_threads: ChildThreads,
     /// What the daemon does when the session's background work finishes
-    /// while no turn runs: nothing, when absent, or a turn of its own. Like
-    /// [`Self::child_threads`], it is the opening client's and never saved.
+    /// while no turn runs: nothing, when absent, or a turn of its own. It
+    /// is the opening client's and never saved.
     #[serde(default, skip_serializing_if = "IdleWake::is_never")]
     pub idle_wake: IdleWake,
     /// Whether the session may open before its model's auth profile has
     /// usable credentials: not, when absent, so the open fails with
     /// [`crate::ErrorCode::SignInRequired`], or signed out. Like
-    /// [`Self::child_threads`], it is the opening client's and never saved.
+    /// [`Self::idle_wake`], it is the opening client's and never saved.
     #[serde(default, skip_serializing_if = "SignIn::is_required")]
     pub sign_in: SignIn,
     /// Whether the client draws A2UI surfaces: not, when absent, so the
-    /// session has no `ui` tool. Like [`Self::child_threads`], it is the
+    /// session has no `ui` tool. Like [`Self::idle_wake`], it is the
     /// opening client's and never saved. Unlike the rest of a setup, the
     /// daemon also reads it from an attach to a session it has loaded
     /// ([`Surfaces::Drawn`]).
@@ -110,7 +105,7 @@ pub struct SessionSetup {
     /// masked input: not, when absent, so the session's agent has no
     /// `request_secret` tool. A session that leaves out
     /// [`SessionPart::Questions`] has none either. Like
-    /// [`Self::child_threads`], it is the opening client's and never saved.
+    /// [`Self::idle_wake`], it is the opening client's and never saved.
     #[serde(default, skip_serializing_if = "SecretAsks::is_unsupported")]
     pub session_secret_asks: SecretAsks,
     /// Instructions the client gives the session's model at system level,
@@ -182,31 +177,6 @@ impl SessionSetup {
     }
 }
 
-/// Who runs a session's child agents. The daemon reads it, so it has no
-/// `Unknown`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ChildThreads {
-    /// The daemon runs them as subagents of the session.
-    #[default]
-    Daemon,
-    /// The client's host runs them as its own threads, as T3 Code does: the
-    /// session's `agent` and `agents` tools delegate through the
-    /// `delegate_task`, `task_status`, and `task_cancel` tools of the
-    /// host's `t3-code` MCP server, which the setup's
-    /// [`SessionSetup::mcp_servers`] provides. While that server or one of
-    /// its tools is missing, every `agent` call fails rather than run the
-    /// child in the daemon.
-    Host,
-}
-
-impl ChildThreads {
-    /// Whether the daemon runs the children, so the wire leaves it out.
-    pub fn is_daemon(&self) -> bool {
-        *self == Self::Daemon
-    }
-}
-
 /// What the daemon does when a session's background work (a subagent, a
 /// workflow run or a background process) finishes while none of its turns
 /// runs. The daemon reads it, so it has no `Unknown`.
@@ -227,8 +197,7 @@ pub enum IdleWake {
     /// subagent's informational messages go with the session's next
     /// provider request.
     /// For a client that follows the session's events and shows a turn it
-    /// did not send. A session whose host runs its children
-    /// ([`ChildThreads::Host`]) is woken through that host instead.
+    /// did not send.
     Turn,
 }
 

@@ -46,8 +46,8 @@
 use std::{path::Path, sync::Arc};
 
 use rho_protocol::{
-    ChildThreads, ClientEnvironment, ErrorCode, IdleWake, RpcError, SecretAsks, SessionOptions,
-    SessionPart, SessionSetup, Surfaces,
+    ClientEnvironment, ErrorCode, IdleWake, RpcError, SecretAsks, SessionOptions, SessionPart,
+    SessionSetup, Surfaces,
 };
 use rho_sdk::SessionId;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -82,7 +82,6 @@ use rho_sessions::{
 #[serde(deny_unknown_fields)]
 pub(in crate::app::daemon_host) struct SavedOpening {
     idle_wake: IdleWake,
-    /// Read by Rho 3.46; the daemon runs every session's children.
     child_threads: ChildThreads,
     questions: bool,
     surfaces: Surfaces,
@@ -90,6 +89,16 @@ pub(in crate::app::daemon_host) struct SavedOpening {
     project_trust: ProjectTrusts,
     /// The mode the session was last in: the most permissive it opens in.
     permission_mode: ModeCap,
+}
+
+/// Who runs the session's child agents: always the daemon. Saved because
+/// Rho 3.46 reads no opening without it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ChildThreads {
+    /// Rho 3 also saved `host`, for a host that ran them itself.
+    #[serde(alias = "host")]
+    Daemon,
 }
 
 /// What a session is opened for with no client.
@@ -185,7 +194,6 @@ impl SavedOpening {
             mcp_servers: _,
             // Its file keeps the parts left out but questions.
             without,
-            child_threads,
             idle_wake,
             // With no client, nobody could sign in.
             sign_in: _,
@@ -198,7 +206,7 @@ impl SavedOpening {
         } = setup;
         Self {
             idle_wake: *idle_wake,
-            child_threads: *child_threads,
+            child_threads: ChildThreads::Daemon,
             questions: !without.contains(&SessionPart::Questions),
             surfaces: *surfaces,
             session_secret_asks: *session_secret_asks,
@@ -316,7 +324,6 @@ impl SavedOpening {
         };
         SessionSetup {
             without,
-            child_threads: self.child_threads,
             idle_wake: self.idle_wake,
             surfaces: self.surfaces,
             session_secret_asks: self.session_secret_asks,

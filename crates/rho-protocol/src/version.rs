@@ -5,10 +5,10 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// A protocol version. Within a major, 0 included, each rho release only
-/// adds to the protocol of the one before: optional fields, methods, error
-/// codes, and values of open enums. From major 1 on, additions raise the
-/// minor.
+/// A protocol version. Within a major, or a minor of major 0, each rho
+/// release only adds to the protocol of the one before: optional fields,
+/// methods, error codes, and values of open enums. From major 1 on,
+/// additions raise the minor.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -17,11 +17,11 @@ pub struct ProtocolVersion {
     pub minor: u16,
 }
 
-/// The protocol this crate speaks. It stays at major 0 until a frontend
-/// outside this repository has run against it (#1776). Until then an
-/// addition does not raise the minor, since major 0 peers need equal
-/// versions: a new one would part them from every released peer.
-pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::new(0, 1);
+/// The protocol this crate speaks. Major 0 peers need equal versions, so
+/// during the 4.0 betas (#3536) the minor rises by one whenever a beta
+/// removes what the last one had, and an addition leaves it. Rho 4.0 speaks
+/// 4.0, and from there an addition raises the minor and parts nobody.
+pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::new(0, 2);
 
 impl ProtocolVersion {
     pub const fn new(major: u16, minor: u16) -> Self {
@@ -157,10 +157,10 @@ pub struct VersionMismatch {
 pub struct VersionRefusal {
     #[serde(flatten)]
     pub mismatch: VersionMismatch,
-    /// What the refused connection still serves, when the daemon is the
-    /// older side and the hello came from a person's frontend declaring
-    /// [`crate::ClientCapability::Answer`]: so it can update or restart the
-    /// daemon without a console. Absent, the connection serves nothing
+    /// What the refused connection still serves, when the hello came from a
+    /// person's frontend declaring [`crate::ClientCapability::Answer`]: so it
+    /// can update or restart an older daemon, or put a newer one on its own
+    /// release channel, without a console. Absent, the connection serves nothing
     /// before a hello the daemon accepts, as from a daemon that predates
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

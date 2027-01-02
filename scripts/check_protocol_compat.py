@@ -18,20 +18,20 @@ hello's answer what the daemon supports. The exceptions are `rho/hello`
 itself and the methods of a refused connection, which a client calls
 without that answer.
 
-This holds at every major, 0 included. Only a higher major in
-PROTOCOL_VERSION lifts it, and even then the handshake that a client and
-daemon of different versions still exchange may only gain optional fields:
-the version, role, capabilities and client `rho/hello` names, the data of
-the error that refuses it, and the methods a person's frontend may still
-make on a refused connection (`x-rho-refused-methods`).
+Only a version that parts the two sides lifts this: a higher major in
+PROTOCOL_VERSION or, at major 0, a higher minor. Even then the handshake
+that a client and daemon of different versions still exchange may only gain
+optional fields: the version, role, capabilities and client `rho/hello`
+names, the data of the error that refuses it, and the methods a person's
+frontend may still make on a refused connection (`x-rho-refused-methods`).
 
-At major 0 (#1776) a client and daemon need equal versions, so the version
-stays put: another one would part every released client from newer daemons.
+At major 0 a client and daemon need equal versions, so each beta of rho 4.0
+that removes something raises the minor (#3536), and an addition leaves it.
 From major 1 on, any change needs a new minor, so a client can tell from
 `rho/hello` what it may receive.
 
-The baseline is the schema the last `rho-coding-agent` release shipped:
-compatibility matters between released daemons and clients, not between
+The baseline is the schema the last `rho-coding-agent` release or beta
+shipped: compatibility matters between released daemons and clients, not between
 commits. So what no release has shipped yet may still change or go.
 Descriptions and Rust names are not part of the contract, so changing them
 needs nothing.
@@ -49,7 +49,7 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = Path("crates/rho-protocol/schema/protocol.json")
-RELEASE_TAG = re.compile(r"rho-coding-agent-v(\d+)\.(\d+)\.(\d+)")
+RELEASE_TAG = re.compile(r"rho-coding-agent-v(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?")
 REMOTE = "origin"
 OTHER = "x-rho-other"
 # The root of the facts that say which methods a refused connection serves.
@@ -461,9 +461,9 @@ def check(baseline: dict, current: dict, baseline_name: str) -> list[str]:
     # daemon reads, so params may widen, except where it calls without one.
     asked = baseline["methods"].keys() - refused - {"rho/hello"}
     may_widen = {f"method {name} params" for name in asked}
-    if new[0] > old[0]:
-        # Every version reads the handshake, across majors above all: that is
-        # where a hello is refused.
+    if new[0] > old[0] or (new[0] == 0 and new != old):
+        # The two sides refuse each other's hello, so they only still read
+        # the handshake.
         before, after = handshake(before, refused), handshake(after, refused)
         return [
             f"{problem} (clients and daemons of every version read the handshake, so it may "
@@ -475,13 +475,7 @@ def check(baseline: dict, current: dict, baseline_name: str) -> list[str]:
         "optional field, method, or value of an open enum instead)"
         for problem in breaking_changes(before, after, may_widen)
     ]
-    if new[0] == 0:
-        if new != old:
-            problems.append(
-                f"PROTOCOL_VERSION rose from {old[0]}.{old[1]} to {new[0]}.{new[1]}; at major 0 a "
-                "client and daemon need equal versions, so it stays put"
-            )
-    elif before != after and new == old:
+    if new[0] > 0 and before != after and new == old:
         problems.append(
             f"the protocol changed since {baseline_name} but PROTOCOL_VERSION is still "
             f"{new[0]}.{new[1]}; raise the minor"
@@ -490,12 +484,14 @@ def check(baseline: dict, current: dict, baseline_name: str) -> list[str]:
 
 
 def latest_release(tags: list[str]) -> str | None:
-    """The newest release among `tags`, by version rather than by text.
-    Tags that are not `rho-coding-agent-vX.Y.Z` are not releases."""
+    """The newest release or beta among `tags`, by version rather than by
+    text. A beta comes before the release of its version. Tags that are not
+    `rho-coding-agent-vX.Y.Z` or `-beta.N` of it are neither."""
     releases = {}
     for tag in tags:
         if match := RELEASE_TAG.fullmatch(tag):
-            releases[tuple(map(int, match.groups()))] = tag
+            *core, beta = match.groups()
+            releases[(*map(int, core), beta is None, int(beta or 0))] = tag
     return releases[max(releases)] if releases else None
 
 

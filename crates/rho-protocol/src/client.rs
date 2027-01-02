@@ -316,8 +316,8 @@ impl Client {
 
     /// [`Client::handshake`], keeping a connection the daemon refused for
     /// this client's version when it still serves updating or restarting
-    /// the daemon ([`crate::RefusedConnection`]): a daemon older than this
-    /// client answers so a person's frontend declaring
+    /// the daemon ([`crate::RefusedConnection`]): a daemon of another
+    /// version answers so a person's frontend declaring
     /// [`ClientCapability::Answer`]. Any other refusal is the error
     /// [`Client::handshake`] gives.
     ///

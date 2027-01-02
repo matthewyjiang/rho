@@ -1011,8 +1011,8 @@ mod listening {
 }
 
 /// Serves, on a loopback port, the bridge of the machine `id`, whose rho
-/// says it is `version` and speaks another protocol than this one: it
-/// links, then refuses each hello. Where it listens.
+/// says it is `version` and speaks another protocol than this one since
+/// it linked: it refuses each hello. Where it listens.
 async fn serve_bridge_of_another_protocol(id: &DaemonId, version: &str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
@@ -1020,7 +1020,7 @@ async fn serve_bridge_of_another_protocol(id: &DaemonId, version: &str) -> Strin
         "machine": {"id": id, "name": "mac"},
         "token": format!("rho_daemon_{}", "0".repeat(64)),
         "grant": {},
-        "features": ["mesh"],
+        "protocol": PROTOCOL_VERSION,
     });
     let machine = json!({"id": id, "version": version});
     tokio::spawn(async move {

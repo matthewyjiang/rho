@@ -107,7 +107,6 @@ pub use crate::methods::CaptureBudget;
 pub use crate::methods::CardTone;
 pub use crate::methods::ChildInfo;
 pub use crate::methods::ChildRole;
-pub use crate::methods::ChildThreads;
 pub use crate::methods::Choice;
 pub use crate::methods::ClaudeCliModel;
 pub use crate::methods::CliProxyApiEndpoint;

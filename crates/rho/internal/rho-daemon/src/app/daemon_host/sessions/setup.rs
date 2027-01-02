@@ -25,7 +25,7 @@
 use std::path::Path;
 
 use rho_protocol::{
-    ChildThreads, ErrorCode, IdleWake, RpcError, SecretAsks, SessionPart, SessionSetup, Surfaces,
+    ErrorCode, IdleWake, RpcError, SecretAsks, SessionPart, SessionSetup, Surfaces,
     SystemPromptMode,
 };
 
@@ -101,7 +101,6 @@ pub(super) fn for_chat(requested: SessionSetup) -> SessionSetup {
     SessionSetup {
         // Whoever opens it: the daemon does so itself, also with no client.
         surfaces: Surfaces::Drawn,
-        child_threads: ChildThreads::Daemon,
         idle_wake: IdleWake::Turn,
         ..requested
     }

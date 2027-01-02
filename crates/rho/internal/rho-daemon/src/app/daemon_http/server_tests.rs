@@ -44,7 +44,7 @@ use tempfile::TempDir;
 use super::{handle, Allowed, BoxFuture, DaemonConnector, ServerState, Shared, TokenLoader};
 use crate::app::mesh::{
     identity,
-    link::{link_features, LinkRequest, LINK_ENDPOINT},
+    link::{LinkRequest, LINK_ENDPOINT},
     store::{DialToken, LinkSet, Linked},
 };
 use crate::app::{
@@ -1261,7 +1261,7 @@ fn a_stop_delivers_the_answer_to_a_redeem_under_way() {
                     DaemonId::new("0b5e7c1e-3f0a-4c55-9d5b-6f1f2f9a7d10").unwrap(),
                     "laptop",
                 ),
-                features: link_features(),
+                protocol: Some(PROTOCOL_VERSION),
             })
             .unwrap()
         },

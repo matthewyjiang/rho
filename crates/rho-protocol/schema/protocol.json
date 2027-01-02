@@ -4416,21 +4416,6 @@
       ],
       "description": "How a child job came to be, which says how it lives. Protocol minors may\nadd roles."
     },
-    "ChildThreads": {
-      "description": "Who runs a session's child agents. The daemon reads it, so it has no\n`Unknown`.",
-      "oneOf": [
-        {
-          "const": "daemon",
-          "description": "The daemon runs them as subagents of the session.",
-          "type": "string"
-        },
-        {
-          "const": "host",
-          "description": "The client's host runs them as its own threads, as T3 Code does: the\nsession's `agent` and `agents` tools delegate through the\n`delegate_task`, `task_status`, and `task_cancel` tools of the\nhost's `t3-code` MCP server, which the setup's\n[`SessionSetup::mcp_servers`] provides. While that server or one of\nits tools is missing, every `agent` call fails rather than run the\nchild in the daemon.",
-          "type": "string"
-        }
-      ]
-    },
     "Choice": {
       "description": "One choice a question offers.",
       "properties": {
@@ -6692,7 +6677,7 @@
         },
         {
           "const": "mesh",
-          "description": "It links machines: it serves the `rho/mesh/*` methods, which link it\nto the other rho daemons of the same person, let their sessions\ndrive its own, and tell the sessions that started or prompted each\nof its sessions' turns how the turn ended ([`super::MESH_NOTICES`]).\nIt links only with a machine that names it too, refusing any other\nwith [`crate::ErrorCode::MachineNeedsUpdate`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Mesh feature gate; every daemon is a mesh node.\n\nA daemon of an earlier minor cannot be linked, so a client tells one\nthat can by this name until then.",
+          "description": "It links machines: it serves the `rho/mesh/*` methods, which link it\nto the other rho daemons of the same person, let their sessions\ndrive its own, and tell the sessions that started or prompted each\nof its sessions' turns how the turn ended ([`super::MESH_NOTICES`]).\nIt links only with a machine that speaks its protocol, refusing any\nother with [`crate::ErrorCode::MachineNeedsUpdate`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Mesh feature gate; every daemon is a mesh node.\n\nA daemon of an earlier minor cannot be linked, so a client tells one\nthat can by this name until then.",
           "type": "string"
         },
         {
@@ -12734,7 +12719,7 @@
         },
         {
           "const": "turn",
-          "description": "The daemon starts a turn that gives the model the result, as the\nterminal UI does. A prompt's turn ends while the work it started\nruns on. A subagent's request that its parent act starts such a\nturn too, and so does a turn the session started in another session\nthrough session control that ends or asks a question; the\nsubagent's informational messages go with the session's next\nprovider request.\nFor a client that follows the session's events and shows a turn it\ndid not send. A session whose host runs its children\n([`ChildThreads::Host`]) is woken through that host instead.",
+          "description": "The daemon starts a turn that gives the model the result, as the\nterminal UI does. A prompt's turn ends while the work it started\nruns on. A subagent's request that its parent act starts such a\nturn too, and so does a turn the session started in another session\nthrough session control that ends or asks a question; the\nsubagent's informational messages go with the session's next\nprovider request.\nFor a client that follows the session's events and shows a turn it\ndid not send.",
           "type": "string"
         }
       ]
@@ -21317,7 +21302,7 @@
       "description": "Who is behind a session's turn, as [`JobSummary::prompted_by`] says: who\nwaits on what it answers. Protocol minors may add kinds."
     },
     "ProtocolVersion": {
-      "description": "A protocol version. Within a major, 0 included, each rho release only\nadds to the protocol of the one before: optional fields, methods, error\ncodes, and values of open enums. From major 1 on, additions raise the\nminor.",
+      "description": "A protocol version. Within a major, or a minor of major 0, each rho\nrelease only adds to the protocol of the one before: optional fields,\nmethods, error codes, and values of open enums. From major 1 on,\nadditions raise the minor.",
       "properties": {
         "major": {
           "format": "uint16",
@@ -29291,13 +29276,9 @@
           },
           "type": "array"
         },
-        "child_threads": {
-          "$ref": "#/$defs/ChildThreads",
-          "description": "Who runs the children the session's `agent` tool starts: the daemon,\nwhen absent, or the client's host. Like the MCP servers that host\nthreads go through, it is the opening client's and never saved."
-        },
         "idle_wake": {
           "$ref": "#/$defs/IdleWake",
-          "description": "What the daemon does when the session's background work finishes\nwhile no turn runs: nothing, when absent, or a turn of its own. Like\n[`Self::child_threads`], it is the opening client's and never saved."
+          "description": "What the daemon does when the session's background work finishes\nwhile no turn runs: nothing, when absent, or a turn of its own. It\nis the opening client's and never saved."
         },
         "mcp_servers": {
           "description": "MCP servers the client provides, which the session connects next to\nthose in config; one replaces a config server of the same name. An\nentry the daemon cannot connect safely, such as plain HTTP to a host\nother than this machine, is not connected, yet still replaces the\nconfig server of its name. When a name repeats, the last entry wins.\nThese servers may not sample the user's model. The session does not\nsave them, since their `env` and `headers` may hold secrets.",
@@ -29323,15 +29304,15 @@
         },
         "session_secret_asks": {
           "$ref": "#/$defs/SecretAsks",
-          "description": "Whether the client shows an [`crate::Ask::SessionSecret`] with a\nmasked input: not, when absent, so the session's agent has no\n`request_secret` tool. A session that leaves out\n[`SessionPart::Questions`] has none either. Like\n[`Self::child_threads`], it is the opening client's and never saved."
+          "description": "Whether the client shows an [`crate::Ask::SessionSecret`] with a\nmasked input: not, when absent, so the session's agent has no\n`request_secret` tool. A session that leaves out\n[`SessionPart::Questions`] has none either. Like\n[`Self::idle_wake`], it is the opening client's and never saved."
         },
         "sign_in": {
           "$ref": "#/$defs/SignIn",
-          "description": "Whether the session may open before its model's auth profile has\nusable credentials: not, when absent, so the open fails with\n[`crate::ErrorCode::SignInRequired`], or signed out. Like\n[`Self::child_threads`], it is the opening client's and never saved."
+          "description": "Whether the session may open before its model's auth profile has\nusable credentials: not, when absent, so the open fails with\n[`crate::ErrorCode::SignInRequired`], or signed out. Like\n[`Self::idle_wake`], it is the opening client's and never saved."
         },
         "surfaces": {
           "$ref": "#/$defs/Surfaces",
-          "description": "Whether the client draws A2UI surfaces: not, when absent, so the\nsession has no `ui` tool. Like [`Self::child_threads`], it is the\nopening client's and never saved. Unlike the rest of a setup, the\ndaemon also reads it from an attach to a session it has loaded\n([`Surfaces::Drawn`])."
+          "description": "Whether the client draws A2UI surfaces: not, when absent, so the\nsession has no `ui` tool. Like [`Self::idle_wake`], it is the\nopening client's and never saved. Unlike the rest of a setup, the\ndaemon also reads it from an attach to a session it has loaded\n([`Surfaces::Drawn`])."
         },
         "system_prompt": {
           "anyOf": [
@@ -35026,7 +35007,7 @@
               "type": "null"
             }
           ],
-          "description": "What the refused connection still serves, when the daemon is the\nolder side and the hello came from a person's frontend declaring\n[`crate::ClientCapability::Answer`]: so it can update or restart the\ndaemon without a console. Absent, the connection serves nothing\nbefore a hello the daemon accepts, as from a daemon that predates\nit."
+          "description": "What the refused connection still serves, when the hello came from a\nperson's frontend declaring [`crate::ClientCapability::Answer`]: so it\ncan update or restart an older daemon, or put a newer one on its own\nrelease channel, without a console. Absent, the connection serves nothing\nbefore a hello the daemon accepts, as from a daemon that predates\nit."
         },
         "daemon": {
           "$ref": "#/$defs/ProtocolVersion"
@@ -38896,7 +38877,7 @@
   },
   "protocol": {
     "major": 0,
-    "minor": 1
+    "minor": 2
   },
   "title": "rho daemon protocol",
   "x-rho-refused-methods": [
