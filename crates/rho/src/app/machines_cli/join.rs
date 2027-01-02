@@ -24,14 +24,14 @@ use std::{
 use rho_daemon_link::version::this_rho_is_older_than;
 use rho_protocol::{
     methods::{DeviceVouch, MeshLinkAll},
-    Client, ClientError, DaemonFeature, DaemonId, Device, DeviceClientId, DeviceVouchParams,
-    ErrorCode, JoinOutcome, JoinedMachine, LinkState, LinkedMachine, MeshLinkAllParams,
-    VouchRefusal, VouchedPairing,
+    Client, ClientError, DaemonId, Device, DeviceClientId, DeviceVouchParams, ErrorCode,
+    JoinOutcome, JoinedMachine, LinkState, LinkedMachine, MeshLinkAllParams, VouchRefusal,
+    VouchedPairing,
 };
 
 use super::{
-    by_id, could_not, could_not_say, devices, link, machines, need, pair, qr, reported_join_once,
-    text, Clock, Reader, WAIT_POLL,
+    by_id, could_not, could_not_say, devices, link, machines, pair, qr, reported_join_once, text,
+    Clock, Reader, WAIT_POLL,
 };
 use rho_daemon_link::machines_client::{
     join::{LinkedAll, OtherMachine, OtherResult, Others, JOIN_WAIT},
@@ -43,7 +43,6 @@ use rho_daemon_link::machines_client::{
 /// `name`, unless the device names itself.
 pub(super) async fn pair_all(client: &Client, name: Option<String>) -> anyhow::Result<()> {
     let what = "pair a device with every machine";
-    need(client, DaemonFeature::JoinOnce, what)?;
     let device = pair(client, name).await?;
     let Some(client_id) = device.client_id.clone() else {
         anyhow::bail!(
@@ -311,7 +310,6 @@ pub(super) async fn link_all(
     json: bool,
     rho: Option<&str>,
 ) -> anyhow::Result<()> {
-    need(client, DaemonFeature::JoinOnce, "link with every machine")?;
     let (machine, already_linked) = link_via(client, target, rho).await?;
     let this = link::this_name(client);
     if !json {

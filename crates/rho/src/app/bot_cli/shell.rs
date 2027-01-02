@@ -15,7 +15,7 @@ pub(super) async fn set(
     channel
         .shell_access
         .with_context(|| format!("the Rho that runs is older than this one; {RESTART}"))?;
-    let bot = client.id.clone().context(RESTART)?;
+    let bot = client.id.clone();
     let mut params = BotChannelShellAccessParams::new(bot, &channel.id);
     params.allowed = Some(allowed);
     let answer = client

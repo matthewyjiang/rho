@@ -11,9 +11,9 @@ use std::{
 
 use anyhow::Context as _;
 use rho_protocol::{
-    methods, Client, DaemonFeature, SessionId, SessionListParams, WorktreeContents,
-    WorktreeDeleteOutcome, WorktreeDeleteParams, WorktreeDeletion, WorktreeFolder, WorktreeHead,
-    WorktreeInFolderLoss, WorktreeListParams, WorktreeLoss, WorktreeRefusal, WorktreeToDelete,
+    methods, Client, SessionId, SessionListParams, WorktreeContents, WorktreeDeleteOutcome,
+    WorktreeDeleteParams, WorktreeDeletion, WorktreeFolder, WorktreeHead, WorktreeInFolderLoss,
+    WorktreeListParams, WorktreeLoss, WorktreeRefusal, WorktreeToDelete,
 };
 
 use super::{super::confirm, human_bytes};
@@ -39,12 +39,6 @@ pub(super) async fn run(asked: &[String], yes: bool) -> anyhow::Result<()> {
     let connection =
         daemon_connect::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
     let client = connection.client;
-    anyhow::ensure!(
-        client
-            .daemon_features()
-            .contains(&DaemonFeature::WorktreeDelete),
-        "the rho daemon is older than this rho and can't delete worktrees; run `rho daemon restart` once its jobs finish, then try again"
-    );
     let cwd = std::env::current_dir().ok();
     let mut list = WorktreeListParams::new(/*measure*/ false);
     let names = asked.iter().filter_map(|asked| {
