@@ -120,7 +120,7 @@ async fn openrouter_posts_reasoning_to_chat_completions() {
         crate::reqwest_client(),
         "openrouter",
         "anthropic/claude-sonnet-4".into(),
-        OpenAiCompatibleDialect::OpenRouter,
+        builtin_dialect("openrouter"),
         CompatibleAuth::ApiKey("openrouter-secret".into()),
         api_base,
     );
@@ -267,7 +267,7 @@ fn chat_reasoning_replay_field_follows_dialect() {
             "reasoning_content",
         ),
         (
-            OpenAiCompatibleDialect::OpenRouter,
+            builtin_dialect("openrouter"),
             "reasoning",
             "reasoning_content",
         ),
@@ -451,8 +451,7 @@ fn moonshot_exact_metadata_drives_top_level_reasoning_effort() {
 
 #[test]
 fn openrouter_omits_reasoning_for_non_configurable_models() {
-    let profile =
-        reasoning::DialectReasoning::OpenRouter(reasoning::EffortProfile::not_configurable());
+    let profile = reasoning::DialectReasoning::Object(reasoning::EffortProfile::not_configurable());
     let decision = profile.resolve("fixed-model", crate::reasoning::ReasoningLevel::High);
 
     assert!(decision.reasoning.is_none());
@@ -637,7 +636,6 @@ fn request_body(
         OpenAiCompatibleDialect::Custom => "composer",
         OpenAiCompatibleDialect::Declared { .. } => "declared",
         OpenAiCompatibleDialect::Moonshot => "moonshot",
-        OpenAiCompatibleDialect::OpenRouter => "openrouter",
         OpenAiCompatibleDialect::KimiCode => "kimi-code",
         OpenAiCompatibleDialect::Mistral => "mistral",
     };

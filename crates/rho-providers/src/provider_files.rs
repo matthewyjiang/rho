@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::{
-    provider_table::IN_RUST, AuthMode, CatalogConstruction, CatalogLookupMode,
+    provider_table::IN_RUST, AuthMode, BrowserKeyLogin, CatalogConstruction, CatalogLookupMode,
     CatalogReasoningPolicy, ModelIdCodec, OpenAiCompatibleApi, ProviderAuthKind,
     ProviderDescriptor, ProviderModelRefreshKind, ProviderModelSource, ProviderRuntime,
 };
@@ -16,6 +16,10 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[
     ("minimax.star", include_str!("../providers/minimax.star")),
+    (
+        "openrouter.star",
+        include_str!("../providers/openrouter.star"),
+    ),
     ("poolside.star", include_str!("../providers/poolside.star")),
     (
         "qwen-token-plan.star",
@@ -58,6 +62,30 @@ pub(crate) fn accepts_gzip(url: &str) -> bool {
 /// The levels a provider offers, and the request fields each one adds.
 pub(crate) type ThinkingLevels = BTreeMap<ReasoningLevel, Map<String, Value>>;
 
+/// What replaces the catalog's levels and a plain `reasoning_effort`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeclaredThinking {
+    Levels(&'static ThinkingLevels),
+    Effort(&'static Effort),
+}
+
+/// Where the level goes in a request, for levels that models.dev lists.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Effort {
+    pub(crate) field: EffortField,
+    /// Every thinking model also takes `none`, listed or not.
+    off_as_none: bool,
+    /// A model that models.dev doesn't know gets the level as chosen.
+    pub(crate) send_unknown: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub(crate) enum EffortField {
+    #[serde(rename = "reasoning.effort")]
+    ReasoningObject,
+}
+
 /// A file's `extension(...)`.
 #[derive(Deserialize)]
 struct Extension {
@@ -85,10 +113,14 @@ struct Declared {
     catalog: String,
     /// Starts every model id in a request, and is left out everywhere else.
     model_prefix: Option<String>,
+    /// Model ids are `maker/model`, each part as models.dev names it.
+    #[serde(default)]
+    models_by_maker: bool,
     default_model: Option<String>,
     logins: Vec<Login>,
     /// Without it, models.dev says which levels each model has.
     thinking: Option<ThinkingLevels>,
+    effort: Option<Effort>,
     #[serde(default)]
     tool_calls: ToolCalls,
     /// For `system-one`: the largest state, in Rho's estimated tokens.
@@ -118,7 +150,15 @@ enum ToolCalls {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Login {
-    ApiKey { env: String },
+    ApiKey {
+        env: String,
+    },
+    /// A sign-in page that gives out an API key.
+    BrowserKey {
+        env: String,
+        authorize: String,
+        exchange: String,
+    },
 }
 
 impl Declared {
@@ -135,7 +175,32 @@ impl Declared {
                         env_var: env,
                         account: format!("provider:{id}:api-key").leak(),
                         entry_label: label,
-                        missing_message: format!("missing {label}; run /login {id} in the TUI or set {env} as a CI/dev override").leak(),
+                        missing_message: missing(label, id, env),
+                    },
+                }
+            }
+            Login::BrowserKey {
+                env,
+                authorize,
+                exchange,
+            } => {
+                let login_id = format!("{id}-oauth").leak();
+                AuthMode {
+                    id: login_id,
+                    login_label: format!("{name} OAuth").leak(),
+                    auth_kind: ProviderAuthKind::BrowserKey {
+                        env_var: env,
+                        account: format!("provider:{id}:oauth-key").leak(),
+                        missing_message: missing(
+                            &format!("{name} OAuth credentials"),
+                            login_id,
+                            env,
+                        ),
+                        login: Box::leak(Box::new(BrowserKeyLogin {
+                            provider_label: name,
+                            authorize_url: authorize,
+                            exchange_url: exchange,
+                        })),
                     },
                 }
             }
@@ -152,7 +217,8 @@ impl Declared {
             // Its models answer questions and are listed apart from chat.
             Format::SystemOne => (None, OpenAiCompatibleApi::ChatCompletions),
         };
-        let thinking = self.thinking.as_ref();
+        let levels = self.thinking.as_ref().map(DeclaredThinking::Levels);
+        let thinking = levels.or(self.effort.map(DeclaredThinking::Effort));
         let runtime = match self.format {
             Format::SystemOne => ProviderRuntime::SystemOne {
                 default_api_base: &self.url,
@@ -180,21 +246,30 @@ impl Declared {
                 None => ProviderModelSource::StaticCatalog,
             },
             model_refresh,
-            model_id_codec: self
-                .model_prefix
-                .as_deref()
-                .map_or(ModelIdCodec::Plain, ModelIdCodec::Prefixed),
+            model_id_codec: match &self.model_prefix {
+                Some(prefix) => ModelIdCodec::Prefixed(prefix),
+                None if self.models_by_maker => ModelIdCodec::ByMaker,
+                None => ModelIdCodec::Plain,
+            },
             metadata_upstream: &self.catalog,
             catalog_lookup: CatalogLookupMode::Slug,
             bound_endpoint: None,
             openai_compatible_api,
-            catalog_reasoning: thinking.map_or(
-                CatalogReasoningPolicy::ExactAdvertised,
-                CatalogReasoningPolicy::Levels,
-            ),
+            catalog_reasoning: match thinking {
+                Some(DeclaredThinking::Levels(levels)) => CatalogReasoningPolicy::Levels(levels),
+                Some(DeclaredThinking::Effort(effort)) if effort.off_as_none => {
+                    CatalogReasoningPolicy::OffAsNone
+                }
+                _ => CatalogReasoningPolicy::ExactAdvertised,
+            },
             default_model: self.default_model.as_deref(),
         }
     }
+}
+
+fn missing(what: &str, login: &str, env: &str) -> &'static str {
+    format!("missing {what}; run /login {login} in the TUI or set {env} as a CI/dev override")
+        .leak()
 }
 
 #[cfg(test)]

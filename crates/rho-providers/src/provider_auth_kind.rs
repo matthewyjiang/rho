@@ -1,6 +1,6 @@
 //! Credential acquisition for one provider auth mode.
 
-use super::BearerCredentialAcquisition;
+use super::BrowserKeyLogin;
 
 /// How one auth mode of a provider gets its credential.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,11 +28,12 @@ pub enum ProviderAuthKind {
         account: &'static str,
         missing_message: &'static str,
     },
-    BearerCredential {
+    /// An API key that a sign-in page gives out.
+    BrowserKey {
         env_var: &'static str,
         account: &'static str,
         missing_message: &'static str,
-        acquisition: BearerCredentialAcquisition,
+        login: &'static BrowserKeyLogin,
     },
     KimiOAuth {
         env_var: &'static str,
@@ -84,7 +85,7 @@ impl ProviderAuthKind {
             Self::CodexOAuth { .. }
             | Self::GithubCopilotDevice { .. }
             | Self::XaiOAuth { .. }
-            | Self::BearerCredential { .. }
+            | Self::BrowserKey { .. }
             | Self::KimiOAuth { .. }
             | Self::MetaOAuth { .. }
             | Self::OllamaDeviceKey { .. } => AuthStanding::SignedIn,
@@ -103,7 +104,7 @@ impl ProviderAuthKind {
             | Self::CodexOAuth { env_var, .. }
             | Self::GithubCopilotDevice { env_var, .. }
             | Self::XaiOAuth { env_var, .. }
-            | Self::BearerCredential { env_var, .. }
+            | Self::BrowserKey { env_var, .. }
             | Self::KimiOAuth { env_var, .. }
             | Self::MetaOAuth { env_var, .. } => Some(env_var),
         }
@@ -119,7 +120,7 @@ impl ProviderAuthKind {
             | Self::CodexOAuth { account, .. }
             | Self::GithubCopilotDevice { account, .. }
             | Self::XaiOAuth { account, .. }
-            | Self::BearerCredential { account, .. }
+            | Self::BrowserKey { account, .. }
             | Self::KimiOAuth { account, .. }
             | Self::MetaOAuth { account, .. } => Some(account),
         }
@@ -145,7 +146,7 @@ impl ProviderAuthKind {
             | Self::XaiOAuth {
                 missing_message, ..
             }
-            | Self::BearerCredential {
+            | Self::BrowserKey {
                 missing_message, ..
             }
             | Self::KimiOAuth {

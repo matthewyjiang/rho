@@ -1,7 +1,6 @@
 use super::*;
 use crate::credentials::{
-    save_github_copilot_tokens, save_openrouter_oauth_key, save_provider_api_key,
-    GitHubCopilotTokens, MemoryCredentialStore,
+    save_github_copilot_tokens, save_provider_api_key, GitHubCopilotTokens, MemoryCredentialStore,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -442,7 +441,9 @@ async fn legacy_openrouter_refresh_writes_canonical_provider_models() {
     set_provider_models_cache_dir_for_tests(Some(cache.path().to_path_buf()));
     let _cache_dir_reset = CacheDirReset;
     let store = MemoryCredentialStore::default();
-    save_openrouter_oauth_key(&store, "oauth-secret").unwrap();
+    store
+        .set_secret("provider:openrouter:oauth-key", "oauth-secret")
+        .unwrap();
 
     let refresh = refresh_provider_models_with_store(
         "openrouter-oauth",

@@ -4,7 +4,7 @@ use crate::{
         ReasoningRequestSource,
     },
     protocol::openai_chat::{HiddenReasoningRisk, OpenAiReasoning, OpenAiThinking},
-    provider::{ThinkingLevels, UnknownEffortPolicy},
+    provider::{DeclaredThinking, EffortField, ThinkingLevels, UnknownEffortPolicy},
     reasoning::ReasoningLevel,
 };
 
@@ -48,7 +48,8 @@ pub(super) enum DialectReasoning {
     Standard(EffortProfile),
     /// The level picks the request fields a provider file lists for it.
     Declared(&'static ThinkingLevels),
-    OpenRouter(EffortProfile),
+    /// Catalog-driven effort inside a `reasoning` object.
+    Object(EffortProfile),
     Moonshot(MoonshotReasoningProfile),
     KimiCode(KimiReasoningProfile),
 }
@@ -62,17 +63,25 @@ impl DialectReasoning {
         let metadata = || crate::model::models_dev::current_model_metadata(provider, model);
         match dialect {
             OpenAiCompatibleDialect::Declared {
-                thinking: Some(levels),
+                thinking: Some(DeclaredThinking::Levels(levels)),
                 ..
             } => Self::Declared(levels),
+            OpenAiCompatibleDialect::Declared {
+                thinking: Some(DeclaredThinking::Effort(effort)),
+                ..
+            } => {
+                let EffortField::ReasoningObject = effort.field;
+                Self::Object(if effort.send_unknown {
+                    EffortProfile::send_when_unknown(metadata())
+                } else {
+                    EffortProfile::omit_when_unknown(metadata())
+                })
+            }
             OpenAiCompatibleDialect::Standard
             | OpenAiCompatibleDialect::Custom
             | OpenAiCompatibleDialect::Declared { .. }
             | OpenAiCompatibleDialect::Mistral => {
                 Self::Standard(standard_effort_profile(provider, metadata()))
-            }
-            OpenAiCompatibleDialect::OpenRouter => {
-                Self::OpenRouter(EffortProfile::send_when_unknown(metadata()))
             }
             OpenAiCompatibleDialect::Moonshot => {
                 Self::Moonshot(MoonshotReasoningProfile::from_metadata(model, metadata()))
@@ -104,7 +113,7 @@ impl DialectReasoning {
                     ..Default::default()
                 }
             }
-            Self::OpenRouter(profile) => {
+            Self::Object(profile) => {
                 let resolved = profile.resolve(reasoning);
                 ReasoningDecision {
                     reasoning: match resolved {

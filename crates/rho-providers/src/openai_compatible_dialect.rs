@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use crate::{
     protocol::openai_chat::{ChatReasoningReplay, ChatToolCallPolicy, OpenAiMessage, OpenAiTool},
-    provider::ThinkingLevels,
+    provider::DeclaredThinking,
 };
 
 #[path = "mistral_history.rs"]
@@ -21,9 +21,8 @@ pub enum OpenAiCompatibleDialect {
     Declared {
         lenient_tool_calls: bool,
         /// Replaces the catalog's levels and `reasoning_effort`.
-        thinking: Option<&'static ThinkingLevels>,
+        thinking: Option<DeclaredThinking>,
     },
-    OpenRouter,
     Moonshot,
     KimiCode,
     /// Mistral La Plateforme. It rejects undeclared request fields and carries
@@ -42,7 +41,6 @@ impl OpenAiCompatibleDialect {
             } => ChatToolCallPolicy::Lenient,
             Self::Standard
             | Self::Declared { .. }
-            | Self::OpenRouter
             | Self::Moonshot
             | Self::KimiCode
             | Self::Mistral => ChatToolCallPolicy::Strict,
@@ -60,7 +58,6 @@ impl OpenAiCompatibleDialect {
             Self::Custom => false,
             Self::Standard
             | Self::Declared { .. }
-            | Self::OpenRouter
             | Self::Moonshot
             | Self::KimiCode
             | Self::Mistral => true,
@@ -77,7 +74,6 @@ impl OpenAiCompatibleDialect {
             Self::Custom => ChatReasoningReplay::AsStreamed,
             Self::Standard
             | Self::Declared { .. }
-            | Self::OpenRouter
             | Self::Moonshot
             | Self::KimiCode
             | Self::Mistral => ChatReasoningReplay::ReasoningContent,
@@ -91,7 +87,6 @@ impl OpenAiCompatibleDialect {
             Self::Standard
             | Self::Custom
             | Self::Declared { .. }
-            | Self::OpenRouter
             | Self::Moonshot
             | Self::KimiCode => {}
         }
@@ -99,11 +94,7 @@ impl OpenAiCompatibleDialect {
 
     pub(crate) fn normalize_tool(self, mut tool: OpenAiTool<'_>) -> OpenAiTool<'_> {
         match self {
-            Self::Standard
-            | Self::Custom
-            | Self::Declared { .. }
-            | Self::OpenRouter
-            | Self::Mistral => tool,
+            Self::Standard | Self::Custom | Self::Declared { .. } | Self::Mistral => tool,
             Self::Moonshot | Self::KimiCode => {
                 normalize_moonshot_parameters(tool.function.parameters.to_mut());
                 tool

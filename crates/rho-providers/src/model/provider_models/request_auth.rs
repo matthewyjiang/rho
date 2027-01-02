@@ -32,7 +32,7 @@ pub(super) async fn load(
         ProviderAuthKind::ApiKey { .. } => Ok(ModelRequestAuth::Bearer(
             crate::auth::provider_credentials::load_api_key_for_mode(mode.auth_kind, store)?,
         )),
-        ProviderAuthKind::BearerCredential {
+        ProviderAuthKind::BrowserKey {
             env_var,
             account,
             missing_message,

@@ -342,15 +342,6 @@ pub fn save_provider_api_key(
     store.set_secret(account, key)
 }
 
-pub fn save_openrouter_oauth_key(store: &dyn CredentialStore, key: &str) -> CredentialResult<()> {
-    if key.trim().is_empty() {
-        return Err(CredentialError::InvalidData(
-            "OpenRouter OAuth key cannot be empty".into(),
-        ));
-    }
-    store.set_secret(provider::OPENROUTER_OAUTH_KEY_ACCOUNT, key)
-}
-
 pub fn delete_provider_credentials(
     store: &dyn CredentialStore,
     provider: &str,
@@ -720,10 +711,11 @@ fn auth_mode_has_credentials(
 ) -> CredentialResult<bool> {
     match auth_kind {
         ProviderAuthKind::None => Ok(true),
-        ProviderAuthKind::ApiKey { account, .. }
-        | ProviderAuthKind::BearerCredential { account, .. } => Ok(store
-            .get_secret(account)?
-            .is_some_and(|key| !key.trim().is_empty())),
+        ProviderAuthKind::ApiKey { account, .. } | ProviderAuthKind::BrowserKey { account, .. } => {
+            Ok(store
+                .get_secret(account)?
+                .is_some_and(|key| !key.trim().is_empty()))
+        }
         ProviderAuthKind::CodexOAuth { .. } => {
             Ok(load_codex_tokens(store)?.is_some_and(|tokens| {
                 credential_value_is_usable(&tokens.access_token)

@@ -158,7 +158,7 @@ fn credentials(auth: AuthMode) -> Arc<MemoryCredentialStore> {
     let token = format!("<{}>", auth.id);
     use ProviderAuthKind as Kind;
     let saved = match auth.auth_kind {
-        Kind::ApiKey { .. } | Kind::BearerCredential { .. } => Some(token),
+        Kind::ApiKey { .. } | Kind::BrowserKey { .. } => Some(token),
         Kind::CodexOAuth { .. } => Some(json!({"access_token": token, "account_id": "account"}).to_string()),
         Kind::GithubCopilotDevice { .. } => Some(json!({
             "github_access_token": "<github>", "copilot_token": token,

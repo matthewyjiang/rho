@@ -1,6 +1,7 @@
 pub mod aws_cli;
 pub mod aws_login;
 pub mod browser;
+mod browser_key;
 pub mod codex_oauth;
 pub mod credential_command;
 mod device_code;
@@ -15,7 +16,6 @@ pub(crate) mod loopback;
 pub mod meta_oauth;
 pub mod meta_token;
 pub mod ollama_device;
-pub mod openrouter_oauth;
 pub mod provider_credentials;
 pub(crate) mod renewal;
 pub use renewal::{finish_renewals, set_renewal_process_kind, RENEWAL_TIMEOUT};
