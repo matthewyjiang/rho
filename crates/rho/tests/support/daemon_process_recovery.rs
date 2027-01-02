@@ -260,7 +260,7 @@ async fn serve_before_reopening_processes_and_stop_during_grace() {
     daemon.kill().unwrap();
     daemon.wait().unwrap();
 
-    let dir = sandbox.isolated.rho_home().join("process-v1");
+    let dir = sandbox.isolated.rho_home().join("state/process-v1");
     let silent = uuid::Uuid::new_v4();
     // macOS test homes can exceed sockaddr_un even before the UUID.
     let short = tempfile::tempdir_in("/tmp").unwrap();
@@ -351,7 +351,7 @@ async fn a_delete_ends_the_command_of_a_session_nobody_opened() {
     }
     sandbox
         .poll_until("the command, both helpers and receipts to go", async || {
-            let left = fs::read_dir(home.join("process-v1")).unwrap().count();
+            let left = fs::read_dir(home.join("state/process-v1")).unwrap().count();
             (left == 0 && !running(pids.0[0])).then_some(())
         })
         .await;

@@ -26,8 +26,31 @@ pub(super) static ON_OPEN: Mutex<Option<(PathBuf, OnOpen)>> = Mutex::new(None);
 #[cfg(test)]
 type OnOpen = std::sync::Arc<dyn Fn() + Send + Sync>;
 
+/// Where helpers keep their files in `home`.
+pub(super) fn place(home: &Path) -> PathBuf {
+    home.join("state/process-v1")
+}
+
+/// Where a Rho before 4.0 kept them. A helper can't be moved: it holds the
+/// path until its process ends.
+fn old_place(home: &Path) -> PathBuf {
+    home.join("process-v1")
+}
+
 impl Directory {
-    pub(super) fn open(home: &Path) -> io::Result<Self> {
+    /// The directory that holds the receipt `id`, or the one it will be in.
+    pub(super) fn of(home: &Path, id: &str) -> io::Result<Self> {
+        match Self::open(home, &old_place(home)) {
+            Ok(old) if old.socket(id)?.with_extension("json").exists() => Ok(old),
+            _ => Self::open(home, &place(home)),
+        }
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(unused_variables, reason = "a test's hook needs `home`")
+    )]
+    fn open(home: &Path, path: &Path) -> io::Result<Self> {
         #[cfg(test)]
         {
             let hook = ON_OPEN.lock().unwrap().clone();
@@ -35,12 +58,13 @@ impl Directory {
                 hook();
             }
         }
-        let path = rho_other_agents::paths::state_path(home, "process-v1");
         let file = File::options()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-            .open(&path)?;
+            .open(path)?;
         private(&file)?;
+        #[cfg(not(target_os = "linux"))]
+        let path = path.to_owned();
         #[cfg(target_os = "linux")]
         let path = {
             use std::os::fd::AsRawFd;
@@ -91,11 +115,19 @@ pub struct Inventory(Mutex<HashMap<SessionId, HashSet<String>>>);
 
 impl Inventory {
     pub fn scan(home: &Path) -> io::Result<Self> {
-        let dir = match Directory::open(home) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
-            other => other?,
-        };
+        // Gone once the last process an older Rho started is done.
+        let _ = fs::remove_dir(old_place(home));
         let inventory = Self::default();
+        for place in [old_place(home), place(home)] {
+            match Directory::open(home, &place) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                other => inventory.add(&other?)?,
+            }
+        }
+        Ok(inventory)
+    }
+
+    fn add(&self, dir: &Directory) -> io::Result<()> {
         for entry in fs::read_dir(&dir.path)? {
             let name = entry?.file_name();
             let Some(stem) = name.to_str().and_then(|s| s.strip_suffix(".json")) else {
@@ -109,7 +141,7 @@ impl Inventory {
             }
             match dir.read(&id.to_string()) {
                 Ok(receipt) => match SessionId::from_string(receipt.session) {
-                    Ok(session) => inventory.track(&session, &receipt.id),
+                    Ok(session) => self.track(&session, &receipt.id),
                     Err(_) => {
                         tracing::warn!(target: "rho_coding_agent::tools::process::helper::receipts", %id, "invalid session in process receipt")
                     }
@@ -119,7 +151,7 @@ impl Inventory {
                 }
             }
         }
-        Ok(inventory)
+        Ok(())
     }
 
     pub fn track(&self, session: &SessionId, id: &str) {
@@ -139,10 +171,9 @@ impl Inventory {
         let Some(ids) = self.0.lock().unwrap().get(session).cloned() else {
             return Ok(Vec::new());
         };
-        let dir = Directory::open(home)?;
         Ok(ids
             .into_iter()
-            .filter_map(|id| match dir.read(&id) {
+            .filter_map(|id| match Directory::of(home, &id).and_then(|dir| dir.read(&id)) {
                 Ok(receipt) if receipt.session == session.as_str() => Some(receipt),
                 Ok(_) => None,
                 Err(error) => {
@@ -155,7 +186,7 @@ impl Inventory {
 
     pub fn retire(&self, home: &Path, session: &SessionId, id: &str) -> io::Result<()> {
         let remove = || {
-            let dir = Directory::open(home)?;
+            let dir = Directory::of(home, id)?;
             if dir.read(id)?.session != session.as_str() {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }

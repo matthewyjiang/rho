@@ -237,7 +237,7 @@ impl Client {
     async fn receipt(&self) -> io::Result<Receipt> {
         let (home, session, id) = (self.home.clone(), self.session.clone(), self.id.clone());
         on_disk(move || {
-            let receipt = Directory::open(&home)?.read(&id)?;
+            let receipt = Directory::of(&home, &id)?.read(&id)?;
             if receipt.session != session.as_str() {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
@@ -265,7 +265,7 @@ impl Client {
         }
         let (home, id) = (self.home.clone(), self.id.clone());
         let open = on_disk(move || {
-            let dir = Directory::open(&home)?;
+            let dir = Directory::of(&home, &id)?;
             let socket = dir.socket(&id)?;
             let meta = socket.symlink_metadata()?;
             if !meta.file_type().is_socket() || meta.uid() != rho_local_ipc::current_uid() {
