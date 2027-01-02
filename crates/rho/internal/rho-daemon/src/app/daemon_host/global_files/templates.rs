@@ -13,6 +13,7 @@ use rho_protocol::{
     PromptTemplatesFileSetParams, PromptTemplatesFileSetResponse, PromptTemplatesListResponse,
     RpcError,
 };
+use rho_providers::file_lock::FileLock;
 
 use super::super::text_file::{self, invalid, unreadable};
 use rho_atomic_file::{
@@ -20,7 +21,7 @@ use rho_atomic_file::{
     replace_regular_if_unchanged, ReplacedAccess, Replacement,
 };
 use rho_sessions::{
-    edit_lock::{acquire_edit_lock, EditFileLock},
+    edit_lock::acquire_edit_lock,
     prompt_templates::{
         file_template_name, validate_entry, Contents, Definition, Definitions, Origin,
         PromptTemplates, Standing,
@@ -196,7 +197,7 @@ impl FileName {
 }
 
 /// Takes the folder's lock, beside it.
-fn lock(folder: &Path) -> Result<EditFileLock, RpcError> {
+fn lock(folder: &Path) -> Result<FileLock, RpcError> {
     acquire_edit_lock(folder).map_err(|error| text_file::not_locked(folder, &error))
 }
 

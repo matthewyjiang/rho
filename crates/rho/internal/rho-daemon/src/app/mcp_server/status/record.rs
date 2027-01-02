@@ -12,10 +12,11 @@ use std::{
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use anyhow::Context;
-use fs2::FileExt;
+use rho_providers::file_lock::FileLock;
 use serde::{Deserialize, Serialize};
 
 use rho_atomic_file::{write_bytes_atomically_with_durability, WriteDurability};
@@ -52,7 +53,7 @@ pub(crate) struct Registration {
     record: PathBuf,
     lock_path: PathBuf,
     /// Held, which tells readers the server runs.
-    _lock: File,
+    _lock: FileLock,
 }
 
 impl Registration {
@@ -65,10 +66,8 @@ impl Registration {
             .with_context(|| format!("could not create {}", servers.display()))?;
         sweep(&servers);
         let lock_path = servers.join(format!("{id}.{LOCK}"));
-        let lock = open_lock(&lock_path)?;
-        if !try_lock(&lock).with_context(|| format!("could not lock {}", lock_path.display()))? {
-            anyhow::bail!("{} is locked by another server", lock_path.display());
-        }
+        let lock = FileLock::try_acquire(open_lock(&lock_path)?)
+            .with_context(|| format!("could not lock {}", lock_path.display()))?;
         let path = servers.join(format!("{id}.{RECORD}"));
         let mut contents = serde_json::to_vec_pretty(record)?;
         contents.push(b'\n');
@@ -144,8 +143,13 @@ fn runs(lock_path: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
-    // Taken, it is let go of as `lock` drops.
-    Ok(!try_lock(&lock)?)
+    // Tried once, as a server that runs would make each look wait. Taken,
+    // it is let go of at once.
+    match FileLock::acquire_with_retry(lock, /*attempts*/ 0, Duration::ZERO) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 /// The record at `path`; `None`, logged, when it cannot be read.
@@ -191,20 +195,6 @@ fn open_lock(path: &Path) -> anyhow::Result<File> {
         .truncate(false)
         .open(path)
         .with_context(|| format!("could not open {}", path.display()))
-}
-
-/// Takes `file`'s exclusive lock if nothing holds it: whether it did.
-fn try_lock(file: &File) -> io::Result<bool> {
-    match FileExt::try_lock_exclusive(file) {
-        Ok(()) => Ok(true),
-        Err(error)
-            if error.kind() == io::ErrorKind::WouldBlock
-                || error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
-        {
-            Ok(false)
-        }
-        Err(error) => Err(error),
-    }
 }
 
 #[cfg(test)]

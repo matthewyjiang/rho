@@ -2,6 +2,7 @@
 
 use anyhow::Context;
 use rho_protocol::ErrorCode;
+use rho_providers::file_lock::FileLock;
 use rho_providers::{
     auth::login_dispatch::ProviderAuthentication,
     model::catalog::{self, LoginTarget},
@@ -82,7 +83,7 @@ impl ProxyLogin {
         Ok(!key.is_empty() || self.blank == Blank::Unreadable)
     }
 
-    pub fn lock(repository: &ConfigRepository) -> anyhow::Result<crate::edit_lock::EditFileLock> {
+    pub fn lock(repository: &ConfigRepository) -> anyhow::Result<FileLock> {
         let path = repository
             .configured_path()?
             .with_file_name(".cliproxyapi-login.lock");
@@ -97,7 +98,7 @@ impl ProxyLogin {
         repository: &ConfigRepository,
         key: &str,
         daemon_store: &rho_protocol::CredentialStoreStatus,
-    ) -> anyhow::Result<(LoginTarget, crate::edit_lock::EditFileLock)> {
+    ) -> anyhow::Result<(LoginTarget, FileLock)> {
         let lock = Self::lock(repository)?;
         let mut target = self.target.clone();
         if key.is_empty() {

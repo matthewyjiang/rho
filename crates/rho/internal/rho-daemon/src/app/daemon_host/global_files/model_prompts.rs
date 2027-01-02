@@ -12,12 +12,12 @@ use rho_protocol::{
     ModelPromptsFileDeleteParams, ModelPromptsFileDeleteResponse, ModelPromptsFileSetParams,
     ModelPromptsFileSetResponse, ModelPromptsListResponse, RpcError,
 };
+use rho_providers::file_lock::FileLock;
 use serde::Deserialize;
 
 use super::super::text_file::{self, invalid, shown};
 use rho_atomic_file::link_destination;
 use rho_sessions::{
-    edit_lock::EditFileLock,
     frontmatter,
     prompt::{
         model_prompt_edit::{available_path, compose, lock_catalog},
@@ -261,7 +261,7 @@ fn read(home: &Path) -> Result<ModelPromptCatalog, RpcError> {
     ModelPromptCatalog::read(home).map_err(internal)
 }
 
-fn lock(folder: &Path) -> Result<EditFileLock, RpcError> {
+fn lock(folder: &Path) -> Result<FileLock, RpcError> {
     lock_catalog(folder).map_err(|error| text_file::not_locked(folder, &error))
 }
 

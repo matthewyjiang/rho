@@ -1,12 +1,13 @@
-use std::{fs::File, time::Duration};
+use std::{fs::File, io::ErrorKind, time::Duration};
 
-use super::{is_lock_busy, FileLock};
+use super::FileLock;
 
-// Covers: a bounded acquire gives up with the busy error while another handle
-// holds the lock, then succeeds once that holder is dropped.
+// Covers: a lock is refused as busy while someone holds it, alone or shared,
+// and is free once that holder drops it, also while a child that is just
+// starting still shares the open file
 // Owner: file lock
 #[test]
-fn bounded_acquire_reports_busy_until_the_holder_releases() {
+fn a_lock_is_busy_until_its_holder_drops_it() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("state.lock");
     let open = || {
@@ -19,12 +20,20 @@ fn bounded_acquire_reports_busy_until_the_holder_releases() {
             .unwrap()
     };
 
-    let holder = FileLock::acquire(open()).unwrap();
-    let Err(busy) = FileLock::acquire_with_retry(open(), 2, Duration::ZERO) else {
-        panic!("a second handle must not take a held lock");
-    };
-    assert!(is_lock_busy(&busy), "{busy}");
+    for hold in [FileLock::acquire, FileLock::acquire_shared] {
+        let file = open();
+        // What the child has between its fork and its own program.
+        let inherited = file.try_clone().unwrap();
+        let holder = hold(file).unwrap();
+        for refused in [
+            FileLock::try_acquire(open()),
+            FileLock::acquire_with_retry(open(), /*attempts*/ 2, Duration::ZERO),
+        ] {
+            assert_eq!(refused.unwrap_err().kind(), ErrorKind::WouldBlock);
+        }
 
-    drop(holder);
-    assert!(FileLock::acquire_with_retry(open(), 0, Duration::ZERO).is_ok());
+        drop(holder);
+        FileLock::acquire_with_retry(open(), /*attempts*/ 0, Duration::ZERO).unwrap();
+        drop(inherited);
+    }
 }

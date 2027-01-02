@@ -10,6 +10,7 @@ use rho_protocol::{
     ConfigRevision, ErrorCode, RpcError, SkillFolder, SkillsDeleteParams, SkillsDeleteResponse,
     SkillsFileSetParams, SkillsFileSetResponse,
 };
+use rho_providers::file_lock::FileLock;
 
 use super::{
     super::text_file::{self, invalid, unreadable},
@@ -18,7 +19,7 @@ use super::{
 };
 use rho_atomic_file::{replace_regular_if_unchanged, ReplacedAccess};
 use rho_sessions::{
-    edit_lock::{acquire_edit_lock, EditFileLock},
+    edit_lock::acquire_edit_lock,
     skills::{entry_names, parse_skill, validate_name, SkillSource, UserFolder, SKILL_FILE},
 };
 
@@ -330,7 +331,7 @@ fn existing(root: &Path, name: &str) -> Result<PathBuf, RpcError> {
 }
 
 /// Takes the lock of both user folders, beside the first.
-fn lock(home: &Path) -> Result<EditFileLock, RpcError> {
+fn lock(home: &Path) -> Result<FileLock, RpcError> {
     let folder = UserFolder::Rho.path(home);
     acquire_edit_lock(&folder).map_err(|error| text_file::not_locked(&folder, &error))
 }

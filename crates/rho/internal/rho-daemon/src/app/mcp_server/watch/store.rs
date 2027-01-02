@@ -16,15 +16,15 @@
 
 use std::{
     collections::BTreeMap,
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io,
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
 };
 
 use anyhow::Context;
-use fs2::FileExt;
 use rho_protocol::SessionId;
+use rho_providers::file_lock::FileLock;
 use serde::{Deserialize, Serialize};
 
 use crate::app::session_control::NewsKey;
@@ -125,7 +125,7 @@ impl WatchStore {
 
     /// Takes the store's lock for as long as the file is held, creating
     /// the private directory first; `None` while another server holds it.
-    pub(crate) fn lock(&self) -> anyhow::Result<Option<File>> {
+    pub(crate) fn lock(&self) -> anyhow::Result<Option<FileLock>> {
         rho_atomic_file::create_private_dir(&self.dir)
             .with_context(|| format!("could not create {}", self.dir.display()))?;
         let path = self.lock_path();
@@ -136,14 +136,9 @@ impl WatchStore {
             .truncate(false)
             .open(&path)
             .with_context(|| format!("could not open {}", path.display()))?;
-        match FileExt::try_lock_exclusive(&file) {
-            Ok(()) => Ok(Some(file)),
-            Err(error)
-                if error.kind() == io::ErrorKind::WouldBlock
-                    || error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
-            {
-                Ok(None)
-            }
+        match FileLock::try_acquire(file) {
+            Ok(lock) => Ok(Some(lock)),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
             Err(error) => Err(error).with_context(|| format!("could not lock {}", path.display())),
         }
     }
