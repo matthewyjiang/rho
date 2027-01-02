@@ -132,7 +132,10 @@ pub const CHANNEL_NOTE: &str =
 /// Says of a session that works in `workspace` whose text it holds, when
 /// that is not the person's.
 fn note_of(root: &Path, workspace: &str) -> Option<&'static str> {
-    let place = bot_place(Path::new(workspace), root.parent()?)?;
+    let place = bot_place(
+        Path::new(workspace),
+        rho_other_agents::paths::home_of(root)?,
+    )?;
     matches!(place, BotPlace::Channel(_)).then_some(CHANNEL_NOTE)
 }
 

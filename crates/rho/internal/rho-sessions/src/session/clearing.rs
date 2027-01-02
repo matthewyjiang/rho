@@ -351,7 +351,7 @@ fn with_index<T>(
 /// The databases that hold sessions' text, those that are there, the largest
 /// last.
 fn databases(root: &Path) -> Vec<PathBuf> {
-    let drafts = root.parent().map(drafts_database_path);
+    let drafts = rho_other_agents::paths::home_of(root).map(drafts_database_path);
     drafts
         .into_iter()
         .chain([

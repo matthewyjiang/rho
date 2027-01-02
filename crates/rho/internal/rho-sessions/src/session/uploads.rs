@@ -50,6 +50,12 @@ pub fn validate_component(name: &str) -> std::io::Result<()> {
 }
 
 const ROOT: &str = "uploads";
+
+/// The folder of `home` that holds [`ROOT`].
+fn above_root(home: &Path) -> PathBuf {
+    let root = rho_other_agents::paths::state_path(home, ROOT);
+    root.parent().unwrap_or(home).to_owned()
+}
 const DISCARD_STAGE: &str = ".discarding-";
 const PART: &str = ".part-";
 
@@ -66,7 +72,7 @@ impl Owner {
     }
 
     pub fn path(&self, home: &Path) -> PathBuf {
-        rho_other_agents::paths::without_verbatim_prefix(home.to_owned())
+        rho_other_agents::paths::without_verbatim_prefix(above_root(home))
             .join(ROOT)
             .join(&self.0)
     }
@@ -76,7 +82,7 @@ impl Owner {
     }
 
     pub fn directory(&self, home: &Path) -> io::Result<Dir> {
-        let root = ensure(&Dir::home(home)?, ROOT)?;
+        let root = ensure(&Dir::home(&above_root(home))?, ROOT)?;
         match root.file_size(&format!(".retired-{}", self.0)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => ensure(&root, &self.0),
             _ => Err(io::ErrorKind::PermissionDenied.into()),
@@ -110,7 +116,7 @@ impl Owner {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             other => drop(other?),
         }
-        let root = Dir::home(home)?.open(ROOT)?;
+        let root = Dir::home(&above_root(home))?.open(ROOT)?;
         drop(root.open(&self.0)?);
         let marker = format!(".retired-{}", self.0);
         // Under the same session lease, a new delete supersedes an interrupted one.
@@ -160,15 +166,14 @@ pub(super) fn prepare_delete(
     session_root: &Path,
     resolved: &super::persistence::ResolvedSession,
 ) -> anyhow::Result<Option<Retirement>> {
-    let Some(home) = session_root
-        .parent()
+    let Some(home) = rho_other_agents::paths::home_of(session_root)
         .filter(|home| super::session_root_in(home) == session_root)
     else {
         return Ok(None);
     };
     let prepare = || -> io::Result<_> {
         let home = rho_other_agents::paths::canonicalize(home)?;
-        match std::fs::symlink_metadata(home.join(ROOT)) {
+        match std::fs::symlink_metadata(above_root(&home).join(ROOT)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Ok(_) => (),
             Err(error) => return Err(error),
@@ -370,7 +375,7 @@ fn remove(parent: &Dir, name: &str) -> io::Result<()> {
 /// Only the exclusive daemon, before accepting connections. Absence from
 /// a job list or the session index never establishes a discard.
 pub fn reconcile(home: &Path) -> io::Result<()> {
-    let root = match Dir::home(home)?.open(ROOT) {
+    let root = match Dir::home(&above_root(home))?.open(ROOT) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         other => other?,
     };
@@ -463,7 +468,7 @@ pub struct Inventory(HashMap<Owner, u64>);
 
 impl Inventory {
     pub fn refresh(&mut self, home: &Path, charge: impl Fn(u64) -> u64) -> io::Result<()> {
-        let root = ensure(&Dir::home(home)?, ROOT)?;
+        let root = ensure(&Dir::home(&above_root(home))?, ROOT)?;
         let owners: HashSet<_> = root
             .names()?
             .into_iter()

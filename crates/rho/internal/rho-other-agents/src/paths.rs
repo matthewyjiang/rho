@@ -101,7 +101,7 @@ pub fn home_dir_from_env(mut var: impl FnMut(&str) -> Option<OsString>) -> Optio
     None
 }
 
-pub use rho_providers::paths::state_path;
+pub use rho_providers::paths::{home_of, state_path};
 
 pub fn rho_dir() -> anyhow::Result<PathBuf> {
     rho_dir_from_env(|name| std::env::var_os(name))

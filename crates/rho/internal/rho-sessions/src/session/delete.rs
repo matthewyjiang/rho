@@ -676,7 +676,8 @@ pub(super) fn remove_drafts<'a>(
     ids: impl Iterator<Item = &'a str>,
 ) -> Result<(), DraftError> {
     let owners: Vec<_> = ids.map(DraftOwner::session).collect();
-    let Some(rho_dir) = root.parent().filter(|_| !owners.is_empty()) else {
+    let Some(rho_dir) = rho_other_agents::paths::home_of(root).filter(|_| !owners.is_empty())
+    else {
         return Ok(());
     };
     match DraftStore::open_existing(drafts_database_path(rho_dir))? {

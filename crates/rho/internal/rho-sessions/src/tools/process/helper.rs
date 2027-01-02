@@ -361,7 +361,7 @@ impl Owner {
                         return Ok(());
                     }
                     // It may never open the session, and is there all the same.
-                    let home = self.path.ancestors().nth(2);
+                    let home = self.path.parent().and_then(rho_other_agents::paths::home_of);
                     if home.is_some_and(runs_for) {
                         offline = Some(Instant::now() + retention);
                         continue;
