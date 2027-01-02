@@ -810,7 +810,6 @@ async fn only_possible_guards_block_commands_when_inventory_is_unreadable() {
     let home = parent.join("home");
     fs::write(&parent, "not a directory").unwrap();
     let scripts = home.join("extensions");
-    let grants = home.join("extension-grants/user");
     let host = ToolHost::builder()
         .workspace(Workspace::new(&cwd).unwrap())
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
@@ -849,6 +848,7 @@ async fn only_possible_guards_block_commands_when_inventory_is_unreadable() {
     );
     let error = call().await.unwrap_err().to_string();
     assert!(error.contains("Restored"), "{error}");
+    let grants = restored.join("home/extension-grants/user");
     let unreadable = grants.join("a".repeat(64));
     fs::create_dir(&unreadable).unwrap();
     let error = call().await.unwrap_err().to_string();
