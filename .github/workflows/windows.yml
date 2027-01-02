@@ -1,34 +1,25 @@
 name: Windows
 
-# The Windows workspace tests, in their own workflow so a pull request's path
-# filter can skip them without a gate job. A gate job sat on the Windows
-# critical path and, under the account's concurrent-job cap, queued for p90
-# 6 min, max 9 min, in 40 pull request runs before the Windows build could
-# even be created.
+# The Windows workspace tests. They finish last and rarely find what Linux
+# doesn't, so pull requests start none: each run on main covers the merges since
+# the one before. Run it by hand for a change that could break Windows:
+# `gh workflow run windows.yml --ref <branch>` (docs/development.md, "Windows
+# checks").
 on:
+  workflow_dispatch:
   push:
     # ci.yml lists the same branches; keep them in sync.
     branches:
       - main
       - daemon-v3
-  pull_request:
-    # Nothing under docs/, no top-level Markdown file and neither npm manifest
-    # (the docs site's) is compiled into a crate. The docs workflow and the
-    # Linux workspace job's docs proof plate still run.
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
-      - package.json
-      - package-lock.json
 
 permissions:
   contents: read
 
-# Same policy as ci.yml: a new push cancels a pull request's running run; on
-# main the running one finishes and only the newest pending one waits.
+# The running one finishes and only the newest pending one waits. A run by hand
+# has a group of its own, so that a merge can't replace a release's.
 concurrency:
-  group: windows-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: windows-${{ github.ref }}-${{ github.event_name }}
 
 # Two builds, because one runs out of memory: rustc needs several GB for rho's
 # library and as much again for its unit tests, both at the same time. On the
