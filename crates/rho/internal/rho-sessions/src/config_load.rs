@@ -22,7 +22,7 @@ use {
 
 use super::{
     document::{encode_table, rendered, ConfigDocument},
-    filled_in_auth,
+    filled_in_auth, from_2x,
     provider_config::{PartialProviderConfigs, PersistedProviderConfigs},
     registry::AGENT_SETTINGS,
     setting::{load_settings, save_settings, unknown_keys, AnySetting, ConfigError},
@@ -344,8 +344,13 @@ fn read_entries(doc: &ConfigDocument) -> Result<Entries, Vec<ConfigError>> {
 }
 
 /// The config `doc` describes, or every problem that keeps it from loading.
+/// One Rho 2.x saved never loads: its keys would be ignored as unknown, the
+/// permission mode included.
 /// Registers its custom providers for the whole process.
 pub fn resolve(doc: &ConfigDocument) -> Result<(Config, Vec<ConfigWarning>), Vec<ConfigError>> {
+    if let Some(from_2x) = from_2x("config.toml", doc) {
+        return Err(vec![ConfigError::unkeyed(from_2x)]);
+    }
     let Entries {
         mut config,
         internal_agents,

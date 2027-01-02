@@ -21,7 +21,7 @@ Determine what the user wants to change, inspect live state first when helpful, 
 `RHO_HOME` redirects Rho's data root (default `~/.rho`), **except** five `$HOME`-pinned surfaces:
 - **Always under `$HOME`:** `~/.rho/AGENTS.md`, `~/.rho/prompts/`, `~/.rho/model-prompts/` (`rho model-prompt edit`), `~/.rho/skills/` & `~/.agents/skills/`, `~/.agents/agents/` & `~/.rho/agents/`.
 - **Under `$RHO_HOME`:**
-  - `config.toml` — agent settings. Every key must sit inside a table. Most unknown keys are ignored with a warning. Load errors: a likely typo, a wrong value, and an unknown key inside `[providers]`, `[openapi]`, `[internal_agents]`, `[browser]`, `[forges]` or `[runtime_defaults]` (2.x files auto-migrate and keep `config.toml.2x.bak`).
+  - `config.toml` — agent settings. Every key must sit inside a table. Most unknown keys are ignored with a warning. Load errors: a likely typo, a wrong value, and an unknown key inside `[providers]`, `[openapi]`, `[internal_agents]`, `[browser]`, `[forges]` or `[runtime_defaults]` (a 2.x file is refused; Rho 3.46 converts it).
   - `clients/tui.toml` — TUI display settings as top-level keys (`zen_mode`, `show_reasoning_output`, `output_streaming`, `show_header_hints`, `notifications`, `window_title`, `max_tool_output_lines`, `prompt_history_limit`, `editing_mode`, `check_for_updates`, `minimal_mode`, `icons`).
   - `tui.toml` — `theme` (written by `/theme` and `/config`) and hand-edited `[keybindings]`.
   - `hooks.toml` — user lifecycle hooks (`<project>/.rho/hooks.toml` for project hooks).

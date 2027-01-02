@@ -28,13 +28,8 @@ async fn a_client_that_connects_while_the_config_is_saved_gets_its_mode() {
     let config = &sandbox.isolated.config_path;
     let whole = fs::read_to_string(config).unwrap();
     let (cut, _) = whole.split_once("[behavior]").unwrap();
-    // The check for a 2.x file reads it first, without waiting.
-    hold_next_read(config, "config.2x-check");
+    hold_next_read(config, "config.read");
     let save = async {
-        let mut check = held_reader(&sandbox, config).await;
-        hold_next_read(config, "config.read");
-        check.write_all(cut.as_bytes()).unwrap();
-        drop(check);
         let mut read = held_reader(&sandbox, config).await;
         let listens = sandbox.stream().await.is_some();
         // The read gets the cut text, and the next look the finished file.
