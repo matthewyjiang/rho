@@ -132,6 +132,7 @@ impl App {
                         .filter_map(|method| method.auth.as_deref()),
                 );
                 for method in &offer.methods {
+                    item.search_terms.push(method.label.clone());
                     item.search_terms.extend(method.provider.iter().cloned());
                     for field in &method.fields {
                         if let rho_protocol::SetupInput::Choice { options, .. } = &field.input {
