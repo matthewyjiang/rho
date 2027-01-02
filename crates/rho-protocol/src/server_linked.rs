@@ -246,7 +246,6 @@ impl ServiceCall {
             Self::MarkSession(SessionMarkParams {
                 session,
                 mark: Some(NewSessionMark::DoneBy { by }),
-                place: None,
             }) => answer::<SessionMarkMethod, _>(|| linked.done(peer, session, by)),
             Self::CancelSession(query) => answer::<SessionCancel, _>(|| async move {
                 linked.cancel(peer, query.unguarded()?).await

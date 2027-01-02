@@ -114,31 +114,22 @@ pub enum NewMark {
     },
     /// Pinned anew, so since now.
     Pinned,
-    /// Pinned at this place: one that is pinned already stays so since then.
-    PinnedAt(Place),
     Kept,
 }
 
 impl NewMark {
     /// What a session organised as `before` becomes with the mark at `now`:
-    /// only a snooze's end and a place are the person's own.
+    /// only a snooze's end is the person's own, and its place stays.
     pub fn on(self, before: Arranged, now: u64) -> Arranged {
-        let (mark, place) = match self {
-            Self::Done => (SessionMark::Done { at: now }, None),
-            Self::Snoozed { until } => (SessionMark::Snoozed { until }, None),
-            Self::Pinned => (SessionMark::Pinned { at: now }, None),
-            Self::PinnedAt(place) => {
-                let at = match before.mark {
-                    Some(SessionMark::Pinned { at }) => at,
-                    _ => now,
-                };
-                (SessionMark::Pinned { at }, Some(place))
-            }
-            Self::Kept => (SessionMark::Kept { at: now }, None),
+        let mark = match self {
+            Self::Done => SessionMark::Done { at: now },
+            Self::Snoozed { until } => SessionMark::Snoozed { until },
+            Self::Pinned => SessionMark::Pinned { at: now },
+            Self::Kept => SessionMark::Kept { at: now },
         };
         Arranged {
             mark: Some(mark),
-            place: place.or(before.place),
+            ..before
         }
     }
 }

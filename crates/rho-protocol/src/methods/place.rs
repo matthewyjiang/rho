@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::SessionId;
 
 /// Put a saved session at a [`Place`], whatever its mark, which stays as it
-/// is. Only this and [`super::SessionMarkParams::place`] change a session's
-/// place: no other mark does, nor a turn or a restart. Requires
+/// is. Only this changes a session's place: no mark does, nor a turn or a
+/// restart. Requires
 /// [`super::DaemonFeature::SessionPlace`]; an earlier daemon answers
 /// [`crate::ErrorCode::MethodNotFound`].
 pub const SESSION_PLACE: &str = "rho/session/place";
