@@ -16,7 +16,7 @@ use rho_providers::{
         provider_models::cached_provider_models,
     },
     openai_decisions::{OpenAiDecisionsModel, OPENAI_API_BASE},
-    provider::{provider_descriptor, ProviderAuthKind, ProviderDescriptor},
+    provider::{builtin_providers, provider_descriptor, ProviderAuthKind, ProviderDescriptor},
     system_one::{SystemOneLimits, SystemOneModel},
     CredentialStore,
 };
@@ -26,6 +26,7 @@ use url::Url;
 use crate::config::{Config, ModelKind, RhoInternalAgentModel};
 
 /// A provider whose server serves decision models.
+#[derive(Clone, Copy)]
 struct Host {
     provider: &'static str,
     protocol: Protocol,
@@ -48,15 +49,12 @@ enum Protocol {
 /// Cloudflare Workers AI also serves Clef, but truncates every state to its
 /// first 2,048 tokens (measured on clef and clef-flash, whatever the state's
 /// shape), which drops the pending call the permission screen judges.
+///
+/// [`host`] adds the System One hosts that provider files declare.
 const HOSTS: &[Host] = &[
     Host {
         provider: "ollama",
         protocol: Protocol::SystemOne(SystemOneLimits::OLLAMA),
-        untyped_kind: ModelKind::Decision,
-    },
-    Host {
-        provider: "typesafe",
-        protocol: Protocol::SystemOne(SystemOneLimits::TYPESAFE),
         untyped_kind: ModelKind::Decision,
     },
     Host {
@@ -67,14 +65,20 @@ const HOSTS: &[Host] = &[
 ];
 
 /// The host providers, for messages.
-const HOST_NAMES: &str = "ollama, typesafe, or openai";
+fn host_names() -> String {
+    let hosts = builtin_providers().iter();
+    let declared = hosts.filter(|host| host.system_one_limits().is_some());
+    let names = declared.map(|host| host.name).collect::<Vec<_>>();
+    format!("ollama, {}, or openai", names.join(", "))
+}
 
 /// An unusable decision-model entry. Messages name only configured values,
 /// never secrets, so a feature can show them to the user.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
     #[error(
-        "[internal_agents.{entry}] kind `decision` needs a model on provider {HOST_NAMES}, got {configured}"
+        "[internal_agents.{entry}] kind `decision` needs a model on provider {hosts}, got {configured}",
+        hosts = host_names()
     )]
     NotOnDecisionHost {
         entry: &'static str,
@@ -139,8 +143,16 @@ pub fn entry_kind(selection: &RhoInternalAgentModel) -> ModelKind {
     })
 }
 
-fn host(provider: &str) -> Option<&'static Host> {
-    HOSTS.iter().find(|host| host.provider == provider)
+fn host(provider: &str) -> Option<Host> {
+    if let Some(host) = HOSTS.iter().find(|host| host.provider == provider) {
+        return Some(*host);
+    }
+    let descriptor = provider_descriptor(provider)?;
+    Some(Host {
+        provider: descriptor.name,
+        protocol: Protocol::SystemOne(descriptor.system_one_limits()?),
+        untyped_kind: ModelKind::Decision,
+    })
 }
 
 /// Whether `provider` serves decision models.

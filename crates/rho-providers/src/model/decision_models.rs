@@ -2,7 +2,7 @@
 //! API, or over OpenAI's Decisions API.
 //!
 //! Ollama advertises decision models through native `/api/tags` capabilities;
-//! every model returned by TypeSafe's `/models` is a decision model. These lists
+//! every model a System One host's `/models` returns is one. These lists
 //! are separate from chat discovery but share its HTTP authentication, timeout,
 //! and SQLite cache location. Only successful refreshes replace cached rows;
 //! [`super::provider_models::forget_provider_models`] also clears them.
@@ -12,7 +12,11 @@ use reqwest::Url;
 use rusqlite::params;
 use serde::Deserialize;
 
-use crate::{credentials::CredentialStore, model::ModelError, provider};
+use crate::{
+    credentials::CredentialStore,
+    model::ModelError,
+    provider::{self, ProviderDescriptor},
+};
 
 use super::provider_models::{
     authorized_models_get, ollama::native_root, provider_models_client, with_provider_models_cache,
@@ -52,7 +56,7 @@ pub async fn refresh_decision_models_with_store(
 ) -> Result<Vec<String>, ModelError> {
     let descriptor = provider::provider_descriptor(provider)
         .ok_or_else(|| ModelError::UnsupportedProvider(provider.into()))?;
-    let host = discovery_host(descriptor.name)
+    let host = discovery_host(descriptor)
         .ok_or_else(|| ModelError::UnsupportedProvider(provider.into()))?;
     let auth_mode = descriptor.auth_mode(auth).ok_or_else(|| {
         ModelError::InvalidResponse(format!(
@@ -67,7 +71,7 @@ pub async fn refresh_decision_models_with_store(
                     .map_err(|_| ModelError::InvalidResponse("invalid Ollama tags URL".into()))
             })
             .transpose()?,
-        DiscoveryHost::TypeSafe => {
+        DiscoveryHost::SystemOne => {
             let mut url = api_base.clone();
             url.set_path(&format!("{}/models", api_base.path().trim_end_matches('/')));
             url.set_query(None);
@@ -107,7 +111,7 @@ pub async fn refresh_decision_models_with_store(
                             .any(|capability| capability == "decision")
                     })
                 }
-                DiscoveryHost::TypeSafe => true,
+                DiscoveryHost::SystemOne => true,
             })
             .map(|model| model.name)
             .collect()
@@ -119,11 +123,11 @@ pub async fn refresh_decision_models_with_store(
     Ok(models)
 }
 
-/// Whether `provider` can list decision models from its server (ollama,
-/// typesafe), so a model refresh refreshes them too.
+/// Whether `provider` can list decision models from its server
+/// (ollama, System One hosts), so a model refresh refreshes them too.
 pub fn lists_decision_models(provider: &str) -> bool {
     provider::provider_descriptor(provider)
-        .and_then(|descriptor| discovery_host(descriptor.name))
+        .and_then(discovery_host)
         .is_some()
 }
 
@@ -131,8 +135,7 @@ pub fn lists_decision_models(provider: &str) -> bool {
 /// them, or has a fixed list (openai).
 pub fn serves_decision_models(provider: &str) -> bool {
     provider::provider_descriptor(provider).is_some_and(|descriptor| {
-        discovery_host(descriptor.name).is_some()
-            || fixed_decision_models(descriptor.name).is_some()
+        discovery_host(descriptor).is_some() || fixed_decision_models(descriptor.name).is_some()
     })
 }
 
@@ -156,15 +159,15 @@ pub fn replace_cached_decision_models_for_tests(provider: &str, models: Vec<Stri
 #[derive(Clone, Copy)]
 enum DiscoveryHost {
     Ollama,
-    TypeSafe,
+    /// Lists nothing but decision models.
+    SystemOne,
 }
 
-fn discovery_host(provider: &str) -> Option<DiscoveryHost> {
-    match provider {
-        "ollama" => Some(DiscoveryHost::Ollama),
-        "typesafe" => Some(DiscoveryHost::TypeSafe),
-        _ => None,
+fn discovery_host(descriptor: &ProviderDescriptor) -> Option<DiscoveryHost> {
+    if descriptor.system_one_limits().is_some() {
+        return Some(DiscoveryHost::SystemOne);
     }
+    descriptor.is_local().then_some(DiscoveryHost::Ollama)
 }
 
 #[derive(Deserialize)]

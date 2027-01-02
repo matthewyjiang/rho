@@ -9,7 +9,10 @@ use super::{
     CatalogReasoningPolicy, ModelIdCodec, OpenAiCompatibleApi, ProviderAuthKind,
     ProviderDescriptor, ProviderModelRefreshKind, ProviderModelSource, ProviderRuntime,
 };
-use crate::{openai_compatible_dialect::OpenAiCompatibleDialect, reasoning::ReasoningLevel};
+use crate::{
+    openai_compatible_dialect::OpenAiCompatibleDialect, reasoning::ReasoningLevel,
+    system_one::SystemOneLimits,
+};
 
 const FILES: &[(&str, &str)] = &[
     ("minimax.star", include_str!("../providers/minimax.star")),
@@ -18,6 +21,7 @@ const FILES: &[(&str, &str)] = &[
         "qwen-token-plan.star",
         include_str!("../providers/qwen-token-plan.star"),
     ),
+    ("typesafe.star", include_str!("../providers/typesafe.star")),
 ];
 
 static DECLARED: LazyLock<Vec<Declared>> = LazyLock::new(|| {
@@ -41,6 +45,14 @@ fn read(name: &str, source: &str) -> anyhow::Result<Vec<Declared>> {
         ..provider
     };
     Ok(providers.into_iter().map(named).collect())
+}
+
+/// Whether a provider's file says that this address reads gzip bodies.
+pub(crate) fn accepts_gzip(url: &str) -> bool {
+    DECLARED.iter().any(|provider| {
+        url.strip_prefix(&provider.url)
+            .is_some_and(|path| provider.gzip.iter().any(|gzip| gzip == path))
+    })
 }
 
 /// The levels a provider offers, and the request fields each one adds.
@@ -79,6 +91,11 @@ struct Declared {
     thinking: Option<ThinkingLevels>,
     #[serde(default)]
     tool_calls: ToolCalls,
+    /// For `system-one`: the largest state, in Rho's estimated tokens.
+    max_state_tokens: Option<u64>,
+    /// Paths under `url` that read gzip request bodies.
+    #[serde(default)]
+    gzip: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -86,6 +103,7 @@ struct Declared {
 enum Format {
     ChatCompletions,
     Anthropic,
+    SystemOne,
 }
 
 #[derive(Default, Deserialize, PartialEq)]
@@ -124,17 +142,26 @@ impl Declared {
         });
         let (model_refresh, openai_compatible_api) = match self.format {
             Format::ChatCompletions => (
-                ProviderModelRefreshKind::OpenAiCompatible,
+                Some(ProviderModelRefreshKind::OpenAiCompatible),
                 OpenAiCompatibleApi::ChatCompletions,
             ),
             Format::Anthropic => (
-                ProviderModelRefreshKind::AnthropicCompatible,
+                Some(ProviderModelRefreshKind::AnthropicCompatible),
                 OpenAiCompatibleApi::AnthropicMessages,
             ),
+            // Its models answer questions and are listed apart from chat.
+            Format::SystemOne => (None, OpenAiCompatibleApi::ChatCompletions),
         };
         let thinking = self.thinking.as_ref();
-        ProviderDescriptor {
-            runtime: ProviderRuntime::OpenAiCompatible {
+        let runtime = match self.format {
+            Format::SystemOne => ProviderRuntime::SystemOne {
+                default_api_base: &self.url,
+                limits: SystemOneLimits {
+                    max_body_bytes: None,
+                    state_budget: self.max_state_tokens,
+                },
+            },
+            Format::ChatCompletions | Format::Anthropic => ProviderRuntime::OpenAiCompatible {
                 dialect: OpenAiCompatibleDialect::Declared {
                     lenient_tool_calls: self.tool_calls == ToolCalls::Lenient,
                     thinking,
@@ -142,11 +169,17 @@ impl Declared {
                 default_api_base: &self.url,
                 catalog_construction: CatalogConstruction::Runtime,
             },
+        };
+        ProviderDescriptor {
+            runtime,
             name: id,
             display_name: name,
             auth_modes: auth_modes.collect::<Vec<_>>().leak(),
-            model_source: ProviderModelSource::CachedProviderModels,
-            model_refresh: Some(model_refresh),
+            model_source: match model_refresh {
+                Some(_) => ProviderModelSource::CachedProviderModels,
+                None => ProviderModelSource::StaticCatalog,
+            },
+            model_refresh,
             model_id_codec: self
                 .model_prefix
                 .as_deref()

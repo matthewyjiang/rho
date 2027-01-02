@@ -4,7 +4,7 @@
 //! [`ProviderDescriptor`] owns its runtime shape and optional default model so
 //! new providers are table rows rather than parallel match arms.
 
-use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
+use crate::{openai_compatible_dialect::OpenAiCompatibleDialect, system_one::SystemOneLimits};
 
 pub(crate) const OPENAI_API_KEY_ACCOUNT: &str = "provider:openai:api-key";
 pub(crate) const ANTHROPIC_API_KEY_ACCOUNT: &str = "provider:anthropic:api-key";
@@ -23,7 +23,6 @@ pub(crate) const META_API_KEY_ACCOUNT: &str = "provider:meta:api-key";
 pub(crate) const META_MUSE_TOKENS_ACCOUNT: &str = "provider:meta:muse";
 pub(crate) const OPENCODE_GO_API_KEY_ACCOUNT: &str = "provider:opencode-go:api-key";
 pub(crate) const OPENCODE_API_KEY_ACCOUNT: &str = "provider:opencode:api-key";
-pub(crate) const TYPESAFE_API_KEY_ACCOUNT: &str = "provider:typesafe:api-key";
 pub(crate) const MISTRAL_API_KEY_ACCOUNT: &str = "provider:mistral:api-key";
 pub(crate) const AWS_BEDROCK_API_KEY_ACCOUNT: &str = "provider:aws-bedrock:api-key";
 
@@ -44,8 +43,6 @@ pub(crate) const OPENCODE_GO_API_BASE: &str = "https://opencode.ai/inference/go/
 /// OpenCode Zen pay-as-you-go base (Chat Completions, Responses, Messages,
 /// Gemini `generateContent`, `/models`).
 pub(crate) const OPENCODE_API_BASE: &str = "https://opencode.ai/zen/v1";
-/// TypeSafe System One base (`/systemone`), which serves the Jev decision models.
-pub(crate) const TYPESAFE_API_BASE: &str = "https://api.typesafe.ai/v1";
 /// Mistral La Plateforme base (Chat Completions and `/models`).
 pub(crate) const MISTRAL_API_BASE: &str = "https://api.mistral.ai/v1";
 /// Placeholder only. Config-defined hosts must take their API base from application config.
@@ -107,6 +104,7 @@ pub(crate) enum ProviderRuntime {
     /// models, so chat model selection and construction refuse it.
     SystemOne {
         default_api_base: &'static str,
+        limits: SystemOneLimits,
     },
 }
 
@@ -135,7 +133,9 @@ impl ProviderRuntime {
             Self::OpenAiCompatible {
                 default_api_base, ..
             }
-            | Self::SystemOne { default_api_base } => Some(default_api_base),
+            | Self::SystemOne {
+                default_api_base, ..
+            } => Some(default_api_base),
             Self::OpenAi { .. }
             | Self::Anthropic
             | Self::Bedrock
@@ -515,6 +515,14 @@ impl ProviderDescriptor {
         !matches!(self.runtime, ProviderRuntime::SystemOne { .. })
     }
 
+    /// What a System One host accepts, for a decision-model host.
+    pub fn system_one_limits(self) -> Option<SystemOneLimits> {
+        match self.runtime {
+            ProviderRuntime::SystemOne { limits, .. } => Some(limits),
+            _ => None,
+        }
+    }
+
     /// Config-defined OpenAI-compatible hosts are named providers, not a single built-in.
     pub fn is_custom_openai_compatible(self) -> bool {
         matches!(
@@ -645,8 +653,8 @@ pub use custom_openai_compatible::{
     validate_custom_provider_name, CliProxyApi, CliProxyApiKey, CustomHostAuth, CustomProviderSpec,
     CustomProviderThreadScope,
 };
-pub(crate) use provider_files::ThinkingLevels;
 use provider_files::PROVIDERS;
+pub(crate) use provider_files::{accepts_gzip, ThinkingLevels};
 
 /// Built-in provider table, excluding config-defined hosts.
 pub fn builtin_providers() -> &'static [ProviderDescriptor] {

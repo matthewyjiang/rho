@@ -86,7 +86,6 @@ pub(super) fn supports_gzip(url: &url::Url) -> bool {
     }
     match url.host_str() {
         Some("api.anthropic.com") => url.path() == "/v1/messages",
-        Some("api.typesafe.ai") => url.path() == "/v1/systemone",
         Some("api.x.ai") => matches!(
             url.path(),
             "/v1/responses" | "/v1/responses/compact" | "/v1/chat/completions"
@@ -100,6 +99,6 @@ pub(super) fn supports_gzip(url: &url::Url) -> bool {
                     && !model.contains('/')
                     && matches!(method, "generateContent" | "streamGenerateContent")
             }),
-        _ => false,
+        _ => crate::provider::accepts_gzip(url.as_str()),
     }
 }
