@@ -107,7 +107,7 @@ impl ExitClaim {
             if !terminal(record.state) {
                 return None;
             }
-            record.mark_answered();
+            record.delivery.answer();
             (record.signal, record.read_to)
         };
         // The record of an ended process no longer changes.

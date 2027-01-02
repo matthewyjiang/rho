@@ -1,4 +1,5 @@
-use super::{Got, ProcessManager};
+use super::ProcessManager;
+use crate::app::result_delivery::SavedResults;
 use crate::tools::process::helper::Binding;
 use rho_sdk::SessionId;
 use std::path::Path;
@@ -57,7 +58,8 @@ impl ProcessManager {
         inner.detached = true;
     }
 
-    pub(crate) fn pending_helper_results(&self, notices_only: bool) -> Vec<String> {
+    /// The ends helpers hold that a save with `saved` is the first to have.
+    pub(crate) fn pending_helper_results(&self, saved: SavedResults) -> Vec<String> {
         self.inner
             .lock()
             .unwrap()
@@ -65,12 +67,8 @@ impl ProcessManager {
             .values()
             .filter_map(|record| {
                 let record = record.lock().unwrap();
-                let saved = if notices_only {
-                    record.got == Got::AsNotice
-                } else {
-                    record.got != Got::NotYet
-                };
-                (record.is_helper_backed() && !record.told && saved).then(|| record.id.clone())
+                (record.is_helper_backed() && record.delivery.is_in(saved))
+                    .then(|| record.id.clone())
             })
             .collect()
     }
