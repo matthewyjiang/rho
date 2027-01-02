@@ -67,7 +67,9 @@ impl Sessions {
         &self,
         params: SessionCancelParams,
     ) -> Result<SessionCancelResponse, RpcError> {
-        let SessionCancelParams::new(id, turn, ..) = params;
+        let SessionCancelParams {
+            session: id, turn, ..
+        } = params;
         let mut session = self.loaded_session(&id).await?;
         if session.is_none() && turn.is_none() {
             let id = parse_session(&id)?;

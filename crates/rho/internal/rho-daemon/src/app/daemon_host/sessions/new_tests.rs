@@ -515,10 +515,9 @@ async fn a_session_that_waits_as_the_daemon_stops_is_not_opened() {
             additional_directories: vec![root.path().join("missing")],
             ..Default::default()
         };
-        let params = wire::SessionNewParams::new(root.path().to_path_buf(), Default::default())
+        wire::SessionNewParams::new(root.path().to_path_buf(), Default::default())
             .setup(setup)
-            .parent(Some(session_to_wire(starter.id.clone())));
-        wire::params
+            .parent(Some(session_to_wire(starter.id.clone())))
     };
     let code = |opened: Result<wire::SessionNewResponse, wire::RpcError>| {
         opened.err().and_then(|error| error.error_code())

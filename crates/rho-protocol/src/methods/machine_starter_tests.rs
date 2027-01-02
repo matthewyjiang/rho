@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
-use crate::methods::{SessionId, SessionListDetailedResponse, SessionNewParams, SessionSetup};
+use crate::methods::{SessionId, SessionListDetailedResponse, SessionNewParams};
 
 fn node0() -> DaemonId {
     DaemonId::new("1b4e28ba-2fa1-11d2-883f-0016d3cca427").unwrap()

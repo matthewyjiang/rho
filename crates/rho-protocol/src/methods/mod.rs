@@ -456,7 +456,6 @@ pub use session_commands::*;
 pub use session_control::*;
 pub use session_evidence::*;
 pub use session_hooks::*;
-pub use session_new::*;
 pub use setup::*;
 pub use shared_setup::*;
 pub use shell::*;

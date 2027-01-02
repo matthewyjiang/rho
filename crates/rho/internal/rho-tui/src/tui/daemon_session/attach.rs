@@ -82,7 +82,7 @@ impl DaemonSession {
             SessionAttachParams::new(id.clone(), ClientEnvironment::of_this_process())
                 .with_setup(launch.setup.clone()),
         );
-        let mut answer = match ask::<SessionAttach>(daemon, &query).await {
+        let mut response = match ask::<SessionAttach>(daemon, &query).await {
             Ok(answer) => answer,
             Err(error) => {
                 daemon.unroute(&id);
@@ -90,7 +90,6 @@ impl DaemonSession {
                     .context(format!("could not attach to daemon session {id}")));
             }
         };
-        let response = &mut answer;
         let link = daemon.current().await.context(LOST)?;
         // After the attach, which loads a saved session. The daemon
         // also sends each change's options on the session's stream.
@@ -138,11 +137,10 @@ impl DaemonSession {
         }
         let tool_sources = ToolSources::read(&link, &id).await;
         let tool_source_watch = tool_sources::Watch::of(tool_sources, &link, &id);
-        let mut events = DaemonEvents::of(&id, &answer.workspace);
-        let views = begin_replay(&mut events, &answer, launch);
-        let response = answer;
+        let mut events = DaemonEvents::of(&id, &response.workspace);
+        let views = begin_replay(&mut events, &response, launch);
         let attachment = Attachment {
-            history: super::history::History::new(answer.earlier),
+            history: super::history::History::new(response.earlier.take()),
             position: StreamPosition::attached(&response),
             saved: opened.is_none() || response.title.is_some(),
             keeps_file: !opened.as_ref().is_some_and(|opened| {

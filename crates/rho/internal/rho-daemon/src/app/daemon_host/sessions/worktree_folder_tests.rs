@@ -44,8 +44,7 @@ const PLACES: [&str; 3] = ["api", "libs/auth", "web"];
 
 /// What a client sends to open a session in `cwd`.
 fn new_session_in(cwd: &Path) -> rho_protocol::SessionNewParams {
-    let params = rho_protocol::SessionNewParams::new(cwd.to_path_buf(), Default::default());
-    rho_protocol::params
+    rho_protocol::SessionNewParams::new(cwd.to_path_buf(), Default::default())
 }
 
 /// Three repositories in a folder that is none, and a folder of the worktree

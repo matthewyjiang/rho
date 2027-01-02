@@ -228,7 +228,7 @@ impl Relink {
                     let routed = daemon.route_channel(&session);
                     let mut attach = params.clone();
                     attach.session = session.clone();
-                    attach.params.after = None;
+                    attach.after = None;
                     let answer = ask_on::<SessionAttach>(&link, &attach).await?;
                     Ok(Reattached {
                         answer,

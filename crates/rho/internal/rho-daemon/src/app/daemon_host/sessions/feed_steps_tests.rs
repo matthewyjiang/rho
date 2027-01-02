@@ -88,10 +88,8 @@ async fn a_running_turn_pages_saved_steps_but_resumes_every_live_event() {
     let provider = Arc::new(PausedReply::default());
     let session = load_on(&sessions, &root, Load::Saved, provider.clone()).await;
     let (client, mut events) = connected(&sessions).await;
-    let mut query = wire::wire::SessionAttachParams::new(
-        session_to_wire(session.id.clone()),
-        Default::default(),
-    );
+    let mut query =
+        wire::SessionAttachParams::new(session_to_wire(session.id.clone()), Default::default());
     let first = client.request::<SessionAttach>(&query).await.unwrap();
     for _ in 0..first.replay_events {
         next(&mut events).await;

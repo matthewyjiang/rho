@@ -202,7 +202,7 @@ fn live(host: &SurfaceHost, id: &str, (surface, express): Call<'_>) -> [wire::Se
 
 /// What an attach with `window` replays past the agent and the started
 /// sessions' defaults, and the surfaces it is then owed.
-fn attached(feed: &Feed, window: Option<u64>) -> (Vec<wire::SessionEventParams>, OwedSurfaces) {
+fn attached(feed: &Feed, window: Option<u64>) -> (Vec<wire::SessionEvent>, OwedSurfaces) {
     let replayed = feed.state().replay_from(ResumeFrom {
         window: window.map(wire::ReplayWindow::new),
         ..ResumeFrom::default()
@@ -228,7 +228,7 @@ pub(in super::super) fn shown(
 /// what it ends with for each surface they show, `None` for a deleted one.
 /// Panics on what a client would show as an error, and on a call whose
 /// events disagree on what it showed.
-fn drawn(name: &str, events: &[wire::SessionEventParams]) -> HashMap<String, Option<String>> {
+fn drawn(name: &str, events: &[wire::SessionEvent]) -> HashMap<String, Option<String>> {
     let mut client = MessageProcessor::new(Validation::Check(ValidationConfig::STRICT));
     client
         .add_catalog(Catalog::basic().clone(), Functions::basic())
@@ -255,11 +255,7 @@ fn drawn(name: &str, events: &[wire::SessionEventParams]) -> HashMap<String, Opt
 /// page, ends with the surfaces it shows as a client given `whole`, every
 /// event through its end, has them, and that `part` changes only the first
 /// call for a surface made before it, to no more than its state takes.
-fn assert_stands_alone(
-    name: &str,
-    part: &[wire::SessionEventParams],
-    whole: &[wire::SessionEventParams],
-) {
+fn assert_stands_alone(name: &str, part: &[wire::SessionEvent], whole: &[wire::SessionEvent]) {
     let mut expected = drawn(name, whole);
     let drawn = drawn(name, part);
     expected.retain(|surface, _| drawn.contains_key(surface));
@@ -495,8 +491,8 @@ fn a_surface_a_script_made_again_is_owed() {
 fn sent(
     feed: &Feed,
     owed: &mut OwedSurfaces,
-    events: &[wire::SessionEventParams],
-) -> Vec<wire::SessionEventParams> {
+    events: &[wire::SessionEvent],
+) -> Vec<wire::SessionEvent> {
     let transcript = &feed.state().transcript;
     let sent = events.iter().map(|event| {
         owed.complete(event, || transcript.surfaces())
@@ -678,11 +674,9 @@ $/status = "before""#;
         session
             .feed
             .publish([super::super::tests::notice("connected")]);
-        let mut query = wire::wire::SessionAttachParams::new(
-            session_to_wire(session.id.clone()),
-            Default::default(),
-        )
-        .with_window(wire::ReplayWindow::new(1));
+        let mut query =
+            wire::SessionAttachParams::new(session_to_wire(session.id.clone()), Default::default())
+                .with_window(wire::ReplayWindow::new(1));
         let (client, mut events) = connected(&sessions).await;
         let first = client.request::<SessionAttach>(&query).await.unwrap();
         let initial = receive(&mut events, first.replay_events).await;
