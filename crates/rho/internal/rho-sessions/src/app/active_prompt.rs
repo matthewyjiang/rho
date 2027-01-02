@@ -10,7 +10,6 @@ use crate::{
         model_prompts::{ModelPrompt, ModelPromptProblem},
         PromptSource,
     },
-    tools::advisor::AdvisorSessionStore,
 };
 
 use super::model_prompt_metadata::{ModelPromptProvenance, KEY};
@@ -107,26 +106,15 @@ impl ActivePrompt {
         }
     }
 
-    /// All hosts adopt through here so advisor context and diagnostics cannot
-    /// retain the old executor prompt after history changes.
-    pub fn adopt(
-        &mut self,
-        next: Self,
-        diagnostics: &RuntimeDiagnostics,
-        advisor: Option<&AdvisorSessionStore>,
-    ) {
-        next.install(diagnostics, advisor);
+    /// All hosts adopt through here so diagnostics cannot retain the old
+    /// prompt after history changes.
+    pub fn adopt(&mut self, next: Self, diagnostics: &RuntimeDiagnostics) {
+        next.install(diagnostics);
         *self = next;
     }
 
-    pub fn install(&self, diagnostics: &RuntimeDiagnostics, advisor: Option<&AdvisorSessionStore>) {
+    pub fn install(&self, diagnostics: &RuntimeDiagnostics) {
         diagnostics.update_prompt_sources(self.sources.clone());
-        if let Some(advisor) = advisor {
-            advisor.bind_system_prompt(match &self.system {
-                SystemPrompt::Custom(text) => Some(text.clone()),
-                _ => None,
-            });
-        }
         if let Some(prompt) = &self.provenance {
             tracing::debug!(target: "rho_coding_agent::app::active_prompt", path = %prompt.path, mode = prompt.mode.as_str(), sha256 = %prompt.sha256, "installed model prompt");
         }

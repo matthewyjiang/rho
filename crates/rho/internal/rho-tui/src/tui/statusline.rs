@@ -95,7 +95,7 @@ pub(super) struct StatusLineState {
     reasoning_configurable: bool,
     permission_mode: PermissionMode,
     model_metadata: Option<ModelMetadata>,
-    /// Non-main session cost (subagents + advisor) folded into one total.
+    /// Non-main session cost (subagents and cache-warming pings) folded into one total.
     extra_cost_usd_micros: u64,
     /// Keep-warm pings sent, while the session's host warms the prompt cache.
     cache_warm: Option<WarmProgress>,

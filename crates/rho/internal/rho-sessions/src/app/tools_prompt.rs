@@ -335,7 +335,7 @@ pub(crate) async fn assemble_tools_and_prompt(
             (prompt, Some(template))
         }
     };
-    prompt.install(options.diagnostics, tools.advisor());
+    prompt.install(options.diagnostics);
     options.diagnostics.update_tools(&specs);
     Ok(ToolsAndPrompt {
         tools,

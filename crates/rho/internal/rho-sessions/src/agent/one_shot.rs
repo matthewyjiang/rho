@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::bail;
 use rho_sdk::{
-    model::{ContentBlock, Message, ModelEvent, ModelRequest, ModelResponse, ModelUsage},
+    model::{ContentBlock, Message, ModelEvent, ModelRequest, ModelResponse},
     provider::{ModelProvider, ProviderRequestEvent, ProviderStreamEvent},
     CancellationToken, ProviderRequestUsageContext, ProviderRequestUsageRecording, SessionId,
 };
@@ -23,20 +23,14 @@ pub(crate) struct OneShotAgentRequest<'a> {
     pub workspace_path: &'a Path,
 }
 
-/// Text blocks and usage from a finished one-shot agent request.
-#[derive(Debug)]
-pub(crate) struct OneShotAgentResult {
-    pub texts: Vec<String>,
-    pub usage: ModelUsage,
-}
-
-/// Runs a prepared one-shot request against an already-built provider.
+/// Runs a prepared one-shot request against an already-built provider and
+/// returns the answer's text blocks.
 pub(crate) async fn run_one_shot_with_provider(
     provider: &dyn ModelProvider,
     request: OneShotAgentRequest<'_>,
     usage_recording: ProviderRequestUsageRecording,
     updates: Option<watch::Sender<OneShotUpdate>>,
-) -> anyhow::Result<OneShotAgentResult> {
+) -> anyhow::Result<Vec<String>> {
     let reasoning = resolve_reasoning(request.definition, request.reasoning)?;
     let PromptPolicy::Replace(prompt) = &request.definition.prompt else {
         unreachable!("definition was validated")
@@ -53,14 +47,19 @@ pub(crate) async fn run_one_shot_with_provider(
     let mut stream = OneShotStream::new(updates);
     stream.publish(OneShotPhase::WaitingForProvider, "");
 
+    // One key per session and agent, so that an agent asked again lands where
+    // its last request is cached, apart from the session's own requests.
+    let prompt_cache_key = rho_providers::providers::openai::prompt_cache_key_from_session_id(
+        &format!("{}:{}", request.session_id, request.definition.id),
+    );
     let model_request = ModelRequest {
         messages: &messages,
         tools: &[],
         cancellation: request.cancellation,
         reasoning_level: reasoning,
-        prompt_cache_key: None,
+        prompt_cache_key: prompt_cache_key.as_deref(),
     };
-    let (response, usage) = if stream.has_updates() {
+    let (response, _usage) = if stream.has_updates() {
         crate::usage::send_recorded_observing(
             provider,
             model_request,
@@ -75,22 +74,17 @@ pub(crate) async fn run_one_shot_with_provider(
     }
     .map_err(|error| anyhow::anyhow!(error))?;
     let ModelResponse::Assistant(blocks) = response;
-    // Successful runs only: failed attempts are written to the durable ledger by
-    // send_recorded, but their usage is not returned here.
-    Ok(OneShotAgentResult {
-        texts: blocks
-            .into_iter()
-            .filter_map(|block| match block {
-                ContentBlock::Text(text) => Some(text),
-                ContentBlock::Image(image) => Some(format!(
-                    "[image: {}]",
-                    rho_providers::model::image_summary(&image)
-                )),
-                ContentBlock::ToolCall(_) => None,
-            })
-            .collect(),
-        usage,
-    })
+    Ok(blocks
+        .into_iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text(text) => Some(text),
+            ContentBlock::Image(image) => Some(format!(
+                "[image: {}]",
+                rho_providers::model::image_summary(&image)
+            )),
+            ContentBlock::ToolCall(_) => None,
+        })
+        .collect())
 }
 
 /// Accumulates canonical one-shot display state from provider stream events.

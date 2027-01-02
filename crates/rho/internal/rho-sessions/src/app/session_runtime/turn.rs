@@ -333,7 +333,6 @@ impl SessionRuntime {
                         template: &mut self.built.prompt_template,
                         prompt: &mut self.built.prompt,
                         diagnostics: &self.built.diagnostics,
-                        advisor: self.built.tools.advisor(),
                     },
                 }),
                 hooks: self.built.runtime.hooks(),

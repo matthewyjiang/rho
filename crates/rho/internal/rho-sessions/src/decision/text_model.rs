@@ -42,7 +42,7 @@ impl DecisionModel for TextModel<'_> {
             request.check().map_err(DecisionError::InvalidRequest)?;
             let mut definition = internal_definition(self.agent_id).clone();
             definition.prompt = PromptPolicy::Replace(system_prompt(request.instructions));
-            let result = run_one_shot_with_provider(
+            let texts = run_one_shot_with_provider(
                 self.provider,
                 OneShotAgentRequest {
                     definition: &definition,
@@ -61,7 +61,7 @@ impl DecisionModel for TextModel<'_> {
                 // Keeps the provider's error downcastable, unlike `into`.
                 DecisionError::Model(error.reallocate_into_boxed_dyn_error_without_backtrace())
             })?;
-            parse_answers(&result.texts.join("\n"), request.questions, self.style)
+            parse_answers(&texts.join("\n"), request.questions, self.style)
         })
     }
 }
