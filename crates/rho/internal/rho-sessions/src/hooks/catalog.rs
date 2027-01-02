@@ -11,6 +11,7 @@ use super::{
         WorkflowHookEventKind,
     },
     matcher::ToolMatcher,
+    saved::{SavedHooks, SavedPart},
     HookSource,
 };
 
@@ -85,6 +86,58 @@ impl HookCatalog {
             }
             HooksFileOutcome::Invalid(error) => self.problems.push(error),
         }
+    }
+
+    /// These hooks with what was `saved` of one file in place of the same
+    /// hooks here, in the file's order. Every other hook stays as it is here,
+    /// wherever the file has it by now.
+    pub(super) fn with_saved(&self, saved: &SavedHooks) -> Self {
+        let here = |hook: &HookDefinition| hook.source == saved.source;
+        let kept: Vec<&HookDefinition> = (self.hooks.iter().chain(&self.off))
+            .filter(|hook| here(hook) && !saved.holds(&hook.id))
+            .collect();
+        let mut of_file: Vec<HookDefinition> = (saved.file.hooks.iter())
+            .filter_map(|hook| match saved.holds(&hook.id) {
+                true => Some(hook.clone()),
+                false => kept.iter().find(|it| it.id == hook.id).copied().cloned(),
+            })
+            .collect();
+        for hook in kept {
+            if !of_file.contains(hook) {
+                of_file.push(hook.clone());
+            }
+        }
+        let other = |hooks: &[HookDefinition]| -> Vec<HookDefinition> {
+            hooks.iter().filter(|hook| !here(hook)).cloned().collect()
+        };
+        let mut next = Self {
+            hooks: other(&self.hooks),
+            off: other(&self.off),
+            ..self.clone()
+        };
+        let (on, off): (Vec<_>, Vec<_>) = of_file.into_iter().partition(|hook| hook.enabled);
+        next.hooks.extend(on);
+        next.off.extend(off);
+        // The user's hooks run before the project's.
+        next.hooks.sort_by_key(|hook| hook.source);
+        next.off.sort_by_key(|hook| hook.source);
+        if !next.files.contains(&saved.path) {
+            next.files.push(saved.path.clone());
+        }
+        match &saved.part {
+            SavedPart::Whole => {
+                next.problems.retain(|problem| problem.path != saved.path);
+                next.problems.extend(saved.file.wrong.iter().cloned());
+            }
+            SavedPart::Hooks(ids) => next.problems.retain(|problem| {
+                let fixed = problem.hook_id.as_ref().is_some_and(|id| ids.contains(id));
+                problem.path != saved.path || !fixed
+            }),
+        }
+        if self.blocking_only {
+            next.retain_blocking();
+        }
+        next
     }
 
     /// What is wrong with the files that load: a file that cannot be read,

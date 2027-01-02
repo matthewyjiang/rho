@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::ConfigRevision;
+use super::{
+    hooks_config::{HooksInOpenSessions, HooksReach},
+    ConfigRevision,
+};
 
 /// Read the user's `~/.rho/hooks.toml` as text, with the revision a
 /// [`HOOKS_FILE_SET`] sends back. A project's hooks file is never read. A
@@ -92,12 +95,25 @@ pub struct HooksFileSetParams {
     /// Absent or `null` deletes the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Absent reads as [`HooksReach::NewSessions`].
+    #[serde(default, skip_serializing_if = "HooksReach::is_new_sessions")]
+    pub reach: HooksReach,
 }
 
 impl HooksFileSetParams {
-    /// Builds it from each of its fields.
+    /// Builds it, for the sessions opened from then on.
     pub fn new(revision: ConfigRevision, text: Option<String>) -> Self {
-        Self { revision, text }
+        Self {
+            revision,
+            text,
+            reach: HooksReach::default(),
+        }
+    }
+
+    /// Reaches the sessions `reach` names.
+    pub fn reaching(mut self, reach: HooksReach) -> Self {
+        self.reach = reach;
+        self
     }
 }
 
@@ -107,11 +123,24 @@ impl HooksFileSetParams {
 pub struct HooksFileSetResponse {
     /// The file's revision with the new text.
     pub revision: ConfigRevision,
+    /// What the text comes to in open sessions, when
+    /// [`HooksFileSetParams::reach`] asked for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_sessions: Option<HooksInOpenSessions>,
 }
 
 impl HooksFileSetResponse {
-    /// Builds it from each of its fields.
+    /// Builds it, saying nothing of open sessions.
     pub fn new(revision: ConfigRevision) -> Self {
-        Self { revision }
+        Self {
+            revision,
+            open_sessions: None,
+        }
+    }
+
+    /// Says what the text comes to in open sessions.
+    pub fn in_open_sessions(mut self, open: Option<HooksInOpenSessions>) -> Self {
+        self.open_sessions = open;
+        self
     }
 }

@@ -8,8 +8,8 @@
 //! A file's revision is the SHA-256 of its bytes. A write lands only when
 //! it adds no wrong entry ([`HooksSave`]): one that was wrong before may stay
 //! as it was, so a file with several is fixed one at a time. Sessions read
-//! the file as they open and on `rho/session/hooks/reload`, so a write
-//! changes no loaded session.
+//! the file as they open and on `rho/session/hooks/reload`. A write whose
+//! client asks for it also reaches the loaded ones ([`Saved`]).
 //!
 //! An edit holds the file's edit lock from the read its revision is checked
 //! against through its write, as a `config.toml` edit does, so no other rho
@@ -25,7 +25,7 @@ use rho_protocol::{ConfigRevision, ErrorCode, RpcError};
 
 use super::text_file;
 use rho_atomic_file::{replace_if_unchanged, replace_regular_if_unchanged, ReplacedAccess};
-use rho_sessions::hooks::{EditedHooks, HookConfigError, HooksSave};
+use rho_sessions::hooks::{EditedHooks, HookConfigError, HooksSave, SavedHooks, SavedPart};
 
 /// The hooks files the daemon writes: the user's, and any project's a
 /// client names.
@@ -52,6 +52,14 @@ pub(super) enum Replacement {
     Edited(EditedHooks),
     /// No file.
     Delete,
+}
+
+/// A hooks file as an edit left it.
+pub(super) struct Saved {
+    pub(super) revision: ConfigRevision,
+    /// What of it loaded sessions may take; `None` when nothing in it can be
+    /// read, which is only so for one that was as wrong before.
+    pub(super) hooks: Option<SavedHooks>,
 }
 
 /// A hooks file as read at one moment.
@@ -115,16 +123,17 @@ impl HooksStore {
     }
 
     /// While the file `target` names is still at revision `expected`,
-    /// replaces it with what `edit` makes of it, and returns its new
-    /// revision. A stale `expected` is a conflict before `edit` runs. New
-    /// text is written atomically, creating its directory, unless it adds a
-    /// wrong entry to `target`; [`Replacement::Delete`] removes the file.
+    /// replaces it with what `edit` makes of it, which changes `part` of the
+    /// file. A stale `expected` is a conflict before `edit` runs. New text
+    /// is written atomically, creating its directory, unless it adds a wrong
+    /// entry to `target`; [`Replacement::Delete`] removes the file.
     pub(super) async fn edit(
         &self,
         target: &HooksTarget,
         expected: &ConfigRevision,
+        part: SavedPart,
         edit: impl FnOnce(&Snapshot) -> Result<Replacement, RpcError>,
-    ) -> Result<ConfigRevision, RpcError> {
+    ) -> Result<Saved, RpcError> {
         let path = target.path();
         let _editing = self.edits.lock().await;
         let _locked = rho_sessions::edit_lock::acquire_edit_lock(path)
@@ -167,10 +176,14 @@ impl HooksStore {
             Replacement::Delete => text_file::remove(path, current.bytes.as_deref()),
         };
         written?;
-        Ok(text_file::revision(match &replacement {
-            Replacement::Edited(edited) => Some(edited.text.as_bytes()),
+        let text = match &replacement {
+            Replacement::Edited(edited) => Some(edited.text.as_str()),
             Replacement::Delete => None,
-        }))
+        };
+        Ok(Saved {
+            revision: text_file::revision(text.map(str::as_bytes)),
+            hooks: target.saved(text, part).ok(),
+        })
     }
 }
 
@@ -191,6 +204,14 @@ impl HooksTarget {
                 path.display()
             ))),
             Self::Project { .. } | Self::User(_) => Ok(()),
+        }
+    }
+
+    /// What was saved of the file, now `text`, read as a session reads it.
+    fn saved(&self, text: Option<&str>, part: SavedPart) -> Result<SavedHooks, HookConfigError> {
+        match self {
+            Self::User(path) => SavedHooks::user(path, text, part),
+            Self::Project { root, .. } => SavedHooks::project(root, text, part),
         }
     }
 

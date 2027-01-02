@@ -44,6 +44,7 @@ mod dispatch;
 mod entries;
 mod matcher;
 mod protocol;
+mod saved;
 mod trigger_held;
 mod watch;
 
@@ -66,6 +67,8 @@ pub use diagnostics::{HookInspector, HookReport, HookSnapshot};
 pub use dispatch::HookEngine;
 pub(crate) use dispatch::WorkflowNodeFinished;
 pub use entries::{apply_hook_changes, hook_entries, EditedHooks, HookEditError};
+pub(crate) use saved::HookTakes;
+pub use saved::{OpenHooks, SavedFor, SavedHooks, SavedPart};
 pub use trigger_held::run_for_held_trigger;
 pub use watch::{Presence, Watch};
 

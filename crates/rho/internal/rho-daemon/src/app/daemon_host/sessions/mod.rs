@@ -360,6 +360,8 @@ struct LoadedSession {
     /// without the engine's lock, which a turn holds.
     runtime: rho_other_agents::agent_runtime::AgentRuntime,
     persistence: rho_sessions::session::SessionPersistence,
+    /// Its hooks, which take what a person saves of them (see [`hooks`]).
+    hooks: Option<rho_sessions::hooks::OpenHooks>,
     /// Where a steer reaches the running turn of an agent of another
     /// runtime.
     acp_steers: acp_steer::AcpSteers,
@@ -563,6 +565,7 @@ impl LoadedSession {
             own_questions,
             handle,
             persistence: engine.persistence(),
+            hooks: engine.open_hooks(),
             workspace: engine.workspace_root().to_path_buf(),
             live: Mutex::new(live),
             mcp: Mutex::new(mcp),

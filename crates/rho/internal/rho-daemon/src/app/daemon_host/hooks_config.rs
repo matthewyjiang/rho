@@ -13,14 +13,14 @@ use std::path::Path;
 
 use rho_protocol::{
     ErrorCode, HooksConfigGetParams, HooksConfigGetResponse, HooksConfigScope,
-    HooksConfigSetParams, HooksConfigSetResponse, RpcError,
+    HooksConfigSetParams, RpcError,
 };
 
 use super::{
-    hooks_store::{HooksStore, HooksTarget, Replacement},
+    hooks_store::{HooksStore, HooksTarget, Replacement, Saved},
     sessions::Workspace,
 };
-use rho_sessions::hooks::HookEditError;
+use rho_sessions::hooks::{HookEditError, SavedPart};
 
 /// Answers `rho/hooks/config/get`.
 pub(super) fn get(
@@ -47,16 +47,17 @@ pub(super) fn get(
 pub(super) async fn set(
     store: &HooksStore,
     params: HooksConfigSetParams,
-) -> Result<HooksConfigSetResponse, RpcError> {
+) -> Result<Saved, RpcError> {
     let target = target_of(store, &params.scope)?;
-    let revision = store
-        .edit(&target, &params.revision, |current| {
+    let changed = params.changes.iter().map(|change| change.id().to_owned());
+    let part = SavedPart::Hooks(changed.collect());
+    store
+        .edit(&target, &params.revision, part, |current| {
             rho_sessions::hooks::apply_hook_changes(current.text()?, &params.changes)
                 .map(Replacement::Edited)
                 .map_err(|error| refused(&current.path, error))
         })
-        .await?;
-    Ok(HooksConfigSetResponse::new(revision))
+        .await
 }
 
 /// The file `scope` names. A project's workspace is parsed as

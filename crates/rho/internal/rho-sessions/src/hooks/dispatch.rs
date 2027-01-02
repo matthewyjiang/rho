@@ -6,7 +6,7 @@
 //! a bounded queue whose overflow is counted, not awaited.
 
 use std::{
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
     time::Duration,
 };
 
@@ -62,6 +62,9 @@ pub const OBSERVATIONAL_MAX_IN_FLIGHT: usize = 32;
 /// change the hook set halfway through a decision.
 pub struct HookEngine {
     catalog: RwLock<Arc<HookCatalog>>,
+    /// The hooks it runs once its turn has ended, when some were saved
+    /// meanwhile ([`Self::save_for_later`]).
+    saved: Mutex<Option<HookCatalog>>,
     activity: HookActivityLog,
     bounds: HookPayloadBounds,
     observational_sender: RwLock<Option<mpsc::Sender<ObservationalEvent>>>,
@@ -83,6 +86,7 @@ impl HookEngine {
     ) -> Self {
         Self {
             catalog: RwLock::new(Arc::new(catalog)),
+            saved: Mutex::default(),
             activity: HookActivityLog::default(),
             bounds,
             observational_sender: RwLock::new(None),
@@ -90,8 +94,40 @@ impl HookEngine {
         }
     }
 
-    /// Replaces the hook set for dispatches that have not started yet.
+    /// Keeps what `make` makes of the hooks it runs next, for
+    /// [`Self::run_saved`]; `false` when it makes none of them.
+    pub(super) fn save_for_later(
+        &self,
+        make: impl FnOnce(&HookCatalog) -> Option<HookCatalog>,
+    ) -> bool {
+        let mut saved = self.saved();
+        let next = match &*saved {
+            Some(saved) => make(saved),
+            None => make(&self.catalog()),
+        };
+        let made = next.is_some();
+        if made {
+            *saved = next;
+        }
+        made
+    }
+
+    /// Runs the hooks kept for later, and returns them, if there are any.
+    pub(super) fn run_saved(&self) -> Option<Arc<HookCatalog>> {
+        let saved = self.saved().take()?;
+        self.reload(saved);
+        Some(self.catalog())
+    }
+
+    fn saved(&self) -> MutexGuard<'_, Option<HookCatalog>> {
+        // Only ever replaced whole.
+        self.saved.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Replaces the hook set for dispatches that have not started yet, and
+    /// any kept for later.
     pub fn reload(&self, catalog: HookCatalog) {
+        *self.saved() = None;
         *self
             .catalog
             .write()

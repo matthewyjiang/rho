@@ -1,16 +1,19 @@
 //! A daemon session's hooks: reading its hooks report never changes them,
-//! and only `rho/session/hooks/reload` does.
+//! and only `rho/session/hooks/reload` and a save that asks for it do.
 
 use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        JobList, SessionAttach, SessionHooksReload, SessionNew, SessionObserve, SessionReportRead,
+        HooksConfigGet, HooksConfigSet, JobList, SessionAttach, SessionCancel, SessionHooksReload,
+        SessionNew, SessionObserve, SessionReportRead,
     },
-    Client, HookStatus, HooksReloadOutcome, JobKind, JobListParams, SessionAttachParams,
-    SessionHooksReloadParams, SessionHooksReport, SessionId, SessionNewParams,
-    SessionObserveParams, SessionReport, SessionReportData, SessionReportParams,
+    Client, HookConfigChange, HookStatus, HooksConfigGetParams, HooksConfigScope,
+    HooksConfigSetParams, HooksReach, HooksReloadOutcome, JobKind, JobListParams,
+    SessionAttachParams, SessionCancelParams, SessionHooksReloadParams, SessionHooksReport,
+    SessionId, SessionNewParams, SessionObserveParams, SessionReport, SessionReportData,
+    SessionReportParams,
 };
 use serde_json::json;
 
@@ -284,6 +287,90 @@ async fn an_observer_is_told_of_a_missing_blocking_hook() {
     assert_eq!(
         missing,
         [guard.clone(), guard],
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a hook saved with reach `open_sessions` while a session's turn runs
+// reaching it only at the next reload, or during that turn; the session that
+// can't take it left unnamed; and a plain write reaching open sessions.
+// Owner: daemon hooks config protocol.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_hook_reaches_open_sessions_once_their_turn_has_ended() {
+    let sandbox = Sandbox::new();
+    let home = sandbox.isolated.rho_home();
+    let log = home.join("notified.log");
+    std::fs::write(home.join("hooks.toml"), hooks_file(&log, "old")).unwrap();
+    // The fixture makes the call the prompt spells out as JSON.
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let save = async |word: &str, on: &str, reach: HooksReach| {
+        let read = client
+            .request::<HooksConfigGet>(&HooksConfigGetParams::new(HooksConfigScope::User))
+            .await
+            .unwrap();
+        let script = format!("cat > /dev/null; echo {word} >> '{}'", log.display());
+        let value = json!({"on": on, "command": ["/bin/sh", "-c", script], "timeout": "10s"});
+        let id = if on == "run_completed" {
+            "notify"
+        } else {
+            "guard"
+        };
+        let changes = vec![HookConfigChange::Put {
+            id: id.to_owned(),
+            value,
+        }];
+        let params = HooksConfigSetParams::new(HooksConfigScope::User, read.revision, changes);
+        let saved = client
+            .request::<HooksConfigSet>(&params.reaching(reach))
+            .await
+            .unwrap();
+        saved.open_sessions.map(|open| open.needs_reopen)
+    };
+    let words = async || {
+        let report = hooks_report(&client, &session).await;
+        let active = listed(&report).into_iter();
+        active
+            .filter(|(_, status, _)| matches!(status, HookStatus::Active | HookStatus::Stale))
+            .map(|(_, _, word)| word)
+            .collect::<Vec<_>>()
+    };
+
+    let plain = save("plain", "run_completed", HooksReach::NewSessions).await;
+    let after_plain = words().await;
+
+    // It asks and waits, so its turn is under way through the saves.
+    let ask = json!({
+        "id": "ask",
+        "name": "questionnaire",
+        "arguments": {"questions": [{"id": "color", "question": "Which color?", "choices": ["Red"]}]},
+    });
+    sandbox.prompt_tool_call(&client, &session, &ask).await;
+    let taken = save("new", "run_completed", HooksReach::OpenSessions).await;
+    let blocking = save("guard", "before_tool_use", HooksReach::OpenSessions).await;
+    client
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
+        .await
+        .unwrap();
+    settled_job(&sandbox, &client, &session).await;
+    let after = sandbox
+        .poll_until("the turn's end to bring the saved hook", async || {
+            let words = words().await;
+            (words != ["old"]).then_some(words)
+        })
+        .await;
+
+    assert_eq!(
+        (plain, after_plain, taken, blocking, after),
+        (
+            None,
+            vec!["old".to_owned()],
+            Some(vec![]),
+            Some(vec![session]),
+            vec!["new".to_owned()],
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

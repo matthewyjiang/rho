@@ -20,7 +20,7 @@ async fn edit(
 ) -> Result<(), ErrorCode> {
     let read = store.snapshot(target).unwrap().revision;
     store
-        .edit(target, &read, |_| Ok(replacement))
+        .edit(target, &read, SavedPart::Whole, |_| Ok(replacement))
         .await
         .map(drop)
         .map_err(|error| error.error_code().unwrap())
