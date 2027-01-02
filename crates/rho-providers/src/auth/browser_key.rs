@@ -63,7 +63,7 @@ pub(super) async fn start(
 ) -> Result<WaitingLogin, AuthenticationError> {
     let name = login.provider_label;
     let callback_path = format!("{CALLBACK_PATH_PREFIX}{}", random_token(32));
-    let bound = bind_loopback(0, &callback_path)
+    let bound = bind_loopback(/*port*/ 0, &callback_path)
         .await
         .map_err(|error| match error {
             LoopbackBindError::Bind(error) => Flow(format!(
