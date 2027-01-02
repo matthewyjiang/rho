@@ -444,9 +444,7 @@ impl Sessions {
                 by,
             )? {
                 Entered::Started(turn) => (turn, message, prompt),
-                Entered::SentAgain(_) | Entered::Queued { .. } | Entered::BehindWakeWait => {
-                    return Ok(None)
-                }
+                Entered::SentAgain(_) | Entered::Queued { .. } => return Ok(None),
             }
         };
         let began = turn.message.clone();

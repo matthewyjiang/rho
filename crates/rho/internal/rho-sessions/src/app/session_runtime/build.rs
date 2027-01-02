@@ -100,8 +100,6 @@ pub struct HostCapabilities {
     /// for one started as an agent that reports to its starter, which gives
     /// it the `report_to_starter` tool; `None` for any other.
     pub starter_report: Option<crate::app::starter_report::StarterReport>,
-    /// Who runs the `agent` tool's children.
-    pub children: ChildAgents,
     /// Whether the host starts a turn when background work finishes idle.
     pub idle_turns: IdleTurns,
     /// Where the session's in-process agent runs take capacity: its
@@ -173,7 +171,6 @@ impl HostCapabilities {
             browser: None,
             peer_sessions: None,
             starter_report: None,
-            children: ChildAgents::InProcess,
             idle_turns: IdleTurns::Never,
             subagent_pool: SubagentPool::Own,
             environment: Default::default(),
@@ -356,20 +353,6 @@ pub enum QuestionSupport {
     Unavailable,
 }
 
-/// Who runs the children the `agent` tool starts. Like its MCP servers,
-/// the client that opens the session chooses it; nothing is saved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChildAgents {
-    /// Subagents run in this process.
-    InProcess,
-    /// The host runs them as its own threads (T3 Code's, which `rho acp
-    /// --t3code` asks for; see `tools::agent::install_host_delegation`), so
-    /// its UI owns them. The agent nodes of the session's workflow runs
-    /// still run in this process.
-    // Only the daemon opens host-threads sessions.
-    HostThreads,
-}
-
 /// Whether the host starts a turn of its own on the idle session when a
 /// workflow run or background process of the session finishes. The client
 /// that opens the session chooses it; nothing is saved.
@@ -521,16 +504,6 @@ pub(super) async fn build_session(
             }
             if let Some(poster) = &build.host.parent_notices {
                 tools.add_bundle(crate::tools::message_parent_bundle(Arc::clone(poster)));
-            }
-            // After MCP attach, so the host's task tools are bound.
-            match build.host.children {
-                ChildAgents::InProcess => {}
-                ChildAgents::HostThreads => crate::tools::agent::install_host_delegation(
-                    &mut tools,
-                    workspace,
-                    config.max_output_bytes,
-                    build.host.environment.project_trust(),
-                ),
             }
             with_plan_exit(tools, build, agent, config)
         },

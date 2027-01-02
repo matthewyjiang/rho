@@ -10,9 +10,9 @@ use rho_sdk::{
 };
 
 use super::{
-    credentials::SessionCredentials, ApprovalPolicy, ChildAgents, HostCapabilities, LeftOut,
-    OpenedSession, QuestionSupport, RunShape, SessionBuild, SessionLaunch, SessionPermission,
-    SessionRole, SessionRuntime, SessionStorage, StartedSessions, UnattendedApprovals,
+    credentials::SessionCredentials, ApprovalPolicy, HostCapabilities, LeftOut, OpenedSession,
+    QuestionSupport, RunShape, SessionBuild, SessionLaunch, SessionPermission, SessionRole,
+    SessionRuntime, SessionStorage, StartedSessions, UnattendedApprovals,
 };
 use crate::{
     agent::{
@@ -182,30 +182,6 @@ pub async fn unattended_runtime_on(
     saved_runtime_on(root, config, host, runtime, provider, |_| None).await
 }
 
-/// [`unattended_runtime_on`] for a host that runs the session's children
-/// as its own threads, and so wakes the idle session itself, as T3 Code
-/// does.
-pub async fn host_woken_runtime_on(
-    root: &Path,
-    config: &Config,
-    runtime: rho_sdk::Rho,
-    provider: Arc<dyn ModelProvider>,
-) -> SessionRuntime {
-    let host = HostCapabilities {
-        surfaces: None,
-        pull_requests: None,
-        triggers: None,
-        lost_work: None,
-        browser: None,
-        children: ChildAgents::HostThreads,
-        ..HostCapabilities::unattended(
-            crate::tools::sdk_registry::test_host(),
-            UnattendedApprovals::Alone,
-        )
-    };
-    saved_runtime_on(root, config, host, runtime, provider, |_| None).await
-}
-
 /// [`unattended_runtime_on`] for a client that asked the daemon to start a
 /// turn when the idle session's background work finishes, as
 /// `idle_wake: turn` does. Its tools hold the pull request inbox
@@ -336,7 +312,6 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
             starter_report: None,
             questions: QuestionSupport::Unavailable,
             session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
-            children: ChildAgents::InProcess,
             idle_turns: super::IdleTurns::Never,
             session_host: crate::tools::sdk_registry::test_host(),
             subagent_pool: crate::app::subagent_pool::SubagentPool::Own,

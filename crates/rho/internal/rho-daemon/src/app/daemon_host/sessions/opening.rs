@@ -5,22 +5,10 @@
 use std::path::Path;
 
 use super::{
-    acp_background,
-    acp_turns::AcpTurns,
-    background::SessionBackground,
-    cache_warm::KeepWarm,
-    child_inputs::ChildInputs,
-    commands_refresh::CommandListing,
-    engine::Engine,
-    feed::Feed,
-    idle_wake::IdleWatch,
-    options,
-    peer_links::PeerLinks,
-    peer_wake::PeerWake,
-    prompt_keys::PromptKeys,
-    self_questions::OwnQuestions,
-    t3_wake::{T3Wake, WakeDir},
-    JobRecord, LoadedSession,
+    acp_background, acp_turns::AcpTurns, background::SessionBackground, cache_warm::KeepWarm,
+    child_inputs::ChildInputs, commands_refresh::CommandListing, engine::Engine, feed::Feed,
+    idle_wake::IdleWatch, options, peer_links::PeerLinks, peer_wake::PeerWake,
+    prompt_keys::PromptKeys, self_questions::OwnQuestions, JobRecord, LoadedSession,
 };
 use crate::app::daemon_host::wire::state_event;
 use rho_sessions::app::served_tools::ServedTools;
@@ -170,7 +158,6 @@ pub(super) fn opening_feed(
 /// and views Rho's loop has, which a session an agent runs has none of,
 /// and its opening feed.
 pub(super) struct EngineParts {
-    pub(super) wake: Option<tokio::sync::Mutex<T3Wake>>,
     pub(super) idle_wake: Option<IdleWatch>,
     pub(super) cache_warm: Option<KeepWarm>,
     pub(super) peer_wake: PeerWake,
@@ -196,12 +183,10 @@ impl EngineParts {
         job: &JobRecord,
         config: &Config,
         auths: &[String],
-        wakes: &WakeDir,
     ) -> Self {
         let menu = command_menu(&runtime, config);
         let (feed, live, keys) = opening_feed(job, &runtime, config, auths, &menu);
         Self {
-            wake: T3Wake::of(&runtime, wakes).map(tokio::sync::Mutex::new),
             idle_wake: IdleWatch::of(&runtime),
             cache_warm: KeepWarm::of(&runtime),
             peer_wake: PeerWake::of(runtime.session_id(), &job.id, &runtime),
@@ -236,7 +221,6 @@ impl EngineParts {
         let job = &turns.journal_saved_prompt(job, &saved_keys);
         let keys = PromptKeys::loaded(job, &saved_keys);
         Self {
-            wake: None,
             idle_wake: IdleWatch::for_wait(background.wait()),
             cache_warm: None,
             peer_wake: PeerWake::new(links, report),

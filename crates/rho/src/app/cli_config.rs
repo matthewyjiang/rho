@@ -58,6 +58,9 @@ pub(super) fn validate(cli: &Cli) -> anyhow::Result<()> {
             "rho login does not take --config: the rho daemon saves the credential under its own config"
         );
     }
+    if let Some(Command::Acp(crate::cli::AcpArgs { t3code: true, .. })) = &cli.command {
+        anyhow::bail!("--t3code was removed in Rho 4.0; set T3 Code's Rho arguments to acp");
+    }
     // `rho acp` sessions run in the rho daemon under its config (#1670);
     // the host picks the model and mode per session.
     if let (Some(Command::Acp(_)), Some(flag)) = (&cli.command, config_flags(cli).first()) {

@@ -17,9 +17,7 @@
 //! the last one a request brought, a reopen that brings none keeps it, one
 //! that brings another replaces it, and a fork starts with it.
 //! The opening client owns its MCP servers, whose `env` and `headers` may
-//! hold secrets, whether it shows questions and draws surfaces, and whether
-//! its own threads run the session's children, which goes with the MCP server they go
-//! through: a reopen takes them from its own request alone, so a client's
+//! hold secrets, and whether it shows questions and draws surfaces: a reopen takes them from its own request alone, so a client's
 //! prompt, which brings no setup, reopens a session without them. One from
 //! session control brings what the session last opened with
 //! ([`Sessions::last_setup`](super::Sessions::last_setup)).
@@ -36,7 +34,7 @@ use rho_sessions::{
     added_dirs::{session_added_dirs, AddedDirs},
     app::{
         host_mcp::host_mcp_config,
-        session_runtime::{saved_host_prompt, ChildAgents, IdleTurns, LeftOut, QuestionSupport},
+        session_runtime::{saved_host_prompt, IdleTurns, LeftOut, QuestionSupport},
     },
     config::mcp::McpConfig,
     prompt::{HostPrompt, HostPromptMode},
@@ -58,8 +56,6 @@ pub(super) struct Setup {
     /// Whether it asks for secrets for its commands: when the request says
     /// its client masks them, and it shows questions at all.
     pub(super) session_secret_asks: SessionSecretAsks,
-    /// Who runs its children: the host's threads when the request says so.
-    pub(super) children: ChildAgents,
     /// Whether the daemon starts a turn when its background work finishes
     /// idle: when the request says so. `open_runtime` decides past it for a
     /// session another session started as an agent that reports to its
@@ -93,7 +89,6 @@ impl Setup {
         self.questions = QuestionSupport::Unavailable;
         self.surfaces = None;
         self.session_secret_asks = SessionSecretAsks::Unavailable;
-        self.children = ChildAgents::InProcess;
         self.idle_turns = IdleTurns::Host;
         self.added_dirs = AddedDirs::default();
         self.host_mcp = McpConfig::default();
@@ -190,10 +185,6 @@ impl Setup {
         }
         let asked_dirs = session_added_dirs(&requested.additional_directories, &root)
             .map_err(|rejected| invalid(rejected.to_string()))?;
-        let children = match requested.child_threads {
-            ChildThreads::Daemon => ChildAgents::InProcess,
-            ChildThreads::Host => ChildAgents::HostThreads,
-        };
         let surfaces = match requested.surfaces {
             Surfaces::Unsupported => None,
             Surfaces::Drawn => Some(SurfaceHost::default()),
@@ -226,7 +217,6 @@ impl Setup {
             questions,
             surfaces,
             session_secret_asks,
-            children,
             idle_turns,
             added_dirs,
             persistence,

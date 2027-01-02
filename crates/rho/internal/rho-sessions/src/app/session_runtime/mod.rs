@@ -101,8 +101,8 @@ pub(crate) use agent::AgentTask;
 pub use approval_policy::{ensure_auto_classifier_model, ApprovalPolicy, UnattendedApprovals};
 pub(in crate::app) use build::session_config;
 pub use build::{
-    CacheWarming, ChildAgents, HostCapabilities, IdleTurns, QuestionSupport, RunShape,
-    SessionBuild, SessionLaunch, SessionRole, SessionUse,
+    CacheWarming, HostCapabilities, IdleTurns, QuestionSupport, RunShape, SessionBuild,
+    SessionLaunch, SessionRole, SessionUse,
 };
 pub use compact::SavedCompaction;
 pub use credentials::CredentialFailure;
@@ -137,7 +137,7 @@ pub use started_sessions::{
 pub use switch::{resolve_switch_reasoning, ModelSwitch};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::{
-    host_woken_runtime_on, idle_woken_runtime_on, reporting_runtime_on, unattended_runtime_on,
+    idle_woken_runtime_on, reporting_runtime_on, unattended_runtime_on,
     unsaved_unattended_runtime_on, HangUntilCancel,
 };
 pub use title::{first_user_message, TitleJob, TitleState};
@@ -556,7 +556,7 @@ impl SessionRuntime {
     /// wakes the idle session once it finishes, as the session's host says
     /// (see [`BackgroundWait::of`]).
     pub fn background_wait(&self) -> BackgroundWait {
-        BackgroundWait::of(self.build.host.children, self.build.host.idle_turns)
+        BackgroundWait::of(self.build.host.idle_turns)
     }
 
     /// The work an earlier daemon's end took from the session.

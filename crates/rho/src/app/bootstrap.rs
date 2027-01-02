@@ -10,7 +10,7 @@ use tracing::Instrument;
 
 use {
     crate::cli::{
-        AcpArgs, Cli, Command, CredentialStoreCommand, DaemonCommand, McpCommand, OutputFormat,
+        Cli, Command, CredentialStoreCommand, DaemonCommand, McpCommand, OutputFormat,
         WorkflowCommand,
     },
     rho_daemon::update,
@@ -147,7 +147,7 @@ fn upgrade_2x_config(cli: &Cli) -> anyhow::Result<()> {
 }
 
 /// What `rho acp`'s flags put in every session it opens.
-fn acp_launch(cli: &Cli, args: &AcpArgs) -> anyhow::Result<rho_acp::Launch> {
+fn acp_launch(cli: &Cli) -> anyhow::Result<rho_acp::Launch> {
     let cwd = std::env::current_dir()?;
     let added_dirs = rho_sessions::added_dirs::launch_added_dirs(&cli.add_dirs, &cwd)?;
     let without = [
@@ -162,11 +162,6 @@ fn acp_launch(cli: &Cli, args: &AcpArgs) -> anyhow::Result<rho_acp::Launch> {
         agent: cli.agent.clone(),
         added_dirs: added_dirs.as_slice().to_vec(),
         without,
-        host: if args.t3code {
-            rho_acp::LaunchHost::T3Code
-        } else {
-            rho_acp::LaunchHost::Other
-        },
     })
 }
 
@@ -201,9 +196,9 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
     if let EarlyDispatch::Handled(result) = dispatch_early_command(&cli).await? {
         return result;
     }
-    if let Some(Command::Acp(args)) = &cli.command {
+    if let Some(Command::Acp(_)) = &cli.command {
         // `rho acp` is a client of the rho daemon, which runs its sessions.
-        return rho_acp::run(acp_launch(&cli, args)?).await;
+        return rho_acp::run(acp_launch(&cli)?).await;
     }
 
     let keyring_notice = rho_sessions::credential_store::StartupKeyringNotice::begin(

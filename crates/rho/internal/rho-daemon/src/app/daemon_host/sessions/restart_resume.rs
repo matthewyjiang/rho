@@ -262,7 +262,7 @@ impl Sessions {
             }
             // None comes of a turn that names no key in a session that
             // takes the daemon's turns, which never runs a wake wait.
-            Ok(Entered::SentAgain(_) | Entered::Queued { .. } | Entered::BehindWakeWait) => None,
+            Ok(Entered::SentAgain(_) | Entered::Queued { .. }) => None,
             Err(error) => {
                 tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::restart_resume",
                     session = %session.id,

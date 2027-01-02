@@ -21,24 +21,18 @@
 //! for the session's next turn, which the host starts for it, so the
 //! starter hears the report without waiting for the work the news sets off.
 //! Hosts that show a transcript take [`Delegation::offered_displays`] to
-//! render what the model was given. Children the host runs as its own threads
-//! ([`super::ChildAgents::HostThreads`]) are not registered here: they
-//! outlive the prompt and report through the host's next prompt instead.
+//! render what the model was given.
 //!
 //! Children also outlive a cancelled prompt, so the session keeps their
 //! notice binding between prompts with [`Delegation::hold_notices`]. `rho run`
 //! drops it with the run.
 //!
-//! A session whose host runs its children as its own threads (T3 Code) is
-//! woken through that host for background work too (see the daemon's
-//! `sessions::t3_wake`), so it gets [`BackgroundWait::HostWakes`]: running
-//! workflows and process tasks then never hold natural completion, and
-//! finished ones still deliver at every boundary. So it is for a session
-//! whose host starts a turn of its own when the work finishes, as the daemon
-//! does for the TUI ([`BackgroundWait::HostTurns`], `sessions::idle_wake`).
-//! There a prompt does not wait for its running subagents either, and a
-//! child's informational notices alone buy no provider request: they wait
-//! for the next one, in this prompt or a later turn.
+//! In a session whose host starts a turn of its own when the work finishes,
+//! as the daemon does for the TUI ([`BackgroundWait::HostTurns`],
+//! `sessions::idle_wake`), running subagents, workflows and process tasks
+//! never hold natural completion, and finished ones still deliver at every
+//! boundary. There a child's informational notices alone buy no provider
+//! request: they wait for the next one, in this prompt or a later turn.
 
 use std::time::Instant;
 
@@ -83,8 +77,6 @@ pub(super) struct Delegation {
 pub enum BackgroundWait {
     /// The prompt waits for the work it started, standing in for an idle wake.
     HoldPrompt,
-    /// The host wakes the idle session when the work finishes.
-    HostWakes,
     /// The host starts a turn on the idle session when the work finishes,
     /// a subagent included, or a child asks the parent to act. The turn
     /// delivers the result at its first boundary.
@@ -92,16 +84,14 @@ pub enum BackgroundWait {
 }
 
 impl BackgroundWait {
-    /// How a session whose children `children` runs waits: a host that runs
-    /// them as its own threads wakes the session itself, whatever
-    /// `idle_turns` says. The daemon decides from it, as a session opens,
-    /// what it serves the session and whether it wakes it, whatever runs
-    /// the session's turns.
-    pub fn of(children: super::ChildAgents, idle_turns: super::IdleTurns) -> Self {
-        match (children, idle_turns) {
-            (super::ChildAgents::HostThreads, _) => Self::HostWakes,
-            (super::ChildAgents::InProcess, super::IdleTurns::Host) => Self::HostTurns,
-            (super::ChildAgents::InProcess, super::IdleTurns::Never) => Self::HoldPrompt,
+    /// How a session whose host starts idle turns as `idle_turns` says
+    /// waits. The daemon decides from it, as a session opens, what it
+    /// serves the session and whether it wakes it, whatever runs the
+    /// session's turns.
+    pub fn of(idle_turns: super::IdleTurns) -> Self {
+        match idle_turns {
+            super::IdleTurns::Host => Self::HostTurns,
+            super::IdleTurns::Never => Self::HoldPrompt,
         }
     }
 }
@@ -243,10 +233,7 @@ impl Delegation {
                     // With nothing due, the prompt is about to end. Where the
                     // host starts later turns, notices wait for one of them.
                     let notices = match (due, self.background_wait) {
-                        (true, _)
-                        | (false, BackgroundWait::HoldPrompt | BackgroundWait::HostWakes) => {
-                            Notices::Offered
-                        }
+                        (true, _) | (false, BackgroundWait::HoldPrompt) => Notices::Offered,
                         (false, BackgroundWait::HostTurns) => Notices::Kept,
                     };
                     let rendered = match notices {

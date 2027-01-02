@@ -36,8 +36,7 @@ use rho_protocol::{
 use tokio::sync::oneshot;
 
 use super::{
-    daemon,
-    requests::DaemonBuild,
+    daemon, requests,
     sessions::{Accept, Attacher as _, Busy, Control, Live, Waiter},
     Adapter,
 };
@@ -180,10 +179,6 @@ impl Adapter {
         };
         let (began, turn) = oneshot::channel();
         live.deliver(&link, Control::Arm { waiter, turn }).await?;
-        let build = match link.skew() {
-            None => DaemonBuild::Same,
-            Some(_) => DaemonBuild::Other,
-        };
         let idempotency_key = match insert {
             Insert::Held(place) if link.answers_retries() => place.key().map(daemon_key),
             // An earlier daemon answers a retry as the prompt that started
@@ -195,7 +190,7 @@ impl Adapter {
         let params = SessionPromptParams {
             author: rho_protocol::PromptAuthor::Person,
             session: live.id.clone(),
-            content: self.launch.prompt_content(content, build),
+            content: requests::prompt_content(content),
             timeout_ms: None,
             environment: ClientEnvironment::of_this_process(),
             idempotency_key,

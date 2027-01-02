@@ -82,6 +82,7 @@ use rho_sessions::{
 #[serde(deny_unknown_fields)]
 pub(in crate::app::daemon_host) struct SavedOpening {
     idle_wake: IdleWake,
+    /// Read by Rho 3.46; the daemon runs every session's children.
     child_threads: ChildThreads,
     questions: bool,
     surfaces: Surfaces,
@@ -221,21 +222,17 @@ impl SavedOpening {
 
     /// The opening of `job`'s session, if the daemon may open it with no
     /// client: one that takes the turns the daemon starts, as its client
-    /// asked or because it reports to its starter. A host that runs a
-    /// session's children wakes it itself. Whether its project's hooks may
-    /// run is [`Self::of_job_under`]'s to say.
+    /// asked or because it reports to its starter. Whether its
+    /// project's hooks may run is [`Self::of_job_under`]'s to say.
     pub(in crate::app::daemon_host) fn of_job(
         job: &JobRecord,
         opened_for: OpenedFor,
     ) -> Result<&Self, NotUnattended> {
         let saved = job.opening.as_ref().ok_or(NotUnattended::NothingSaved)?;
-        let takes_turns = saved.child_threads == ChildThreads::Daemon
-            && match opened_for {
-                OpenedFor::DaemonTurn => {
-                    saved.idle_wake == IdleWake::Turn || job.reports_to.is_some()
-                }
-                OpenedFor::Queue => true,
-            };
+        let takes_turns = match opened_for {
+            OpenedFor::DaemonTurn => saved.idle_wake == IdleWake::Turn || job.reports_to.is_some(),
+            OpenedFor::Queue => true,
+        };
         takes_turns
             .then_some(saved)
             .ok_or(NotUnattended::TakesNoTurns)
@@ -491,15 +488,14 @@ impl Sessions {
     /// The setup a prompt from session control reopens session `id` with:
     /// what its job saved of its last opening, and its client's MCP servers
     /// while the daemon still holds them. The default one for a session with
-    /// nothing saved, or whose children its client's host ran: that host is
-    /// not there to run any.
+    /// nothing saved.
     pub(super) fn last_setup(&self, id: &SessionId) -> SessionSetup {
         match self.last_opening(id) {
-            Some(saved) if saved.child_threads == ChildThreads::Daemon => SessionSetup {
+            Some(saved) => SessionSetup {
                 mcp_servers: self.pull_requests.kept_mcp_servers(id),
                 ..saved.setup()
             },
-            Some(_) | None => SessionSetup::default(),
+            None => SessionSetup::default(),
         }
     }
 

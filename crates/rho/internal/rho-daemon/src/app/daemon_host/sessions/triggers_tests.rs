@@ -1,5 +1,5 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::{ChildThreads, Trigger, TriggerHold, TriggerRunAnswer, TriggerTarget};
+use rho_protocol::{IdleWake, Trigger, TriggerHold, TriggerRunAnswer, TriggerTarget};
 use tempfile::TempDir;
 
 use super::*;
@@ -36,7 +36,7 @@ async fn a_run_opens_its_closed_session_once_clients_had_time_to_come_back() {
     // Closed, and last opened by a client that takes no daemon turns, so
     // opening it fails at once.
     let setup = SessionSetup {
-        child_threads: ChildThreads::Host,
+        idle_wake: IdleWake::Never,
         ..SessionSetup::default()
     };
     let opening =

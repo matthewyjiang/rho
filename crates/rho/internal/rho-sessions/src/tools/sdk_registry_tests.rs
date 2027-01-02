@@ -35,43 +35,6 @@ fn capabilities(names: &[&str]) -> AgentCapabilities {
     )
 }
 
-// Covers: switching delegation replaces each native entry point the session
-// has, in place, and adds none it lacks, so a session that may launch but
-// not manage children (or neither) gains no tool. Owner: app inventory.
-#[test]
-fn delegation_replacement_swaps_only_the_entry_points_present() {
-    use super::session::named_tool;
-
-    for names in [
-        vec!["read_file", "agent", "agents"],
-        vec!["read_file", "agent"],
-        vec!["read_file", "agents"],
-        vec!["read_file"],
-    ] {
-        let original = names
-            .iter()
-            .map(|name| named_tool(name))
-            .collect::<Vec<_>>();
-        let mut tools = AppToolSet::disabled();
-        tools.add_bundle(StaticToolBundle::new(original.clone()));
-        let (agent, agents) = (named_tool("agent"), named_tool("agents"));
-        tools.replace_delegation_tools(Arc::clone(&agent), Arc::clone(&agents));
-
-        assert_eq!(tools.unfiltered_names().collect::<Vec<_>>(), names);
-        for (name, before) in names.iter().zip(&original) {
-            let expected = match *name {
-                "agent" => &agent,
-                "agents" => &agents,
-                _ => before,
-            };
-            assert!(
-                Arc::ptr_eq(&tools.tool_named(name).unwrap(), expected),
-                "{names:?}: {name}"
-            );
-        }
-    }
-}
-
 // Covers: hook matcher names must not drift from the application tool registry.
 // Owner: application tool registry.
 #[test]

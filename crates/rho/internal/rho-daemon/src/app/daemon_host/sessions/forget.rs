@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use rho_sdk::SessionId;
 
-use super::{store::store_blocking, t3_wake::WakeSignal, Sessions};
+use super::{store::store_blocking, Sessions};
 use crate::app::daemon_host::{
     jobs::{JobSubject, Presence},
     wire::session_to_wire,
@@ -53,10 +53,9 @@ impl Sessions {
     }
 
     /// Drops session `id`'s pull requests, triggers, queued messages and
-    /// ended background work, and a T3 wake watcher's recorded wait.
+    /// ended background work.
     /// Fails when the queue's file could not be deleted.
     fn forget_watched(&self, id: &SessionId) -> std::io::Result<()> {
-        WakeSignal::forget(&self.wakes, id.as_str());
         self.pull_requests.forget(id);
         self.triggers.forget(&session_to_wire(id.clone()));
         self.background_history.forget(id);

@@ -20,7 +20,7 @@ use std::{sync::Arc, time::Duration};
 use rho_protocol::{ModelRef, RpcError, TurnId, TurnOutcome};
 use tokio::{sync::watch, time::Instant};
 
-use super::{peer_wake::Ended, turn_slot::TurnKind, LoadedSession, Sessions};
+use super::{peer_wake::Ended, LoadedSession, Sessions};
 use crate::app::daemon_host::{
     jobs::{StarterNotice, TurnEnd, WordChange},
     runtimes,
@@ -146,7 +146,6 @@ impl<'a> MakesWay<'a> {
         };
         // Read again under the lock its end is recorded under.
         if turn.stopped
-            || turn.kind != TurnKind::Prompt
             || !session.retry_wait.waits()
             || !self.sessions.jobs.turn_may_go_on(&session.job)
         {

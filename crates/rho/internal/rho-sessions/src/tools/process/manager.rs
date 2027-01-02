@@ -548,12 +548,6 @@ impl ProcessManager {
         self.summaries(Record::on_rail)
     }
 
-    /// [`Self::live_summaries`] of tasks only: the processes a session
-    /// waits on, never its services.
-    pub fn task_summaries(&self) -> Vec<super::LiveProcessSummary> {
-        self.summaries(|record| record.role.is_task() && record.on_rail())
-    }
-
     /// Every process the manager still keeps, oldest first: those of
     /// [`Self::live_summaries`] and those whose result was delivered, until
     /// pruned. The daemon reads it to record each process's end, which a

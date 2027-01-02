@@ -286,8 +286,7 @@ async fn tasks_and_subagents_are_awaited_and_services_are_not() {
 
 // Covers: the background list says a session waits on a task and a
 // subagent its daemon turns deliver, never on a service, and on nothing of
-// a session whose prompts hold until their work finishes or, for a
-// subagent, whose host runs its children; so a client that shows the
+// a session whose prompts hold until their work finishes; so a client that shows the
 // session as waiting agrees with when it settles. Owner: daemon awaited
 // work.
 #[tokio::test]
@@ -296,12 +295,6 @@ async fn each_listed_item_is_awaited_as_its_session_waits() {
         (BackgroundWait::HostTurns, Work::LiveTask, Some(true)),
         (BackgroundWait::HostTurns, Work::LiveService, Some(false)),
         (BackgroundWait::HostTurns, Work::RunningSubagent, Some(true)),
-        (BackgroundWait::HostWakes, Work::LiveTask, Some(true)),
-        (
-            BackgroundWait::HostWakes,
-            Work::RunningSubagent,
-            Some(false),
-        ),
         (BackgroundWait::HoldPrompt, Work::LiveTask, Some(false)),
     ];
     for (wait, work, expected) in cases {
