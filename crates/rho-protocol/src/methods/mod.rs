@@ -6,7 +6,7 @@
 //!
 //! | Method | Params | Result |
 //! |---|---|---|
-//! | [`HELLO`] | [`HelloParams`]: [`HelloParams`], with the compression the client reads beside it | [`HelloResponse`]: [`HelloResponse`], with the daemon's features and compression beside it |
+//! | [`HELLO`] | [`HelloParams`] | [`HelloResponse`] |
 //! | [`DAEMON_STATUS`] | [`StatusParams`] | [`DaemonStatus`] |
 //! | [`DAEMON_STOP`] | [`StopParams`] | [`StopResponse`] |
 //! | [`DAEMON_RESTART`] | [`RestartParams`] | [`RestartResponse`] |
