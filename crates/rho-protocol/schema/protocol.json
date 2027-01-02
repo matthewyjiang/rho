@@ -6921,6 +6921,11 @@
           "type": "string"
         },
         {
+          "const": "release_channels",
+          "description": "[`super::DAEMON_UPDATE`] and [`super::DAEMON_UPDATE_CHECK`] take a\n[`super::ReleaseChannel`], which switches the machine between Stable\nand the beta. An earlier daemon ignores it and updates as usual.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the ReleaseChannels feature gate and RefusedConnection::release_channels; every daemon takes a channel.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -7102,6 +7107,17 @@
     "DaemonUpdateCheck": {
       "description": "Result of [`DAEMON_UPDATE_CHECK`]: what `rho update --check --json`\nprints on the daemon's machine, in its field names, for the rho the\ndaemon runs. A failed lookup, of the latest release or of how rho was\ninstalled, or a `command` it cannot resolve, gets\n[`crate::ErrorCode::HostCallFailed`] saying why. Protocol minors may add\noptional fields.",
       "properties": {
+        "channel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReleaseChannel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The releases `latest` is the newest of: the ones asked for, or the\nones the machine follows. [`ReleaseChannel::Stable`] to a check that\nasked for another means rho was installed with a `method` that has\nonly Stable. Absent from a daemon that does not name\n[`super::DaemonFeature::ReleaseChannels`]."
+        },
         "command": {
           "description": "The command that installs `latest` for `method`, as `rho update`\nnames it; with `needs_terminal`, a person runs it at a terminal\nthere. Absent without an update, where `rho update --check --json`\nprints `null`.",
           "type": [
@@ -7126,7 +7142,7 @@
           "type": "boolean"
         },
         "update_available": {
-          "description": "`latest` is newer than `current`.",
+          "description": "An update would install `latest`: it is newer than `current`, or the\ncheck asked for a switch back from a beta to\n[`ReleaseChannel::Stable`].",
           "type": "boolean"
         }
       },
@@ -7141,11 +7157,35 @@
     },
     "DaemonUpdateCheckParams": {
       "description": "Params of [`DAEMON_UPDATE_CHECK`].",
+      "properties": {
+        "channel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReleaseChannel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Looks up what switching this machine to these releases would\ninstall, which going back to [`ReleaseChannel::Stable`] may be an\nolder rho. Absent, the releases it follows. Send it only to a daemon\nthat names [`super::DaemonFeature::ReleaseChannels`]: an earlier one\nignores it."
+        }
+      },
       "type": "object"
     },
     "DaemonUpdateParams": {
       "description": "Params of [`DAEMON_UPDATE`].",
       "properties": {
+        "channel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReleaseChannel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Switches the machine to these releases: installs the newest of them,\nwhich going back to [`ReleaseChannel::Stable`] may be an older rho,\nthen follows them. Nothing is saved when the install fails; with\nnothing newer to install it is saved all the same. Absent, the update\nfollows the releases the machine does. Send it only to a daemon that\nnames [`super::DaemonFeature::ReleaseChannels`]: an earlier one\nignores it and updates."
+        },
         "restart": {
           "$ref": "#/$defs/UpdateRestart",
           "description": "When the daemon moves onto the rho it installed."
@@ -22680,6 +22720,10 @@
     "RefusedConnection": {
       "description": "What a connection whose hello was refused for its version still serves\n([`VersionRefusal::connection`]), besides another hello. A daemon serves\nthese methods there in shapes that only ever gain optional fields, so a\nclient of any version can make them.",
       "properties": {
+        "release_channels": {
+          "description": "Its update and its check take a [`crate::methods::ReleaseChannel`],\nas [`crate::DaemonFeature::ReleaseChannels`] says of an accepted one.",
+          "type": "boolean"
+        },
         "restart": {
           "description": "It serves [`crate::methods::DAEMON_RESTART`].",
           "type": "boolean"
@@ -22694,6 +22738,27 @@
         }
       },
       "type": "object"
+    },
+    "ReleaseChannel": {
+      "anyOf": [
+        {
+          "enum": [
+            "stable"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "beta",
+          "description": "The newest release, betas included.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Which releases a machine's rho updates to. Protocol minors may add\nvalues."
     },
     "RemoteSessionSummary": {
       "description": "A session of a linked machine that a session of this daemon started\nthrough session control, as [`SessionListDetailedResponse::remote`]\nlists it: what this daemon last heard of it.",
