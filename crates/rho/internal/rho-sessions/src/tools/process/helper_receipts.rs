@@ -115,14 +115,19 @@ pub struct Inventory(Mutex<HashMap<SessionId, HashSet<String>>>);
 
 impl Inventory {
     pub fn scan(home: &Path) -> io::Result<Self> {
-        // Gone once the last process an older Rho started is done.
-        let _ = fs::remove_dir(old_place(home));
         let inventory = Self::default();
-        for place in [old_place(home), place(home)] {
-            match Directory::open(home, &place) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                other => inventory.add(&other?)?,
+        match Directory::open(home, &place(home)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            dir => inventory.add(&dir?)?,
+        }
+        // Goes at the first start after the last process in it is done.
+        let old = old_place(home);
+        let _ = fs::remove_dir(&old);
+        match Directory::open(home, &old).and_then(|dir| inventory.add(&dir)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                tracing::warn!(target: "rho_coding_agent::tools::process::helper::receipts", %error, "could not look for an older Rho's processes")
             }
+            _ => {}
         }
         Ok(inventory)
     }
