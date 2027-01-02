@@ -372,7 +372,6 @@ async fn run_frozen_plan(
     if output.is_none() && show_workflow_matrix(MatrixWorkflowStart::Run).await? {
         return Ok(());
     }
-    let _home = rho_sessions::home_lock::share(&rho_other_agents::paths::rho_dir()?);
     let ops = WorkflowOps::open(
         std::env::current_dir()?,
         config_path.clone(),
@@ -441,7 +440,6 @@ async fn run_resume(
     output: Option<WorkflowRunFormat>,
     config_path: Option<PathBuf>,
 ) -> anyhow::Result<()> {
-    let _home = rho_sessions::home_lock::share(&rho_other_agents::paths::rho_dir()?);
     #[cfg(debug_assertions)]
     if output.is_none() && show_workflow_matrix(MatrixWorkflowStart::Resume).await? {
         return Ok(());

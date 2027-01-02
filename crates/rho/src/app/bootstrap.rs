@@ -9,7 +9,7 @@ use anyhow::Context as _;
 use tracing::Instrument;
 
 use {
-    crate::cli::{AcpArgs, Cli, Command, CredentialStoreCommand, OutputFormat},
+    crate::cli::{AcpArgs, Cli, Command, CredentialStoreCommand, OutputFormat, WorkflowCommand},
     rho_daemon::update,
     rho_herdr::HerdrReporter,
     rho_protocol::SessionPart,
@@ -166,8 +166,26 @@ fn acp_launch(cli: &Cli, args: &AcpArgs) -> anyhow::Result<rho_acp::Launch> {
     })
 }
 
+/// Whether the command runs sessions in this process, not in the daemon.
+fn writes_home_itself(cli: &Cli) -> bool {
+    matches!(
+        cli.command,
+        Some(
+            Command::Run { .. }
+                | Command::Workflow {
+                    command: WorkflowCommand::Run { .. } | WorkflowCommand::Resume { .. }
+                }
+        )
+    )
+}
+
 async fn run_startup(cli: Cli) -> anyhow::Result<()> {
     cli_config::validate(&cli)?;
+    // Before anything opens the credential store, which keeps its path.
+    let _home = writes_home_itself(&cli)
+        .then(rho_other_agents::paths::rho_dir)
+        .transpose()?
+        .map(|home| rho_sessions::home_lock::share(&home));
     upgrade_2x_config(&cli)?;
     if let EarlyDispatch::Handled(result) = dispatch_early_command(&cli).await? {
         return result;
@@ -687,7 +705,6 @@ struct AutomationStartup<'a> {
 }
 
 async fn run_automation_startup(startup: AutomationStartup<'_>) -> anyhow::Result<()> {
-    let _home = rho_sessions::home_lock::share(&rho_other_agents::paths::rho_dir()?);
     // Its subagents run in this process, as many as the config allows.
     rho_daemon_link::daemon::raise_open_file_limit();
     let persistence = match &startup.cli.command {
