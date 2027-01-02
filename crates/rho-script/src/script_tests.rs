@@ -45,6 +45,36 @@ async fn a_call_ends_with_an_answer_or_the_reason_there_is_none() {
     }
 }
 
+// Covers: a program doesn't get its input, or a mistake with it shows what
+// someone wrote.
+// Owner: script engine
+#[tokio::test]
+async fn input_reaches_the_program_and_no_error() {
+    let echo: Runner = Arc::new(|run| {
+        Box::pin(async move {
+            Ok(Ran {
+                code: 0,
+                out: format!("{:?}", run.stdin),
+                err: None,
+            })
+        })
+    });
+    let ask = |argument: &str| {
+        script(&format!(
+            "def answer(ask): return run([\"x\"]{argument}).out"
+        ))
+        .ask(question(echo.clone()), Duration::from_secs(60))
+    };
+    assert_eq!(ask("").await.unwrap(), r#""None""#);
+    let given = ask(", stdin = \"hi\"").await.unwrap();
+    assert_eq!(given, r#""Some(\"hi\")""#);
+    let wrong = ask(", stdin = [\"priv\" + \"ate\"]").await;
+    assert!(
+        matches!(&wrong, Err(Unanswered::Broken(error)) if !format!("{error:#}").contains("private")),
+        "{wrong:?}"
+    );
+}
+
 // Covers: a program that never ends outlives the call or the time the script
 // gives it, or keeps its thread.
 // Owner: script engine

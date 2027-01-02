@@ -76,6 +76,13 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
             writeln!(out, "  Connects to: {}", permission_list(&script.git_hosts))?;
         }
         writeln!(out, "  Can run: {}", permission_list(&script.runs))?;
+        if !script.env.is_empty() {
+            writeln!(
+                out,
+                "  Passes to programs: {}",
+                permission_list(&script.env)
+            )?;
+        }
         writeln!(out, "  Can write to: {}", permission_list(&script.writes))?;
         if script.guard {
             writeln!(out, "  Checks commands: {GUARD_ACTION}")?;
@@ -159,19 +166,24 @@ pub(super) fn review(
     if old.is_some_and(|old| {
         old.guard == current.guard
             && old.git_hosts == current.git_hosts
+            && old.env == current.env
             && old.runs == current.runs
             && old.writes == current.writes
     }) {
         writeln!(out, "  Permissions unchanged")?;
     }
-    let old_hosts = old.map(|d| &d.git_hosts);
-    let connects = !current.git_hosts.is_empty() || old_hosts.is_some_and(|old| !old.is_empty());
-    let hosts = connects.then_some(("Connects to", &current.git_hosts, old_hosts));
+    // The first and third show only for an extension that has them, or had.
     let permissions = [
+        ("Connects to", &current.git_hosts, old.map(|d| &d.git_hosts)),
         ("Can run", &current.runs, old.map(|d| &d.runs)),
+        ("Passes to programs", &current.env, old.map(|d| &d.env)),
         ("Can write to", &current.writes, old.map(|d| &d.writes)),
     ];
-    for (label, values, previous) in hosts.into_iter().chain(permissions) {
+    for (label, values, previous) in permissions {
+        let optional = matches!(label, "Connects to" | "Passes to programs");
+        if optional && values.is_empty() && previous.is_none_or(|old| old.is_empty()) {
+            continue;
+        }
         write!(out, "  {label}: {}", permission_list(values))?;
         if let Some(before) = previous.filter(|p| *p != values) {
             write!(out, " (was: {})", permission_list(before))?;

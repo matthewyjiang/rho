@@ -250,12 +250,17 @@ fn review(previous: Previous<'_>, definition: &ExtensionDefinition) -> Vec<Permi
         row("Can run", &definition.runs, runs),
         row("Can write to", &definition.writes, writes),
     ];
-    let old_hosts = match previous {
-        Previous::Installed(old) => Some(old.git_hosts.as_slice()),
-        _ => None,
+    let (old_hosts, old_env) = match previous {
+        Previous::Installed(old) => (Some(old.git_hosts.as_slice()), Some(old.env.as_slice())),
+        _ => (None, None),
     };
-    if !definition.git_hosts.is_empty() || old_hosts.is_some_and(|old| !old.is_empty()) {
-        rows.insert(0, row("Connects to", &definition.git_hosts, old_hosts));
+    for (at, label, values, old) in [
+        (1, "Passes to programs", &definition.env, old_env),
+        (0, "Connects to", &definition.git_hosts, old_hosts),
+    ] {
+        if !values.is_empty() || old.is_some_and(|old| !old.is_empty()) {
+            rows.insert(at, row(label, values, old));
+        }
     }
     if definition.guard || old_guard == Some(true) {
         let answer = |yes| {

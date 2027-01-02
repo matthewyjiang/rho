@@ -240,6 +240,9 @@ pub struct ExtensionDefinition {
     /// Git hosts whose pull requests Rho reads through the extension.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub git_hosts: Vec<String>,
+    /// Variables of the user's login environment that its programs get.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<String>,
 }
 
 impl ExtensionDefinition {
@@ -260,6 +263,7 @@ impl ExtensionDefinition {
             writes,
             guard: false,
             git_hosts: Vec::new(),
+            env: Vec::new(),
         }
     }
 }

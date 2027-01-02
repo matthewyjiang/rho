@@ -79,6 +79,7 @@ pub(super) fn wire_definition(d: super::Definition) -> ExtensionDefinition {
         ExtensionDefinition::new(d.name, d.description, d.version, d.api, d.runs, d.writes);
     definition.guard = d.guard;
     definition.git_hosts = d.git_hosts;
+    definition.env = d.env;
     definition
 }
 

@@ -205,7 +205,7 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
         format!("{HEADER}def before_command(cmd):\n    return change('printf first')\n"),
     )
     .unwrap();
-    let rewrite = "def before_command(cmd):\n    return change(cmd.text + '-second')\n";
+    let rewrite = "def before_command(cmd):\n    return change(json.decode(json.encode(cmd.text)) + '-second')\n";
     fs::write(&file, format!("{HEADER}{rewrite}")).unwrap();
     for entry in inventory::inspect(&home, Some(&home)).unwrap() {
         set_enabled(&entry, /*enabled*/ true).unwrap();
@@ -1014,8 +1014,9 @@ fn a_built_in_extension_is_on_until_turned_off_or_replaced() {
     assert_eq!(on(), ["built-in/gitcafe"]);
     set_enabled(&entry(), /*enabled*/ true).unwrap();
     assert_eq!(on(), ["user/gitea", "built-in/gitcafe"]);
-    // An edit needs approval again.
-    fs::write(&own, host_file("other.example", "")).unwrap();
+    // An edit needs approval again, and a new variable is no mere code change.
+    fs::write(&own, host_file("git.example", ", env=['TOKEN']")).unwrap();
+    assert_eq!(entry().status, Status::Changed);
     assert_eq!(on(), ["built-in/gitcafe"]);
     fs::remove_file(&own).unwrap();
     assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
@@ -1058,6 +1059,14 @@ fn who_may_connect_a_host() {
         host_file("x.example", ", writes=['~/logs']"),
     );
     write(own.join("github.star"), host_file("github.com", ""));
+    write(
+        own.join("value.star"),
+        host_file("x.example", ", env=['TOKEN=abc']"),
+    );
+    write(
+        own.join("command.star"),
+        "extension(name='demo', api='experimental-1', version='1', env=['TOKEN'])\n".to_owned(),
+    );
     let entry = |id: &str| {
         let entries = inventory::inspect(&home, Some(&project)).unwrap();
         entries.into_iter().find(|entry| entry.id == id).unwrap()
@@ -1067,6 +1076,8 @@ fn who_may_connect_a_host() {
         ("user/both", "can't also handle commands"),
         ("user/logs", "can't use settings or writes"),
         ("user/github", "handled by Rho itself"),
+        ("user/value", "env must be a list of variable names"),
+        ("user/command", "env only works with git_hosts"),
     ] {
         let entry = entry(id);
         let Status::Invalid(error) = &entry.status else {

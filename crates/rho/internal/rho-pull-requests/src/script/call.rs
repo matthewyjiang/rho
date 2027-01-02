@@ -257,8 +257,9 @@ impl Source {
             };
             CallFailed::new(FailedAs::NoProgram, why)
         })?;
-        if let By::Program(config) = &self.by {
-            program::variables(config, &environment)?;
+        match &self.by {
+            By::Script(script) => script.variables(&environment).map(drop)?,
+            By::Program(config) => program::variables(config, &environment).map(drop)?,
         }
         Ok(Ready {
             source: self,

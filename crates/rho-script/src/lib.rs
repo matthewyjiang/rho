@@ -34,18 +34,14 @@ use functions::Call;
 pub use limits::EngineLimits;
 pub use starlark::syntax::AstModule;
 
-static GLOBALS: LazyLock<Globals> = LazyLock::new(|| {
-    globals(|builder| {
-        functions::asked(builder);
-        functions::json_api(builder);
-    })
-});
+static GLOBALS: LazyLock<Globals> = LazyLock::new(|| globals(functions::asked));
 
-/// The functions of a kind of script: Starlark's own, `extension` and `run`,
+/// The functions of a kind of script: Starlark's own, `extension`, `run` and `json`,
 /// and what `kind` adds.
 pub fn globals(kind: impl FnOnce(&mut GlobalsBuilder)) -> Globals {
     GlobalsBuilder::standard()
         .with(functions::shared)
+        .with(functions::json_api)
         .with(kind)
         .build()
 }
@@ -60,6 +56,9 @@ pub struct Run {
     pub argv: Vec<String>,
     /// How long it may take. The engine stops it then.
     pub timeout: Option<Duration>,
+    /// What it reads on its standard input, which ends there. It can be what
+    /// someone wrote, so it belongs in no error and no log.
+    pub stdin: Option<String>,
 }
 
 /// What a program a script ran printed.

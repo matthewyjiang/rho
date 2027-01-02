@@ -79,7 +79,8 @@ def branch(ask):
 
 - `git_hosts`: Hosts this script handles, each with the fields of `describe`. `page` is the path of a pull request's page, so `#12` links to the right place.
 - `runs`: Programs the script may start. Rho requires the first one. They run from your home folder with only base environment variables, proxy settings, and CLI config variables.
-- `run([...])`: Starts a declared program and returns `code`, `out`, and `err`.
+- `env`: Environment variable names to pass from your login environment to declared programs, such as `["GITLAB_TOKEN"]`. Every listed variable must be set. Rho shows the names before you enable the script. The script never receives the values directly, and Rho masks any value of 8 characters or more in program output as `[secret NAME]`.
+- `run([...], stdin = text)`: Starts a declared program, passes `text` on standard input, and returns `code`, `out`, and `err`. Omit `stdin` for empty input. Prefer `stdin` for user-written text such as comments, since command-line arguments can be visible to other processes on the machine.
 - `json.decode`, `json.encode`, and `quote(text)`: Parse or format JSON, and escape one URL path part.
 - `signed_out(message)`, `not_found(message)`, and `failed(message)`: End the call and show `message` to the user.
 - Limits: 60 seconds per call and 8 MiB of output per program, the same as adapters.

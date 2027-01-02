@@ -39,7 +39,14 @@ async fn runs_literal_arguments_on_the_session_path() {
             .into_iter()
             .collect(),
     };
-    let run_helper = |environment| run(vec!["true".into(), argument.into()], &cwd, environment);
+    let run_helper = |environment| {
+        run(
+            vec!["true".into(), argument.into()],
+            None,
+            &cwd,
+            environment,
+        )
+    };
     let output = run_helper(&environment).await.unwrap();
     assert_eq!(
         output,
@@ -62,6 +69,7 @@ async fn accepts_the_last_byte_but_rejects_one_more() {
     for size in [DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_MAX_OUTPUT_BYTES + 1] {
         let output = run(
             vec!["true".into(), size.to_string()],
+            None,
             &dir.path().join("work"),
             &environment,
         )
@@ -95,7 +103,7 @@ async fn an_interrupted_helper_takes_its_descendants_with_it() {
     // The engine drops the run when its time is up or the command is cancelled.
     let pid = tokio::select! {
         pid = started => pid,
-        ended = run(vec!["true".into()], &cwd, &environment) => panic!("helper ended: {ended:?}"),
+        ended = run(vec!["true".into()], None, &cwd, &environment) => panic!("helper ended: {ended:?}"),
     };
     tokio::time::timeout(DEADLINE, async {
         while process_is_running(pid) {
@@ -124,7 +132,9 @@ async fn skips_relative_empty_and_working_directory_entries() {
         .into_iter()
         .collect(),
     };
-    let output = run(vec!["true".into()], &cwd, &environment).await.unwrap();
+    let output = run(vec!["true".into()], None, &cwd, &environment)
+        .await
+        .unwrap();
     assert_eq!(output, (0, String::new()));
 }
 
@@ -147,7 +157,24 @@ async fn helpers_in_home_bin_work_from_home_and_its_parent() {
         .collect(),
     };
     for cwd in [&home, &parent] {
-        let output = run(vec!["demo".into()], cwd, &environment).await.unwrap();
+        let output = run(vec!["demo".into()], None, cwd, &environment)
+            .await
+            .unwrap();
         assert_eq!(output, (0, "available".to_owned()));
+    }
+}
+
+// Covers: text over a pipe's buffer stalls the helper, or one that ends
+// without reading it counts as failed.
+// Owner: extension helper process boundary.
+#[tokio::test]
+async fn a_helper_reads_its_input_or_leaves_it() {
+    let text = "ü".repeat(256 << 10);
+    for (script, expected) in [("exec /usr/bin/wc -c", (0, "524288")), ("exit 3", (3, ""))] {
+        let (dir, environment) = helper(script);
+        let cwd = dir.path().join("work");
+        let ran = run(vec!["true".into()], Some(text.clone()), &cwd, &environment);
+        let (code, out) = tokio::time::timeout(DEADLINE, ran).await.unwrap().unwrap();
+        assert_eq!((code, out.trim()), expected);
     }
 }
