@@ -115,6 +115,12 @@ fn every_session_change_round_trips_through_its_wire_form() {
             SessionChange::StartedSessionReasoning { level: None },
             json!({"kind": "started_session_reasoning"}),
         ),
+        (
+            SessionChange::RemoveDirectory {
+                path: "/w/lib".into(),
+            },
+            json!({"kind": "remove_directory", "path": "/w/lib"}),
+        ),
     ];
     for (change, wire) in cases {
         assert_eq!(serde_json::to_value(&change).unwrap(), wire);

@@ -318,6 +318,17 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor refuses the change, so a front end
     /// tells one that takes it by this name until then.
     StartedSessionReasoning,
+    /// It takes [`super::SessionChange::RemoveDirectory`]. An earlier
+    /// daemon refuses the change, so a client offers it only to a daemon
+    /// that names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the RemoveDirectory feature gate; every daemon takes an added directory out of a session.
+    ///
+    /// A daemon of an earlier minor refuses the change, so a front end
+    /// tells one that takes it by this name until then.
+    RemoveDirectory,
     /// Child sessions follow their starter's choice live. Changes apply
     /// immediately, including [`super::SESSION_STARTED_INHERIT`].
     ///

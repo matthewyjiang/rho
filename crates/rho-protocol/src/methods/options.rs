@@ -252,6 +252,14 @@ pub enum SessionChange {
     /// that is not a directory, or one the session already reaches, is
     /// [`crate::ErrorCode::InvalidParams`].
     AddDirectory { path: PathBuf },
+    /// Take the added directory at `path`, absolute, out of what the
+    /// session's tools reach, as [`Self::AddDirectory`] let them, and tell
+    /// the model so from its next turn on, with a saved row. `path` is one
+    /// of [`SessionOptions::added_dirs`], which may be gone from the disk;
+    /// any other is [`crate::ErrorCode::InvalidParams`]. Nothing is deleted.
+    /// A daemon that does not name [`super::DaemonFeature::RemoveDirectory`]
+    /// refuses it as an unknown change.
+    RemoveDirectory { path: PathBuf },
     /// Read the model lists again: a client sends it after it refreshed
     /// the lists the daemon shares on disk. Every loaded session's options
     /// follow, and so does every [`super::MODEL_LIST`] subscriber.
