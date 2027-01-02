@@ -43,7 +43,7 @@ async fn a_home_rho_4_moved_keeps_its_sessions_and_gains_no_second_files() {
     assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
 
     fs::create_dir_all(home.join("state")).unwrap();
-    for name in entries(home) {
+    for name in entries(&home) {
         // The person's own, and the socket's folder.
         if !["config.toml", "tui.toml", "clients", "run", "state"].contains(&name.as_str()) {
             fs::rename(home.join(&name), home.join("state").join(&name)).unwrap();
@@ -52,7 +52,7 @@ async fn a_home_rho_4_moved_keeps_its_sessions_and_gains_no_second_files() {
     let merged = fs::read_to_string(home.join("clients/tui.toml")).unwrap_or_default();
     fs::write(home.join("tui.toml"), merged).unwrap();
     let _ = fs::remove_dir_all(home.join("clients"));
-    let moved = entries(home);
+    let moved = entries(&home);
 
     let client = sandbox.start_daemon(MODE).await;
     let shell = json!({"id": "shell", "name": "bash", "arguments": {"command": "echo again"}});
@@ -60,5 +60,5 @@ async fn a_home_rho_4_moved_keeps_its_sessions_and_gains_no_second_files() {
     settled_job(&sandbox, &client, &session).await;
     run("true");
     let saved = files_holding(&home.join("state/sessions"), "echo again");
-    assert_eq!((saved.len(), entries(home)), (1, moved));
+    assert_eq!((saved.len(), entries(&home)), (1, moved));
 }

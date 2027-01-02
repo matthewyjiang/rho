@@ -24,17 +24,23 @@ pub enum BotRoot {
 impl BotRoot {
     pub fn folder(self, home: &Path) -> PathBuf {
         match self {
-            // Rho 4.0 moves it into `bots` and leaves a link.
-            Self::Legacy => {
-                let bot = home.join(BOT);
-                match bot.is_symlink() {
-                    true => home_as_it_leads(&bot),
-                    false => bot,
-                }
-            }
+            Self::Legacy => moved_first(home).unwrap_or_else(|| home.join(BOT)),
             Self::Named(id) => home.join("bots").join(id.to_string()),
         }
     }
+}
+
+/// The first bot's folder once Rho 4.0 moved it into `bots` and left a link.
+/// A link to anywhere else is not followed: nothing Rho made is there.
+fn moved_first(home: &Path) -> Option<PathBuf> {
+    let bot = home.join(BOT);
+    if !bot.is_symlink() {
+        return None;
+    }
+    let leads = canonicalize(&bot).ok()?;
+    let bots = home.join("bots");
+    same(leads.parent()?, &home_as_it_leads(&bots))
+        .then(|| bots.join(leads.file_name().unwrap_or_default()))
 }
 
 /// `cwd` is resolved. Only the home may have moved and left a link.
