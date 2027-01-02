@@ -8,7 +8,10 @@ use rho_protocol::{methods, NetworkService, StatusParams};
 
 use super::serve;
 use crate::{
-    app::daemon_cli::setup::{mcp_service_note, service, Service},
+    app::{
+        daemon_cli::setup::{service, Service},
+        separate_servers::mcp_service_note,
+    },
     cli::{Cli, McpServeArgs},
 };
 use rho_daemon::app::{

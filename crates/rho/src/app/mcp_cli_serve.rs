@@ -8,6 +8,7 @@
 use rho_protocol::ClientEnvironment;
 
 use super::remote;
+use crate::app::separate_servers::{note_deprecated, Server};
 use crate::cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope};
 use rho_daemon::app::{
     http_upgrade::{take_over, Upgrade},
@@ -47,7 +48,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
             mcp_server::serve_stdio(control, access, context, environment, terms, &dir).await
         }
         Some(address) => {
-            // The tokens, webhooks, and remotes live in the credential store.
+            note_deprecated(Server::Mcp);
             open_credential_store(cli)?;
             remote::note_if_configured().await;
             mcp_server::serve_http(

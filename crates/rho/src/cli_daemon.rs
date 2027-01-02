@@ -74,8 +74,8 @@ pub enum DaemonCommand {
     /// attaches to its session again. Starts the daemon when none is
     /// running.
     Restart,
-    /// Expose the local daemon's `rho-protocol` over HTTP WebSockets (`GET /ws`)
-    /// so clients on hosts that cannot use SSH can reach it.
+    /// Deprecated (use `rho daemon bridge setup`): expose the local daemon
+    /// over HTTP WebSockets in a separate process.
     ///
     /// Binds a loopback or private/overlay network address; every upgrade
     /// requires a bearer token from `rho daemon token rotate`.
@@ -211,6 +211,11 @@ pub struct BridgeSetupArgs {
     /// Also accept this `Host` header. May be repeated.
     #[arg(long, value_name = "HOST")]
     pub allow_host: Vec<String>,
+    /// Allow WebSocket connections from this browser origin (for example,
+    /// https://app.example.com); other origins are rejected. May be
+    /// repeated.
+    #[arg(long, value_name = "ORIGIN")]
+    pub allow_origin: Vec<String>,
     /// The token the pairing string carries, which `rho daemon token list`
     /// shows. Pair more devices with `rho machines pair`.
     #[arg(long, value_name = "NAME", default_value = BRIDGE_TOKEN)]

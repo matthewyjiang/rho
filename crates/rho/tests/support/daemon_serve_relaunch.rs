@@ -30,7 +30,7 @@ async fn a_replaced_server_hands_its_address_to_the_new_rho() {
     let mut server = command.spawn().unwrap();
     let mut stderr = BufReader::new(server.stderr.take().unwrap()).lines();
     let listening = format!("rho daemon serve listening on ws://{address}/ws");
-    assert_eq!(next_line(&mut stderr).await, listening);
+    while next_line(&mut stderr).await != listening {}
 
     install.replace();
     while took_over(&next_line(&mut stderr).await).is_none() {}
@@ -39,6 +39,6 @@ async fn a_replaced_server_hands_its_address_to_the_new_rho() {
         .expect("the server exits once its successor runs")
         .unwrap();
     assert!(exited.success(), "{exited:?}");
-    assert_eq!(next_line(&mut stderr).await, listening);
+    while next_line(&mut stderr).await != listening {}
     assert_eq!(status_without_token(&address).await, 401);
 }

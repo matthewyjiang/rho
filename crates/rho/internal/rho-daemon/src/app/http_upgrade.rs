@@ -55,6 +55,19 @@ const PREDECESSOR_FLAG: &str = "--predecessor";
 /// of its own file.
 const COPY_OF_FLAG: &str = "--copy-of";
 
+/// The flags a person never gives.
+const HIDDEN_FLAGS: &[&str] = &[LISTENER_FD_FLAG, PREDECESSOR_FLAG, COPY_OF_FLAG];
+
+/// The options a person gave this process after `serve`, for a shell.
+pub fn serve_options() -> String {
+    let options = without(std::env::args_os(), HIDDEN_FLAGS).into_iter();
+    let options = options.skip_while(|arg| arg != "serve").skip(1);
+    let options: Vec<_> = options
+        .map(|option| crate::update::shell_quote(&option.to_string_lossy()))
+        .collect();
+    options.join(" ")
+}
+
 /// How often the server checks whether its executable was replaced.
 //
 // Matches the daemon's interval (`UPGRADE_CHECK_INTERVAL`): one `stat(2)` of
@@ -81,7 +94,7 @@ impl Upgrade {
         Self {
             label,
             executable,
-            args: without(args, &[LISTENER_FD_FLAG, PREDECESSOR_FLAG, COPY_OF_FLAG]),
+            args: without(args, HIDDEN_FLAGS),
         }
     }
 

@@ -4,7 +4,8 @@
 use anyhow::Context as _;
 use rho_protocol::ClientEnvironment;
 
-use crate::cli::{BridgeSetupArgs, Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand};
+use crate::app::separate_servers::{note_deprecated, Server};
+use crate::cli::{Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand};
 use rho_daemon::app::{
     daemon_http::{
         bridge::{CUT_OFF_CLOSE, CUT_OFF_DRAIN},
@@ -61,6 +62,7 @@ pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<(
     };
     // Taken before anything this process starts could inherit it.
     let inherited_listener = http_upgrade::take_over(args.listener_fd, args.predecessor).await?;
+    note_deprecated(Server::Bridge);
     let credential_store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     let mut signals = ShutdownSignals::install()?;
     let upgrade = executable
@@ -105,14 +107,7 @@ pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<(
 /// `rho daemon bridge`: sets this machine up for the bridge, or undoes it.
 pub(crate) async fn bridge(command: &DaemonBridgeCommand, cli: &Cli) -> anyhow::Result<()> {
     match command {
-        DaemonBridgeCommand::Setup(BridgeSetupArgs {
-            token,
-            http,
-            url,
-            allow_host,
-        }) => {
-            super::setup::setup(token, *http, url.as_deref(), allow_host, cli.config.clone()).await
-        }
+        DaemonBridgeCommand::Setup(args) => super::setup::setup(args, cli.config.clone()).await,
         DaemonBridgeCommand::Pair { name } => super::setup::pair(name, cli.config.clone()).await,
         DaemonBridgeCommand::Remove { token } => super::setup::remove(token, cli.config.clone()),
     }

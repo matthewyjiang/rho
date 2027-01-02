@@ -203,6 +203,8 @@ Run it again to change the address or an option; what you leave out goes back to
 rho mcp serve --http 127.0.0.1:8765
 ```
 
+That is deprecated and will be removed in Rho 4.0. [From separate services](/daemon#from-separate-services) says how to move.
+
 The server prints its URL, `http://127.0.0.1:8765/mcp`, on stderr. Port `0` picks a free port.
 
 It binds a loopback address, or this machine's address on a private network: `10.x`, `172.16–31.x`, `192.168.x`, an overlay network peer's `100.64.0.0/10` address such as NetBird's or Tailscale's, or an IPv6 unique local address. It refuses any other address, including `0.0.0.0`.

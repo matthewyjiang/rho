@@ -46,6 +46,7 @@ fn expected(listen: &str, hosts: &[&str], url: &str) -> Plan {
     Plan {
         listen: listen.parse::<SocketAddr>().expect("an address"),
         allow_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+        allow_origins: Vec::new(),
         url: url.parse().expect("a bridge URL"),
     }
 }
