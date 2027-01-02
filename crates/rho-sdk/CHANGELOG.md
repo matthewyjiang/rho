@@ -1,5 +1,13 @@
 # Changelog
 
+## [6.17.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.16.0...rho-sdk-v6.17.0) (2027-01-02)
+
+
+### Features
+
+* **extensions:** ask or stop before a shell command runs ([#3520](https://github.com/matthewyjiang/rho/issues/3520)) ([1fc1d13](https://github.com/matthewyjiang/rho/commit/1fc1d13d6052841af2cc1c9f41dffcf2b211b6a5))
+* **extensions:** let an extension ask or stop before a shell command runs ([1fc1d13](https://github.com/matthewyjiang/rho/commit/1fc1d13d6052841af2cc1c9f41dffcf2b211b6a5))
+
 ## [6.16.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.15.0...rho-sdk-v6.16.0) (2027-01-01)
 
 
