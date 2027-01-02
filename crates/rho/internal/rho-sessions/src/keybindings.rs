@@ -158,6 +158,8 @@ const NEXT_MESSAGE: &str = "next_message";
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct PartialKeybindings {
+    // NEXT_MAJOR(config): drop the two aliases, the names `toggle_right_panel`
+    // and `toggle_left_panel` had when each opened one panel.
     reset_conversation: Option<KeyBinding>,
     search_prompt_history: Option<KeyBinding>,
     search_transcript: Option<KeyBinding>,
@@ -169,8 +171,10 @@ struct PartialKeybindings {
     select_card: Option<KeyBinding>,
     toggle_tool_output: Option<KeyBinding>,
     cycle_streaming_mode: Option<KeyBinding>,
+    #[serde(alias = "open_background")]
     toggle_right_panel: Option<KeyBinding>,
     cycle_permission_mode: Option<KeyBinding>,
+    #[serde(alias = "open_sessions")]
     toggle_left_panel: Option<KeyBinding>,
     narrow_panel: Option<KeyBinding>,
     widen_panel: Option<KeyBinding>,
