@@ -19,7 +19,7 @@ rho-pull-requests = { path = "../rho-pull-requests" }
 rho-sessions = { path = "../rho-sessions", default-features = false }
 rho-workflow = { path = "../rho-workflow" }
 rho-sdk = { version = "6.13.1", path = "../../../rho-sdk" }
-rho-providers = { version = "3.23.2", path = "../../../rho-providers", default-features = false }
+rho-providers = { path = "../../../rho-providers", default-features = false }
 rho-tools = { version = "2.39.0", path = "../../../rho-tools", package = "rho-agent-tools" }
 # `push-seal`: the push sender seals notifications with it. It is also what
 # runs rho-protocol's seal tests and published vector in the workspace suite.

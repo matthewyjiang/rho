@@ -11,9 +11,8 @@ use rho_protocol::{
     ModelSelection, SessionAttachParams, SessionDetachParams, SessionNewParams, SessionSetup,
     SettingChange, SettingKey, SettingValue, SetupModel,
 };
-use rho_providers::{
-    credentials::{save_xai_tokens, CredentialStore, FileCredentialStore, XaiTokens},
-    provider::XAI_API_KEY_ACCOUNT,
+use rho_providers::credentials::{
+    save_xai_tokens, CredentialStore, FileCredentialStore, XaiTokens,
 };
 
 use super::sessions::{settled_job, Sandbox, UNLOAD_SOON};
@@ -68,7 +67,7 @@ fn sandbox(config: &str, signed_in: &[&str]) -> Sandbox {
     for auth in signed_in {
         match *auth {
             KEY => store
-                .set_secret(XAI_API_KEY_ACCOUNT, "fixture-key-not-a-real-credential")
+                .set_secret("provider:xai:api-key", "fixture-key-not-a-real-credential")
                 .unwrap(),
             OAUTH => save_xai_tokens(
                 &store,

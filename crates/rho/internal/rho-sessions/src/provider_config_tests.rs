@@ -82,7 +82,7 @@ fn default_config_omits_ollama_endpoint_until_login_or_explicit_table() {
     let mut config = Config::default();
     config
         .providers
-        .set_endpoint("ollama", rho_providers::provider::OLLAMA_API_BASE)
+        .set_endpoint("ollama", "http://127.0.0.1:11434/v1")
         .unwrap();
     config.save(Some(path.clone())).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
@@ -91,10 +91,7 @@ fn default_config_omits_ollama_endpoint_until_login_or_explicit_table() {
         "explicit Ollama login must persist the endpoint: {saved}"
     );
     assert!(
-        saved.contains(&format!(
-            "base_url = \"{}\"",
-            rho_providers::provider::OLLAMA_API_BASE
-        )),
+        saved.contains("base_url = \"http://127.0.0.1:11434/v1\""),
         "saved Ollama endpoint must keep the submitted URL: {saved}"
     );
 }
@@ -152,10 +149,10 @@ fn built_in_providers_resolve_default_endpoint_without_config() {
     for (provider, expected) in [
         (
             "qwen-token-plan",
-            rho_providers::provider::QWEN_TOKEN_PLAN_API_BASE,
+            "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
         ),
-        ("meta", rho_providers::provider::META_API_BASE),
-        ("minimax", rho_providers::provider::MINIMAX_API_BASE),
+        ("meta", "https://api.meta.ai/v1"),
+        ("minimax", "https://api.minimax.io/anthropic/v1"),
     ] {
         assert_eq!(
             config
@@ -556,7 +553,7 @@ fn invalid_endpoint_options_name_the_offending_field() {
 // Owner: provider config
 #[test]
 fn endpoint_login_is_recorded_and_forgotten_in_config() {
-    use rho_providers::provider::{provider_descriptor, OLLAMA_API_BASE};
+    use rho_providers::provider::provider_descriptor;
     let ollama = *provider_descriptor("ollama").unwrap();
     let openai = *provider_descriptor("openai").unwrap();
     let base_url = |configs: &ProviderConfigs| {
@@ -571,7 +568,10 @@ fn endpoint_login_is_recorded_and_forgotten_in_config() {
     assert!(!configs.awaits_endpoint_login(openai));
     assert!(!configs.record_login(openai).unwrap());
     assert!(configs.record_login(ollama).unwrap());
-    assert_eq!(base_url(&configs).as_deref(), Some(OLLAMA_API_BASE));
+    assert_eq!(
+        base_url(&configs).as_deref(),
+        Some("http://127.0.0.1:11434/v1")
+    );
     assert!(!configs.awaits_endpoint_login(ollama));
 
     let chosen = "http://10.0.0.5:11434/v1";

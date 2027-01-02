@@ -6,10 +6,7 @@ use rho_protocol::{
     UsageBucket, UsageCost, UsageHistoryReadResponse, UsagePeriod, UsageProvider, UsageSeries,
     UsageSessions,
 };
-use rho_providers::{
-    model::models_dev::CachedPrices,
-    provider::{builtin_providers, ProviderId},
-};
+use rho_providers::model::models_dev::CachedPrices;
 
 use super::*;
 
@@ -163,29 +160,26 @@ fn add(total: &mut u64, value: u64) -> anyhow::Result<()> {
 }
 
 fn group(provider: &str) -> UsageProvider {
-    let Some(route) = builtin_providers().iter().find(|p| p.name == provider) else {
-        return UsageProvider::Other;
-    };
-    match route.id {
-        ProviderId::Ollama => UsageProvider::Ollama,
-        ProviderId::OllamaCloud => UsageProvider::OllamaCloud,
-        ProviderId::OpenAi => UsageProvider::OpenAi,
-        ProviderId::OpenAiCodex => UsageProvider::OpenAiCodex,
-        ProviderId::Anthropic => UsageProvider::Anthropic,
-        ProviderId::Google => UsageProvider::Google,
-        ProviderId::GithubCopilot => UsageProvider::GithubCopilot,
-        ProviderId::Xai => UsageProvider::Xai,
-        ProviderId::Moonshot => UsageProvider::Moonshot,
-        ProviderId::Poolside => UsageProvider::Poolside,
-        ProviderId::OpenRouter => UsageProvider::OpenRouter,
-        ProviderId::KimiCode => UsageProvider::KimiCode,
-        ProviderId::QwenTokenPlan => UsageProvider::QwenTokenPlan,
-        ProviderId::Meta => UsageProvider::Meta,
-        ProviderId::OpenCodeGo => UsageProvider::OpenCodeGo,
-        ProviderId::OpenCode => UsageProvider::OpenCode,
-        ProviderId::MiniMax => UsageProvider::MiniMax,
-        ProviderId::TypeSafe => UsageProvider::TypeSafe,
-        ProviderId::Mistral => UsageProvider::Mistral,
+    match provider {
+        "ollama" => UsageProvider::Ollama,
+        "ollama-cloud" => UsageProvider::OllamaCloud,
+        "openai" => UsageProvider::OpenAi,
+        "openai-codex" => UsageProvider::OpenAiCodex,
+        "anthropic" => UsageProvider::Anthropic,
+        "google" => UsageProvider::Google,
+        "github-copilot" => UsageProvider::GithubCopilot,
+        "xai" => UsageProvider::Xai,
+        "moonshot" => UsageProvider::Moonshot,
+        "poolside" => UsageProvider::Poolside,
+        "openrouter" => UsageProvider::OpenRouter,
+        "kimi-code" => UsageProvider::KimiCode,
+        "qwen-token-plan" => UsageProvider::QwenTokenPlan,
+        "meta" => UsageProvider::Meta,
+        "opencode-go" => UsageProvider::OpenCodeGo,
+        "opencode" => UsageProvider::OpenCode,
+        "minimax" => UsageProvider::MiniMax,
+        "typesafe" => UsageProvider::TypeSafe,
+        "mistral" => UsageProvider::Mistral,
         _ => UsageProvider::Other,
     }
 }
