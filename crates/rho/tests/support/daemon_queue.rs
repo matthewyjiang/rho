@@ -28,7 +28,7 @@ pub(super) async fn send(client: &Client, query: SessionPromptQuery) -> (TurnId,
         .request::<SessionPromptQueried>(&query)
         .await
         .unwrap();
-    (answer.response.turn, answer.queued)
+    (answer.turn, answer.queued)
 }
 
 /// The prompt `text` of `session`, under itself as its key.

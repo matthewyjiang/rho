@@ -754,7 +754,6 @@ pub use crate::methods::SessionPart;
 pub use crate::methods::SessionProcess;
 pub use crate::methods::SessionProcessesParams;
 pub use crate::methods::SessionProcessesResponse;
-pub use crate::methods::SessionPromptAnswer;
 pub use crate::methods::SessionPromptParams;
 pub use crate::methods::SessionPromptQuery;
 pub use crate::methods::SessionPromptResponse;

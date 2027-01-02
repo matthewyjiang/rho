@@ -52,7 +52,7 @@ use rho_protocol::{
     SessionAnswerQuestionByAgentResponse, SessionAnswerQuestionParams,
     SessionAnswerQuestionResponse, SessionCancelParams, SessionCancelResponse,
     SessionEvidenceParams, SessionEvidenceResponse, SessionGrant, SessionId, SessionNewQuery,
-    SessionNewResponse, SessionPromptAnswer, SessionPromptQuery, SessionQueueMessageParams,
+    SessionNewResponse, SessionPromptQuery, SessionPromptResponse, SessionQueueMessageParams,
     SessionQueueReadResponse, SessionQueueRemoveResponse, SessionSteerQuery, SessionSteerResponse,
 };
 
@@ -307,7 +307,7 @@ impl LinkedService for Mesh {
         &self,
         peer: &DaemonIdentity,
         mut query: SessionPromptQuery,
-    ) -> Result<SessionPromptAnswer, RpcError> {
+    ) -> Result<SessionPromptResponse, RpcError> {
         let (sessions, mut limit) = self.driving(peer, SESSION_PROMPT).await?;
         if query.for_bot.is_some() && query.from_address.is_some() {
             return Err(RpcError::new(

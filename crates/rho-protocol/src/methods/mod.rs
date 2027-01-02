@@ -618,9 +618,8 @@ protocol! {
         // NEXT_MAJOR(rho-protocol): add runtime, runtime_options, permission_mode and unattended to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,
-        // NEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.
         // NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
-        SessionPrompt = SESSION_PROMPT: SessionPromptParams as SessionPromptQuery => SessionPromptResponse as SessionPromptAnswer,
+        SessionPrompt = SESSION_PROMPT: SessionPromptParams as SessionPromptQuery => SessionPromptResponse,
         SessionPromptSent = SESSION_PROMPT_SENT: SessionPromptSentParams => SessionPromptSentResponse,
         SessionQueueRead = SESSION_QUEUE_READ: SessionQueueMessageParams => SessionQueueReadResponse,
         SessionQueueRemove = SESSION_QUEUE_REMOVE: SessionQueueMessageParams => SessionQueueRemoveResponse,

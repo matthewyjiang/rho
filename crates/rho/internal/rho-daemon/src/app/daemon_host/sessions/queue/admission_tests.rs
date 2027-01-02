@@ -59,7 +59,7 @@ fn send(
     id: &SessionId,
     with: OpenWith,
     message: &Arc<Message>,
-) -> tokio::task::JoinHandle<Result<SessionPromptAnswer, RpcError>> {
+) -> tokio::task::JoinHandle<Result<SessionPromptResponse, RpcError>> {
     let (sessions, message) = (Arc::clone(sessions), Message::clone(message));
     let target = rho_protocol::SessionId::new(id.as_str());
     tokio::spawn(async move { sessions.save_prompt(&target, with, message).await })
@@ -119,8 +119,8 @@ async fn a_prompt_being_saved_holds_up_no_other_session() {
     stall.end();
     let saved = saving.await.unwrap().unwrap();
     let sent_again = sent_again.await.unwrap().unwrap();
-    assert_eq!(saved.response.turn, first.turn);
-    assert_eq!(sent_again.response.turn, first.turn);
+    assert_eq!(saved.turn, first.turn);
+    assert_eq!(sent_again.turn, first.turn);
     assert_eq!(texts(&slow.lock().messages), ["held", "first"]);
 }
 

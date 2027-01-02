@@ -17,7 +17,7 @@ pub enum DaemonFeature {
     GuestHost,
     /// It knows a [`super::SessionPromptParams::idempotency_key`] for as
     /// long as the prompt's message is saved, and answers a prompt sent
-    /// again with its key with [`super::SessionPromptAnswer::sent_again`]
+    /// again with its key with [`super::SessionPromptResponse::sent_again`]
     /// set and the first prompt's message, and it serves
     /// [`super::SESSION_PROMPT_SENT`]. An earlier daemon knows only the
     /// latest turn's key, and answers a prompt sent again as one that

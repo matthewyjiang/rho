@@ -243,7 +243,7 @@ pub struct SessionPromptQuery {
     /// Keep the prompt when the session has a turn under way, instead of
     /// refusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves
     /// it in the session's queue ([`super::SessionQueue`]) before it
-    /// answers, with [`super::SessionPromptAnswer::queued`] set. In a
+    /// answers, with [`super::SessionPromptResponse::queued`] set. In a
     /// session with no turn under way, nor a setting still to apply, its
     /// turn starts at once. A daemon that does not name
     /// [`super::DaemonFeature::PromptQueue`] ignores it.

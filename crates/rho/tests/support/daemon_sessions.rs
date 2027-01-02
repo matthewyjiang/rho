@@ -13,7 +13,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, SessionAnswer, SessionAttach, SessionCancel, SessionDetach, SessionHold,
-        SessionNew, SessionOwned, SessionPrompt, SessionPromptAnswered,
+        SessionNew, SessionOwned, SessionPrompt, SessionPrompt,
     },
     AgentRuntime, AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, ChildInfo,
     ChildRole, Client, ClientEnvironment, ClientError, ClientHello, ClientInfo, CompactionStatus,
@@ -23,7 +23,7 @@ use rho_protocol::{
     Replay, Resolution, RpcError, Seq, SessionActivity, SessionAnswerParams, SessionAttachParams,
     SessionAttachResponse, SessionCancelParams, SessionDetachParams, SessionDetachedParams,
     SessionEvent, SessionEventParams, SessionHoldParams, SessionId, SessionNewParams,
-    SessionOwnedParams, SessionPromptAnswer, SessionPromptParams, SessionSetup, StreamId,
+    SessionOwnedParams, SessionPromptParams, SessionPromptResponse, SessionSetup, StreamId,
     SubagentRef, ToolCallId, ToolContent, ToolStatus, TurnError, TurnErrorKind, TurnId,
     TurnOutcome,
 };
@@ -515,7 +515,7 @@ impl Sandbox {
     ) -> Result<TurnId, Option<ErrorCode>> {
         self.prompt_answered(client, session, text, key)
             .await
-            .map(|prompted| prompted.response.turn)
+            .map(|prompted| prompted.turn)
     }
 
     /// [`Self::prompt_keyed`], with the daemon's whole answer.
@@ -525,9 +525,9 @@ impl Sandbox {
         session: &SessionId,
         text: &str,
         key: Option<&str>,
-    ) -> Result<SessionPromptAnswer, Option<ErrorCode>> {
+    ) -> Result<SessionPromptResponse, Option<ErrorCode>> {
         client
-            .request::<SessionPromptAnswered>(&SessionPromptParams {
+            .request::<SessionPrompt>(&SessionPromptParams {
                 author: rho_protocol::PromptAuthor::Person,
                 session: session.clone(),
                 content: vec![ContentBlock::Text { text: text.into() }],
@@ -2932,8 +2932,8 @@ async fn a_prompt_key_names_its_saved_message_across_turns_and_restarts() {
         })
         .collect();
 
-    let sent_again = |first: &SessionPromptAnswer| {
-        SessionPromptAnswer::retry(first.response.clone(), first.message.clone())
+    let sent_again = |first: &SessionPromptResponse| {
+        SessionPromptResponse::retry(first.turn.clone(), first.message.clone())
     };
     assert_eq!(
         (

@@ -59,23 +59,10 @@ impl Method for ConfigSchemaAnswered {
     type Result = ConfigSchemaAnswer;
 }
 
-/// [`SESSION_PROMPT`] as the daemon answers it, which
-/// [`crate::Client::request`] decodes whole: [`SessionPromptAnswer`], where
-/// [`SessionPrompt`] reads its [`SessionPromptResponse`] alone. The schema
+/// [`SESSION_PROMPT`] as the daemon reads it, which
+/// [`crate::Client::request`] sends whole: [`SessionPromptQuery`], where
+/// [`SessionPrompt`] sends its [`SessionPromptParams`] alone. The schema
 /// publishes the method once, under [`SessionPrompt`].
-pub struct SessionPromptAnswered;
-
-impl Method for SessionPromptAnswered {
-    const NAME: &'static str = SESSION_PROMPT;
-    type Params = SessionPromptParams;
-    type Result = SessionPromptAnswer;
-}
-
-/// [`SESSION_PROMPT`] as the daemon reads and answers it, which
-/// [`crate::Client::request`] sends and decodes whole: [`SessionPromptQuery`]
-/// and [`SessionPromptAnswer`], where [`SessionPromptAnswered`] sends its
-/// [`SessionPromptParams`] alone. The schema publishes the method once,
-/// under [`SessionPrompt`].
 ///
 /// # Next major
 ///
@@ -88,7 +75,7 @@ pub struct SessionPromptQueried;
 impl Method for SessionPromptQueried {
     const NAME: &'static str = SESSION_PROMPT;
     type Params = SessionPromptQuery;
-    type Result = SessionPromptAnswer;
+    type Result = SessionPromptResponse;
 }
 
 /// [`SESSION_NEW`] as the daemon reads it, which [`crate::Client::request`]

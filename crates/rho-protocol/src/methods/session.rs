@@ -361,7 +361,7 @@ pub struct SessionPromptParams {
     /// safe, as after a connection that closed before the answer came. A
     /// prompt whose key an earlier prompt on the session named starts no
     /// turn: it answers as the first one does, once that one's turn began,
-    /// with [`SessionPromptAnswer::sent_again`] set. The daemon compares
+    /// with [`SessionPromptResponse::sent_again`] set. The daemon compares
     /// only the key, never the content. It knows a key as long as the
     /// session keeps the user message its prompt saved, across restarts
     /// too, and the key of a prompt that saved none, such as `/compact`,
@@ -435,31 +435,13 @@ pub struct ProjectTrustMismatch {
 /// [`crate::TurnOutcome`], or [`crate::ErrorCode::DaemonStopping`] when the
 /// daemon stopped it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct SessionPromptResponse {
     /// The turn the prompt started, or, for a prompt sent again with its
     /// [`SessionPromptParams::idempotency_key`], the turn it started the
     /// first time. The turn's [`SessionEvent::State`]s and its
     /// [`SessionEvent::TurnEnded`] carry it.
     pub turn: TurnId,
-}
-
-/// What a [`SESSION_PROMPT`] answer carries: [`SessionPromptResponse`],
-/// flat, and what that struct cannot take in a protocol minor. A client
-/// that reads only [`SessionPromptResponse`] ignores the rest; one that
-/// reads this type asks with [`super::SessionPromptAnswered`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.
-///
-/// `SessionPromptResponse` has only public fields and is not
-/// `#[non_exhaustive]`, so a field is a major change. Until then the schema
-/// publishes [`SESSION_PROMPT`]'s result as this type.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct SessionPromptAnswer {
-    #[serde(flatten)]
-    pub response: SessionPromptResponse,
     /// The user message the prompt inserted, which its turn's
     /// [`SessionEvent::UserMessage`] carries and a replay of the saved
     /// message repeats; for a prompt sent again, the one the first prompt
@@ -475,30 +457,28 @@ pub struct SessionPromptAnswer {
     pub sent_again: bool,
     /// Whether the prompt waits in the session's queue
     /// ([`super::SessionPromptQuery::queue`]), so its turn has not started.
-    ///
-    /// NEXT_MAJOR(rho-protocol): move SessionPromptAnswer::queued into SessionPromptResponse.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queued: bool,
 }
 
-impl SessionPromptAnswer {
-    /// The answer to a prompt that started `response`'s turn, which
-    /// inserted `message` if the daemon knows it.
-    pub fn new(response: SessionPromptResponse, message: Option<MessageId>) -> Self {
+impl SessionPromptResponse {
+    /// The answer to a prompt that started `turn`, which inserted `message`
+    /// if the daemon knows it.
+    pub fn new(turn: TurnId, message: Option<MessageId>) -> Self {
         Self {
-            response,
+            turn,
             message,
             sent_again: false,
             queued: false,
         }
     }
 
-    /// The answer to a prompt sent again: `response` and `message` are
+    /// The answer to a prompt sent again: `turn` and `message` are
     /// those of the prompt that named its key first.
-    pub fn retry(response: SessionPromptResponse, message: Option<MessageId>) -> Self {
+    pub fn retry(turn: TurnId, message: Option<MessageId>) -> Self {
         Self {
             sent_again: true,
-            ..Self::new(response, message)
+            ..Self::new(turn, message)
         }
     }
 
@@ -539,16 +519,16 @@ impl SessionPromptSentParams {
 #[non_exhaustive]
 pub struct SessionPromptSentResponse {
     /// How [`SESSION_PROMPT`] answers the prompt sent again with the key, as
-    /// [`SessionPromptAnswer::retry`] does, once the earlier prompt's turn
+    /// [`SessionPromptResponse::retry`] does, once the earlier prompt's turn
     /// began and inserted its message; absent when the session knows no
     /// earlier prompt naming the key, or is not loaded, which a prompt
     /// with the key then learns from [`SESSION_PROMPT`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answer: Option<SessionPromptAnswer>,
+    pub answer: Option<SessionPromptResponse>,
 }
 
 impl SessionPromptSentResponse {
-    pub fn new(answer: Option<SessionPromptAnswer>) -> Self {
+    pub fn new(answer: Option<SessionPromptResponse>) -> Self {
         Self { answer }
     }
 }

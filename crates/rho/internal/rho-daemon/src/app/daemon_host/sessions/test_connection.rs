@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use rho_protocol::{
     self as wire, BuildId, Client, ClientHello, ClientInfo, DaemonInfo, DaemonStatus, RestartCost,
-    RpcError, Service, SessionConfigureParams, SessionConfigureResponse, SessionPromptAnswer,
-    SessionPromptQuery, SessionSteerQuery, SessionSteerResponse, SettingsService,
+    RpcError, Service, SessionConfigureParams, SessionConfigureResponse, SessionPromptQuery,
+    SessionPromptResponse, SessionSteerQuery, SessionSteerResponse, SettingsService,
 };
 
 use super::Sessions;
@@ -52,7 +52,7 @@ impl Service for Serving {
     async fn answer_prompt_query(
         &self,
         query: SessionPromptQuery,
-    ) -> Result<SessionPromptAnswer, RpcError> {
+    ) -> Result<SessionPromptResponse, RpcError> {
         self.0.prompt(query).await
     }
 

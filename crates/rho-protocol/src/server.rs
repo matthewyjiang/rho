@@ -207,7 +207,7 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_FORK)
     }
 
-    /// Handles `rho/session/prompt` unless [`Self::answer_prompt`] is
+    /// Handles `rho/session/prompt` unless [`Self::answer_prompt_query`] is
     /// overridden: start a turn the service runs in a task of its own,
     /// resolving once the turn has begun (see [`SessionPromptResponse`]).
     /// The turn outlives the request and the connection.
@@ -219,27 +219,9 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_PROMPT)
     }
 
-    /// Handles `rho/session/prompt` as [`Self::prompt_session`] does, also
-    /// naming the message the prompt inserted and whether it was sent
-    /// again ([`SessionPromptAnswer`]). By default, the answer of
-    /// [`Self::prompt_session`], which names neither.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.
-    fn answer_prompt(
-        &self,
-        params: SessionPromptParams,
-    ) -> impl Future<Output = Result<SessionPromptAnswer, RpcError>> + Send {
-        async move {
-            let response = self.prompt_session(params).await?;
-            Ok(SessionPromptAnswer::new(response, /*message*/ None))
-        }
-    }
-
-    /// Handles `rho/session/prompt` as [`Self::answer_prompt`] does, sent by
+    /// Handles `rho/session/prompt` as [`Self::prompt_session`] does, sent by
     /// the session the query names ([`SessionPromptQuery::from`]). By
-    /// default, [`Self::answer_prompt`] with the params alone, so the
+    /// default, [`Self::prompt_session`] with the params alone, so the
     /// prompt's message reads as the person's. A service that marks who
     /// sent it names [`DaemonFeature::MessageOrigins`] in [`Self::features`].
     ///
@@ -249,8 +231,8 @@ pub trait Service: SettingsService + Send + Sync {
     fn answer_prompt_query(
         &self,
         query: SessionPromptQuery,
-    ) -> impl Future<Output = Result<SessionPromptAnswer, RpcError>> + Send {
-        self.answer_prompt(query.params)
+    ) -> impl Future<Output = Result<SessionPromptResponse, RpcError>> + Send {
+        self.prompt_session(query.params)
     }
 
     /// Handles `rho/session/prompt_sent`: how `rho/session/prompt` would

@@ -578,7 +578,7 @@ impl ServiceCall {
             Self::PromptSession(mut query) => {
                 query.frontend = caller.frontend;
                 query.role = caller.role;
-                answer::<SessionPromptAnswered, _>(|| service.answer_prompt_query(query))
+                answer::<SessionPrompt, _>(|| service.answer_prompt_query(query))
             }
             Self::PromptSent(params) => {
                 answer::<SessionPromptSent, _>(|| service.prompt_sent(params))

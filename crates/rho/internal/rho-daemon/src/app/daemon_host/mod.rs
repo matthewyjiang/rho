@@ -473,17 +473,10 @@ impl Service for DaemonHost {
         self.sessions.fork(params).await
     }
 
-    async fn answer_prompt(
-        &self,
-        params: SessionPromptParams,
-    ) -> Result<SessionPromptAnswer, RpcError> {
-        self.sessions.prompt(params).await
-    }
-
     async fn answer_prompt_query(
         &self,
         query: rho_protocol::SessionPromptQuery,
-    ) -> Result<SessionPromptAnswer, RpcError> {
+    ) -> Result<SessionPromptResponse, RpcError> {
         self.sessions.prompt(query).await
     }
 

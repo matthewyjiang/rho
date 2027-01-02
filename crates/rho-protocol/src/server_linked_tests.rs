@@ -31,7 +31,7 @@ impl LinkedService for Named {
         &self,
         _: &DaemonIdentity,
         _: SessionPromptQuery,
-    ) -> impl Future<Output = Result<SessionPromptAnswer, RpcError>> + Send {
+    ) -> impl Future<Output = Result<SessionPromptResponse, RpcError>> + Send {
         named(SESSION_PROMPT)
     }
 

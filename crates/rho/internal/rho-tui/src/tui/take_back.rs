@@ -234,7 +234,7 @@ impl App {
                     self.say_refused(ALREADY_SENT.to_owned());
                     return false;
                 }
-                self.drafts.copies.taken.push(sent.response.turn);
+                self.drafts.copies.taken.push(sent.turn);
             }
         }
         true

@@ -43,7 +43,7 @@ use rho_protocol::{
     ContentBlock, ErrorCode, HooksReloadOutcome, HooksTrustSetParams, IdempotencyKey,
     ProcessOutputParams, PromptAuthor, SessionBackgroundStopParams, SessionChange,
     SessionHooksReloadParams, SessionId, SessionInspectParams, SessionInspectResponse,
-    SessionPromptAnswer, SessionRenameParams, SessionReport, SessionRewindResponse, SettingKey,
+    SessionPromptResponse, SessionRenameParams, SessionReport, SessionRewindResponse, SettingKey,
     TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
@@ -825,7 +825,7 @@ impl DaemonRequests {
         delivery: Delivery,
         key: IdempotencyKey,
         pinned: Option<Arc<Link>>,
-    ) -> anyhow::Result<oneshot::Receiver<anyhow::Result<SessionPromptAnswer>>> {
+    ) -> anyhow::Result<oneshot::Receiver<anyhow::Result<SessionPromptResponse>>> {
         let (result, response) = oneshot::channel();
         self.sender
             .send(Request::InLine(InLine::Prompt(Prompt {
