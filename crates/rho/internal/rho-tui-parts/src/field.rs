@@ -76,7 +76,7 @@ impl crate::List {
             Rect::new(0, 0, width, height),
             &mut crate::Scroll::default(),
             selected,
-            0,
+            /*extra*/ 0,
         )
     }
 }

@@ -86,10 +86,13 @@ auth = "api-key"
 
     // An alias opens a child of the provider list. A direct command has no parent.
     let step = WaitTimeout::secs(10, "provider method navigation");
-    harness.type_into_field("subscription").unwrap();
-    harness.wait_for_text("OpenCode", step).unwrap();
-    for _ in "subscription".chars() {
-        harness.inject_key(&Key::Backspace).unwrap();
+    for (filter, expected) in [("api", "CLIProxyAPI"), ("subscription", "OpenCode")] {
+        harness.type_into_field(filter).unwrap();
+        harness.wait_for_text(expected, step).unwrap();
+        harness.wait_for_text_gone("Anthropic", step).unwrap();
+        for _ in filter.chars() {
+            harness.inject_key(&Key::Backspace).unwrap();
+        }
     }
     harness.type_into_field("muse").unwrap();
     harness.inject_key(&Key::Enter).unwrap();

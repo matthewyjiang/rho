@@ -132,7 +132,13 @@ impl App {
                         .filter_map(|method| method.auth.as_deref()),
                 );
                 for method in &offer.methods {
-                    item.search_terms.push(method.label.clone());
+                    let generic = method
+                        .auth
+                        .as_deref()
+                        .and_then(rho_providers::model::catalog::generic_login_method_prompt);
+                    if !generic.is_some_and(|prompt| prompt.eq_ignore_ascii_case(&method.label)) {
+                        item.search_terms.push(method.label.clone());
+                    }
                     item.search_terms.extend(method.provider.iter().cloned());
                     for field in &method.fields {
                         if let rho_protocol::SetupInput::Choice { options, .. } = &field.input {

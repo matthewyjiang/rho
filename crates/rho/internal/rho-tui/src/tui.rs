@@ -695,8 +695,9 @@ struct App {
     /// The session's pull requests, and when to ask for them again.
     pull_requests: pull_requests::PullRequests,
     pull_request_acts: pull_request_view::Acts,
-    /// The interactive login the daemon runs for this TUI, if any.
+    /// Setup methods offered by the daemon for the current sign-in.
     provider_offers: Vec<rho_protocol::ProviderEntry>,
+    /// The interactive login the daemon runs for this TUI, if any.
     daemon_login: Option<daemon_login::DaemonLogin>,
     /// The daemon's settings, once read.
     daemon_settings: Option<daemon_settings::DaemonSettings>,
