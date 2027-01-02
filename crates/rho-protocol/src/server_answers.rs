@@ -265,7 +265,6 @@ impl HostCall {
                 | ForgeCall::Diff(_)
                 | ForgeCall::Artifacts(_)
                 | ForgeCall::Show(_)
-                | ForgeCall::ActByHost(_)
                 | ForgeCall::Act(_)
                 | ForgeCall::Fetch(_) => Answers::Eventually,
             },
