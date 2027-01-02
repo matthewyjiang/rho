@@ -4,10 +4,10 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 // Covers: a session starts without the list that says what the person's plan
-// allows, or reads that list again every time
+// allows or with what an older Rho read from it, or reads it again every time
 // Owner: provider model lists
 #[test]
-fn a_plans_list_is_read_when_it_was_never_read_or_is_a_day_old() {
+fn a_plans_list_is_read_when_it_is_missing_or_outdated() {
     let cache_dir = unique_test_cache_dir("plan-list");
     with_provider_models_cache_dir_for_tests(cache_dir.clone(), || {
         let needed = || provider_model_capabilities_need_refresh("kimi-code", "k3");
@@ -25,11 +25,15 @@ fn a_plans_list_is_read_when_it_was_never_read_or_is_a_day_old() {
         )
         .unwrap();
         assert!(!needed(), "just read");
-        with_provider_models_cache(|connection| {
-            connection.execute("update provider_model_refresh set updated_at = 0", [])
-        })
-        .unwrap()
-        .unwrap();
+        let change = |sql| {
+            with_provider_models_cache(|connection| connection.execute(sql, []))
+                .unwrap()
+                .unwrap()
+        };
+        change("update provider_models set cache_version = cache_version - 1");
+        assert!(needed(), "read by an older Rho");
+        change("update provider_models set cache_version = cache_version + 1");
+        change("update provider_model_refresh set updated_at = 0");
         assert!(needed(), "old");
     });
     let _ = fs::remove_dir_all(cache_dir);

@@ -263,7 +263,9 @@ pub fn cached_provider_models(provider: &str) -> Vec<ProviderModel> {
     .unwrap_or_default()
 }
 
-const PROVIDER_MODEL_CACHE_VERSION: i64 = 3;
+/// v4: `kimi-code` lists no levels of its own. Older rows say that each model
+/// can turn thinking off, and would win over models.dev.
+const PROVIDER_MODEL_CACHE_VERSION: i64 = 4;
 const PROVIDER_MODEL_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Whether to read the provider's model list before a session on `model`: it
@@ -343,12 +345,15 @@ fn anthropic_capabilities_are_known(row: &CachedCapabilityRow) -> bool {
     anthropic::capabilities_json_is_known(row.raw_json.as_deref())
 }
 
-/// Whether the provider's refresh snapshot is within the 24h freshness window.
+/// Whether the provider's refresh snapshot is within the 24h freshness window,
+/// and none of it was written by a version that read lists differently.
 pub fn provider_models_are_fresh(provider: &str) -> bool {
     with_provider_models_cache(|connection| {
         let Ok(updated_at) = connection.query_row(
-            "select updated_at from provider_model_refresh where provider = ?1",
-            params![cache_key(provider)],
+            "select updated_at from provider_model_refresh where provider = ?1
+             and not exists (select 1 from provider_models
+                             where provider = ?1 and cache_version < ?2)",
+            params![cache_key(provider), PROVIDER_MODEL_CACHE_VERSION],
             |row| row.get::<_, i64>(0),
         ) else {
             return false;
