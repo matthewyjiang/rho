@@ -24,7 +24,7 @@ use crate::tui::{
     overlay_panel::PanelBody,
     pull_requests::{Answer, Sent, Subject},
     tests::test_app,
-    Theme,
+    PanelOverlay, Theme,
 };
 
 fn id(number: u32) -> PullRequestId {
@@ -308,6 +308,35 @@ fn reads_the_next_one_only_while_looked_at() {
             Some(Duration::ZERO)
         );
     }
+}
+
+// Covers: Enter right after a paste adds a line to the comment instead of
+// sending it, when letters were typed quickly before the paste
+// Owner: paste burst timing, which a PTY cannot hold open
+#[test]
+fn enter_after_a_paste_into_a_comment_is_typed() {
+    let mut detail = PullRequestDetail::new(summary(12, "aaaa"), /*read_at*/ 1);
+    detail.actions = vec![PullRequestActionKind::Comment];
+    let mut view = PullRequestView::new(
+        set(summary(12, "aaaa"), Vec::new()),
+        Some(id(12)),
+        CommentDrafts::default(),
+        /*under_way*/ None,
+    );
+    view.show_detail(Box::new(detail));
+    view.begin_comment();
+    let mut app = test_app();
+    app.open_panel(PanelOverlay::PullRequest(Box::new(view)));
+    let now = Instant::now();
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    for letter in ['g', 'a', 'p'] {
+        assert!(app.handle_paste_burst_key_at(key(KeyCode::Char(letter)), now));
+    }
+
+    app.apply_external_paste(" and the platform edge");
+
+    let soon = now + Duration::from_millis(50);
+    assert!(!app.handle_paste_burst_key_at(key(KeyCode::Enter), soon));
 }
 
 // Covers: letters typed into a comment act on another pull request, once the

@@ -583,6 +583,8 @@ impl App {
 
     pub(super) fn apply_external_paste(&mut self, text: &str) {
         self.flush_pending_paste_burst();
+        // The terminal marks its pastes, so an Enter after one is typed.
+        self.input_ui.clear_paste_burst();
         let text = normalize_paste(text);
         if self.window.panel().is_some() {
             return self.insert_paste(&text);
@@ -617,7 +619,6 @@ impl App {
             return;
         }
         self.insert_external_paste(&text);
-        self.input_ui.clear_paste_burst();
     }
 
     pub(super) fn insert_external_paste(&mut self, text: &str) {
