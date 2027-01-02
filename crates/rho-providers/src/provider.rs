@@ -648,9 +648,7 @@ pub use custom_openai_compatible::{
 };
 pub(crate) use provider_files::LIMITS;
 use provider_files::PROVIDERS;
-pub(crate) use provider_files::{
-    accepts_gzip, DeclaredThinking, Effort, EffortField, ThinkingLevels,
-};
+pub(crate) use provider_files::{accepts_gzip, DeclaredThinking, ThinkingLevels};
 pub use provider_files::{key_page, KeyPage};
 
 /// Built-in provider table, excluding config-defined hosts.

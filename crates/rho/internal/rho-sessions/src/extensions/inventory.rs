@@ -3,8 +3,8 @@
 use super::{grant::Grant, Definition, Source, Status};
 use crate::workspace::known_project_root;
 use anyhow::{ensure, Context, Result};
+use rho_script::AstModule;
 use sha2::{Digest, Sha256};
-use starlark::syntax::AstModule;
 use std::{
     collections::BTreeMap,
     fs,

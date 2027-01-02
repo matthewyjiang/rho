@@ -2,6 +2,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
+use crate::language::Format;
 
 fn script(source: &str) -> Arc<Script> {
     let ast = parse("test.star", format!("extension(name = \"x\")\n{source}")).unwrap();
@@ -110,4 +111,83 @@ async fn a_program_past_its_time_is_stopped() {
         );
         ended.await.unwrap();
     }
+}
+
+// Covers: a mistake in a declaration passes, runs code, or doesn't say where
+// it is and what fits
+// Owner: reader of declarations
+#[test]
+fn a_mistake_in_a_declaration_says_its_line_and_what_fits() {
+    let read = |provider: &str| {
+        let source = format!(
+            "extension(name = \"x\", version = \"1\", api = \"1\", description = \"x\", providers = [\n\
+             provider(id = \"x\", url = \"x\", catalog = \"x\",\n{provider})])\n\
+             def above_or_below(answer):\n    return []\n"
+        );
+        read("test.star", source).map(|extension| extension.providers.len())
+    };
+    let rest = "logins = []";
+    for (fields, outcome) in [
+        (
+            "format = Format.ANTHROPIC, limits = limits(url = \"x\", read = above_or_below)",
+            Ok(1),
+        ),
+        (
+            "format = Format.ANTHROPI",
+            Err("line 3: Format has no ANTHROPI. Use CHAT_COMPLETIONS, ANTHROPIC or SYSTEM_ONE"),
+        ),
+        (
+            "format = Format.ANTHROPIC, thinking = [level(\nReasoningLevel.OFF, color = 1)]",
+            Err("line 3: level(): unknown field `color`, expected `level` or `request`"),
+        ),
+        (
+            "model_prefix = \"x\"",
+            Err("line 2: provider(): missing field `format`"),
+        ),
+        (
+            "format = Format.ANTHROPIC, prices = effort(field = EffortField.REASONING_EFFORT)",
+            Err("line 2: provider(): expected prices()"),
+        ),
+        (
+            "format = Format.ANTHROPIC, limits = limits(url = \"x\", read = gone)",
+            Err("line 3: the file has no function gone"),
+        ),
+        (
+            "format = above_or_below(1)",
+            Err("line 3: Rho has no above_or_below()"),
+        ),
+        ("format = Format.ANTHROPIC, id = \"y\"", Err("")),
+        (
+            "format = Format.ANTHROPIC, gzip = [x for x in [1]]",
+            Err("line 3: Rho reads this part without running your code, so write the value itself"),
+        ),
+    ] {
+        let found = read(&format!("{fields}, {rest}")).map_err(|error| error.to_string());
+        match outcome {
+            Err("") => assert!(found.is_err(), "{fields}"),
+            outcome => assert_eq!(found, outcome.map_err(str::to_owned), "{fields}"),
+        }
+    }
+}
+
+// Covers: a running script can't compare a fixed choice, or a wrong one is
+// only noticed once its line runs
+// Owner: fixed choices of files
+#[tokio::test]
+async fn a_running_script_knows_the_fixed_choices() {
+    let asked = script("def answer(ask):\n    return ask[\"format\"] == Format.ANTHROPIC\n");
+    for (format, same) in [(Format::Anthropic, "true"), (Format::SystemOne, "false")] {
+        let question = Question::new(
+            "answer",
+            [Argument::Data(json!({ "format": format }))],
+            no_programs(),
+        );
+        let answer = asked.clone().ask(question, Duration::from_secs(2)).await;
+        assert_eq!(answer.unwrap(), same);
+    }
+
+    let source = "extension()\ndef answer(ask):\n    return Format.ANTHROPI\n";
+    let wrong = Script::load(parse("test.star", source.to_owned()).unwrap());
+    let why = "line 3: Format has no ANTHROPI. Use CHAT_COMPLETIONS, ANTHROPIC or SYSTEM_ONE";
+    assert_eq!(wrong.err().unwrap().to_string(), why);
 }

@@ -514,6 +514,17 @@
         "crates/rho/internal/rho-tui/src/tui/smoke_injection.rs"
       ],
       "reason": "these providers are declared in crates/rho-providers/providers/*.star; say what differs there. Add each provider that moves into a file, and never add to the allowed files"
+    },
+    {
+      "roots": ["crates/rho/internal/rho-sessions/src/extensions*", "crates/rho/internal/rho-pull-requests/src", "crates/rho-providers/src"],
+      "production_only": true,
+      "sequences": [["starlark", "::"], ["use", "starlark"], ["starlark_module"]],
+      "allow": [
+        "crates/rho/internal/rho-sessions/src/extensions/definition.rs",
+        "crates/rho/internal/rho-sessions/src/extensions/engine.rs",
+        "crates/rho/internal/rho-sessions/src/extensions/settings/declaration.rs"
+      ],
+      "reason": "crates/rho-script/src/language.rs describes everything an extension file can say, and only rho-script reads and runs one. The allowed files haven't moved there yet: take each off the list when it does, and never add one"
     }
   ]
 }

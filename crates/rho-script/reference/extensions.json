@@ -1,0 +1,431 @@
+{
+  "extension": [
+    {
+      "name": "extension",
+      "doc": "Declares the extension at the top of every file and what it adds to Rho.",
+      "fields": [
+        {
+          "name": "name",
+          "kind": "text",
+          "doc": "The name people see.",
+          "required": true
+        },
+        {
+          "name": "version",
+          "kind": "text",
+          "doc": "The extension's version, such as `0.1.0`.",
+          "required": true
+        },
+        {
+          "name": "api",
+          "kind": "text",
+          "doc": "The extension API version this file is written for: `experimental-1`.",
+          "required": true
+        },
+        {
+          "name": "description",
+          "kind": "text",
+          "doc": "Short one-sentence summary of what the extension does.",
+          "required": true
+        },
+        {
+          "name": "providers",
+          "kind": "list of provider()",
+          "doc": "The model providers it adds.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "provider",
+      "doc": "A model provider with one base URL, model list, and pricing source.",
+      "fields": [
+        {
+          "name": "id",
+          "kind": "text",
+          "doc": "Short identifier used in commands like `/model poolside/...`; saved sessions store it, so don't rename it later.",
+          "required": true
+        },
+        {
+          "name": "format",
+          "kind": "Format",
+          "doc": "API request format the provider expects.",
+          "required": true
+        },
+        {
+          "name": "url",
+          "kind": "text",
+          "doc": "Base URL for API requests.",
+          "required": true
+        },
+        {
+          "name": "catalog",
+          "kind": "text",
+          "doc": "Provider name on models.dev used to look up prices, context limits, and reasoning levels.",
+          "required": true
+        },
+        {
+          "name": "logins",
+          "kind": "list of api_key(), browser_key() or account()",
+          "doc": "Supported sign-in methods for this provider.",
+          "required": true
+        },
+        {
+          "name": "prices",
+          "kind": "prices()",
+          "doc": "Pricing taken from another provider, for plans that don't list prices of their own.",
+          "required": false
+        },
+        {
+          "name": "model_prefix",
+          "kind": "text",
+          "doc": "Prefix added to model names in API requests and stripped everywhere else.",
+          "required": false
+        },
+        {
+          "name": "models_by_maker",
+          "kind": "True or False",
+          "doc": "Set to `True` when model IDs include a vendor prefix like `maker/model`, as on OpenRouter.",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "default_model",
+          "kind": "text",
+          "doc": "Model ID selected by default.",
+          "required": false
+        },
+        {
+          "name": "login_entry",
+          "kind": "text",
+          "doc": "Another provider's ID whose `/login` entry also includes these sign-in methods.",
+          "required": false
+        },
+        {
+          "name": "thinking",
+          "kind": "list of level()",
+          "doc": "Supported reasoning levels and the extra request fields each sends; omit to use levels from models.dev.",
+          "required": false
+        },
+        {
+          "name": "effort",
+          "kind": "effort()",
+          "doc": "Where to place the reasoning level in requests when levels come from models.dev.",
+          "required": false
+        },
+        {
+          "name": "tool_calls",
+          "kind": "ToolCalls",
+          "doc": "Whether the provider always sends complete tool-call fields or needs Rho to fill missing ones.",
+          "required": false,
+          "default": "ToolCalls.STRICT"
+        },
+        {
+          "name": "max_state_tokens",
+          "kind": "whole number",
+          "doc": "Maximum state size to send for `Format.SYSTEM_ONE`, measured in Rho's estimated tokens.",
+          "required": false
+        },
+        {
+          "name": "limits",
+          "kind": "limits()",
+          "doc": "Endpoint and parser for showing plan usage in `/limits`.",
+          "required": false
+        },
+        {
+          "name": "gzip",
+          "kind": "list of text",
+          "doc": "URL paths under `url` that accept gzip-compressed request bodies.",
+          "required": false,
+          "default": []
+        }
+      ]
+    },
+    {
+      "name": "prices",
+      "doc": "Borrows model pricing from another provider on models.dev.",
+      "fields": [
+        {
+          "name": "catalog",
+          "kind": "text",
+          "doc": "The provider's name on models.dev.",
+          "required": true
+        },
+        {
+          "name": "prefix",
+          "kind": "text",
+          "doc": "Prefix that the pricing catalog puts in front of the same model names.",
+          "required": false,
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "api_key",
+      "doc": "Sign-in using an API key pasted by the user or read from an environment variable.",
+      "fields": [
+        {
+          "name": "env",
+          "kind": "text",
+          "doc": "Environment variable Rho can read the API key from instead.",
+          "required": true
+        },
+        {
+          "name": "label",
+          "kind": "text",
+          "doc": "Label shown for the key; defaults to the extension's name plus \"API key\".",
+          "required": false
+        },
+        {
+          "name": "page",
+          "kind": "text",
+          "doc": "URL where users can create or find an API key.",
+          "required": false
+        },
+        {
+          "name": "hint",
+          "kind": "text",
+          "doc": "Short prompt shown before `page`; defaults to \"Get a key at\".",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "browser_key",
+      "doc": "Browser sign-in flow that returns an API key to Rho.",
+      "fields": [
+        {
+          "name": "env",
+          "kind": "text",
+          "doc": "Environment variable Rho can read the API key from instead.",
+          "required": true
+        },
+        {
+          "name": "authorize",
+          "kind": "text",
+          "doc": "URL of the browser sign-in page.",
+          "required": true
+        },
+        {
+          "name": "exchange",
+          "kind": "text",
+          "doc": "URL Rho calls to exchange the browser callback for an API key.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "account",
+      "doc": "Account sign-in where the user enters a short device code on a web page.",
+      "fields": [
+        {
+          "name": "id",
+          "kind": "text",
+          "doc": "Identifier used by `/login` and saved credentials; don't change it later.",
+          "required": true
+        },
+        {
+          "name": "env",
+          "kind": "text",
+          "doc": "Environment variable Rho can read an access token from instead.",
+          "required": true
+        },
+        {
+          "name": "client_id",
+          "kind": "text",
+          "doc": "OAuth client ID issued by the provider.",
+          "required": true
+        },
+        {
+          "name": "device",
+          "kind": "text",
+          "doc": "URL that starts sign-in and issues the short code.",
+          "required": true
+        },
+        {
+          "name": "token",
+          "kind": "text",
+          "doc": "URL that issues and refreshes access tokens.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "level",
+      "doc": "One reasoning level and any extra request fields it sends.",
+      "fields": [
+        {
+          "name": "level",
+          "kind": "ReasoningLevel",
+          "doc": "The reasoning level.",
+          "required": true
+        },
+        {
+          "name": "request",
+          "kind": "fields as JSON",
+          "doc": "Extra JSON fields merged into the request body for this level.",
+          "required": false,
+          "default": {}
+        }
+      ]
+    },
+    {
+      "name": "effort",
+      "doc": "How requests send the chosen reasoning level.",
+      "fields": [
+        {
+          "name": "field",
+          "kind": "EffortField",
+          "doc": "Which `EffortField` holds the reasoning level in the request.",
+          "required": true
+        },
+        {
+          "name": "off_as_none",
+          "kind": "True or False",
+          "doc": "Set to `True` if all reasoning models accept `\"none\"` to turn reasoning off; otherwise `\"none\"` is sent only to models that list it.",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "send_unknown",
+          "kind": "list of text",
+          "doc": "Model IDs that receive the chosen reasoning level even when unlisted on models.dev; `\"*\"` matches all models.",
+          "required": false,
+          "default": []
+        }
+      ]
+    },
+    {
+      "name": "limits",
+      "doc": "Endpoint and parser for reading remaining plan quota.",
+      "fields": [
+        {
+          "name": "url",
+          "kind": "text",
+          "doc": "HTTPS URL to fetch usage from; Rho attaches the user's credentials automatically.",
+          "required": true
+        },
+        {
+          "name": "read",
+          "kind": "function",
+          "doc": "Function that takes the parsed JSON response and returns a list of `bar()` entries (use `None` for a bar that couldn't be read).",
+          "required": true
+        }
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "name": "bar",
+      "doc": "One usage bar shown in `/limits`.",
+      "fields": [
+        {
+          "name": "window",
+          "kind": "whole number or text",
+          "doc": "Limit window length in seconds, or a label such as `\"Weekly\"`.",
+          "required": true
+        },
+        {
+          "name": "left",
+          "kind": "number",
+          "doc": "Fraction of quota remaining, from `0` to `1`.",
+          "required": true
+        },
+        {
+          "name": "resets",
+          "kind": "text",
+          "doc": "ISO 8601 timestamp when the limit resets, such as `\"2027-01-02T03:04:05Z\"`.",
+          "required": false
+        },
+        {
+          "name": "note",
+          "kind": "text",
+          "doc": "Optional short note shown beside the bar.",
+          "required": false
+        }
+      ]
+    }
+  ],
+  "choices": [
+    {
+      "name": "Format",
+      "doc": "API wire format used for provider requests.",
+      "values": [
+        {
+          "name": "Format.CHAT_COMPLETIONS",
+          "doc": "OpenAI Chat Completions API, supported by most providers."
+        },
+        {
+          "name": "Format.ANTHROPIC",
+          "doc": "Anthropic Messages API."
+        },
+        {
+          "name": "Format.SYSTEM_ONE",
+          "doc": "TypeSafe's System One API, for models that pick from given options instead of writing text, such as Jev."
+        }
+      ]
+    },
+    {
+      "name": "ToolCalls",
+      "doc": "How strictly Rho validates tool calls returned by the provider.",
+      "values": [
+        {
+          "name": "ToolCalls.STRICT",
+          "doc": "Expects every tool call to include both an ID and arguments."
+        },
+        {
+          "name": "ToolCalls.LENIENT",
+          "doc": "Allows missing tool-call IDs or arguments and fills in defaults."
+        }
+      ]
+    },
+    {
+      "name": "ReasoningLevel",
+      "doc": "How much reasoning effort a model uses.",
+      "values": [
+        {
+          "name": "ReasoningLevel.OFF",
+          "doc": "Reasoning turned off."
+        },
+        {
+          "name": "ReasoningLevel.MINIMAL",
+          "doc": "Minimal reasoning effort."
+        },
+        {
+          "name": "ReasoningLevel.LOW",
+          "doc": "Low reasoning effort."
+        },
+        {
+          "name": "ReasoningLevel.MEDIUM",
+          "doc": "Medium reasoning effort."
+        },
+        {
+          "name": "ReasoningLevel.HIGH",
+          "doc": "High reasoning effort."
+        },
+        {
+          "name": "ReasoningLevel.XHIGH",
+          "doc": "Extra-high reasoning effort."
+        },
+        {
+          "name": "ReasoningLevel.MAX",
+          "doc": "Maximum reasoning effort the model supports."
+        }
+      ]
+    },
+    {
+      "name": "EffortField",
+      "doc": "JSON field used to send the reasoning level.",
+      "values": [
+        {
+          "name": "EffortField.REASONING_EFFORT",
+          "doc": "Top-level `reasoning_effort` field, as in Chat Completions."
+        },
+        {
+          "name": "EffortField.REASONING_OBJECT",
+          "doc": "Nested `reasoning.effort` field, as on OpenRouter."
+        }
+      ]
+    }
+  ]
+}

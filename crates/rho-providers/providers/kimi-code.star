@@ -5,12 +5,12 @@ extension(
     description = "Use your Kimi Code plan",
     providers = [provider(
         id = "kimi-code",
-        format = "chat-completions",
+        format = Format.CHAT_COMPLETIONS,
         url = "https://api.kimi.com/coding/v1",
         catalog = "kimi-code-plan-cn",
         # The plan has no prices of its own: "k3" counts as "kimi-k3" of the API.
-        prices = {"catalog": "moonshotai", "prefix": "kimi-"},
-        effort = {"field": "reasoning_effort", "send_unknown": ["*"]},
+        prices = prices(catalog = "moonshotai", prefix = "kimi-"),
+        effort = effort(field = EffortField.REASONING_EFFORT, send_unknown = ["*"]),
         login_entry = "moonshot",
         limits = limits(
             url = "https://api.kimi.com/coding/v1/usages",
