@@ -82,7 +82,14 @@ impl ProviderLimits {
         };
         match ApplicationCredentialSource::new(store).acquire(profile) {
             Ok(ProviderCredential::OpenAiCompatible(auth)) => Ok(Some(LimitsLogin(auth))),
-            Ok(_) => Err(ModelError::UnsupportedProvider(self.provider.name.into())),
+            Ok(
+                ProviderCredential::OpenAi { .. }
+                | ProviderCredential::AnthropicApiKey(_)
+                | ProviderCredential::GoogleApiKey(_)
+                | ProviderCredential::GitHubCopilot(_)
+                | ProviderCredential::Xai(_)
+                | ProviderCredential::Aws(_),
+            ) => Err(ModelError::UnsupportedProvider(self.provider.name.into())),
             Err(ModelError::MissingCredentials(_)) => Ok(None),
             Err(error) => Err(error),
         }
@@ -112,7 +119,12 @@ impl ProviderLimits {
                     None => Ok(response),
                 }
             }
-            _ => Err(ModelError::UnsupportedProvider(self.provider.name.into())),
+            CompatibleAuth::None
+            | CompatibleAuth::MetaOAuth(_)
+            | CompatibleAuth::OllamaDevice(_)
+            | CompatibleAuth::Command(_) => {
+                Err(ModelError::UnsupportedProvider(self.provider.name.into()))
+            }
         }
     }
 
@@ -141,7 +153,10 @@ impl LimitsLogin {
         match &self.0 {
             CompatibleAuth::ApiKey(key) => key.as_str().into(),
             CompatibleAuth::Account(auth) => auth.identity().await,
-            _ => Json::Null,
+            CompatibleAuth::None
+            | CompatibleAuth::MetaOAuth(_)
+            | CompatibleAuth::OllamaDevice(_)
+            | CompatibleAuth::Command(_) => Json::Null,
         }
     }
 }
