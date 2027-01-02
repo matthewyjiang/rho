@@ -8,7 +8,7 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::NamedUploadBeginParams, RpcError, UploadBudget, UploadDigest, UploadFinishParams,
+    RpcError, UploadBeginParams, UploadBudget, UploadDigest, UploadFinishParams,
     UploadFinishResponse, UploadWriteParams, UploadedAttachment,
 };
 use sha2::{Digest, Sha256};
@@ -64,7 +64,7 @@ impl Reservations {
         &self,
         home: &Path,
         owner: Owner,
-        params: &NamedUploadBeginParams,
+        params: &UploadBeginParams,
         id: &str,
     ) -> Result<Reserved, RpcError> {
         let mut ledger = self.0.lock().unwrap();
@@ -127,7 +127,7 @@ impl Writer {
     pub(super) fn begin(
         sessions: &Sessions,
         batch: &Batch,
-        params: NamedUploadBeginParams,
+        params: UploadBeginParams,
     ) -> Result<Self, RpcError> {
         params.total_bytes()?;
         check(UploadBudget::Files, params.files.len() as u64, FILES)?;

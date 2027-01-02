@@ -21,10 +21,6 @@ use crate::{methods::*, ErrorCode, Message, Request, RequestId};
 pub trait UploadSource: Send {
     type Reader: AsyncRead + Unpin + Send;
     fn descriptor(&self) -> UploadFile;
-    /// Suggested basename only, never a local path. Omitted on older connections.
-    fn name(&self) -> Option<&str> {
-        None
-    }
     fn open(self) -> impl Future<Output = io::Result<Self::Reader>> + Send;
 }
 
@@ -142,16 +138,12 @@ impl Client {
         let files = sources
             .iter()
             .map(|source| {
-                let UploadFile { bytes, extension } = source.descriptor();
-                let mut file = NamedUploadFile::new(bytes);
-                file.extension = extension;
-                if names {
-                    file.name = source.name().filter(|n| n.len() <= 255).map(str::to_owned);
-                }
-                file
+                let file = source.descriptor();
+                let name = file.name.clone().filter(|name| names && name.len() <= 255);
+                file.with_name(name)
             })
             .collect();
-        let manifest = NamedUploadBeginParams::new(session, files);
+        let manifest = UploadBeginParams::new(session, files);
         manifest.total_bytes()?;
         let mut abort = Arc::new(AbortOnDrop {
             writes: self.writes.downgrade(),
@@ -167,7 +159,7 @@ impl Client {
         tokio::pin!(cancel);
         let begin = cancellable(
             &mut cancel,
-            self.upload_request::<NamedUploadBegin>(&manifest, Some(observe)),
+            self.upload_request::<UploadBegin>(&manifest, Some(observe)),
         )
         .await??;
         if !(1..=UPLOAD_CHUNK_MAX_BYTES).contains(&begin.max_chunk_bytes) {

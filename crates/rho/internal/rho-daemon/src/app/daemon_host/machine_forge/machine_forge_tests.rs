@@ -225,9 +225,8 @@ fn pull_request(number: u32) -> PullRequestId {
 // whole head commit the person saw and never deletes the branch. gh runs
 // with the login's environment alone and never prompting. When gh fails,
 // the call fails with gh's first line, less its `gh: `, or its status when
-// it said nothing; an action or merge method the daemon doesn't know, a
-// head that isn't a whole commit id, and a relative gh are refused before
-// gh runs.
+// it said nothing; an action or merge method the daemon doesn't know and a
+// head that isn't a whole commit id are refused before gh runs.
 // Owner: daemon host calls.
 #[tokio::test]
 async fn act_runs_gh_on_the_repository_and_says_why_it_failed() {
@@ -250,10 +249,12 @@ async fn act_runs_gh_on_the_repository_and_says_why_it_failed() {
         ),
     );
     // `cat` is on this PATH.
-    let machine = machine_in(&[("RHO_LOGIN", "yes"), ("PATH", "/usr/bin:/bin")]);
+    let machine = with_config(
+        machine_in(&[("RHO_LOGIN", "yes"), ("PATH", "/usr/bin:/bin")]),
+        &format!("\"github.com\".gh = '{}'\n", gh.display()),
+    );
     let act = |number: u32, action: ForgePullRequestAction| {
-        let params = ForgePullRequestActParams::new(host(&gh), pull_request(number), action);
-        machine.act(caller(), params)
+        machine.act(caller(), ForgeActParams::new(pull_request(number), action))
     };
     let ran = || {
         let args = std::fs::read(&args).unwrap();
@@ -323,16 +324,6 @@ async fn act_runs_gh_on_the_repository_and_says_why_it_failed() {
         act(1, merge_at(PullRequestMergeMethod::Squash, "4b825dc")).await,
         act(1, merge_at(PullRequestMergeMethod::Squash, "--admin")).await,
         act(1, merge_at(PullRequestMergeMethod::Squash, &"g".repeat(40))).await,
-        machine
-            .act(
-                caller(),
-                ForgePullRequestActParams::new(
-                    HostPath::new("gh"),
-                    pull_request(1),
-                    ForgePullRequestAction::Ready,
-                ),
-            )
-            .await,
     ];
     for answer in unknown {
         let code = answer.map(|_| ()).map_err(|error| error.code);
@@ -350,14 +341,14 @@ pub(super) fn with_config(machine: Machine, text: &str) -> Machine {
     machine.with_forges(Box::new(read))
 }
 
-// Covers: `act_by_host` runs the gh that serves the pull request's host:
+// Covers: `act` runs the gh that serves the pull request's host:
 // its entry's; on github.com, and on a host that gh holds a sign-in for,
 // the gh the login finds; and on any other host none, which it says, as it
 // says when there is no gh to ask. The token gh prints to say it holds a
-// sign-in reaches no answer. It refuses what `act` refuses.
+// sign-in reaches no answer.
 // Owner: daemon host calls.
 #[tokio::test]
-async fn act_by_host_runs_the_gh_that_serves_the_host() {
+async fn act_runs_the_gh_that_serves_the_host() {
     let dir = tempfile::tempdir().unwrap();
     let (bin, args) = (dir.path().join("bin"), dir.path().join("args"));
     std::fs::create_dir(&bin).unwrap();
@@ -378,7 +369,7 @@ async fn act_by_host_runs_the_gh_that_serves_the_host() {
     );
     let act = |host: &str, action| {
         let pull_request = PullRequestId::new(host, "acme", "rho", 7);
-        machine.act_by_host(caller(), ForgeActParams::new(pull_request, action))
+        machine.act(caller(), ForgeActParams::new(pull_request, action))
     };
     for (host, gh, repo) in [
         ("GHE.example.com", "work", "ghe.example.com"),
@@ -410,7 +401,7 @@ async fn act_by_host_runs_the_gh_that_serves_the_host() {
     let without_gh = with_config(machine_in(&[]), "");
     let pull_request = PullRequestId::new("signed.example.com", "acme", "rho", 7);
     let params = ForgeActParams::new(pull_request, ForgePullRequestAction::Ready);
-    let missing = without_gh.act_by_host(caller(), params).await.unwrap_err();
+    let missing = without_gh.act(caller(), params).await.unwrap_err();
     assert_eq!(
         missing.message,
         "There's no gh on this machine to run for signed.example.com."
@@ -457,7 +448,7 @@ async fn listed(machine: &Machine) -> Vec<ListedForge> {
 // Covers: `list` answers github.com first, then by host each with an entry
 // or that gh holds a sign-in for, once each, with its own gh's state and
 // its accounts alone. A host gh names but holds no sign-in for, as the one
-// in GH_HOST, is left out, as `act_by_host` refuses it.
+// in GH_HOST, is left out, as `act` refuses it.
 // Owner: daemon host calls.
 #[tokio::test]
 async fn list_answers_for_every_forge_by_host() {
@@ -558,7 +549,7 @@ async fn list_answers_though_a_forge_hangs() {
 // version, accounts, a refused one with why, and actions; one whose program
 // is missing, or whose variable is, says so in its own entry; one that is
 // signed out, by an error or by naming no account, has an account refused in
-// its own words if it gave any; none shows its arguments; and `act_by_host`
+// its own words if it gave any; none shows its arguments; and `act`
 // acts through it.
 // Owner: daemon host calls.
 #[tokio::test]
@@ -663,7 +654,7 @@ esac
         body: "Hi".to_owned(),
     };
     let params = ForgeActParams::new(pull_request, comment);
-    machine.act_by_host(caller(), params).await.unwrap();
+    machine.act(caller(), params).await.unwrap();
     let acted = std::fs::read(dir.path().join("acted")).unwrap();
     let acted: serde_json::Value = serde_json::from_slice(&acted).unwrap();
     assert_eq!(

@@ -142,13 +142,13 @@ The request carries these headers:
 
 Later versions may add fields; a device ignores ones it doesn't know.
 
-A `rho.surface` notification holds a [`SurfacePushContent`] instead, version 2, sealed the same way:
+A `rho.surface` notification holds version 2 instead, sealed the same way:
 
 ```json
 {"v": 2, "session": "sess-1", "title": "Release 3.32", "question": "Where should secrets be stored? (and 2 more)"}
 ```
 
-It names no request, so there is nothing to answer from the lock screen. An app that reads only version 1 shows the clear alert. Read `v` first: it says which of the two the rest is. In Rust, `rho_protocol::open_surface_push` opens it.
+It names no request, so there is nothing to answer from the lock screen. An app that reads only version 1 shows the clear alert. Read `v` first: it says which of the two the rest is. In Rust, `rho_protocol::open_push` opens both.
 
 **Sealing** is HPKE ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180)) in base mode with the suite DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305 (KEM `0x0020`, KDF `0x0001`, AEAD `0x0003`), single-shot:
 
@@ -189,5 +189,4 @@ A device's opener can check itself against this vector. Its keys are those of RF
 
 All keys and bytes are unpadded base64url. A real sender draws `ikmE` at random for every notification; only the vector fixes it.
 
-[`PushContent`]: https://docs.rs/rho-protocol/latest/rho_protocol/struct.PushContent.html
-[`SurfacePushContent`]: https://docs.rs/rho-protocol/latest/rho_protocol/struct.SurfacePushContent.html
+[`PushContent`]: https://docs.rs/rho-protocol/latest/rho_protocol/enum.PushContent.html

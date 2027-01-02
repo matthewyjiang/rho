@@ -84,6 +84,7 @@ async fn set(machine: &Machine, value: SharedValue) {
                 .collect(),
             value,
             local: None,
+            replaces: None,
         })
         .await
         .unwrap();

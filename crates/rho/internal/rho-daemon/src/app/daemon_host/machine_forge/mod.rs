@@ -20,8 +20,7 @@ use rho_protocol::{
     methods::{
         ForgeActParams, ForgeActResponse, ForgeArtifactsParams, ForgeArtifactsResponse, ForgeDiff,
         ForgeDiffParams, ForgeFetchParams, ForgeFetchResponse, ForgeListParams, ForgeListResponse,
-        ForgePullRequestActParams, ForgePullRequestActResponse, ForgeShowParams, ForgeStatusParams,
-        GhStatus, PullRequestDetail, FORGE_DEADLINE_SECS,
+        ForgeShowParams, ForgeStatusParams, GhStatus, PullRequestDetail, FORGE_DEADLINE_SECS,
     },
     Caller, ForgeService, RpcError,
 };
@@ -58,12 +57,12 @@ impl ForgeService for Machine {
     }
 
     /// Answered in `act.rs`.
-    async fn act_by_host(
+    async fn act(
         &self,
         caller: Caller,
         params: ForgeActParams,
     ) -> Result<ForgeActResponse, RpcError> {
-        act::act_by_host(self, caller, params).await
+        act::act(self, caller, params).await
     }
 
     /// Answered in `diff.rs`.
@@ -96,15 +95,6 @@ impl ForgeService for Machine {
         params: ForgeStatusParams,
     ) -> Result<GhStatus, RpcError> {
         status::status(self, caller, params).await
-    }
-
-    /// Answered in `act.rs`.
-    async fn act(
-        &self,
-        caller: Caller,
-        params: ForgePullRequestActParams,
-    ) -> Result<ForgePullRequestActResponse, RpcError> {
-        act::act(self, caller, params).await
     }
 
     /// Answered in `fetch.rs`.

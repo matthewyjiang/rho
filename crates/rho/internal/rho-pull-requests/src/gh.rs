@@ -113,7 +113,7 @@ pub(crate) fn classify(ended: Ended<'_>) -> ReadError {
 
 /// What `gh` said, in a line: the first of `why` that isn't blank, without
 /// the `gh: ` it may start with, as its errors do. A read's failure and
-/// `rho/forge/pull_request/act`'s say this.
+/// `rho/forge/act`'s say this.
 pub(crate) fn gh_said(why: &str) -> &str {
     let line = why.lines().map(str::trim).find(|line| !line.is_empty());
     let line = line.unwrap_or_default();
@@ -122,7 +122,7 @@ pub(crate) fn gh_said(why: &str) -> &str {
 
 /// Why a `gh` that exited as `status` failed, for people: `gh_said` of
 /// its `stderr`, or how it exited when that is blank. A read's failure and
-/// `rho/forge/pull_request/act`'s say this.
+/// `rho/forge/act`'s say this.
 pub fn gh_failure(stderr: &[u8], status: ExitStatus) -> String {
     let said = String::from_utf8_lossy(stderr);
     match gh_said(&said) {

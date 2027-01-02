@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, num::NonZeroU64};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{DaemonId, ModelSelection, SettingChange, SettingKey, SettingSpec};
+use super::{DaemonId, ModelSelection, SettingChange, SettingKey};
 
 /// Read this machine's values, even before sharing, and subscribe to [`SHARED_CHANGED`].
 pub const SHARED_GET: &str = "rho/shared/get";
@@ -76,28 +76,6 @@ impl SharedLocal {
     pub fn new(value: SharedValue, revision: Option<String>) -> Self {
         Self { value, revision }
     }
-}
-
-/// Whether ordered values would have the same effect with these defaults.
-/// Display only: a reset and an explicit default remain different choices.
-/// A setting of [`crate::ConfigSchemaAnswer::automatic`] has no default to
-/// compare a reset with, so there the two always differ.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): remove same_shared_effect; only the machine knows what a reset leaves an automatic setting at.
-pub fn same_shared_effect(a: &SharedValue, b: &SharedValue, specs: &[SettingSpec]) -> bool {
-    a.len() == b.len()
-        && a.iter().zip(b).all(|(a, b)| match (a, b) {
-            (SettingChange::Set { key, value }, SettingChange::Reset { key: other })
-            | (SettingChange::Reset { key: other }, SettingChange::Set { key, value }) => {
-                key == other
-                    && specs
-                        .iter()
-                        .any(|s| s.key == *key && s.default.as_ref() == Some(value))
-            }
-            _ => a == b,
-        })
 }
 
 /// One change stamped once, wherever it is delivered. `item` is a setting
@@ -429,46 +407,19 @@ pub enum SharedSetParams {
         /// Required when publishing this machine's displayed value.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         local: Option<SharedLocal>,
+        /// The value here that the person saw, whatever the edit publishes:
+        /// if this machine's value or its revision is another now, the edit
+        /// is refused with [`crate::ErrorCode::ConfigConflict`] and
+        /// [`SharedMoved::Local`]. Absent, nothing is checked. A daemon that
+        /// doesn't name [`super::DaemonFeature::SharedChecks`] ignores it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replaces: Option<SharedLocal>,
     },
     /// Pass on the same change without approval or advancing counts.
     Deliver {
         writer: SharedWriter,
         record: SharedRecord,
     },
-}
-
-/// What [`SHARED_SET`]'s params carry: [`SharedSetParams`], flat, and what
-/// that enum's published variants cannot take in a protocol minor. Sent with
-/// [`super::SharedSetQueried`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct SharedSetQuery {
-    #[serde(flatten)]
-    pub params: SharedSetParams,
-    /// The value here that the person saw, whatever an edit publishes: if
-    /// this machine's value or its revision is another now, the edit is
-    /// refused with [`crate::ErrorCode::ConfigConflict`] and
-    /// [`SharedMoved::Local`]. Absent, nothing is checked. A delivery that
-    /// carries it is refused. A daemon that doesn't name
-    /// [`super::DaemonFeature::SharedChecks`] ignores it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub replaces: Option<SharedLocal>,
-}
-
-impl SharedSetQuery {
-    pub fn new(params: SharedSetParams, replaces: Option<SharedLocal>) -> Self {
-        Self { params, replaces }
-    }
-}
-
-impl From<SharedSetParams> for SharedSetQuery {
-    fn from(params: SharedSetParams) -> Self {
-        Self::new(params, /*replaces*/ None)
-    }
 }
 
 /// Follow exactly these records, replacing exactly this local value.
@@ -502,7 +453,8 @@ impl SharedFollowParams {
 
 /// `ConfigConflict` error data: what is no longer as the person saw it. From
 /// [`SHARED_FOLLOW`], and from [`SHARED_SET`] and [`SHARED_STOP`] where they
-/// check it ([`SharedSetQuery::replaces`], [`SharedStopParams::allows`]).
+/// check it (`replaces` of [`SharedSetParams::Edit`],
+/// [`SharedStopParams::allows`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -614,7 +566,3 @@ pub struct SharedExchange {
     pub records: Vec<SharedRecord>,
     pub stops: Vec<SharedStopRequest>,
 }
-
-#[cfg(test)]
-#[path = "shared_setup_tests.rs"]
-mod tests;

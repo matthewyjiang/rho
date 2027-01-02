@@ -125,6 +125,7 @@ pub(super) fn edit(
         value,
         seen: item.records.iter().flat_map(|r| r.counts.clone()).collect(),
         local: None,
+        replaces: None,
     }
 }
 
@@ -463,6 +464,7 @@ async fn impossible_edits_never_leave_the_machine() {
             value,
             seen: vec![],
             local: None,
+            replaces: None,
         };
         let error = store.set(params).await.unwrap_err();
         assert_eq!(error.error_code(), Some(ErrorCode::InvalidParams));

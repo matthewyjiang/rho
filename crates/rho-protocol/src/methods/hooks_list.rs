@@ -69,7 +69,7 @@ pub struct HooksFile {
     pub status: HooksFileStatus,
     /// The hooks it defines, in file order, each with the
     /// [`super::HookStatus`] its file's status gives it: `active` when
-    /// `loaded`, `untrusted` when `untrusted`, `disabled` when `disabled`.
+    /// `loaded`, `untrusted` when `untrusted`.
     /// Empty when it is absent or could not be read or parsed.
     pub hooks: Vec<HookContract>,
     /// The project's file only: whether the asking client trusts the
@@ -169,12 +169,6 @@ pub enum HooksFileStatus {
     /// A session loads it and runs its hooks, but for those in
     /// [`HooksFile::missing`].
     Loaded,
-    /// It parses and would load, but the file at `by` is `invalid`, so a
-    /// session runs no hooks at all, this file's included. Only a daemon of
-    /// an earlier minor sends it.
-    ///
-    /// NEXT_MAJOR(rho-protocol): remove HooksFileStatus::Disabled, which no daemon sends since one wrong hooks file stopped switching off the other.
-    Disabled { by: PathBuf },
     /// The project's file, which a session skips because the client does
     /// not trust the project; `error` says why it could not be read or
     /// parsed, or else what is wrong in its first wrong entry, without the

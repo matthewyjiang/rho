@@ -362,7 +362,7 @@ impl ForgeCall {
             | Self::Diff(_)
             | Self::Artifacts(_)
             | Self::Show(_) => Effect::Changes,
-            Self::ActByHost(_) | Self::Act(_) | Self::Fetch(_) => Effect::Changes,
+            Self::Act(_) | Self::Fetch(_) => Effect::Changes,
         }
     }
 }

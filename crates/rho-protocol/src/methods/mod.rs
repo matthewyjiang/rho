@@ -163,7 +163,7 @@
 //! | [`SHARED_GET`] | [`SharedGetParams`] | [`SharedSetup`] |
 //! | [`SHARED_START`] | [`SharedStartParams`] | [`SharedSetup`] |
 //! | [`SHARED_STOP`] | [`SharedStopParams`] | [`SharedStopResponse`] |
-//! | [`SHARED_SET`] | [`SharedSetQuery`]: [`SharedSetParams`], with the value it replaces beside it | [`SharedItem`] |
+//! | [`SHARED_SET`] | [`SharedSetParams`] | [`SharedItem`] |
 //! | [`SHARED_FOLLOW`] | [`SharedFollowParams`] | [`SharedItem`] |
 //! | [`SHARED_ONLY_HERE`] | [`SharedOnlyHereParams`] | [`SharedItem`] |
 //! | [`MODEL_LIST`] | [`ModelListParams`] | [`ModelList`] |
@@ -747,8 +747,7 @@ protocol! {
         SharedGet = SHARED_GET: SharedGetParams => SharedSetup,
         SharedStart = SHARED_START: SharedStartParams => SharedSetup,
         SharedStop = SHARED_STOP: SharedStopParams => SharedStopResponse,
-        // NEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.
-        SharedSet = SHARED_SET: SharedSetParams as SharedSetQuery => SharedItem,
+        SharedSet = SHARED_SET: SharedSetParams => SharedItem,
         SharedFollow = SHARED_FOLLOW: SharedFollowParams => SharedItem,
         SharedOnlyHere = SHARED_ONLY_HERE: SharedOnlyHereParams => SharedItem,
         ModelListMethod = MODEL_LIST: ModelListParams => ModelList,
@@ -818,7 +817,8 @@ protocol! {
         BrowserClose = BROWSER_CLOSE: BrowserCloseParams => BrowserCloseResponse,
         HostInfoMethod = HOST_INFO: HostInfoParams => HostInfo,
         HostStreamRead = HOST_STREAM_READ: HostStreamReadParams => HostStreamReadResponse,
-        UploadBegin = HOST_UPLOAD_BEGIN: UploadBeginParams as NamedUploadBeginParams => UploadBeginResponse,
+        UploadBegin = HOST_UPLOAD_BEGIN: UploadBeginParams => UploadBeginResponse
+            [UploadNames if p => p.files.iter().any(|file| file.name.is_some())],
         UploadWrite = HOST_UPLOAD_WRITE: UploadWriteParams => UploadWriteResponse,
         UploadFinish = HOST_UPLOAD_FINISH: UploadFinishParams => UploadFinishResponse,
         UploadAbort = HOST_UPLOAD_ABORT: UploadAbortParams => UploadAbortResponse,
@@ -839,7 +839,6 @@ protocol! {
         ForgeArtifacts = FORGE_ARTIFACTS: ForgeArtifactsParams => ForgeArtifactsResponse,
         ForgeShow = FORGE_SHOW: ForgeShowParams => PullRequestDetail,
         ForgeStatus = FORGE_STATUS: ForgeStatusParams => GhStatus,
-        ForgePullRequestAct = FORGE_PULL_REQUEST_ACT: ForgePullRequestActParams => ForgePullRequestActResponse,
         ForgeFetch = FORGE_FETCH: ForgeFetchParams => ForgeFetchResponse,
         HostShellOpen = HOST_SHELL_OPEN: HostShellOpenParams => HostShellOpenResponse,
         HostShellInput = HOST_SHELL_INPUT: HostShellInputParams => HostShellInputResponse,

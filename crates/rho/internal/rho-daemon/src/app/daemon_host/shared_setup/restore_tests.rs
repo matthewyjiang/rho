@@ -185,8 +185,7 @@ async fn a_restore_nobody_can_judge_is_not_told() {
 
 // Covers: a change for all machines is refused once the value a person here
 // saw was kept for this machine, which adds no count to tell it by. One that
-// saw it is taken, as is one from an app that doesn't say. Only an edit can
-// say so.
+// saw it is taken, as is one from an app that doesn't say.
 // Owner: shared setup's edits.
 #[tokio::test]
 async fn a_change_for_all_names_the_value_here_it_replaces() {
@@ -204,7 +203,13 @@ async fn a_change_for_all_names_the_value_here_it_replaces() {
     );
     let kept = store.only_here(keep).await.unwrap();
 
-    let change = |replaces| SharedSetQuery::new(edit(&writer, &seen, timeout(70)), replaces);
+    let change = |here| {
+        let mut edit = edit(&writer, &seen, timeout(70));
+        if let SharedSetParams::Edit { replaces, .. } = &mut edit {
+            *replaces = here;
+        }
+        edit
+    };
     let refused = store.set(change(seen.local.clone())).await.unwrap_err();
     assert_eq!(refused.error_code(), Some(ErrorCode::ConfigConflict));
     let moved = serde_json::from_value(refused.data.unwrap());
@@ -215,12 +220,4 @@ async fn a_change_for_all_names_the_value_here_it_replaces() {
     assert_eq!((taken.records.len(), &taken.local), (1, &kept.local));
     let again = edit(&writer, &taken, timeout(80));
     assert!(store.set(again).await.is_ok(), "nothing named");
-
-    let record = taken.records[0].clone();
-    let deliver = SharedSetParams::Deliver { writer, record };
-    let refused = store.set(SharedSetQuery::new(deliver, kept.local)).await;
-    assert_eq!(
-        refused.unwrap_err().error_code(),
-        Some(ErrorCode::InvalidParams)
-    );
 }

@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, fs, future::pending, path::Path, time::Duration
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire,
-    methods::{NamedUploadFile, UploadAbort, UploadBegin, UploadFinish, UploadWrite},
+    methods::{UploadAbort, UploadBegin, UploadFinish, UploadWrite},
     BuildId, Client, ClientHello, ClientInfo, DaemonFeature, DaemonInfo, HostService, RestartCost,
     UploadBeginParams, UploadChunk, UploadDigest, UploadError, UploadFile, UploadSource,
 };
@@ -78,10 +78,7 @@ struct File(Vec<u8>);
 impl UploadSource for File {
     type Reader = std::io::Cursor<Vec<u8>>;
     fn descriptor(&self) -> UploadFile {
-        UploadFile {
-            bytes: self.0.len() as u64,
-            extension: Some("bin".into()),
-        }
+        UploadFile::new(self.0.len() as u64).with_extension(Some("bin".into()))
     }
     async fn open(self) -> std::io::Result<Self::Reader> {
         Ok(std::io::Cursor::new(self.0))
@@ -104,13 +101,10 @@ fn host_in(home: &Path) -> Arc<Sessions> {
 }
 
 fn manifest(session: &LoadedSession, bytes: u64) -> UploadBeginParams {
-    UploadBeginParams {
-        session: session_to_wire(session.id.clone()),
-        files: vec![UploadFile {
-            bytes,
-            extension: None,
-        }],
-    }
+    UploadBeginParams::new(
+        session_to_wire(session.id.clone()),
+        vec![UploadFile::new(bytes)],
+    )
 }
 
 // Covers: a receipt without a prompt survives saved unload, never unsaved discard.
@@ -346,11 +340,11 @@ async fn eviction_wins_before_publication() {
     let caller = Caller::new(ConnectionId::new(1), client_info());
     let service = Service(Arc::downgrade(&sessions));
     let upload = service
-        .begin_named(
+        .begin(
             caller.clone(),
-            NamedUploadBeginParams::new(
+            UploadBeginParams::new(
                 session_to_wire(session.id.clone()),
-                vec![NamedUploadFile::new(0)],
+                vec![UploadFile::new(0)],
             ),
         )
         .await
@@ -456,11 +450,11 @@ async fn cancellation_and_commit_have_exactly_one_winner() {
     let service = Service(Arc::downgrade(&sessions));
     for cancel_first in [true, false] {
         let upload = service
-            .begin_named(
+            .begin(
                 caller.clone(),
-                NamedUploadBeginParams::new(
+                UploadBeginParams::new(
                     session_to_wire(session.id.clone()),
-                    vec![NamedUploadFile::new(0)],
+                    vec![UploadFile::new(0)],
                 ),
             )
             .await

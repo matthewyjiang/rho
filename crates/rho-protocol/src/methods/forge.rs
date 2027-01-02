@@ -7,10 +7,8 @@
 //! [`super::DaemonFeature::ForgeShow`], and one that serves the fourth
 //! [`super::DaemonFeature::ForgeDiff`].
 //!
-//! [`FORGE_STATUS`] and [`FORGE_PULL_REQUEST_ACT`] are the earlier calls,
-//! which know only `gh` and take its path from the client. A daemon that
-//! serves them and [`FORGE_FETCH`] names
-//! [`super::DaemonFeature::HostForge`].
+//! [`FORGE_STATUS`] is an earlier call, which knows only `gh`. A daemon that
+//! serves it and [`FORGE_FETCH`] names [`super::DaemonFeature::HostForge`].
 //!
 //! They are host calls ([`super::host`]): each needs
 //! [`super::ClientCapability::Answer`] and runs the forge's program with
@@ -58,15 +56,6 @@ pub const FORGE_SHOW: &str = "rho/forge/show";
 /// Clients of a daemon without [`super::DaemonFeature::Forges`] still call
 /// it, and a method cannot go in a minor.
 pub const FORGE_STATUS: &str = "rho/forge/status";
-/// Act on a pull request through `gh`: comment, mark ready or draft, merge.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): remove FORGE_PULL_REQUEST_ACT with its params and response; FORGE_ACT takes no program.
-///
-/// Clients of a daemon without [`super::DaemonFeature::Forges`] still call
-/// it, and neither the method nor its `gh` can go in a minor.
-pub const FORGE_PULL_REQUEST_ACT: &str = "rho/forge/pull_request/act";
 /// Fetch a picture from a forge or its image hosts, signed in where it is
 /// the forge's own.
 pub const FORGE_FETCH: &str = "rho/forge/fetch";
@@ -671,28 +660,6 @@ pub enum GhTokenSource {
     Unknown,
 }
 
-/// Params of [`FORGE_PULL_REQUEST_ACT`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct ForgePullRequestActParams {
-    /// The program the daemon runs as `gh`, as [`FORGE_STATUS`] found it.
-    pub gh: HostPath,
-    /// The pull request, which `gh` reaches by its repository alone, in no
-    /// checkout.
-    pub pull_request: PullRequestId,
-    pub action: ForgePullRequestAction,
-}
-
-impl ForgePullRequestActParams {
-    pub fn new(gh: HostPath, pull_request: PullRequestId, action: ForgePullRequestAction) -> Self {
-        Self {
-            gh,
-            pull_request,
-            action,
-        }
-    }
-}
-
 /// What to do to a pull request. Protocol minors may add actions, each with
 /// its [`PullRequestActionKind`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -736,12 +703,6 @@ pub enum ForgePullRequestAction {
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
 }
-
-/// Result of [`FORGE_PULL_REQUEST_ACT`]: `gh` did it. When `gh` fails, the
-/// call gets [`crate::ErrorCode::HostCallFailed`] with `gh`'s own words.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct ForgePullRequestActResponse {}
 
 /// Params of [`FORGE_FETCH`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

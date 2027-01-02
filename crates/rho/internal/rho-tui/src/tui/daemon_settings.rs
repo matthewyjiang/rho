@@ -28,11 +28,6 @@ use super::{
 /// The `tui` client's namespace name.
 const TUI_CLIENT: &str = "tui";
 
-/// The agent setting a daemon from before [`SettingSpec::read_only`]
-/// refuses without saying so: `/config` leaves it out by key too.
-// NEXT_MAJOR(rho-protocol): drop this key fallback and filter by `read_only` alone once every supported daemon sends the flag.
-const PRE_READ_ONLY_REFUSED: &str = "behavior.credential_store";
-
 /// The settings namespaces the TUI reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -159,7 +154,7 @@ impl DaemonSettings {
         // in projects' hooks, which `hooks_trust` changes.
         schema.settings.retain(|spec| match spec.key.as_str() {
             super::hooks_trust::KEY => true,
-            key => !spec.read_only && key != PRE_READ_ONLY_REFUSED,
+            _ => !spec.read_only,
         });
         Self {
             schema,
