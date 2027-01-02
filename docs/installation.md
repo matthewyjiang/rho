@@ -139,6 +139,17 @@ Your settings, logins and sessions stay. A running daemon stays on the old Rho u
 
 On other platforms, [build the latest release](#build-from-source) over the old one. If mise installed `cargo:rho-coding-agent`, run `mise use -g 'github:matthewyjiang/rho[version_prefix=rho-coding-agent-v]'` and then `mise unuse -g cargo:rho-coding-agent`.
 
+## Switching from a package manager
+
+The [4.0 beta](/automation-cli#stable-and-the-4-0-beta) comes only from Rho's installer. pacman, dnf, Scoop, mise and Cargo have only stable releases. To get the beta on a machine where one of them installed Rho:
+
+1. Install Rho with [the installer](/installation). Your settings, logins and sessions stay.
+2. Remove the package manager's Rho, so only one is left: `sudo pacman -R rho-coding-agent`, `sudo dnf remove rho-coding-agent`, `scoop uninstall rho`, `mise unuse -g` with the tool's name, or `cargo uninstall rho-coding-agent`. On Windows, run `rho daemon stop` first, once its work is done.
+3. Open a new terminal and check that `rho update --check` names the install script.
+4. Run `rho update --beta`, then `rho daemon restart` once no work is in progress. If you turned on the [service](/daemon#service), run `rho daemon service on` before the restart.
+
+Later, `rho update --stable` goes back to Stable. It keeps the installer's Rho.
+
 ## The daemon and services
 
 Rho runs your sessions in a per-user [daemon](/daemon) that the first `rho` command starts. No install method adds a service or login item for it. The one optional service [keeps Rho running](/daemon#service). `rho daemon service on` installs it, as do setting up the bridge and pairing a device.

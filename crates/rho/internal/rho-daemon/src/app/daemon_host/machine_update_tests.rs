@@ -7,7 +7,7 @@ use rho_protocol::{HostStreamEnd, HostStreamReadParams};
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::update::{By, Lookups, ScoopFolder, UpdateInfo};
+use crate::update::{By, Lookups, ScoopFolder, Target, UpdateInfo};
 use rho_daemon_link::daemon::Ending;
 
 /// What the stand-in installer does next.
@@ -675,6 +675,7 @@ fn a_check_answers_as_rho_update_check_json() {
             latest_tag: "rho-coding-agent-v3.12.0".to_owned(),
             latest_version: "3.12.0".to_owned(),
             current_version: current.to_owned(),
+            target: Target::Follow(Releases::Stable),
         };
         let lookups = Lookups::Found {
             cargo_root: None,

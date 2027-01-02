@@ -622,6 +622,8 @@ The TUI keeps unsent composer text and attachments, and what you entered on a su
 
 `check_for_updates` in `~/.rho/clients/tui.toml` controls whether Rho checks the latest GitHub release at TUI startup. It defaults to `true`. A newer version shows an update notice in the session header and points to `rho update`.
 
+`behavior.releases` in `config.toml` says which releases this machine updates to: `"beta"` for the 4.0 beta, and Stable without it. Change it with `rho update --beta` or `rho update --stable`, which also install the release ([Stable and the 4.0 beta](/automation-cli#stable-and-the-4-0-beta)).
+
 ## Questionnaire timeout
 
 When the model could carry on without you, it gives each required question its own answer (`if_unanswered`) and says what it is going with. Such a form expires after 5 minutes by default, and the turn continues with those answers. The time counts from when the form reaches the front: a form queued behind another question or an approval gets its whole timeout once the ones before it close. A form the model truly needs you for has no fallback and waits. Set another duration in whole seconds, or `0` to make every form wait:
