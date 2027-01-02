@@ -156,8 +156,7 @@ fn unrecorded(cwd: &Path) -> Option<ProjectFiles> {
     let home = rho_other_agents::paths::rho_dir().ok()?;
     // As it was typed, for a `rho run` in it; one that is gone, as written.
     let cwd = canonical(cwd).unwrap_or_else(|_| cwd.to_owned());
-    // Rho 4.0 adds them in `work/worktrees`.
-    let folder = [super::root(&home), home.join("work/worktrees")]
+    let folder = [super::root(&home), super::old_root(&home)]
         .iter()
         .find_map(|root| {
             let root = canonical(root).ok()?;

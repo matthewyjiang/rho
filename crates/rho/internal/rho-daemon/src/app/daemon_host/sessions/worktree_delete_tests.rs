@@ -71,8 +71,12 @@ impl Fixture {
 
     /// The name and path of a worktree added for a session, not loaded.
     async fn worktree(&self) -> (String, PathBuf) {
+        self.worktree_in(&self.sessions.worktrees.root).await
+    }
+
+    async fn worktree_in(&self, root: &Path) -> (String, PathBuf) {
         let added = rho_sessions::worktree::add(
-            &self.sessions.worktrees.root,
+            root,
             &self.repository,
             Start::Head,
             rho_sessions::worktree::Allowed::Nothing,
@@ -94,7 +98,7 @@ impl Fixture {
     async fn leftover(&self, name: &str) -> PathBuf {
         // Made with the first worktree.
         std::fs::create_dir_all(&self.sessions.worktrees.root).unwrap();
-        let root = self.sessions.worktree_root().unwrap().unwrap();
+        let root = rho_other_agents::paths::canonicalize(&self.sessions.worktrees.root).unwrap();
         let path = root.join(name);
         std::fs::create_dir(&path).unwrap();
         std::fs::write(path.join("notes.txt"), "notes").unwrap();
@@ -893,19 +897,28 @@ async fn a_process_gone_since_the_shared_look_does_not_occupy_a_folder() {
 // Covers: whatever step a delete dies at, the next daemon either has the
 // worktree back as it was, or has deleted all of it with its session's job
 // saying so, and the session then gets a worktree on its branch at its
-// commit.
+// commit. One where a Rho before 4.0 added them is no different.
 // Owner: deleting a worktree (recovery at the daemon's start).
 #[tokio::test]
 async fn a_delete_cut_short_at_any_step_recovers() {
-    for (dies_at, put_back) in [
+    let steps = [
         (Step::Checked, true),
         (Step::SetAside, true),
         (Step::Deleted, false),
         (Step::Recorded, false),
         (Step::Forgotten, false),
-    ] {
+    ];
+    let cases =
+        steps.map(|(dies_at, put_back)| [(dies_at, put_back, false), (dies_at, put_back, true)]);
+    for (dies_at, put_back, old) in cases.into_iter().flatten() {
         let fixture = Fixture::new();
-        let (name, path) = fixture.worktree().await;
+        let folders = &fixture.sessions.worktrees;
+        let root = if old {
+            &folders.old_root
+        } else {
+            &folders.root
+        };
+        let (name, path) = fixture.worktree_in(root).await;
         let head = commit(&path, "committed.txt");
         std::fs::write(path.join("edited.txt"), "an edit").unwrap();
         let (_, seen) = allowed(&fixture.sessions, &name).await;

@@ -894,7 +894,7 @@ async fn a_refused_mode_leaves_nothing_of_the_session_a_linked_machine_asked_for
 
     // The root is there only once a worktree was made in it.
     let home = there.isolated.rho_home();
-    let left = ["worktrees", "daemon/jobs"].map(|folder| {
+    let left = ["work/worktrees", "daemon/jobs"].map(|folder| {
         std::fs::read_dir(home.join(folder))
             .map(Iterator::count)
             .ok()
