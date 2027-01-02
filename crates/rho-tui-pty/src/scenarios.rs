@@ -26,7 +26,6 @@ mod compact;
 mod composer_unicode;
 mod composer_vim;
 mod config;
-mod config_2x_upgrade;
 mod context_overlay;
 mod continue_latest;
 mod copy_output;
@@ -766,7 +765,6 @@ const ALL_SCENARIOS: &[Scenario] = &[
     model_prompts::BROKEN_CONFIG_MODEL_SCENARIO,
     model_cycle_reasoning::IDLE,
     model_cycle_reasoning::QUEUED,
-    config_2x_upgrade::SCENARIO,
     permission_cycle::IDLE,
     permission_cycle::REMAPPED,
     permission_cycle::QUEUED,

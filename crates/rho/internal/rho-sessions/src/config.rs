@@ -112,16 +112,9 @@ pub use wire::{
 mod value_text;
 pub use value_text::setting_value_text;
 
-#[path = "config_migrate_2x.rs"]
-mod migrate_2x;
-
-#[path = "config_upgrade_2x.rs"]
-mod upgrade_2x;
-pub use upgrade_2x::upgrade_2x;
-
-#[path = "config_upgrade_2x_note.rs"]
-mod upgrade_2x_note;
-pub use upgrade_2x_note::take_upgrade_note;
+#[path = "config_from_2x.rs"]
+mod from_2x;
+pub use from_2x::from_2x;
 
 pub(crate) const RHO_RUNTIME_KEY: &str = "rho";
 
@@ -632,9 +625,7 @@ impl Config {
         path: &Path,
         doc: ConfigDocument,
     ) -> anyhow::Result<(Self, Vec<ConfigWarning>)> {
-        load::resolve(&doc).map_err(|errors| {
-            load::errors_error(&errors).context(format!("invalid config file {}", path.display()))
-        })
+        load::resolve(&doc).map_err(|errors| from_2x::load_error(path, &doc, &errors))
     }
 
     pub fn parse_settings(text: &str) -> anyhow::Result<Self> {
@@ -661,8 +652,7 @@ impl Config {
             .with_context(|| format!("could not save config file {}", path.display()))?;
         let mut doc = ConfigDocument::read(path)?;
         let (value, _) = apply_config_edit(&mut doc, edit).map_err(|error| match error {
-            ChangeError::FileInvalid(errors) => load::errors_error(&errors)
-                .context(format!("invalid config file {}", path.display())),
+            ChangeError::FileInvalid(errors) => from_2x::load_error(path, &doc, &errors),
             ChangeError::Refused(errors) => {
                 load::errors_error(&errors).context("the change was not saved")
             }

@@ -377,8 +377,7 @@
         ["parse", "::", "toml"]
       ],
       "allow": [
-        "crates/rho/internal/rho-sessions/src/toml_text.rs",
-        "crates/rho/internal/rho-sessions/src/config_upgrade_2x.rs"
+        "crates/rho/internal/rho-sessions/src/toml_text.rs"
       ],
       "production_only": true,
       "reason": "a TOML error quotes the file, which may hold a secret, and ends up in logs and transcripts; use crate::toml_text"

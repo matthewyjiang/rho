@@ -52,14 +52,10 @@ impl ConfigDocument {
         }
     }
 
-    /// The document `text` holds: for the 2.x `config.toml` this process
-    /// could not upgrade on disk, the upgraded one.
+    /// The document `text` holds.
     pub fn parse(text: &str) -> Result<Self, TomlProblem> {
         Ok(Self {
-            doc: match super::upgrade_2x::unsaved(text) {
-                Some(upgraded) => upgraded,
-                None => toml_text::document(text)?,
-            },
+            doc: toml_text::document(text)?,
             source: Some(text.into()),
         })
     }

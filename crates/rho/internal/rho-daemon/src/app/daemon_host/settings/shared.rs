@@ -27,7 +27,7 @@ impl From<ConfigUnloaded> for SnapshotError {
     fn from(error: ConfigUnloaded) -> Self {
         match error {
             ConfigUnloaded::Saving { .. } => Self::StillSaving(being_saved(error)),
-            ConfigUnloaded::Invalid { .. } => {
+            ConfigUnloaded::Invalid { .. } | ConfigUnloaded::From2x(_) => {
                 Self::Other(RpcError::new(ErrorCode::ConfigInvalid, error.to_string()))
             }
         }
