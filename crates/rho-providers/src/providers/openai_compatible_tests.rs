@@ -6,6 +6,7 @@ use crate::model::{
     },
     ContentBlock, Message, ReasoningCapabilities, ReasoningLevelSet,
 };
+use crate::openai_compatible_dialect::builtin_dialect;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use tokio::{
@@ -634,8 +635,7 @@ fn request_body(
     let provider_name = match dialect {
         OpenAiCompatibleDialect::Standard => "standard",
         OpenAiCompatibleDialect::Custom => "composer",
-        OpenAiCompatibleDialect::QwenTokenPlan => "qwen-token-plan",
-        OpenAiCompatibleDialect::Poolside => "poolside",
+        OpenAiCompatibleDialect::Declared { .. } => "declared",
         OpenAiCompatibleDialect::Moonshot => "moonshot",
         OpenAiCompatibleDialect::OpenRouter => "openrouter",
         OpenAiCompatibleDialect::KimiCode => "kimi-code",
@@ -689,7 +689,7 @@ fn poolside_request_body_uses_namespaced_model_and_thinking_control() {
         crate::reqwest_client(),
         "poolside",
         "laguna-m.1".into(),
-        OpenAiCompatibleDialect::Poolside,
+        builtin_dialect("poolside"),
         CompatibleAuth::ApiKey("secret".into()),
         "https://inference.poolside.ai/v1".into(),
     );
@@ -710,7 +710,10 @@ fn poolside_request_body_uses_namespaced_model_and_thinking_control() {
 
     assert_eq!(provider.model_identity().model, "laguna-m.1");
     assert_eq!(body.model, "poolside/laguna-m.1");
-    assert_eq!(body.chat_template_kwargs, None);
+    assert!(serde_json::to_value(body)
+        .unwrap()
+        .get("chat_template_kwargs")
+        .is_none());
 
     let body = provider
         .request_body(
@@ -725,12 +728,6 @@ fn poolside_request_body_uses_namespaced_model_and_thinking_control() {
         )
         .unwrap()
         .body;
-    assert_eq!(
-        body.chat_template_kwargs,
-        Some(crate::protocol::openai_chat::ChatTemplateKwargs {
-            enable_thinking: false,
-        })
-    );
     assert_eq!(
         serde_json::to_value(body).unwrap()["chat_template_kwargs"],
         json!({"enable_thinking": false})
@@ -871,7 +868,7 @@ async fn poolside_stream_events(
         crate::reqwest_client(),
         "poolside",
         "laguna-m.1".into(),
-        OpenAiCompatibleDialect::Poolside,
+        builtin_dialect("poolside"),
         CompatibleAuth::ApiKey("secret".into()),
         api_base,
     );

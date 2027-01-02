@@ -52,6 +52,7 @@ pub struct Ran {
 pub type Runner = Arc<dyn Fn(Vec<String>) -> BoxFuture<'static, anyhow::Result<Ran>> + Send + Sync>;
 
 /// One question for a [`Script`].
+#[non_exhaustive]
 pub struct Question {
     /// The function that answers it.
     pub function: &'static str,
@@ -60,6 +61,24 @@ pub struct Question {
     pub limits: EngineLimits,
     pub deadline: Duration,
     pub runner: Runner,
+}
+
+impl Question {
+    /// A question with the default [`EngineLimits`].
+    pub fn new(
+        function: &'static str,
+        input: serde_json::Value,
+        deadline: Duration,
+        runner: Runner,
+    ) -> Self {
+        Self {
+            function,
+            input,
+            limits: EngineLimits::default(),
+            deadline,
+            runner,
+        }
+    }
 }
 
 /// How a script ends a call it can't answer.
@@ -174,3 +193,7 @@ impl Drop for CancelOnDrop {
 #[cfg(test)]
 #[path = "script_tests.rs"]
 mod tests;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

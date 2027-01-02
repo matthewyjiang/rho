@@ -1,4 +1,4 @@
-//! Static provider descriptor table.
+//! Built-in providers that are not in a file yet (see `provider_files`).
 //!
 //! Runtime shape, default model, auth modes, and catalog policy live on each
 //! row so adding a provider is a single table entry rather than parallel match
@@ -11,18 +11,16 @@ use super::{
     ProviderModelSource, ProviderRuntime, ANTHROPIC_API_KEY_ACCOUNT, AWS_BEDROCK_API_KEY_ACCOUNT,
     CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT, GOOGLE_API_KEY_ACCOUNT,
     KIMI_CODE_API_BASE, KIMI_TOKENS_ACCOUNT, META_API_BASE, META_API_KEY_ACCOUNT,
-    META_MUSE_TOKENS_ACCOUNT, MINIMAX_API_BASE, MINIMAX_API_KEY_ACCOUNT, MISTRAL_API_BASE,
-    MISTRAL_API_KEY_ACCOUNT, MOONSHOT_API_BASE, MOONSHOT_API_KEY_ACCOUNT, OLLAMA_API_BASE,
-    OLLAMA_API_KEY_ACCOUNT, OLLAMA_CLOUD_API_BASE, OLLAMA_CLOUD_API_KEY_ACCOUNT,
-    OPENAI_API_KEY_ACCOUNT, OPENCODE_API_BASE, OPENCODE_API_KEY_ACCOUNT, OPENCODE_GO_API_BASE,
-    OPENCODE_GO_API_KEY_ACCOUNT, OPENROUTER_API_BASE, OPENROUTER_API_KEY_ACCOUNT,
-    OPENROUTER_OAUTH_KEY_ACCOUNT, POOLSIDE_API_BASE, POOLSIDE_API_KEY_ACCOUNT,
-    QWEN_TOKEN_PLAN_API_BASE, QWEN_TOKEN_PLAN_API_KEY_ACCOUNT, TYPESAFE_API_BASE,
-    TYPESAFE_API_KEY_ACCOUNT, XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
+    META_MUSE_TOKENS_ACCOUNT, MISTRAL_API_BASE, MISTRAL_API_KEY_ACCOUNT, MOONSHOT_API_BASE,
+    MOONSHOT_API_KEY_ACCOUNT, OLLAMA_API_BASE, OLLAMA_API_KEY_ACCOUNT, OLLAMA_CLOUD_API_BASE,
+    OLLAMA_CLOUD_API_KEY_ACCOUNT, OPENAI_API_KEY_ACCOUNT, OPENCODE_API_BASE,
+    OPENCODE_API_KEY_ACCOUNT, OPENCODE_GO_API_BASE, OPENCODE_GO_API_KEY_ACCOUNT,
+    OPENROUTER_API_BASE, OPENROUTER_API_KEY_ACCOUNT, OPENROUTER_OAUTH_KEY_ACCOUNT,
+    TYPESAFE_API_BASE, TYPESAFE_API_KEY_ACCOUNT, XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
 };
 use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
-pub(super) const PROVIDERS: &[ProviderDescriptor] = &[
+pub(super) const IN_RUST: &[ProviderDescriptor] = &[
     ProviderDescriptor {
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::Standard,
@@ -309,36 +307,6 @@ pub(super) const PROVIDERS: &[ProviderDescriptor] = &[
     },
     ProviderDescriptor {
         runtime: ProviderRuntime::OpenAiCompatible {
-            dialect: OpenAiCompatibleDialect::Poolside,
-            default_api_base: POOLSIDE_API_BASE,
-            catalog_construction: CatalogConstruction::Runtime,
-        },
-        name: "poolside",
-        display_name: "Poolside",
-        auth_modes: &[
-        AuthMode {
-            id: "poolside-api-key",
-            login_label: "Poolside API key",
-            auth_kind: ProviderAuthKind::ApiKey {
-            env_var: "POOLSIDE_API_KEY",
-            account: POOLSIDE_API_KEY_ACCOUNT,
-            entry_label: "Poolside API key",
-            missing_message: "missing Poolside API key; run /login poolside in the TUI or set POOLSIDE_API_KEY as a CI/dev override",
-        },
-        }
-        ],
-        model_source: ProviderModelSource::CachedProviderModels,
-        model_refresh: Some(ProviderModelRefreshKind::OpenAiCompatible),
-        model_id_codec: ModelIdCodec::ProviderPrefixed,
-        metadata_upstream: "poolside",
-        catalog_lookup: CatalogLookupMode::Slug,
-        bound_endpoint: None,
-        openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
-        catalog_reasoning: CatalogReasoningPolicy::OffOrMax,
-        default_model: None,
-    },
-    ProviderDescriptor {
-        runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::OpenRouter,
             default_api_base: OPENROUTER_API_BASE,
             catalog_construction: CatalogConstruction::Runtime,
@@ -404,36 +372,6 @@ pub(super) const PROVIDERS: &[ProviderDescriptor] = &[
         bound_endpoint: None,
         openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
         catalog_reasoning: CatalogReasoningPolicy::OffByAdvertisedToggle,
-        default_model: None,
-    },
-    ProviderDescriptor {
-        runtime: ProviderRuntime::OpenAiCompatible {
-            dialect: OpenAiCompatibleDialect::QwenTokenPlan,
-            default_api_base: QWEN_TOKEN_PLAN_API_BASE,
-            catalog_construction: CatalogConstruction::Runtime,
-        },
-        name: "qwen-token-plan",
-        display_name: "Qwen Token Plan",
-        auth_modes: &[
-        AuthMode {
-            id: "qwen-token-plan-api-key",
-            login_label: "Qwen Token Plan API key",
-            auth_kind: ProviderAuthKind::ApiKey {
-            env_var: "QWEN_TOKEN_PLAN_API_KEY",
-            account: QWEN_TOKEN_PLAN_API_KEY_ACCOUNT,
-            entry_label: "Qwen Token Plan API key",
-            missing_message: "missing Qwen Token Plan API key; run /login qwen-token-plan in the TUI or set QWEN_TOKEN_PLAN_API_KEY as a CI/dev override",
-        },
-        }
-        ],
-        model_source: ProviderModelSource::CachedProviderModels,
-        model_refresh: Some(ProviderModelRefreshKind::OpenAiCompatible),
-        model_id_codec: ModelIdCodec::Plain,
-        metadata_upstream: "alibaba-token-plan",
-        catalog_lookup: CatalogLookupMode::Slug,
-        bound_endpoint: None,
-        openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
-        catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
         default_model: None,
     },
     ProviderDescriptor {
@@ -532,34 +470,6 @@ pub(super) const PROVIDERS: &[ProviderDescriptor] = &[
         openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
         catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
         default_model: None,
-    },
-    ProviderDescriptor {
-        runtime: ProviderRuntime::OpenAiCompatible {
-            dialect: OpenAiCompatibleDialect::Standard,
-            default_api_base: MINIMAX_API_BASE,
-            catalog_construction: CatalogConstruction::Runtime,
-        },
-        name: "minimax",
-        display_name: "MiniMax",
-        auth_modes: &[AuthMode {
-            id: "minimax-api-key",
-            login_label: "MiniMax API key",
-            auth_kind: ProviderAuthKind::ApiKey {
-                env_var: "MINIMAX_API_KEY",
-                account: MINIMAX_API_KEY_ACCOUNT,
-                entry_label: "MiniMax API key",
-                missing_message: "missing MiniMax API key; run /login minimax in the TUI or set MINIMAX_API_KEY as a CI/dev override",
-            },
-        }],
-        model_source: ProviderModelSource::CachedProviderModels,
-        model_refresh: Some(ProviderModelRefreshKind::AnthropicCompatible),
-        model_id_codec: ModelIdCodec::Plain,
-        metadata_upstream: "minimax",
-        catalog_lookup: CatalogLookupMode::Slug,
-        bound_endpoint: None,
-        openai_compatible_api: OpenAiCompatibleApi::AnthropicMessages,
-        catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
-        default_model: Some("MiniMax-M3"),
     },
     ProviderDescriptor {
         runtime: ProviderRuntime::OpenAiCompatible {

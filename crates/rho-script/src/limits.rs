@@ -1,5 +1,6 @@
 /// What one evaluation may use. Each kind of call picks its own.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct EngineLimits {
     pub max_ticks: u64,
     pub max_heap_bytes: usize,

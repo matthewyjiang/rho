@@ -286,7 +286,7 @@ fn reasoning_metadata_complete(model: &ModelsDevModel, policy: CatalogReasoningP
         policy,
         CatalogReasoningPolicy::Unknown
             | CatalogReasoningPolicy::NotConfigurable
-            | CatalogReasoningPolicy::OffOrMax
+            | CatalogReasoningPolicy::Levels(_)
     ) {
         return true;
     }
@@ -302,7 +302,7 @@ fn reasoning_capabilities_known(model: &ModelsDevModel, policy: CatalogReasoning
     if policy == CatalogReasoningPolicy::NotConfigurable {
         return true;
     }
-    if policy == CatalogReasoningPolicy::OffOrMax {
+    if matches!(policy, CatalogReasoningPolicy::Levels(_)) {
         return true;
     }
     let Some(supports_reasoning) = model.reasoning else {
@@ -371,8 +371,8 @@ fn supported_reasoning_levels(
     ) {
         return None;
     }
-    if policy == CatalogReasoningPolicy::OffOrMax {
-        return Some(vec![ReasoningLevel::Off, ReasoningLevel::Max]);
+    if let CatalogReasoningPolicy::Levels(levels) = policy {
+        return Some(levels.keys().copied().collect());
     }
     let supports_reasoning = model.reasoning?;
     if !supports_reasoning {

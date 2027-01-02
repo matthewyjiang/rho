@@ -16,16 +16,13 @@ pub const XAI_TOKENS_ACCOUNT: &str = "provider:xai:tokens";
 pub(crate) const MOONSHOT_API_KEY_ACCOUNT: &str = "provider:moonshot:api-key";
 pub(crate) const OLLAMA_API_KEY_ACCOUNT: &str = "provider:ollama:api-key";
 pub(crate) const OLLAMA_CLOUD_API_KEY_ACCOUNT: &str = "provider:ollama-cloud:api-key";
-pub(crate) const POOLSIDE_API_KEY_ACCOUNT: &str = "provider:poolside:api-key";
 pub(crate) const OPENROUTER_API_KEY_ACCOUNT: &str = "provider:openrouter:api-key";
 pub(crate) const OPENROUTER_OAUTH_KEY_ACCOUNT: &str = "provider:openrouter:oauth-key";
 pub const KIMI_TOKENS_ACCOUNT: &str = "provider:kimi-code:tokens";
-pub(crate) const QWEN_TOKEN_PLAN_API_KEY_ACCOUNT: &str = "provider:qwen-token-plan:api-key";
 pub(crate) const META_API_KEY_ACCOUNT: &str = "provider:meta:api-key";
 pub(crate) const META_MUSE_TOKENS_ACCOUNT: &str = "provider:meta:muse";
 pub(crate) const OPENCODE_GO_API_KEY_ACCOUNT: &str = "provider:opencode-go:api-key";
 pub(crate) const OPENCODE_API_KEY_ACCOUNT: &str = "provider:opencode:api-key";
-pub(crate) const MINIMAX_API_KEY_ACCOUNT: &str = "provider:minimax:api-key";
 pub(crate) const TYPESAFE_API_KEY_ACCOUNT: &str = "provider:typesafe:api-key";
 pub(crate) const MISTRAL_API_KEY_ACCOUNT: &str = "provider:mistral:api-key";
 pub(crate) const AWS_BEDROCK_API_KEY_ACCOUNT: &str = "provider:aws-bedrock:api-key";
@@ -36,12 +33,8 @@ pub const KEYLESS_AUTH: &str = "none";
 pub(crate) const OLLAMA_API_BASE: &str = "http://127.0.0.1:11434/v1";
 pub(crate) const OLLAMA_CLOUD_API_BASE: &str = "https://ollama.com/v1";
 pub(crate) const MOONSHOT_API_BASE: &str = "https://api.moonshot.ai/v1";
-pub(crate) const POOLSIDE_API_BASE: &str = "https://inference.poolside.ai/v1";
 pub(crate) const OPENROUTER_API_BASE: &str = "https://openrouter.ai/api/v1";
 pub(crate) const KIMI_CODE_API_BASE: &str = "https://api.kimi.com/coding/v1";
-/// Default OpenAI-compatible Token Plan base (Singapore / international).
-pub(crate) const QWEN_TOKEN_PLAN_API_BASE: &str =
-    "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1";
 /// Meta Model API OpenAI-compatible base (Chat Completions and `/models`).
 pub(crate) const META_API_BASE: &str = "https://api.meta.ai/v1";
 /// OpenCode Go base (Chat Completions, Responses, Messages, Gemini
@@ -51,8 +44,6 @@ pub(crate) const OPENCODE_GO_API_BASE: &str = "https://opencode.ai/inference/go/
 /// OpenCode Zen pay-as-you-go base (Chat Completions, Responses, Messages,
 /// Gemini `generateContent`, `/models`).
 pub(crate) const OPENCODE_API_BASE: &str = "https://opencode.ai/zen/v1";
-/// MiniMax Anthropic-compatible base (`/messages` and `/models`).
-pub(crate) const MINIMAX_API_BASE: &str = "https://api.minimax.io/anthropic/v1";
 /// TypeSafe System One base (`/systemone`), which serves the Jev decision models.
 pub(crate) const TYPESAFE_API_BASE: &str = "https://api.typesafe.ai/v1";
 /// Mistral La Plateforme base (Chat Completions and `/models`).
@@ -220,8 +211,8 @@ pub(crate) enum CatalogReasoningPolicy {
     ExactAdvertised,
     /// A catalog toggle is a supported way to select `Off` for this protocol.
     OffByAdvertisedToggle,
-    /// A reasoning model exposes a binary provider control as `Off` or `Max`.
-    OffOrMax,
+    /// The provider offers these levels for every model.
+    Levels(&'static ThinkingLevels),
     /// The provider serializes `Off` as a provider-owned `none` control.
     OffAsNone,
 }
@@ -294,9 +285,9 @@ pub(crate) enum ModelIdCodec {
     /// Cache, config, identity, and wire IDs all use the same model string.
     #[default]
     Plain,
-    /// Wire IDs are `{provider_name}/{internal_id}`; cache and config store the
-    /// internal id only. User-facing references remain `provider/internal_id`.
-    ProviderPrefixed,
+    /// Wire IDs start with this text; cache and config store the id without it.
+    /// User-facing references remain `provider/internal_id`.
+    Prefixed(&'static str),
 }
 
 /// How a custom OpenAI-compatible host rematches models.dev catalog rows.
@@ -371,15 +362,14 @@ pub use provider_openai_compatible_api::{OpenAiCompatibleApi, OpenAiCompatibleAp
 impl ProviderDescriptor {
     /// Normalizes a model id for cache, config, and identity storage.
     ///
-    /// For [`ModelIdCodec::ProviderPrefixed`], strips leading `{name}/` segments
+    /// For [`ModelIdCodec::Prefixed`], strips every leading prefix
     /// so legacy wire ids and double-prefixed favorites collapse to one internal id.
     pub fn canonicalize_model_id(&self, model: &str) -> String {
         match self.model_id_codec {
             ModelIdCodec::Plain => model.to_string(),
-            ModelIdCodec::ProviderPrefixed => {
-                let prefix = format!("{}/", self.name);
+            ModelIdCodec::Prefixed(prefix) => {
                 let mut model = model;
-                while let Some(rest) = model.strip_prefix(prefix.as_str()) {
+                while let Some(rest) = model.strip_prefix(prefix) {
                     if rest.is_empty() {
                         break;
                     }
@@ -394,9 +384,8 @@ impl ProviderDescriptor {
     pub fn wire_model_id(&self, model: &str) -> String {
         match self.model_id_codec {
             ModelIdCodec::Plain => model.to_string(),
-            ModelIdCodec::ProviderPrefixed => {
-                let internal = self.canonicalize_model_id(model);
-                format!("{}/{internal}", self.name)
+            ModelIdCodec::Prefixed(prefix) => {
+                format!("{prefix}{}", self.canonicalize_model_id(model))
             }
         }
     }
@@ -639,6 +628,8 @@ impl ProviderDescriptor {
     }
 }
 
+#[path = "provider_files.rs"]
+mod provider_files;
 #[path = "provider_table.rs"]
 mod provider_table;
 
@@ -654,11 +645,12 @@ pub use custom_openai_compatible::{
     validate_custom_provider_name, CliProxyApi, CliProxyApiKey, CustomHostAuth, CustomProviderSpec,
     CustomProviderThreadScope,
 };
-use provider_table::PROVIDERS;
+pub(crate) use provider_files::ThinkingLevels;
+use provider_files::PROVIDERS;
 
 /// Built-in provider table, excluding config-defined hosts.
 pub fn builtin_providers() -> &'static [ProviderDescriptor] {
-    PROVIDERS
+    &PROVIDERS
 }
 
 /// Built-in providers plus the currently visible custom OpenAI-compatible hosts.

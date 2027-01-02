@@ -5,6 +5,7 @@ members = [
     "crates/rho-browser",
     "crates/rho-protocol",
     "crates/rho-providers",
+    "crates/rho-script",
     "crates/rho-sdk",
     "crates/rho-tools",
     "crates/rho-tui-pty",

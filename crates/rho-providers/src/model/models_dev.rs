@@ -224,8 +224,8 @@ fn provider_fixed_reasoning_capabilities(provider: &str) -> Option<ReasoningCapa
     let policy = crate::provider::provider_descriptor(provider)?.catalog_reasoning;
     match policy {
         CatalogReasoningPolicy::NotConfigurable => Some(ReasoningCapabilities::NotConfigurable),
-        CatalogReasoningPolicy::OffOrMax => Some(ReasoningCapabilities::Levels(
-            crate::model::ReasoningLevelSet::new(vec![ReasoningLevel::Off, ReasoningLevel::Max]),
+        CatalogReasoningPolicy::Levels(levels) => Some(ReasoningCapabilities::Levels(
+            crate::model::ReasoningLevelSet::new(levels.keys().copied().collect()),
         )),
         CatalogReasoningPolicy::Unknown
         | CatalogReasoningPolicy::ExactAdvertised

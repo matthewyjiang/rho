@@ -13,7 +13,7 @@ fn chat_tool_call_policy_opts_unknown_hosts_into_lenient() {
         ChatToolCallPolicy::Lenient
     );
     assert_eq!(
-        OpenAiCompatibleDialect::QwenTokenPlan.chat_tool_call_policy(),
+        builtin_dialect("qwen-token-plan").chat_tool_call_policy(),
         ChatToolCallPolicy::Lenient
     );
     assert_eq!(

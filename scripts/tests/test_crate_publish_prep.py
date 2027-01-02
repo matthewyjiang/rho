@@ -182,10 +182,10 @@ class CratesIoProbeTests(unittest.TestCase):
 
 
 class WorkspaceGraphTests(unittest.TestCase):
-    def test_providers_only_depends_on_sdk(self) -> None:
+    def test_providers_depends_on_script_and_sdk(self) -> None:
         metadata = prep.load_metadata(root=ROOT)
         deps = prep.internal_dependencies_for("rho-providers", metadata)
-        self.assertEqual([dep.package_name for dep in deps], ["rho-sdk"])
+        self.assertEqual([dep.package_name for dep in deps], ["rho-script", "rho-sdk"])
 
 
 class VerifyCommandTests(unittest.TestCase):
@@ -241,6 +241,12 @@ class VerifyCommandTests(unittest.TestCase):
                     "name": "rho-browser",
                     "version": "0.1.0",
                     "manifest_path": str(ROOT / "crates" / "rho-browser" / "Cargo.toml"),
+                    "dependencies": [],
+                },
+                {
+                    "name": "rho-script",
+                    "version": "0.1.0",
+                    "manifest_path": str(ROOT / "crates" / "rho-script" / "Cargo.toml"),
                     "dependencies": [],
                 },
             ]
