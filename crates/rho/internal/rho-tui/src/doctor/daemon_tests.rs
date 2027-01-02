@@ -109,7 +109,7 @@ fn row_severity_follows_what_was_observed() {
         (service_check(&DaemonService::NotInstalled), Info),
         (
             service_check(&DaemonService::Installed(vec![InstalledService::Systemd {
-                unit: rho_daemon_link::daemon::SYSTEMD_UNIT,
+                unit: rho_daemon_link::daemon::DAEMON_HTTP_SYSTEMD_UNIT,
                 enabled: true,
             }])),
             Ok,
@@ -129,7 +129,7 @@ fn row_severity_follows_what_was_observed() {
                 },
                 InstalledService::Systemd {
                     unit: rho_daemon_link::daemon::DAEMON_HTTP_SYSTEMD_UNIT,
-                    enabled: false,
+                    enabled: true,
                 },
             ])),
             Warn,
@@ -139,6 +139,12 @@ fn row_severity_follows_what_was_observed() {
                 label: rho_daemon_link::daemon::DAEMON_HTTP_LAUNCHD_LABEL,
             }])),
             Ok,
+        ),
+        (
+            service_check(&DaemonService::Installed(vec![InstalledService::Launchd {
+                label: rho_daemon_link::daemon::LAUNCHD_LABEL,
+            }])),
+            Warn,
         ),
         (
             service_check(&DaemonService::Installed(vec![InstalledService::Task {

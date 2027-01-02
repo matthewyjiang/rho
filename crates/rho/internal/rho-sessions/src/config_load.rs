@@ -49,6 +49,12 @@ pub enum ConfigWarning {
         /// The key and where it is, without its value.
         placed: String,
     },
+    /// A key that has another name now. It is ignored and stays in the file.
+    RenamedKey {
+        /// The key and where it is, without its value.
+        placed: String,
+        name: &'static str,
+    },
 }
 
 impl ConfigWarning {
@@ -62,6 +68,9 @@ impl ConfigWarning {
             ),
             Self::UnknownKey { placed } => {
                 format!("ignoring {placed}; it may be misspelled or from a newer Rho")
+            }
+            Self::RenamedKey { placed, name } => {
+                format!("ignoring {placed}; rename it to `{name}`")
             }
         }
     }
@@ -267,7 +276,12 @@ fn read_entries(doc: &ConfigDocument) -> Result<Entries, Vec<ConfigError>> {
     non_registry_keys.push("behavior.rtk");
     // Read by the model catalog, as `models.toml` is.
     non_registry_keys.push("models");
-    let (mut warnings, mut errors) = unknown_keys(doc, AGENT_SETTINGS, &non_registry_keys);
+    let (mut warnings, mut errors) = unknown_keys(
+        doc,
+        AGENT_SETTINGS,
+        &non_registry_keys,
+        /*renamed*/ &[],
+    );
     load_settings(&registry_rows(), doc, &mut config, &mut errors);
 
     let mut internal_agents = None;
@@ -348,7 +362,7 @@ fn read_entries(doc: &ConfigDocument) -> Result<Entries, Vec<ConfigError>> {
 /// permission mode included.
 /// Registers its custom providers for the whole process.
 pub fn resolve(doc: &ConfigDocument) -> Result<(Config, Vec<ConfigWarning>), Vec<ConfigError>> {
-    if let Some(from_2x) = from_2x("config.toml", doc) {
+    if let Some(from_2x) = from_2x("config.toml", /*file*/ None, doc) {
         return Err(vec![ConfigError::unkeyed(from_2x)]);
     }
     let Entries {

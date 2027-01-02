@@ -57,28 +57,71 @@ const KEYS: &[&str] = &[
 
 /// What to tell a person whose config file, shown as `path`, does not load
 /// because it is from Rho 2.x; `None` when `doc` holds nothing only 2.x read.
-pub fn from_2x(path: impl Display, doc: &ConfigDocument) -> Option<String> {
-    // 2.x held the model's id alone; now `[model]` is a table.
-    let model_id = doc.get("model").is_some_and(|model| model.is_str());
-    let only_2x = model_id || KEYS.iter().any(|key| doc.get(key).is_some()) || names_hashline(doc);
-    only_2x.then(|| {
+/// `file` is where it is saved, if it is: one 3.46 can't convert there is
+/// changed at its source, by hand.
+pub fn from_2x(path: impl Display, file: Option<&Path>, doc: &ConfigDocument) -> Option<String> {
+    let keys = keys_only_2x_read(doc);
+    if keys.is_empty() {
+        return None;
+    }
+    Some(if file.is_some_and(in_read_only_folder) {
+        let keys: Vec<_> = keys.iter().map(|key| format!("`{key}`")).collect();
+        format!(
+            "{path} is from Rho 2.x and is read-only, so Rho can't convert it; run Rho 3.46 once to see where these keys moved, then update the file's source: {}",
+            keys.join(", ")
+        )
+    } else {
         format!(
             "{path} is from Rho 2.x; install and run Rho 3.46 once to convert it, then update to 4.0"
         )
     })
 }
 
-/// Whether an `edit_tool`, the global one or a custom provider's, names the
+fn keys_only_2x_read(doc: &ConfigDocument) -> Vec<String> {
+    // 2.x held the model's id alone; now `[model]` is a table.
+    let model_id = doc.get("model").is_some_and(|model| model.is_str());
+    let known = KEYS.iter().filter(|key| doc.get(key).is_some());
+    model_id
+        .then_some("model")
+        .into_iter()
+        .chain(known.copied())
+        .map(str::to_owned)
+        .chain(keys_naming_hashline(doc))
+        .collect()
+}
+
+/// Whether the folder that holds `file`, past any link, can't be written, as
+/// the Nix store can't. Rho 3.46 replaces a file through its folder, so a
+/// read-only file alone doesn't stop it.
+fn in_read_only_folder(file: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{access, Access};
+        rho_atomic_file::link_destination(file)
+            .parent()
+            .is_some_and(|folder| access(folder, Access::WRITE_OK).is_err())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        false
+    }
+}
+
+/// Each `edit_tool`, the global one or a custom provider's, that names the
 /// edit format only 2.x had, where 3.46 rewrites it.
-fn names_hashline(doc: &ConfigDocument) -> bool {
+fn keys_naming_hashline(doc: &ConfigDocument) -> Vec<String> {
     let custom = doc
         .get("providers.custom")
         .and_then(|custom| custom.as_table_like());
     let custom = custom.into_iter().flat_map(|table| table.iter());
     std::iter::once("behavior.edit_tool".to_owned())
         .chain(custom.map(|(name, _)| format!("providers.custom.{name}.edit_tool")))
-        .filter_map(|key| doc.get(&key)?.as_str())
-        .any(|tool| tool.trim().eq_ignore_ascii_case("hashline"))
+        .filter(|key| {
+            let tool = doc.get(key).and_then(|tool| tool.as_str());
+            tool.is_some_and(|tool| tool.trim().eq_ignore_ascii_case("hashline"))
+        })
+        .collect()
 }
 
 /// Why `doc`, the file at `path`, does not load: that it is from Rho 2.x,
@@ -88,7 +131,7 @@ pub(super) fn load_error(
     doc: &ConfigDocument,
     errors: &[ConfigError],
 ) -> anyhow::Error {
-    if let Some(from_2x) = from_2x(path.display(), doc) {
+    if let Some(from_2x) = from_2x(path.display(), Some(path), doc) {
         return anyhow::anyhow!(from_2x);
     }
     load::errors_error(errors).context(format!("invalid config file {}", path.display()))

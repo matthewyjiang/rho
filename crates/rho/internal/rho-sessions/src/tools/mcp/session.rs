@@ -477,6 +477,30 @@ fn find_command(command: &str, path: Option<&OsStr>) -> anyhow::Result<PathBuf> 
     Ok(which::which_in(command, folders, working_directory)?)
 }
 
+/// Why [`find_command`] found no `command`: that it is in a relative folder
+/// of `path`, which that skips, in one of the session's `workspaces`, if so.
+fn not_found(command: &str, path: Option<&OsStr>, workspaces: &[PathBuf]) -> String {
+    let bare = Path::new(command).components().count() == 1;
+    let skipped = path
+        .filter(|_| bare)
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|folder| !folder.is_absolute())
+        .find(|folder| {
+            workspaces.iter().any(|workspace| {
+                which::which_in(command, Some(workspace.join(folder)), workspace).is_ok()
+            })
+        });
+    match skipped {
+        Some(folder) => format!(
+            "the MCP server's `command` was found only in relative PATH entry `{}`, which Rho skips; set `command` to its full path",
+            // An empty entry is the working directory.
+            if folder.as_os_str().is_empty() { Path::new(".") } else { &folder }.display()
+        ),
+        None => "the program the MCP server's `command` names was not found".to_owned(),
+    }
+}
+
 async fn establish_session(
     identity: &str,
     server: &McpServerConfig,
@@ -499,8 +523,9 @@ async fn establish_session(
             if command.trim().is_empty() {
                 bail!("stdio command must not be empty");
             }
-            let executable = find_command(command, environment.path().as_deref())
-                .context("the program the MCP server's `command` names was not found")
+            let path = environment.path();
+            let executable = find_command(command, path.as_deref())
+                .with_context(|| not_found(command, path.as_deref(), &handler.roots().paths()))
                 .map_err(McpStdioStartFailed)?;
             let mut command = tokio::process::Command::new(executable);
             command.args(args);

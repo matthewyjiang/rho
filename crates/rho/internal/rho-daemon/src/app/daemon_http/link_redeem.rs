@@ -35,7 +35,7 @@ use crate::app::{
         identity,
         link::{
             mint_token, older_of, report, reported_grant, LinkFailed, LinkFinishRequest,
-            LinkRequest, LinkResponse,
+            LinkRequest, LinkResponse, PROTOCOL_HEADER,
         },
         store::{DialToken, Finish, LinkSet},
     },
@@ -159,7 +159,14 @@ impl Redeemer {
             ),
             Err(LinkRefused::Code(why)) => self.code_refused(peer, why),
             Err(LinkRefused::Outdated(why)) => {
-                self.link_refused(peer, StatusCode::UPGRADE_REQUIRED, &why.to_string())
+                let mut refused =
+                    self.link_refused(peer, StatusCode::UPGRADE_REQUIRED, &why.to_string());
+                let protocol = serde_json::to_string(&PROTOCOL_VERSION)
+                    .expect("a protocol version encodes")
+                    .parse()
+                    .expect("its JSON is a header value");
+                refused.headers_mut().insert(PROTOCOL_HEADER, protocol);
+                refused
             }
             Err(LinkRefused::Invalid(why)) => {
                 self.link_refused(peer, StatusCode::BAD_REQUEST, &why)

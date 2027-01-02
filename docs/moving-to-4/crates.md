@@ -27,7 +27,7 @@ Nothing breaks.
 
 ## rho-protocol
 
-**What changed:** In 2.0, each session message uses a single flat type instead of an outer wrapper type. The JSON wire format is unchanged.
+**What changed:** In 2.0, each message uses a single flat type instead of an outer wrapper type. The JSON wire format is unchanged.
 
 **What to do:** Update the renamed types and methods listed in [Renamed in rho-protocol](/moving-to-4/renamed#rho-protocol). Read fields directly from the message type (such as `params.runtime` instead of `query.runtime`), and construct messages with `new` and its builder methods.
 
@@ -35,4 +35,4 @@ Nothing breaks.
 
 **What changed:** In 5.0, Kimi Code and OpenRouter no longer have provider-specific sign-in types. Saved credentials remain valid.
 
-**What to do:** Update any renamed items from [Renamed in rho-providers](/moving-to-4/renamed#rho-providers). To look up Kimi Code's sign-in, call `AccountSignIn::find("kimi-oauth")`.
+**What to do:** Update any renamed items from [Renamed in rho-providers](/moving-to-4/renamed#rho-providers). To check for a Kimi Code sign-in, call `ProviderAuthentication::has_credentials(store, "kimi-oauth")`.

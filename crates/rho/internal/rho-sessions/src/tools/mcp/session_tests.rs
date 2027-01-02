@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use super::{
-    find_command, list_tool_definitions, refresh_tools, McpServerOffers, McpToolSlot,
+    find_command, list_tool_definitions, not_found, refresh_tools, McpServerOffers, McpToolSlot,
     SessionMaintenance,
 };
 use crate::config::mcp::McpToolFilter;
@@ -391,7 +391,9 @@ fn a_server_reads_its_sessions_environment() {
 
 // Covers: a server's program is found on the session's `PATH`, but never
 // through a relative entry of it, which would count from the daemon's
-// folder rather than the session's, also when it has no other entry
+// folder rather than the session's, also when it has no other entry. The
+// error names that entry only when the program is there in the session's
+// folder.
 // Owner: MCP stdio launch
 #[test]
 fn a_relative_path_entry_finds_no_server() {
@@ -421,5 +423,15 @@ fn a_relative_path_entry_finds_no_server() {
             finds(&[relative, elsewhere.path()]),
         ],
         [true, false, false]
+    );
+
+    let path = std::env::join_paths([relative]).unwrap();
+    let why = |workspace: &Path| not_found(name, Some(&path), &[workspace.to_path_buf()]);
+    assert_eq!(
+        [why(&here), why(elsewhere.path())],
+        [
+            "the MCP server's `command` was found only in relative PATH entry `.`, which Rho skips; set `command` to its full path",
+            "the program the MCP server's `command` names was not found",
+        ]
     );
 }

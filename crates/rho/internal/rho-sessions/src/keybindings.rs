@@ -121,6 +121,12 @@ impl Default for Keybindings {
 }
 
 impl Keybindings {
+    /// The keys Rho 4.0 renamed, and their names now.
+    pub const RENAMED: [(&'static str, &'static str); 2] = [
+        ("keybindings.open_sessions", "toggle_left_panel"),
+        ("keybindings.open_background", "toggle_right_panel"),
+    ];
+
     /// The keys `[keybindings]` takes.
     pub fn names() -> Vec<String> {
         let saved = toml::Table::try_from(Self::default()).unwrap_or_default();
