@@ -1,28 +1,29 @@
 use super::*;
-use rho_protocol::{SetupKind, SetupTarget};
+use rho_protocol::SetupKind;
 
 // Covers: changing layout order must not route an opaque key into public form
 // values, painted text or debug output. Owner: the form's editor bindings.
 #[test]
 fn reordered_secret_slot_stays_private_across_resize_and_tab() {
     let method = SetupMethod::new(
-        SetupTarget::new("sample"),
+        "sample",
         "Example",
         SetupKind::Form,
         vec![
-            SetupField::new("profile", "Profile", SetupInput::Text { default: None }),
+            SetupField::new("profile", "Profile", SetupInput::text(None)),
             SetupField::new(
                 "credential",
                 "API key",
-                SetupInput::Key {
-                    obtain: String::new(),
-                    url: None,
-                },
+                SetupInput::Key(SetupKeyInput::new(
+                    "",
+                    SetupKey::None,
+                    SetupKeyScope::Server,
+                )),
             ),
         ],
     );
     let mut form = Form::new(method, "Example".into());
-    form.layout.fields.reverse();
+    form.method.fields.reverse();
     let mut choice = form.choice();
     form.paste(&mut choice, "private-sample");
     form.key(&mut choice, KeyCode::Tab.into());

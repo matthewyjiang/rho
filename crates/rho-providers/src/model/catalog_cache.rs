@@ -196,6 +196,7 @@ fn initialize_schema(connection: &mut Connection, schema: Schema) -> rusqlite::R
                         ("cache_version", "integer not null default 1"),
                     ],
                 ),
+                // Unread here; an older Rho sharing this cache still writes it.
                 ("provider_model_refresh", &[("context_json", "text")]),
             ]
         }

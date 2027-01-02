@@ -90,10 +90,7 @@ impl ProviderConfigs {
         if !self.awaits_endpoint_login(descriptor) {
             return Ok(false);
         }
-        let rho_providers::provider::ProviderRuntime::OpenAiCompatible {
-            default_api_base, ..
-        } = descriptor.runtime
-        else {
+        let Some(default_api_base) = descriptor.default_api_base() else {
             anyhow::bail!("{} has no default API base to log in to", descriptor.name);
         };
         self.set_endpoint(descriptor.name, default_api_base)?;

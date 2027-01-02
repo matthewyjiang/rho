@@ -14346,7 +14346,7 @@
           "type": "object"
         },
         {
-          "description": "Its rho, of `version`, cannot keep a link with this one.",
+          "description": "Its rho, of `version`, and this one cannot keep a link. The older of\nthe two needs the update.",
           "properties": {
             "kind": {
               "const": "needs_update",
@@ -21295,7 +21295,7 @@
           "type": "string"
         },
         "methods": {
-          "description": "How to sign in, in rho's order of preference. A method is named by\nits `provider` and `auth` together: every keyless method's `auth`\nis `none`.",
+          "description": "How to sign in, in rho's order of preference. A method is named by\nits `provider` and `auth` together: every keyless method's `auth`\nis `none`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove `methods` and [`SignInMethod`], always send `setup`, and drop `ProviderListParams::setup`.\n\n`setup` says the same and more; a client from before it reads only this.",
           "items": {
             "$ref": "#/$defs/SignInMethod"
           },
@@ -21398,7 +21398,8 @@
           ]
         },
         "method": {
-          "$ref": "#/$defs/SetupTarget"
+          "description": "[`SetupMethod::id`].",
+          "type": "string"
         },
         "model": {
           "description": "Explicit resubmission when discovery cannot verify a model.",
@@ -21406,6 +21407,10 @@
             "string",
             "null"
           ]
+        },
+        "revision": {
+          "description": "[`SetupMethod::revision`], unchanged.",
+          "type": "string"
         },
         "values": {
           "additionalProperties": {
@@ -21416,6 +21421,7 @@
       },
       "required": [
         "method",
+        "revision",
         "values",
         "environment"
       ],
@@ -21424,25 +21430,16 @@
     "ProviderSetupResponse": {
       "anyOf": [
         {
+          "$ref": "#/$defs/SetupConnected",
+          "description": "Saved.",
           "properties": {
             "kind": {
               "const": "connected",
               "type": "string"
-            },
-            "models": {
-              "items": {
-                "$ref": "#/$defs/ModelChoice"
-              },
-              "type": "array"
-            },
-            "provider": {
-              "type": "string"
             }
           },
           "required": [
-            "kind",
-            "provider",
-            "models"
+            "kind"
           ],
           "type": "object"
         },
@@ -21463,6 +21460,7 @@
           "type": "object"
         },
         {
+          "description": "Nothing was saved.",
           "properties": {
             "field": {
               "type": [
@@ -21485,6 +21483,7 @@
           "type": "object"
         },
         {
+          "description": "Nothing was saved: the provider gave no model list, so ask for a model\nand submit again with [`ProviderSetupParams::model`].",
           "properties": {
             "kind": {
               "const": "manual",
@@ -21497,22 +21496,6 @@
           "required": [
             "kind",
             "reason"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "kind": {
-              "const": "unchecked",
-              "type": "string"
-            },
-            "model": {
-              "$ref": "#/$defs/ModelRef"
-            }
-          },
-          "required": [
-            "kind",
-            "model"
           ],
           "type": "object"
         },
@@ -30170,6 +30153,42 @@
       ],
       "type": "object"
     },
+    "SetupConnected": {
+      "description": "A finished sign-in.",
+      "properties": {
+        "auth": {
+          "description": "The auth profile it signed in to, or `none` without a credential.",
+          "type": "string"
+        },
+        "checked": {
+          "description": "Whether the provider accepted it. `false` when Rho had no way to ask.",
+          "type": "boolean"
+        },
+        "model": {
+          "description": "The model the person named, when there was no list to choose from.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ModelChoice"
+          },
+          "type": "array"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "auth",
+        "models",
+        "checked"
+      ],
+      "type": "object"
+    },
     "SetupField": {
       "properties": {
         "help": {
@@ -30281,24 +30300,15 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/SetupKeyInput",
           "properties": {
             "kind": {
               "const": "key",
               "type": "string"
-            },
-            "obtain": {
-              "type": "string"
-            },
-            "url": {
-              "type": [
-                "string",
-                "null"
-              ]
             }
           },
           "required": [
-            "kind",
-            "obtain"
+            "kind"
           ],
           "type": "object"
         },
@@ -30316,7 +30326,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Defaults are public. A key has instructions, never a default or placeholder value."
+      "description": "A default is public, and the saved value when there is one. A key has\ninstructions, never a default or placeholder value."
     },
     "SetupKey": {
       "anyOf": [
@@ -30335,6 +30345,53 @@
           "x-rho-other": true
         }
       ]
+    },
+    "SetupKeyInput": {
+      "description": "An API key field: what is saved for it now, and how long that stays valid.",
+      "properties": {
+        "obtain": {
+          "description": "How to get a key.",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/SetupKeyScope"
+        },
+        "state": {
+          "$ref": "#/$defs/SetupKey"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "obtain",
+        "state",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "SetupKeyScope": {
+      "anyOf": [
+        {
+          "const": "server",
+          "description": "The server: its scheme, host and port. Submitting another one without a\nkey is refused, and an empty key removes the saved one.",
+          "type": "string"
+        },
+        {
+          "const": "address",
+          "description": "The exact address. The daemon keeps a key for each, so a key can only\nbe replaced here, not removed.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Which address a saved key belongs to."
     },
     "SetupKind": {
       "anyOf": [
@@ -30364,11 +30421,26 @@
             "null"
           ]
         },
+        "edit": {
+          "description": "Changes a server the config already has, rather than adding one.",
+          "type": "boolean"
+        },
         "fields": {
           "items": {
             "$ref": "#/$defs/SetupField"
           },
           "type": "array"
+        },
+        "help": {
+          "description": "What to know before submitting, for a method without fields to say it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "What [`ProviderSetupParams::method`] names it by.",
+          "type": "string"
         },
         "kind": {
           "$ref": "#/$defs/SetupKind"
@@ -30382,12 +30454,25 @@
             "null"
           ]
         },
-        "target": {
-          "$ref": "#/$defs/SetupTarget"
+        "revision": {
+          "description": "Opaque. Echo it, so the daemon can refuse a form that is out of date.",
+          "type": "string"
+        },
+        "store": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CredentialStoreStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where a key would be saved. Absent when the method saves none."
         }
       },
       "required": [
-        "target",
+        "id",
+        "revision",
         "label",
         "kind",
         "fields"
@@ -30428,39 +30513,6 @@
           "x-rho-other": true
         }
       ]
-    },
-    "SetupTarget": {
-      "description": "Echo this public state unchanged so the daemon can reject a stale form.",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "key": {
-          "$ref": "#/$defs/SetupKey"
-        },
-        "saved": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object"
-        },
-        "store": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CredentialStoreStatus"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "id",
-        "saved",
-        "key"
-      ],
-      "type": "object"
     },
     "SharedChangedParams": {
       "type": "object"

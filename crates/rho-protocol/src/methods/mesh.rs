@@ -448,7 +448,8 @@ pub enum LinkState {
     Asleep { since: u64, reason: AwayReason },
     /// Quiet since `since`, in Unix seconds, without saying why.
     Unreachable { since: u64 },
-    /// Its rho, of `version`, cannot keep a link with this one.
+    /// Its rho, of `version`, and this one cannot keep a link. The older of
+    /// the two needs the update.
     NeedsUpdate { version: String },
     /// It unlinked this machine while the two were apart: its bridge
     /// refused this machine's token at `since`, in Unix seconds. Unlink it

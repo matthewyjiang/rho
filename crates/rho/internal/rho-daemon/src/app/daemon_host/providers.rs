@@ -39,11 +39,8 @@ pub(super) async fn list(
 ) -> Result<ProviderListResponse, RpcError> {
     if params.setup {
         return off_workers(move || {
-            let config = repository().load().map_err(|_| config_error())?;
-            let _scope = config
-                .providers
-                .thread_scope()
-                .map_err(|_| config_error())?;
+            let config = repository().load().map_err(config_error)?;
+            let _scope = config.providers.thread_scope().map_err(config_error)?;
             let (selection, store) = pinned_store(&config, &params.environment, daemon)?;
             let catalog = offers::Catalog {
                 config: &config,
@@ -142,7 +139,7 @@ fn method(descriptor: &ProviderDescriptor, mode: AuthMode) -> (bool, SignInMetho
     // when none is set, as the provider table holds it.
     let method = match (
         descriptor.collects_login_endpoint(),
-        descriptor.runtime.default_api_base(),
+        descriptor.default_api_base(),
     ) {
         (true, Some(endpoint)) => method.with_needs_endpoint().with_default_endpoint(endpoint),
         (true, None) => method.with_needs_endpoint(),
@@ -165,7 +162,7 @@ fn offer(auth_kind: ProviderAuthKind) -> Offer {
     let (label, leads) = match auth_kind {
         // Nothing to ask for, so a machine with only this finishes first.
         ProviderAuthKind::None => ("No sign-in", true),
-        ProviderAuthKind::Command { .. } => ("Credential command", true),
+        ProviderAuthKind::Command { .. } => ("Sign-in command", true),
         ProviderAuthKind::ApiKey { .. } => ("API key", false),
         // How most people pay for OpenAI, so it comes before the API key.
         ProviderAuthKind::CodexOAuth { .. } => ("ChatGPT account", true),
@@ -175,14 +172,14 @@ fn offer(auth_kind: ProviderAuthKind) -> Offer {
         ProviderAuthKind::MetaOAuth { .. } => ("Subscription", false),
         // Picks a profile of the AWS CLI, signing in to it when needed.
         ProviderAuthKind::AwsCli { .. } => ("AWS login", true),
-        ProviderAuthKind::XaiOAuth { .. }
-        | ProviderAuthKind::KimiOAuth { .. }
-        | ProviderAuthKind::BearerCredential { .. } => ("Account", false),
+        _ => ("Account", false),
     };
     Offer { label, leads }
 }
 
-fn config_error() -> RpcError {
+/// `cause` goes to the log only: it may name what the config holds.
+fn config_error(cause: impl std::fmt::Display) -> RpcError {
+    tracing::warn!("could not load provider configuration: {cause:#}");
     RpcError::new(
         ErrorCode::InternalError,
         "could not load provider configuration",
@@ -197,8 +194,7 @@ pub(super) fn pinned_store(
     let client = auth::client_credentials(environment)?.environment_variable(ENV_BACKEND);
     let backend = credential_store::parse_environment(client.as_deref())
         .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "invalid RHO_CREDENTIAL_STORE"))?;
-    let chosen =
-        credential_store::chosen_backend(config.credential_store).map_err(|_| config_error())?;
+    let chosen = credential_store::chosen_backend(config.credential_store).map_err(config_error)?;
     let selection = StoreSelection::resolve(backend.or(daemon), chosen);
     // Pin the selected store across the async key check and discovery,
     // even if another client changes the process default meanwhile.

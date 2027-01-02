@@ -8,37 +8,23 @@ use crate::tui::{
     App, ComposerMode, DefaultTerminal, InlineChoice, InlineChoicePending,
 };
 use rho_protocol::{
-    methods::ProviderSetup, LoginFlow, ModelListKind, ModelListRefresh, ModelRefreshOutcome,
-    ProviderSetupResponse, SetupInput, SetupKey, SetupKind, SetupMethod,
+    methods::ProviderSetup, LoginFlow, ModelListKind, ModelListRefresh, ModelRef,
+    ModelRefreshOutcome, ProviderSetupResponse, SetupInput, SetupKey, SetupKeyScope, SetupKind,
+    SetupMethod,
 };
 use rho_providers::{
     auth::browser::BrowserAvailability,
     model::catalog::{self, LoginTarget},
-    provider::KEYLESS_AUTH,
 };
 use zeroize::Zeroize;
 
-impl Form {
-    fn login_target(&self, provider: &str) -> LoginTarget {
-        let keyless = rho_providers::provider::provider_descriptor(provider)
-            .is_some_and(|d| d.has_none_auth())
-            && self.secret.value.is_empty()
-            && (self.clear || self.moved() || self.method.target.key == SetupKey::None);
-        let auth = if keyless {
-            KEYLESS_AUTH.into()
-        } else {
-            self.method
-                .auth
-                .clone()
-                .or_else(|| catalog::login_target_for_provider(provider).map(|target| target.auth))
-                .unwrap_or_else(|| KEYLESS_AUTH.into())
-        };
-        LoginTarget {
-            provider: provider.into(),
-            auth,
-            label: self.title.clone(),
-        }
-    }
+/// What the config holds for a method, by field.
+fn saved(method: &SetupMethod) -> Vec<Option<&str>> {
+    method
+        .fields
+        .iter()
+        .map(|field| field.input.default_value())
+        .collect()
 }
 
 impl App {
@@ -47,8 +33,9 @@ impl App {
         method: SetupMethod,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if matches!(method.target.key, SetupKey::Unknown)
-            || !matches!(method.kind, SetupKind::Form | SetupKind::Login)
+        if method.key().is_some_and(|key| {
+            key.state == SetupKey::Unknown || key.scope == SetupKeyScope::Unknown
+        }) || !matches!(method.kind, SetupKind::Form | SetupKind::Login)
             || method.fields.iter().any(|f| {
                 !matches!(
                     f.input,
@@ -56,7 +43,7 @@ impl App {
                         | SetupInput::Address { .. }
                         | SetupInput::Region { .. }
                         | SetupInput::Choice { .. }
-                        | SetupInput::Key { .. }
+                        | SetupInput::Key(_)
                 )
             })
         {
@@ -64,13 +51,12 @@ impl App {
             return Ok(());
         }
         let login = method.kind == SetupKind::Login && method.fields.is_empty();
-        let needs_key = method.target.key != SetupKey::Environment
-            && method
-                .fields
-                .iter()
-                .any(|field| field.required && matches!(field.input, SetupInput::Key { .. }));
+        let needs_key = method.fields.iter().any(|field| {
+            field.required
+                && matches!(&field.input, SetupInput::Key(key) if key.state != SetupKey::Environment)
+        });
         if (login || needs_key)
-            && self.begin_store_choice_if_needed(StoreChoiceNext::Setup(method.target.id.clone()))
+            && self.begin_store_choice_if_needed(StoreChoiceNext::Setup(method.id.clone()))
         {
             return Ok(());
         }
@@ -83,7 +69,7 @@ impl App {
                 return self.start_login_for_target(target, terminal).await;
             }
         }
-        let title = if method.target.saved.contains_key("api") || method.provider.is_none() {
+        let title = if method.edit || method.provider.is_none() {
             method.label.clone()
         } else {
             self.provider_offers
@@ -113,8 +99,8 @@ impl App {
             }
         };
         if let Some(method) = self
-            .setup_method(&form.method.target.id)
-            .filter(|m| m.target.saved == form.method.target.saved)
+            .setup_method(&form.method.id)
+            .filter(|method| saved(method) == saved(&form.method))
         {
             form.method = method;
             let mut choice = form.choice();
@@ -156,10 +142,10 @@ impl App {
         if value == "name" || submit {
             if let Some(name) = form.editors.get("name") {
                 let name = name.value.trim();
-                if let Some(existing) = self.setup_method(name).filter(|method| {
-                    method.provider.as_deref() == Some(name)
-                        && method.target.saved.contains_key("api")
-                }) {
+                if let Some(existing) = self
+                    .setup_method(name)
+                    .filter(|method| method.provider.as_deref() == Some(name) && method.edit)
+                {
                     return self.select_setup_method(existing, terminal).await;
                 }
             }
@@ -247,7 +233,7 @@ impl App {
             unreachable!()
         };
         match result {
-            Ok(ProviderSetupResponse::Invalid { field, message }) => {
+            Ok(ProviderSetupResponse::Invalid { field, message, .. }) => {
                 let field = field.filter(|id| {
                     form.field(id).is_some() || (form.manual.is_some() && id == "model")
                 });
@@ -256,47 +242,49 @@ impl App {
                 }
                 form.error = Some((field, message));
             }
-            Ok(ProviderSetupResponse::Manual { .. }) => {
+            Ok(ProviderSetupResponse::Manual { reason, .. }) => {
                 form.error = None;
-                form.manual = Some(LineEditor::new(""));
+                form.manual = Some((LineEditor::new(""), reason));
             }
-            Ok(ProviderSetupResponse::Connected { provider, models }) => {
+            Ok(ProviderSetupResponse::Connected(connected)) => {
                 let config = self.info.services.config_repository.load()?;
                 config.providers.activate()?;
-                let target = form.login_target(&provider);
-                let lists = LoginModelLists::Selected(vec![ModelListRefresh {
-                    provider: provider.clone(),
+                let target = LoginTarget {
+                    provider: connected.provider,
+                    auth: connected.auth,
+                    label: form.title.clone(),
+                };
+                if let Some(model) = connected.model {
+                    let model = ModelRef {
+                        provider: target.provider.clone(),
+                        model,
+                    };
+                    self.finish_daemon_login(target, LoginModelLists::Unchecked(vec![]), terminal)
+                        .await?;
+                    if self.setup_step().is_some() {
+                        self.finish_with_named_model(model);
+                    }
+                    return Ok(());
+                }
+                let refreshed = vec![ModelListRefresh {
+                    provider: target.provider.clone(),
                     list: ModelListKind::Chat,
                     outcome: ModelRefreshOutcome::Refreshed {
-                        models: models.len().try_into().unwrap_or(u32::MAX),
+                        models: connected.models.len().try_into().unwrap_or(u32::MAX),
                     },
-                }]);
-                if self.is_proxy_profile(&provider) {
+                }];
+                let lists = if connected.checked {
+                    LoginModelLists::Selected(refreshed)
+                } else {
+                    LoginModelLists::Unchecked(refreshed)
+                };
+                if self.is_proxy_profile(&target.provider) {
+                    let address = form.editors["address"].value.trim().to_owned();
                     return self
-                        .finish_proxy_login(
-                            target,
-                            lists,
-                            form.editors["address"].value.trim().to_owned(),
-                            terminal,
-                        )
+                        .finish_proxy_login(target, lists, address, terminal)
                         .await;
                 }
                 return self.finish_daemon_login(target, lists, terminal).await;
-            }
-            Ok(ProviderSetupResponse::Unchecked { model }) => {
-                self.info
-                    .services
-                    .config_repository
-                    .load()?
-                    .providers
-                    .activate()?;
-                let target = form.login_target(&model.provider);
-                self.finish_daemon_login(target, LoginModelLists::Unchecked(vec![]), terminal)
-                    .await?;
-                if self.setup_step().is_some() {
-                    self.submit_setup_name(model.model);
-                }
-                return Ok(());
             }
             Err(SaveFailure::Refused(message)) => form.error = Some((None, message)),
             Err(SaveFailure::Unknown) => {

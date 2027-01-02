@@ -73,6 +73,12 @@ pub struct ProviderEntry {
     /// How to sign in, in rho's order of preference. A method is named by
     /// its `provider` and `auth` together: every keyless method's `auth`
     /// is `none`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove `methods` and [`SignInMethod`], always send `setup`, and drop `ProviderListParams::setup`.
+    ///
+    /// `setup` says the same and more; a client from before it reads only this.
     pub methods: Vec<SignInMethod>,
     /// Present only on an opted-in list. Creation offers have no legacy methods.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use rho_daemon_link::version::this_rho_is_older_than;
 use rho_protocol::{AwayReason, DaemonId};
 
 use super::Down;
@@ -30,6 +31,8 @@ pub(crate) enum LinkUnavailable {
     Unreachable { machine: String, since: u64 },
     #[error("{machine} runs rho {version}, which can't keep a link with this machine; update rho on {machine}")]
     NeedsUpdate { machine: String, version: String },
+    #[error("this machine's rho can't keep a link with {machine} (rho {version}); update rho on this machine")]
+    NeedsUpdateHere { machine: String, version: String },
     #[error("{machine} unlinked this machine (refused since {})", moment(*.since))]
     Unlinked { machine: String, since: u64 },
     /// This daemon has not read its links since it started, so it cannot
@@ -55,6 +58,9 @@ impl Down {
                 _ => LinkUnavailable::Away { machine, since },
             },
             Self::Unreachable { since } => LinkUnavailable::Unreachable { machine, since },
+            Self::NeedsUpdate { version } if this_rho_is_older_than(&version) => {
+                LinkUnavailable::NeedsUpdateHere { machine, version }
+            }
             Self::NeedsUpdate { version } => LinkUnavailable::NeedsUpdate { machine, version },
             Self::Unlinked { since } => LinkUnavailable::Unlinked { machine, since },
         }

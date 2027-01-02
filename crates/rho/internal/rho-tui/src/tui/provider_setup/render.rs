@@ -1,8 +1,9 @@
-//! Project public controls before layout and paint the opaque editor afterward.
+//! Draws the form: one row per field, its help below it, and the keys.
 use super::form::Form;
 use crate::tui::{
     composer_pointer::{ComposerChoice, ComposerHit},
-    line_editor_view::EditorPresentation,
+    display_width,
+    line_editor_view::{EditorPresentation, EditorViewport},
     panel_text::indented_wrapped_lines,
     view_composer::ComposerFrame,
     InlineChoice, Theme,
@@ -12,8 +13,7 @@ use ratatui::{
     style::Style,
     text::{Line, Span},
 };
-use rho_protocol::{SetupInput, SetupKey};
-use rho_tui_parts::{Choice, Field, Hits, List, TextField};
+use rho_protocol::SetupInput;
 
 impl Form {
     fn help(&self, id: &str) -> Option<(&str, Style)> {
@@ -23,28 +23,23 @@ impl Form {
             }
         }
         if id == "model" {
-            return Some((
-                "Rho can't list models here or check whether this name is right.",
-                Theme::dim(),
-            ));
+            return self
+                .manual
+                .as_ref()
+                .map(|(_, reason)| (reason.as_str(), Theme::dim()));
         }
         let field = self.field(id)?;
-        if matches!(field.input, SetupInput::Address { .. })
-            && self.method.target.saved.contains_key(id)
-        {
-            return None;
-        }
-        if let SetupInput::Key { obtain, .. } = &field.input {
-            if self.method.target.key == SetupKey::Stored && !self.endpoint_bound() {
+        if let SetupInput::Key(key) = &field.input {
+            if self.removable() {
                 if self.moved() {
-                    return Some(("New host or port: saved key won't be sent. Leave blank to remove it, or enter a new key.", Theme::warning()));
+                    return Some(("Address changed: saved key won't be sent. Leave blank to remove it, or enter a new key.", Theme::warning()));
                 }
                 if self.clear && self.secret.value.is_empty() {
                     return Some(("Saved key will be removed on save.", Theme::warning()));
                 }
             }
             if field.required && field.help.is_none() {
-                return Some((obtain, Theme::dim()));
+                return Some((&key.obtain, Theme::dim()));
             }
         }
         field.help.as_deref().map(|text| (text, Theme::dim()))
@@ -59,119 +54,72 @@ impl Form {
         if width == 0 || room == 0 {
             return ComposerFrame::new(Vec::new(), Position::default());
         }
-        let label_width = self.layout.label_width;
-        let column = (2 + label_width).min(width.saturating_sub(1));
-        let mut caret = Position::default();
-        let mut window = None;
-        let fields = choice
-            .options
+        // Values line up after two marker cells, the longest label and a gap.
+        let label_width = self
+            .method
+            .fields
             .iter()
-            .map(|row| {
-                let target = row.value.clone();
-                let active = choice.selected_value() == target;
-                let mut label = Line::from(Span::styled(
-                    if active { "→ " } else { "  " },
-                    Theme::input_prompt(),
-                ));
-                let style = if active {
-                    Theme::accent()
-                } else {
-                    Theme::text()
-                };
-                if matches!(target.as_str(), "save" | "clear") {
-                    return Field::Text(TextField {
-                        target,
-                        label,
-                        value: Span::styled(row.label.clone(), style),
-                    });
-                }
-                label.push_span(Span::styled(
-                    format!("{:<label_width$}", row.label),
-                    if active { style } else { Theme::dim() },
-                ));
-                if self.secret_field(&target) {
-                    return Field::Secret { target, label };
-                }
-                let editor = if target == "model" {
-                    self.manual.as_ref().unwrap()
-                } else {
-                    &self.editors[&target]
-                };
-                if let Some(SetupInput::Choice { options, .. }) =
-                    self.field(&target).map(|f| &f.input)
-                {
-                    let selected = options
-                        .iter()
-                        .find(|o| o.value == editor.value)
-                        .map(|o| o.label.clone())
-                        .unwrap_or_default();
-                    return Field::Choice(Choice {
-                        target,
-                        label,
-                        selection: Span::styled(selected, style),
-                    });
-                }
-                let view = editor.viewport(
-                    EditorPresentation::VisibleControls,
-                    width.saturating_sub(column),
-                );
-                if active {
-                    caret.x = (column + view.cursor_column) as u16;
-                    window = Some(view.window);
-                }
-                Field::Text(TextField {
-                    target,
-                    label,
-                    value: Span::styled(view.value, style),
-                })
-            })
-            .collect::<Vec<_>>();
+            .map(|field| display_width(&field.label))
+            .fold(10, usize::max)
+            + 2;
+        let column = (2 + label_width).min(width.saturating_sub(1));
         let compact = width <= 44
-            && (self.error.is_some()
-                || (self.method.fields.len() >= 3
-                    && !self.method.target.saved.contains_key("api")));
+            && (self.error.is_some() || (self.method.fields.len() >= 3 && !self.method.edit));
         let mut lines = vec![Line::styled(choice.title.clone(), Theme::text_strong())];
-        if self.method.fields.is_empty() && self.manual.is_none() {
+        if let Some(help) = self
+            .method
+            .help
+            .as_deref()
+            .filter(|_| self.manual.is_none())
+        {
             lines.extend(indented_wrapped_lines(
-                &self.method.label,
+                help,
                 /*indent*/ 2,
                 width,
                 Theme::dim(),
             ));
         }
-        let mut hits = Hits::default();
-        let mut list = List::default();
+        let mut caret = Position::default();
+        let mut window = None;
         let mut targets = Vec::new();
-        let mut selected = None;
-        for part in fields {
-            let start = lines.len();
-            let slot = part.place(width as u16, &mut lines, &mut hits);
-            let id = hits
-                .at(Position::new(0, start as u16))
-                .expect("placed control");
-            let index = choice.options.iter().position(|o| &o.value == id).unwrap();
+        let mut focused = 0..0;
+        for (index, row) in choice.options.iter().enumerate() {
+            let id = row.value.as_str();
             let active = choice.selected_value() == id;
-            if let Some(slot) = slot {
-                let view = self
-                    .secret
-                    .viewport(EditorPresentation::Masked, slot.area.width as usize);
-                if active {
-                    caret.x = slot.area.x + view.cursor_column as u16;
+            if !compact && (index == 0 || id == "save") {
+                lines.push(Line::default());
+            }
+            let start = lines.len();
+            // Clearing belongs to the key above it, so it stands with its value.
+            let indent = if id == "clear" {
+                column.saturating_sub(2)
+            } else {
+                0
+            };
+            let mut line = Line::from(vec![
+                Span::raw(" ".repeat(indent)),
+                Span::styled(if active { "→ " } else { "  " }, Theme::input_prompt()),
+            ]);
+            let style = if active {
+                Theme::accent()
+            } else {
+                Theme::text()
+            };
+            if matches!(id, "save" | "clear") {
+                line.push_span(Span::styled(row.label.clone(), style));
+            } else {
+                line.push_span(Span::styled(
+                    format!("{:<label_width$}", row.label),
+                    if active { style } else { Theme::dim() },
+                ));
+                let (value, edited) = self.value(id, style, width.saturating_sub(column));
+                line.push_span(value);
+                if let Some(view) = edited.filter(|_| active) {
+                    caret.x = (column + view.cursor_column) as u16;
                     window = Some(view.window);
                 }
-                let value = if !view.value.is_empty() {
-                    Span::styled(view.value, Theme::text())
-                } else if self.retained() {
-                    Span::styled("Saved key", Theme::dim_italic())
-                } else if self.field(id).is_some_and(|f| !f.required)
-                    && self.method.target.key != SetupKey::Environment
-                {
-                    Span::styled("Optional", Theme::dim_italic())
-                } else {
-                    Span::default()
-                };
-                lines[start].push_span(value);
             }
+            lines.push(line);
             if let Some((help, style)) = self.help(id) {
                 let mut detail = indented_wrapped_lines(help, column, width, style);
                 if width == 44 && detail.len() > 3 {
@@ -179,38 +127,34 @@ impl Form {
                 }
                 lines.extend(detail);
             }
-            let gap = usize::from(!compact && (start == 1 || id == "save"));
-            if gap > 0 {
-                lines.insert(start, Line::default());
-            }
-            let count = lines.len() - start - gap;
             if active {
-                selected = Some(targets.len());
-                caret.y = (start + gap) as u16;
+                caret.y = start as u16;
+                focused = start..lines.len();
             }
-            list.measure(gap, count);
             targets.push(
-                ComposerHit::rows(
-                    start + gap..lines.len(),
-                    ComposerChoice::InlineChoice(index),
-                )
-                .with_active(active),
+                ComposerHit::rows(start..lines.len(), ComposerChoice::InlineChoice(index))
+                    .with_active(active),
             );
         }
-        let viewport = list.field_viewport(width as u16, room.saturating_sub(2) as u16, selected);
-        if lines.len() + 1 > room && !viewport.items.is_empty() {
-            let first = list.start(viewport.items.start);
-            let skip = first.min(lines.len() + 1 - room);
-            if skip > 0 {
-                lines.drain(1..=skip);
-                caret.y = caret.y.saturating_sub(skip as u16);
-                targets.retain_mut(|hit| {
-                    hit.lines =
-                        hit.lines.start.saturating_sub(skip)..hit.lines.end.saturating_sub(skip);
-                    hit.lines.end > 1
-                });
-            }
-            lines.truncate(room.saturating_sub(1));
+        // Without room for all, the title and the keys stay, and the focused
+        // row with its help scrolls into what is left between them.
+        let between = room.saturating_sub(2);
+        let skip = focused
+            .end
+            .saturating_sub(1 + between)
+            .min(focused.start.saturating_sub(1));
+        if skip > 0 {
+            lines.drain(1..=skip);
+            caret.y -= skip as u16;
+            targets.retain_mut(|hit| {
+                hit.lines =
+                    hit.lines.start.saturating_sub(skip)..hit.lines.end.saturating_sub(skip);
+                hit.lines.end > 1
+            });
+        }
+        lines.truncate(room.saturating_sub(1));
+        if lines.len() + 2 <= room {
+            lines.push(Line::default());
         }
         lines.push(Line::styled(
             if self.parent.is_some() {
@@ -225,5 +169,39 @@ impl Form {
             editor_window: window,
             ..ComposerFrame::new(lines, caret)
         }
+    }
+
+    /// What field `id` shows in `width` cells, with its editor's view when it
+    /// has one.
+    fn value(
+        &self,
+        id: &str,
+        style: Style,
+        width: usize,
+    ) -> (Span<'static>, Option<EditorViewport>) {
+        if self.secret_field(id) {
+            let view = self.secret.viewport(EditorPresentation::Masked, width);
+            let value = if !view.value.is_empty() {
+                Span::styled(view.value.clone(), Theme::text())
+            } else if self.retained() {
+                Span::styled("Saved key", Theme::dim_italic())
+            } else if self.edits_text(id) && self.field(id).is_some_and(|field| !field.required) {
+                Span::styled("Optional", Theme::dim_italic())
+            } else {
+                Span::default()
+            };
+            return (value, Some(view));
+        }
+        let editor = match &self.manual {
+            Some((editor, _)) => editor,
+            None => &self.editors[id],
+        };
+        if let Some(SetupInput::Choice { options, .. }) = self.field(id).map(|field| &field.input) {
+            let chosen = options.iter().find(|option| option.value == editor.value);
+            let label = chosen.map(|option| option.label.clone());
+            return (Span::styled(label.unwrap_or_default(), style), None);
+        }
+        let view = editor.viewport(EditorPresentation::VisibleControls, width);
+        (Span::styled(view.value.clone(), style), Some(view))
     }
 }

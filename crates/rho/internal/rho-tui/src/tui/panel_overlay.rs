@@ -118,10 +118,6 @@ impl App {
                 self.refresh_pull_request_view();
                 return true;
             }
-            PanelKeyOutcome::Close => {
-                self.close_panel_overlay();
-                return true;
-            }
             PanelKeyOutcome::Unhandled => {}
         }
         if is_copy_key(key) {

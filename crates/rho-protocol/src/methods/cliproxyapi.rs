@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 use super::{ClientEnvironment, CredentialStoreStatus, ModelListRefresh, UncheckedKey};
 
 /// Read the current profile and preview a destination without contacting it.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): remove `rho/auth/cliproxyapi/get` and `rho/auth/cliproxyapi/set`; `rho/provider/list` and `rho/provider/setup` cover them.
 pub const AUTH_CLIPROXYAPI_GET: &str = "rho/auth/cliproxyapi/get";
 /// Save the confirmed preview and discover models at that destination only.
 pub const AUTH_CLIPROXYAPI_SET: &str = "rho/auth/cliproxyapi/set";

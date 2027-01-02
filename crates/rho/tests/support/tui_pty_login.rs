@@ -722,7 +722,7 @@ fn keyless_ollama_login_lists_its_model(harness: &mut PtyHarness, base: &str) {
     harness
         .wait_for_text("Address", WaitTimeout::secs(10, "endpoint prompt"))
         .unwrap();
-    for _ in 0..rho_providers::provider::OLLAMA_API_BASE.len() {
+    for _ in 0.."http://127.0.0.1:11434/v1".len() {
         harness.inject_key(&Key::Backspace).unwrap();
     }
     harness.type_text(base).unwrap();

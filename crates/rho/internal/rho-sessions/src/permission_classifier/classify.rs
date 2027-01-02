@@ -7,7 +7,6 @@ use rho_providers::{
         models_dev::{cached_model_metadata, ModelMetadata},
         Message,
     },
-    provider::ProviderId,
     providers::sdk_contract::provider_error_from_model_error,
     reasoning::ReasoningLevel,
 };
@@ -293,7 +292,7 @@ pub(super) fn text_screen_budget(
     metadata: Option<ModelMetadata>,
 ) -> Option<TranscriptBudget> {
     let ollama = rho_providers::provider::provider_descriptor(provider)
-        .is_some_and(|descriptor| descriptor.id == ProviderId::Ollama);
+        .is_some_and(|descriptor| descriptor.is_local());
     if ollama {
         metadata
             .and_then(|metadata| metadata.usable_context_window)

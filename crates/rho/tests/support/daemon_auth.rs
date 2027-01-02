@@ -50,7 +50,7 @@ pub(super) struct Fixture {
 
 impl Fixture {
     /// Starts the daemon with the variables `environment` set.
-    async fn start(valid: &Arc<Mutex<String>>, environment: &[(&str, &str)]) -> Self {
+    pub(super) async fn start(valid: &Arc<Mutex<String>>, environment: &[(&str, &str)]) -> Self {
         Self::start_with(valid, |command| {
             command.envs(environment.iter().copied());
         })

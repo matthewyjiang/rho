@@ -1,5 +1,5 @@
 #[test]
-fn provider_ids_have_unique_descriptors_and_lookup_round_trips() {
+fn provider_names_have_unique_descriptors_and_lookup_round_trips() {
     let providers = super::builtin_providers();
 
     for (index, descriptor) in providers.iter().enumerate() {
@@ -7,10 +7,9 @@ fn provider_ids_have_unique_descriptors_and_lookup_round_trips() {
             super::provider_descriptor(descriptor.name),
             Some(descriptor)
         );
-        assert_eq!(super::provider_descriptor_by_id(descriptor.id), descriptor);
         assert!(providers[..index]
             .iter()
-            .all(|other| { other.id != descriptor.id && other.name != descriptor.name }));
+            .all(|other| other.name != descriptor.name));
         assert!(
             !descriptor.auth_modes.is_empty(),
             "{} must declare at least one auth mode",
@@ -21,9 +20,9 @@ fn provider_ids_have_unique_descriptors_and_lookup_round_trips() {
 
 #[test]
 fn poolside_model_id_codec_canonicalizes_and_expands_wire_ids() {
-    use super::{ModelIdCodec, ProviderId};
+    use super::ModelIdCodec;
 
-    let poolside = super::provider_descriptor_by_id(ProviderId::Poolside);
+    let poolside = super::provider_descriptor("poolside").unwrap();
     assert_eq!(poolside.model_id_codec, ModelIdCodec::ProviderPrefixed);
     assert_eq!(poolside.canonicalize_model_id("laguna-m.1"), "laguna-m.1");
     assert_eq!(
@@ -50,9 +49,7 @@ fn poolside_model_id_codec_canonicalizes_and_expands_wire_ids() {
 // Owner: provider registry
 #[test]
 fn shared_auth_providers_normalize_legacy_aliases() {
-    use super::ProviderId;
-
-    let openrouter = super::provider_descriptor_by_id(ProviderId::OpenRouter);
+    let openrouter = super::provider_descriptor("openrouter").unwrap();
     assert!(matches!(
         openrouter.runtime,
         super::ProviderRuntime::OpenAiCompatible { .. }
@@ -120,10 +117,10 @@ fn persisted_custom_host_value_omits_non_custom_apis() {
 // Owner: provider registry
 #[test]
 fn openai_and_codex_share_runtime_family() {
-    use super::{OpenAiRuntimeAuth, ProviderId, ProviderRuntime};
+    use super::{OpenAiRuntimeAuth, ProviderRuntime};
 
-    let openai = super::provider_descriptor_by_id(ProviderId::OpenAi);
-    let codex = super::provider_descriptor_by_id(ProviderId::OpenAiCodex);
+    let openai = super::provider_descriptor("openai").unwrap();
+    let codex = super::provider_descriptor("openai-codex").unwrap();
     assert!(openai.shares_auth_family(*codex));
     assert_eq!(
         openai.runtime,

@@ -610,6 +610,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("SettingKind", reads_as(unseen_kind(), SettingKind::Unknown)),
         ("SetupInput", reads_as(unseen_kind(), SetupInput::Unknown)),
         ("SetupKey", reads_as(unseen(), SetupKey::Unknown)),
+        ("SetupKeyScope", reads_as(unseen(), SetupKeyScope::Unknown)),
         ("SetupKind", reads_as(unseen(), SetupKind::Unknown)),
         ("SetupPurpose", reads_as(unseen(), SetupPurpose::Unknown)),
         (

@@ -240,6 +240,11 @@ impl App {
             provider: target.provider.clone(),
             model: value,
         };
+        self.finish_with_named_model(model);
+    }
+
+    /// Ends setup on a model the person named, once it may be used.
+    pub(in crate::tui) fn finish_with_named_model(&mut self, model: ModelRef) {
         self.input_ui.set_composer(ComposerMode::Input);
         self.finish_setup_screen();
         self.save_setup_model(&model, Some("Model set. Name not checked.".into()));

@@ -27,6 +27,7 @@
 use std::time::Duration;
 
 use futures_util::future::join_all;
+use rho_daemon_link::version::this_rho_is_older_than;
 use rho_protocol::{
     methods::{MeshLinkMint, MeshVouchLink},
     Caller, ClientError, DaemonIdentity, ErrorCode, JoinOutcome, JoinedMachine, LinkState,
@@ -483,6 +484,10 @@ fn worded(why: &VouchRefusal, names: &Names<'_>) -> String {
         ),
         VouchRefusal::Unavailable { state } => match state {
             LinkState::Asleep { .. } => format!("{machine} is asleep; retry once it wakes"),
+            // `asker` is this machine: only the one asking words this.
+            LinkState::NeedsUpdate { version } if this_rho_is_older_than(version) => {
+                format!("{asker}'s rho can't keep a link with {machine}; update rho on {asker}")
+            }
             LinkState::NeedsUpdate { .. } => {
                 format!("{machine}'s rho can't keep a link with {asker}; update rho on {machine}")
             }

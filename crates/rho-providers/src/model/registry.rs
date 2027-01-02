@@ -1,20 +1,5 @@
 use crate::{model::ModelError, provider};
 
-pub use crate::provider::ProviderRuntime;
-
-/// Runtime construction data for a registered provider name.
-///
-/// Projection of [`provider::ProviderDescriptor::runtime`] so callers keep a
-/// stable registry entry point without parallel match arms.
-pub fn provider_runtime(provider: &str) -> Option<ProviderRuntime> {
-    Some(
-        provider::resolve_provider_reference(provider)
-            .ok()?
-            .provider
-            .runtime,
-    )
-}
-
 pub fn missing_credential_error(message: &'static str) -> ModelError {
     ModelError::missing_credentials(message)
 }

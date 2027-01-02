@@ -6,20 +6,20 @@ use super::{
     draft::{conflict, failed, invalid, Draft},
 };
 use rho_protocol::{
-    LoginStream, ModelRef, ProviderSetupParams as Params, ProviderSetupResponse as Response,
-    RpcError, SetupKind,
+    LoginStream, ProviderSetupParams as Params, ProviderSetupResponse as Response, RpcError,
+    SetupConnected, SetupKind,
 };
 use rho_providers::{
     credentials::CredentialStoreBackend,
-    model::{
-        catalog,
-        provider_models::{cached_provider_models, provider_models_are_fresh, PreparedModels},
-        ModelError,
-    },
+    model::{catalog, provider_models::PreparedModels, ModelError},
     provider::{self, scope_custom_openai_compatible_providers, ProviderModelSource},
 };
 use rho_sessions::{
-    app::session_options::model_choices, config::unchosen_auth,
+    app::{
+        credential_writes::{failed_check, redacted},
+        session_options::model_choices,
+    },
+    config::unchosen_auth,
     credential_store::AppCredentialStore,
 };
 use std::sync::Arc;
@@ -32,7 +32,7 @@ pub(in crate::app::daemon_host) async fn setup(
     let (draft, params) = off_workers(move || {
         let draft = repository()
             .load()
-            .map_err(|_| failed())
+            .map_err(failed)
             .and_then(|config| Draft::read(config, &params, daemon));
         (draft, params)
     })
@@ -50,46 +50,41 @@ pub(in crate::app::daemon_host) async fn setup(
                 Arc::clone(&host.sessions),
             )
             .await?;
-        return Ok((
-            Response::LoginStarted {
-                login: response.login,
-            },
-            Some(stream),
-        ));
+        return Ok((Response::login_started(response.login), Some(stream)));
     }
     let names = draft
         .config
         .providers
         .intern_names()
-        .map_err(|_| super::config_error())?;
+        .map_err(super::config_error)?;
     let outcome =
         scope_custom_openai_compatible_providers(names, submit(draft, params, daemon)).await?;
-    if matches!(
-        outcome,
-        Response::Connected { .. } | Response::Unchecked { .. }
-    ) {
+    if matches!(outcome, Response::Connected(_)) {
         auth::credentials_changed(&host.sessions).await;
     }
     Ok((outcome, None))
 }
 
 enum Discovery {
+    /// The provider took the credential.
     Listed(PreparedModels),
-    Static,
-    Decision,
+    /// Nobody checked it, and the person needs no list to go on.
+    Unasked,
+    /// Nobody checked it, and the person has to name a model.
     Manual,
 }
 
 async fn discover(draft: &Draft, params: &Params) -> Result<Discovery, Response> {
     let descriptor = provider::provider_descriptor(&draft.provider).ok_or_else(conflict)?;
-    if !descriptor.serves_chat() {
-        return Ok(Discovery::Decision);
-    }
-    if !descriptor.supports_model_refresh() {
-        return Ok(match descriptor.model_source {
-            ProviderModelSource::StaticCatalog => Discovery::Static,
-            ProviderModelSource::CachedProviderModels => Discovery::Manual,
-        });
+    let unchecked = if descriptor.serves_chat()
+        && descriptor.model_source == ProviderModelSource::CachedProviderModels
+    {
+        Discovery::Manual
+    } else {
+        Discovery::Unasked
+    };
+    if !descriptor.serves_chat() || !descriptor.supports_model_refresh() {
+        return Ok(unchecked);
     }
     let base = draft.config.resolved_provider_endpoint(&draft.provider);
     let endpoint = draft
@@ -117,31 +112,36 @@ async fn discover(draft: &Draft, params: &Params) -> Result<Discovery, Response>
         Err(error) => {
             let status = match &error {
                 ModelError::HttpStatus { status, .. } => Some(*status),
-                ModelError::Request(e) => e.status(),
+                ModelError::Request(error) => error.status(),
                 _ => None,
             };
-            match status.map(|s| s.as_u16()) {
-                Some(400 | 401) => Err(invalid(
+            failed_check(&error, descriptor.display_name, candidate).map_err(|_| {
+                invalid(
                     "key",
                     "Key was rejected or lacks access. Check your key and try again.",
-                )),
-                Some(403..=405) | None
-                    if descriptor.model_source == ProviderModelSource::CachedProviderModels
-                        && (status.is_some()
-                            || (!params.values.contains_key("address")
-                                && matches!(error, ModelError::Request(_)))) =>
-                {
-                    Ok(Discovery::Manual)
+                )
+            })?;
+            // Only a person who typed the address can have it wrong.
+            if params.values.contains_key("address") {
+                if status.is_none() {
+                    return Err(invalid(
+                        "address",
+                        "Couldn't reach that address. Check it and try again.",
+                    ));
                 }
-                Some(300..=399) => Err(invalid(
-                    "address",
-                    "That address redirected. Enter the final address directly.",
-                )),
-                _ => Err(invalid(
-                    "address",
-                    "Couldn't reach that address. Check it and try again.",
-                )),
+                if status.is_some_and(|status| status.is_redirection()) {
+                    return Err(invalid(
+                        "address",
+                        "That address redirected. Enter the final address directly.",
+                    ));
+                }
             }
+            tracing::info!(
+                provider = descriptor.name,
+                ?status,
+                "could not check a sign-in"
+            );
+            Ok(unchecked)
         }
     }
 }
@@ -159,23 +159,20 @@ async fn submit(
         .config
         .providers
         .intern_names()
-        .map_err(|_| super::config_error())?;
+        .map_err(super::config_error)?;
     let result = off_workers(move || {
         let _scope = provider::CustomProviderThreadScope::enter(names);
-        let unchecked = if matches!(discovery, Discovery::Manual) {
+        let model = if matches!(discovery, Discovery::Manual) {
             let Some(model) = params.model.as_deref() else {
-                return Ok(Response::Manual {
-                    reason: "Rho can't list models here or check whether this name is right."
-                        .into(),
-                });
+                return Ok(Response::manual(
+                    "Rho couldn't load a model list, so it can't check this name.",
+                ));
             };
             if model.is_empty()
                 || model.starts_with('@')
                 || model
                     .chars()
                     .any(|ch| ch.is_control() || ch.is_whitespace())
-                || (provider_models_are_fresh(&draft.provider)
-                    && !cached_provider_models(&draft.provider).is_empty())
                 || unchosen_auth(
                     &draft.provider,
                     model,
@@ -185,28 +182,29 @@ async fn submit(
             {
                 return Err(invalid("model", "Enter a model name with no spaces."));
             }
-            Some(ModelRef {
-                provider: draft.provider.clone(),
-                model: model.into(),
-            })
+            Some(model.to_owned())
         } else {
             None
         };
         commit(&draft, &params, daemon)?;
-        if let Some(model) = unchecked {
-            return Ok(Response::Unchecked { model });
-        }
-        if let Discovery::Listed(prepared) = discovery {
-            prepared.publish().map_err(|_| failed())?;
-        }
+        let checked = match discovery {
+            Discovery::Listed(prepared) => {
+                // It is saved, so a list that isn't is no reason to say otherwise.
+                if let Err(error) = prepared.publish() {
+                    tracing::warn!(provider = draft.provider, %error, "could not save a model list");
+                }
+                true
+            }
+            Discovery::Unasked | Discovery::Manual => false,
+        };
         let available = catalog::available_models_for_auths(std::slice::from_ref(&draft.auth))
             .into_iter()
             .filter(|entry| entry.provider == draft.provider)
             .collect();
-        Ok(Response::Connected {
-            provider: draft.provider,
-            models: model_choices(&draft.config.favorite_models, available),
-        })
+        let models = model_choices(&draft.config.favorite_models, available);
+        let mut connected = SetupConnected::new(draft.provider, draft.auth, models, checked);
+        connected.model = model;
+        Ok(Response::Connected(connected))
     })
     .await?;
     Ok(result.unwrap_or_else(|failure| failure))
@@ -233,17 +231,7 @@ fn commit(
         }
         if let Some(account) = draft.account {
             let key = draft.new_key.as_deref().ok_or_else(conflict)?.trim();
-            if key.is_empty() {
-                draft
-                    .credentials
-                    .delete_secret(account)
-                    .map_err(|_| failed())?;
-            } else {
-                draft
-                    .credentials
-                    .set_secret(account, key)
-                    .map_err(|_| failed())?;
-            }
+            write_key(draft, account, Some(key))?;
             changed = Some(account);
         }
         current.providers = draft.config.providers.clone();
@@ -251,20 +239,29 @@ fn commit(
     });
     match result {
         Ok(outcome) => outcome?,
-        Err(_) => {
+        Err(error) => {
             if let Some(account) = changed {
-                match draft.previous_key.as_deref() {
-                    Some(previous) => draft.credentials.set_secret(account, previous),
-                    None => draft.credentials.delete_secret(account).map(|_| ()),
-                }
-                .map_err(|_| failed())?;
+                write_key(draft, account, draft.previous_key.as_deref())?;
             }
-            return Err(failed());
+            return Err(failed(error));
         }
     }
     if draft.config.providers != draft.original {
-        draft.config.providers.activate().map_err(|_| failed())?;
+        // Saved already: the next read of the config publishes it.
+        if let Err(error) = draft.config.providers.activate() {
+            tracing::warn!("could not publish the saved providers: {error:#}");
+        }
         AppCredentialStore::note_changed();
     }
     Ok(())
+}
+
+fn write_key(draft: &Draft, account: &str, key: Option<&str>) -> Result<(), Response> {
+    let store = &draft.credentials;
+    match key.filter(|key| !key.is_empty()) {
+        Some(key) => store
+            .set_secret(account, key)
+            .map_err(|error| failed(redacted(error.to_string(), key))),
+        None => store.delete_secret(account).map(drop).map_err(failed),
+    }
 }

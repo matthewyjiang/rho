@@ -188,8 +188,7 @@ impl App {
                 .filter_map(|entry| entry.setup.as_ref())
                 .flat_map(|offer| &offer.methods)
         };
-        if let Some(method) =
-            methods().find(|m| m.target.id == value || m.auth.as_deref() == Some(value))
+        if let Some(method) = methods().find(|m| m.id == value || m.auth.as_deref() == Some(value))
         {
             return Some(method.clone());
         }
@@ -220,7 +219,7 @@ impl App {
             .methods
             .iter()
             .map(|method| {
-                let mut item = PickerItem::new(method.label.clone(), method.target.id.clone());
+                let mut item = PickerItem::new(method.label.clone(), method.id.clone());
                 if let Some(login) = method
                     .auth
                     .as_deref()

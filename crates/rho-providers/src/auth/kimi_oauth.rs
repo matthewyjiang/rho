@@ -86,9 +86,17 @@ pub async fn refresh_kimi_tokens(
     client: &reqwest::Client,
     refresh_token: &str,
 ) -> Result<KimiTokens, KimiOAuthError> {
+    refresh_kimi_tokens_at(client, refresh_token, TOKEN_URL).await
+}
+
+pub(super) async fn refresh_kimi_tokens_at(
+    client: &reqwest::Client,
+    refresh_token: &str,
+    endpoint: &str,
+) -> Result<KimiTokens, KimiOAuthError> {
     tokio::time::timeout(
         super::RENEWAL_TIMEOUT,
-        refresh_kimi_tokens_with_endpoint(client, refresh_token, TOKEN_URL),
+        refresh_kimi_tokens_with_endpoint(client, refresh_token, endpoint),
     )
     .await
     .map_err(|_| KimiOAuthError::Timeout)?

@@ -4,22 +4,22 @@ use crate::tui::{
 };
 use crossterm::event::{KeyCode, KeyEvent};
 use rho_protocol::{
-    ClientEnvironment, ProviderSetupParams, SetupField, SetupInput, SetupKey, SetupMethod,
+    ClientEnvironment, ProviderSetupParams, SetupField, SetupInput, SetupKey, SetupKeyInput,
+    SetupKeyScope, SetupMethod,
 };
 use std::{collections::BTreeMap, fmt};
-use url::Url;
 use zeroize::Zeroize;
 
 #[derive(Clone)]
 pub(in crate::tui) struct Form {
-    pub(super) layout: crate::tui::provider_form::ProviderForm,
     pub(super) method: SetupMethod,
     pub(super) title: String,
     pub(super) editors: BTreeMap<String, LineEditor>,
     pub(super) secret: LineEditor,
     pub(super) clear: bool,
     pub(super) error: Option<(Option<String>, String)>,
-    pub(super) manual: Option<LineEditor>,
+    /// The model to name, and why there is no list of them.
+    pub(super) manual: Option<(LineEditor, String)>,
     /// The picker it was opened from, where Esc goes back to.
     pub(in crate::tui) parent: Option<Box<UiPicker>>,
 }
@@ -41,30 +41,12 @@ impl Form {
             .fields
             .iter()
             .filter_map(|field| {
-                let default = match &field.input {
-                    SetupInput::Text { default }
-                    | SetupInput::Region { default }
-                    | SetupInput::Address { default }
-                    | SetupInput::Choice { default, .. } => default,
-                    _ => return None,
-                };
-                let value = method
-                    .target
-                    .saved
-                    .get(&field.id)
-                    .or(default.as_ref())
-                    .cloned()
-                    .unwrap_or_default();
-                Some((field.id.clone(), LineEditor::new(value)))
+                let value = field.input.default_value().unwrap_or_default();
+                (!matches!(field.input, SetupInput::Key(_)))
+                    .then(|| (field.id.clone(), LineEditor::new(value)))
             })
             .collect();
         Self {
-            layout: crate::tui::provider_form::provider_form(
-                method
-                    .fields
-                    .iter()
-                    .map(|field| (field.id.as_str(), field.label.as_str())),
-            ),
             method,
             title,
             editors,
@@ -82,13 +64,13 @@ impl Form {
 
     pub(super) fn secret_field(&self, id: &str) -> bool {
         self.field(id)
-            .is_some_and(|field| matches!(field.input, SetupInput::Key { .. }))
+            .is_some_and(|field| matches!(field.input, SetupInput::Key(_)))
     }
 
     /// Whether typing edits row `id`, rather than picks or presses it.
     pub(in crate::tui) fn edits_text(&self, id: &str) -> bool {
         match self.field(id).map(|field| &field.input) {
-            Some(SetupInput::Key { .. }) => self.method.target.key != SetupKey::Environment,
+            Some(SetupInput::Key(key)) => key.state != SetupKey::Environment,
             Some(SetupInput::Choice { .. }) => false,
             Some(_) => true,
             None => id == "model",
@@ -100,35 +82,40 @@ impl Form {
     pub(in crate::tui) fn retain_window(&mut self, id: &str, window: EditorWindow) {
         if self.secret_field(id) {
             self.secret.retain_window(window);
-        } else if let Some(editor) = self.editors.get_mut(id).or(self.manual.as_mut()) {
+        } else if let Some(editor) = self
+            .editors
+            .get_mut(id)
+            .or(self.manual.as_mut().map(|(editor, _)| editor))
+        {
             editor.retain_window(window);
         }
     }
 
-    pub(super) fn endpoint_bound(&self) -> bool {
-        self.method.provider.as_deref() == Some(rho_providers::provider::CliProxyApi::NAME)
-            && self.method.auth.is_none()
+    /// The saved key, while the daemon has one this form may change.
+    fn saved_key(&self) -> Option<&SetupKeyInput> {
+        self.method
+            .key()
+            .filter(|key| key.state == SetupKey::Stored)
     }
 
+    /// Whether the address typed is one the saved key must not go to.
     pub(super) fn moved(&self) -> bool {
-        let Some(address) = self.editors.get("address") else {
-            return false;
-        };
-        let Some(old) = self.method.target.saved.get("address") else {
-            return false;
-        };
-        let (Ok(old), Ok(new)) = (Url::parse(old), Url::parse(&address.value)) else {
-            return false;
-        };
-        if self.endpoint_bound() {
-            old.as_str().trim_end_matches('/') != new.as_str().trim_end_matches('/')
-        } else {
-            old.host() != new.host() || old.port_or_known_default() != new.port_or_known_default()
-        }
+        let saved = self.field("address").and_then(|f| f.input.default_value());
+        self.saved_key()
+            .zip(saved)
+            .zip(self.editors.get("address"))
+            .is_some_and(|((key, saved), now)| !key.scope.keeps(saved, now.value.trim()))
     }
 
     pub(super) fn retained(&self) -> bool {
-        self.method.target.key == SetupKey::Stored && !self.clear && !self.moved()
+        self.saved_key().is_some() && !self.clear && !self.moved()
+    }
+
+    /// Whether the saved key can be removed here, as one kept for an exact
+    /// address can't.
+    pub(super) fn removable(&self) -> bool {
+        self.saved_key()
+            .is_some_and(|key| key.scope == SetupKeyScope::Server)
     }
 
     pub(super) fn choice(&self) -> InlineChoice {
@@ -136,29 +123,24 @@ impl Form {
         let mut rows = if self.manual.is_some() {
             vec![row("model", "Model name")]
         } else {
-            self.layout
-                .fields
-                .iter()
-                .filter_map(|id| self.field(id))
-                .map(|field| row(&field.id, &field.label))
-                .collect()
+            let mut rows = Vec::new();
+            for field in &self.method.fields {
+                rows.push(row(&field.id, &field.label));
+                if matches!(field.input, SetupInput::Key(_))
+                    && !field.required
+                    && self.removable()
+                    && self.retained()
+                {
+                    rows.push(row("clear", "Clear key"));
+                }
+            }
+            rows
         };
-        if self.manual.is_none()
-            && !self.endpoint_bound()
-            && self.retained()
-            && self
-                .method
-                .fields
-                .iter()
-                .any(|field| !field.required && self.secret_field(&field.id))
-        {
-            rows.push(row("clear", "Clear key"));
-        }
         let action = if self.manual.is_some() {
             "Save anyway"
         } else if self.method.kind == rho_protocol::SetupKind::Login {
             "Sign in"
-        } else if self.method.target.saved.contains_key("api") {
+        } else if self.method.edit {
             "Save"
         } else {
             "Save and connect"
@@ -176,7 +158,7 @@ impl Form {
 
     fn edit(&mut self, id: &str, apply: impl FnOnce(&mut LineEditor)) {
         if self.secret_field(id) {
-            if self.method.target.key != SetupKey::Environment {
+            if self.edits_text(id) {
                 apply(&mut self.secret);
             }
         } else if let Some(editor) = self.editors.get_mut(id) {
@@ -186,7 +168,7 @@ impl Form {
                 self.secret.value.zeroize();
                 self.secret.cursor = 0;
             }
-        } else if let Some(editor) = &mut self.manual {
+        } else if let Some((editor, _)) = &mut self.manual {
             apply(editor);
         }
         self.error = None;
@@ -263,21 +245,19 @@ impl Form {
     /// A new name has no key state until the daemon looks up that account.
     pub(in crate::tui) fn needs_store_check(&self) -> bool {
         self.method
-            .target
             .store
             .as_ref()
             .is_some_and(|store| store.selected_by == rho_protocol::StoreSelectedBy::Default)
             && (self.writes_key()
                 || self.method.provider.is_none()
-                || self.method.target.key == SetupKey::Unavailable)
+                || self
+                    .method
+                    .key()
+                    .is_some_and(|key| key.state == SetupKey::Unavailable))
     }
 
     pub(in crate::tui) fn writes_key(&self) -> bool {
-        !self.secret.value.is_empty()
-            || self.clear
-            || (!self.endpoint_bound()
-                && self.moved()
-                && self.method.target.key == SetupKey::Stored)
+        !self.secret.value.is_empty() || self.clear || (self.removable() && self.moved())
     }
 
     pub(super) fn params(&self) -> ProviderSetupParams {
@@ -286,18 +266,15 @@ impl Form {
             .iter()
             .map(|(id, editor)| (id.clone(), editor.value.trim().to_owned()))
             .collect();
-        let mut params = ProviderSetupParams::new(
-            self.method.target.clone(),
-            values,
-            ClientEnvironment::of_this_process(),
-        );
+        let mut params =
+            ProviderSetupParams::new(&self.method, values, ClientEnvironment::of_this_process());
         if self.writes_key() {
             params.key = Some(self.secret.value.clone());
         }
         params.model = self
             .manual
             .as_ref()
-            .map(|editor| editor.value.trim().to_owned());
+            .map(|(editor, _)| editor.value.trim().to_owned());
         params
     }
 }

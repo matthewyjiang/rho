@@ -1,35 +1,26 @@
 //! Public controls only. The selected store and the sign-in command stay on the daemon.
-use rho_protocol::{SetupChoice, SetupField, SetupInput, SetupKey, SetupTarget};
+use rho_protocol::{SetupChoice, SetupField, SetupInput, SetupKey, SetupKeyInput, SetupKeyScope};
 use rho_providers::provider::OpenAiCompatibleApi;
 
-pub(super) fn address(base: &str, help: &str) -> SetupField {
-    let mut field = SetupField::new(
-        "address",
-        "Address",
-        SetupInput::Address {
-            default: Some(base.into()),
-        },
-    );
-    field.help = Some(help.into());
-    field
+pub(super) fn address(base: &str) -> SetupField {
+    SetupField::new("address", "Address", SetupInput::address(base))
 }
 
 pub(super) fn format(api: OpenAiCompatibleApi) -> SetupField {
+    let options = vec![
+        SetupChoice::new("chat-completions", "Chat Completions"),
+        SetupChoice::new("responses", "Responses"),
+    ];
     SetupField::new(
         "api",
         "API format",
-        SetupInput::Choice {
-            options: vec![
-                SetupChoice::new("chat-completions", "Chat Completions"),
-                SetupChoice::new("responses", "Responses"),
-            ],
-            default: Some(api.as_str().into()),
-        },
+        SetupInput::choice(options, api.as_str()),
     )
 }
 
 pub(super) fn key(
-    target: &SetupTarget,
+    state: SetupKey,
+    scope: SetupKeyScope,
     provider: &str,
     display: &str,
     optional: bool,
@@ -57,16 +48,11 @@ pub(super) fn key(
         _ if optional => "Ask the server owner if a key is needed.".into(),
         _ => format!("Paste a key from your {display} account."),
     };
-    let mut field = SetupField::new(
-        "key",
-        "API key",
-        SetupInput::Key {
-            obtain,
-            url: url.map(String::from),
-        },
-    );
+    let mut input = SetupKeyInput::new(obtain, state, scope);
+    input.url = url.map(String::from);
+    let mut field = SetupField::new("key", "API key", SetupInput::Key(input));
     field.required = !optional;
-    field.help = match target.key {
+    field.help = match state {
         SetupKey::Environment => {
             Some("Set by an environment variable; can't be changed here.".into())
         }

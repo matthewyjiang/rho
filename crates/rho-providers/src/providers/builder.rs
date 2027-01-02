@@ -202,8 +202,8 @@ impl ProviderBuildOptions {
         }
     }
 
-    pub(crate) fn auth(&self) -> &str {
-        self.profile.auth_id()
+    pub(crate) fn profile(&self) -> provider::ResolvedProviderProfile {
+        self.profile
     }
 
     #[cfg(any(debug_assertions, test))]

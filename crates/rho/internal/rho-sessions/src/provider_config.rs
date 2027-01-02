@@ -445,12 +445,8 @@ fn custom_table_shadowed_by_builtin(
     else {
         return Ok(false);
     };
-    let builtin_base = match builtin.runtime {
-        rho_providers::provider::ProviderRuntime::OpenAiCompatible {
-            default_api_base, ..
-        } => Some(default_api_base),
-        _ => None,
-    };
+    // A decision-model host is no chat host, so such a table is a conflict.
+    let builtin_base = builtin.default_api_base().filter(|_| builtin.serves_chat());
     if let (Some(builtin_base), Some(table_base)) = (builtin_base, endpoint.base_url.as_deref()) {
         if builtin_base.trim_end_matches('/') == table_base.trim_end_matches('/') {
             return Ok(true);
@@ -560,8 +556,9 @@ impl Config {
         self.configured_provider_endpoint(provider)
             .cloned()
             .or_else(|| {
-                rho_providers::model::registry::provider_runtime(provider)
-                    .and_then(rho_providers::provider::ProviderRuntime::default_api_base)
+                rho_providers::provider::resolve_provider_reference(provider)
+                    .ok()
+                    .and_then(|profile| profile.provider.default_api_base())
                     .map(|base| {
                         Url::parse(base).expect("built-in provider API bases must be valid URLs")
                     })

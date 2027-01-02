@@ -244,7 +244,9 @@ fn login_method_prompt(auth_kind: ProviderAuthKind) -> &'static str {
 /// Generic prompt for an auth profile's kind ("API Key", "OAuth"), even when
 /// a login group shows that method under its own name.
 ///
-/// Search uses it to drop auth words from a method's login label.
+/// # Next major
+///
+/// NEXT_MAJOR(rho-providers): remove `generic_login_method_prompt`; nothing in rho calls it.
 pub fn generic_login_method_prompt(auth: &str) -> Option<&'static str> {
     provider::resolve_auth_mode(auth).map(|(_, mode)| login_method_prompt(mode.auth_kind))
 }

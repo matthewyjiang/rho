@@ -1,5 +1,6 @@
 //! The lists of `/machines`, from what `machines` keeps.
 
+use rho_daemon_link::version::this_rho_is_older_than;
 use rho_protocol::{DaemonId, LinkGrant, LinkState, LinkedMachine};
 
 use super::{
@@ -372,6 +373,9 @@ fn state_badge(state: &LinkState) -> PickerBadge {
         LinkState::Connecting => ("Connecting…", PickerBadgeTone::Muted),
         LinkState::Asleep { .. } => ("Asleep", PickerBadgeTone::Muted),
         LinkState::Unreachable { .. } => ("Offline", PickerBadgeTone::Muted),
+        LinkState::NeedsUpdate { version } if this_rho_is_older_than(version) => {
+            ("Update Rho here", PickerBadgeTone::Warning)
+        }
         LinkState::NeedsUpdate { .. } => ("Rho update required", PickerBadgeTone::Warning),
         LinkState::Unlinked { .. } => ("Unlinked there", PickerBadgeTone::Warning),
         _ => ("Unknown", PickerBadgeTone::Muted),

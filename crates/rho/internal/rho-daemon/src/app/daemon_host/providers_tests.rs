@@ -74,10 +74,10 @@ fn entries_offer_each_way_to_sign_in_in_order() {
             vec![
                 SignInMethod::new("none", "ollama", "No sign-in", AuthKind::Keyless)
                     .with_needs_endpoint()
-                    .with_default_endpoint(provider::OLLAMA_API_BASE),
+                    .with_default_endpoint("http://127.0.0.1:11434/v1"),
                 SignInMethod::new("ollama-api-key", "ollama", "API key", AuthKind::ApiKey)
                     .with_needs_endpoint()
-                    .with_default_endpoint(provider::OLLAMA_API_BASE),
+                    .with_default_endpoint("http://127.0.0.1:11434/v1"),
             ],
         ),
         ProviderEntry::new(

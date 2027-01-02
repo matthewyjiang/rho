@@ -7,7 +7,7 @@
 use super::{
     AuthMode, BearerCredentialAcquisition, BrowserOAuthFlow, CatalogConstruction,
     CatalogLookupMode, CatalogReasoningPolicy, ModelIdCodec, OpenAiCompatibleApi,
-    OpenAiRuntimeAuth, ProviderAuthKind, ProviderDescriptor, ProviderId, ProviderModelRefreshKind,
+    OpenAiRuntimeAuth, ProviderAuthKind, ProviderDescriptor, ProviderModelRefreshKind,
     ProviderModelSource, ProviderRuntime, ANTHROPIC_API_KEY_ACCOUNT, AWS_BEDROCK_API_KEY_ACCOUNT,
     CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT, GOOGLE_API_KEY_ACCOUNT,
     KIMI_CODE_API_BASE, KIMI_TOKENS_ACCOUNT, META_API_BASE, META_API_KEY_ACCOUNT,
@@ -22,9 +22,8 @@ use super::{
 };
 use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
-pub const PROVIDERS: &[ProviderDescriptor] = &[
+pub(super) const PROVIDERS: &[ProviderDescriptor] = &[
     ProviderDescriptor {
-        id: ProviderId::Ollama,
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::Standard,
             default_api_base: OLLAMA_API_BASE,
@@ -63,7 +62,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: None,
     },
     ProviderDescriptor {
-        id: ProviderId::OllamaCloud,
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::Standard,
             default_api_base: OLLAMA_CLOUD_API_BASE,
@@ -103,7 +101,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: None,
     },
     ProviderDescriptor {
-        id: ProviderId::OpenAi,
         runtime: ProviderRuntime::OpenAi {
             auth_mode: OpenAiRuntimeAuth::ApiKey,
         },
@@ -132,7 +129,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: Some("gpt-6.2-astra"),
     },
     ProviderDescriptor {
-        id: ProviderId::OpenAiCodex,
         runtime: ProviderRuntime::OpenAi {
             auth_mode: OpenAiRuntimeAuth::Codex,
         },
@@ -160,7 +156,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: None,
     },
     ProviderDescriptor {
-        id: ProviderId::Anthropic,
         runtime: ProviderRuntime::Anthropic,
         name: "anthropic",
         display_name: "Anthropic",
@@ -190,7 +185,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
     // aws-bedrock` writes. AWS login stores nothing: requests sign with what
     // `aws configure export-credentials` prints for the chosen profile.
     ProviderDescriptor {
-        id: ProviderId::Bedrock,
         runtime: ProviderRuntime::Bedrock,
         name: "aws-bedrock",
         display_name: "AWS Bedrock",
@@ -233,7 +227,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: None,
     },
     ProviderDescriptor {
-        id: ProviderId::Google,
         runtime: ProviderRuntime::Google,
         name: "google",
         display_name: "Google",
@@ -260,7 +253,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: Some("gemini-3.1-flash-lite"),
     },
     ProviderDescriptor {
-        id: ProviderId::GithubCopilot,
         runtime: ProviderRuntime::GithubCopilot,
         name: "github-copilot",
         display_name: "GitHub Copilot",
@@ -286,7 +278,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: None,
     },
     ProviderDescriptor {
-        id: ProviderId::Moonshot,
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::Moonshot,
             default_api_base: MOONSHOT_API_BASE,
@@ -317,7 +308,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: None,
     },
     ProviderDescriptor {
-        id: ProviderId::Poolside,
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::Poolside,
             default_api_base: POOLSIDE_API_BASE,
@@ -348,7 +338,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: None,
     },
     ProviderDescriptor {
-        id: ProviderId::OpenRouter,
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::OpenRouter,
             default_api_base: OPENROUTER_API_BASE,
@@ -389,7 +378,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: None,
     },
     ProviderDescriptor {
-        id: ProviderId::KimiCode,
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::KimiCode,
             default_api_base: KIMI_CODE_API_BASE,
@@ -419,7 +407,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: None,
     },
     ProviderDescriptor {
-        id: ProviderId::QwenTokenPlan,
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::QwenTokenPlan,
             default_api_base: QWEN_TOKEN_PLAN_API_BASE,
@@ -450,7 +437,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: None,
     },
     ProviderDescriptor {
-        id: ProviderId::Meta,
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::Standard,
             default_api_base: META_API_BASE,
@@ -490,7 +476,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: Some("muse-spark-1.2"),
     },
     ProviderDescriptor {
-        id: ProviderId::OpenCodeGo,
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::Standard,
             default_api_base: OPENCODE_GO_API_BASE,
@@ -519,7 +504,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: None,
     },
     ProviderDescriptor {
-        id: ProviderId::OpenCode,
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::Standard,
             default_api_base: OPENCODE_API_BASE,
@@ -550,7 +534,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: None,
     },
     ProviderDescriptor {
-        id: ProviderId::MiniMax,
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::Standard,
             default_api_base: MINIMAX_API_BASE,
@@ -579,7 +562,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: Some("MiniMax-M3"),
     },
     ProviderDescriptor {
-        id: ProviderId::Mistral,
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::Mistral,
             default_api_base: MISTRAL_API_BASE,
@@ -612,7 +594,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
     // Decision models only (Jev). No static catalog entries and no refresh, so
     // chat model lists never show it.
     ProviderDescriptor {
-        id: ProviderId::TypeSafe,
         runtime: ProviderRuntime::SystemOne {
             default_api_base: TYPESAFE_API_BASE,
         },
@@ -639,7 +620,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: None,
     },
     ProviderDescriptor {
-        id: ProviderId::Xai,
         runtime: ProviderRuntime::Xai,
         name: "xai",
         display_name: "SpaceXSI",

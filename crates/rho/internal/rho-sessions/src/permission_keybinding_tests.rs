@@ -70,12 +70,12 @@ fn permission_cycle_remaps_reject_collisions() {
     }
 }
 
-// Covers: the background key yields its default to a key another setting
+// Covers: the right panel key yields its default to a key another setting
 // took, so no hint names a key that does something else, and an explicit
 // clash fails loudly; between the two yielding keys the explicit one wins.
 // Owner: keybinding configuration parsing
 #[test]
-fn background_key_never_shadows_another_binding() {
+fn right_panel_key_never_shadows_another_binding() {
     let both = |cycle: Option<&str>, background: Option<&str>| {
         Ok((cycle.map(str::to_owned), background.map(str::to_owned)))
     };
@@ -83,21 +83,26 @@ fn background_key_never_shadows_another_binding() {
         ("", both(Some("alt+m"), Some("alt+j"))),
         (
             "insert_newline = \"alt+j\"",
-            both(Some("alt+m"), /*background*/ None),
+            both(Some("alt+m"), /*right panel*/ None),
         ),
         (
             "cycle_permission_mode = \"alt+j\"",
-            both(Some("alt+j"), /*background*/ None),
+            both(Some("alt+j"), /*right panel*/ None),
         ),
+        (
+            "toggle_right_panel = \"alt+m\"",
+            both(/*cycle*/ None, Some("alt+m")),
+        ),
+        // The name it had before.
         (
             "open_background = \"alt+m\"",
             both(/*cycle*/ None, Some("alt+m")),
         ),
-        ("open_background = \"ctrl+o\"", Err(())),
-        ("open_background = \"ctrl+z\"", Err(())),
-        ("open_background = \"tab\"", Err(())),
+        ("toggle_right_panel = \"ctrl+o\"", Err(())),
+        ("toggle_right_panel = \"ctrl+z\"", Err(())),
+        ("toggle_right_panel = \"tab\"", Err(())),
         (
-            "cycle_permission_mode = \"alt+n\"\nopen_background = \"alt+n\"",
+            "cycle_permission_mode = \"alt+n\"\ntoggle_right_panel = \"alt+n\"",
             Err(()),
         ),
     ];
@@ -106,7 +111,7 @@ fn background_key_never_shadows_another_binding() {
             .map(|keys| {
                 (
                     keys.cycle_permission_mode.map(|key| key.to_string()),
-                    keys.open_background.map(|key| key.to_string()),
+                    keys.toggle_right_panel.map(|key| key.to_string()),
                 )
             })
             .map_err(|_| ());
@@ -154,11 +159,11 @@ fn reserved_tab_events_normalize_shift() {
 }
 
 // Covers: a config that already uses Ctrl+T, for any binding, still loads and
-// keeps its key there, and the list then has none; setting both to one key is
+// keeps its key there, and the left panel then has none; setting both to one key is
 // an error, as is a key the composer needs.
 // Owner: keybinding configuration parsing
 #[test]
-fn sessions_key_yields_to_configs_that_use_it() {
+fn left_panel_key_yields_to_configs_that_use_it() {
     let both = |cycle: Option<&str>, sessions: Option<&str>| {
         Ok((cycle.map(str::to_owned), sessions.map(str::to_owned)))
     };
@@ -170,27 +175,29 @@ fn sessions_key_yields_to_configs_that_use_it() {
             "cycle_permission_mode = \"ctrl+t\"",
             both(Some("ctrl+t"), None),
         ),
+        ("toggle_left_panel = \"alt+m\"", both(None, Some("alt+m"))),
+        // The name it had before.
         ("open_sessions = \"alt+m\"", both(None, Some("alt+m"))),
         (
-            "open_editor = \"ctrl+t\"\nopen_sessions = \"alt+t\"",
+            "open_editor = \"ctrl+t\"\ntoggle_left_panel = \"alt+t\"",
             both(Some("alt+m"), Some("alt+t")),
         ),
         (
-            "open_editor = \"ctrl+t\"\nopen_sessions = \"ctrl+t\"",
+            "open_editor = \"ctrl+t\"\ntoggle_left_panel = \"ctrl+t\"",
             Err(()),
         ),
         (
-            "cycle_permission_mode = \"alt+t\"\nopen_sessions = \"alt+t\"",
+            "cycle_permission_mode = \"alt+t\"\ntoggle_left_panel = \"alt+t\"",
             Err(()),
         ),
-        ("open_sessions = \"tab\"", Err(())),
+        ("toggle_left_panel = \"tab\"", Err(())),
     ];
     for (text, expected) in cases {
         let parsed = toml::from_str::<Keybindings>(text)
             .map(|keys| {
                 (
                     keys.cycle_permission_mode.map(|key| key.to_string()),
-                    keys.open_sessions.map(|key| key.to_string()),
+                    keys.toggle_left_panel.map(|key| key.to_string()),
                 )
             })
             .map_err(|_| ());

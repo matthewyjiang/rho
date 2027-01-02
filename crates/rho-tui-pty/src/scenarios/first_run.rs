@@ -206,7 +206,7 @@ pub(super) const FIRST_RUN_SETUP_STEPS: &[Step] = &[
     // Leave it unsaved, and pick a provider with a static catalog.
     Step::Phase("choose_another_provider_after_failed_discovery"),
     Step::WaitText {
-        text: "Rho can't list models here",
+        text: "Rho couldn't load a model list",
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),

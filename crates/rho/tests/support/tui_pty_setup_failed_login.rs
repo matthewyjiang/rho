@@ -243,7 +243,8 @@ fn a_refused_key_puts_back_the_address_a_host_had() {
 }
 
 // Covers: without list access a saved key must still lead to the exact model
-// the user names, not another login or an automatic catalog choice.
+// the user names, not another login or an automatic catalog choice, even while
+// the list an earlier key gave is fresh, as the one matrix mode seeds.
 // Owner: terminal first-run model selection; the PTY proxy refuses discovery.
 #[test]
 fn setup_accepts_a_manual_model_when_discovery_is_offline() {
@@ -253,13 +254,11 @@ fn setup_accepts_a_manual_model_when_discovery_is_offline() {
         "web_search.mode = \"off\"\n[behavior]\ncredential_store = \"file\"\n",
     )
     .unwrap();
-    let mut plan = RhoLaunchPlan::matrix(
+    let plan = RhoLaunchPlan::matrix(
         PathBuf::from(env!("CARGO_BIN_EXE_rho")),
         &home,
         PtySize { rows: 16, cols: 44 },
     );
-    // Matrix mode seeds a fresh OpenAI catalog, which must reject an unlisted name.
-    plan.env.retain(|(key, _)| key != "RHO_TUI_TEST_MODE");
     let mut tui = PtyHarness::spawn_named(&plan, "setup_manual_model").unwrap();
     tui.wait_for_text(PROVIDERS, STEP).unwrap();
     enter(&mut tui, "openai", "Select OpenAI login method");

@@ -3,7 +3,6 @@ use std::sync::Mutex;
 use rho_providers::{
     credentials::{CredentialError, CredentialResult, CredentialStore},
     model::provider_models::set_provider_models_cache_dir_for_tests,
-    provider::OPENROUTER_OAUTH_KEY_ACCOUNT,
 };
 
 use crate::cli::Cli;
@@ -74,7 +73,7 @@ async fn cold_cache_refresh_uses_the_cli_auth_profile_credentials() {
     assert!(error.to_string().contains("--model"));
     assert_eq!(
         *store.requested_accounts.lock().unwrap(),
-        vec![OPENROUTER_OAUTH_KEY_ACCOUNT]
+        vec!["provider:openrouter:oauth-key"]
     );
 }
 

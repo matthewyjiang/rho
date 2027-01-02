@@ -312,45 +312,7 @@ impl ApiKeyAuth {
         let Err(error) = check_api_key(self.auth, key, endpoint).await else {
             return Ok(KeyCheck::Accepted);
         };
-        let provider = self.descriptor.display_name;
-        let status = match &error {
-            ModelError::MissingCredentials(message) => {
-                return Err(CredentialWriteError::KeyRefused {
-                    provider,
-                    reason: (*message).to_owned(),
-                });
-            }
-            ModelError::HttpStatus { status, .. } => *status,
-            ModelError::Request(error) => match error.status() {
-                Some(status) => status,
-                // A transport error's text may quote the URL, where a key
-                // can sit percent-encoded beyond redaction's reach, so it
-                // never shows (#1662).
-                None if error.is_connect() || error.is_timeout() => {
-                    return Ok(KeyCheck::Unreachable("could not reach the provider".into()));
-                }
-                None => {
-                    return Ok(KeyCheck::Unreachable(
-                        "the request to the provider failed".into(),
-                    ));
-                }
-            },
-            ModelError::Credentials(_)
-            | ModelError::SignIn(_)
-            | ModelError::CredentialCommand(_)
-            | ModelError::Io(_)
-            | ModelError::Interrupted
-            | ModelError::StreamIdleTimeout { .. }
-            | ModelError::StreamFailedAfterOutput { .. }
-            | ModelError::InvalidResponse(_)
-            | ModelError::RetryableInvalidResponse { .. }
-            | ModelError::ProviderReported { .. }
-            | ModelError::UnsupportedReasoning { .. }
-            | ModelError::UnsupportedProvider(_) => {
-                return Ok(KeyCheck::Unreachable(redacted(error.to_string(), key)));
-            }
-        };
-        status_check(status, provider)
+        failed_check(&error, self.descriptor.display_name, Some(key))
     }
 
     /// Saves `key` to `store`.
@@ -427,6 +389,62 @@ pub fn saved_api_key(
         ))
     })?;
     Ok(saved.filter(|key| !key.trim().is_empty()))
+}
+
+/// What `provider`'s failed answer to a models request made with `key` says
+/// about that key: the one policy for every sign-in with a key. Only
+/// [`CredentialWriteError::KeyRefused`] is a reason not to save it.
+pub fn failed_check(
+    error: &ModelError,
+    provider: &'static str,
+    key: Option<&str>,
+) -> Result<KeyCheck, CredentialWriteError> {
+    let status = match error {
+        ModelError::MissingCredentials(message) => {
+            return Err(CredentialWriteError::KeyRefused {
+                provider,
+                reason: (*message).to_owned(),
+            });
+        }
+        ModelError::HttpStatus { status, .. } => *status,
+        ModelError::Request(error) => match error.status() {
+            Some(status) => status,
+            // A transport error's text may quote the URL, where a key
+            // can sit percent-encoded beyond redaction's reach, so it
+            // never shows (#1662).
+            None if error.is_connect() || error.is_timeout() => {
+                return Ok(KeyCheck::Unreachable("could not reach the provider".into()));
+            }
+            None => {
+                return Ok(KeyCheck::Unreachable(
+                    "the request to the provider failed".into(),
+                ));
+            }
+        },
+        ModelError::Credentials(_)
+        | ModelError::SignIn(_)
+        | ModelError::CredentialCommand(_)
+        | ModelError::Io(_)
+        | ModelError::StreamIdleTimeout { .. }
+        | ModelError::StreamFailedAfterOutput { .. }
+        | ModelError::InvalidResponse(_)
+        | ModelError::RetryableInvalidResponse { .. }
+        | ModelError::ProviderReported { .. }
+        | ModelError::UnsupportedReasoning { .. }
+        | ModelError::UnsupportedProvider(_) => {
+            return Ok(KeyCheck::Unreachable(match key {
+                Some(key) => redacted(error.to_string(), key),
+                None => error.to_string(),
+            }));
+        }
+        // An error this does not know may quote the request or the answer.
+        _ => {
+            return Ok(KeyCheck::Unreachable(
+                "the request to the provider failed".into(),
+            ));
+        }
+    };
+    status_check(status, provider)
 }
 
 /// What a failing `status` from `provider`'s models endpoint says about the

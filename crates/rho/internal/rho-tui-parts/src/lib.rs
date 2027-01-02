@@ -1,17 +1,24 @@
 //! Terminal parts shared by built-in views. Input targets belong to the paint pass.
 use ratatui::layout::{Position, Rect};
 
+/// A clickable action must also be reachable from the keyboard. The host
+/// supplies its own shortcut type, including any context needed to reach it.
+pub trait Action {
+    type Key;
+    fn key(&self) -> Self::Key;
+}
+
 /// Targets are recorded in paint order, so the last one covering a cell wins.
 #[derive(Clone, Debug)]
-pub struct Hits<T>(Vec<(Rect, T)>);
+pub struct Hits<T: Action>(Vec<(Rect, T)>);
 
-impl<T> Default for Hits<T> {
+impl<T: Action> Default for Hits<T> {
     fn default() -> Self {
         Self(Vec::new())
     }
 }
 
-impl<T> Hits<T> {
+impl<T: Action> Hits<T> {
     pub fn push_row(&mut self, area: Rect, row: usize, target: T) {
         if row < usize::from(area.height) {
             self.push(
@@ -39,6 +46,3 @@ pub use list::{List, Scroll, Viewport};
 
 mod pane;
 pub use pane::Pane;
-
-mod field;
-pub use field::{Choice, Field, SecretField, TextField};

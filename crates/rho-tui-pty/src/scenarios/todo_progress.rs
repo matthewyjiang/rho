@@ -23,7 +23,7 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
             text: "No tasks in this session",
             timeout: STREAM,
         },
-        Step::AssertText("q close"),
+        Step::AssertText("q close panel"),
         Step::Key(Key::Char('q')),
         Step::WaitTextGone {
             text: "No tasks in this session",
@@ -36,11 +36,18 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Esc),
         Step::WaitTextGone {
-            text: "←→ tab",
+            text: "? all keys",
             timeout: STREAM,
         },
         Step::Phase("draft_beside_tabs"),
         Step::TypeText("keep my draft"),
+        // The toggle goes to the open panel, closes it, and opens it again on
+        // the same tab.
+        Step::Key(Key::Alt('j')),
+        Step::WaitText {
+            text: "? all keys",
+            timeout: STREAM,
+        },
         Step::Key(Key::Alt('j')),
         Step::WaitTextGone {
             text: "No tasks in this session",
@@ -49,16 +56,20 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
         Step::AssertText("keep my draft"),
         Step::Key(Key::Alt('j')),
         Step::WaitText {
-            text: "Nothing in the background",
+            text: "No tasks in this session",
             timeout: STREAM,
         },
-        Step::AssertText("q close"),
-        Step::Key(Key::Char('q')),
-        Step::WaitTextGone {
-            text: "Nothing in the background",
+        Step::Key(Key::Char('?')),
+        Step::WaitText {
+            text: "Todo keys",
             timeout: STREAM,
         },
-        Step::Key(Key::Alt('j')),
+        Step::Key(Key::Esc),
+        Step::WaitText {
+            text: "No tasks in this session",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Left),
         Step::WaitText {
             text: "Nothing in the background",
             timeout: STREAM,
@@ -98,7 +109,7 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
         },
         Step::SubmitText("/todo"),
         Step::WaitText {
-            text: "←→ tab",
+            text: "? all keys",
             timeout: STREAM,
         },
         Step::AssertText("▸ implement checklist"),
@@ -112,7 +123,7 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
         Step::AssertText("✓ finished step 1"),
         Step::Key(Key::Esc),
         Step::WaitTextGone {
-            text: "←→ tab",
+            text: "? all keys",
             timeout: STREAM,
         },
         Step::WaitText {
@@ -127,7 +138,7 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
         Step::Resize { rows: 14, cols: 52 },
         Step::SubmitText("/todo"),
         Step::WaitText {
-            text: "←→ tab",
+            text: "? all keys",
             timeout: STREAM,
         },
         Step::AssertText("▸ verify task retention"),
@@ -145,7 +156,7 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Esc),
         Step::WaitTextGone {
-            text: "←→ tab",
+            text: "? all keys",
             timeout: STREAM,
         },
         Step::SubmitText("/new"),
@@ -160,7 +171,7 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Esc),
         Step::WaitTextGone {
-            text: "←→ tab",
+            text: "? all keys",
             timeout: STREAM,
         },
         Step::ExitCommand,

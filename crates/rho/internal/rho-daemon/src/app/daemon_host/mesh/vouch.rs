@@ -22,6 +22,7 @@
 //! Each refusal is [`ErrorCode::VouchRefused`], whose data says why, worded
 //! here for the person the client shows it to.
 
+use rho_daemon_link::version::this_rho_is_older_than;
 use rho_protocol::{
     methods::MeshDeviceMint, Caller, ClientError, DaemonIdentity, DeviceClientId,
     DeviceVouchParams, ErrorCode, LinkState, MeshAcceptVouchedParams, MeshAcceptVouchedResponse,
@@ -340,6 +341,9 @@ fn refused(why: VouchRefusal, machine: &str) -> RpcError {
         ),
         VouchRefusal::Unavailable { state } => match state {
             LinkState::Asleep { .. } => format!("{machine} is asleep; retry once it wakes"),
+            LinkState::NeedsUpdate { version } if this_rho_is_older_than(version) => format!(
+                "this machine's rho can't keep a link with {machine}; update rho on this machine"
+            ),
             LinkState::NeedsUpdate { .. } => format!(
                 "{machine}'s rho can't keep a link with this machine; update rho on {machine}"
             ),

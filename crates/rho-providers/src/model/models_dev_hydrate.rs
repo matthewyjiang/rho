@@ -14,7 +14,7 @@ use std::{
 use rusqlite::params;
 use tokio::sync::Mutex;
 
-use crate::provider::{CatalogConstruction, CatalogLookupMode, ProviderDescriptor, ProviderId};
+use crate::provider::{CatalogConstruction, CatalogLookupMode, ProviderDescriptor};
 
 use super::{
     cliproxyapi::IndexUpdate,
@@ -185,7 +185,7 @@ pub(super) fn hydrate_catalog_from_api(
             }
         }
         // Provider-facing ids that are not catalog keys still need a cache row.
-        if descriptor.id == ProviderId::KimiCode {
+        if descriptor.name == "kimi-code" {
             if let Some(row) = extract_complete_upstream_row(api, descriptor, "k3") {
                 touched_providers.insert(descriptor.name.to_string());
                 entries.push((descriptor.name.to_string(), "k3".to_string(), row));
@@ -286,14 +286,9 @@ fn catalog_model_ids_for_provider(
     api: &ModelsDevCatalog,
     descriptor: &crate::provider::ProviderDescriptor,
 ) -> Vec<String> {
-    let upstream = match descriptor.id {
-        // OpenRouter model ids are aggregator-qualified and live under the
-        // openrouter document, even though per-model lookup reads the upstream
-        // provider section for reasoning/name fields.
-        ProviderId::OpenRouter => "openrouter",
-        _ => descriptor.metadata_upstream,
-    };
-    api.provider(upstream)
+    // OpenRouter model ids are aggregator-qualified and live under its own
+    // document, even though per-model lookup reads the upstream provider's.
+    api.provider(descriptor.metadata_upstream)
         .map(|provider| provider.models.keys().cloned().collect())
         .unwrap_or_default()
 }

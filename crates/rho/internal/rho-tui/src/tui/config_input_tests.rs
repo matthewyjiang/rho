@@ -70,11 +70,7 @@ fn cancel_occupant(app: &crate::tui::App) -> CancelOccupant {
             SetupStep::ChooseModel => CancelOccupant::ChooseModel,
         },
         View::Session => CancelOccupant::Session,
-        View::Right(_)
-        | View::Sessions(_)
-        | View::Panel(_)
-        | View::Attach { .. }
-        | View::Peek { .. } => {
+        View::Dock(_) | View::Panel(_) | View::Attach { .. } | View::Peek { .. } => {
             panic!("unexpected exclusive occupant after login cancel")
         }
     }

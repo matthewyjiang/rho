@@ -99,7 +99,7 @@ impl DaemonSession {
     ) -> anyhow::Result<LoginId> {
         self.start_relayed_login(async |link: Arc<Link>| {
             match ask_on::<rho_protocol::methods::ProviderSetup>(&link, &params).await? {
-                rho_protocol::ProviderSetupResponse::LoginStarted { login } => Ok(login),
+                rho_protocol::ProviderSetupResponse::LoginStarted { login, .. } => Ok(login),
                 rho_protocol::ProviderSetupResponse::Invalid { message, .. } => {
                     anyhow::bail!(message)
                 }

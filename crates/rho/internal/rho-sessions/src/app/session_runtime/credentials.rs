@@ -75,19 +75,8 @@ impl CredentialFailure {
                 ModelError::HttpStatus { status, .. } if matches!(status.as_u16(), 401 | 403) => {
                     Some(Self::Refused)
                 }
-                // Rho's own words, which say how to fix it.
-                ModelError::SignIn(_)
-                | ModelError::Request(_)
-                | ModelError::HttpStatus { .. }
-                | ModelError::Io(_)
-                | ModelError::Interrupted
-                | ModelError::StreamIdleTimeout { .. }
-                | ModelError::StreamFailedAfterOutput { .. }
-                | ModelError::InvalidResponse(_)
-                | ModelError::RetryableInvalidResponse { .. }
-                | ModelError::ProviderReported { .. }
-                | ModelError::UnsupportedReasoning { .. }
-                | ModelError::UnsupportedProvider(_) => None,
+                // `SignIn` too: Rho's own words, which say how to fix it.
+                _ => None,
             };
         }
         // The SDK error no longer says which credential failure it was.

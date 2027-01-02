@@ -59,12 +59,6 @@ pub fn listed_model_id(provider: &str, model: &str) -> String {
 }
 
 pub use openai_compatible::probe_provider_models;
-#[path = "provider_models/cli.rs"]
-mod cli;
-pub use cli::{
-    cached_cli_provider_models, cli_provider_refresh_context, provider_models_are_fresh,
-    replace_cli_provider_models, CliProviderModel, CliProviderRefreshContext,
-};
 
 #[derive(Debug)]
 pub(super) struct ProviderModelRecord {
@@ -357,6 +351,21 @@ fn anthropic_capabilities_are_known(row: &CachedCapabilityRow) -> bool {
     anthropic::capabilities_json_is_known(row.raw_json.as_deref())
 }
 
+/// Whether the provider's refresh snapshot is within the 24h freshness window.
+pub fn provider_models_are_fresh(provider: &str) -> bool {
+    with_provider_models_cache(|connection| {
+        let Ok(updated_at) = connection.query_row(
+            "select updated_at from provider_model_refresh where provider = ?1",
+            params![cache_key(provider)],
+            |row| row.get::<_, i64>(0),
+        ) else {
+            return false;
+        };
+        provider_snapshot_timestamp_is_fresh(updated_at)
+    })
+    .unwrap_or(false)
+}
+
 fn provider_snapshot_timestamp_is_fresh(updated_at: i64) -> bool {
     let Ok(max_age) = i64::try_from(PROVIDER_MODEL_MAX_AGE.as_secs()) else {
         return false;
@@ -532,14 +541,6 @@ fn replace_cached_provider_model_records(
     provider: &str,
     records: &[ProviderModelRecord],
 ) -> Result<(), ModelError> {
-    replace_cached_provider_model_records_with_context(provider, records, None)
-}
-
-fn replace_cached_provider_model_records_with_context(
-    provider: &str,
-    records: &[ProviderModelRecord],
-    context_json: Option<&str>,
-) -> Result<(), ModelError> {
     with_provider_models_cache(|connection| -> Result<(), ModelError> {
         let tx = connection.transaction().map_err(model_cache_error)?;
         tx.execute(
@@ -574,13 +575,12 @@ fn replace_cached_provider_model_records_with_context(
         }
         aliases::replace_in(&tx, provider, records).map_err(model_cache_error)?;
         tx.execute(
-            "insert into provider_model_refresh (provider, updated_at, error, context_json)
-             values (?1, strftime('%s', 'now'), null, ?2)
+            "insert into provider_model_refresh (provider, updated_at, error)
+             values (?1, strftime('%s', 'now'), null)
              on conflict(provider) do update set
                 updated_at = excluded.updated_at,
-                error = null,
-                context_json = excluded.context_json",
-            params![provider, context_json],
+                error = null",
+            params![provider],
         )
         .map_err(model_cache_error)?;
         tx.commit().map_err(model_cache_error)?;

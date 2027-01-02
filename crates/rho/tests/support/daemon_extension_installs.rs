@@ -224,7 +224,8 @@ async fn update_binds_both_copies_and_the_reviewed_approval() {
     let checked = client.request::<ExtensionsPrepare>(&request).await.unwrap();
     assert!(matches!(
         checked,
-        ExtensionsPrepareResponse::Edited { path, .. } if path == installed
+        ExtensionsPrepareResponse::Edited { path, .. }
+            if path == fs::canonicalize(&installed).unwrap()
     ));
     assert!(client.request::<ExtensionsApply>(&apply).await.is_err());
     assert_eq!(fs::read_to_string(&installed).unwrap(), edited);

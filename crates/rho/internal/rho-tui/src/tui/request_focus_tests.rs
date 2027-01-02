@@ -290,9 +290,9 @@ async fn the_list_opened_from_the_cards_never_answers_the_form() {
     app.input_ui
         .mark_request_drawn(Instant::now() - KEY_HOLD * 2);
 
-    assert!(app.handle_sessions_key(ctrl_t));
+    assert!(app.handle_dock_key(ctrl_t));
     assert!(app.sessions_view_open());
-    assert!(app.handle_sessions_key(ctrl_t));
+    assert!(app.handle_dock_key(ctrl_t));
 
     assert!(app.input_ui.composer().is_request());
     assert!(app.settle_request_key(key(KeyCode::Enter), Instant::now()));
@@ -376,9 +376,9 @@ async fn a_first_ctrl_c_does_not_last_through_the_list_of_sessions() {
     app.go_to_message();
     app.ctrl_c_streak = 1;
     let ctrl_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
-    assert!(app.handle_sessions_key(ctrl_t));
+    assert!(app.handle_dock_key(ctrl_t));
 
-    assert!(app.handle_sessions_key(ctrl_t));
+    assert!(app.handle_dock_key(ctrl_t));
 
     assert!(app.input_ui.composer().is_request());
     assert_eq!(app.ctrl_c_streak, 0);
@@ -394,11 +394,11 @@ async fn a_request_under_the_list_of_sessions_never_takes_a_drafts_keyboard() {
     for (draft, request_has_keyboard) in [("", true), ("half a thought", false)] {
         let mut app = test_app();
         app.input_ui.set_text(draft.into());
-        assert!(app.handle_sessions_key(ctrl_t));
+        assert!(app.handle_dock_key(ctrl_t));
         app.open_request(confirm_form());
         assert!(app.sessions_view_open(), "{draft:?}");
 
-        assert!(app.handle_sessions_key(ctrl_t));
+        assert!(app.handle_dock_key(ctrl_t));
 
         assert!(app.input_ui.request_or_composer().is_request(), "{draft:?}");
         assert_eq!(
@@ -423,7 +423,7 @@ async fn a_look_at_the_list_of_sessions_still_leads_back_to_side() {
         app.input_ui.set_text("half a thought".into());
         app.open_side_chat();
         app.open_request(confirm_form());
-        assert!(app.handle_sessions_key(ctrl_t));
+        assert!(app.handle_dock_key(ctrl_t));
         assert!(app.sessions_view_open());
 
         if closes_under_list {
@@ -432,7 +432,7 @@ async fn a_look_at_the_list_of_sessions_still_leads_back_to_side() {
         if another_follows {
             app.open_request(confirm_form());
         }
-        assert!(app.handle_sessions_key(ctrl_t));
+        assert!(app.handle_dock_key(ctrl_t));
         if another_follows || !closes_under_list {
             assert!(app.input_ui.composer().is_request());
             app.close_request();

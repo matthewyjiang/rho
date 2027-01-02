@@ -605,7 +605,6 @@ impl App {
             || bindings.cycle_permission_mode_matches(key)
             || bindings.cycle_pinned_model.matches(key)
             || bindings.cycle_pinned_model_back.matches(key)
-            || bindings.open_background_matches(key)
     }
 
     /// Edits the search of `target`, a long list, which takes keys as soon as

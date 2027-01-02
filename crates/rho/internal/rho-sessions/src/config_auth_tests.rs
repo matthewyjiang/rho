@@ -70,9 +70,8 @@ fn an_inferred_auth_settles_by_where_the_conversation_starts() {
 // Owner: config auth origin.
 #[test]
 fn an_internal_agents_auth_follows_what_is_signed_in() {
-    use rho_providers::provider::{
-        AWS_BEDROCK_API_KEY_ACCOUNT as BEDROCK_KEY, OPENROUTER_OAUTH_KEY_ACCOUNT as OPENROUTER,
-    };
+    const BEDROCK_KEY: &str = "provider:aws-bedrock:api-key";
+    const OPENROUTER: &str = "provider:openrouter:oauth-key";
     for (provider, named, saved, runs_on) in [
         ("aws-bedrock", None, None, "aws-login"),
         (
@@ -135,7 +134,7 @@ fn an_internal_agents_auth_follows_what_is_signed_in() {
 #[test]
 fn an_internal_agent_follows_the_conversations_chosen_auth() {
     let store = MemoryCredentialStore::default();
-    let key = rho_providers::provider::OLLAMA_API_KEY_ACCOUNT;
+    let key = "provider:ollama:api-key";
     store.set_secret(key, "saved").unwrap();
     for (chosen, runs_on) in [("auth = \"none\"\n", "none"), ("", "ollama-api-key")] {
         let dir = tempfile::tempdir().unwrap();
