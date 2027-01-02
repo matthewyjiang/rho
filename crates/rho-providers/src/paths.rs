@@ -49,6 +49,7 @@ fn rho_dir_from_env(mut var: impl FnMut(&str) -> Option<OsString>) -> anyhow::Re
 /// Where the Rho home `rho_home` keeps `name`, a file or folder that is Rho's
 /// own: `state/<name>` once Rho 4.0 moved it there, else `<name>`. Ask for it
 /// at each use rather than keep the answer, as another Rho may move it.
+#[doc(hidden)]
 pub fn state_path(rho_home: &Path, name: &str) -> PathBuf {
     let moved = rho_home.join("state").join(name);
     if moved.exists() {
