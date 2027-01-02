@@ -176,7 +176,7 @@ fn page(state: &str, page: u32) -> String {
 async fn a_program_gets_the_named_variables_and_the_script_never_their_values() {
     const SOURCE: &str = r#"
 extension(name = "Demo", version = "1", api = "experimental-1", runs = ["demo"],
-    env = ["DEMO_TOKEN", "DEMO_LONGER", "DEMO_MODE"], git_hosts = {"git.example": {"name": "Demo"}})
+    env = ["DEMO_TOKEN", "DEMO_LONGER", "NO_COLOR"], git_hosts = {"git.example": {"name": "Demo"}})
 def branch(ask): return None
 def summary(ask):
     ran = run(["demo"], stdin = ask["text"])
@@ -186,7 +186,7 @@ def summary(ask):
     rho_tui_pty::write_program(
         &home.path().join("demo"),
         "#!/bin/sh\n[ \"$DEMO_TOKEN\" = s3cret-value ] || exit 1\n\
-         printf '%s' \"$(cat) $DEMO_TOKEN $DEMO_MODE ${DEMO_OTHER-unset}\"\n\
+         printf '%s' \"$(cat) $DEMO_TOKEN $NO_COLOR ${DEMO_OTHER-unset}\"\n\
          printf '%s' \"bad $DEMO_LONGER\" >&2\n",
     );
     let path = home.path().to_str().unwrap();
@@ -195,7 +195,7 @@ def summary(ask):
             ("HOME", path),
             ("PATH", &format!("{path}:/usr/bin:/bin")),
             ("DEMO_TOKEN", "s3cret-value"),
-            ("DEMO_MODE", "fast"),
+            ("NO_COLOR", "fast"),
             ("DEMO_OTHER", "unnamed"),
         ];
         let environment = given

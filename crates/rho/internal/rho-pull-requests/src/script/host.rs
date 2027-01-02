@@ -339,9 +339,10 @@ impl Cli {
                 .filter_map(|name| Some((name, self.environment.read_os(name)?))),
         );
         command
-            .envs(self.variables.iter().map(|(name, value)| (name, value)))
             .env("NO_COLOR", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
+            // Last: what the person approved by name is passed as it is.
+            .envs(self.variables.iter().map(|(name, value)| (name, value)))
             .args(args)
             .current_dir(&self.home)
             .kill_on_drop(true);
