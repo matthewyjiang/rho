@@ -239,11 +239,10 @@ error_codes! {
         /// existed (#1662).
         LoginNotFound = -32018,
         /// [`crate::MESH_LINK`] did not link the machine its pairing string
-        /// names, as that machine's rho, or this one's, is from before
-        /// machines could tell each other how their sessions' turns ended
-        /// ([`crate::DaemonFeature::Mesh`]): the message names the machine
-        /// to update. Nothing was linked on this machine; update rho there,
-        /// then link again with a new string.
+        /// names, as the two machines' rhos speak different protocols: the
+        /// message names the machine with the older one. Nothing was linked
+        /// on this machine; update rho there, then link again with a new
+        /// string.
         MachineNeedsUpdate = -32047,
         /// No machine linked with this one has the name or daemon id a
         /// `rho/mesh/*` request names ([`crate::MESH_LIST`] lists them).

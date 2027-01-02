@@ -225,8 +225,8 @@ pub enum DaemonFeature {
     /// to the other rho daemons of the same person, let their sessions
     /// drive its own, and tell the sessions that started or prompted each
     /// of its sessions' turns how the turn ended ([`super::MESH_NOTICES`]).
-    /// It links only with a machine that names it too, refusing any other
-    /// with [`crate::ErrorCode::MachineNeedsUpdate`].
+    /// It links only with a machine that speaks its protocol, refusing any
+    /// other with [`crate::ErrorCode::MachineNeedsUpdate`].
     ///
     /// # Next major
     ///

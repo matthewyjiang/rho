@@ -6692,7 +6692,7 @@
         },
         {
           "const": "mesh",
-          "description": "It links machines: it serves the `rho/mesh/*` methods, which link it\nto the other rho daemons of the same person, let their sessions\ndrive its own, and tell the sessions that started or prompted each\nof its sessions' turns how the turn ended ([`super::MESH_NOTICES`]).\nIt links only with a machine that names it too, refusing any other\nwith [`crate::ErrorCode::MachineNeedsUpdate`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Mesh feature gate; every daemon is a mesh node.\n\nA daemon of an earlier minor cannot be linked, so a client tells one\nthat can by this name until then.",
+          "description": "It links machines: it serves the `rho/mesh/*` methods, which link it\nto the other rho daemons of the same person, let their sessions\ndrive its own, and tell the sessions that started or prompted each\nof its sessions' turns how the turn ended ([`super::MESH_NOTICES`]).\nIt links only with a machine that speaks its protocol, refusing any\nother with [`crate::ErrorCode::MachineNeedsUpdate`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Mesh feature gate; every daemon is a mesh node.\n\nA daemon of an earlier minor cannot be linked, so a client tells one\nthat can by this name until then.",
           "type": "string"
         },
         {
@@ -21317,7 +21317,7 @@
       "description": "Who is behind a session's turn, as [`JobSummary::prompted_by`] says: who\nwaits on what it answers. Protocol minors may add kinds."
     },
     "ProtocolVersion": {
-      "description": "A protocol version. Within a major, 0 included, each rho release only\nadds to the protocol of the one before: optional fields, methods, error\ncodes, and values of open enums. From major 1 on, additions raise the\nminor.",
+      "description": "A protocol version. Within a major, or a minor of major 0, each rho\nrelease only adds to the protocol of the one before: optional fields,\nmethods, error codes, and values of open enums. From major 1 on,\nadditions raise the minor.",
       "properties": {
         "major": {
           "format": "uint16",
@@ -35026,7 +35026,7 @@
               "type": "null"
             }
           ],
-          "description": "What the refused connection still serves, when the daemon is the\nolder side and the hello came from a person's frontend declaring\n[`crate::ClientCapability::Answer`]: so it can update or restart the\ndaemon without a console. Absent, the connection serves nothing\nbefore a hello the daemon accepts, as from a daemon that predates\nit."
+          "description": "What the refused connection still serves, when the hello came from a\nperson's frontend declaring [`crate::ClientCapability::Answer`]: so it\ncan update or restart an older daemon, or put a newer one on its own\nrelease channel, without a console. Absent, the connection serves nothing\nbefore a hello the daemon accepts, as from a daemon that predates\nit."
         },
         "daemon": {
           "$ref": "#/$defs/ProtocolVersion"
@@ -38896,7 +38896,7 @@
   },
   "protocol": {
     "major": 0,
-    "minor": 1
+    "minor": 2
   },
   "title": "rho daemon protocol",
   "x-rho-refused-methods": [

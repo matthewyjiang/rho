@@ -1999,8 +1999,8 @@ async fn hello_answer_declaring(
 // and told what a restart would cost, asked of the service before it hears
 // the hello, so that client is not counted; one that names the daemon's
 // build, or none, hears nothing of builds. A newer frontend declaring
-// `answer` is told it may still restart the daemon on that connection; an
-// older one is not, since no restart helps it.
+// `answer` is told it may still restart or update the daemon on that
+// connection, and so is an older one, which may put it on another release.
 // Owner: protocol server handshake.
 #[tokio::test]
 async fn hello_tells_a_client_of_another_version_or_build_what_to_change() {
@@ -2075,7 +2075,7 @@ async fn hello_tells_a_client_of_another_version_or_build_what_to_change() {
             (
                 Err(VersionRefusal::new(
                     refusal(older, VersionFix::UpdateClient, None),
-                    None,
+                    Some(RefusedConnection::new(false, true)),
                 )),
                 vec![],
             ),

@@ -470,23 +470,16 @@ class CompatibilityTests(unittest.TestCase):
 
 
 class VersionTests(unittest.TestCase):
-    def test_the_version_stays_put_at_major_0(self) -> None:
-        # Major 0 peers need equal versions, so any other one parts them.
-        for minor, expected in [
-            (3, "PROTOCOL_VERSION 0.3 is below the release's 0.4"),
-            (
-                5,
-                "PROTOCOL_VERSION rose from 0.4 to 0.5; at major 0 a client and daemon need equal "
-                "versions, so it stays put",
-            ),
-        ]:
+    def test_at_major_0_only_a_higher_minor_removes(self) -> None:
+        # Major 0 peers need equal versions, so a new minor parts them.
+        released = unstable(add_method)
+        for minor, may in [(3, False), (4, False), (5, True)]:
             with self.subTest(minor=minor):
-                current = unstable(add_method, minor=minor)
-                self.assertEqual(
-                    check_protocol_compat.check(UNSTABLE, current, "the release"), [expected]
-                )
+                current = unstable(lambda _: None, minor=minor)
+                problems = check_protocol_compat.check(released, current, "the release")
+                self.assertEqual(not problems, may, problems)
 
-    def test_a_new_major_may_only_add_optional_fields_to_the_handshake(self) -> None:
+    def test_a_new_version_may_only_add_optional_fields_to_the_handshake(self) -> None:
         # A hello is refused across majors, so that is where it must hold.
         for name, change, expected in [
             (
@@ -530,10 +523,13 @@ class VersionTests(unittest.TestCase):
             ),
         ]:
             with self.subTest(name):
-                problems = check_protocol_compat.check(
-                    UNSTABLE, unstable(change, major=1, minor=0), "the release"
-                )
-                self.assertEqual(sorted(problem.split(":")[0] for problem in problems), expected)
+                for major, minor in [(1, 0), (0, 5)]:
+                    problems = check_protocol_compat.check(
+                        UNSTABLE, unstable(change, major=major, minor=minor), "the release"
+                    )
+                    self.assertEqual(
+                        sorted(problem.split(":")[0] for problem in problems), expected
+                    )
 
 
 class BaselineTests(unittest.TestCase):
@@ -595,6 +591,12 @@ class LatestReleaseTests(unittest.TestCase):
             "rho-sdk-v6.0.0",
         ]
         self.assertEqual(check_protocol_compat.latest_release(tags), "rho-coding-agent-v2.33.1")
+        tags += ["rho-coding-agent-v4.0.0-beta.2", "rho-coding-agent-v4.0.0-beta.10"]
+        self.assertEqual(
+            check_protocol_compat.latest_release(tags), "rho-coding-agent-v4.0.0-beta.10"
+        )
+        tags.append("rho-coding-agent-v4.0.0")
+        self.assertEqual(check_protocol_compat.latest_release(tags), "rho-coding-agent-v4.0.0")
         self.assertIsNone(check_protocol_compat.latest_release(["rho-sdk-v6.0.0"]))
 
 
