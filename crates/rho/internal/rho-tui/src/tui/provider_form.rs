@@ -1,17 +1,25 @@
-//! The named Rust layout shared by first run and `/login`. Resolve the order
-//! once when a form opens. Its only inputs are IDs, never editor projections.
+//! The replaceable provider form shared by first run and `/login`. This view
+//! sees only stable field IDs and public labels, never editor state or events.
+use super::display_width;
 
 #[derive(Clone)]
 pub(super) struct ProviderForm {
     pub fields: Vec<String>,
+    pub label_width: usize,
 }
 
-impl ProviderForm {
-    /// Keep the daemon's order by default. A replacement can move parts by
-    /// stable ID without changing tab order independently of presentation.
-    pub fn default(fields: impl Iterator<Item = String>) -> Self {
-        Self {
-            fields: fields.collect(),
-        }
+/// Resolve once when opening a form. The host binds controls, keyboard order
+/// and pointer targets to this same arrangement, even after a resize.
+pub(super) fn provider_form<'a>(fields: impl Iterator<Item = (&'a str, &'a str)>) -> ProviderForm {
+    let mut label_width = 0;
+    let fields = fields
+        .map(|(id, label)| {
+            label_width = label_width.max(display_width(label));
+            id.to_owned()
+        })
+        .collect();
+    ProviderForm {
+        fields,
+        label_width: label_width.max(display_width("API format")) + 2,
     }
 }

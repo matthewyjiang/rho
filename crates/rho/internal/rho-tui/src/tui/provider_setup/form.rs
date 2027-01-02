@@ -11,7 +11,7 @@ use zeroize::Zeroize;
 
 #[derive(Clone)]
 pub(in crate::tui) struct Form {
-    layout: crate::tui::provider_form::ProviderForm,
+    pub(super) layout: crate::tui::provider_form::ProviderForm,
     pub(super) method: SetupMethod,
     pub(super) title: String,
     pub(super) editors: BTreeMap<String, LineEditor>,
@@ -56,8 +56,11 @@ impl Form {
             })
             .collect();
         Self {
-            layout: crate::tui::provider_form::ProviderForm::default(
-                method.fields.iter().map(|field| field.id.clone()),
+            layout: crate::tui::provider_form::provider_form(
+                method
+                    .fields
+                    .iter()
+                    .map(|field| (field.id.as_str(), field.label.as_str())),
             ),
             method,
             title,
@@ -249,3 +252,7 @@ impl Form {
         params
     }
 }
+
+#[cfg(test)]
+#[path = "form_tests.rs"]
+mod tests;

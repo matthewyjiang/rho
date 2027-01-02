@@ -60,14 +60,7 @@ impl Form {
         if width == 0 || room == 0 {
             return ComposerFrame::new(Vec::new(), Position::default());
         }
-        let label_width = choice
-            .options
-            .iter()
-            .filter(|o| self.field(&o.value).is_some())
-            .map(|o| super::super::display_width(&o.label) + 2)
-            .max()
-            .unwrap_or(12)
-            .max(12);
+        let label_width = self.layout.label_width;
         let column = (2 + label_width).min(width.saturating_sub(1));
         let mut caret = Position::default();
         let fields = choice
