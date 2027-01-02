@@ -160,8 +160,6 @@
         "crates/rho/internal/rho-tui/src/tui/markdown/math.rs",
         "crates/rho/internal/rho-tui/src/tui/overlay_panel.rs",
         "crates/rho/internal/rho-tui/src/tui/panel_pointer.rs",
-        "crates/rho/internal/rho-tui/src/tui/picker/overlay_layout.rs",
-        "crates/rho/internal/rho-tui/src/tui/picker/runner.rs",
         "crates/rho/internal/rho-tui/src/tui/pointer_map.rs",
         "crates/rho/internal/rho-tui/src/tui/process_peek.rs",
         "crates/rho/internal/rho-tui/src/tui/request_band.rs",

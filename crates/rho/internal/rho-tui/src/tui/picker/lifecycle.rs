@@ -1,28 +1,9 @@
 //! Open, close, and cursor restore for an active picker.
 
-use crate::tui::DefaultTerminal;
-
-use super::{overlay_layout::picker_overlay_layout, PickerAction, UiPicker};
+use super::{PickerAction, UiPicker};
 use crate::tui::{App, ComposerMode};
 
 impl App {
-    pub(in crate::tui) fn clamp_overlay_detail_scroll(&mut self, terminal: &DefaultTerminal) {
-        let Ok(size) = terminal.size() else {
-            return;
-        };
-        let ComposerMode::Picker(picker) = self.input_ui.composer_mut() else {
-            return;
-        };
-        if !picker.has_scrollable_detail() {
-            return;
-        }
-        let layout =
-            picker_overlay_layout(ratatui::layout::Rect::from(size), picker.overlay_sizing());
-        if let Some(viewport) = layout.detail_viewport() {
-            picker.clamp_detail_scroll(viewport);
-        }
-    }
-
     pub(in crate::tui) fn open_child_picker(&mut self, child: UiPicker) {
         let previous = self.input_ui.take_composer();
         let ComposerMode::Picker(parent) = previous else {

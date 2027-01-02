@@ -12,38 +12,32 @@ use std::{
 };
 
 mod action;
+pub(in crate::tui) mod boxed;
 mod detail;
 mod filter;
 mod input;
 mod lifecycle;
-mod overlay;
-mod overlay_layout;
-mod overlay_state;
 mod rows;
 mod runner;
 mod scope;
 mod selection;
 pub(in crate::tui) mod standalone;
+mod view;
 
 use action::PickerFilterMode;
 pub(in crate::tui) use action::{ConfigParentRow, DuringTurnSelect, PickerAction, PickerTurn};
 pub(in crate::tui) use detail::{
-    DetailBlock, DetailField, DetailSheet, DetailTone, ExcerptAnchor, PickerDetail,
+    detail_lines, DetailBlock, DetailField, DetailSheet, DetailTone, ExcerptAnchor, PickerDetail,
 };
 pub(super) use filter::{fuzzy_match_score, fuzzy_picker_matching_indices};
 use filter::{literal_matching_indices, picker_matching_indices_with_regex};
-pub(in crate::tui) use input::{
-    apply_picker_key, overlay_scroll_targets, PickerKeyEffect, PickerMouseEvent,
-};
-use overlay::{detail_content_line_count, overlay_detail_lines};
-pub(in crate::tui) use overlay::{picker_overlay_frame, OverlayChrome, OverlayHits};
-use overlay_layout::DetailViewport;
-pub(in crate::tui) use overlay_layout::OverlayShape;
-pub(in crate::tui) use overlay_state::{OverlayFocus, OverlayScrollbarDrag};
+pub(in crate::tui) use input::{apply_picker_key, PickerKeyEffect};
 pub(in crate::tui) use rows::{
     align_badges, label_column_width, picker_item_rows, RowLayout, RowWidthMode,
 };
 pub(in crate::tui) use scope::PickerScope;
+use view::PickerView;
+pub(in crate::tui) use view::{OverlayChrome, OverlayShape};
 
 #[derive(Debug)]
 pub(super) struct PickerMatches<'a>(Ref<'a, Vec<usize>>);
@@ -100,15 +94,6 @@ struct PickerMatchCache {
     indices: Vec<usize>,
 }
 
-#[derive(Clone, Debug, Default)]
-struct DetailWrapCache {
-    width: usize,
-    /// The detail `lines` were built from. Compared by value, so edited or
-    /// reordered items can never serve stale rows.
-    detail: Option<PickerDetail>,
-    lines: Vec<ratatui::text::Line<'static>>,
-}
-
 /// Filter text and match-list index used to restore a refreshed picker.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct PickerCursor {
@@ -131,20 +116,10 @@ pub(super) struct UiPicker {
     pub(in crate::tui::picker) action: PickerAction,
     pub(super) layout: PickerLayout,
     pub(super) badge_placement: PickerBadgePlacement,
-    /// Top visible detail line for overlay pickers.
-    pub(super) detail_scroll: usize,
-    /// Pane that keyboard scrolling targets in overlay pickers.
-    pub(super) overlay_focus: OverlayFocus,
-    /// Manual nav viewport offset (row space). Only used while
-    /// `nav_follows_selection` is false.
-    nav_scroll: usize,
-    /// Whether the nav viewport tracks the selection (keyboard mode) or holds
-    /// a manual wheel-scrolled offset.
-    nav_follows_selection: bool,
-    /// Active drag on an overlay scrollbar, if any.
-    overlay_scrollbar_drag: Option<OverlayScrollbarDrag>,
-    /// Nav row under the mouse pointer, in row space.
-    hovered_nav_row: Option<usize>,
+    /// What its box keeps between frames. Boxed, like `overlay_options`.
+    view: Box<PickerView>,
+    /// The first row in sight of the list in the message box.
+    list_start: usize,
     pub(super) confirm_verb: Option<String>,
     /// Inventory-empty copy when the filter is blank. Filter misses stay
     /// "no matches".
@@ -176,7 +151,6 @@ pub(super) struct UiPicker {
     /// Boxed, like `overlay_options`, to keep the struct within the same
     /// variant budget.
     matches: Box<RefCell<PickerMatchCache>>,
-    detail_wrap_cache: Box<RefCell<DetailWrapCache>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -337,12 +311,8 @@ impl UiPicker {
             action,
             layout: PickerLayout::List,
             badge_placement: PickerBadgePlacement::Navigation,
-            detail_scroll: 0,
-            overlay_focus: OverlayFocus::default(),
-            nav_scroll: 0,
-            nav_follows_selection: true,
-            overlay_scrollbar_drag: None,
-            hovered_nav_row: None,
+            view: Box::default(),
+            list_start: 0,
             confirm_verb: None,
             empty_message: None,
             restore_status: "ready",
@@ -356,7 +326,6 @@ impl UiPicker {
             withdrawn: None,
             parent: None,
             matches: Box::default(),
-            detail_wrap_cache: Box::default(),
         }
     }
 
@@ -501,7 +470,7 @@ impl UiPicker {
     pub(super) fn show_error_sheet(&mut self, sheet: DetailSheet) {
         // The person's change may be what failed.
         self.own_change = false;
-        self.reset_detail_scroll();
+        self.view.detail.scroll = Default::default();
         self.error = Some(Box::new(sheet.into()));
     }
 
@@ -523,8 +492,7 @@ impl UiPicker {
         self.clear_error();
         self.own_change = false;
         self.forget_withdrawn_once_selected();
-        self.reset_detail_scroll();
-        self.nav_follows_selection = true;
+        self.view.follow();
     }
 
     /// Filter + match index for reopening this picker near the same place.
@@ -588,88 +556,6 @@ impl UiPicker {
             self.selected = next;
             self.on_selection_changed();
         }
-    }
-
-    pub(super) fn reset_detail_scroll(&mut self) {
-        self.detail_scroll = 0;
-    }
-
-    pub(super) fn scroll_detail_by(&mut self, delta: isize, viewport: DetailViewport) {
-        if !self.has_scrollable_detail() {
-            return;
-        }
-        self.detail_scroll = if delta < 0 {
-            self.detail_scroll.saturating_sub(delta.unsigned_abs())
-        } else {
-            self.detail_scroll.saturating_add(delta as usize)
-        };
-        self.clamp_detail_scroll(viewport);
-    }
-
-    pub(super) fn scroll_detail_home(&mut self) {
-        if !self.has_scrollable_detail() {
-            return;
-        }
-        self.reset_detail_scroll();
-    }
-
-    pub(super) fn scroll_detail_end(&mut self, viewport: DetailViewport) {
-        if !self.has_scrollable_detail() {
-            return;
-        }
-        let line_count = self.detail_line_count(viewport.width);
-        self.detail_scroll = line_count.saturating_sub(viewport.rows.max(1));
-    }
-
-    pub(super) fn scroll_detail_page(&mut self, delta_pages: isize, viewport: DetailViewport) {
-        if !self.has_scrollable_detail() {
-            return;
-        }
-        let rows = viewport.rows.max(1) as isize;
-        self.scroll_detail_by(delta_pages.saturating_mul(rows), viewport);
-    }
-
-    pub(super) fn clamp_detail_scroll(&mut self, viewport: DetailViewport) {
-        if !self.has_scrollable_detail() {
-            return;
-        }
-        let line_count = self.detail_line_count(viewport.width);
-        self.detail_scroll =
-            overlay::clamp_detail_scroll(self.detail_scroll, line_count, viewport.rows);
-    }
-
-    pub(super) fn detail_line_count(&self, detail_width: usize) -> usize {
-        detail_content_line_count(
-            self.wrapped_detail_lines(detail_width).len(),
-            self.selected_detail_badge().is_some(),
-        )
-    }
-
-    pub(super) fn wrapped_detail_lines(
-        &self,
-        detail_width: usize,
-    ) -> Ref<'_, Vec<ratatui::text::Line<'static>>> {
-        let detail = self.selected_detail();
-        let width = detail_width.max(1);
-        let stale = {
-            let cache = self.detail_wrap_cache.borrow();
-            cache.width != width || cache.detail.as_ref() != detail || cache.lines.is_empty()
-        };
-        if stale {
-            *self.detail_wrap_cache.borrow_mut() = DetailWrapCache {
-                width,
-                detail: detail.cloned(),
-                lines: overlay_detail_lines(detail, width),
-            };
-        }
-        Ref::map(self.detail_wrap_cache.borrow(), |cache| &cache.lines)
-    }
-
-    pub(super) fn selected_detail_badge(&self) -> Option<&PickerBadge> {
-        if self.badge_placement != PickerBadgePlacement::Detail {
-            return None;
-        }
-        self.selected_item()?.badge.as_ref()
     }
 
     pub(super) fn selected_detail(&self) -> Option<&PickerDetail> {

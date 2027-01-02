@@ -100,8 +100,8 @@ pub(in crate::tui) fn align_badges(items: &mut [PickerItem]) {
 
 /// One row of picker row space: either a section header or a matching item.
 ///
-/// Row space is the single source of truth for counting, hit testing,
-/// scrolling, and rendering, so those four cannot disagree about where a row
+/// Row space is the single source of truth for counting,
+/// scrolling, and rendering, so those three cannot disagree about where a row
 /// sits.
 pub(in crate::tui) enum PickerRow<'a> {
     Header(&'a str),
@@ -160,19 +160,6 @@ pub(in crate::tui) fn item_row_index(
         .position(|row| matches!(row, PickerRow::Item { index, .. } if index == item))
 }
 
-/// Item index shown at `row_index` in row space, or `None` for section
-/// headers and out-of-range rows.
-pub(in crate::tui) fn item_index_at_row(
-    items: &[PickerItem],
-    matching: &[usize],
-    row_index: usize,
-) -> Option<usize> {
-    match rows(items, matching.iter().copied()).nth(row_index)? {
-        PickerRow::Header(_) => None,
-        PickerRow::Item { index, .. } => Some(index),
-    }
-}
-
 /// Build the rows for the matching items, inserting a header row whenever the
 /// section changes. `hovered_row` highlights that row-space row under the
 /// pointer.
@@ -181,7 +168,6 @@ pub(in crate::tui) fn picker_item_rows(
     matching: &[usize],
     selected: usize,
     layout: RowLayout,
-    hovered_row: Option<usize>,
 ) -> PickerRows {
     let mut lines = Vec::with_capacity(matching.len());
     let mut row_items = Vec::with_capacity(matching.len());
@@ -192,8 +178,7 @@ pub(in crate::tui) fn picker_item_rows(
                 row_items.push(None);
             }
             PickerRow::Item { index, item } => {
-                let hovered = hovered_row == Some(lines.len());
-                lines.push(item_line(item, index == selected, hovered, layout));
+                lines.push(item_line(item, index == selected, layout));
                 row_items.push(Some(index));
             }
         }
@@ -212,7 +197,7 @@ pub(in crate::tui) fn scroll_window_start(selected_row: usize, viewport_rows: us
         .saturating_sub(viewport_rows.max(1))
 }
 
-fn section_header_line(section: &str, layout: RowLayout) -> Line<'static> {
+pub(super) fn section_header_line(section: &str, layout: RowLayout) -> Line<'static> {
     let label = truncate_one_line(section, layout.width.saturating_sub(2));
     styled_line(
         format!("  {label}"),
@@ -222,7 +207,7 @@ fn section_header_line(section: &str, layout: RowLayout) -> Line<'static> {
     )
 }
 
-fn item_line(item: &PickerItem, selected: bool, hovered: bool, layout: RowLayout) -> Line<'static> {
+pub(super) fn item_line(item: &PickerItem, selected: bool, layout: RowLayout) -> Line<'static> {
     let width = layout.width;
     if width == 0 {
         return Line::raw("");
@@ -234,8 +219,6 @@ fn item_line(item: &PickerItem, selected: bool, hovered: bool, layout: RowLayout
     };
     let style = if selected {
         Theme::accent()
-    } else if hovered {
-        Theme::text_strong()
     } else {
         Theme::text()
     };
