@@ -50,6 +50,17 @@ pub(super) fn inspect(home: &Path) -> Result<Vec<Entry>> {
     Roots::new(home)?.inspect()
 }
 
+/// Turns on an extension with `source` in `home`, for tests.
+#[cfg(any(test, feature = "test-support"))]
+pub fn turn_on(home: &Path, name: &str, source: &str) {
+    let file = home.join(format!("extensions/{name}.star"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    let entries = inspect(home).unwrap();
+    let entry = entries.iter().find(|entry| entry.name() == name).unwrap();
+    set_enabled(entry, /*enabled*/ true).unwrap();
+}
+
 pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
     let _lock = crate::edit_lock::acquire_edit_lock(&entry.grant)?;
     let mut approval = Vec::new();
@@ -574,7 +585,9 @@ fn one_extension_per_host(entries: &mut [Entry]) {
             if entry.scope != Scope::User || (entry.status == Status::Enabled) != on {
                 continue;
             }
-            let hosts = entry.definition.iter().flat_map(|d| &d.git_hosts);
+            // Two for the servers people sign in to ask after each other.
+            let named = entry.definition.iter().flat_map(|d| &d.git_hosts);
+            let hosts = named.filter(|host| *host != "*");
             let other = hosts
                 .clone()
                 .find_map(|host| Some((host, taken.get(host).filter(|(id, _)| *id != entry.id)?)));

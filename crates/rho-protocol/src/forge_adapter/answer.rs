@@ -209,40 +209,8 @@ pub struct Account {
 /// What `act` answers: the forge took the action. A merge the forge put in
 /// a queue counts, and the pull request stays open until it merges.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[schemars(extend("properties" = { "error": { "type": "null" } }))]
 #[non_exhaustive]
 pub struct Acted {}
-
-/// What an adapter prints when it exits nonzero.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct Failure {
-    pub error: AdapterError,
-}
-
-/// Why an adapter could not answer.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct AdapterError {
-    /// rho reads a kind it does not know as `failed`.
-    pub kind: OrLater<FailureKind>,
-    /// What went wrong, for people. Never include a token.
-    pub message: String,
-}
-
-/// What kind of failure it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum FailureKind {
-    /// The adapter has no sign-in for the host, or the forge refused it.
-    SignedOut,
-    /// The forge has no such repository or pull request, or the account
-    /// can't see it.
-    NotFound,
-    /// Anything else.
-    Failed,
-}
 
 /// Reads an optional field whose absence and `null` both mean its default.
 pub(super) fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>

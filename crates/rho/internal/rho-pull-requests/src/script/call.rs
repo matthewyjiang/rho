@@ -8,17 +8,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rho_protocol::{forge_adapter::AnswerError, methods::FORGE_DEADLINE_SECS, ClientEnvironment};
+use rho_protocol::{
+    forge_adapter::AnswerError, methods::FORGE_DEADLINE_SECS, ClientEnvironment, ErrorCode,
+    RpcError,
+};
 use serde::Serialize;
 
-use super::{host::HostScript, program};
-use crate::forges::{AdapterConfig, ForgeProgram};
+use super::host::HostScript;
 use rho_host_process::user_login::{Origin, UserLogin};
-use rho_other_agents::{
-    ambient::Ambient,
-    client_variables::ClientVariables,
-    executable::{find_on, is_executable_file},
-};
+use rho_other_agents::{ambient::Ambient, client_variables::ClientVariables, executable::find_on};
 
 /// How long one call may take, as the format says.
 pub(crate) const CALL_DEADLINE: Duration = Duration::from_secs(FORGE_DEADLINE_SECS);
@@ -32,11 +30,11 @@ pub(crate) const CALL_DEADLINE: Duration = Duration::from_secs(FORGE_DEADLINE_SE
 /// `gh_query::DETAILS_PER_QUERY`), so this is over 250 of those.
 pub(crate) const ANSWER_MAX_BYTES: usize = 8 << 20;
 
-/// What a call asks: the function of a script, and the last argument of an
-/// adapter program's command.
+/// What a call asks: the function of a script.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verb {
     Describe,
+    SignedIn,
     Branch,
     Summary,
     Detail,
@@ -50,6 +48,7 @@ impl Verb {
     pub fn word(self) -> &'static str {
         match self {
             Self::Describe => "describe",
+            Self::SignedIn => "signed_in",
             Self::Branch => "branch",
             Self::Summary => "summary",
             Self::Detail => "detail",
@@ -119,7 +118,7 @@ impl CallFailed {
     pub(super) fn bad_answer(verb: Verb, why: impl fmt::Display) -> Self {
         Self::new(
             FailedAs::BadAnswer,
-            format!("The adapter's {} answer is wrong: {why}", verb.word()),
+            format!("The extension's {} answer is wrong: {why}", verb.word()),
         )
     }
 
@@ -127,62 +126,36 @@ impl CallFailed {
         Self::new(
             FailedAs::TimedOut,
             format!(
-                "The adapter's {} didn't answer within {FORGE_DEADLINE_SECS} s (FORGE_DEADLINE_SECS).",
+                "The extension's {} didn't answer within {FORGE_DEADLINE_SECS} s (FORGE_DEADLINE_SECS).",
                 verb.word()
             ),
         )
     }
 }
 
-/// What connects a host, run with what the user's login gives.
+impl From<CallFailed> for RpcError {
+    fn from(failed: CallFailed) -> Self {
+        Self::new(ErrorCode::HostCallFailed, failed.message)
+    }
+}
+
+/// The script of a host, run with what the user's login gives.
 pub struct Source {
-    host: String,
-    by: By,
+    script: Arc<HostScript>,
     login: Arc<UserLogin>,
 }
 
-enum By {
-    Script(Arc<HostScript>),
-    /// An adapter program of `[forges]`, which Rho 4.0 drops with
-    /// [`program`].
-    Program(AdapterConfig),
-}
-
 impl Source {
-    pub fn script(script: Arc<HostScript>, login: Arc<UserLogin>) -> Self {
-        Self {
-            host: script.host.clone(),
-            by: By::Script(script),
-            login,
-        }
-    }
-
-    pub fn program(host: String, config: AdapterConfig, login: Arc<UserLogin>) -> Self {
-        Self {
-            host,
-            by: By::Program(config),
-            login,
-        }
+    pub fn new(script: Arc<HostScript>, login: Arc<UserLogin>) -> Self {
+        Self { script, login }
     }
 
     pub fn host(&self) -> &str {
-        &self.host
+        &self.script.host
     }
 
-    /// The script, unless a program connects the host.
-    pub(super) fn as_script(&self) -> Option<&HostScript> {
-        match &self.by {
-            By::Script(script) => Some(script),
-            By::Program(_) => None,
-        }
-    }
-
-    /// The program it can't do without, as it names it.
-    pub fn named(&self) -> &ForgeProgram {
-        match &self.by {
-            By::Script(script) => &script.program,
-            By::Program(config) => &config.program,
-        }
+    pub fn script(&self) -> &HostScript {
+        &self.script
     }
 
     /// Finds the program and its variables in the login environment. When
@@ -203,9 +176,7 @@ impl Source {
     /// something that shell finds: that says nothing about the adapter, so
     /// it is no definite answer, as one that ends a watch is.
     fn for_want_of_a_shell(&self, failed: CallFailed, origin: Origin) -> CallFailed {
-        let by_path =
-            failed.kind == FailedAs::NoProgram && !matches!(self.named(), ForgeProgram::Named(_));
-        if by_path || origin == Origin::LoginShell || self.login.account().is_none() {
+        if origin == Origin::LoginShell || self.login.account().is_none() {
             return failed;
         }
         let why = format!(
@@ -213,6 +184,12 @@ impl Source {
             failed.message
         );
         CallFailed::new(FailedAs::NotStarted, why)
+    }
+
+    /// [`Self::ready`] in the login environment as it was last read.
+    pub(super) async fn ready_as_is(&self) -> Result<Ready<'_>, CallFailed> {
+        let (environment, origin) = self.login.environment_and_origin().await;
+        self.ready_with(&environment, origin)
     }
 
     /// [`Self::ready`] in an environment the login shell just gave, without
@@ -238,29 +215,12 @@ impl Source {
                 let why = "Your login environment names no home folder (HOME).";
                 CallFailed::new(FailedAs::NoVariable, why)
             });
-        let program = match self.named() {
-            ForgeProgram::At(path) => Some(path.clone()).filter(|path| is_executable_file(path)),
-            ForgeProgram::InHome(rest) => {
-                Some(home.clone()?.join(rest)).filter(|path| is_executable_file(path))
-            }
-            ForgeProgram::Named(name) => find_on(name, environment.path().as_deref()),
-        };
-        let program = program.ok_or_else(|| {
-            let named = self.named();
-            let why = match named {
-                ForgeProgram::Named(_) => {
-                    format!("{named} isn't on the PATH your login shell sets.")
-                }
-                ForgeProgram::At(_) | ForgeProgram::InHome(_) => {
-                    format!("There's no program at {named} that rho may run.")
-                }
-            };
+        let name = self.script.program();
+        let program = find_on(name, environment.path().as_deref()).ok_or_else(|| {
+            let why = format!("{name} isn't on the PATH your login shell sets.");
             CallFailed::new(FailedAs::NoProgram, why)
         })?;
-        match &self.by {
-            By::Script(script) => script.variables(&environment).map(drop)?,
-            By::Program(config) => program::variables(config, &environment).map(drop)?,
-        }
+        self.script.variables(&environment)?;
         Ok(Ready {
             source: self,
             program,
@@ -300,10 +260,10 @@ impl Ready<'_> {
         let (verb, ms) = (verb.word(), started.elapsed().as_millis());
         match &answer {
             Ok(_) => {
-                tracing::debug!(target: "rho_coding_agent::app::pull_requests::adapter::run", host, verb, about, ms, "asked a forge adapter")
+                tracing::debug!(target: "rho_coding_agent::app::pull_requests::adapter::run", host, verb, about, ms, "asked an extension")
             }
             Err(CallFailed { kind, .. }) => {
-                tracing::warn!(target: "rho_coding_agent::app::pull_requests::adapter::run", host, verb, about, ms, error = %kind, "a forge adapter gave no answer");
+                tracing::warn!(target: "rho_coding_agent::app::pull_requests::adapter::run", host, verb, about, ms, error = %kind, "an extension gave no answer");
             }
         }
         answer
@@ -315,9 +275,6 @@ impl Ready<'_> {
         verb: Verb,
         request: &impl Serialize,
     ) -> Result<Vec<u8>, CallFailed> {
-        match &self.source.by {
-            By::Script(script) => script.answer(self, verb, request).await,
-            By::Program(config) => program::answer(self, config, verb, request).await,
-        }
+        self.source.script.answer(self, verb, request).await
     }
 }

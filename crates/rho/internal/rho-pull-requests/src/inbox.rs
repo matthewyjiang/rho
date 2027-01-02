@@ -149,7 +149,7 @@ pub enum PullRequestError {
     #[error("the pull request is already {}, so there is nothing to watch; it stays linked to this session", .state.word())]
     AlreadyEnded { state: PrState },
     /// Why there is no `gh` to run for the host.
-    #[error("the daemon's machine has no gh, GitHub's CLI, to run for this pull request: {0}; install it and sign in with `gh auth login`, or correct the host's entry in [forges] in config.toml, then try again")]
+    #[error("the daemon's machine has no gh, GitHub's CLI, to run for this pull request: {0}; install it and sign in with `gh auth login`, then try again")]
     NotInstalled(String),
     #[error("gh on the daemon's machine is not signed in to {host}; run `gh auth login --hostname {host}` there, then try again")]
     SignedOut { host: String },
@@ -326,7 +326,7 @@ impl PullRequestInbox {
     }
 
     /// The PR `target` names in the session's workspace, as
-    /// `target::resolve` reads it. It may wait on a forge adapter, up to a
+    /// `target::resolve` reads it. It may wait on an extension, up to a
     /// minute for each of two calls.
     pub async fn resolve(&self, target: &str) -> Result<Named, PullRequestError> {
         if let Some(projects) = &self.projects {

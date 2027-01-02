@@ -200,7 +200,7 @@ pub fn summary(
     let pins = offers.pins(state);
     let unpinned = |field: &str| {
         format!(
-            "`{field}`: missing, and the adapter can merge a pull request that is {}, or offers a pinned action for it",
+            "`{field}`: missing, and the extension can merge a pull request that is {}, or offers a pinned action for it",
             state.word()
         )
     };

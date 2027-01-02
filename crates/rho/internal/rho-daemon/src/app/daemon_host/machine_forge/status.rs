@@ -3,10 +3,7 @@ use rho_protocol::{
     methods::{ForgeStatusParams, GhFoundBy, GhStatus, FORGE_STATUS},
     Caller, RpcError,
 };
-use rho_pull_requests::{
-    provider::status::{find, set_program, state_of, Accounts},
-    ForgeProgram,
-};
+use rho_pull_requests::provider::status::{find, set_program, state_of, Accounts};
 
 /// Answers `rho/forge/status`: the `gh` the person set, or the one a
 /// terminal would find, and its state. An empty setting is as if absent.
@@ -22,7 +19,7 @@ pub(super) async fn status(
         let (environment, origin) = machine.login_environment_and_origin().await;
         let (gh, found_by) = match setting {
             Some(setting) => (set_program(&setting, &environment), GhFoundBy::Setting),
-            None => match find(ForgeProgram::gh(), &environment, origin).await? {
+            None => match find(&environment, origin).await? {
                 Some(found) => found,
                 None => return Ok(GhStatus::Missing),
             },

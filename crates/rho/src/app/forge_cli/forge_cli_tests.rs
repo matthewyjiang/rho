@@ -5,38 +5,42 @@ use tempfile::TempDir;
 
 use super::*;
 use rho_protocol::forge_adapter::REFERENCE_MAX_CHARS;
+use rho_pull_requests::test_script::asking;
 use rho_tui_pty::write_program;
+use serde_json::json;
 
 const URL: &str = "https://git.example.com/team/app/pulls/12";
 const HEAD: &str = "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c";
 
-/// What a check of an adapter written in `sh` finds. `body` answers by
-/// `$verb` and `$request`.
-async fn checked(body: &str) -> Report {
-    checked_against(URL, body).await
+/// What a check of an extension that asks a program in `sh` finds. `body`
+/// answers by `$verb` and `$request`.
+async fn checked(offers: Value, body: &str) -> Report {
+    checked_against(URL, offers, body).await
 }
 
-async fn checked_against(reference: &str, body: &str) -> Report {
+async fn checked_against(reference: &str, offers: Value, body: &str) -> Report {
     let dir = TempDir::new().unwrap();
-    let program = dir.path().join("adapter");
     write_program(
-        &program,
+        &dir.path().join("adapter"),
         &format!("#!/bin/sh\nverb=$1\nrequest=$(cat)\n{body}\n"),
     );
     let home = dir.path().to_str().unwrap();
-    let login = [("HOME", home), ("PATH", "/usr/bin:/bin")];
+    let path = format!("{home}:/usr/bin:/bin");
+    let login = [("HOME", home), ("PATH", &path)];
     let login = login
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
         .collect();
-    let config = AdapterConfig::new(vec!["~/adapter".to_owned()], BTreeMap::new()).unwrap();
-    let login = Arc::new(UserLogin::given(login));
-    let adapter = Source::program("git.example.com".to_owned(), config, login);
-    check(&adapter, reference, &[]).await
+    let host = "git.example.com";
+    let file = asking(&["adapter"], host, &offers);
+    let scripts = HostScript::read(&file.name, &file.source).unwrap();
+    let script = HostScript::covering(&scripts, host).unwrap();
+    let source = Source::new(script, Arc::new(UserLogin::given(login)));
+    check(&source, reference, &[]).await
 }
 
 /// What a check of a script that connects git.example.com finds, next to
-/// the forges of a new home and a GitHub Enterprise host's. `says` is what it
+/// the forges of a new home. `says` is what it
 /// declares of its host, and its `resolve` names a pull request for anything.
 async fn checked_script(reference: &str, says: &str) -> Report {
     let dir = TempDir::new().unwrap();
@@ -67,22 +71,21 @@ def resolve(ask):
     let login = login.map(|(name, value)| (name.to_owned(), value.to_owned()));
     let login = Arc::new(UserLogin::given(login.into_iter().collect()));
     let host = "git.example.com";
-    let forges = toml_edit::de::from_str(r#""ghe.example.com".gh = "gh""#).unwrap();
-    let others = other_hosts(host, forges, &dir.path().join(".rho"), &login)
+    let others = other_hosts(host, &dir.path().join(".rho"), &login)
         .await
         .unwrap();
-    let script = script(file.to_str().unwrap(), host).unwrap();
-    check(&Source::script(script, login), reference, &others).await
+    let script = script(&file, host).unwrap();
+    check(&Source::new(script, login), reference, &others).await
 }
 
-// Covers: a link on a host another forge serves, built in, an extension's or
-// with an entry, fails the check for that reason, and not because the script
+// Covers: a link on a host another forge serves, built in or an
+// extension's, fails the check for that reason, and not because the script
 // doesn't claim it. The daemon never asks the script about one, though its
 // `link_hosts` name the host.
 // Owner: rho forge check
 #[tokio::test]
 async fn a_link_on_another_forges_host_is_never_the_scripts() {
-    for host in ["github.com", "gitlab.com", "gitea.com", "ghe.example.com"] {
+    for host in ["github.com", "gitlab.com", "gitea.com"] {
         let report = checked_script(
             &format!("https://{host}/reviews/12"),
             &format!(r#", "link_hosts": ["{host}"]"#),
@@ -123,9 +126,10 @@ fn summary(more: &str) -> String {
 #[tokio::test]
 async fn a_right_adapter_passes_and_is_never_told_to_act() {
     let head = format!(r#","head_oid":"{HEAD}""#);
-    let report = checked(&format!(
-        r#"case $verb in
-describe) echo '{{"protocol":1,"name":"Gitea","verbs":["detail","diff","status"],"actions":["merge"]}}' ;;
+    let report = checked(
+        json!({"name": "Gitea", "verbs": ["detail", "diff", "status"], "actions": ["merge"]}),
+        &format!(
+            r#"case $verb in
 diff) echo '{{"head_oid":"{HEAD}","files":1,"patch":"diff --git a/x b/x\\n"}}' ;;
 status) echo '{{"accounts":[{{"login":"ana"}}]}}' ;;
 summary) echo '{summary}' ;;
@@ -133,9 +137,10 @@ detail) echo '{detail}' ;;
 branch) case $request in *'"branch":"fix"'*) echo '{summary}' ;; *) echo null ;; esac ;;
 *) exit 9 ;;
 esac"#,
-        summary = summary(&head),
-        detail = summary(&format!(r#"{head},"head":"fix""#)),
-    ))
+            summary = summary(&head),
+            detail = summary(&format!(r#"{head},"head":"fix""#)),
+        ),
+    )
     .await;
 
     let calls: Vec<(&str, &Findings)> = report
@@ -180,27 +185,31 @@ async fn what_the_daemon_refuses_fails_the_check() {
         calls.iter().map(|call| ((*call).to_owned(), 1)).collect()
     };
 
-    let report = checked(&format!(
-        r#"case $verb in
-describe) echo '{{"protocol":1,"name":"Gitea","actions":["merge"]}}' ;;
+    let report = checked(
+        json!({"name": "Gitea", "actions": ["merge"]}),
+        &format!(
+            r#"case $verb in
 *) echo '{}' ;;
 esac"#,
-        summary("")
-    ))
+            summary("")
+        ),
+    )
     .await;
     assert_eq!(wrong(&report), of(&["describe", &no_branch]));
 
-    let report = checked(&format!(
-        r#"case $verb in
-describe) echo '{{"protocol":1,"name":"Gitea","verbs":["detail","diff","status"],"actions":["merge"]}}' ;;
+    let report = checked(
+        json!({"name": "Gitea", "verbs": ["detail", "diff", "status"], "actions": ["merge"]}),
+        &format!(
+            r#"case $verb in
 diff) echo '{{"head_oid":"{HEAD}","files":0,"patch":"diff --git a/x b/x\\n"}}' ;;
 status) echo '{{"error":{{"kind":"signed_out","message":"Set TOKEN."}}}}'; exit 1 ;;
 summary) echo '{no_head}' ;;
 detail) echo '{no_head}' | sed 's/"number":12/"number":13/' ;;
 branch) echo null ;;
 esac"#,
-        no_head = summary("")
-    ))
+            no_head = summary("")
+        ),
+    )
     .await;
     assert_eq!(wrong(&report), of(&["status", "summary", "detail", "diff"]));
     assert_eq!(report.calls[1].findings.wrong, ["Set TOKEN."]);
@@ -241,9 +250,14 @@ async fn a_claimed_reference_is_checked_as_resolve_reads_it() {
     ] {
         let report = checked_against(
             reference,
+            json!({
+                "name": "Review",
+                "verbs": ["resolve"],
+                "link_hosts": ["git.example.com", "review.example.com", "*.example.com"],
+                "reference_pattern": "PR-[0-9]+",
+            }),
             &format!(
                 r#"case "$verb $request" in
-describe*) echo '{{"protocol":1,"name":"Review","verbs":["resolve"],"link_hosts":["git.example.com","review.example.com","*.example.com"],"reference_pattern":"PR-[0-9]+"}}' ;;
 resolve*) echo '{resolved}' ;;
 summary*'"owner":"team"'*) echo '{summary}' ;;
 branch*) echo null ;;
@@ -284,14 +298,16 @@ async fn a_lookup_by_commit_is_checked_when_described() {
         ),
         (format!("echo '{found}'"), vec![no_commit.as_str()]),
     ] {
-        let report = checked(&format!(
-            r#"case $verb in
-describe) echo '{{"protocol":1,"name":"Review","lookup":"commit"}}' ;;
+        let report = checked(
+            json!({"name": "Review", "lookup": "commit"}),
+            &format!(
+                r#"case $verb in
 summary) echo '{found}' ;;
 branch) case $request in *'"branch"'*) echo null ;; *) {detached} ;; esac ;;
 *) exit 9 ;;
 esac"#
-        ))
+            ),
+        )
         .await;
 
         let ran: Vec<&str> = report.calls.iter().map(|call| call.name.as_str()).collect();

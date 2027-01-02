@@ -260,45 +260,6 @@ impl Checkout {
             Self::NotGit | Self::NoForge { .. } | Self::Repos { .. } => &[],
         }
     }
-
-    /// The host whose adapter it is looked up by commit on, if it is.
-    pub(super) fn by_commit_on(&self) -> Option<&str> {
-        let branch = self.branch()?;
-        branch.head.oid().map(|_| branch.repo.host.as_str())
-    }
-
-    /// Drops its commit, once `host`'s adapter said it goes by branch, when
-    /// it is looked up by commit there: a branch is looked up by name alone,
-    /// and a detached head and the default branch not at all. So does each
-    /// repository the workspace holds, and one with nothing left to look up
-    /// goes.
-    pub(super) fn go_by_branch(&mut self, host: &str) {
-        if let Self::Repos { repos, .. } = self {
-            for repo in &mut *repos {
-                repo.checkout.go_by_branch(host);
-            }
-            repos.retain(|repo| repo.checkout.branch().is_some());
-            return;
-        }
-        if self.by_commit_on() != Some(host) {
-            return;
-        }
-        match self {
-            Self::Branch {
-                branch, builds_on, ..
-            } => {
-                if let Head::Commit {
-                    branch: Some(name), ..
-                } = &mut branch.head
-                {
-                    branch.head = Head::Branch(std::mem::take(name));
-                }
-                builds_on.clear();
-            }
-            Self::Detached { lookup, .. } | Self::DefaultBranch { lookup, .. } => *lookup = None,
-            Self::NotGit | Self::NoForge { .. } | Self::Repos { .. } => {}
-        }
-    }
 }
 
 /// What `workspace`, which is `worktree`, has checked out: `git
@@ -329,7 +290,7 @@ pub async fn resolve(
                 return Err(Unanswered);
             }
             let commit = stdout(&commit);
-            let lookup = match origin(forges, workspace).await? {
+            let lookup = match looked_up_origin(forges, workspace).await? {
                 Some(repo) => by_commit(forges, workspace, &repo, None, true).await?,
                 None => None,
             };
@@ -350,7 +311,7 @@ pub async fn resolve(
         }
     }
     let branch = stdout(&head);
-    let repo = match origin(forges, workspace).await? {
+    let repo = match looked_up_origin(forges, workspace).await? {
         Some(repo) if forges.trusts(&repo.host).await => repo,
         Some(_) | None => return Ok(Checkout::NoForge { branch }),
     };
@@ -388,10 +349,7 @@ async fn default_branch(workspace: &Path) -> Result<Option<String>, Unanswered> 
 /// none, when the adapter of `repo`'s host goes by commit
 /// ([`super::script::ScriptForge::goes_by_commit`]). Also a branch the
 /// forge doesn't know, such as one never pushed, has a pull request when
-/// its commit does. While an adapter hasn't said how it goes, the checkout
-/// has its commit too: the read that looks it up asks `describe` first, and
-/// drops the commit if the adapter goes by branch
-/// ([`Checkout::go_by_branch`]). With `no_pr`, for a detached head or the
+/// its commit does. With `no_pr`, for a detached head or the
 /// default branch, which have no pull request of their own, it is looked up
 /// only when HEAD is at a commit that `origin`'s default branch doesn't
 /// have, as far as git knows. A review cut from such a commit, as some
@@ -403,19 +361,11 @@ async fn by_commit(
     branch: Option<&str>,
     no_pr: bool,
 ) -> Result<Option<ByCommit>, Unanswered> {
-    let Some(adapter) = forges.script(&repo.host).await else {
+    let Some(script) = forges.script(&repo.host).await else {
         return Ok(None);
     };
-    // With `no_pr` there is no lookup by name to keep, and without its commit
-    // nothing would ask an edited adapter how it goes now.
-    let before_edit = if no_pr {
-        None
-    } else {
-        adapter.went_by_commit()
-    };
-    match adapter.goes_by_commit().or(before_edit) {
-        Some(true) | None => {}
-        Some(false) => return Ok(None),
+    if !script.goes_by_commit() {
+        return Ok(None);
     }
     let Some((oid, local)) = local_commits(workspace).await? else {
         return Ok(None);
@@ -481,7 +431,7 @@ pub struct Unanswered;
 /// none, with `origin` at `origin_url`, whose default branch is
 /// `origin_head`. `None` on that default branch, which has no pull request
 /// of its own, or with no `origin` on a host `forges` trusts. Only git says
-/// what a host whose adapter goes by commit, or hasn't said yet, is asked.
+/// what a host whose adapter goes by commit is asked.
 pub async fn held_by_files(
     forges: &ForgeRegistry,
     branch: Option<&str>,
@@ -499,7 +449,7 @@ pub async fn held_by_files(
         return Ok(None);
     }
     if let Some(adapter) = forges.script(&repo.host).await {
-        if adapter.goes_by_commit() != Some(false) {
+        if adapter.goes_by_commit() {
             return Err(AskGit);
         }
     }
@@ -539,23 +489,45 @@ pub async fn held_by_git(
 
 /// The repository `workspace`'s `origin` remote names on any forge, read as
 /// the forge `forges` has for its host names repositories; `None` when it
-/// has none.
+/// has none. May run a program to ask whether it is signed in to the host,
+/// so only for a pull request someone asks for.
 pub(super) async fn origin(
     forges: &ForgeRegistry,
     workspace: &Path,
 ) -> Result<Option<RepoId>, Unanswered> {
+    let Some(url) = origin_url(workspace).await? else {
+        return Ok(None);
+    };
+    let Some(repo) = RepoId::from_url(&url) else {
+        return Ok(None);
+    };
+    Ok(match forges.of_origin(&repo.host).await {
+        Some(forge) => forge.repository(&url),
+        None => Some(repo),
+    })
+}
+
+/// [`origin`] for what a workspace has checked out.
+async fn looked_up_origin(
+    forges: &ForgeRegistry,
+    workspace: &Path,
+) -> Result<Option<RepoId>, Unanswered> {
+    Ok(match origin_url(workspace).await? {
+        Some(url) => repo_at(forges, &url).await,
+        None => None,
+    })
+}
+
+async fn origin_url(workspace: &Path) -> Result<Option<String>, Unanswered> {
     let output = git(workspace, &["remote", "get-url", "origin"]).await?;
     if !output.status.success() {
         return Ok(None);
     }
-    match std::str::from_utf8(&output.stdout) {
-        Ok(url) => Ok(repo_at(forges, url).await),
-        Err(_) => Ok(None),
-    }
+    Ok(String::from_utf8(output.stdout).ok())
 }
 
-/// The repository `url` names on any forge, read as the forge `forges` has
-/// for its host names repositories.
+/// The repository `url` names on any forge, read as the forge of a trusted
+/// host names repositories. Runs no program: listing sessions reads this.
 async fn repo_at(forges: &ForgeRegistry, url: &str) -> Option<RepoId> {
     let repo = RepoId::from_url(url)?;
     match forges.trusted_host(&repo.host).await {

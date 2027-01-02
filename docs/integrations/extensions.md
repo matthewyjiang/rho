@@ -65,7 +65,7 @@ Rho comes with extensions for Codeberg and Gitea (`gitea`) and GitCafe (`gitcafe
 
 To use your own version, put a file with the same name in `~/.rho/extensions/`, such as `gitea.star`. It replaces the built-in one right away and stays off until you turn it on. Delete your file to return to the built-in one.
 
-To connect another host, write a [Git host script](/integrations/forge-adapters#git-host-scripts) and turn it on like any other extension. If your extension handles a host a built-in one also connects to, Rho uses yours. An entry under `[forges]` in `config.toml` wins over both.
+To connect another host, write a [Git host script](/integrations/forge-adapters#git-host-scripts) and turn it on like any other extension. If your extension handles a host a built-in one also connects to, Rho uses yours.
 
 ## Review extensions in a session
 

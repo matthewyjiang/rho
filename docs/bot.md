@@ -173,7 +173,7 @@ A folder can be on a [linked machine](/mesh), written as `machine:folder`:
 
 ## Pull requests
 
-When you share a Git project with a channel, the bot can also read its pull requests there: draft or ready, checks, conflicts, reviews and comments. Ask it “is #12 ready?”. It reads them as they are now, signed in as you, with the same [forges](/integrations/forge-adapters) as your sessions.
+When you share a Git project with a channel, the bot can also read its pull requests there: draft or ready, checks, conflicts, reviews and comments. Ask it “is #12 ready?”. It reads them as they are now, signed in as you, with the same [Git hosts](/configuration#git-hosts) as your sessions.
 
 **In a private project, this shares its pull request discussions with the channel.** Everyone who can ask there can have the bot tell them. That holds for the folders you already share, too. Take the folder away to stop it.
 
@@ -183,7 +183,7 @@ When you share a Git project with a channel, the bot can also read its pull requ
 - Asking it to stop watching a pull request stops that for the whole channel.
 - It still posts if whoever asked lost access meanwhile, or you took the folder away.
 - The bot can't comment, review, merge or rerun anything, and it can't read issues.
-- It leaves out review comments you haven't sent yet and GitLab's internal notes. A [forge adapter](/integrations/forge-adapters) can't mark such comments, so the bot can tell any that one returns.
+- It leaves out review comments you haven't sent yet and GitLab's internal notes. An [extension](/integrations/forge-adapters) can't mark such comments, so the bot can tell any that one returns.
 - It doesn't work for folders on a linked machine yet.
 
 ## Web access

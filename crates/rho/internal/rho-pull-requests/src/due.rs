@@ -44,23 +44,8 @@ use super::{
 pub(crate) const QUIET_REREAD: Duration = Duration::from_secs(10 * 60);
 
 /// How long a listed PR whose last read found it merged is left alone: it
-/// can't open again, but its title may still be edited. Also how long a
-/// [`quiet`] one is, listed or only linked, on a host read
-/// [`Reading::OneByOne`].
+/// can't open again, but its title may still be edited.
 const SETTLED_REREAD: Duration = Duration::from_secs(60 * 60);
-
-/// How long a PR must not have changed to be [`quiet`].
-const QUIET_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// How a host's forge reads the PRs of one plan.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Reading {
-    /// As if many in one query, where one more costs nothing. Scripts keep this
-    /// pace too: the hosts that had Rust before them did.
-    Together,
-    /// Each with a run of its adapter program.
-    OneByOne,
-}
 
 /// What one tick asks one host.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -99,10 +84,9 @@ impl Want {
     }
 }
 
-/// What each host is asked at `now` (unix milliseconds), by host, if it is
-/// read as `reading` says; a host with nothing due is not there.
-/// [`Reading::Together`] leaves out no host that has anything due.
-pub(super) fn due(state: &State, reading: Reading, now: u64) -> BTreeMap<String, Due> {
+/// What each host is asked at `now` (unix milliseconds), by host; a host
+/// with nothing due is not there.
+pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
     let mut prs: HashMap<&PrId, Want> = HashMap::new();
     for (session, entry) in &state.sessions {
         for link in entry.record.links() {
@@ -197,21 +181,19 @@ pub(super) fn due(state: &State, reading: Reading, now: u64) -> BTreeMap<String,
         let unsettled = cadence == Cadence::Listed && merge_undetermined(snapshot);
         let period = if unsettled { Cadence::Watched } else { cadence };
         let asked_at = snapshot.and_then(|snapshot| snapshot.asked_at);
-        let quiet = reading == Reading::OneByOne
-            && matches!(cadence, Cadence::Listed | Cadence::Linked)
-            && snapshot.is_some_and(quiet);
-        let rests = (quiet || cadence == Cadence::Listed && read_merged(snapshot))
+        let rests = cadence == Cadence::Listed
+            && read_merged(snapshot)
             && asked_at
                 .is_some_and(|at| Duration::from_millis(now.saturating_sub(at)) < SETTLED_REREAD);
         let is_due = want.unasked || (!rests && period.due(asked_at, now));
         let host = pr.repo.host.as_str();
         match cadence {
-            Cadence::Linked if !quiet => {
+            Cadence::Linked => {
                 let (prs, any_due) = linked.entry(host).or_default();
                 prs.push(pr);
                 *any_due |= is_due;
             }
-            Cadence::Shown | Cadence::Watched | Cadence::Listed | Cadence::Linked if !is_due => {}
+            Cadence::Shown | Cadence::Watched | Cadence::Listed if !is_due => {}
             Cadence::Shown | Cadence::Watched => {
                 let due = hosts.entry(host.to_owned()).or_default();
                 due.wants_detail.insert(pr.clone());
@@ -221,7 +203,7 @@ pub(super) fn due(state: &State, reading: Reading, now: u64) -> BTreeMap<String,
                     due.plan.links.push(pr.clone());
                 }
             }
-            Cadence::Listed | Cadence::Linked => {
+            Cadence::Listed => {
                 // One a branch's lookup found is read by its number until
                 // it settles: the lookup itself may not be due.
                 if want.linked || unsettled {
@@ -274,23 +256,6 @@ fn read_merged(snapshot: Option<&Snapshot>) -> bool {
         .filter(|snapshot| snapshot.trouble.is_none())
         .and_then(|snapshot| snapshot.summary.as_ref())
         .is_some_and(|summary| summary.state == PrState::Merged)
-}
-
-/// Whether the last read of a PR succeeded and found it unchanged for
-/// [`QUIET_AFTER`], by the forge's own time of its last change. One whose
-/// merge the forge is working out is not.
-pub(super) fn quiet(snapshot: &Snapshot) -> bool {
-    let (Some(summary), Some(read_at), None) =
-        (&snapshot.summary, snapshot.read_at, &snapshot.trouble)
-    else {
-        return false;
-    };
-    let changed = chrono::DateTime::parse_from_rfc3339(&summary.change.updated_at)
-        .ok()
-        .and_then(|at| u64::try_from(at.timestamp_millis()).ok());
-    !summary.merge_undetermined()
-        && changed
-            .is_some_and(|at| Duration::from_millis(read_at.saturating_sub(at)) >= QUIET_AFTER)
 }
 
 /// How long the poll loop sleeps between ticks at `now`: [`SHOWN_POLL`]

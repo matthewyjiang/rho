@@ -216,7 +216,8 @@ pub struct ExtensionDefinition {
     /// Checks the final command and can stop it or require human approval.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub guard: bool,
-    /// Git hosts whose pull requests Rho reads through the extension.
+    /// Git hosts whose pull requests Rho reads through the extension. `*` is
+    /// every server the first of its programs is signed in to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub git_hosts: Vec<String>,
     /// Variables of the user's login environment that its programs get.
@@ -245,6 +246,16 @@ impl ExtensionDefinition {
             env: Vec::new(),
         }
     }
+}
+
+/// [`ExtensionDefinition::git_hosts`] of an extension that `runs` programs,
+/// for people to read.
+pub fn connects_to(git_hosts: &[String], runs: &[String]) -> Vec<String> {
+    let words = |host: &String| match (host.as_str(), runs.first()) {
+        ("*", Some(program)) => format!("servers {program} is signed in to"),
+        _ => host.clone(),
+    };
+    git_hosts.iter().map(words).collect()
 }
 
 /// One extension's settings, stored separately from the daemon configuration.

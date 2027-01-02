@@ -258,15 +258,18 @@ impl Machine {
         &self.forges
     }
 
-    /// This machine, with the forges whose entries `config` reads.
+    /// This machine, with the Git host extensions `files` on, and the built-in
+    /// ones.
     #[cfg(test)]
-    pub(super) fn with_forges(self, config: rho_pull_requests::ReadForges) -> Self {
+    pub(super) fn with_git_hosts(
+        self,
+        mut files: Vec<rho_pull_requests::script::host::ScriptFile>,
+    ) -> Self {
+        files.extend(rho_sessions::extensions::host_scripts(&self.rho_home).unwrap());
         let forges = ForgeRegistry::for_daemon(std::sync::Arc::clone(&self.login));
         Self {
             forges: std::sync::Arc::new(
-                forges
-                    .following(config)
-                    .with_scripts(super::sessions::read_scripts(&self.rho_home)),
+                forges.with_scripts(rho_pull_requests::test_script::on(files)),
             ),
             ..self
         }

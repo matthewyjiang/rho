@@ -16,7 +16,6 @@ use super::{
     turn::TurnTask,
     LoadedSession, ResumeFrom, Sessions,
 };
-use rho_sessions::app::unix_ms;
 
 impl Sessions {
     /// Subscribes a client to a session's events, resuming after its cursor
@@ -94,7 +93,6 @@ impl Sessions {
                 Ok((resumed, attached))
             })
             .await?;
-        self.pull_request_service().opened(&session.id, unix_ms());
         if let Some(prompt) = prompt {
             host_prompt::apply_when_free(&session, prompt, self.stopping.clone());
         }

@@ -17,8 +17,9 @@ use crate::app::{
     mesh::children::RemoteChildren,
 };
 use rho_host_process::user_login::UserLogin;
+#[cfg(unix)]
+use rho_pull_requests::test_script::asking;
 use rho_pull_requests::{ForgeRegistry, LinkOrigin, ScriptedForge};
-use rho_sessions::app::unix_ms;
 
 /// When each test's requests and polls start, in unix milliseconds.
 const NOW: u64 = 1_700_000_000_000;
@@ -248,72 +249,6 @@ async fn a_linked_pull_request_shows_by_the_text_that_linked_it() {
     }
 }
 
-// Covers: an edit of `[forges]` in config.toml reaches the running daemon's
-// registry without a restart, a host's removal included, while a file that
-// does not load keeps the entries it had.
-// Owner: daemon wiring
-#[tokio::test]
-async fn an_edit_of_the_forges_applies_without_a_restart() {
-    let home = TempDir::new().unwrap();
-    let sessions = daemon_sessions(&home, &ScriptedForge::new());
-    let config = home.path().join("config.toml");
-    let trusted = || async {
-        let trusted = sessions.forges().trusted().await;
-        trusted
-            .into_iter()
-            .map(|served| served.host)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        trusted().await,
-        [
-            "codeberg.org",
-            "git.cafe",
-            "gitea.com",
-            "github.com",
-            "gitlab.com"
-        ]
-    );
-
-    std::fs::write(&config, "[forges.\"ghe.example.com\"]\ngh = \"gh\"\n").unwrap();
-    assert_eq!(
-        trusted().await,
-        [
-            "codeberg.org",
-            "git.cafe",
-            "gitea.com",
-            "github.com",
-            "gitlab.com",
-            "ghe.example.com"
-        ]
-    );
-
-    std::fs::write(&config, "[forges.\"https://broken\"]\n").unwrap();
-    assert_eq!(
-        trusted().await,
-        [
-            "codeberg.org",
-            "git.cafe",
-            "gitea.com",
-            "github.com",
-            "gitlab.com",
-            "ghe.example.com"
-        ]
-    );
-
-    std::fs::write(&config, "").unwrap();
-    assert_eq!(
-        trusted().await,
-        [
-            "codeberg.org",
-            "git.cafe",
-            "gitea.com",
-            "github.com",
-            "gitlab.com"
-        ]
-    );
-}
-
 // Covers: while an adapter hangs, a link and an unlink that wait for it
 // hold up no other request on their session, such as its delete; and once
 // it answers, they save no record for the session deleted meanwhile.
@@ -347,18 +282,25 @@ async fn a_hanging_adapter_holds_up_no_other_request_on_the_session() {
     rho_tui_pty::write_program(
         &adapter,
         &format!(
-            "#!/bin/sh\ncat > /dev/null\necho > '{dir}/started'\nread -r go < '{dir}/go'\necho '{{\"protocol\":1,\"name\":\"Slow\"}}'\n"
+            "#!/bin/sh\ncat > /dev/null\necho > '{dir}/started'\nread -r go < '{dir}/go'\necho '{{\"repo\":{{\"owner\":\"acme\",\"name\":\"widgets\"}},\"number\":12}}'\n"
         ),
     );
-    let entry = format!("[forges.\"git.example.com\"]\ncommand = [{adapter:?}]\n");
-    std::fs::write(home.join("config.toml"), entry).unwrap();
+    let offers = serde_json::json!({
+        "name": "Slow", "verbs": ["resolve"], "reference_pattern": "SLOW-[0-9]+"
+    });
+    let file = asking(
+        &["sh", adapter.to_str().unwrap()],
+        "git.example.com",
+        &offers,
+    );
+    rho_sessions::extensions::turn_on(&home, "slow", &file.source);
     let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
     let sessions = Sessions::new(jobs, &home, scripted(ScriptedForge::new()));
     let session = load(&sessions, &root, Load::Saved).await;
     let id = session_to_wire(session.id.clone());
 
-    let link = wire::SessionPullRequestLinkParams::new(id.clone(), TEST_PULL_REQUEST);
-    let unlink = wire::SessionPullRequestUnlinkParams::new(id.clone(), TEST_PULL_REQUEST);
+    let link = wire::SessionPullRequestLinkParams::new(id.clone(), "SLOW-12");
+    let unlink = wire::SessionPullRequestUnlinkParams::new(id.clone(), "SLOW-12");
     // A thread of its own, which a failed test doesn't wait for.
     let (both_wait, waiting) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
@@ -395,76 +337,6 @@ async fn a_hanging_adapter_holds_up_no_other_request_on_the_session() {
     );
     let view = sessions.pull_requests.service().view(&session.id, NOW);
     assert_eq!(view.linked, []);
-}
-
-// Covers: a pull request on an adapter's host, unchanged for a day and read
-// 10 minutes ago, waits for its hour, but is read at once when a client
-// attaches to its session or observes it, and when its session watches it.
-// Owner: daemon session pull requests.
-#[cfg(unix)]
-#[tokio::test]
-async fn a_look_at_a_session_reads_its_unchanged_pull_requests_at_once() {
-    /// Bounds the wait for a read. Shorter than the poll loop's period, so a
-    /// read that waits for it fails.
-    const TRIPWIRE: std::time::Duration = std::time::Duration::from_secs(30);
-
-    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let (adapter, runs) = (root.path().join("adapter"), root.path().join("runs"));
-    let script = r#"#!/bin/sh
-number=$(sed 's/.*"number":\([0-9]*\).*/\1/')
-for verb; do :; done
-if [ $verb = describe ]; then echo '{"protocol":1,"name":"Fake"}'; exit; fi
-echo $number >> RUNS
-echo '{"repo":{"owner":"acme","name":"widgets"},"number":'$number',"title":"Widgets","url":"https://git.example.com/acme/widgets/pulls/'$number'","state":"open","updated_at":"2020-01-01T00:00:00Z"}'
-"#;
-    let script = script.replace("RUNS", runs.to_str().unwrap());
-    rho_tui_pty::write_program(&adapter, &script);
-    let entry = format!("[forges.\"git.example.com\"]\ncommand = [{adapter:?}]\n");
-    std::fs::write(home.path().join("config.toml"), entry).unwrap();
-    let sessions = daemon_sessions(&home, &ScriptedForge::new());
-    let service = sessions.pull_requests.service();
-    let read = || {
-        let runs = std::fs::read_to_string(&runs).unwrap();
-        let mut runs: Vec<u32> = runs.lines().map(|run| run.parse().unwrap()).collect();
-        runs.sort_unstable();
-        runs
-    };
-    let now = unix_ms();
-    let before = now - 10 * 60_000;
-    let url = |number: u32| format!("https://git.example.com/acme/widgets/pulls/{number}");
-    let mut opened = Vec::new();
-    for number in 1..=3 {
-        let session = load(&sessions, &root, Load::Saved).await;
-        let inbox = sessions.pull_requests.inbox(&session.id, root.path());
-        let url = url(number);
-        let link = inbox.link(&url, LinkOrigin::User, before);
-        link.await.unwrap();
-        opened.push((session_to_wire(session.id.clone()), inbox));
-    }
-    service.tick(before).await;
-    service.tick(now).await;
-    assert_eq!(read(), [1, 2, 3], "none again after 10 minutes");
-
-    let look = async {
-        let attach = wire::SessionAttachParams::new(opened[0].0.clone(), Default::default());
-        let _attached = Box::pin(sessions.attach(attach)).await.unwrap();
-        let observe = wire::SessionObserveParams::new(opened[1].0.clone());
-        let _observed = sessions.observe(observe).await.unwrap();
-        loop {
-            let changed = service.changes();
-            if read() == [1, 1, 2, 2, 3] {
-                break;
-            }
-            changed.await;
-        }
-    };
-    tokio::select! {
-        looked = tokio::time::timeout(TRIPWIRE, look) => looked.expect("both are read again"),
-        () = service.run(std::future::pending(), unix_ms) => unreachable!("it runs until stopped"),
-    }
-
-    opened[2].1.watch(&url(3), now).await.unwrap();
-    assert_eq!(read(), [1, 1, 2, 2, 3, 3], "the watch reads its own");
 }
 
 // Covers: a list still looking at its sessions' folders when the daemon

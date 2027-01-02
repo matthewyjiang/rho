@@ -10,8 +10,10 @@ use rho_protocol::{
 use rho_pull_requests::ForgeListing;
 use tokio::time::{timeout_at, Instant};
 
-/// Answers `rho/forge/list`: github.com, then the hosts with an entry and
-/// those the built-in `gh` holds a sign-in for, by host.
+/// Answers `rho/forge/list`: github.com, then the hosts rho and the
+/// extensions that are on name, and the servers a program is signed in to, by
+/// host. Only `gh` names all of those itself: others show once rho was asked
+/// about them.
 pub(super) async fn list(
     machine: &Machine,
     caller: Caller,
@@ -26,7 +28,7 @@ pub(super) async fn list(
         origin,
         deadline,
     };
-    let trusted = machine.forges().trusted().await;
-    let forges = asked.list(&trusted).await;
+    let known = machine.forges().known().await;
+    let forges = asked.list(&known).await;
     Ok(ForgeListResponse::new(forges))
 }

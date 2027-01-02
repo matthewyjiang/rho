@@ -272,14 +272,6 @@ impl Interest {
         self.sessions.iter()
     }
 
-    /// `host`'s adapter said it goes by branch: every checkout kept to look
-    /// up by commit on it drops the commit ([`Checkout::go_by_branch`]).
-    pub(super) fn go_by_branch(&mut self, host: &str) {
-        for interest in self.sessions.values_mut() {
-            interest.checkout.go_by_branch(host);
-        }
-    }
-
     /// `session` was deleted.
     pub(super) fn forget(&mut self, session: &SessionId) {
         self.sessions.remove(session);

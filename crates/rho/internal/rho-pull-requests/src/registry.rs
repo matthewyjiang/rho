@@ -4,11 +4,13 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 use futures_util::future::BoxFuture;
 use rho_protocol::methods::ForgeSource;
+use tokio::time::Instant;
 
 use super::{
     forge::Forge,
@@ -16,56 +18,64 @@ use super::{
     gitlab::{GitLabForge, GITLAB},
     model::GITHUB,
     script::{
-        host::{HostScript, ScriptFile},
+        call::CallFailed,
+        host::{HostScript, ScriptFile, ANY_HOST},
         ScriptForge,
     },
 };
-use crate::forges::{ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig};
+use crate::forges::ForgeHost;
 use rho_host_process::user_login::UserLogin;
-
-/// Reads `[forges]` as `config.toml` has it now, or as it last had it while
-/// the file does not load.
-pub type ReadForges = Box<dyn Fn() -> BoxFuture<'static, ForgesConfig> + Send + Sync>;
 
 /// Reads the Git host scripts there are now. The first that names a host
 /// serves it.
 pub type ReadScripts = Box<dyn Fn() -> BoxFuture<'static, Vec<ScriptFile>> + Send + Sync>;
 
+/// How long a program's word that it is signed in to a server counts, or that
+/// it isn't. Asking takes 20 to 45 ms a program (tea 0.16, glab 1.141, gh
+/// 2.99, 2027-01-01).
+const SIGNED_IN_FOR: Duration = Duration::from_secs(60);
+
 /// The forge that serves each host, by one rule (`Self::serving`). Hosts
 /// are in lowercase, as `super::model::RepoId` holds them.
 ///
-/// Built-in hosts and the hosts with an entry in `[forges]` are trusted: a pull
+/// The hosts rho and the extensions that are on name are trusted: a pull
 /// request on one may be named from any workspace, and a branch whose
-/// `origin` is on one is looked up. Only the user's config and the extensions
-/// they turned on add hosts, never an agent, because a forge sends the host it
-/// reads the user's sign-in for it.
+/// `origin` is on one is looked up. Only the extensions the user turned on
+/// add hosts, never an agent, because a forge sends the host it reads the
+/// user's sign-in for it. A server that only a sign-in names is not trusted:
+/// it is read when someone asks for a pull request of a workspace whose
+/// `origin` is there.
 pub struct ForgeRegistry {
-    /// The built-in `gh`, for every host without an entry that it serves.
+    /// The built-in `gh`, for every host nothing else serves that it is
+    /// signed in to.
     gh: Arc<dyn Forge>,
     /// Providers trusted without configuration, shared by reads and machine calls.
     builtins: BTreeMap<String, Arc<dyn Forge>>,
-    /// Gives an adapter its environment.
+    /// Gives a script's programs their environment.
     login: Arc<UserLogin>,
-    /// Asked before every answer, so an edit applies at once.
-    config: Option<ReadForges>,
-    /// Asked too.
-    scripts: Option<ReadScripts>,
-    /// The entries, as last read: each keeps where its program was found.
-    entries: Mutex<Arc<Entries>>,
+    /// Asked before every answer, so turning one on or off applies at once.
+    read_scripts: Option<ReadScripts>,
+    /// The scripts, as last read.
+    scripts: Mutex<Arc<Scripts>>,
 }
 
-/// `[forges]` and the scripts that are on, with the forge of each host.
-#[derive(Default)]
-struct Entries {
-    config: ForgesConfig,
-    by_host: BTreeMap<String, Arc<dyn Forge>>,
-    scripts: Arc<Scripts>,
-}
-
+/// The scripts that are on, with the forge of each host.
 #[derive(Default)]
 struct Scripts {
     files: Vec<ScriptFile>,
     by_host: BTreeMap<String, (ForgeSource, Arc<dyn Forge>)>,
+    /// Those for every server their program is signed in to, the user's own
+    /// first.
+    for_signed_in: Vec<Arc<HostScript>>,
+    signed_in: Mutex<BTreeMap<String, SignedIn>>,
+}
+
+/// What the programs last said of one server.
+#[derive(Clone)]
+struct SignedIn {
+    at: Instant,
+    /// The forge of the first that is signed in to it.
+    forge: Option<Arc<dyn Forge>>,
 }
 
 /// The forge that serves one host.
@@ -76,11 +86,10 @@ pub struct Served {
 }
 
 impl ForgeRegistry {
-    /// The daemon's registry, with no entries until it is
-    /// [`Self::following`] the config. Its adapters run with what `login`
-    /// gives.
+    /// The daemon's registry, with no scripts until it has some
+    /// ([`Self::with_scripts`]). Their programs run with what `login` gives.
     pub fn for_daemon(login: Arc<UserLogin>) -> Self {
-        Self::new(Arc::new(GhCli::for_daemon(ForgeProgram::gh())), login)
+        Self::new(Arc::new(GhCli::for_daemon()), login)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -100,79 +109,82 @@ impl ForgeRegistry {
             gh,
             builtins,
             login,
-            config: None,
-            scripts: None,
-            entries: Mutex::default(),
+            read_scripts: None,
+            scripts: Mutex::default(),
         }
     }
 
-    /// The user's login, whose environment its adapters run with.
+    /// The user's login, whose environment programs run with.
     pub fn login(&self) -> &Arc<UserLogin> {
         &self.login
     }
 
-    /// This registry, with the entries `config` reads.
-    pub fn following(self, config: ReadForges) -> Self {
+    /// This registry, with the hosts of the scripts `read` gives.
+    pub fn with_scripts(self, read: ReadScripts) -> Self {
         Self {
-            config: Some(config),
+            read_scripts: Some(read),
             ..self
         }
     }
 
-    /// This registry, with the hosts of the scripts `scripts` reads.
-    pub fn with_scripts(self, scripts: ReadScripts) -> Self {
-        Self {
-            scripts: Some(scripts),
-            ..self
-        }
-    }
-
-    /// This registry with the entries the config has now, for one search that
-    /// asks of many repositories: each answer of `self` reads the config.
+    /// This registry with the scripts that are on now, for one search that
+    /// asks of many repositories: each answer of `self` reads the files.
     pub async fn as_of_now(&self) -> Self {
         Self {
             gh: Arc::clone(&self.gh),
             builtins: self.builtins.clone(),
             login: Arc::clone(&self.login),
-            config: None,
-            scripts: None,
-            entries: Mutex::new(self.entries().await),
+            read_scripts: None,
+            scripts: Mutex::new(self.scripts_now().await),
         }
     }
 
     /// The forge that serves `host`, in lowercase:
     ///
-    /// 1. its entry's;
-    /// 2. the script that connects it, the user's own before a built-in one;
-    /// 3. the built-in provider for github.com or gitlab.com;
-    /// 4. for any other host, the built-in `gh` while `signed_in` says it
-    ///    holds a sign-in for it. A caller asks the `gh` it would run, with
-    ///    the environment it would run it in;
+    /// 1. the script that names it, the user's own before a built-in one;
+    /// 2. the built-in provider for github.com or gitlab.com;
+    /// 3. a script for every server its program is signed in to, if it is to
+    ///    `host`, the user's own first;
+    /// 4. the built-in `gh` while `gh_signed_in` says it holds a sign-in for
+    ///    it. A caller asks the `gh` it would run, with the environment it
+    ///    would run it in;
     /// 5. otherwise none.
     ///
     /// # Errors
     ///
-    /// `signed_in`'s, when it couldn't tell.
+    /// When none serves it and a program couldn't tell.
     pub(crate) async fn serving<Asked, E>(
         &self,
         host: &str,
-        signed_in: impl FnOnce() -> Asked,
+        gh_signed_in: impl FnOnce() -> Asked,
     ) -> Result<Option<Served>, E>
     where
         Asked: Future<Output = Result<bool, E>>,
+        E: From<CallFailed>,
     {
-        let entries = self.entries().await;
-        if let Some(trusted) = self.trusted_among(&entries, host) {
+        let scripts = self.scripts_now().await;
+        if let Some(trusted) = self.trusted_among(&scripts, host) {
             return Ok(Some(trusted));
         }
-        // `gh` takes an empty host as its default one.
-        let named = ForgeHost::try_from(host.to_owned()).is_ok();
-        let signed_in = named && signed_in().await?;
-        Ok(signed_in.then(|| Served {
+        // A program takes an empty host as its default one.
+        if ForgeHost::try_from(host.to_owned()).is_err() {
+            return Ok(None);
+        }
+        let served = |forge| Served {
             host: host.to_owned(),
             source: ForgeSource::SignedIn,
-            forge: Arc::clone(&self.gh),
-        }))
+            forge,
+        };
+        let unsure = match scripts.signed_in_to(host, &self.login).await {
+            Ok(Some(forge)) => return Ok(Some(served(forge))),
+            Ok(None) => None,
+            Err(failed) => Some(failed),
+        };
+        match (gh_signed_in().await?, unsure) {
+            (true, _) => Ok(Some(served(Arc::clone(&self.gh)))),
+            (false, Some(failed)) => Err(failed.into()),
+            (false, None) => Ok(None),
+        }
     }
 
     /// The forge of `host` for a read, which the daemon makes in its own
@@ -187,8 +199,8 @@ impl ForgeRegistry {
     /// Why nothing can be done on `host`, which no forge serves, for people:
     /// with the way back if its built-in script is off.
     pub(crate) async fn unserved(&self, host: &str) -> String {
-        let entries = self.entries().await;
-        let mut off = entries.scripts.files.iter().filter(|file| !file.on);
+        let scripts = self.scripts_now().await;
+        let mut off = scripts.files.iter().filter(|file| !file.on);
         let found = off.find_map(|file| Some((file, file.connects(host)?)));
         match found {
             Some((file, name)) => {
@@ -199,14 +211,11 @@ impl ForgeRegistry {
         }
     }
 
-    /// The forge of `host` if it is trusted, given `entries`.
-    fn trusted_among(&self, entries: &Entries, host: &str) -> Option<Served> {
-        let (source, forge) = if let Some(forge) = entries.by_host.get(host) {
-            (ForgeSource::Config, forge)
-        } else if let Some((from, forge)) = entries.scripts.by_host.get(host) {
-            (*from, forge)
-        } else {
-            (ForgeSource::BuiltIn, self.builtins.get(host)?)
+    /// The forge of `host` if it is trusted, given `scripts`.
+    fn trusted_among(&self, scripts: &Scripts, host: &str) -> Option<Served> {
+        let (source, forge) = match scripts.by_host.get(host) {
+            Some((from, forge)) => (*from, forge),
+            None => (ForgeSource::BuiltIn, self.builtins.get(host)?),
         };
         Some(Served {
             host: host.to_owned(),
@@ -216,17 +225,32 @@ impl ForgeRegistry {
     }
 
     pub(super) async fn trusted_host(&self, host: &str) -> Option<Arc<dyn Forge>> {
-        let entries = self.entries().await;
-        self.trusted_among(&entries, host)
+        let scripts = self.scripts_now().await;
+        self.trusted_among(&scripts, host)
             .map(|served| served.forge)
     }
 
-    /// The adapter that serves `host`, a program or a script, if one does.
+    /// The forge of `host`, where a workspace's `origin` is: one that is
+    /// trusted, or a script whose program is signed in to it. It says how the
+    /// host names its repositories and pull requests.
+    pub(super) async fn of_origin(&self, host: &str) -> Option<Arc<dyn Forge>> {
+        let scripts = self.scripts_now().await;
+        if let Some(trusted) = self.trusted_among(&scripts, host) {
+            return Some(trusted.forge);
+        }
+        // A program that can't tell is asked again by the read.
+        scripts
+            .signed_in_to(host, &self.login)
+            .await
+            .unwrap_or_default()
+    }
+
+    /// The script that names `host`, if one does.
     pub(crate) async fn script(&self, host: &str) -> Option<Arc<ScriptForge>> {
         self.trusted_host(host).await?.script()
     }
 
-    /// Each host's adapter, by host.
+    /// The script of each trusted host that has one, by host.
     pub(crate) async fn scripts(&self) -> Vec<(String, Arc<ScriptForge>)> {
         self.trusted()
             .await
@@ -240,136 +264,152 @@ impl ForgeRegistry {
         self.trusted_host(host).await.is_some()
     }
 
-    /// The forges of the trusted hosts: built-ins and scripts, then those with
-    /// an entry, in order.
+    /// The forges of the trusted hosts, in order.
     pub async fn trusted(&self) -> Vec<Served> {
-        let entries = self.entries().await;
-        let scripts = entries.scripts.by_host.keys();
-        let first: BTreeSet<&String> = self.builtins.keys().chain(scripts).collect();
-        let others = entries.by_host.keys();
-        first
-            .iter()
-            .copied()
-            .chain(others.filter(|host| !first.contains(host)))
-            .filter_map(|host| self.trusted_among(&entries, host))
+        let scripts = self.scripts_now().await;
+        let hosts: BTreeSet<&String> = self.builtins.keys().chain(scripts.by_host.keys()).collect();
+        hosts
+            .into_iter()
+            .filter_map(|host| self.trusted_among(&scripts, host))
             .collect()
     }
 
-    /// The entries as the config has them now.
-    async fn entries(&self) -> Arc<Entries> {
-        let config = match &self.config {
-            Some(read) => Some(read().await),
-            None => None,
-        };
-        let scripts = match &self.scripts {
-            Some(read) => self.scripts_of(read().await).await,
-            None => None,
-        };
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(config) = config.filter(|config| *config != entries.config) {
-            *entries = Arc::new(entries.edited(config, &self.login));
-        }
-        if let Some(scripts) = scripts {
-            *entries = Arc::new(Entries {
-                config: entries.config.clone(),
-                by_host: entries.by_host.clone(),
-                scripts,
-            });
-        }
-        Arc::clone(&entries)
+    /// The trusted hosts' forges, and those of the servers rho was asked
+    /// about that a script's program was signed in to then. Programs name no
+    /// others without asking each server. Runs no program: each forge's own
+    /// status says whether the sign-in still holds.
+    pub async fn known(&self) -> Vec<Served> {
+        let scripts = self.scripts_now().await;
+        let mut known = self.trusted().await;
+        known.extend(scripts.signed_in().iter().filter_map(|(host, said)| {
+            Some(Served {
+                host: host.clone(),
+                source: ForgeSource::SignedIn,
+                forge: Arc::clone(said.forge.as_ref()?),
+            })
+        }));
+        known
     }
 
-    /// `files` ready to ask, unless they are the ones in use.
-    async fn scripts_of(&self, files: Vec<ScriptFile>) -> Option<Arc<Scripts>> {
+    /// The scripts that are on now.
+    async fn scripts_now(&self) -> Arc<Scripts> {
+        let files = match &self.read_scripts {
+            Some(read) => read().await,
+            None => return Arc::clone(&self.last_scripts()),
+        };
         {
-            let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-            if entries.scripts.files == files {
-                return None;
+            let last = self.last_scripts();
+            if last.files == files {
+                return Arc::clone(&last);
             }
         }
         let login = Arc::clone(&self.login);
         // Never on the main thread, whose stack is 1 MiB on Windows: a debug
         // build overflows that.
-        tokio::task::spawn_blocking(move || Arc::new(Scripts::read(files, &login)))
+        let read = tokio::task::spawn_blocking(move || Arc::new(Scripts::read(files, &login)));
+        let read = read
             .await
-            .inspect_err(|error| tracing::warn!(%error, "could not load Git host scripts"))
-            .ok()
+            .inspect_err(|error| tracing::warn!(%error, "could not load Git host scripts"));
+        let mut last = self.last_scripts();
+        if let Ok(read) = read {
+            *last = read;
+        }
+        Arc::clone(&last)
     }
 
-    /// This registry with an entry of `host` that `forge` reads.
+    fn last_scripts(&self) -> MutexGuard<'_, Arc<Scripts>> {
+        self.scripts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// This registry with `forge` for `host`, as a script has one.
     #[cfg(test)]
     fn with(self, host: &str, forge: Arc<dyn Forge>) -> Self {
-        let entries = Entries {
-            by_host: BTreeMap::from([(host.to_owned(), forge)]),
-            ..Entries::default()
+        let scripts = Scripts {
+            by_host: BTreeMap::from([(host.to_owned(), (ForgeSource::Extension, forge))]),
+            ..Scripts::default()
         };
         Self {
-            entries: Mutex::new(Arc::new(entries)),
+            scripts: Mutex::new(Arc::new(scripts)),
             ..self
-        }
-    }
-}
-
-impl Entries {
-    /// These, as `config` has them. An entry it doesn't change stays, with
-    /// what its adapter last said it claims, which must outlast an edit of
-    /// another while the adapter fails.
-    fn edited(&self, config: ForgesConfig, login: &Arc<UserLogin>) -> Self {
-        let by_host = config
-            .iter()
-            .map(|(host, entry)| {
-                let mut before = self.config.iter();
-                let same = before.any(|before| before == (host, entry));
-                if let Some(kept) = self.by_host.get(host).filter(|_| same) {
-                    return (host.to_owned(), kept.clone());
-                }
-                let entry: Arc<dyn Forge> = match entry.clone() {
-                    ForgeConfig::Gh(program) => Arc::new(GhCli::for_daemon(program)),
-                    ForgeConfig::Adapter(adapter) => {
-                        let mut forge =
-                            ScriptForge::new(host.to_owned(), adapter, Arc::clone(login));
-                        if let Some(before) =
-                            self.by_host.get(host).and_then(|old| old.clone().script())
-                        {
-                            forge = forge.replacing(&before);
-                        }
-                        Arc::new(forge)
-                    }
-                };
-                (host.to_owned(), entry)
-            })
-            .collect();
-        Self {
-            config,
-            by_host,
-            scripts: Arc::clone(&self.scripts),
         }
     }
 }
 
 impl Scripts {
     fn read(files: Vec<ScriptFile>, login: &Arc<UserLogin>) -> Self {
-        let mut by_host = BTreeMap::<String, (ForgeSource, Arc<dyn Forge>)>::new();
+        let mut read = Self::default();
         for file in files.iter().filter(|file| file.on) {
             // The extension list showed a wrong declaration before this.
             let hosts = HostScript::read(&file.name, &file.source)
                 .inspect_err(|error| tracing::warn!(%error, file = file.name, "could not load"))
                 .unwrap_or_default();
             for script in hosts {
-                by_host.entry(script.host.clone()).or_insert_with(|| {
-                    let forge = ScriptForge::scripted(script, Arc::clone(login));
+                if script.host == ANY_HOST {
+                    read.for_signed_in.push(script);
+                    continue;
+                }
+                read.by_host.entry(script.host.clone()).or_insert_with(|| {
+                    let forge = ScriptForge::new(script, Arc::clone(login));
                     (file.from, Arc::new(forge))
                 });
             }
         }
-        Self { files, by_host }
+        Self { files, ..read }
+    }
+
+    /// The forge of the first script whose program is signed in to `host`,
+    /// which none names. Nothing asks the host itself.
+    ///
+    /// # Errors
+    ///
+    /// When none is and one couldn't tell.
+    async fn signed_in_to(
+        &self,
+        host: &str,
+        login: &Arc<UserLogin>,
+    ) -> Result<Option<Arc<dyn Forge>>, CallFailed> {
+        if let Some(said) = self.signed_in().get(host) {
+            if said.at.elapsed() < SIGNED_IN_FOR {
+                return Ok(said.forge.clone());
+            }
+        }
+        let mut unsure = None;
+        let mut found: Option<Arc<dyn Forge>> = None;
+        for script in &self.for_signed_in {
+            let forge = ScriptForge::new(script.at(host), Arc::clone(login));
+            match forge.is_signed_in().await {
+                Ok(true) => {
+                    found = Some(Arc::new(forge));
+                    break;
+                }
+                Ok(false) => {}
+                Err(failed) => {
+                    unsure.get_or_insert(failed);
+                }
+            }
+        }
+        if let (None, Some(failed)) = (&found, unsure) {
+            return Err(failed);
+        }
+        let said = SignedIn {
+            at: Instant::now(),
+            forge: found.clone(),
+        };
+        self.signed_in().insert(host.to_owned(), said);
+        Ok(found)
+    }
+
+    fn signed_in(&self) -> MutexGuard<'_, BTreeMap<String, SignedIn>> {
+        self.signed_in
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 /// Why nothing can be done on `host`, which no forge serves, for people.
 pub(crate) fn no_forge(host: &str) -> String {
     format!(
-        "Nothing on this machine serves pull requests on {host}. If it is a GitHub Enterprise host, sign gh in to it with `gh auth login --hostname {host}`. For any other forge, add or turn on an extension for it."
+        "Nothing on this machine is signed in to {host}, so Rho can't read its pull requests. Sign in with `gh auth login --hostname {host}` for GitHub Enterprise or `tea login add` for Gitea and Forgejo. Any other Git host needs an extension."
     )
 }
 

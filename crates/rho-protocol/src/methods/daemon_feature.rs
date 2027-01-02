@@ -437,9 +437,8 @@ pub enum DaemonFeature {
     /// that takes it by this name until then.
     StoredMcpSecrets,
     /// It chooses the forge that serves a pull request's host: it serves
-    /// [`super::FORGE_LIST`] and [`super::FORGE_ACT`], gives
-    /// [`super::PullRequestDetail::actions`], and edits
-    /// [`super::ConfigTable::Forges`]. An earlier daemon answers the methods
+    /// [`super::FORGE_LIST`] and [`super::FORGE_ACT`], and gives
+    /// [`super::PullRequestDetail::actions`]. An earlier daemon answers the methods
     /// with [`crate::ErrorCode::MethodNotFound`], so a client that needs
     /// them asks for rho to be updated.
     ///

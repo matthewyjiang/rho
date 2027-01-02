@@ -28,7 +28,6 @@ use super::{
     model::{Batch, FetchPlan},
     script::call::{CallFailed, FailedAs},
 };
-use crate::forges::ForgeProgram;
 use rho_host_process::supervised_command::{supervised_output, supervised_status};
 use rho_other_agents::executable::{find_on, is_executable_file};
 
@@ -49,7 +48,7 @@ pub(crate) enum ReadError {
     NoForge(String),
     /// The host's adapter gave no answer.
     #[error(transparent)]
-    Script(CallFailed),
+    Script(#[from] CallFailed),
     /// Anything else: the network, the deadline, GitHub refusing the query.
     #[error("{0}")]
     Failed(String),
@@ -216,20 +215,12 @@ pub(crate) async fn holds_sign_in(mut gh: Command, host: &str) -> Result<bool, R
     }
 }
 
-/// Where [`GhCli`] gets its program.
-pub(crate) enum Sought<'a> {
-    /// From the path the user set; `None` when no program is there.
-    Set(Option<PathBuf>),
-    /// By looking for this name.
-    Named(&'a str),
-}
+/// GitHub's CLI, as a terminal finds it.
+const GH: &str = "gh";
 
 /// The production [`Forge`]: `gh api graphql` on the daemon's machine, as
 /// the account `gh` is signed in to for each host.
 pub(crate) struct GhCli {
-    pub(crate) program: ForgeProgram,
-    /// The user's home, which a [`ForgeProgram::InHome`] is in.
-    home: Option<PathBuf>,
     /// The `PATH` to look for `gh` on.
     path: Option<OsString>,
     /// The user's login shell, asked for `gh` when `path` lacks it: a daemon
@@ -248,13 +239,13 @@ pub(crate) struct GhCli {
 }
 
 impl GhCli {
-    /// The daemon's reader, running `program`: it looks for it in the daemon's own
+    /// The daemon's reader: it looks for `gh` in the daemon's own
     /// environment, asking the account's login shell, as the passwd
     /// database names it, when that environment names no `SHELL`. An
     /// auto-started daemon's never does (`daemon::spawn_env`). A `SHELL`
     /// it names wins: whoever started the daemon by hand chose it.
-    pub(crate) fn for_daemon(program: ForgeProgram) -> Self {
-        let cli = Self::new(program, |name| std::env::var_os(name));
+    pub(crate) fn for_daemon() -> Self {
+        let cli = Self::new(|name| std::env::var_os(name));
         #[cfg(unix)]
         let cli = if cli.shell.is_some() {
             cli
@@ -280,14 +271,11 @@ impl GhCli {
         self
     }
 
-    /// A reader that looks for `program` in the environment `var` reads, by
-    /// name: its `PATH`, `SHELL`, `HOME`, and the variables
+    /// A reader that looks for `gh` in the environment `var` reads: its `PATH`, `SHELL`, `HOME`, and the variables
     /// [`mise_shims_dir`] reads. An empty variable counts as unset.
-    pub(crate) fn new(program: ForgeProgram, var: impl Fn(&str) -> Option<OsString>) -> Self {
+    pub(crate) fn new(var: impl Fn(&str) -> Option<OsString>) -> Self {
         let var = |name: &str| var(name).filter(|value| !value.is_empty());
         Self {
-            program,
-            home: rho_other_agents::paths::home_dir_from_env(var),
             path: var("PATH"),
             shell: var("SHELL"),
             mise_shims: mise_shims_dir(&var),
@@ -296,23 +284,16 @@ impl GhCli {
         }
     }
 
-    /// Where its program is, and how it was found: where the user set it, or
-    /// for a name on the `PATH`, else where the login shell finds it, else
+    /// Where `gh` is, and how it was found: on the `PATH`, else where the login shell finds it, else
     /// among mise's shims. rho-ui finds its own `gh` the same way, and
     /// `rho/forge/status` says how.
     pub(crate) async fn find(&self) -> Option<(PathBuf, GhFoundBy)> {
-        let name = match self.sought() {
-            Sought::Set(set) => return set.map(|gh| (gh, GhFoundBy::Setting)),
-            Sought::Named(name) => name,
-        };
-        if let Some(gh) = self.on_path(name) {
+        if let Some(gh) = self.on_path() {
             return Some((gh, GhFoundBy::Path));
         }
         let shell = self.shell.as_ref();
         if let Some(shell) = shell.filter(|_| !self.shell_hung.load(Ordering::Relaxed)) {
-            match tokio::time::timeout(LOGIN_SHELL_DEADLINE, login_shell_finds(shell, name, None))
-                .await
-            {
+            match tokio::time::timeout(LOGIN_SHELL_DEADLINE, login_shell_finds(shell, None)).await {
                 Ok(Some(gh)) => return Some((gh, GhFoundBy::LoginShell)),
                 Ok(None) => {}
                 Err(_) => {
@@ -325,27 +306,17 @@ impl GhCli {
                 }
             }
         }
-        self.among_mise(name).map(|gh| (gh, GhFoundBy::Mise))
+        self.among_mise().map(|gh| (gh, GhFoundBy::Mise))
     }
 
-    /// The program at the path the user set, or the name to look for.
-    pub(crate) fn sought(&self) -> Sought<'_> {
-        let set = match &self.program {
-            ForgeProgram::Named(name) => return Sought::Named(name),
-            ForgeProgram::At(path) => Some(path.clone()),
-            ForgeProgram::InHome(rest) => self.home.as_ref().map(|home| home.join(rest)),
-        };
-        Sought::Set(set.filter(|gh| is_executable_file(gh)))
+    /// The `gh` on the `PATH`, [`Self::find`]'s first place.
+    pub(crate) fn on_path(&self) -> Option<PathBuf> {
+        find_on(GH, self.path.as_deref())
     }
 
-    /// The program `name` on the `PATH`, [`Self::find`]'s first place.
-    pub(crate) fn on_path(&self, name: &str) -> Option<PathBuf> {
-        find_on(name, self.path.as_deref())
-    }
-
-    /// The program `name` among mise's shims, [`Self::find`]'s last place.
-    pub(crate) fn among_mise(&self, name: &str) -> Option<PathBuf> {
-        let shim = self.mise_shims.as_ref()?.join(name);
+    /// The `gh` among mise's shims, [`Self::find`]'s last place.
+    pub(crate) fn among_mise(&self) -> Option<PathBuf> {
+        let shim = self.mise_shims.as_ref()?.join(GH);
         // Windows names a program without its extension.
         let shim = match shim.extension() {
             Some(_) => shim,
@@ -376,12 +347,9 @@ impl GhCli {
         Run: Future<Output = Result<T, ReadError>>,
     {
         let Some(gh) = self.program().await else {
-            return Err(ReadError::NotInstalled(match self.sought() {
-                Sought::Set(_) => format!("there is no program at {}", self.program),
-                Sought::Named(name) => format!(
-                    "{name} is not on the daemon's PATH, nor found by its login shell or among mise's shims"
-                ),
-            }));
+            return Err(ReadError::NotInstalled(format!(
+                "{GH} is not on the daemon's PATH, nor found by its login shell or among mise's shims"
+            )));
         };
         let answer = run(gh).await;
         if matches!(answer, Err(ReadError::NotInstalled(_))) {
@@ -483,16 +451,13 @@ fn default_mise_data(var: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> 
     Some(data_home.join("mise"))
 }
 
-/// Where the login shell `shell` finds `name`, a
-/// [`ForgeProgram::Named`]'s: its last line, after whatever
-/// its login files print, if that is an absolute path to a program (an
+/// Where the login shell `shell` finds `gh`: its last line, after whatever its login files print, if that is an absolute path to a program (an
 /// alias or function prints something else). Unix only, as `$SHELL` is. It
 /// runs with `environment`, or the daemon's own when `None`, in a process
 /// tree of its own, killed once it ends or the caller stops waiting, so
 /// nothing its login files start outlives it.
 pub(crate) async fn login_shell_finds(
     shell: &OsStr,
-    name: &str,
     environment: Option<&ClientEnvironment>,
 ) -> Option<PathBuf> {
     if cfg!(windows) {
@@ -504,7 +469,7 @@ pub(crate) async fn login_shell_finds(
     }
     command
         .args(["-l", "-c"])
-        .arg(format!("command -v {name}"))
+        .arg(format!("command -v {GH}"))
         .stdin(Stdio::null())
         .kill_on_drop(true);
     let output = supervised_output(&mut command).await.ok()?;

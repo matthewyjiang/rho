@@ -1,10 +1,10 @@
-//! `rho forge check`: runs an adapter as the daemon would and holds each
+//! `rho forge check`: asks a Git host extension as the daemon would and holds each
 //! answer against the format, for the person who writes it. It asks what the
 //! daemon asks, apart from `act`, which would change the pull request.
 
 mod format;
 
-use std::{collections::BTreeMap, fmt, path::Path, sync::Arc, time::Instant};
+use std::{fmt, path::Path, sync::Arc, time::Instant};
 
 use anyhow::{anyhow, bail, Context as _};
 use rho_protocol::{
@@ -32,8 +32,6 @@ use rho_pull_requests::{
     },
     url_on_adapter, ForgeRegistry, PrId,
 };
-use rho_pull_requests::{AdapterConfig, ForgeConfig, ForgeHost, ForgesConfig};
-use rho_sessions::app::read_config_file;
 use rho_sessions::app::shutdown_signal::{ShutdownSignals, TerminalClosed};
 
 /// A branch no repository has, whose lookup must answer `null`.
@@ -47,39 +45,20 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
     let ForgeCommand::Check {
         pull_request,
         host,
-        env,
-        command,
+        file,
     } = command;
     let host = match host {
         Some(host) => host.to_ascii_lowercase(),
         None => web_host(pull_request).ok_or_else(|| {
-            anyhow!("{pull_request} is not a URL, so it doesn't say which host the adapter is for; name it with --host")
+            anyhow!("{pull_request} is not a URL, so it doesn't say which host it is on; name it with --host")
         })?,
     };
-    let forges = read_config_file()
-        .context("could not read config.toml")?
-        .forges;
     let login = Arc::new(UserLogin::of_this_account(
         rho_sessions::caller_context::SESSION_NAMES,
     ));
     let rho_home = rho_other_agents::paths::rho_dir()?;
-    let others = other_hosts(&host, forges.clone(), &rho_home, &login).await?;
-    let source = match command.as_slice() {
-        [file] if file.ends_with(".star") => Source::script(script(file, &host)?, login),
-        _ => {
-            let mut variables = configured_variables(&forges, &host);
-            for variable in env {
-                let (name, source) = variable.split_once('=').unwrap_or((variable, variable));
-                variables.insert(name.to_owned(), source.to_owned());
-            }
-            let config =
-                AdapterConfig::new(command.clone(), variables).map_err(anyhow::Error::msg)?;
-            let entry_host = ForgeHost::try_from(host.clone()).map_err(anyhow::Error::msg)?;
-            let entry = ForgeConfig::Adapter(config.clone());
-            entry.may_serve(&entry_host).map_err(anyhow::Error::msg)?;
-            Source::program(host, config, login)
-        }
-    };
+    let others = other_hosts(&host, &rho_home, &login).await?;
+    let source = Source::new(script(file, &host)?, login);
     // The adapter has a session of its own, which none of these reach:
     // dropping the check kills it.
     let (mut stops, mut closed) = (ShutdownSignals::install()?, TerminalClosed::install()?);
@@ -91,25 +70,21 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
     print!("{}", escape_controls(&report.to_string(), LineBreaks::Keep));
     match report.wrong() {
         0 => Ok(()),
-        1 => bail!("the adapter has 1 problem"),
-        wrong => bail!("the adapter has {wrong} problems"),
+        1 => bail!("the extension has 1 problem"),
+        wrong => bail!("the extension has {wrong} problems"),
     }
 }
 
 /// The hosts another forge than the one of `host` serves, as the daemon has
-/// them with `forges` and the extensions that are on in `rho_home`.
+/// them with the extensions that are on in `rho_home`.
 async fn other_hosts(
     host: &str,
-    forges: ForgesConfig,
     rho_home: &Path,
     login: &Arc<UserLogin>,
 ) -> anyhow::Result<Vec<String>> {
     let scripts = rho_sessions::extensions::host_scripts(rho_home)
         .context("could not read the Git host extensions")?;
     let trusted = ForgeRegistry::for_daemon(Arc::clone(login))
-        .following(Box::new(move || {
-            Box::pin(std::future::ready(forges.clone()))
-        }))
         .with_scripts(Box::new(move || {
             Box::pin(std::future::ready(scripts.clone()))
         }))
@@ -123,21 +98,11 @@ async fn other_hosts(
 }
 
 /// What the script `file` says of `host`.
-fn script(file: &str, host: &str) -> anyhow::Result<Arc<HostScript>> {
-    let scripts = rho_sessions::extensions::host_script(file.as_ref())
-        .with_context(|| format!("could not read {file}"))?;
-    scripts
-        .into_iter()
-        .find(|script| script.host == host)
-        .ok_or_else(|| anyhow!("{file} does not list {host} in git_hosts"))
-}
-
-/// The variables the entry of `host` in config.toml gives its adapter.
-fn configured_variables(forges: &ForgesConfig, host: &str) -> BTreeMap<String, String> {
-    match forges.iter().find(|(named, _)| *named == host) {
-        Some((_, ForgeConfig::Adapter(adapter))) => adapter.env_from_env.clone(),
-        Some((_, ForgeConfig::Gh(_))) | None => BTreeMap::new(),
-    }
+fn script(file: &Path, host: &str) -> anyhow::Result<Arc<HostScript>> {
+    let scripts = rho_sessions::extensions::host_script(file)
+        .with_context(|| format!("could not read {}", file.display()))?;
+    HostScript::covering(&scripts, host)
+        .ok_or_else(|| anyhow!("{} does not list {host} in git_hosts", file.display()))
 }
 
 /// What a check found, call by call.
@@ -189,7 +154,7 @@ impl fmt::Display for Report {
         if self.unresolved {
             writeln!(
                 formatter,
-                "resolve was not run: the adapter doesn't claim the pull request as you gave it."
+                "resolve was not run: the extension doesn't claim the pull request as you gave it."
             )?;
         }
         if self.acts {
@@ -212,7 +177,7 @@ async fn check(adapter: &Source, reference: &str, others: &[String]) -> Report {
         Err(failed) => {
             report.calls.push(Call {
                 name: "program".to_owned(),
-                said: adapter.named().to_string(),
+                said: adapter.script().program().to_owned(),
                 findings: wrong(failed.message),
             });
             return report;
@@ -284,7 +249,7 @@ impl Check<'_> {
                 name: "pull request".to_owned(),
                 said: reference.to_owned(),
                 findings: wrong(format!(
-                    "{host} is already handled by another forge, so rho never passes links there to this adapter"
+                    "{host} is already handled by another forge, so rho never passes links there to this extension"
                 )),
             });
             return None;

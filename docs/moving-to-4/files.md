@@ -50,3 +50,15 @@ For people who wrote extensions, plugins, hooks or config files by hand. Plugins
 **What changed:** An extension's `name` is limited to 64 characters and cannot contain control or invisible characters. Rho skips extensions that break this rule.
 
 **What to do:** Shorten or clean the `name`, then run `rho extensions enable` with its file name to approve the edited file.
+
+## Git hosts
+
+**What changed:** `[forges]` in `config.toml` no longer does anything, and Rho no longer runs standalone adapter programs. Rho warns about the table on startup. It stays in the file, so Rho 3.46 still works.
+
+**What to do:** Delete each entry after one of these steps:
+
+- **GitHub Enterprise (`gh = ...`):** Sign in with `gh auth login --hostname HOST`. Rho finds `gh` on your `PATH`.
+- **Your own Gitea or Forgejo server:** Sign in with `tea login add`. You no longer need your adapter if [what Rho reads](/configuration#git-hosts) is enough.
+- **Any other adapter (`command = ...`):** Keep the program and copy [the wrapper script](/integrations/forge-adapters#ask-a-program) to `~/.rho/extensions`. Fill in the host, the program and what its `describe` prints. Check it with `rho forge check`, then turn it on in `/extensions`.
+
+Previously, Rho checked every branch on hosts listed in `[forges]` automatically. For servers it knows only through a CLI sign-in, Rho waits until you ask for a pull request there.

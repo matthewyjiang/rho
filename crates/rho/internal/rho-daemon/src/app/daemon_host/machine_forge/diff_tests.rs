@@ -15,7 +15,8 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use super::*;
-use crate::app::daemon_host::{machine_forge::tests::with_config, machine_test_support::*};
+use crate::app::daemon_host::machine_test_support::*;
+use rho_pull_requests::test_script::asking;
 use rho_tui_pty::{process_is_running, write_program};
 
 const HEAD: &str = "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c";
@@ -394,27 +395,20 @@ async fn an_adapter_reads_the_changes_when_it_can() {
             r#"#!/bin/sh
 cd '{}'
 case "$1 $2" in
-"without describe") echo '{{"protocol":1,"name":"Fake"}}' ;;
-*describe) echo '{{"protocol":1,"name":"Fake","verbs":["diff"]}}' ;;
 *) cat > "$1.asked"; cat "$1" ;;
 esac
 "#,
             dir.path().display()
         ),
     );
-    let config: String = ["right", "few", "odd", "without"]
-        .map(|name| {
-            format!(
-                "\"{name}.example.com\".command = [\"{}\", \"{name}\"]\n",
-                adapter.display()
-            )
-        })
-        .concat();
     let home = dir.path().to_str().unwrap();
-    let machine = with_config(
-        machine_in(&[("HOME", home), ("PATH", "/usr/bin:/bin")]),
-        &config,
-    );
+    let path = format!("{home}:/usr/bin:/bin");
+    let files = ["right", "few", "odd", "without"].map(|name| {
+        let verbs: &[&str] = if name == "without" { &[] } else { &["diff"] };
+        let host = format!("{name}.example.com");
+        asking(&["adapter", name], &host, &json!({"verbs": verbs}))
+    });
+    let machine = machine_in(&[("HOME", home), ("PATH", &path)]).with_git_hosts(files.into());
 
     let limit = one.len() as u64;
     assert_eq!(

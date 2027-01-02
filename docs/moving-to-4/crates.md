@@ -19,6 +19,8 @@ Nothing breaks.
 | `workspace` in `rho/extensions/list`, `setEnabled` and `setSetting` | Nothing. Extensions belong to the user, not to a project. |
 | `origin` in the `add` action of `rho/extensions/prepare` | Nothing. Rho always adds to `~/.rho/extensions`. |
 | `project` in `rho/extensions/list` responses | Nothing |
+| The `forges` table in `rho/config/table/get` and `set` | Nothing. Extensions connect Git hosts. |
+| `config` as the `source` of a host in `rho/forge/list` | `extension`, `built_in` or `signed_in` |
 | `child_threads` in session setup | Nothing. The daemon always runs subagents. |
 
 `rho/provider/list` now needs the `answer` capability.

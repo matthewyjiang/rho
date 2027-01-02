@@ -2,25 +2,36 @@ extension(
     name = "Gitea and Codeberg",
     version = "0.1.0",
     api = "experimental-1",
-    description = "Show pull requests from codeberg.org and gitea.com",
+    description = "Show pull requests from Codeberg, Gitea and Forgejo",
     runs = ["tea"],
     git_hosts = {
         "codeberg.org": {"name": "Forgejo", "page": "/{owner}/{repo}/pulls/{number}"},
         "gitea.com": {"name": "Gitea", "page": "/{owner}/{repo}/pulls/{number}"},
+        "*": {"name": "Gitea", "page": "/{owner}/{repo}/pulls/{number}"},
     },
 )
 
-# tea has one saved login per server. Name it, so that its default can't answer.
-def login(host):
+def logins():
     listed = run(["tea", "login", "list", "--output", "json"])
     if listed.code != 0:
         failed("Couldn't list tea accounts. Check `tea login list` where Rho runs.")
-    logins = json.decode(listed.out)
-    server = "https://" + host
-    names = [l["name"] for l in logins if l["url"].rstrip("/").lower() == server]
+    return json.decode(listed.out)
+
+# The host in a server's address, without its port and folder.
+def host_of(url):
+    return url.split("://")[-1].split("/")[0].split(":")[0].lower()
+
+# Is tea signed in to this server? Its own list says so, without asking the server.
+def signed_in(host):
+    return any([host_of(l["url"]) == host for l in logins()])
+
+# tea has one saved login per server. Name it, so that its default can't answer.
+def login(host):
+    saved = logins()
+    names = [l["name"] for l in saved if host_of(l["url"]) == host]
     if not names:
-        signed_out("Run `tea login add` for %s where Rho runs." % server)
-    same = [l for l in logins if l["name"].lower() == names[0].lower()]
+        signed_out("Run `tea login add` for https://%s where Rho runs." % host)
+    same = [l for l in saved if l["name"].lower() == names[0].lower()]
     if len(names) > 1 or len(same) > 1 or not names[0].strip() or names[0].startswith("-"):
         failed("More than one tea login matches %s. Check `tea login list`." % host)
     return names[0]

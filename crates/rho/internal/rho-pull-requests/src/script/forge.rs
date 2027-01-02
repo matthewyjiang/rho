@@ -5,16 +5,16 @@ use std::{
     future::Future,
     path::PathBuf,
     pin::Pin,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
 use futures_util::{stream::FuturesUnordered, StreamExt as _};
 use rho_protocol::{
     forge_adapter::{
-        read_acted, read_branch, read_description, read_detail, read_diff, read_resolved,
-        read_status, read_summary, ActRequest, Action, BranchRequest, CommitId, HostRequest,
-        MergeMethod, PullRequestRequest, Repo, ResolveRequest, Status, Summary,
+        read_acted, read_branch, read_detail, read_diff, read_resolved, read_status, read_summary,
+        ActRequest, Action, BranchRequest, CommitId, HostRequest, MergeMethod, PullRequestRequest,
+        Repo, ResolveRequest, Status, Summary,
     },
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
 };
@@ -27,12 +27,9 @@ use super::{
     host::HostScript,
 };
 use crate::{
-    due::Reading,
     forge::{Forge, ForgeListing},
-    forges::{AdapterConfig, ForgeProgram},
     gh::ReadError,
     gh_query,
-    interest::SHOWN_POLL,
     model::{Batch, BranchId, FetchPlan, Found, Head, PrDetail, PrId, PrState, PrSummary, RepoId},
     patch::Changes,
 };
@@ -56,46 +53,16 @@ pub(super) const CALLS_AT_ONCE: usize = 8;
 /// unreachable forge 30 s.
 pub(crate) const SLOW_FAILURE: Duration = Duration::from_secs(5);
 
-/// How long rho believes what an adapter's `describe` said. Listing the
-/// forges asks it anew, and so does an edit of its entry.
-pub(super) const DESCRIBED_FOR: Duration = Duration::from_secs(10 * 60);
-
-/// How long a failed `describe` answers for the next references. Chosen: the
-/// time between reads of a pull request on screen, so an adapter that works
-/// again claims its references about when its pull requests show again.
-const FAILED_FOR: Duration = SHOWN_POLL;
-
-/// The forge of a host whose entry has a `command`: it runs that adapter
-/// once for each branch, summary and detail a read asks.
+/// The forge of a host a script connects: it asks the script once for each
+/// branch, summary and detail a read asks.
 pub(crate) struct ScriptForge {
     source: Source,
-    described: Mutex<Described>,
-    /// See [`Self::went_by_commit`].
-    went_by_commit: Option<bool>,
-}
-
-/// What `describe` last did, and when.
-#[derive(Default)]
-struct Described {
-    /// Its last answer.
-    last: Option<(Instant, Arc<Offers>)>,
-    /// Why a reference got no answer since then.
-    failed: Option<(Instant, CallFailed)>,
-}
-
-/// Whether an adapter claims a reference.
-pub(crate) enum Claim {
-    Yes,
-    No,
-    /// It has never said what it claims, and this is why it didn't now.
-    Unsaid(CallFailed),
 }
 
 /// How an adapter is, for `rho/forge/list`.
 pub(crate) struct Look {
     /// Where its program is, once found.
     pub(crate) program: Option<PathBuf>,
-    pub(crate) offers: Option<Arc<Offers>>,
     /// What `status` said; `None` from an adapter without one.
     pub(crate) status: Result<Option<Status>, CallFailed>,
 }
@@ -116,85 +83,55 @@ enum Answered {
 }
 
 impl ScriptForge {
-    /// The adapter `config` names, for `host`, run with what `login` gives.
-    pub(crate) fn new(host: String, config: AdapterConfig, login: Arc<UserLogin>) -> Self {
+    /// The forge `script` connects, run with what `login` gives.
+    pub(crate) fn new(script: Arc<HostScript>, login: Arc<UserLogin>) -> Self {
         Self {
-            source: Source::program(host, config, login),
-            described: Mutex::default(),
-            went_by_commit: None,
+            source: Source::new(script, login),
         }
     }
 
-    /// The forge `script` connects. What it can do is in its file, so nothing
-    /// needs to run to know it.
-    pub(crate) fn scripted(script: Arc<HostScript>, login: Arc<UserLogin>) -> Self {
-        let offers = Arc::clone(&script.offers);
-        Self {
-            source: Source::script(script, login),
-            described: Mutex::new(Described {
-                last: Some((Instant::now(), offers)),
-                failed: None,
-            }),
-            went_by_commit: None,
-        }
+    /// The program it can't do without, by name.
+    pub(crate) fn program(&self) -> &str {
+        self.source.script().program()
     }
 
-    /// This one, in place of `before`, whose host's entry was edited
-    /// ([`Self::went_by_commit`]).
-    pub(crate) fn replacing(self, before: &Self) -> Self {
-        Self {
-            went_by_commit: before.goes_by_commit().or(before.went_by_commit),
-            ..self
-        }
+    /// What its file says it can do.
+    pub(crate) fn offers(&self) -> &Offers {
+        &self.source.script().offers
     }
 
-    /// How a tick reads its pull requests.
-    pub(crate) fn reading(&self) -> Reading {
-        match self.source.as_script() {
-            Some(_) => Reading::Together,
-            None => Reading::OneByOne,
-        }
-    }
-
-    /// The program as the entry names it.
-    pub(crate) fn named(&self) -> &ForgeProgram {
-        self.source.named()
-    }
-
-    /// How it is now: asks `describe`, whatever it said before, and
-    /// `status` when it has one. A script's program is looked for only where
-    /// `listing` says: most people have none of those the built-in ones run,
-    /// and each would ask the login shell anew.
-    pub(crate) async fn look(&self, listing: &ForgeListing<'_>) -> Look {
-        let ready = match self.source.as_script() {
-            Some(_) => self.source.ready_with(listing.environment, listing.origin),
-            None => self.source.ready().await,
+    /// Whether its program is signed in to its host, as the script says
+    /// without asking the host. A program that isn't there is not, and the
+    /// login shell isn't asked for it anew: most people lack some of those
+    /// the built-in scripts run.
+    pub(crate) async fn is_signed_in(&self) -> Result<bool, CallFailed> {
+        let ready = match self.source.ready_as_is().await {
+            Ok(ready) => ready,
+            Err(CallFailed {
+                kind: FailedAs::NoProgram | FailedAs::NoVariable,
+                ..
+            }) => return Ok(false),
+            Err(failed) => return Err(failed),
         };
-        let ready = match ready {
+        let answer = ready.answer(Verb::SignedIn, &self.source.host()).await?;
+        serde_json::from_slice(&answer)
+            .map_err(|_| CallFailed::bad_answer(Verb::SignedIn, "expected True or False"))
+    }
+
+    /// How it is now: asks `status` when it has one. Its program is looked
+    /// for only where `listing` says: most people have none of those the
+    /// built-in scripts run, and each would ask the login shell anew.
+    pub(crate) async fn look(&self, listing: &ForgeListing<'_>) -> Look {
+        let ready = match self.source.ready_with(listing.environment, listing.origin) {
             Ok(ready) => ready,
             Err(failed) => {
                 return Look {
                     program: None,
-                    offers: self
-                        .source
-                        .as_script()
-                        .map(|script| Arc::clone(&script.offers)),
                     status: Err(failed),
                 }
             }
         };
-        let program = Some(ready.program.clone());
-        let offers = match self.describe(&ready).await {
-            Ok(offers) => offers,
-            Err(failed) => {
-                return Look {
-                    program,
-                    offers: None,
-                    status: Err(failed),
-                }
-            }
-        };
-        let status = if offers.status {
+        let status = if self.offers().status {
             let request = HostRequest::new(self.source.host());
             let asked = ready.ask(Verb::Status, "", &request, read_status);
             asked.await.map(Some)
@@ -202,8 +139,7 @@ impl ScriptForge {
             Ok(None)
         };
         Look {
-            program,
-            offers: Some(offers),
+            program: Some(ready.program),
             status,
         }
     }
@@ -225,7 +161,7 @@ impl ScriptForge {
     ) -> Result<(), CallFailed> {
         let refused = |why: String| Err(CallFailed::new(FailedAs::Failed, why));
         let ready = self.source.ready().await?;
-        let offers = self.offers(&ready).await?;
+        let offers = self.offers();
         let (kind, action) = match action {
             ForgePullRequestAction::Comment { body } => {
                 (PullRequestActionKind::Comment, Action::comment(body))
@@ -249,7 +185,7 @@ impl ScriptForge {
             ForgePullRequestAction::Custom { id, head_oid } => {
                 let Some(offered) = offers.custom(&id) else {
                     return refused(format!(
-                        "The forge adapter for {} doesn't offer that action.",
+                        "The extension for {} doesn't offer that action.",
                         self.source.host()
                     ));
                 };
@@ -275,7 +211,7 @@ impl ScriptForge {
         };
         if !offers.actions.contains(&kind) {
             return refused(format!(
-                "The forge adapter for {} doesn't do that to pull requests.",
+                "The extension for {} doesn't do that to pull requests.",
                 self.source.host()
             ));
         }
@@ -283,7 +219,7 @@ impl ScriptForge {
         // several repositories is acted on at the head of each.
         let fresh = match &action {
             Action::Merge { head_oid, .. } => {
-                let (summary, fresh) = self.fresh(&ready, pr, &offers).await?;
+                let (summary, fresh) = self.fresh(&ready, pr, offers).await?;
                 may_merge(&summary, head_oid.as_str(), seen.as_deref()).or_else(refused)?;
                 Some(fresh)
             }
@@ -292,7 +228,7 @@ impl ScriptForge {
                 head_oid: Some(head_oid),
                 ..
             } => {
-                let (summary, fresh) = self.fresh(&ready, pr, &offers).await?;
+                let (summary, fresh) = self.fresh(&ready, pr, offers).await?;
                 let offered = offers.custom(id.as_str());
                 if !offered.is_some_and(|offered| custom::allows(offered, summary.state)) {
                     return refused(format!(
@@ -326,7 +262,7 @@ impl ScriptForge {
     /// has no `diff`.
     pub(crate) async fn diff(&self, pr: &PrId, limit: u64) -> Result<Option<Changes>, CallFailed> {
         let ready = self.source.ready().await?;
-        if !self.offers(&ready).await?.diff {
+        if !self.offers().diff {
             return Ok(None);
         }
         let answer = ready
@@ -338,63 +274,14 @@ impl ScriptForge {
     }
 
     /// Whether `reference` is one of its forge's links or ids, which only
-    /// its `resolve` reads. While it doesn't answer `describe`, what it last
-    /// said still holds.
-    pub(crate) async fn claims(&self, reference: &str) -> Claim {
-        let offers = match self.offers_or_recent_failure().await {
-            Ok(offers) => offers,
-            Err(failed) => match self.described().last.clone() {
-                Some((_, offers)) => offers,
-                None => return Claim::Unsaid(failed),
-            },
-        };
-        if offers.links.claims(reference) {
-            Claim::Yes
-        } else {
-            Claim::No
-        }
+    /// its `resolve` reads.
+    pub(crate) fn claims(&self, reference: &str) -> bool {
+        self.offers().links.claims(reference)
     }
 
-    /// Whether a checkout is looked up with its commit ([`Head::Commit`]),
-    /// as what `describe` last said, however long ago; `None` when it has
-    /// said nothing yet. It never runs the adapter.
-    pub(crate) fn goes_by_commit(&self) -> Option<bool> {
-        let described = self.described();
-        let (_, offers) = described.last.as_ref()?;
-        Some(offers.by_commit)
-    }
-
-    /// [`Self::goes_by_commit`] of the entry this one replaced. Until this
-    /// one describes itself, a branch is looked up as it was, so what its
-    /// lookup found stays on screen.
-    pub(crate) fn went_by_commit(&self) -> Option<bool> {
-        self.went_by_commit
-    }
-
-    /// [`Self::goes_by_commit`] for a read, which waits for `describe` when
-    /// it has said nothing yet, or not for [`DESCRIBED_FOR`].
-    pub(crate) async fn learn_goes_by_commit(&self) -> Result<bool, CallFailed> {
-        let offers = self.offers(&self.source.ready().await?).await?;
-        Ok(offers.by_commit)
-    }
-
-    /// [`Self::offers`], or why it failed when that is less than
-    /// [`FAILED_FOR`] ago: an adapter that hangs doesn't hold up each
-    /// reference anew.
-    async fn offers_or_recent_failure(&self) -> Result<Arc<Offers>, CallFailed> {
-        if let Some(script) = self.source.as_script() {
-            return Ok(Arc::clone(&script.offers));
-        }
-        if let Some((at, failed)) = &self.described().failed {
-            if at.elapsed() < FAILED_FOR {
-                return Err(failed.clone());
-            }
-        }
-        let asked = async { self.offers(&self.source.ready().await?).await }.await;
-        if let Err(failed) = &asked {
-            self.described().failed = Some((Instant::now(), failed.clone()));
-        }
-        asked
+    /// Whether a checkout is looked up with its commit ([`Head::Commit`]).
+    pub(crate) fn goes_by_commit(&self) -> bool {
+        self.offers().by_commit
     }
 
     /// The pull request `reference`, which it claims, names as `resolve`
@@ -411,39 +298,6 @@ impl ScriptForge {
             .map(|answer| answer::resolved(host, answer))
             .transpose()
             .map_err(|why| CallFailed::bad_answer(Verb::Resolve, why))
-    }
-
-    /// What it said it can do, asked again once that is
-    /// [`DESCRIBED_FOR`] old.
-    async fn offers(&self, ready: &Ready<'_>) -> Result<Arc<Offers>, CallFailed> {
-        let kept = self.described().last.clone();
-        match kept {
-            Some((at, offers))
-                if at.elapsed() < DESCRIBED_FOR || self.source.as_script().is_some() =>
-            {
-                Ok(offers)
-            }
-            Some(_) | None => self.describe(ready).await,
-        }
-    }
-
-    async fn describe(&self, ready: &Ready<'_>) -> Result<Arc<Offers>, CallFailed> {
-        let request = HostRequest::new(self.source.host());
-        let asked = ready.ask(Verb::Describe, "", &request, read_description);
-        let offers = Offers::try_from(asked.await?)
-            .map_err(|why| CallFailed::bad_answer(Verb::Describe, why))?;
-        let offers = Arc::new(offers);
-        *self.described() = Described {
-            last: Some((Instant::now(), Arc::clone(&offers))),
-            failed: None,
-        };
-        Ok(offers)
-    }
-
-    fn described(&self) -> MutexGuard<'_, Described> {
-        self.described
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn summary(
@@ -512,8 +366,11 @@ impl ScriptForge {
         let about = format!("{}/{} {head}", in_repo.owner, in_repo.name);
         let request = match head {
             Head::Branch(branch) => BranchRequest::new(host, repo(in_repo), branch),
-            // Only when it was asked `describe` anew since this read was
-            // planned. The next lookup asks by branch alone.
+            // Its file was edited since the checkout was read.
+            Head::Commit {
+                branch: Some(branch),
+                ..
+            } if !offers.by_commit => BranchRequest::new(host, repo(in_repo), branch),
             Head::Commit { .. } if !offers.by_commit => return Ok(Found::None),
             Head::Commit { oid, branch } => {
                 let oid = CommitId::try_from(oid.clone())
@@ -563,7 +420,7 @@ impl ScriptForge {
     /// the host's reads for up to a minute per [`CALLS_AT_ONCE`] of them.
     async fn read_plan(&self, plan: &FetchPlan) -> Result<Batch, CallFailed> {
         let ready = &self.source.ready().await?;
-        let offers = &*self.offers(ready).await?;
+        let offers = self.offers();
         let branches = plan.branches.iter().map(Ask::Branch);
         let links = plan.links.iter().map(Ask::Summary);
         let details = plan.details.iter().map(Ask::Detail);
@@ -703,7 +560,7 @@ impl<'a> Ask<'a> {
 
     fn given_up(self) -> Answered {
         let failed = || {
-            let why = "The adapter's last calls all failed slowly, so rho didn't make this one.";
+            let why = "The extension's last calls all failed slowly, so rho didn't make this one.";
             CallFailed::new(FailedAs::TimedOut, why)
         };
         match self {
@@ -748,11 +605,7 @@ impl Forge for ScriptForge {
         origin: Option<&RepoId>,
     ) -> Result<super::super::target::Named, &'static str> {
         let mut named = super::super::target::adapter_reference(text, origin)?;
-        if let Some(page) = self
-            .source
-            .as_script()
-            .and_then(|script| script.page(&named.pr))
-        {
+        if let Some(page) = self.source.script().page(&named.pr) {
             named.url = page;
         }
         Ok(named)
@@ -778,8 +631,7 @@ impl Forge for ScriptForge {
         Box::pin(async move { self.read_plan(plan).await.map_err(ReadError::Script) })
     }
 
-    /// Never asked: only a host without an entry is served by who holds a
-    /// sign-in for it.
+    /// Never asked: [`Self::is_signed_in`] says it before this serves a host.
     fn signed_in<'a>(
         &'a self,
         _host: &'a str,

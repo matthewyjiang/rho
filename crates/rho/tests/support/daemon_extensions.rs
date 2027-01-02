@@ -243,7 +243,7 @@ async fn a_built_in_host_goes_off_and_on_at_once() {
     assert_eq!(entry.origin, ExtensionOrigin::BuiltIn);
     assert_eq!(
         entry.definition.as_ref().unwrap().git_hosts,
-        ["codeberg.org", "gitea.com"]
+        ["codeberg.org", "gitea.com", "*"]
     );
     assert!(!codeberg().await);
 

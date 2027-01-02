@@ -229,8 +229,6 @@ use open::OpenedSession;
 pub(super) use open::{session_environment, Workspace};
 use open_failed::open_failed;
 pub(super) use prompt_keys::KeyDigest;
-#[cfg(test)]
-pub(super) use pull_requests::read_scripts;
 pub(super) use queue::Asker;
 use queued::Queued;
 use reopen::FirstTurn;
@@ -754,7 +752,6 @@ impl Sessions {
         let browsers = browser::service(rho_home, &settings);
         let forges = forges
             .into()
-            .following(pull_requests::read_forges(&settings))
             .with_scripts(pull_requests::read_scripts(rho_home));
         let login = Arc::clone(forges.login());
         Arc::new_cyclic(|myself| Self {

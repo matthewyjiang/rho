@@ -83,14 +83,6 @@ connection = "api" # api or mcp; missing API credentials do not switch transport
 # base_url = "https://api.github.com"
 # auth = { type = "bearer", token_env = "GITHUB_TOKEN" }
 
-# Pull requests on a GitHub Enterprise host. See /configuration#source-control-forges.
-# [forges."ghe.example.com"]
-# gh = "gh" # as your terminal finds it, or a path
-# Pull requests on any other forge, through an adapter. See /integrations/forge-adapters.
-# [forges."git.example.com"]
-# command = ["rho-forge-gitea", "--url", "https://git.example.com"]
-# env_from_env = { GITEA_TOKEN = "GITEA_TOKEN" } # the adapter's name = yours
-
 [providers.ollama]
 base_url = "http://127.0.0.1:11434/v1"
 

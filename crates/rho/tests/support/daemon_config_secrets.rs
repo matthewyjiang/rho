@@ -50,10 +50,6 @@ async fn reads(
             "aliases",
             ask::<ConfigTableGet>(client, table(ConfigTable::ModelAliases)).await,
         ),
-        (
-            "forge entries",
-            ask::<ConfigTableGet>(client, table(ConfigTable::Forges)).await,
-        ),
         ("servers", ask::<McpConfigGet>(client, json!({})).await),
         ("MCP list", ask::<McpList>(client, json!({})).await),
         (
@@ -169,13 +165,6 @@ async fn a_broken_settings_file_is_never_quoted() {
             line: "line 13",
             loads: false,
             entry: &["providers"],
-        },
-        Case {
-            name: "a forge that does not load",
-            tables: format!("[forges]\n\"git.example.com\" = {{ gh = \"{TOKEN} x\" }}\n"),
-            line: "line 13",
-            loads: false,
-            entry: &["forge entries"],
         },
         Case {
             name: "a server that does not load",

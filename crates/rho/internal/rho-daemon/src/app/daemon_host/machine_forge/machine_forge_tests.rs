@@ -11,8 +11,9 @@ use rho_protocol::{
 
 use super::*;
 use crate::app::daemon_host::machine_test_support::*;
-use rho_pull_requests::{ForgesConfig, GH_ACTIONS};
+use rho_pull_requests::{test_script::asking, GH_ACTIONS};
 use rho_tui_pty::write_program;
+use serde_json::json;
 
 /// A `gh` at `path` that prints its version as a real one does, and, for
 /// `gh auth status --json hosts`, `auth`, which holds no `'`, exiting
@@ -249,10 +250,8 @@ async fn act_runs_gh_on_the_repository_and_says_why_it_failed() {
         ),
     );
     // `cat` is on this PATH.
-    let machine = with_config(
-        machine_in(&[("RHO_LOGIN", "yes"), ("PATH", "/usr/bin:/bin")]),
-        &format!("\"github.com\".gh = '{}'\n", gh.display()),
-    );
+    let path = format!("{}:/usr/bin:/bin", dir.path().display());
+    let machine = machine_in(&[("RHO_LOGIN", "yes"), ("PATH", &path)]).with_git_hosts(Vec::new());
     let act = |number: u32, action: ForgePullRequestAction| {
         machine.act(caller(), ForgeActParams::new(pull_request(number), action))
     };
@@ -332,18 +331,9 @@ async fn act_runs_gh_on_the_repository_and_says_why_it_failed() {
     assert!(!args.exists(), "gh ran for an action it was refused");
 }
 
-/// `machine`, with `text` as its `[forges]`.
-pub(super) fn with_config(machine: Machine, text: &str) -> Machine {
-    let config: ForgesConfig = toml_edit::de::from_str(text).unwrap();
-    let read = move || -> futures_util::future::BoxFuture<'static, _> {
-        Box::pin(std::future::ready(config.clone()))
-    };
-    machine.with_forges(Box::new(read))
-}
-
 // Covers: `act` runs the gh that serves the pull request's host:
-// its entry's; on github.com, and on a host that gh holds a sign-in for,
-// the gh the login finds; and on any other host none, which it says, as it
+// on github.com, and on a host that gh holds a sign-in for, the gh the login
+// finds; and on any other host none, which it says, as it
 // says when there is no gh to ask. The token gh prints to say it holds a
 // sign-in reaches no answer.
 // Owner: daemon host calls.
@@ -352,34 +342,25 @@ async fn act_runs_the_gh_that_serves_the_host() {
     let dir = tempfile::tempdir().unwrap();
     let (bin, args) = (dir.path().join("bin"), dir.path().join("args"));
     std::fs::create_dir(&bin).unwrap();
-    // Each says which it is; both print a token for signed.example.com.
-    let write = |path: &Path, name: &str| {
-        let script = format!(
-            "#!/bin/sh\nif [ \"$1\" = auth ]; then echo gho_secret; echo gho_secret >&2; [ \"$3\" = --hostname=signed.example.com ]; exit; fi\necho \"{name} $*\" > '{}'\n",
-            args.display()
-        );
-        write_program(path, &script);
-    };
-    write(&bin.join("gh"), "login");
-    let work = dir.path().join("gh-work");
-    write(&work, "work");
-    let machine = with_config(
-        machine_in(&[("PATH", bin.to_str().unwrap())]),
-        &format!("\"ghe.example.com\".gh = '{}'\n", work.display()),
+    // It prints a token for signed.example.com.
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = auth ]; then echo gho_secret; echo gho_secret >&2; [ \"$3\" = --hostname=signed.example.com ]; exit; fi\necho \"$*\" > '{}'\n",
+        args.display()
     );
+    write_program(&bin.join("gh"), &script);
+    let machine = machine_in(&[("PATH", bin.to_str().unwrap())]).with_git_hosts(Vec::new());
     let act = |host: &str, action| {
         let pull_request = PullRequestId::new(host, "acme", "rho", 7);
         machine.act(caller(), ForgeActParams::new(pull_request, action))
     };
-    for (host, gh, repo) in [
-        ("GHE.example.com", "work", "ghe.example.com"),
-        ("github.com", "login", "github.com"),
-        ("signed.example.com", "login", "signed.example.com"),
+    for (host, repo) in [
+        ("github.com", "github.com"),
+        ("Signed.example.com", "signed.example.com"),
     ] {
         act(host, ForgePullRequestAction::Ready).await.unwrap();
         assert_eq!(
             std::fs::read_to_string(&args).unwrap(),
-            format!("{gh} pr ready 7 --repo={repo}/acme/rho\n")
+            format!("pr ready 7 --repo={repo}/acme/rho\n")
         );
     }
 
@@ -398,7 +379,7 @@ async fn act_runs_the_gh_that_serves_the_host() {
     }
     assert!(!args.exists(), "gh ran for an action it was refused");
 
-    let without_gh = with_config(machine_in(&[]), "");
+    let without_gh = machine_in(&[]).with_git_hosts(Vec::new());
     let pull_request = PullRequestId::new("signed.example.com", "acme", "rho", 7);
     let params = ForgeActParams::new(pull_request, ForgePullRequestAction::Ready);
     let missing = without_gh.act(caller(), params).await.unwrap_err();
@@ -445,8 +426,8 @@ async fn listed(machine: &Machine) -> Vec<ListedForge> {
     answered.unwrap().forges
 }
 
-// Covers: `list` answers github.com first, then by host each with an entry
-// or that gh holds a sign-in for, once each, with its own gh's state and
+// Covers: `list` answers github.com first, then by host each an extension
+// names or that gh holds a sign-in for, once each, with its own gh's state and
 // its accounts alone. A host gh names but holds no sign-in for, as the one
 // in GH_HOST, is left out, as `act` refuses it.
 // Owner: daemon host calls.
@@ -467,25 +448,13 @@ async fn list_answers_for_every_forge_by_host() {
             "#!/bin/sh\ncase \"$*\" in\n  --version) echo 'gh version 2.99.0' ;;\n  'auth status --json hosts') echo '{{\"hosts\":{{{github},{signed},{unsigned}}}}}' ;;\n  'auth status --json hosts --hostname=github.com') echo '{{\"hosts\":{{{github}}}}}' ;;\n  'auth token --hostname=signed.example.com') ;;\n  *) exit 9 ;;\nesac\n"
         ),
     );
-    let failing = dir.path().join("failing-gh");
-    write_program(
-        &failing,
-        "#!/bin/sh\necho 'gh: cannot execute' >&2\nexit 2\n",
-    );
-    let machine = with_config(
-        machine_in(&[("PATH", bin.to_str().unwrap())]),
-        &format!("\"z.example.com\".gh = '{}'\n", failing.display()),
-    );
+    let machine = machine_in(&[("PATH", bin.to_str().unwrap())]).with_git_hosts(Vec::new());
 
     let ready = || ForgeState::Ready {
         version: Some("2.99.0".to_owned()),
     };
     let me = |host: &str| vec![GhAccount::new(host, "me", true, GhAuth::SignedIn)];
     let on_path = Some((gh.as_path(), GhFoundBy::Path));
-    let broken = ForgeState::Broken {
-        why: "gh: cannot execute".to_owned(),
-    };
-    let set = Some((failing.as_path(), GhFoundBy::Setting));
     assert_eq!(
         listed(&machine).await,
         [
@@ -502,7 +471,6 @@ async fn list_answers_for_every_forge_by_host() {
                 ready()
             )
             .with_accounts(me("signed.example.com")),
-            gh_forge("z.example.com", set, ForgeSource::Config, broken),
         ]
     );
 }
@@ -513,41 +481,31 @@ async fn list_answers_for_every_forge_by_host() {
 #[tokio::test(start_paused = true)]
 async fn list_answers_though_a_forge_hangs() {
     let dir = tempfile::tempdir().unwrap();
-    let hung = dir.path().join("hung-gh");
+    let hung = dir.path().join("gh");
     // The shell itself becomes the sleep, so killing it ends it.
     write_program(&hung, "#!/bin/sh\nexec /bin/sleep 1000\n");
     // The others run no program, so the paused clock can't outrun them.
-    let machine = with_config(
-        machine_in(&[]),
-        &format!(
-            "\"a.example.com\".gh = '{}'\n\"z.example.com\".gh = '{}'\n",
-            hung.display(),
-            dir.path().join("gone").display()
-        ),
-    );
+    let machine = machine_in(&[("PATH", dir.path().to_str().unwrap())]).with_git_hosts(Vec::new());
 
     let late = ForgeState::Broken {
         why: out_of_time().message,
     };
-    let set = Some((hung.as_path(), GhFoundBy::Setting));
-    let missing = |host, source| gh_forge(host, None, source, ForgeState::Missing);
+    let found = Some((hung.as_path(), GhFoundBy::Path));
     assert_eq!(
         listed(&machine).await,
         [
-            missing("github.com", ForgeSource::BuiltIn),
-            gh_forge("a.example.com", set, ForgeSource::Config, late),
+            gh_forge("github.com", found, ForgeSource::BuiltIn, late),
             missing_builtin("codeberg.org", "Forgejo", "tea"),
             missing_builtin("git.cafe", "GitCafe", "cafe"),
             missing_builtin("gitea.com", "Gitea", "tea"),
             missing_builtin("gitlab.com", "GitLab", "glab"),
-            missing("z.example.com", ForgeSource::Config),
         ]
     );
 }
 
-// Covers: an adapter's entry says what `describe` and `status` do: its name,
+// Covers: an extension's host is listed as it declares and `status` says: its name,
 // version, accounts, a refused one with why, and actions; one whose program
-// is missing, or whose variable is, says so in its own entry; one that is
+// is missing says so in its own entry; one that is
 // signed out, by an error or by naming no account, has an account refused in
 // its own words if it gave any; none shows its arguments; and `act`
 // acts through it.
@@ -563,7 +521,6 @@ async fn an_adapter_is_listed_and_acts_for_its_host() {
 case "$1 $2" in
 "--of=none status") echo '{{"accounts":[]}}' ;;
 "--of=out status") echo '{{"error":{{"kind":"signed_out","message":"Set TOKEN."}}}}'; exit 1 ;;
-*describe) echo '{{"protocol":1,"name":"Gitea","verbs":["status"],"actions":["comment"]}}' ;;
 *status) echo '{{"version":"0.1","accounts":[{{"login":"ana"}},{{"login":"ben","active":false,"error":"Expired."}}]}}' ;;
 *act) /bin/cat > '{}'; echo '{{}}' ;;
 esac
@@ -571,31 +528,22 @@ esac
             dir.path().join("acted").display()
         ),
     );
-    let program = adapter.display();
-    let machine = with_config(
-        machine_in(&[
-            ("HOME", dir.path().to_str().unwrap()),
-            ("PATH", dir.path().to_str().unwrap()),
-        ]),
-        &format!(
-            r#"
-"a.example.com".command = ["{program}", "--of=in"]
-"b.example.com".command = ["{program}", "--of=out"]
-"b2.example.com".command = ["{program}", "--of=none"]
-"c.example.com".command = ["no-such-adapter", "--secret"]
-"d.example.com" = {{ command = ["{program}", "--of=in"], env_from_env = {{ TOKEN = "UNSET_TOKEN" }} }}
-"#
-        ),
-    );
+    let offers = json!({"name": "Gitea", "verbs": ["status"], "actions": ["comment"]});
+    let files = [
+        ("a.example.com", "adapter", "--of=in"),
+        ("b.example.com", "adapter", "--of=out"),
+        ("b2.example.com", "adapter", "--of=none"),
+        ("c.example.com", "no-such-adapter", "--secret"),
+    ]
+    .map(|(host, program, of)| asking(&[program, of], host, &offers));
+    let home = dir.path().to_str().unwrap();
+    let machine = machine_in(&[("HOME", home), ("PATH", home)]).with_git_hosts(files.into());
 
     let entry = |host: &str, label: &str, program: HostPath, state| {
         let kind = ForgeKind::Adapter { program };
-        ListedForge::new(host, label, kind, ForgeSource::Config, state)
+        ListedForge::new(host, label, kind, ForgeSource::Extension, state)
     };
     let found = || self::host(&adapter);
-    let broken = |why: &str| ForgeState::Broken {
-        why: why.to_owned(),
-    };
     let comments = || vec![rho_protocol::methods::PullRequestActionKind::Comment];
     let refused = GhAuth::Refused {
         why: "Expired.".to_owned(),
@@ -604,12 +552,11 @@ esac
         why: "Set TOKEN.".to_owned(),
     };
     let no_account = GhAuth::Refused {
-        why: "The adapter says it is signed out.".to_owned(),
+        why: "The extension says it is signed out.".to_owned(),
     };
     let ready = ForgeState::Ready {
         version: Some("0.1".to_owned()),
     };
-    let unset = "UNSET_TOKEN isn't set in your login environment, and the adapter needs it as TOKEN. Set it in a file your login shell reads.";
     assert_eq!(
         listed(&machine).await[1..],
         [
@@ -637,12 +584,12 @@ esac
             .with_actions(comments()),
             entry(
                 "c.example.com",
-                "Forge adapter",
+                "Gitea",
                 HostPath::new("no-such-adapter"),
                 ForgeState::Missing,
-            ),
+            )
+            .with_actions(comments()),
             missing_builtin("codeberg.org", "Forgejo", "tea"),
-            entry("d.example.com", "Forge adapter", found(), broken(unset)),
             missing_builtin("git.cafe", "GitCafe", "cafe"),
             missing_builtin("gitea.com", "Gitea", "tea"),
             missing_builtin("gitlab.com", "GitLab", "glab"),
@@ -659,7 +606,7 @@ esac
     let acted: serde_json::Value = serde_json::from_slice(&acted).unwrap();
     assert_eq!(
         acted,
-        serde_json::json!({
+        json!({
             "host": "a.example.com",
             "repo": { "owner": "a/b", "name": "app" },
             "number": 7,

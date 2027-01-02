@@ -17,7 +17,7 @@ use rho_protocol::{
 use serde::Deserialize;
 
 use super::{gh_command, var};
-use crate::{forges::ForgeProgram, login_shell_finds, GhCli, Sought};
+use crate::{login_shell_finds, GhCli};
 use rho_host_process::supervised_command::supervised_output;
 use rho_host_process::user_login::{Origin, LOGIN_SHELL_DEADLINE};
 use rho_other_agents::executable::{find_on, is_executable_file};
@@ -25,41 +25,35 @@ use rho_other_agents::executable::{find_on, is_executable_file};
 /// What a `gh` too old for `gh auth status --json` is said to be.
 pub const TOO_OLD: &str = "This gh can't list its accounts as JSON (gh auth status --json). Update it to a newer release.";
 
-/// `program`, a `gh`, where the user set it or, for a name, where a
-/// terminal finds it, in `GhCli::find`'s order: on the login's `PATH`, then through the login shell, then among mise's shims.
+/// `gh` where a terminal finds it, in `GhCli::find`'s order: on the login's `PATH`, then through the login shell, then among mise's shims.
 /// The login shell is asked only when the environment isn't what it
 /// printed, whose `PATH` is the shell's own, and then with that
 /// environment, within [`LOGIN_SHELL_DEADLINE`].
 pub async fn find(
-    program: ForgeProgram,
     environment: &ClientEnvironment,
     origin: Origin,
 ) -> Result<Option<(PathBuf, GhFoundBy)>, RpcError> {
-    let cli = GhCli::new(program, |name| var(environment, name).map(OsString::from));
-    let name = match cli.sought() {
-        Sought::Set(set) => return Ok(set.map(|gh| (gh, GhFoundBy::Setting))),
-        Sought::Named(name) => name,
-    };
-    if let Some(gh) = cli.on_path(name) {
+    let cli = GhCli::new(|name| var(environment, name).map(OsString::from));
+    if let Some(gh) = cli.on_path() {
         return Ok(Some((gh, GhFoundBy::Path)));
     }
     let shell = var(environment, "SHELL").filter(|shell| !shell.is_empty());
     // A shell that printed the environment named its `PATH` already, and
     // one that hung would hang again.
     if let (Origin::Fallback, Some(shell)) = (origin, shell) {
-        let asked = login_shell_finds(OsStr::new(shell), name, Some(environment));
+        let asked = login_shell_finds(OsStr::new(shell), Some(environment));
         match tokio::time::timeout(LOGIN_SHELL_DEADLINE, asked).await {
             Ok(Some(gh)) => return Ok(Some((gh, GhFoundBy::LoginShell))),
             Ok(None) => {}
             Err(_) => {
                 return Err(RpcError::new(ErrorCode::HostCallFailed, format!(
-                    "The login shell, {shell}, didn't say where {name} is within {} s (LOGIN_SHELL_DEADLINE).",
+                    "The login shell, {shell}, didn't say where gh is within {} s (LOGIN_SHELL_DEADLINE).",
                     LOGIN_SHELL_DEADLINE.as_secs()
                 )))
             }
         }
     }
-    Ok(cli.among_mise(name).map(|gh| (gh, GhFoundBy::Mise)))
+    Ok(cli.among_mise().map(|gh| (gh, GhFoundBy::Mise)))
 }
 
 /// The program a person set, found as the login's shell would find it: a

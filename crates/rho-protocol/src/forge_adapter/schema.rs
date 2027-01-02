@@ -14,14 +14,13 @@ use schemars::{
 use serde_json::{json, Map, Value};
 
 use super::{
-    ActRequest, Acted, BranchRequest, Description, Detail, Diff, Failure, HostRequest,
-    PullRequestRequest, ResolveRequest, Resolved, Status, Summary,
+    ActRequest, Acted, BranchRequest, Description, Detail, Diff, HostRequest, PullRequestRequest,
+    ResolveRequest, Resolved, Status, Summary,
 };
 use crate::schema::sorted_text;
 
 /// The format's JSON Schema (draft 2020-12). Under `$defs`, each verb has
-/// what it reads and prints, such as `summary_input` and `summary_output`,
-/// and `failure` is what any of them prints when it exits nonzero.
+/// what it reads and prints, such as `summary_input` and `summary_output`.
 pub fn document() -> Value {
     let mut generator = SchemaSettings::draft2020_12()
         .with_transform(RecursiveTransform(bound_u32))
@@ -44,7 +43,6 @@ pub fn document() -> Value {
     call("resolve_output", of::<Option<Resolved>>(&mut generator));
     call("act_input", of::<ActRequest>(&mut generator));
     call("act_output", of::<Acted>(&mut generator));
-    call("failure", of::<Failure>(&mut generator));
 
     let mut definitions = generator.take_definitions(/*apply_transforms*/ true);
     definitions.extend(calls);

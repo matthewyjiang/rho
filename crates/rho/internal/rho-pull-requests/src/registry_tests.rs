@@ -10,17 +10,19 @@ use rho_protocol::{methods::ForgeSource, PullRequestTrouble};
 use rho_sdk::SessionId;
 use tempfile::TempDir;
 
-use super::{ForgeRegistry, ReadForges};
+use super::ForgeRegistry;
 use crate::{
     checkout::{resolve, Worktree},
-    forges::ForgesConfig,
+    gh::ReadError,
     model::{BranchId, Head, PrState, RepoId},
     record::LinkOrigin,
     script::host::{built_in, ScriptFile},
     service::PullRequests,
     test_forge::ScriptedForge,
+    test_script::on,
 };
 use rho_git::git::test_git::git;
+use rho_host_process::user_login::UserLogin;
 
 /// In unix milliseconds.
 const NOW: u64 = 1_700_000_000_000;
@@ -146,64 +148,69 @@ async fn a_linked_pull_request_is_read_through_its_hosts_forge() {
     }
 }
 
-/// `[forges]` as `text` holds it.
-fn config(text: &str) -> ForgesConfig {
-    toml_edit::de::from_str(text).unwrap()
-}
-
-/// Reads whatever `[forges]` holds then.
-fn following(now: &Arc<Mutex<ForgesConfig>>) -> ReadForges {
-    let now = Arc::clone(now);
-    Box::new(move || Box::pin(future::ready(now.lock().unwrap().clone())))
-}
-
-// Covers: the one rule for which forge serves a host, a branch each: its
-// entry, github.com's included; github.com; another host only while gh
-// holds a sign-in, which is never asked of an empty host, gh's default one,
-// and whose failure is no "none"; and an edit of the config at once.
-// Owner: forge registry
-#[tokio::test]
-async fn an_entry_then_github_then_a_sign_in_serves_a_host() {
-    let entries = Arc::new(Mutex::new(ForgesConfig::default()));
-    let forges = ForgeRegistry::from(ScriptedForge::new()).following(following(&entries));
-    let served = |host: &'static str, signed_in: bool| {
-        let forges = &forges;
-        async move {
-            let signed_in = || future::ready(Ok::<_, &str>(signed_in));
-            let served = forges.serving(host, signed_in).await.unwrap()?;
-            Some(served.source)
-        }
-    };
-    assert_eq!(
-        served("github.com", false).await,
-        Some(ForgeSource::BuiltIn)
-    );
-    assert_eq!(
-        served(UNREGISTERED, true).await,
-        Some(ForgeSource::SignedIn)
-    );
-    assert_eq!(served(UNREGISTERED, false).await, None);
-    assert_eq!(served("", true).await, None);
-    let unsure = || future::ready(Err("the keyring is locked"));
-    let answered = forges.serving(UNREGISTERED, unsure).await;
-    assert_eq!(answered.err(), Some("the keyring is locked"));
-
-    *entries.lock().unwrap() =
-        config("\"github.com\".gh = \"gh-work\"\n\"forge.example\".gh = \"gh-work\"\n");
-    for host in ["github.com", REGISTERED] {
-        assert_eq!(
-            served(host, false).await,
-            Some(ForgeSource::Config),
-            "{host}"
-        );
+/// A script for every server the program `signed_in` says: one that answers
+/// `says`.
+fn for_signed_in(name: &str, says: &str) -> ScriptFile {
+    ScriptFile {
+        name: name.into(),
+        source: format!("extension(runs=['true'], git_hosts={{'*': {{'name': '{name}'}}}})\ndef branch(ask):\n    return None\ndef summary(ask):\n    return None\ndef signed_in(host):\n    {says}\n"),
+        from: ForgeSource::Extension,
+        on: true,
     }
-    *entries.lock().unwrap() = ForgesConfig::default();
-    assert_eq!(served(REGISTERED, false).await, None);
+}
+
+// Covers: which forge serves a server nothing names: the first script whose
+// program is signed in to it, before gh, which is never asked about an empty
+// host, its default one; and a program that couldn't tell is no "none", and
+// hides no other's yes.
+// Owner: forge registry
+#[cfg(unix)]
+#[tokio::test]
+async fn a_sign_in_serves_a_host_nothing_names() {
+    let login = || {
+        let path = [("HOME", "/"), ("PATH", "/usr/bin:/bin")];
+        UserLogin::given(
+            path.map(|(name, value)| (name.into(), value.into()))
+                .into_iter()
+                .collect(),
+        )
+    };
+    let own = || for_signed_in("own", &format!("return host == '{UNREGISTERED}'"));
+    let other = || for_signed_in("other", "return True");
+    let unsure = || for_signed_in("unsure", "failed('The keyring is locked.')");
+    let no_one = Ok(None);
+    let gh = Ok(Some("gh".to_owned()));
+    let by = |name: &str| Ok(Some(name.to_owned()));
+    let locked = Err("The keyring is locked.".to_owned());
+    for (files, host, gh_signed_in, expected) in [
+        (vec![], "github.com", false, gh.clone()),
+        (vec![], UNREGISTERED, true, gh.clone()),
+        (vec![], UNREGISTERED, false, no_one.clone()),
+        (vec![other()], "", true, no_one.clone()),
+        (vec![own(), other()], UNREGISTERED, true, by("own")),
+        (vec![own(), other()], "git.example", true, by("other")),
+        (vec![own()], "git.example", true, gh.clone()),
+        (vec![unsure(), other()], UNREGISTERED, false, by("other")),
+        (vec![unsure()], UNREGISTERED, true, gh),
+        (vec![unsure()], UNREGISTERED, false, locked),
+    ] {
+        let names: Vec<_> = files.iter().map(|file| file.name.clone()).collect();
+        let forges = ForgeRegistry::scripted(ScriptedForge::new(), login()).with_scripts(on(files));
+        let signed_in = || future::ready(Ok::<_, ReadError>(gh_signed_in));
+        let served = forges.serving(host, signed_in).await;
+        let served = served
+            .map(|served| {
+                let script = served?.forge.script();
+                Some(script.map_or_else(|| "gh".to_owned(), |script| script.offers().name.clone()))
+            })
+            .map_err(|error| error.to_string());
+        assert_eq!(served, expected, "{host} with {names:?}");
+    }
 }
 
 // Covers: which of two files answers for a host, the person's own before a
-// built-in one and `[forges]` before both, and a script turned off or on
-// counting at once, with the way to turn it on again.
+// built-in one, and a script turned off or on counting at once, with the way
+// to turn it on again.
 // Owner: forge registry
 #[tokio::test]
 async fn the_scripts_that_are_on_serve_their_hosts() {
@@ -213,14 +220,11 @@ async fn the_scripts_that_are_on_serve_their_hosts() {
         from: ForgeSource::Extension,
         on: true,
     };
-    let entries = Arc::new(Mutex::new(ForgesConfig::default()));
     let on = Arc::new(Mutex::new(built_in()));
     let reads = Arc::clone(&on);
-    let forges = ForgeRegistry::from(ScriptedForge::new())
-        .following(following(&entries))
-        .with_scripts(Box::new(move || {
-            Box::pin(future::ready(reads.lock().unwrap().clone()))
-        }));
+    let forges = ForgeRegistry::from(ScriptedForge::new()).with_scripts(Box::new(move || {
+        Box::pin(future::ready(reads.lock().unwrap().clone()))
+    }));
     let source = async |host: &str| {
         let trusted = forges.trusted().await;
         let served = trusted.into_iter().find(|served| served.host == host)?;
@@ -232,10 +236,6 @@ async fn the_scripts_that_are_on_serve_their_hosts() {
     assert_eq!(source("codeberg.org").await, Some(ForgeSource::Extension));
     assert_eq!(source("gitea.com").await, Some(ForgeSource::BuiltIn));
 
-    *entries.lock().unwrap() = config("\"codeberg.org\".gh = \"gh-work\"\n");
-    assert_eq!(source("codeberg.org").await, Some(ForgeSource::Config));
-
-    *entries.lock().unwrap() = ForgesConfig::default();
     for script in on.lock().unwrap().iter_mut() {
         script.on = false;
     }
@@ -250,6 +250,55 @@ async fn the_scripts_that_are_on_serve_their_hosts() {
     let gone = forges.unserved("codeberg.org").await;
     assert!(!gone.contains("rho extensions enable"), "{gone}");
     assert_eq!(source("gitlab.com").await, Some(ForgeSource::BuiltIn));
+}
+
+// Covers: a server a program is signed in to is read for a pull request
+// someone asks for, by the page's own form, and by nothing else: not when a
+// folder's branch is listed, which runs no program either.
+// Owner: PR service
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_of_a_sign_in_is_read_only_when_asked() {
+    let home = TempDir::new().unwrap();
+    git(
+        home.path(),
+        &["init", "--quiet", "--initial-branch=feature"],
+    );
+    let origin = "git@git.example:acme/widgets.git";
+    git(home.path(), &["remote", "add", "origin", origin]);
+    rho_tui_pty::write_program(&home.path().join("tool"), "#!/bin/sh\necho x >> asked\n");
+    let file = ScriptFile {
+        name: "mine".into(),
+        source: "extension(runs=['tool'], git_hosts={'*': {'name': 'Mine', 'page': '/{owner}/{repo}/pulls/{number}'}})\ndef branch(ask):\n    run(['tool'])\n    return None\ndef summary(ask):\n    run(['tool'])\n    failed('read')\ndef signed_in(host):\n    run(['tool'])\n    return host == 'git.example'\n".into(),
+        from: ForgeSource::Extension,
+        on: true,
+    };
+    let path = home.path().to_str().unwrap();
+    let login =
+        [("HOME", path), ("PATH", path)].map(|(name, value)| (name.to_owned(), value.to_owned()));
+    let gh = ScriptedForge::new();
+    gh.sign_out();
+    let forges = ForgeRegistry::scripted(gh, UserLogin::given(login.into_iter().collect()))
+        .with_scripts(on(vec![file]));
+    let service = PullRequests::open(&home.path().join("state"), forges);
+    let asked = || std::fs::read_to_string(home.path().join("asked")).unwrap_or_default();
+
+    let checkout = resolve(service.forges(), home.path(), Worktree::Shared)
+        .await
+        .unwrap();
+    service.list(&SessionId::new(), checkout, NOW);
+    service.tick(NOW).await;
+    assert_eq!(asked(), "");
+
+    let inbox = service.inbox(&SessionId::new(), home.path());
+    let page = "https://git.example/acme/widgets/pulls/7";
+    for target in ["#7", page] {
+        let linked = inbox.link(target, LinkOrigin::User, NOW).await.unwrap();
+        assert_eq!(linked.url, page);
+    }
+    service.tick(NOW).await;
+    // The sign-in, then the read.
+    assert_eq!(asked(), "x\nx\n");
 }
 
 // Covers: a pull request linked on an origin host that gh holds no sign-in

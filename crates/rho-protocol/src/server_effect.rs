@@ -33,7 +33,7 @@ pub(crate) enum Effect {
     Reads,
     /// Something, or it is not certain that it does not. So does a call that
     /// may refresh a sign-in, whose old token is then spent, and one that
-    /// runs a program that is not rho's own, such as a forge adapter, a
+    /// runs a program that is not rho's own, such as an extension, a
     /// login shell or a git filter: dropping the call kills it part-way.
     Changes,
 }
@@ -80,7 +80,7 @@ impl ServiceCall {
             Self::ReadLimits(..) | Self::SessionMcpResource(_) | Self::SessionMcpComplete(_) => {
                 Effect::Changes
             }
-            // They may ask a forge adapter, or `gh` with the user's sign-in.
+            // They may ask an extension, or `gh` with the user's sign-in.
             Self::ListSessionPullRequests(_) | Self::ShowSessionPullRequest(_) => Effect::Changes,
             // A runtime's own program may refresh its sign-in as it says
             // whether it has one.
@@ -356,7 +356,7 @@ impl GitCall {
 impl ForgeCall {
     fn effect(&self) -> Effect {
         match self {
-            // They run `gh` or a forge adapter, which may refresh a sign-in.
+            // They run `gh` or an extension, which may refresh a sign-in.
             Self::List(_)
             | Self::Status(_)
             | Self::Diff(_)

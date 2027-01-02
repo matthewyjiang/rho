@@ -1,4 +1,4 @@
-use rho_protocol::ExtensionReview;
+use rho_protocol::{methods::connects_to, ExtensionReview};
 use rho_sessions::extensions::{
     permission_list, replace_hint, Entry, Status, GUARD_ACTION, GUARD_SCOPE,
 };
@@ -61,7 +61,11 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
             writeln!(out, "  Description: {}", script.description.escape_debug())?;
         }
         if !script.git_hosts.is_empty() {
-            writeln!(out, "  Connects to: {}", permission_list(&script.git_hosts))?;
+            writeln!(
+                out,
+                "  Connects to: {}",
+                permission_list(&connects_to(&script.git_hosts, &script.runs))
+            )?;
         }
         writeln!(out, "  Can run: {}", permission_list(&script.runs))?;
         if !script.env.is_empty() {
@@ -163,13 +167,12 @@ pub(super) fn review(
     }) {
         writeln!(out, "  Permissions unchanged")?;
     }
+    let (hosts, old_hosts) = (
+        connects_to(&current.git_hosts, &current.runs),
+        old.map(|old| connects_to(&old.git_hosts, &old.runs)),
+    );
     let permissions = [
-        (
-            "Connects to",
-            WhenEmpty::Hide,
-            &current.git_hosts,
-            old.map(|d| &d.git_hosts),
-        ),
+        ("Connects to", WhenEmpty::Hide, &hosts, old_hosts.as_ref()),
         (
             "Can run",
             WhenEmpty::Show,

@@ -19,7 +19,7 @@
 //! a `git init`, a clone or a branch switched in a terminal shows on the
 //! next one. Each repository's branch, `origin` and default branch are read
 //! from its `.git` files ([`dot_git::Files::held`]), and by git only where
-//! those could read otherwise, or where a forge adapter may go by commit.
+//! those could read otherwise, or where an extension may go by commit.
 //! Only one on a branch other than its `origin`'s default is followed, or
 //! with commits of its own such an adapter is asked by, so a folder of
 //! clones on their default branches looks up nothing.

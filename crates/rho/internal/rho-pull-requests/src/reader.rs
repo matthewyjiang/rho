@@ -61,20 +61,6 @@ impl Reader {
         read
     }
 
-    /// Whether the host has an adapter that goes by branch, so a checkout kept
-    /// with its commit must drop it ([`Checkout::go_by_branch`]). An adapter
-    /// that hasn't said yet, or not lately, is asked `describe` now, by the
-    /// host's task, so one that hangs holds up only its own host.
-    ///
-    /// [`Checkout::go_by_branch`]: super::checkout::Checkout::go_by_branch
-    pub(super) async fn goes_by_branch(&self) -> Result<bool, ReadError> {
-        let Some(adapter) = self.forges.script(&self.host).await else {
-            return Ok(false);
-        };
-        let by_commit = adapter.learn_goes_by_commit().await;
-        by_commit.map(|goes| !goes).map_err(ReadError::Script)
-    }
-
     fn keep_budget(&self, budget: &Budget) {
         let host = &self.host;
         let Budget {

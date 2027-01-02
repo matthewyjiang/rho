@@ -3,8 +3,8 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::forge_adapter::{
-    ActionKind, AdapterError, FailureKind, LinkHost, Lookup, MergeMethod, Mergeable, OptionalVerb,
-    OrLater, PullRequestState, Repo,
+    ActionKind, LinkHost, Lookup, MergeMethod, Mergeable, OptionalVerb, OrLater, PullRequestState,
+    Repo,
 };
 
 fn smallest_summary() -> Value {
@@ -228,20 +228,6 @@ fn a_wrong_value_names_its_field() {
     assert_eq!(field(read_summary(b"{} logged in")), None);
 }
 
-// Covers: a script that prints an error but exits 0 does not pass for a
-// merge, and the person still reads why. Owner: forge adapter reader.
-#[test]
-fn an_act_that_prints_an_error_failed() {
-    assert_eq!(
-        read_acted(br#"{"error": {"kind": "failed", "message": "needs an approval"}}"#),
-        Err(AnswerError {
-            field: Some("error".to_owned()),
-            message: "needs an approval".to_owned(),
-        })
-    );
-    assert_eq!(read_acted(br#"{"error": null}"#), Ok(Acted {}));
-}
-
 // Covers: an adapter that also offers what a later rho asks for keeps
 // working with this one. Owner: forge adapter reader.
 #[test]
@@ -279,32 +265,6 @@ fn an_offer_from_a_later_rho_is_not_an_error() {
             OrLater::Later("fast_forward".to_owned()),
         ]
     );
-}
-
-// Covers: a failure's kind and message reach the person, also with a kind
-// of a later rho; output that is not a failure is told apart from one, so
-// rho can report stderr instead. Owner: forge adapter reader.
-#[test]
-fn a_failure_reads_from_its_envelope() {
-    let cases = [
-        ("signed_out", OrLater::Known(FailureKind::SignedOut)),
-        ("not_found", OrLater::Known(FailureKind::NotFound)),
-        ("failed", OrLater::Known(FailureKind::Failed)),
-        ("rate_limited", OrLater::Later("rate_limited".to_owned())),
-    ];
-    for (kind, expected) in cases {
-        let answer = json!({ "error": { "kind": kind, "message": "why" } });
-        assert_eq!(
-            read_failure(&text(&answer)),
-            Ok(Failure {
-                error: AdapterError {
-                    kind: expected,
-                    message: "why".to_owned(),
-                }
-            })
-        );
-    }
-    assert!(read_failure(b"Traceback (most recent call last):").is_err());
 }
 
 // Covers: a link host names itself, or with `*.` each of its subdomains and

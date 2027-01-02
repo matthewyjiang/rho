@@ -131,7 +131,7 @@ mod plan_exit;
 mod process_rail;
 mod program_status;
 mod prompt_history_search;
-// Unix: its forge adapter is a shell script.
+// Unix: its extension is a shell script.
 #[cfg(unix)]
 mod pull_request_status;
 #[cfg(unix)]

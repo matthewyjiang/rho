@@ -1,9 +1,8 @@
 //! Reads what an adapter printed, naming the field that is wrong.
 
 use serde::{de::DeserializeOwned, Deserialize};
-use serde_json::{Map, Value};
 
-use super::{Acted, AdapterError, Description, Detail, Diff, Failure, Resolved, Status, Summary};
+use super::{Acted, Description, Detail, Diff, Resolved, Status, Summary};
 
 /// Why an adapter's answer does not read. The message may quote the answer,
 /// so show it to the person and keep it out of logs.
@@ -65,24 +64,8 @@ pub fn read_status(stdout: &[u8]) -> Result<Status, AnswerError> {
     read(stdout)
 }
 
-/// Reads what `act` printed. An error is one whatever the exit status, since
-/// a script that forgets to exit nonzero must not pass for a merge.
+/// Reads what `act` printed.
 pub fn read_acted(stdout: &[u8]) -> Result<Acted, AnswerError> {
-    let answer: Map<String, Value> = read(stdout)?;
-    match answer.get("error") {
-        None | Some(Value::Null) => Ok(Acted {}),
-        Some(error) => Err(AnswerError {
-            field: Some("error".to_owned()),
-            message: match AdapterError::deserialize(error) {
-                Ok(error) => error.message,
-                Err(_) => "the adapter printed an error and exited 0".to_owned(),
-            },
-        }),
-    }
-}
-
-/// Reads what an adapter that exited nonzero printed.
-pub fn read_failure(stdout: &[u8]) -> Result<Failure, AnswerError> {
     read(stdout)
 }
 

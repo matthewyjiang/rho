@@ -29,14 +29,14 @@ use rho_sdk::SessionId;
 
 use super::{
     checkout::{Checkout, Worktree},
-    due::{self, Due, Reading},
+    due::{self, Due},
     gh::ReadError,
     line::Want,
     model::{BranchId, Budget, FetchPlan, Found, PrDetail, PrId, PrSummary},
     reader::Reader,
     reads::{keep, read_into, Read, Reads},
     record::{LinkOrigin, SessionRecord, Stood, NEWS_PER_SESSION},
-    service::{Detailed, Shared, ShowRead, State, Told, Trouble},
+    service::{Detailed, Shared, State, Told, Trouble},
     state::{CheckTally, News},
     watch::{self, Report},
 };
@@ -147,7 +147,7 @@ impl Shared {
     /// host is read, and what it answered applied, on its own, so one that
     /// hangs holds up no other.
     pub(super) async fn tick(self: &Arc<Self>, now: u64) {
-        let hosts = due::due(&self.state(), Reading::Together, now);
+        let hosts = due::due(&self.state(), now);
         // What reads outside a tick left to tell, and what no one asks for
         // any more: neither waits on a host.
         let applied = self.update(|state| self.apply(state, &Reads::default(), now));
@@ -162,35 +162,11 @@ impl Shared {
         if reader.paused(now).is_some() {
             return;
         }
-        let adapter = self.forges.script(host).await;
-        let reading = adapter.map_or(Reading::Together, |adapter| adapter.reading());
         // Asked only now: a read this one waited on may have answered it.
-        let Some(mut due) = due::due(&self.state(), reading, now).remove(host) else {
+        let Some(due) = due::due(&self.state(), now).remove(host) else {
             return;
         };
         let mut reads = Reads::default();
-        if due.plan.goes_by_commit() {
-            match reader.goes_by_branch().await {
-                Ok(false) => {}
-                // Planned again before anything is asked: the branches are
-                // looked up by name, each once and only if that is due.
-                Ok(true) => {
-                    let by_branch = self.update(|state| {
-                        state.interest.go_by_branch(host);
-                        due::due(state, reading, now).remove(host)
-                    });
-                    let Some(by_branch) = by_branch else {
-                        return;
-                    };
-                    due = by_branch;
-                }
-                // The read would ask `describe` again, and may hang on it.
-                Err(error) => {
-                    reads.fail(host, &due.plan, &error);
-                    due = Due::default();
-                }
-            }
-        }
         let Due {
             plan,
             mut wants_detail,
@@ -261,18 +237,12 @@ impl Shared {
 
     /// Looks the branch of `checkout` up, asked for at `now`, with the detail
     /// of the PR its last lookup found, and the detail of a PR it finds
-    /// anew: a client's show of a session's branch, which `read`
-    /// made due. Returns the detail it read of the PR the lookup found; what
+    /// anew: a client's show of a session's branch. Returns the detail it read of the PR the lookup found; what
     /// it could not read is kept as trouble, and a paused host reads nothing.
     /// [`NoAnswer`] is about this lookup alone, not what an earlier one kept.
-    ///
-    /// A `checkout` with a commit drops it when its host's adapter goes by
-    /// branch. It is then read only if that branch is due for `read` too,
-    /// as it may have been looked up already.
     pub(super) async fn read_branch(
         self: &Arc<Self>,
-        checkout: &mut Checkout,
-        read: ShowRead,
+        checkout: &Checkout,
         now: u64,
     ) -> Result<LookedUp, NoAnswer> {
         let nothing = LookedUp {
@@ -283,15 +253,11 @@ impl Shared {
         let Some(branch) = checkout.branch() else {
             return Ok(nothing);
         };
-        let host = branch.repo.host.clone();
-        let want = Want::Branch(checkout.clone(), read);
-        let answer = self.ask(&host, want, now).await.ok_or(NoAnswer)?;
-        if answer.by_branch {
-            checkout.go_by_branch(&host);
-        }
-        let Some(branch) = checkout.branch() else {
-            return Ok(nothing);
-        };
+        let want = Want::Branch(branch.clone());
+        let answer = self
+            .ask(&branch.repo.host, want, now)
+            .await
+            .ok_or(NoAnswer)?;
         let found = match answer.reads.branches.get(branch) {
             Some(Ok(Found::Pr(summary))) => Some(summary),
             Some(Ok(Found::None | Found::OnlyForks(_)) | Err(Trouble::Refused(_))) => None,
@@ -300,7 +266,6 @@ impl Shared {
                 None
             }
             None if answer.paused.is_some() => return Err(NoAnswer),
-            // It was not due.
             None => None,
         };
         let detail = found.and_then(|pr| match answer.reads.prs.get(&pr.id) {
@@ -577,13 +542,11 @@ impl Shared {
     pub(super) async fn look_up_own_branch(
         self: &Arc<Self>,
         session: &SessionId,
-        mut checkout: Checkout,
+        checkout: Checkout,
         added_at: u64,
         now: u64,
     ) -> Result<(), NoAnswer> {
-        let looked = self
-            .read_branch(&mut checkout, ShowRead::Fresh, now)
-            .await?;
+        let looked = self.read_branch(&checkout, now).await?;
         // Not from the state: a later batch may have failed since.
         let (Some(branch), Some(found)) = (checkout.branch(), &looked.found) else {
             return Ok(());

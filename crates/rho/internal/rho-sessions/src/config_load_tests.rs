@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 
 use super::{
     super::{from_2x, CompactionLevels, CompactionPercents, Config, ConfigDocument, ConfigWarning},
-    has_valid_entries,
+    has_valid_entries, resolve,
 };
 use rho_providers::reasoning::ReasoningLevel;
 
@@ -282,8 +282,6 @@ fn problems_name_a_line_and_never_quote_the_file() {
         "[providers.ollama]\nbase_url = \"{}\"\n",
         "[browser]\nexecutable = \"{}\"\n",
         "[browser]\nunload_idle_after = \"{}\"\n",
-        "[forges]\n\"{}\" = { gh = \"gh\" }\n",
-        "[forges]\n\"git.example.com\" = { gh = \"{}\" }\n",
         "[openapi.x]\nspec = [\"{}\"]\n",
         "[prompt_templates]\n\"{}\" = \"text\"\n",
         "[prompt_templates]\nreview = [\"{}\"]\n",
@@ -505,13 +503,6 @@ image_generation = true
 executable = '{}'
 sandbox = false
 unload_idle_after = "90s"
-
-[forges."ghe.example.com"]
-gh = "~/bin/gh"
-
-[forges."git.example.com"]
-command = ["rho-forge-gitea", "--url", "https://git.example.com"]
-env_from_env = {{ GITEA_TOKEN = "WORK_TOKEN" }}
 "#,
         executable.display()
     ))
@@ -525,6 +516,23 @@ env_from_env = {{ GITEA_TOKEN = "WORK_TOKEN" }}
         format!("{:#?}", Config::load(Some(path)).unwrap()),
         format!("{loaded:#?}")
     );
+}
+
+// Covers: a file with `[forges]` from Rho 3 opens, says that the table
+// no longer works, and keeps it for Rho 3.46 when Rho saves it.
+// Owner: config load
+#[test]
+fn the_removed_forges_table_is_named_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let forges = "[forges.\"ghe.example.com\"]\ngh = \"gh\"\n\n[forges.\"git.example.com\"]\ncommand = [\"gitea\"]\n";
+    std::fs::write(&path, forges).unwrap();
+
+    let (config, warnings) = resolve(&ConfigDocument::read(&path).unwrap()).unwrap();
+    assert_eq!(warnings, [ConfigWarning::RemovedForges]);
+
+    config.save(Some(path.clone())).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains(forges));
 }
 
 // Covers: `[browser]` refuses an idle limit of zero, which would close the
