@@ -210,17 +210,23 @@ fn ollama_device_key_needs_rho_login_and_logout_undoes_it() {
     let listed = || available_auth_modes(store.as_ref()).contains(&device.to_string());
     assert!(!signed_in());
     assert!(!listed());
-    assert!(source.acquire("ollama-cloud", device).is_err());
+    assert!(source
+        .acquire(crate::provider::resolve_profile("ollama-cloud", device).unwrap())
+        .is_err());
 
     accept_device_login(store.as_ref(), device);
     assert!(signed_in());
     assert!(listed());
-    assert!(source.acquire("ollama-cloud", device).is_ok());
+    assert!(source
+        .acquire(crate::provider::resolve_profile("ollama-cloud", device).unwrap())
+        .is_ok());
 
     assert!(ProviderAuthentication::delete_credentials(store.as_ref(), device).unwrap());
     assert!(!signed_in());
     assert!(!listed());
-    assert!(source.acquire("ollama-cloud", device).is_err());
+    assert!(source
+        .acquire(crate::provider::resolve_profile("ollama-cloud", device).unwrap())
+        .is_err());
     assert!(!ProviderAuthentication::delete_credentials(store.as_ref(), device).unwrap());
     // The key belongs to the Ollama CLI too; logout must leave it on disk.
     assert!(OllamaDeviceKey::load_from_dir(dir.path()).is_ok());

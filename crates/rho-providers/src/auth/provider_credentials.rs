@@ -11,16 +11,14 @@ use crate::{
         xai_token::{XaiAuthManager, XaiAuthSource},
     },
     credentials::{
-        load_codex_tokens, load_kimi_tokens, load_meta_tokens, load_provider_api_key,
-        load_xai_tokens, CodexTokens, CredentialStore, KimiTokens, XaiTokens,
+        load_codex_tokens, load_kimi_tokens, load_meta_tokens, load_xai_tokens, CodexTokens,
+        CredentialStore, KimiTokens, XaiTokens,
     },
     model::{
-        registry::{
-            missing_credential_error, missing_credentials_error, provider_runtime, ProviderRuntime,
-        },
+        registry::{missing_credential_error, missing_credentials_error},
         ModelError,
     },
-    provider::{self, OpenAiRuntimeAuth, ProviderAuthKind},
+    provider::{self, OpenAiRuntimeAuth, ProviderAuthKind, ProviderRuntime},
     providers::{
         builder::{AwsEnvironmentCredential, ProviderCredential},
         openai::auth::{Auth, CodexAuthSource},
@@ -35,7 +33,12 @@ use crate::{
 /// into provider construction. Login and keychain UX therefore remain outside
 /// provider execution and outside `rho-sdk`.
 pub trait ProviderCredentialSource: Send + Sync {
-    fn acquire(&self, provider: &str, auth: &str) -> Result<ProviderCredential, ModelError>;
+    /// Reads the credential `profile` names. Use the profile as given: looking
+    /// its provider up again by name can find nothing, or a different host.
+    fn acquire(
+        &self,
+        profile: provider::ResolvedProviderProfile,
+    ) -> Result<ProviderCredential, ModelError>;
 }
 
 /// Rho's first-party environment and OS-keychain credential adapter.
@@ -55,24 +58,30 @@ impl ApplicationCredentialSource {
 }
 
 impl ProviderCredentialSource for ApplicationCredentialSource {
-    fn acquire(&self, provider: &str, auth: &str) -> Result<ProviderCredential, ModelError> {
-        let profile = provider::resolve_profile(provider, auth)
-            .map_err(|error| ModelError::InvalidResponse(error.to_string()))?;
-        let descriptor = profile.provider;
+    fn acquire(
+        &self,
+        profile: provider::ResolvedProviderProfile,
+    ) -> Result<ProviderCredential, ModelError> {
+        let provider = profile.provider_name();
         let selected = profile.auth;
-        let runtime = provider_runtime(descriptor.name)
-            .ok_or_else(|| ModelError::UnsupportedProvider(provider.to_string()))?;
-        match runtime {
+        match profile.provider.runtime {
             ProviderRuntime::OpenAi { auth_mode: mode } => {
                 let openai_auth = match mode {
-                    OpenAiRuntimeAuth::ApiKey => load_openai_api_key_auth(self.store.as_ref())?,
-                    OpenAiRuntimeAuth::Codex => load_codex_auth(self.store.clone())?,
+                    OpenAiRuntimeAuth::ApiKey => Auth::ApiKey(load_api_key_for_mode(
+                        selected.auth_kind,
+                        self.store.as_ref(),
+                    )?),
+                    OpenAiRuntimeAuth::Codex => {
+                        load_codex_auth(selected.auth_kind, self.store.clone())?
+                    }
                 };
                 Ok(ProviderCredential::OpenAi { auth: openai_auth })
             }
-            ProviderRuntime::Anthropic => Ok(ProviderCredential::AnthropicApiKey(
-                SecretString::new(load_anthropic_api_key(self.store.as_ref())?),
-            )),
+            ProviderRuntime::Anthropic => {
+                Ok(ProviderCredential::AnthropicApiKey(SecretString::new(
+                    load_api_key_for_mode(selected.auth_kind, self.store.as_ref())?,
+                )))
+            }
             ProviderRuntime::Bedrock => {
                 let environment = AwsEnvironmentCredential::of_store(self.store.as_ref());
                 Ok(ProviderCredential::Aws(match selected.auth_kind {
@@ -84,7 +93,7 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
                 }))
             }
             ProviderRuntime::Google => Ok(ProviderCredential::GoogleApiKey(SecretString::new(
-                load_provider_api_key_auth("google", self.store.as_ref())?,
+                load_api_key_for_mode(selected.auth_kind, self.store.as_ref())?,
             ))),
             ProviderRuntime::GithubCopilot => Ok(ProviderCredential::GitHubCopilot(
                 GitHubCopilotAuthManager::new(self.store.clone())?,
@@ -278,54 +287,11 @@ pub(crate) fn load_api_key_for_mode(
         .ok_or_else(|| missing_credential_error(missing_message))
 }
 
-fn load_provider_api_key_auth(
-    provider_name: &str,
-    store: &dyn CredentialStore,
-) -> Result<String, ModelError> {
-    let descriptor = provider::provider_descriptor(provider_name)
-        .ok_or_else(|| ModelError::UnsupportedProvider(provider_name.into()))?;
-    let ProviderAuthKind::ApiKey {
-        env_var,
-        missing_message,
-        ..
-    } = descriptor.default_auth().auth_kind
-    else {
-        return Err(ModelError::UnsupportedProvider(provider_name.into()));
-    };
-    if let Some(key) = store.environment_variable(env_var) {
-        if !key.trim().is_empty() {
-            return Ok(key);
-        }
-    }
-    load_provider_api_key(store, descriptor.name)?
-        .ok_or_else(|| missing_credential_error(missing_message))
-}
-
-fn load_openai_api_key_auth(store: &dyn CredentialStore) -> Result<Auth, ModelError> {
-    let descriptor = provider::provider_descriptor("openai")
-        .ok_or_else(|| ModelError::UnsupportedProvider("openai".into()))?;
-    let ProviderAuthKind::ApiKey {
-        env_var,
-        missing_message,
-        ..
-    } = descriptor.default_auth().auth_kind
-    else {
-        return Err(ModelError::UnsupportedProvider("openai".into()));
-    };
-    if let Some(key) = store.environment_variable(env_var) {
-        if !key.trim().is_empty() {
-            return Ok(Auth::ApiKey(key));
-        }
-    }
-    let key = load_provider_api_key(store, descriptor.name)?
-        .ok_or_else(|| missing_credential_error(missing_message))?;
-    Ok(Auth::ApiKey(key))
-}
-
-fn load_codex_auth(store: Arc<dyn CredentialStore>) -> Result<Auth, ModelError> {
-    let env_var = provider::provider_descriptor_by_id(provider::ProviderId::OpenAiCodex)
-        .default_auth()
-        .auth_kind
+fn load_codex_auth(
+    auth_kind: ProviderAuthKind,
+    store: Arc<dyn CredentialStore>,
+) -> Result<Auth, ModelError> {
+    let env_var = auth_kind
         .env_var()
         .expect("Codex OAuth must declare an environment variable");
     if let Some(access_token) = store.environment_variable(env_var) {
@@ -343,26 +309,6 @@ fn load_codex_auth(store: Arc<dyn CredentialStore>) -> Result<Auth, ModelError> 
     let tokens = load_codex_tokens(store.as_ref())?
         .ok_or_else(|| missing_credentials_error("openai-codex"))?;
     Ok(Auth::codex(tokens, CodexAuthSource::Store, store))
-}
-
-fn load_anthropic_api_key(store: &dyn CredentialStore) -> Result<String, ModelError> {
-    let descriptor = provider::provider_descriptor("anthropic")
-        .ok_or_else(|| ModelError::UnsupportedProvider("anthropic".into()))?;
-    let ProviderAuthKind::ApiKey {
-        env_var,
-        missing_message,
-        ..
-    } = descriptor.default_auth().auth_kind
-    else {
-        return Err(ModelError::UnsupportedProvider("anthropic".into()));
-    };
-    if let Some(key) = store.environment_variable(env_var) {
-        if !key.trim().is_empty() {
-            return Ok(key);
-        }
-    }
-    load_provider_api_key(store, descriptor.name)?
-        .ok_or_else(|| missing_credential_error(missing_message))
 }
 
 /// Loads the device key of the party `store` belongs to, once they signed in
@@ -489,7 +435,7 @@ mod tests {
             }
 
             let acquired = ApplicationCredentialSource::new(Arc::new(store))
-                .acquire("ollama-cloud", auth)
+                .acquire(crate::provider::resolve_profile("ollama-cloud", auth).unwrap())
                 .ok()
                 .map(|credential| match credential {
                     ProviderCredential::OpenAiCompatible(CompatibleAuth::ApiKey(key)) => key,
@@ -509,7 +455,9 @@ mod tests {
         let source = ApplicationCredentialSource::new(Arc::new(store));
 
         let credential = source
-            .acquire("ollama-cloud", "ollama-cloud-api-key")
+            .acquire(
+                crate::provider::resolve_profile("ollama-cloud", "ollama-cloud-api-key").unwrap(),
+            )
             .unwrap();
         assert!(matches!(
             credential,
@@ -519,7 +467,9 @@ mod tests {
 
         let local = ApplicationCredentialSource::new(Arc::new(RejectingStore));
         assert!(matches!(
-            local.acquire("ollama", "none").unwrap(),
+            local
+                .acquire(crate::provider::resolve_profile("ollama", "none").unwrap())
+                .unwrap(),
             ProviderCredential::OpenAiCompatible(CompatibleAuth::None)
         ));
     }
@@ -528,7 +478,9 @@ mod tests {
     fn ollama_cloud_acquisition_reports_missing_credentials_without_key() {
         let source = ApplicationCredentialSource::new(Arc::new(MemoryCredentialStore::default()));
         let error = source
-            .acquire("ollama-cloud", "ollama-cloud-api-key")
+            .acquire(
+                crate::provider::resolve_profile("ollama-cloud", "ollama-cloud-api-key").unwrap(),
+            )
             .unwrap_err();
         assert_eq!(
             error.to_string(),
@@ -557,7 +509,9 @@ mod tests {
             .unwrap();
         let source = ApplicationCredentialSource::new(Arc::new(store));
 
-        let credential = source.acquire("vllm", "vllm-api-key").unwrap();
+        let credential = source
+            .acquire(crate::provider::resolve_profile("vllm", "vllm-api-key").unwrap())
+            .unwrap();
         assert!(matches!(
             credential,
             ProviderCredential::OpenAiCompatible(CompatibleAuth::ApiKey(secret))
