@@ -27,24 +27,102 @@ use serde::{Deserialize, Serialize};
 /// format's version, so a key's other use cannot open one.
 pub const PUSH_INFO: &[u8] = b"rho push v1";
 
-/// The version of [`PushContent`] this crate writes and reads.
-pub const PUSH_CONTENT_VERSION: u32 = 1;
-
 /// The most bytes a [`PushContent`]'s JSON may take, which
 /// [`PushContent::fit`] cuts it to before it is sealed: what is left of
 /// APNs's 4096 once the clear part, with a machine name and a session id of
 /// up to 64 bytes each, and the seal's tag and base64url are counted.
 pub const PUSH_CONTENT_MAX_BYTES: usize = 2800;
 
-/// What a sealed push holds: which session's request needs the person, and
-/// what to show and offer. Protocol minors may add optional fields, which
-/// an older device ignores. `Debug` leaves the text out.
+/// What a sealed push holds, told apart by its first field, `v`. A device
+/// that reads an unknown version shows the notification's clear text alone.
+/// Protocol minors may add versions, and optional fields to each, which an
+/// older device ignores.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+#[non_exhaustive]
+pub enum PushContent {
+    /// Version 1: a request of the session waits for the person.
+    Request(RequestPush),
+    /// Version 2: something on the session's surfaces does.
+    Surfaces(SurfacePush),
+}
+
+impl PushContent {
+    /// Reads the JSON a push held; `None` for a version this crate doesn't
+    /// read.
+    pub fn from_json(json: &[u8]) -> Option<Self> {
+        #[derive(Deserialize)]
+        struct Versioned {
+            v: u32,
+        }
+        match serde_json::from_slice::<Versioned>(json).ok()?.v {
+            REQUEST_VERSION => serde_json::from_slice(json).ok().map(Self::Request),
+            SURFACES_VERSION => serde_json::from_slice(json).ok().map(Self::Surfaces),
+            _ => None,
+        }
+    }
+
+    /// The content with its text cut so its JSON is at most `max_bytes`:
+    /// the question first, down to 40 characters, then the title down to
+    /// 20, each ending in `…`. The session, the request, the fingerprint
+    /// and the choices are never cut, since an answer needs them.
+    /// `None` when even that does not fit.
+    pub fn fit(mut self, max_bytes: usize) -> Option<Self> {
+        if self.size() <= max_bytes {
+            return Some(self);
+        }
+        for (field, floor) in [
+            (Field::Question, MIN_QUESTION_CHARS),
+            (Field::Title, MIN_TITLE_CHARS),
+        ] {
+            let chars: Vec<char> = self.text(field).chars().collect();
+            // The longest prefix that fits, by bisection on characters.
+            let (mut low, mut high) = (floor.min(chars.len()), chars.len());
+            while low < high {
+                let middle = (low + high).div_ceil(2);
+                *self.text(field) = shortened(&chars, middle);
+                if self.size() <= max_bytes {
+                    low = middle;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            *self.text(field) = shortened(&chars, low);
+            if self.size() <= max_bytes {
+                return Some(self);
+            }
+        }
+        None
+    }
+
+    fn text(&mut self, field: Field) -> &mut String {
+        let (title, question) = match self {
+            Self::Request(push) => (&mut push.title, &mut push.question),
+            Self::Surfaces(push) => (&mut push.title, &mut push.question),
+        };
+        match field {
+            Field::Question => question,
+            Field::Title => title,
+        }
+    }
+
+    /// The JSON's length in bytes.
+    fn size(&self) -> usize {
+        serde_json::to_vec(self).map_or(usize::MAX, |json| json.len())
+    }
+}
+
+/// The `v` of a [`RequestPush`].
+const REQUEST_VERSION: u32 = 1;
+/// The `v` of a [`SurfacePush`].
+const SURFACES_VERSION: u32 = 2;
+
+/// Which session's request needs the person, and what to show and offer.
+/// `Debug` leaves the text out.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
-pub struct PushContent {
-    /// [`PUSH_CONTENT_VERSION`]. A device that reads an unknown version
-    /// shows the notification's clear text alone.
-    pub v: u32,
+pub struct RequestPush {
+    v: u32,
     /// The session, which tapping opens.
     pub session: crate::SessionId,
     /// The open request, which a lock-screen answer names in
@@ -76,7 +154,7 @@ pub struct PushContent {
     pub choices: Option<Vec<String>>,
 }
 
-impl PushContent {
+impl RequestPush {
     /// The content for request `request` of session `session`, whose ask
     /// has `fingerprint`, titled `title`, asking `question`.
     pub fn new(
@@ -87,7 +165,7 @@ impl PushContent {
         question: impl Into<String>,
     ) -> Self {
         Self {
-            v: PUSH_CONTENT_VERSION,
+            v: REQUEST_VERSION,
             session,
             request,
             fingerprint,
@@ -104,65 +182,6 @@ impl PushContent {
             ..self
         }
     }
-
-    /// The content with its text cut so its JSON is at most `max_bytes`:
-    /// the question first, down to 40 characters, then the title down to
-    /// 20, each ending in `…`. The session, the request, the fingerprint
-    /// and the choices are never cut, since an answer needs them.
-    /// `None` when even that does not fit.
-    pub fn fit(self, max_bytes: usize) -> Option<Self> {
-        fitted(self, max_bytes)
-    }
-}
-
-impl CutToFit for PushContent {
-    fn text(&mut self, field: Field) -> &mut String {
-        match field {
-            Field::Question => &mut self.question,
-            Field::Title => &mut self.title,
-        }
-    }
-}
-
-/// Content whose text [`fitted`] cuts. An implementor gives the text of
-/// each field; the rest of it is never cut.
-trait CutToFit: Serialize {
-    fn text(&mut self, field: Field) -> &mut String;
-
-    /// The JSON's length in bytes.
-    fn size(&self) -> usize {
-        serde_json::to_vec(self).map_or(usize::MAX, |json| json.len())
-    }
-}
-
-/// `content` with its text cut so its JSON is at most `max_bytes`, as
-/// [`PushContent::fit`] says; `None` when even that does not fit.
-fn fitted<C: CutToFit>(mut content: C, max_bytes: usize) -> Option<C> {
-    if content.size() <= max_bytes {
-        return Some(content);
-    }
-    for (field, floor) in [
-        (Field::Question, MIN_QUESTION_CHARS),
-        (Field::Title, MIN_TITLE_CHARS),
-    ] {
-        let chars: Vec<char> = content.text(field).chars().collect();
-        // The longest prefix that fits, by bisection on characters.
-        let (mut low, mut high) = (floor.min(chars.len()), chars.len());
-        while low < high {
-            let middle = (low + high).div_ceil(2);
-            *content.text(field) = shortened(&chars, middle);
-            if content.size() <= max_bytes {
-                low = middle;
-            } else {
-                high = middle - 1;
-            }
-        }
-        *content.text(field) = shortened(&chars, low);
-        if content.size() <= max_bytes {
-            return Some(content);
-        }
-    }
-    None
 }
 
 /// What an input request asked, as a short opaque token (22 characters of
@@ -207,11 +226,10 @@ fn shortened(chars: &[char], keep: usize) -> String {
     text
 }
 
-impl fmt::Debug for PushContent {
+impl fmt::Debug for RequestPush {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("PushContent")
-            .field("v", &self.v)
+            .debug_struct("RequestPush")
             .field("session", &self.session)
             .field("request", &self.request)
             .field("fingerprint", &self.fingerprint)
@@ -222,7 +240,7 @@ impl fmt::Debug for PushContent {
     }
 }
 
-/// A [`PushContent`] or [`SurfacePushContent`] sealed to a device's push
+/// A [`PushContent`] sealed to a device's push
 /// key, as the notification carries it under its `rho` key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -285,12 +303,10 @@ pub fn check_push_token(token: &str) -> Result<(), PushTokenError> {
 mod seal;
 mod surface;
 
-pub use surface::{SurfacePushContent, SURFACE_PUSH_CONTENT_VERSION};
+pub use surface::SurfacePush;
 
 #[cfg(feature = "push-seal")]
-pub use seal::{
-    open_push, open_surface_push, seal_push, seal_surface_push, PushOpenError, PushSealError,
-};
+pub use seal::{open_push, seal_push, PushOpenError, PushSealError};
 
 #[cfg(test)]
 #[path = "push_payload_tests.rs"]

@@ -11,7 +11,8 @@ use hyper::{body::Incoming, Request, Response, StatusCode};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    self as wire, open_push, InputRequestId, PushContent, PushEnvironment, SealedPush, SessionId,
+    self as wire, open_push, InputRequestId, PushContent, PushEnvironment, RequestPush, SealedPush,
+    SessionId,
 };
 use tokio::sync::mpsc;
 
@@ -311,14 +312,16 @@ async fn a_waiting_spell_sends_one_sealed_push() {
     );
     assert_eq!(
         open_push(DEVICE_PRIVATE, &sealed),
-        Ok(PushContent::new(
-            SessionId::new("sess-1"),
-            rho_protocol::InputRequestId(7),
-            rho_protocol::AskFingerprint::new(FINGERPRINT),
-            "Fix the flaky test",
-            "Run cargo test"
-        )
-        .with_choices(vec!["Allow once".to_owned(), "Deny".to_owned()]))
+        Ok(PushContent::Request(
+            RequestPush::new(
+                SessionId::new("sess-1"),
+                rho_protocol::InputRequestId(7),
+                rho_protocol::AskFingerprint::new(FINGERPRINT),
+                "Fix the flaky test",
+                "Run cargo test"
+            )
+            .with_choices(vec!["Allow once".to_owned(), "Deny".to_owned()])
+        ))
     );
 }
 

@@ -11,10 +11,7 @@ use hpke::{
     Deserializable, OpModeR, OpModeS, Serializable,
 };
 
-use super::{
-    PushContent, SealedPush, SurfacePushContent, PUSH_CONTENT_VERSION, PUSH_INFO,
-    SURFACE_PUSH_CONTENT_VERSION,
-};
+use super::{PushContent, SealedPush, PUSH_INFO};
 
 type Kem = X25519HkdfSha256;
 type PublicKey = <Kem as hpke::Kem>::PublicKey;
@@ -44,8 +41,7 @@ pub enum PushOpenError {
     /// Sealed to another key, or altered.
     #[error("the sealed push was not sealed to this key, or was altered")]
     Unauthentic,
-    /// It opened, but is not the content asked for in a version this crate
-    /// reads.
+    /// It opened, but holds no content in a version this crate reads.
     #[error("the sealed push holds no content this version reads")]
     Content,
 }
@@ -56,20 +52,12 @@ pub fn seal_push(key: &str, content: &PushContent) -> Result<SealedPush, PushSea
     seal_with_rng(key, content, &mut UnwrapErr(SysRng))
 }
 
-/// [`seal_push`] of what waits on a session's surfaces.
-pub fn seal_surface_push(
-    key: &str,
-    content: &SurfacePushContent,
-) -> Result<SealedPush, PushSealError> {
-    seal_with_rng(key, content, &mut UnwrapErr(SysRng))
-}
-
 /// [`seal_push`] with HPKE's ephemeral key drawn from `rng`: the system's in
 /// [`seal_push`], a fixed one for the test vector `docs/push.md` publishes,
 /// so the vector checks the sealing every notification goes through.
 pub(super) fn seal_with_rng(
     key: &str,
-    content: &impl serde::Serialize,
+    content: &PushContent,
     rng: &mut impl CryptoRng,
 ) -> Result<SealedPush, PushSealError> {
     let public = BASE64URL
@@ -97,28 +85,6 @@ pub(super) fn seal_with_rng(
 /// Opens `sealed` with `private_key`, the device's X25519 private key as
 /// unpadded base64url: what the device's notification extension does.
 pub fn open_push(private_key: &str, sealed: &SealedPush) -> Result<PushContent, PushOpenError> {
-    open(private_key, sealed, PUSH_CONTENT_VERSION)
-}
-
-/// [`open_push`] of what waits on a session's surfaces.
-pub fn open_surface_push(
-    private_key: &str,
-    sealed: &SealedPush,
-) -> Result<SurfacePushContent, PushOpenError> {
-    open(private_key, sealed, SURFACE_PUSH_CONTENT_VERSION)
-}
-
-/// The content `sealed` holds, if it is of `version`.
-fn open<C: serde::de::DeserializeOwned>(
-    private_key: &str,
-    sealed: &SealedPush,
-    version: u32,
-) -> Result<C, PushOpenError> {
-    /// Every content's first field, which says what the rest is.
-    #[derive(serde::Deserialize)]
-    struct Versioned {
-        v: u32,
-    }
     let private = zeroize::Zeroizing::new(
         BASE64URL
             .decode(private_key)
@@ -144,9 +110,5 @@ fn open<C: serde::de::DeserializeOwned>(
         )
         .map_err(|_| PushOpenError::Unauthentic)?,
     );
-    let read: Versioned = serde_json::from_slice(&plaintext).map_err(|_| PushOpenError::Content)?;
-    if read.v != version {
-        return Err(PushOpenError::Content);
-    }
-    serde_json::from_slice(&plaintext).map_err(|_| PushOpenError::Content)
+    PushContent::from_json(&plaintext).ok_or(PushOpenError::Content)
 }

@@ -1,7 +1,8 @@
 use pretty_assertions::assert_eq;
 
 use super::{
-    check_push_key, check_push_token, PushContent, PushKeyError, PushTokenError, SurfacePushContent,
+    check_push_key, check_push_token, PushContent, PushKeyError, PushTokenError, RequestPush,
+    SurfacePush,
 };
 
 /// The fingerprint of the vector's ask, `Run cargo test` in `/repo`, as the
@@ -13,27 +14,30 @@ fn fingerprint() -> super::AskFingerprint {
 }
 
 fn content() -> PushContent {
-    PushContent::new(
-        crate::SessionId::new("sess-1"),
-        crate::InputRequestId(7),
-        fingerprint(),
-        "Fix the flaky test",
-        "Run `cargo test`?",
+    PushContent::Request(
+        RequestPush::new(
+            crate::SessionId::new("sess-1"),
+            crate::InputRequestId(7),
+            fingerprint(),
+            "Fix the flaky test",
+            "Run `cargo test`?",
+        )
+        .with_choices(vec!["Allow once".to_owned(), "Deny".to_owned()]),
     )
-    .with_choices(vec!["Allow once".to_owned(), "Deny".to_owned()])
 }
 
-fn surface_content() -> SurfacePushContent {
-    SurfacePushContent::new(
+fn surface_content() -> PushContent {
+    PushContent::Surfaces(SurfacePush::new(
         crate::SessionId::new("sess-1"),
         "Fix the flaky test",
         "Which store?",
-    )
+    ))
 }
 
 // Covers: each content's JSON, which devices in the field read and no
 // schema check guards, so a change to the shared code or a new field must
-// not alter what an earlier app opens; and version 2 names no request.
+// not alter what an earlier app opens; version 2 names no request, and a
+// later version is not read as either.
 // Owner: push payload (pure).
 #[test]
 fn each_contents_json_is_what_devices_read() {
@@ -42,13 +46,10 @@ fn each_contents_json_is_what_devices_read() {
         r#"{"v":2,"session":"sess-1","title":"Fix the flaky test","question":"Which store?"}"#;
     assert_eq!(serde_json::to_string(&content()).unwrap(), request);
     assert_eq!(serde_json::to_string(&surface_content()).unwrap(), surface);
+    let later = request.replace("\"v\":1", "\"v\":3");
     assert_eq!(
-        serde_json::from_str::<PushContent>(request).unwrap(),
-        content()
-    );
-    assert_eq!(
-        serde_json::from_str::<SurfacePushContent>(surface).unwrap(),
-        surface_content()
+        [request, surface, &later].map(|json| PushContent::from_json(json.as_bytes())),
+        [Some(content()), Some(surface_content()), None]
     );
 }
 
@@ -112,7 +113,7 @@ fn a_push_token_is_1_to_512_url_path_safe_bytes() {
 #[test]
 fn content_is_cut_question_first_to_fit() {
     let long = |n: usize| "é".repeat(n);
-    let base = PushContent::new(
+    let base = RequestPush::new(
         crate::SessionId::new("sess-1"),
         crate::InputRequestId(7),
         fingerprint(),
@@ -120,16 +121,19 @@ fn content_is_cut_question_first_to_fit() {
         long(3000),
     )
     .with_choices(vec!["Allow once".to_owned(), "Deny".to_owned()]);
-    let fitted = base
-        .clone()
-        .fit(2000)
-        .expect("fits once the question is cut");
-    assert!(serde_json::to_vec(&fitted).unwrap().len() <= 2000);
+    let fit = |max_bytes| {
+        let fitted = PushContent::Request(base.clone()).fit(max_bytes)?;
+        assert!(serde_json::to_vec(&fitted).unwrap().len() <= max_bytes);
+        match fitted {
+            PushContent::Request(push) => Some(push),
+            PushContent::Surfaces(_) => panic!("another kind: {fitted:?}"),
+        }
+    };
+    let fitted = fit(2000).expect("fits once the question is cut");
     assert_eq!(fitted.title, long(300));
     assert!(fitted.question.ends_with('…') && fitted.question.chars().count() > 40);
 
-    let both = base.clone().fit(400).expect("fits once both are cut");
-    assert!(serde_json::to_vec(&both).unwrap().len() <= 400);
+    let both = fit(400).expect("fits once both are cut");
     assert_eq!(both.question.chars().count(), super::MIN_QUESTION_CHARS);
     assert!(both.title.ends_with('…'));
     assert_eq!(
@@ -142,7 +146,7 @@ fn content_is_cut_question_first_to_fit() {
         ("sess-1", 7, FINGERPRINT, base.choices.as_deref())
     );
 
-    assert_eq!(base.fit(100), None);
+    assert_eq!(fit(100), None);
     assert_eq!(content().fit(4096), Some(content()));
 }
 
@@ -163,8 +167,8 @@ mod sealed {
 
     use super::{content, surface_content};
     use crate::{
-        open_push, open_surface_push, push_payload::seal::seal_with_rng, seal_push,
-        seal_surface_push, PushContent, PushOpenError, PushSealError, SealedPush,
+        open_push, push_payload::seal::seal_with_rng, seal_push, PushOpenError, PushSealError,
+        SealedPush,
     };
 
     /// The device's X25519 key pair of RFC 9180's A.2.1 vector (skRm,
@@ -198,8 +202,8 @@ mod sealed {
     const VECTOR_CT: &str = "PqB1s_g5sVMKu7wj7HfXeLKKxpNqyfka1VljHmLY5lgmnXg8z5FcPI_MIveWKPORQlhnV7Q7frB31YFX3TCJIcdXqiHIHAEYzhfYr1VhbmcPogel3JsCJQSFORZhXYo-wOtc0CeNtgprbx1l6dX-1j06DWrMnxNr-bUo3pGEWQHEeas71uUZGWv8sbWEHfuZvw_YSpiLRz3_rnIBr8yrn36HSaR28vYBRCDcuEGEFMmEQ_D1iHRqCp4";
 
     // Covers: a random seal opens only with the device's key, and refuses
-    // an altered ciphertext, another key, a bad key and content of another
-    // version, so neither kind of content is ever read as the other.
+    // an altered ciphertext, another key and a bad key; each kind of content
+    // opens as itself.
     // Owner: push payload seal.
     #[test]
     fn a_seal_opens_only_with_the_devices_key() {
@@ -215,42 +219,23 @@ mod sealed {
             },
         );
         let other_private = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
-        let surface = seal_surface_push(DEVICE_PUBLIC, &surface_content()).unwrap();
-        assert_eq!(
-            open_surface_push(DEVICE_PRIVATE, &surface),
-            Ok(surface_content())
-        );
+        let surface = seal_push(DEVICE_PUBLIC, &surface_content()).unwrap();
+        assert_eq!(open_push(DEVICE_PRIVATE, &surface), Ok(surface_content()));
         assert_eq!(
             [
                 open_push(DEVICE_PRIVATE, &altered).err(),
                 open_push(other_private, &sealed).err(),
                 open_push("short", &sealed).err(),
                 open_push(DEVICE_PRIVATE, &SealedPush::new("!", "!")).err(),
-                open_push(DEVICE_PRIVATE, &surface).err(),
-                open_surface_push(DEVICE_PRIVATE, &sealed).err(),
             ],
             [
                 Some(PushOpenError::Unauthentic),
                 Some(PushOpenError::Unauthentic),
                 Some(PushOpenError::Key),
                 Some(PushOpenError::Malformed),
-                Some(PushOpenError::Content),
-                Some(PushOpenError::Content),
             ]
         );
-        assert_eq!(
-            seal_push(
-                "short",
-                &PushContent::new(
-                    crate::SessionId::new("s"),
-                    crate::InputRequestId(1),
-                    crate::AskFingerprint::new("f"),
-                    "t",
-                    "q"
-                )
-            ),
-            Err(PushSealError::Key)
-        );
+        assert_eq!(seal_push("short", &content()), Err(PushSealError::Key));
     }
 
     /// Hands out `bytes`, then zeros: the one draw HPKE makes for its

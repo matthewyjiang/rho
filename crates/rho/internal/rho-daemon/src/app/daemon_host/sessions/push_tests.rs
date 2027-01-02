@@ -124,7 +124,10 @@ async fn pushed_after_next(sender: &Recording) -> Vec<InputRequestId> {
         let sealed = serde_json::from_value(body["rho"].take()).unwrap();
         // The private half of `OneDevice`'s key.
         let key = "gFeZHu-PHxrxj0qUkdFqHOMz9pXU24442nWXXER44Ps";
-        wire::open_push(key, &sealed).unwrap().request
+        match wire::open_push(key, &sealed).unwrap() {
+            wire::PushContent::Request(push) => push.request,
+            other => panic!("not about a request: {other:?}"),
+        }
     };
     bodies.iter().map(request).collect()
 }
