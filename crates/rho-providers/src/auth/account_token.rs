@@ -33,19 +33,15 @@ pub struct AccountSignIn {
 }
 
 impl AccountSignIn {
-    pub fn find(auth: &str) -> Option<&'static Self> {
+    pub(crate) fn find(auth: &str) -> Option<&'static Self> {
         match provider::resolve_auth_mode(auth)?.1.auth_kind {
             ProviderAuthKind::Account(sign_in) => Some(sign_in),
             _ => None,
         }
     }
 
-    pub fn account(&self) -> &'static str {
-        self.account
-    }
-
     /// The token in the environment, else the saved ones.
-    pub fn tokens(
+    pub(crate) fn tokens(
         &self,
         store: &dyn CredentialStore,
     ) -> CredentialResult<Option<(AccountTokenSource, AccountTokens)>> {
@@ -73,7 +69,7 @@ impl AccountSignIn {
         load_sign_in(store, self.account, self.name, self.id)
     }
 
-    pub fn save(
+    pub(crate) fn save(
         &self,
         store: &dyn CredentialStore,
         tokens: &AccountTokens,
@@ -83,7 +79,7 @@ impl AccountSignIn {
 
     /// Saves renewed tokens only if the sign-in they renew is still current.
     /// A logout or a replacement login wins over a late renewal.
-    pub fn save_renewed(
+    pub(crate) fn save_renewed(
         &self,
         store: &dyn CredentialStore,
         previous: &AccountTokens,
@@ -93,7 +89,7 @@ impl AccountSignIn {
     }
 
     /// Trades `refresh_token` for new tokens, and saves nothing.
-    pub async fn renew(
+    async fn renew(
         &self,
         client: &reqwest::Client,
         refresh_token: &str,
@@ -164,6 +160,11 @@ impl AccountAuthManager {
             Ok(tokens)
         })
         .await
+    }
+
+    pub(crate) async fn identity(&self) -> serde_json::Value {
+        let from_env = self.source == AccountTokenSource::Env;
+        serde_json::json!([from_env, &*self.tokens.lock().await])
     }
 
     pub(crate) async fn force_refresh(

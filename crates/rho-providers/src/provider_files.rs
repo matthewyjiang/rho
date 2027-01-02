@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     auth::account_token::AccountSignIn, openai_compatible_dialect::OpenAiCompatibleDialect,
-    reasoning::ReasoningLevel, system_one::SystemOneLimits,
+    provider_limits::ProviderLimits, reasoning::ReasoningLevel, system_one::SystemOneLimits,
 };
 
 const FILES: &[(&str, &str)] = &[
@@ -65,15 +65,37 @@ pub fn key_page(provider: &str) -> Option<KeyPage> {
     })
 }
 
-/// The providers a file declares.
-fn read(name: &str, source: &str) -> anyhow::Result<Vec<Declared>> {
-    let extension = rho_script::declaration::read(name, source.to_owned())?;
-    let Extension { name, providers } = serde_json::from_value(extension)?;
-    let named = |Entry::Provider(provider)| Declared {
-        name: name.clone(),
-        ..provider
+pub(crate) static LIMITS: LazyLock<Vec<ProviderLimits>> = LazyLock::new(|| {
+    let read = |provider: &'static Declared| {
+        let Limits::Limits { url, read } = provider.limits.as_ref()?;
+        Some(ProviderLimits {
+            provider: PROVIDERS.iter().find(|known| known.name == provider.id)?,
+            url,
+            read: &read.function,
+            file: provider.file,
+        })
     };
-    Ok(providers.into_iter().map(named).collect())
+    DECLARED.iter().filter_map(read).collect()
+});
+
+/// The providers a file declares.
+fn read(name: &'static str, source: &'static str) -> anyhow::Result<Vec<Declared>> {
+    let extension = rho_script::declaration::read(name, source.to_owned())?;
+    let Extension {
+        name: extension,
+        providers,
+    } = serde_json::from_value(extension)?;
+    let named = |Entry::Provider(provider)| {
+        if let Some(Limits::Limits { url, .. }) = &provider.limits {
+            anyhow::ensure!(url.starts_with("https://"), "limits need an https address");
+        }
+        Ok(Declared {
+            name: extension.clone(),
+            file: (name, source),
+            ..provider
+        })
+    };
+    providers.into_iter().map(named).collect()
 }
 
 /// Whether a provider's file says that this address reads gzip bodies.
@@ -145,6 +167,9 @@ struct Declared {
     /// Its extension's name.
     #[serde(skip)]
     name: String,
+    /// The name and text of its file.
+    #[serde(skip)]
+    file: (&'static str, &'static str),
     id: String,
     format: Format,
     url: String,
@@ -167,6 +192,8 @@ struct Declared {
     tool_calls: ToolCalls,
     /// For `system-one`: the largest state, in Rho's estimated tokens.
     max_state_tokens: Option<u64>,
+    /// What `/limits` shows.
+    limits: Option<Limits>,
     /// Paths under `url` that read gzip request bodies.
     #[serde(default)]
     gzip: Vec<String>,
@@ -179,6 +206,19 @@ struct Prices {
     catalog: String,
     #[serde(default)]
     prefix: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum Limits {
+    Limits { url: String, read: Function },
+}
+
+/// A function of the file, by name.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Function {
+    function: String,
 }
 
 #[derive(Deserialize)]

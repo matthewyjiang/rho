@@ -51,14 +51,14 @@ fn observed_windows_keep_their_ages_and_only_known_labels() {
 // Covers: an invalid reported row must not turn into a complete, cacheable
 // empty response, nor displace earlier good windows when another meter works.
 // Owner: provider conversion through cache promotion.
-#[test]
-fn unusable_reported_meters_are_partial_but_absent_meters_are_not() {
-    use super::super::{KimiUsagePayload, OpenCodeGoUsagePayload, XaiBillingPayload};
-    let mixed: KimiUsagePayload = serde_json::from_value(json!({
+#[tokio::test]
+async fn unusable_reported_meters_are_partial_but_absent_meters_are_not() {
+    use super::super::{file_bars, tests::kimi_code, OpenCodeGoUsagePayload, XaiBillingPayload};
+    let mixed = json!({
         "limits": [{"detail":{"limit":100,"remaining":25,"resetTime":"invalid"}}],
         "usage":{"limit":100,"remaining":0,"resetTime":"2026-01-02T03:04:05Z"}
-    }))
-    .unwrap();
+    });
+    let nonsense = json!({"limits": "nonsense"});
     let malformed: XaiBillingPayload =
         serde_json::from_value(json!({"creditUsagePercent":12,"billingPeriodEnd":"invalid"}))
             .unwrap();
@@ -67,9 +67,10 @@ fn unusable_reported_meters_are_partial_but_absent_meters_are_not() {
     let missing: OpenCodeGoUsagePayload =
         serde_json::from_value(json!({"usage":{"rolling":{"status":"rate-limited"}}})).unwrap();
     for (report, expected) in [
-        (mixed.windows(), vec![Some(0.)]),
-        (malformed.windows(), vec![]),
-        (missing.windows(), vec![]),
+        (file_bars(kimi_code(), mixed).await, vec![Some(0.)]),
+        (file_bars(kimi_code(), nonsense).await, vec![]),
+        (Ok(malformed.windows()), vec![]),
+        (Ok(missing.windows()), vec![]),
     ] {
         let slot = Slot::default();
         let binding = Binding::Credentials([1; 32]);
@@ -77,9 +78,9 @@ fn unusable_reported_meters_are_partial_but_absent_meters_are_not() {
         old.remaining_percent = Some(62.0);
         let previous = LimitsSample::new(LimitsOrigin::Cached, 123, vec![old]);
         slot.remember(binding, &previous);
-        let mut row = UsageProviderKind::KimiCode.section();
+        let mut row = UsageProviderKind::File("kimi-code").section();
         row.sample = slot.last(binding);
-        let reply = finish(&slot, binding, row, Ok(report));
+        let reply = finish(&slot, binding, row, report.map_err(|e| e.failure()));
         if expected.is_empty() {
             assert_eq!(reply.failure, Some(LimitsFailure::Unavailable));
             assert_eq!(reply.sample, Some(previous.clone()));

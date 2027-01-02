@@ -12,6 +12,7 @@ readme = "README.md"
 rho-sdk = { version = "6.17.0", path = "../rho-sdk" }
 # Reads the built-in providers, `providers/*.star`.
 rho-script = { version = "0.0.0", path = "../rho-script" }
+starlark = "=0.14.3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tokio = { version = "1", features = ["full"] }
 reqwest = { workspace = true }
