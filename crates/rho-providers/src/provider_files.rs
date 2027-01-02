@@ -3,8 +3,8 @@ use std::{collections::BTreeMap, sync::LazyLock, time::Duration};
 
 use rho_script::{
     language::{
-        Account, ApiKey, BrowserKey, Effort, Format, Level, Limits, ListedThinking, Login,
-        PastThinking, Provider, ToolCalls,
+        Account, ApiKey, BrowserKey, DeviceKey, Effort, Format, Level, Limits, ListedThinking,
+        Login, PastThinking, Provider, ToolCalls,
     },
     Call,
 };
@@ -34,6 +34,7 @@ const FILES: &[(&str, &str)] = &[
     ("minimax.star", include_str!("../providers/minimax.star")),
     ("mistral.star", include_str!("../providers/mistral.star")),
     ("moonshot.star", include_str!("../providers/moonshot.star")),
+    ("ollama.star", include_str!("../providers/ollama.star")),
     ("opencode.star", include_str!("../providers/opencode.star")),
     (
         "openrouter.star",
@@ -81,7 +82,7 @@ pub fn key_page(provider: &str) -> Option<KeyPage> {
                 url: page.as_deref()?,
                 hint: hint.as_deref(),
             }),
-            Login::BrowserKey(_) | Login::Account(_) => None,
+            Login::BrowserKey(_) | Login::Account(_) | Login::DeviceKey(_) => None,
         })
 }
 
@@ -90,7 +91,7 @@ fn api_keys() -> impl Iterator<Item = (&'static str, &'static ApiKey)> {
     DECLARED.iter().flat_map(|provider| {
         provider.logins.iter().filter_map(|login| match login {
             Login::ApiKey(key) => Some((provider.id.as_str(), key)),
-            Login::BrowserKey(_) | Login::Account(_) => None,
+            Login::BrowserKey(_) | Login::Account(_) | Login::DeviceKey(_) => None,
         })
     })
 }
@@ -107,7 +108,7 @@ pub(crate) fn login_method_name(auth: &str) -> Option<&'static str> {
     logins.find_map(|(provider, login)| match login {
         Login::ApiKey(key) if api_key_auth(&provider.id) == auth => key.method.as_deref(),
         Login::Account(account) if account.id == auth => account.method.as_deref(),
-        Login::ApiKey(_) | Login::BrowserKey(_) | Login::Account(_) => None,
+        Login::ApiKey(_) | Login::BrowserKey(_) | Login::Account(_) | Login::DeviceKey(_) => None,
     })
 }
 
@@ -305,10 +306,30 @@ impl Declared {
                     }))),
                 }
             }
+            Login::DeviceKey(DeviceKey { connect }) => AuthMode {
+                id: format!("{id}-device").leak(),
+                login_label: format!("{name} device key").leak(),
+                auth_kind: ProviderAuthKind::OllamaDeviceKey {
+                    provider_label: name,
+                    connect_url: connect,
+                    missing_message: format!(
+                        "not signed in to the {name} device key; run /login {id} in the TUI and choose Device Key"
+                    )
+                    .leak(),
+                },
+            },
         });
+        let no_key = self.local.then_some(AuthMode {
+            id: "none",
+            login_label: "No authentication required",
+            auth_kind: ProviderAuthKind::None,
+        });
+        let auth_modes = no_key.into_iter().chain(auth_modes);
         let (model_refresh, openai_compatible_api) = match self.format {
             Format::ChatCompletions => (
-                Some(if self.skip_free_models {
+                Some(if self.local {
+                    ProviderModelRefreshKind::Ollama
+                } else if self.skip_free_models {
                     ProviderModelRefreshKind::OpenAiCompatiblePaid
                 } else {
                     ProviderModelRefreshKind::OpenAiCompatible

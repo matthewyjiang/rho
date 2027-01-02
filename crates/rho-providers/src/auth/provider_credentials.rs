@@ -117,12 +117,12 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
                             tokens,
                         ))
                     }
-                    ProviderAuthKind::OllamaDeviceKey { missing_message } => {
-                        CompatibleAuth::OllamaDevice(load_ollama_device_key(
-                            self.store.as_ref(),
-                            missing_message,
-                        )?)
-                    }
+                    ProviderAuthKind::OllamaDeviceKey {
+                        missing_message, ..
+                    } => CompatibleAuth::OllamaDevice(load_ollama_device_key(
+                        self.store.as_ref(),
+                        missing_message,
+                    )?),
                     ProviderAuthKind::Command {
                         provider,
                         missing_message,
@@ -295,10 +295,7 @@ pub(crate) fn load_ollama_device_key_from(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        credentials::{CredentialResult, CredentialStore, MemoryCredentialStore},
-        provider::OLLAMA_CLOUD_API_KEY_ACCOUNT,
-    };
+    use crate::credentials::{CredentialResult, CredentialStore, MemoryCredentialStore};
     use pretty_assertions::assert_eq;
 
     struct RejectingStore;
@@ -387,7 +384,7 @@ mod tests {
             };
             if let Some(saved) = saved {
                 store
-                    .set_secret(OLLAMA_CLOUD_API_KEY_ACCOUNT, saved)
+                    .set_secret("provider:ollama-cloud:api-key", saved)
                     .unwrap();
             }
 
@@ -407,7 +404,7 @@ mod tests {
     fn ollama_cloud_acquisition_reads_store_key_and_stays_isolated_from_local_ollama() {
         let store = MemoryCredentialStore::default();
         store
-            .set_secret(OLLAMA_CLOUD_API_KEY_ACCOUNT, "cloud-secret")
+            .set_secret("provider:ollama-cloud:api-key", "cloud-secret")
             .unwrap();
         let source = ApplicationCredentialSource::new(Arc::new(store));
 

@@ -6,7 +6,7 @@ use crate::{
         ReasoningRequestSource,
     },
     protocol::openai_chat::{HiddenReasoningRisk, OpenAiReasoning},
-    provider::{DeclaredThinking, ThinkingLevels, UnknownEffortPolicy},
+    provider::{DeclaredThinking, ThinkingLevels},
     reasoning::ReasoningLevel,
 };
 
@@ -42,9 +42,7 @@ impl Default for ReasoningDecision {
 /// Construction is keyed by [`OpenAiCompatibleDialect`], so a provider can
 /// never hold a profile that does not match its dialect.
 pub(super) enum DialectReasoning {
-    /// Metadata-driven `reasoning_effort` for Ollama Cloud and other
-    /// Standard dialect hosts. Ollama auto-enables thinking when the field is
-    /// omitted, so Off must serialize as `"none"`.
+    /// Metadata-driven `reasoning_effort`.
     Standard(EffortProfile),
     /// The level picks the request fields a provider file lists for it.
     Declared(&'static ThinkingLevels),
@@ -73,10 +71,13 @@ impl DialectReasoning {
                 thinking: Some(DeclaredThinking::Effort(effort)),
                 ..
             } => {
-                let profile = if effort.sends_unknown(model) {
-                    EffortProfile::send_when_unknown(metadata())
-                } else {
-                    EffortProfile::omit_when_unknown(metadata())
+                let levels = effort.unknown_levels.iter().map(|level| (*level).into());
+                let profile = match metadata() {
+                    None if levels.len() > 0 => EffortProfile::constrained(levels),
+                    metadata if levels.len() > 0 || effort.sends_unknown(model) => {
+                        EffortProfile::send_when_unknown(metadata)
+                    }
+                    metadata => EffortProfile::omit_when_unknown(metadata),
                 };
                 match effort.field {
                     EffortField::ReasoningEffort => Self::Effort {
@@ -86,10 +87,12 @@ impl DialectReasoning {
                     EffortField::ReasoningObject => Self::Object(profile),
                 }
             }
-            OpenAiCompatibleDialect::Standard
-            | OpenAiCompatibleDialect::Custom
-            | OpenAiCompatibleDialect::Declared { .. } => {
-                Self::Standard(standard_effort_profile(provider, metadata()))
+            // Custom hosts take the level as chosen when models.dev has no row.
+            OpenAiCompatibleDialect::Custom => {
+                Self::Standard(EffortProfile::send_when_unknown(metadata()))
+            }
+            OpenAiCompatibleDialect::Declared { .. } => {
+                Self::Standard(EffortProfile::omit_when_unknown(metadata()))
             }
         }
     }
@@ -133,41 +136,19 @@ impl DialectReasoning {
             }
             Self::Effort { profile, config } => {
                 let off_as_none = config.off_as_none || profile.lists_none();
-                let level = profile
-                    .effective(reasoning)
-                    .filter(|level| *level != ReasoningLevel::Off || off_as_none);
+                let resolved = match profile.resolve(reasoning) {
+                    ResolvedEffort::Named(ReasoningLevel::Off) if !off_as_none => {
+                        ResolvedEffort::Omitted
+                    }
+                    resolved => resolved,
+                };
                 ReasoningDecision {
-                    reasoning_effort: level.map(|level| effort_or_none(level).to_string()),
-                    hidden_reasoning_risk: match level {
-                        None | Some(ReasoningLevel::Off) => HiddenReasoningRisk::Unlikely,
-                        Some(_) => HiddenReasoningRisk::Possible,
-                    },
+                    reasoning_effort: resolved.effort().map(str::to_string),
+                    hidden_reasoning_risk: resolved.hidden_reasoning_risk(),
                     ..Default::default()
                 }
             }
         }
-    }
-}
-
-/// Standard-dialect hosts take unknown-model effort from the descriptor.
-/// Ollama constrains to the server's vocabulary; config-defined hosts send the
-/// requested level so thinking can be turned off.
-fn standard_effort_profile(
-    provider: &'static str,
-    metadata: Option<ModelMetadata>,
-) -> EffortProfile {
-    let Some(descriptor) = crate::provider::provider_descriptor(provider)
-        .or_else(|| crate::provider::interned_custom_openai_compatible_provider(provider))
-    else {
-        return EffortProfile::omit_when_unknown(metadata);
-    };
-    match descriptor.unknown_effort() {
-        UnknownEffortPolicy::Omit => EffortProfile::omit_when_unknown(metadata),
-        UnknownEffortPolicy::SendRequested => EffortProfile::send_when_unknown(metadata),
-        UnknownEffortPolicy::Constrain(levels) if metadata.is_none() => {
-            EffortProfile::constrained(levels.iter().copied())
-        }
-        UnknownEffortPolicy::Constrain(_) => EffortProfile::send_when_unknown(metadata),
     }
 }
 

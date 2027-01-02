@@ -135,7 +135,10 @@ async fn ollama_tags_complete_skips_show_and_hides_embedding_only() {
             max_output_tokens: None,
             reasoning_capabilities: ReasoningCapabilities::Levels(
                 crate::model::ReasoningLevelSet::new(
-                    crate::provider::OLLAMA_UNKNOWN_REASONING_LEVELS.to_vec()
+                    crate::provider::provider_descriptor("ollama")
+                        .unwrap()
+                        .unknown_levels()
+                        .unwrap()
                 )
             ),
         }]
@@ -190,7 +193,10 @@ async fn ollama_incomplete_tags_fill_context_from_show() {
             max_output_tokens: None,
             reasoning_capabilities: ReasoningCapabilities::Levels(
                 crate::model::ReasoningLevelSet::new(
-                    crate::provider::OLLAMA_UNKNOWN_REASONING_LEVELS.to_vec()
+                    crate::provider::provider_descriptor("ollama")
+                        .unwrap()
+                        .unknown_levels()
+                        .unwrap()
                 )
             ),
         }]

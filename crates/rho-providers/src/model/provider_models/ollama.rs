@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 use crate::{
     credentials::CredentialStore,
     model::{ModelError, ReasoningCapabilities, ReasoningLevelSet},
-    provider::{self, OLLAMA_UNKNOWN_REASONING_LEVELS},
+    provider,
 };
 
 use super::{provider_models_client, ProviderModel};
@@ -69,7 +69,10 @@ pub(in crate::model) fn native_root(api_base: &Url) -> Option<Url> {
     Some(root)
 }
 
-fn reasoning_capabilities_from(capabilities: Option<&[String]>) -> ReasoningCapabilities {
+fn reasoning_capabilities_from(
+    descriptor: &provider::ProviderDescriptor,
+    capabilities: Option<&[String]>,
+) -> ReasoningCapabilities {
     let Some(capabilities) = capabilities else {
         return ReasoningCapabilities::Unknown;
     };
@@ -77,9 +80,10 @@ fn reasoning_capabilities_from(capabilities: Option<&[String]>) -> ReasoningCapa
         .iter()
         .any(|capability| capability == "thinking")
     {
-        ReasoningCapabilities::Levels(ReasoningLevelSet::new(
-            OLLAMA_UNKNOWN_REASONING_LEVELS.to_vec(),
-        ))
+        let levels = descriptor.unknown_levels();
+        levels.map_or(ReasoningCapabilities::Unknown, |levels| {
+            ReasoningCapabilities::Levels(ReasoningLevelSet::new(levels))
+        })
     } else {
         ReasoningCapabilities::NotConfigurable
     }
@@ -223,7 +227,7 @@ fn chat_provider_model(
         context_window,
         max_output_tokens: None,
         model: name.to_string(),
-        reasoning_capabilities: reasoning_capabilities_from(capabilities),
+        reasoning_capabilities: reasoning_capabilities_from(descriptor, capabilities),
     })
 }
 

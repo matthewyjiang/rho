@@ -84,8 +84,9 @@ A model provider with one base URL, model list, and pricing source.
 | `format` | [`Format`](#format) | API request format the provider expects. |
 | `url` | text | Base URL for API requests. |
 | `catalog` | text | Provider name on models.dev used to look up prices, context limits, and reasoning levels. |
-| `logins` | list of [`api_key()`](#api_key), [`browser_key()`](#browser_key) or [`account()`](#account) | Supported sign-in methods for this provider. |
+| `logins` | list of [`api_key()`](#api_key), [`browser_key()`](#browser_key), [`account()`](#account) or [`device_key()`](#device_key) | Supported sign-in methods for this provider. |
 | `name` | text, optional | Name people see; defaults to the extension's name. |
+| `local` | True or False, optional | Set to `True` for a self-hosted server that lists models like Ollama; `/login` then asks for its address, makes the key optional, and treats usage as free. Default: `False`. |
 | `formats_by_model` | True or False, optional | Set to `True` when models use different API formats; Rho checks models.dev per model and falls back to `format`. Default: `False`. |
 | `prices` | [`prices()`](#prices), optional | Pricing taken from another provider, for plans that don't list prices of their own. |
 | `model_prefix` | text, optional | Prefix added to model names in API requests and stripped everywhere else. |
@@ -161,6 +162,14 @@ Exchanges an account token for a temporary API key and renews it when it expires
 | `lasts` | whole number | Lifetime of each exchanged API key, in seconds. |
 | `headers` | fields as JSON, optional | Extra request headers for `url`. |
 
+### `device_key()`
+
+Sign-in using a local key stored on the machine that signs each request, as Ollama does.
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `connect` | text | URL of the page where users approve the key. |
+
 ### `level()`
 
 One reasoning level and any extra request fields it sends.
@@ -179,6 +188,7 @@ How requests send the chosen reasoning level.
 | `field` | [`EffortField`](#effortfield) | Which `EffortField` holds the reasoning level in the request. |
 | `off_as_none` | True or False, optional | Set to `True` if all reasoning models accept `"none"` to turn reasoning off; otherwise `"none"` is sent only to models that list it. Default: `False`. |
 | `send_unknown` | list of text, optional | Model IDs that receive the chosen reasoning level even when unlisted on models.dev; `"*"` matches all models. |
+| `unknown_levels` | list of [`ReasoningLevel`](#reasoninglevel), optional | Reasoning levels the provider accepts for models unlisted on models.dev; Rho sends the closest match. |
 
 ### `listed_thinking()`
 

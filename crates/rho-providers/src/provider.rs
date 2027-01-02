@@ -12,26 +12,13 @@ pub(crate) const CODEX_TOKENS_ACCOUNT: &str = "provider:openai-codex:tokens";
 pub(crate) const GITHUB_COPILOT_TOKENS_ACCOUNT: &str = "provider:github-copilot:tokens";
 pub(crate) const XAI_API_KEY_ACCOUNT: &str = "provider:xai:api-key";
 pub const XAI_TOKENS_ACCOUNT: &str = "provider:xai:tokens";
-pub(crate) const OLLAMA_API_KEY_ACCOUNT: &str = "provider:ollama:api-key";
-pub(crate) const OLLAMA_CLOUD_API_KEY_ACCOUNT: &str = "provider:ollama-cloud:api-key";
 pub(crate) const AWS_BEDROCK_API_KEY_ACCOUNT: &str = "provider:aws-bedrock:api-key";
 
 /// Auth profile id meaning "this provider needs no credential".
 pub const KEYLESS_AUTH: &str = "none";
 
-pub(crate) const OLLAMA_API_BASE: &str = "http://127.0.0.1:11434/v1";
-pub(crate) const OLLAMA_CLOUD_API_BASE: &str = "https://ollama.com/v1";
 /// Placeholder only. Config-defined hosts must take their API base from application config.
 pub(crate) const OPENAI_COMPATIBLE_API_BASE: &str = "http://127.0.0.1:0/v1";
-
-/// Ollama's OpenAI-compatible API accepts only these effort values.
-pub(crate) const OLLAMA_UNKNOWN_REASONING_LEVELS: &[crate::reasoning::ReasoningLevel] = &[
-    crate::reasoning::ReasoningLevel::Off,
-    crate::reasoning::ReasoningLevel::Low,
-    crate::reasoning::ReasoningLevel::Medium,
-    crate::reasoning::ReasoningLevel::High,
-    crate::reasoning::ReasoningLevel::Max,
-];
 
 /// OpenAI API-key vs Codex OAuth runtime auth selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,17 +159,6 @@ pub(crate) enum CatalogConstruction {
     #[default]
     Runtime,
     PreferModelsDevNpm,
-}
-
-/// What to serialize when a Standard-dialect model is missing catalog metadata.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum UnknownEffortPolicy {
-    /// Omit the field so the host applies its own default.
-    Omit,
-    /// Send the requested level, including `Off` as `"none"`.
-    SendRequested,
-    /// Map the request onto this fixed vocabulary.
-    Constrain(&'static [crate::reasoning::ReasoningLevel]),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -570,15 +546,22 @@ impl ProviderDescriptor {
         crate::model::catalog::list_auth(self, store)
     }
 
-    /// Wire policy for Standard-dialect hosts when models.dev has no row.
-    pub(crate) fn unknown_effort(self) -> UnknownEffortPolicy {
-        match self.name {
-            _ if self.is_custom_openai_compatible() => UnknownEffortPolicy::SendRequested,
-            "ollama" | "ollama-cloud" => {
-                UnknownEffortPolicy::Constrain(OLLAMA_UNKNOWN_REASONING_LEVELS)
-            }
-            _ => UnknownEffortPolicy::Omit,
-        }
+    /// The levels its file says it takes for a model that models.dev doesn't
+    /// know, if it names any.
+    pub(crate) fn unknown_levels(self) -> Option<Vec<crate::reasoning::ReasoningLevel>> {
+        let ProviderRuntime::OpenAiCompatible {
+            dialect:
+                OpenAiCompatibleDialect::Declared {
+                    thinking: Some(DeclaredThinking::Effort(effort)),
+                    ..
+                },
+            ..
+        } = self.runtime
+        else {
+            return None;
+        };
+        let levels = effort.unknown_levels.iter().map(|level| (*level).into());
+        Some(levels.collect()).filter(|levels: &Vec<_>| !levels.is_empty())
     }
 }
 

@@ -271,12 +271,18 @@ const PROVIDER_MODEL_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// Whether to read the provider's model list before a session on `model`: it
 /// says something that models.dev can't, and was never read or is a day old.
 pub fn provider_model_capabilities_need_refresh(provider: &str, model: &str) -> bool {
-    if provider::provider_descriptor(provider).is_some_and(|d| d.list_depends_on_plan()) {
+    let descriptor = provider::provider_descriptor(provider);
+    if descriptor.is_some_and(|d| d.list_depends_on_plan()) {
         return !provider_models_are_fresh(provider);
     }
     let capabilities_are_known = match provider {
-        "ollama" => ollama_capabilities_are_known as fn(&CachedCapabilityRow) -> bool,
-        _ if provider::listed_thinking(provider).is_some() => anthropic_capabilities_are_known,
+        // Native tags may omit `capabilities`, and the OpenAI-compatible
+        // fallback always writes Unknown. A completed refresh still settles,
+        // so that startup doesn't refetch forever.
+        _ if descriptor.is_some_and(|d| d.is_local()) => |_: &CachedCapabilityRow| true,
+        _ if provider::listed_thinking(provider).is_some() => {
+            anthropic_capabilities_are_known as fn(&CachedCapabilityRow) -> bool
+        }
         _ => return false,
     };
     let model = canonicalize_cached_model_id(provider, model);
@@ -330,13 +336,6 @@ fn cached_capability_row(provider: &str, model: &str) -> Option<CachedCapability
     })
     .ok()
     .flatten()
-}
-
-// Native tags may omit `capabilities`, and the OpenAI-compatible fallback
-// always writes Unknown. A completed refresh still settles so startup does
-// not refetch forever.
-fn ollama_capabilities_are_known(_row: &CachedCapabilityRow) -> bool {
-    true
 }
 
 fn anthropic_capabilities_are_known(row: &CachedCapabilityRow) -> bool {

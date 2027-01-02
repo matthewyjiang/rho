@@ -38,7 +38,11 @@ pub enum ProviderAuthKind {
     },
     /// An account that a provider's file describes.
     Account(&'static AccountSignIn),
+    /// A key on this computer that Ollama's service knows.
     OllamaDeviceKey {
+        provider_label: &'static str,
+        /// The page where someone approves the key.
+        connect_url: &'static str,
         missing_message: &'static str,
     },
     /// An AWS CLI profile (Bedrock). Nothing is stored: `/login` checks

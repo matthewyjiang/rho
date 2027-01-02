@@ -27,7 +27,6 @@ pub(super) fn key(
 ) -> SetupField {
     let in_rust = match provider {
         "google" => Some("https://aistudio.google.com/app/apikey"),
-        "ollama-cloud" => Some("https://ollama.com/settings/keys"),
         _ => None,
     };
     let page = key_page(provider).or(in_rust.map(|url| KeyPage { url, hint: None }));

@@ -5,14 +5,13 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenAiCompatibleDialect {
-    Standard,
     /// Config-defined Chat Completions hosts (vLLM, CLIProxyAPI, and similar).
     ///
     /// Unknown implementations often omit tool-call ids, use sparse indexes, or
     /// skip `{}` for zero-argument tools. Those quirks must not rewrite
     /// first-party dialects.
     Custom,
-    /// What a provider file says its host does differently from [`Self::Standard`].
+    /// What a provider file says its host does its own way.
     Declared {
         lenient_tool_calls: bool,
         /// Replaces the catalog's levels and `reasoning_effort`.
@@ -22,6 +21,14 @@ pub enum OpenAiCompatibleDialect {
 }
 
 impl OpenAiCompatibleDialect {
+    /// Of a provider file that says nothing special.
+    #[cfg(test)]
+    pub(crate) const PLAIN: Self = Self::Declared {
+        lenient_tool_calls: false,
+        thinking: None,
+        past_thinking: ChatReasoningReplay::ReasoningContent,
+    };
+
     /// How aggressively to normalize incomplete chat tool-call payloads.
     pub(crate) fn chat_tool_call_policy(self) -> ChatToolCallPolicy {
         match self {
@@ -30,7 +37,7 @@ impl OpenAiCompatibleDialect {
                 lenient_tool_calls: true,
                 ..
             } => ChatToolCallPolicy::Lenient,
-            Self::Standard | Self::Declared { .. } => ChatToolCallPolicy::Strict,
+            Self::Declared { .. } => ChatToolCallPolicy::Strict,
         }
     }
 
@@ -43,7 +50,7 @@ impl OpenAiCompatibleDialect {
     pub(crate) fn sends_prompt_cache_key(self) -> bool {
         match self {
             Self::Custom => false,
-            Self::Standard | Self::Declared { .. } => true,
+            Self::Declared { .. } => true,
         }
     }
 
@@ -55,7 +62,6 @@ impl OpenAiCompatibleDialect {
     pub(crate) fn reasoning_replay(self) -> ChatReasoningReplay {
         match self {
             Self::Custom => ChatReasoningReplay::AsStreamed,
-            Self::Standard => ChatReasoningReplay::ReasoningContent,
             Self::Declared { past_thinking, .. } => past_thinking,
         }
     }

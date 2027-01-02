@@ -66,7 +66,7 @@
         },
         {
           "name": "logins",
-          "kind": "list of api_key(), browser_key() or account()",
+          "kind": "list of api_key(), browser_key(), account() or device_key()",
           "doc": "Supported sign-in methods for this provider.",
           "required": true
         },
@@ -75,6 +75,13 @@
           "kind": "text",
           "doc": "Name people see; defaults to the extension's name.",
           "required": false
+        },
+        {
+          "name": "local",
+          "kind": "True or False",
+          "doc": "Set to `True` for a self-hosted server that lists models like Ollama; `/login` then asks for its address, makes the key optional, and treats usage as free.",
+          "required": false,
+          "default": false
         },
         {
           "name": "formats_by_model",
@@ -351,6 +358,18 @@
       ]
     },
     {
+      "name": "device_key",
+      "doc": "Sign-in using a local key stored on the machine that signs each request, as Ollama does.",
+      "fields": [
+        {
+          "name": "connect",
+          "kind": "text",
+          "doc": "URL of the page where users approve the key.",
+          "required": true
+        }
+      ]
+    },
+    {
       "name": "level",
       "doc": "One reasoning level and any extra request fields it sends.",
       "fields": [
@@ -390,6 +409,13 @@
           "name": "send_unknown",
           "kind": "list of text",
           "doc": "Model IDs that receive the chosen reasoning level even when unlisted on models.dev; `\"*\"` matches all models.",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "unknown_levels",
+          "kind": "list of ReasoningLevel",
+          "doc": "Reasoning levels the provider accepts for models unlisted on models.dev; Rho sends the closest match.",
           "required": false,
           "default": []
         }

@@ -174,9 +174,9 @@ impl ProviderAuthentication {
             ProviderAuthKind::XaiOAuth { .. } => AuthenticationMethod::Interactive {
                 provider_label: "SpaceXSI",
             },
-            ProviderAuthKind::OllamaDeviceKey { .. } => AuthenticationMethod::Interactive {
-                provider_label: "Ollama Cloud",
-            },
+            ProviderAuthKind::OllamaDeviceKey { provider_label, .. } => {
+                AuthenticationMethod::Interactive { provider_label }
+            }
             ProviderAuthKind::AwsCli { .. } => AuthenticationMethod::Interactive {
                 provider_label: "AWS",
             },
@@ -244,7 +244,11 @@ impl ProviderAuthentication {
             ProviderAuthKind::GithubCopilotDevice { .. } => start_github_copilot().await?,
             ProviderAuthKind::Account(sign_in) => start_account(sign_in).await?,
             ProviderAuthKind::XaiOAuth { .. } => start_xai(mode).await?,
-            ProviderAuthKind::OllamaDeviceKey { .. } => start_ollama_device(store).await?,
+            ProviderAuthKind::OllamaDeviceKey {
+                provider_label,
+                connect_url,
+                ..
+            } => start_ollama_device(store, provider_label, connect_url).await?,
             // It needs a profile and a region first, which only its own
             // entry point takes.
             ProviderAuthKind::AwsCli { .. } => {
@@ -569,12 +573,14 @@ async fn start_xai(mode: InteractiveLoginMode) -> Result<StartedLogin, Authentic
 
 async fn start_ollama_device(
     store: &dyn CredentialStore,
+    provider_label: &'static str,
+    connect_url: &str,
 ) -> Result<StartedLogin, AuthenticationError> {
-    let login = ollama_device::start_ollama_device_login(store)
+    let login = ollama_device::start_ollama_device_login(store, connect_url)
         .await
         .map_err(flow_error)?;
     Ok(StartedLogin {
-        provider_label: "Ollama Cloud",
+        provider_label,
         prompt: LoginPrompt::browser_flow(
             login.connect_url,
             "Open this URL and approve the device for Ollama Cloud.",
