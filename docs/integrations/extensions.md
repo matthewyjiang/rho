@@ -144,7 +144,7 @@ Each setting needs a unique name, a `type` (`"bool"`, `"int"` or `"string"`), a 
 
 Open `/extensions`, select the extension and choose **Settings**. Toggle a boolean, pick a choice or type a value. To reset, toggle back to the default, choose **Default** from the list, or clear the input and press Enter. Saving doesn't turn the extension on or change its permissions. An invalid override stops the extension until you reset or correct the value. Rho keeps settings no longer in the declaration and lists their names as unused. If an update removes all settings, the extension no longer reads that file. `/extensions` still reports file errors, but they no longer stop the extension.
 
-Rho stores only overrides, outside the package and `config.toml`. A user extension uses `$RHO_HOME/extension-settings/user/<name>.toml`. A project extension uses `$RHO_HOME/extension-settings/project/<project-key>/<name>.toml`. The key identifies the real project root, just like approvals. The settings page shows the exact path. An override for the example above is one TOML line: `show_note = false`.
+Rho stores only overrides, outside the package and `config.toml`. A user extension uses `$RHO_HOME/state/extensions/user/<name>/settings.toml`. A project extension uses `$RHO_HOME/state/extensions/project/<project>-<key>/<name>/settings.toml`. The key identifies the real project root, just like approvals. The settings page and `rho extensions inspect <name>` show the exact path, and you can edit the file by hand. An override for the example above is one TOML line: `show_note = false`.
 
 ## Try an extension without running commands
 
@@ -157,7 +157,7 @@ rho extensions check demo.star --command 'git status' --failed
 
 ## When a file changes
 
-`rho extensions enable project/demo` grants permission only for that script at that real project path. The grant lives in your Rho home, never in the project. A second clone needs its own approval. If a pull changes the script, Rho stops using it. Run `rho extensions enable project/demo` again to review it.
+`rho extensions enable project/demo` grants permission only for that script at that real project path. The grant lives in your Rho home, next to the extension's settings in `state/extensions/`, never in the project. A second clone needs its own approval. If a pull changes the script, Rho stops using it. Run `rho extensions enable project/demo` again to review it.
 
 A worktree Rho creates uses the original project's extensions and approvals. Editing an extension **inside that worktree** does not change what runs there. A separately created Git worktree has its own project root.
 
