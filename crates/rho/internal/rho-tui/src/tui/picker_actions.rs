@@ -4,7 +4,6 @@
 //! layer that matches [`PickerAction`] and calls owning features.
 
 use crate::tui::DefaultTerminal;
-use rho_providers::model::catalog;
 
 use super::{
     config_row::ConfigRow,
@@ -12,7 +11,7 @@ use super::{
     model_picker,
     model_switch::{SwitchOutcome, SwitchTrigger},
     picker::{ConfigParentRow, DuringTurnSelect, PickerAction, PickerTurn},
-    provider_picker, App, ComposerMode, Entry, UiPicker,
+    App, ComposerMode, Entry, UiPicker,
 };
 
 enum PickerCommit<'a> {
@@ -149,6 +148,9 @@ impl App {
                 let PickerCommit::Idle { terminal } = commit else {
                     unreachable!("login provider commit is idle-only");
                 };
+                if let Some(method) = self.setup_method(value) {
+                    return self.select_setup_method(method, terminal).await;
+                }
                 self.start_sign_in(SignInTarget::parse(value), terminal)
                     .await
             }
@@ -265,32 +267,11 @@ impl App {
         value: &str,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        // A single-method group short-circuits to that method's value,
-        // which may name the external runtime or new-host onboarding
-        // rather than a group id.
-        let value = match SignInTarget::parse(value) {
-            SignInTarget::Provider(provider) => provider,
-            target => return self.start_sign_in(target, terminal).await,
-        };
-        if value == rho_providers::provider::CliProxyApi::NAME {
-            return self.start_login_for_provider(&value, terminal).await;
-        }
-        let Some(group) = catalog::login_group(&value) else {
-            self.fail_sign_in(
-                "login failed",
-                format!("unsupported login provider group '{value}'"),
-            );
+        if self.open_setup_methods(value, terminal).await? {
             return Ok(());
-        };
-        match provider_picker::login_group_next(group) {
-            provider_picker::LoginGroupNext::Provider(provider) => {
-                self.start_login_for_provider(&provider, terminal).await
-            }
-            provider_picker::LoginGroupNext::MethodPicker(child) => {
-                self.open_child_picker(*child);
-                Ok(())
-            }
         }
+        self.start_sign_in(SignInTarget::parse(value), terminal)
+            .await
     }
 
     fn take_picker_parent_after_selection(

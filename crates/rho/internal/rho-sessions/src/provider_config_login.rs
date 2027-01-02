@@ -24,20 +24,6 @@ impl ProviderConfigs {
         self.host(provider).cloned().map(LoginRecord::Host)
     }
 
-    /// Replaces the login record of `provider`; `None` removes it.
-    pub(crate) fn set_login_record(&mut self, provider: &str, record: Option<LoginRecord>) {
-        match record {
-            Some(LoginRecord::Bedrock(bedrock)) => self.aws_bedrock = Some(bedrock),
-            Some(LoginRecord::Host(endpoint)) => self.set_host(provider, Some(endpoint)),
-            None if rho_providers::provider::provider_descriptor(provider)
-                .is_some_and(|descriptor| descriptor.enabled_by_config_table()) =>
-            {
-                self.aws_bedrock = None;
-            }
-            None => self.set_host(provider, None),
-        }
-    }
-
     /// Whether auth profile `auth` stores nothing and counts as signed in
     /// only once its provider's table records the login: an AWS login
     /// before `/login aws-bedrock`, or after `/logout`.

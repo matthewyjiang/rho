@@ -1,7 +1,6 @@
 use super::{command_palette::slash_command_args, paste_burst::normalize_paste, *};
 use crate::tui::composer_buffer::ComposerEditKey;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::text::Line;
 use rho_providers::credentials::{
     save_provider_api_key, CredentialError, CredentialResult, MemoryCredentialStore,
 };
@@ -89,22 +88,6 @@ pub(super) fn test_bootstrap() -> TuiBootstrap {
             diagnostics: rho_sessions::diagnostics::test_diagnostics("openai", "gpt-test"),
             herdr: HerdrReporter::default(),
         },
-    }
-}
-
-fn line_text(line: &Line<'_>) -> String {
-    line.spans
-        .iter()
-        .map(|span| span.content.as_ref())
-        .collect()
-}
-
-/// Codex's login target, as the login prompts of tests stand for it.
-pub(super) fn codex_login_target() -> rho_providers::model::catalog::LoginTarget {
-    rho_providers::model::catalog::LoginTarget {
-        provider: "openai-codex".into(),
-        auth: "codex".into(),
-        label: "Codex".into(),
     }
 }
 
@@ -302,25 +285,6 @@ fn slash_command_args_can_keep_collapsed_display_separate_from_expanded_prompt()
 #[test]
 fn normalize_paste_converts_carriage_returns() {
     assert_eq!(normalize_paste("a\r\nb\rc"), "a\nb\nc");
-}
-
-#[test]
-fn secret_input_masks_api_key() {
-    let mut app = test_app();
-    let target = catalog::login_target_for_provider("openai").unwrap();
-    let mut secret = SecretInput::new(target);
-    secret.editor.insert_text("sk-secret-value");
-    app.input_ui.set_composer(ComposerMode::SecretInput(secret));
-
-    let rendered = app
-        .active_lines(60)
-        .iter()
-        .map(line_text)
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    assert!(rendered.contains("••••"), "{rendered}");
-    assert!(!rendered.contains("sk-secret-value"), "{rendered}");
 }
 
 #[tokio::test]

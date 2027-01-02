@@ -26,9 +26,7 @@ pub(crate) fn is_bare(program: &str) -> bool {
 /// or not the files exist. Anything but a bare name has no candidates, and
 /// neither does a missing `path`.
 ///
-/// Relative entries, such as the empty or `.` entries a client's `PATH`
-/// may carry, are skipped: they would resolve against this process's
-/// working directory, which for a daemon is not the client's (#1659).
+/// Relative entries are skipped ([`search_folders`]).
 ///
 /// On Windows, a bare name may omit only the `.exe` extension, matching
 /// `std::process::Command`. Shell-only `PATHEXT` entries such as `.cmd` and
@@ -39,9 +37,16 @@ pub fn candidates_on<'a>(
 ) -> impl Iterator<Item = PathBuf> + 'a {
     path.filter(|_| is_bare(program))
         .into_iter()
-        .flat_map(env::split_paths)
-        .filter(|directory| directory.is_absolute())
+        .flat_map(search_folders)
         .map(move |directory| executable_path(&directory, program))
+}
+
+/// The folders `path` names, a `PATH`-style list, in order, but for its
+/// relative entries, such as the empty or `.` entries a client's `PATH` may
+/// carry: they would resolve against this process's working directory,
+/// which for a daemon is not the client's (#1659).
+pub fn search_folders(path: &OsStr) -> impl Iterator<Item = PathBuf> + '_ {
+    env::split_paths(path).filter(|directory| directory.is_absolute())
 }
 
 #[cfg(windows)]

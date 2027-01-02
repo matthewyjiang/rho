@@ -1,6 +1,6 @@
 //! How far the result of one piece of a session's background work got on its
-//! way to the session's agent. Subagents' runs and processes keep one
-//! [`ResultDelivery`] each, beside what is their own.
+//! way to the session's agent. Subagents' runs, processes and workflow runs
+//! keep one [`ResultDelivery`] each, beside what is their own.
 
 use std::time::Instant;
 
@@ -25,9 +25,11 @@ pub(crate) enum ResultDelivery {
 
 /// What a save of the conversation has of the results the agent got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SavedResults {
+pub enum SavedResults {
     All,
-    /// A turn that was cut off: maybe not every answer.
+    /// A turn that was cut off: the notices it took, but maybe not every
+    /// answer its calls got. Those stay untold, so a later daemon may tell
+    /// one again: told twice costs a few tokens, lost the work.
     Notices,
 }
 

@@ -11,7 +11,7 @@ use rho_protocol::{
 };
 use rho_script::{
     declaration::{data, fields, functions},
-    AstModule, End, Question, Script, Unanswered,
+    Argument, AstModule, End, Question, Script, Unanswered,
 };
 use serde::Serialize;
 use serde_json::{json, Value as Json};
@@ -170,12 +170,11 @@ impl HostScript {
         });
         let mut question = Question::new(
             verb.word(),
-            input,
-            CALL_DEADLINE,
-            Arc::new(move |argv| Arc::clone(&cli).run(argv).boxed()),
+            [Argument::Data(input)],
+            Arc::new(move |run| Arc::clone(&cli).run(run.argv).boxed()),
         );
         question.limits.max_heap_bytes = HEAP_MAX_BYTES;
-        match Arc::clone(script).ask(question).await {
+        match Arc::clone(script).ask(question, CALL_DEADLINE).await {
             Ok(answer) => Ok(answer.into_bytes()),
             Err(Unanswered::Said(end, message)) => Err(CallFailed::new(
                 match end {
@@ -304,7 +303,7 @@ impl Cli {
             code: output.status.code().unwrap_or(-1),
             out: String::from_utf8(output.stdout)
                 .map_err(|_| failed(format!("{program} didn't print UTF-8.")))?,
-            err: String::from_utf8_lossy(&output.stderr).into_owned(),
+            err: Some(String::from_utf8_lossy(&output.stderr).into_owned()),
         })
     }
 }

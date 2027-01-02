@@ -268,6 +268,105 @@ call_tool("bash", {"command": "touch polled && exec sleep 600"})
         .await;
 }
 
+/// A session whose script runs a workflow, reads its result with `status`,
+/// and then runs `after`. Returns the run's id once the script has the result.
+async fn script_with_a_workflow_result(
+    sandbox: &Sandbox,
+    client: &Client,
+    after: &str,
+) -> (SessionId, String) {
+    let wf = sandbox.workspace.join("wf");
+    std::fs::create_dir_all(wf.join("agents")).unwrap();
+    std::fs::write(wf.join("main.star"), WORKFLOW).unwrap();
+    std::fs::write(wf.join("agents/fixture.md"), WORKFLOW_AGENT).unwrap();
+    let setup = SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    };
+    let session = sandbox.new_session_with_setup(client, setup).await;
+    let script = r#"
+started = call_tool("workflow", {"action": "start", "file": "wf/main.star"})
+run = started["content"].split(":")[0].removeprefix("workflow ")
+completed = False
+for _ in range(30):
+    status = call_tool("workflow", {"action": "status", "run_id": run})
+    completed = status["content"].startswith("workflow " + run + ": completed")
+    if completed:
+        break
+    call_tool("bash", {"command": "sleep 1"})
+if not completed:
+    fail("the workflow did not complete: " + status["content"])
+call_tool("bash", {"command": "echo " + run + " > read.new && mv read.new read && AFTER"})
+"#;
+    let script = script.replace("AFTER", after);
+    let call = json!({"id": "script", "name": "codemode", "arguments": {"script": script}});
+    sandbox.prompt_tool_call(client, &session, &call).await;
+    let read = sandbox.workspace.join("read");
+    let run = sandbox
+        .poll_until("the script to have the result", async || {
+            std::fs::read_to_string(&read).ok()
+        })
+        .await;
+    (session, run.trim().to_owned())
+}
+
+/// How many records of `session` are a notice that workflow `run` completed.
+fn completions(sandbox: &Sandbox, session: &SessionId, run: &str) -> usize {
+    let records = sandbox.session_records(session);
+    let told = |record: &&Value| {
+        // The card is saved as JSON in a string, its quotes escaped.
+        let record = record.to_string().replace('\\', "");
+        record.contains(run) && record.contains(r#""outcome":"completed""#)
+    };
+    records.iter().filter(told).count()
+}
+
+// Covers: a restart that cuts off a script which already had a workflow's
+// result loses that answer with the script, so the next daemon tells the
+// agent of it. Before this it never heard how the run ended.
+// Owner: daemon wake for lost background work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_workflow_result_a_cut_off_script_had_is_told_again() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon_with(MODE, DAEMON_ARGS).await;
+    let (session, run) = script_with_a_workflow_result(&sandbox, &client, "exec sleep 600").await;
+    drop(client);
+
+    let _client = restart(&sandbox).await;
+
+    sandbox
+        .poll_until("the agent to hear of the result", async || {
+            (completions(&sandbox, &session, &run) > 0).then_some(())
+        })
+        .await;
+}
+
+// Covers: a workflow's result whose answer the saved conversation has is not
+// told again after a restart.
+// Owner: daemon wake for lost background work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_workflow_result_the_saved_conversation_has_is_not_told_again() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon_with(MODE, DAEMON_ARGS).await;
+    let (session, run) = script_with_a_workflow_result(&sandbox, &client, "true").await;
+    settled_job(&sandbox, &client, &session).await;
+    drop(client);
+
+    let client = restart(&sandbox).await;
+    // Its first boundary takes whatever the session was still to be told.
+    sandbox.prompt(&client, &session).await.unwrap();
+    settled_job(&sandbox, &client, &session).await;
+
+    assert_eq!(
+        completions(&sandbox, &session, &run),
+        0,
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: a service that ended with nobody told, as its result starts no turn,
 // outlives the idle session's unload: the session's next turn has it, and a
 // later one not again. Before this the agent never heard of it.

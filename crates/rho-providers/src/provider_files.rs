@@ -41,6 +41,26 @@ pub(super) static PROVIDERS: LazyLock<Vec<ProviderDescriptor>> = LazyLock::new(|
     IN_RUST.iter().copied().chain(declared).collect()
 });
 
+/// Where a person gets a provider's API key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyPage {
+    pub url: &'static str,
+    /// What a sign-in form says before `url`, if the provider has its own words.
+    pub hint: Option<&'static str>,
+}
+
+/// The key page that the file of `provider` names, for one declared in a file.
+pub fn key_page(provider: &str) -> Option<KeyPage> {
+    let declared = DECLARED.iter().find(|declared| declared.id == provider)?;
+    declared.logins.iter().find_map(|login| match login {
+        Login::ApiKey { page, hint, .. } => Some(KeyPage {
+            url: page.as_deref()?,
+            hint: hint.as_deref(),
+        }),
+        Login::BrowserKey { .. } => None,
+    })
+}
+
 /// The providers a file declares.
 fn read(name: &str, source: &str) -> anyhow::Result<Vec<Declared>> {
     let extension = rho_script::declaration::read(name, source.to_owned())?;
@@ -169,6 +189,10 @@ enum Login {
         env: String,
         /// Without it, the extension's name and "API key".
         label: Option<String>,
+        /// Where a person gets a key.
+        page: Option<String>,
+        /// What a sign-in form says before `page`, if not "Get a key at".
+        hint: Option<String>,
     },
     /// A sign-in page that gives out an API key.
     BrowserKey {
@@ -183,7 +207,7 @@ impl Declared {
     fn descriptor(&'static self) -> ProviderDescriptor {
         let Self { name, id, .. } = self;
         let auth_modes = self.logins.iter().map(|login| match login {
-            Login::ApiKey { env, label } => {
+            Login::ApiKey { env, label, .. } => {
                 let label = label
                     .as_deref()
                     .unwrap_or_else(|| format!("{name} API key").leak());

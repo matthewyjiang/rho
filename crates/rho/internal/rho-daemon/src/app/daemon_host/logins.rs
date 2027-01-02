@@ -133,6 +133,40 @@ impl Logins {
         let flow = flow.unwrap_or_default();
         let credentials = client_credentials(&environment)?;
         let target = off_workers(move || LoginAuth::resolve(&auth, credentials)).await??;
+        self.begin(target, flow, sessions)
+    }
+
+    pub(super) async fn start_setup(
+        self: &Arc<Self>,
+        draft: super::providers::draft::Draft,
+        flow: LoginFlow,
+        sessions: Arc<Sessions>,
+    ) -> Result<(AuthLoginResponse, LoginStream), RpcError> {
+        let target = off_workers(move || {
+            let mut target = LoginAuth::resolve(&draft.auth, draft.credentials)?;
+            if let Some(aws) = &mut target.aws {
+                if aws.recorded != draft.original.login_record(&draft.provider) {
+                    return Err(RpcError::new(
+                        ErrorCode::ConfigConflict,
+                        "Settings changed elsewhere. Reopen to review before saving.",
+                    ));
+                }
+                let (region, profile) = draft.config.providers.bedrock_login().unwrap_or_default();
+                aws.region = region.map(str::to_owned);
+                aws.profile = profile.map(str::to_owned);
+            }
+            Ok::<_, RpcError>(target)
+        })
+        .await??;
+        self.begin(target, flow, sessions)
+    }
+
+    fn begin(
+        self: &Arc<Self>,
+        target: LoginAuth,
+        flow: LoginFlow,
+        sessions: Arc<Sessions>,
+    ) -> Result<(AuthLoginResponse, LoginStream), RpcError> {
         let login = LoginId::new(uuid::Uuid::new_v4().to_string());
         let cancel = CancellationToken::new();
         let slot = self.claim(LoginKey::Auth(target.auth), &login, &cancel)?;

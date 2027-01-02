@@ -85,16 +85,22 @@ fn a_failed_sign_in_in_setup_says_why_and_can_be_tried_again() {
     wait_for_failure(&mut tui, "Codex login failed");
 
     // A custom provider: a wrong name, then a wrong key.
-    enter(&mut tui, "Chat Completions", "edit provider name");
-    enter(&mut tui, "my host", "must be lowercase letters");
+    enter(&mut tui, "Custom server", "Add custom server");
+    tui.type_into_field("my host").unwrap();
+    for _ in 0..4 {
+        tui.inject_key(&Key::Down).unwrap();
+    }
+    tui.inject_key(&Key::Enter).unwrap();
+    tui.wait_for_text("Start with a lowercase", STEP).unwrap();
     tui.assert_screen_contains("my host").unwrap();
     erase(&mut tui, "my host");
-    enter(&mut tui, "lab", "edit base URL");
+    enter(&mut tui, "lab", "→ Address");
     erase(&mut tui, "http://127.0.0.1:8000/v1");
-    enter(&mut tui, &format!("http://{address}/v1"), "enter API key");
+    enter(&mut tui, &format!("http://{address}/v1"), "API key");
+    tui.inject_key(&Key::Down).unwrap();
     tui.type_text("wrong").unwrap();
     tui.inject_key(&Key::Enter).unwrap();
-    tui.wait_for_text("refused the key", STEP).unwrap();
+    tui.wait_for_text("Key was rejected", STEP).unwrap();
     tui.wait_for_text(&"•".repeat("wrong".len()), STEP).unwrap();
     assert_eq!(
         std::fs::read_to_string(&home.config_path).unwrap(),
@@ -137,14 +143,29 @@ fn first_launch_saves_the_model_after_choosing_a_store() {
     );
     let mut tui = PtyHarness::spawn_named(&plan, "setup_store_and_model").unwrap();
     tui.wait_for_text(PROVIDERS, STEP).unwrap();
-    enter(&mut tui, "Chat Completions", "edit provider name");
-    enter(&mut tui, "lab", "edit base URL");
+    enter(&mut tui, "Custom server", "Add custom server");
+    enter(&mut tui, "lab", "→ Address");
     erase(&mut tui, "http://127.0.0.1:8000/v1");
-    enter(&mut tui, &format!("http://{address}/v1"), "enter API key");
+    enter(&mut tui, &format!("http://{address}/v1"), "API key");
+    tui.inject_key(&Key::Down).unwrap();
     tui.type_text("right-key").unwrap();
     tui.inject_key(&Key::Enter).unwrap();
-    tui.wait_for_text("Local file", STEP).unwrap();
-    tui.inject_key(&Key::Char('f')).unwrap();
+    tui.wait_for_screen("store choice", STEP, |screen| {
+        let text = screen.contents();
+        text.contains("Local file") || text.contains("Save keys in a file")
+    })
+    .unwrap();
+    if tui.screen().contents().contains("Save keys in a file") {
+        tui.assert_screen_contains("Try password store again")
+            .unwrap();
+        tui.assert_screen_contains("aren't encrypted").unwrap();
+        tui.inject_key(&Key::Down).unwrap();
+        tui.inject_key(&Key::Enter).unwrap();
+    } else {
+        tui.inject_key(&Key::Char('f')).unwrap();
+    }
+    tui.wait_for_text("→ Save and connect", STEP).unwrap();
+    tui.inject_key(&Key::Enter).unwrap();
     tui.wait_for_text("mock-model", STEP).unwrap();
     tui.inject_key(&Key::Enter).unwrap();
     tui.wait_for_text("Type a message", STEP).unwrap();
@@ -197,29 +218,33 @@ fn a_refused_key_puts_back_the_address_a_host_had() {
         } else {
             tui.submit_text("/login").unwrap();
             tui.wait_for_text(PROVIDERS, STEP).unwrap();
-            enter(&mut tui, "Chat Completions", "edit provider name");
-            enter(&mut tui, host, "edit base URL");
-            "http://127.0.0.1:8000/v1"
+            enter(&mut tui, "Custom server", "Add custom server");
+            enter(&mut tui, host, "→ Address");
+            old
         };
         tui.wait_for_text(shown, STEP).unwrap();
         erase(&mut tui, shown);
-        enter(&mut tui, &format!("http://{address}/v1"), "enter API key");
+        enter(&mut tui, &format!("http://{address}/v1"), "API key");
+        if host != "ollama" {
+            tui.inject_key(&Key::Down).unwrap();
+        }
         tui.type_text("wrong").unwrap();
         tui.inject_key(&Key::Enter).unwrap();
-        tui.wait_for_text("refused the key", STEP).unwrap();
+        tui.wait_for_text("Key was rejected", STEP).unwrap();
         assert_eq!(
             std::fs::read_to_string(&home.config_path).unwrap(),
             config,
             "{host}"
         );
         tui.inject_key(&Key::Esc).unwrap();
-        tui.wait_for_text_gone("enter API key", STEP).unwrap();
+        tui.wait_for_text_gone("API key", STEP).unwrap();
         tui.quit_with_ctrl_c().unwrap();
     }
 }
 
 // Covers: without list access a saved key must still lead to the exact model
-// the user names, not another login or an automatic catalog choice.
+// the user names, not another login or an automatic catalog choice, even while
+// the list an earlier key gave is fresh, as the one matrix mode seeds.
 // Owner: terminal first-run model selection; the PTY proxy refuses discovery.
 #[test]
 fn setup_accepts_a_manual_model_when_discovery_is_offline() {
@@ -229,26 +254,18 @@ fn setup_accepts_a_manual_model_when_discovery_is_offline() {
         "web_search.mode = \"off\"\n[behavior]\ncredential_store = \"file\"\n",
     )
     .unwrap();
-    let mut plan = RhoLaunchPlan::matrix(
+    let plan = RhoLaunchPlan::matrix(
         PathBuf::from(env!("CARGO_BIN_EXE_rho")),
         &home,
         PtySize { rows: 16, cols: 44 },
     );
-    // Matrix mode seeds a fresh OpenAI catalog, which must reject an unlisted name.
-    plan.env.retain(|(key, _)| key != "RHO_TUI_TEST_MODE");
     let mut tui = PtyHarness::spawn_named(&plan, "setup_manual_model").unwrap();
     tui.wait_for_text(PROVIDERS, STEP).unwrap();
     enter(&mut tui, "openai", "Select OpenAI login method");
-    tui.inject_key(&Key::Enter).unwrap();
-    tui.wait_for_text("enter OpenAI API key", STEP).unwrap();
+    enter(&mut tui, "API key", "Save and connect");
     tui.type_text("offline-key").unwrap();
     tui.inject_key(&Key::Enter).unwrap();
-    tui.wait_for_text("Enter a model name", STEP).unwrap();
-    tui.assert_screen_contains("Skip for now").unwrap();
-    for key in [Key::Down, Key::Down, Key::Enter] {
-        tui.inject_key(&key).unwrap();
-    }
-    tui.wait_for_text("Model name for OpenAI", STEP).unwrap();
+    tui.wait_for_text("Save anyway", STEP).unwrap();
     enter(&mut tui, "private-model", "Type a message");
     tui.wait_for_text("private-model", STEP).unwrap();
     let saved = std::fs::read_to_string(&home.config_path)

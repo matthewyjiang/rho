@@ -42,19 +42,8 @@ impl SubagentManager {
         }
     }
 
-    /// The conversation was saved with every result the agent got so far:
-    /// it is told of them, whatever becomes of the daemon.
-    pub(crate) fn conversation_saved(&self) {
-        self.settle(SavedResults::All);
-    }
-
-    /// The conversation was saved with the notices it took, but maybe not
-    /// with every answer its calls got.
-    pub(crate) fn notices_saved(&self) {
-        self.settle(SavedResults::Notices);
-    }
-
-    fn settle(&self, saved: SavedResults) {
+    /// The conversation was saved with `saved` of the results the agent got.
+    pub(crate) fn conversation_saved(&self, saved: SavedResults) {
         let mut any = false;
         let mut entries = self.inner.lock().expect("delegated registry lock");
         for entry in entries.values_mut() {

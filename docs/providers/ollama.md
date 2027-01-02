@@ -25,7 +25,7 @@ ollama serve
 ollama pull <tool-capable-model>
 ```
 
-In Rho, run `/login ollama`. The first field is the API base, prefilled with the local default. Keep it or replace it with another host. The second field is an API key; leave it blank for a keyless local server, or to keep a stored or env-supplied key. Use `/logout ollama` to log out; it removes the stored key and `[providers.ollama]`.
+In Rho, run `/login ollama`. **Address** starts as the local default; keep it or enter another host. Leave **API key** blank for a keyless local server, or to keep the saved key. A new host or port asks for the key again. Choose **Save and connect** to save. Use `/logout ollama` to log out; it removes the stored key and `[providers.ollama]`.
 
 ```text
 /login ollama

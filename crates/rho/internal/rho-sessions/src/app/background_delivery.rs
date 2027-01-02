@@ -20,6 +20,7 @@ use crate::{
         lost_work::{LostInbox, ReadEnds},
         notification_delivery::{self, DeliveryLock},
         peer_sessions::PeerInbox,
+        result_delivery::SavedResults,
         self_questions::AnswerInbox,
         session_runtime::BackgroundWait,
         subagent_manager::SubagentManager,
@@ -55,6 +56,7 @@ impl<'a> BackgroundSources<'a> {
         ReadEnds {
             processes: self.processes.cloned(),
             subagents: self.subagents.cloned(),
+            workflows: Some(self.workflows.clone()),
             lost: self.lost_work.cloned(),
             triggers: self.triggers.cloned(),
         }
@@ -319,7 +321,7 @@ impl BackgroundDelivery {
 
     /// The conversation was saved with all that was delivered so far.
     pub fn conversation_saved(&self) {
-        self.read_ends.conversation_saved();
+        self.read_ends.conversation_saved(SavedResults::All);
     }
 
     /// The agent keeps the conversation itself, and has the triggers' runs

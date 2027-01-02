@@ -33,7 +33,7 @@ impl App {
         // only on Enter (`record_daemon_login`).
         if rho_sessions::app::session_options::confirms_sign_in(&target.auth) {
             return self
-                .start_daemon_login(target, provider_label, mode, /*host*/ None, terminal)
+                .start_daemon_login(target, provider_label, mode, terminal)
                 .await;
         }
         // The daemon's login, which another composer may hide, shows again.

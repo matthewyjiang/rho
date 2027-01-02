@@ -10,8 +10,8 @@ use rho_host_process::supervised_command::supervised_status;
 
 use crate::git::{forbid_prompt_env, SshCommand};
 
-// Same deadline as the GitHub checkout in tools/web/sdk_fetch_content/github_clone.
-const CHECKOUT_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long one git command that reaches a remote may take.
+pub(crate) const CHECKOUT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Whether `git` may ask the user for credentials or to trust a host key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,18 +88,11 @@ impl Git<'_> {
     /// `git -C <repo> <args>`, as [`Git::run`] runs it.
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new("git");
-        for name in crate::git::LOCATION_ENV {
-            command.env_remove(name);
-        }
         if let Some(ssh) = self.prompts {
             forbid_prompt_env(&mut command, ssh);
         }
-        command
-            .arg("-C")
-            .arg(self.repo)
-            .arg("-c")
-            .arg(format!("core.hooksPath={}", self.no_hooks.display()))
-            .args(args);
+        confine(&mut command, self.no_hooks);
+        command.arg("-C").arg(self.repo).args(args);
         command
     }
 
@@ -124,33 +117,16 @@ impl Git<'_> {
         })
     }
 
-    // A remote or a checkout filter can hang or print secrets. With nobody at
-    // a terminal, discard their output and stop the whole tree on timeout.
+    /// [`transfer`] with nobody at a terminal, else [`Git::run`].
     fn transfer(&self, args: &[&str]) -> anyhow::Result<()> {
         if self.prompts.is_none() {
             return self.run(args).map(drop);
         }
         let mut command = tokio::process::Command::from(self.command(args));
-        command.stdin(Stdio::null()).kill_on_drop(true);
-        let action = args[0];
-        let status = tokio::runtime::Builder::new_current_thread()
+        tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
-            .block_on(async {
-                tokio::time::timeout(CHECKOUT_TIMEOUT, supervised_status(&mut command)).await
-            })
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "git {action} did not finish within {} seconds",
-                    CHECKOUT_TIMEOUT.as_secs()
-                )
-            })?
-            .map_err(spawn_error)?;
-        anyhow::ensure!(
-            status.success(),
-            "git {action} failed; check the repository URL, ref and access"
-        );
-        Ok(())
+            .block_on(transfer(&mut command, args[0]))
     }
 
     /// Run `git -C <repo> <args>` and return trimmed stdout.
@@ -166,6 +142,48 @@ impl Git<'_> {
         }
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
+}
+
+/// Makes `command`, a git command line before its subcommand, leave alone
+/// what a repository someone else wrote must not reach: it runs no hook of
+/// the person's, as `no_hooks` has none or doesn't exist, is not pointed at
+/// another repository by the environment, and on Windows makes no links,
+/// whatever the person's Git settings say.
+pub(crate) fn confine(command: &mut Command, no_hooks: &Path) {
+    for name in crate::git::LOCATION_ENV {
+        command.env_remove(name);
+    }
+    command
+        .arg("-c")
+        .arg(format!("core.hooksPath={}", no_hooks.display()));
+    if cfg!(windows) {
+        command.args(["-c", "core.symlinks=false"]);
+    }
+}
+
+/// Runs `command`, the git subcommand `action`, with nobody to ask. A remote
+/// or a checkout filter can hang or print secrets, so its output is
+/// discarded and everything it started ends with it, at the latest after
+/// [`CHECKOUT_TIMEOUT`].
+pub(crate) async fn transfer(
+    command: &mut tokio::process::Command,
+    action: &str,
+) -> anyhow::Result<()> {
+    command.stdin(Stdio::null()).kill_on_drop(true);
+    let status = tokio::time::timeout(CHECKOUT_TIMEOUT, supervised_status(command))
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "git {action} did not finish within {} seconds",
+                CHECKOUT_TIMEOUT.as_secs()
+            )
+        })?
+        .map_err(spawn_error)?;
+    anyhow::ensure!(
+        status.success(),
+        "git {action} failed; check the repository URL, ref and access"
+    );
+    Ok(())
 }
 
 fn spawn_error(error: std::io::Error) -> anyhow::Error {

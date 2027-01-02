@@ -222,7 +222,7 @@ fn write_error(path: &Path, error: &SaveError) -> RpcError {
 
 /// How a client takes a change that was not saved. It can retry a conflict
 /// after reading the settings again.
-pub(in crate::app::daemon_host) fn save_error_code(error: &SaveError) -> ErrorCode {
+fn save_error_code(error: &SaveError) -> ErrorCode {
     match error {
         SaveError::Read(_) | SaveError::Replace(_) => ErrorCode::InternalError,
         SaveError::Saving | SaveError::Overlap(_) => ErrorCode::ConfigConflict,

@@ -138,14 +138,6 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("Budget", reads_as(unseen(), Budget::Unknown)),
         ("CardTone", reads_as(unseen(), CardTone::Unknown)),
         ("ChildRole", reads_as(unseen(), ChildRole::Unknown)),
-        (
-            "CliProxyApiKeyState",
-            reads_as(unseen(), CliProxyApiKeyState::Unknown),
-        ),
-        (
-            "CliProxyApiWire",
-            reads_as(unseen(), CliProxyApiWire::Unknown),
-        ),
         ("CodeWindow", reads_as(unseen(), CodeWindow::Unknown)),
         (
             "CommandAudience",
@@ -462,6 +454,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("PromptedBy", reads_as(unseen(), PromptedBy::Unknown)),
         (
+            "ProviderSetupResponse",
+            reads_as(unseen_kind(), ProviderSetupResponse::Unknown),
+        ),
+        (
             "PullRequestActionKind",
             reads_as(unseen(), PullRequestActionKind::Unknown),
         ),
@@ -608,6 +604,11 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_tag(), SessionReportData::Unknown),
         ),
         ("SettingKind", reads_as(unseen_kind(), SettingKind::Unknown)),
+        ("SetupInput", reads_as(unseen_kind(), SetupInput::Unknown)),
+        ("SetupKey", reads_as(unseen(), SetupKey::Unknown)),
+        ("SetupKeyScope", reads_as(unseen(), SetupKeyScope::Unknown)),
+        ("SetupKind", reads_as(unseen(), SetupKind::Unknown)),
+        ("SetupPurpose", reads_as(unseen(), SetupPurpose::Unknown)),
         (
             "SharedEffect",
             reads_as(unseen_kind(), SharedEffect::Unknown),

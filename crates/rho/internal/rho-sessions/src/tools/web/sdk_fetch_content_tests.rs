@@ -391,11 +391,7 @@ async fn force_clone_authorizes_exact_network_and_process_plan_before_execution(
         process.invocation().executable_selection(),
         ExecutableSelection::SearchPath
     );
-    let mut arguments = process.invocation().arguments();
-    if cfg!(windows) {
-        assert_eq!(arguments[..2], ["-c", "core.symlinks=false"]);
-        arguments = &arguments[2..];
-    }
+    let arguments = process.invocation().arguments();
     assert_eq!(arguments.len(), 5);
     assert_eq!(
         arguments[..4],

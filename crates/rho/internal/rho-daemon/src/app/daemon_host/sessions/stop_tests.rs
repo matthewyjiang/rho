@@ -18,7 +18,7 @@ use crate::app::daemon_host::{
 use rho_daemon_link::daemon::Ending;
 use rho_pull_requests::{LinkOrigin, PullRequests, ScriptedForge};
 use rho_sessions::{
-    app::{lost_work::ReadEnds, session_runtime::BackgroundWait},
+    app::{lost_work::ReadEnds, result_delivery::SavedResults, session_runtime::BackgroundWait},
     tools::process::{ProcessLimits, ProcessManager},
 };
 
@@ -128,10 +128,11 @@ async fn a_stop_out_of_time_hands_over_the_background_work() {
         ReadEnds {
             processes: None,
             subagents: None,
+            workflows: None,
             lost: Some(inbox),
             triggers: None,
         }
-        .conversation_saved();
+        .conversation_saved(SavedResults::All);
         let later = BackgroundHistory::open(home.path());
         let told_later = later.lost(&session.id).take().processes().len();
 

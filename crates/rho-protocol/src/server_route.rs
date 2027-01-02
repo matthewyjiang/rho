@@ -176,6 +176,9 @@ impl Connection {
                         })
                     }
                     SESSION_DETACH => decode_params::<SessionDetach>(params).map(Route::Detach),
+                    PROVIDER_SETUP => decode_params::<ProviderSetup>(params).map(|params| {
+                        Route::Stream(StreamRequest::ProviderSetup(Box::new(params)))
+                    }),
                     AUTH_LOGIN => decode_params::<AuthLogin>(params)
                         .map(|params| Route::Stream(StreamRequest::Login(params))),
                     MCP_LOGIN => decode_params::<McpLogin>(params)
@@ -471,8 +474,6 @@ impl ServiceCall {
             | Self::MonitorGet(_)
             | Self::MonitorValidate(_)
             | Self::MonitorEnable(_)
-            | Self::GetCliProxyApi(_)
-            | Self::SetCliProxyApi(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
             | Self::ListAuths(_)

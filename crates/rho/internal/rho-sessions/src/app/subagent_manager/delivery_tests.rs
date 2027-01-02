@@ -1,6 +1,6 @@
 use pretty_assertions::assert_eq;
 
-use super::SubagentManager;
+use super::{SavedResults, SubagentManager};
 use rho_other_agents::subagent::{RunState, RunStatus};
 
 /// A manager whose run `abc123` of session `session` ended.
@@ -30,8 +30,8 @@ fn with_ended_run(root: &std::path::Path) -> SubagentManager {
 fn a_result_is_told_once_the_conversation_is_saved_with_it() {
     type Take = fn(&SubagentManager);
     type Save = fn(&SubagentManager);
-    let whole: Save = SubagentManager::conversation_saved;
-    let cut_off: Save = SubagentManager::notices_saved;
+    let whole: Save = |manager| manager.conversation_saved(SavedResults::All);
+    let cut_off: Save = |manager| manager.conversation_saved(SavedResults::Notices);
     let nothing: Take = |_| {};
     let reserve: Take = |manager| {
         assert_eq!(manager.take_notifications("session").len(), 1);

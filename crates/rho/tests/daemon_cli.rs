@@ -211,6 +211,9 @@ mod mcp_login;
 #[path = "support/daemon_auth.rs"]
 mod auth;
 
+#[path = "support/daemon_provider_setup.rs"]
+mod provider_setup;
+
 #[path = "support/daemon_login.rs"]
 mod login;
 

@@ -58,7 +58,6 @@ impl ServiceCall {
             | Self::SessionEvidence(_)
             | Self::ReadUsageHistory(_)
             | Self::ListProviders(_)
-            | Self::GetCliProxyApi(_)
             | Self::ListAuths(_)
             | Self::ListMcpServers(_)
             | Self::GetMcpStatus(_)
@@ -129,7 +128,6 @@ impl ServiceCall {
             | Self::MonitorGet(_)
             | Self::MonitorValidate(_)
             | Self::MonitorEnable(_)
-            | Self::SetCliProxyApi(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
             | Self::SetMcpConfig(_)
@@ -397,6 +395,7 @@ impl StreamRequest {
             Self::Watch(WatchRequest::Shared(_)) => Effect::Changes,
             // An observe restores a worktree as `rho/session/history` does.
             Self::Attach(AttachRequest::Attach(_) | AttachRequest::Observe(_), _)
+            | Self::ProviderSetup(_)
             | Self::Login(_)
             | Self::McpLogin(_)
             | Self::RuntimeLogin(..)

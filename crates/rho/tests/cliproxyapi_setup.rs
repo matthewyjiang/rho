@@ -80,7 +80,10 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     let root = monitor::serve(proxy.clone()).await?;
     let activation = home.rho_home().join("state/cliproxyapi-monitor");
     for confirm in [false, true] {
-        tui.type_into_field("cliproxyapi")?;
+        // Esc goes back to the list with its search.
+        if !confirm {
+            tui.type_into_field("cliproxyapi")?;
+        }
         tui.wait_for_text("CLIProxyAPI", settle)?;
         tui.inject_key(&Key::Enter)?;
         let default = "http://127.0.0.1:8317/v1";
@@ -90,10 +93,10 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
         }
         tui.type_into_field(&base)?;
         tui.inject_key(&Key::Enter)?;
+        tui.inject_key(&Key::Right)?;
         tui.wait_for_text("Chat Completions", settle)?;
         tui.inject_key(&Key::Down)?;
-        tui.inject_key(&Key::Enter)?;
-        tui.wait_for_text("blank: no key", settle)?;
+        tui.wait_for_text("Optional", settle)?;
         tui.type_text(key)?;
         tui.wait_for_text(&"•".repeat(key.len()), settle)?;
         assert!(!tui.screen().contents().contains(key));
@@ -160,10 +163,10 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     tui.wait_for_text(&base, settle)?;
     tui.inject_key(&Key::Enter)?;
     tui.wait_for_text("Chat Completions", settle)?;
-    tui.inject_key(&Key::Enter)?;
-    tui.wait_for_text("blank: keep current key", settle)?;
+    tui.inject_key(&Key::Down)?;
+    tui.wait_for_text("Saved key", settle)?;
     tui.inject_key(&Key::Esc)?;
-    tui.wait_for_text_gone("blank: keep current key", settle)?;
+    tui.wait_for_text_gone("Saved key", settle)?;
     tui.submit_text("hello original endpoint")?;
     wait_for_completed_reply(&mut tui, /*expected_replies*/ 1, settle)?;
     *first_key.lock().unwrap() = "retired".into();
@@ -181,12 +184,14 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
         tui.type_into_field(&next)?;
         tui.inject_key(&Key::Enter)?;
         tui.wait_for_text("Chat Completions", settle)?;
-        tui.inject_key(&Key::Enter)?;
-        tui.wait_for_text("blank: no key", settle)?;
+        tui.inject_key(&Key::Down)?;
+        tui.wait_for_text("Optional", settle)?;
         tui.type_text(attempt)?;
         tui.inject_key(&Key::Enter)?;
         if attempt != next_key {
-            tui.wait_for_text("the endpoint refused", settle)?;
+            tui.wait_for_text("Key was rejected", settle)?;
+            tui.inject_key(&Key::Esc)?;
+            tui.wait_for_text_gone("Key was rejected", settle)?;
             let kept = std::fs::read_to_string(&home.config_path)?.parse::<toml::Table>()?;
             assert_eq!(kept, previous);
         }
@@ -235,8 +240,8 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
         tui.wait_for_text(&base, settle)?;
         tui.inject_key(&Key::Enter)?;
         tui.wait_for_text("Chat Completions", settle)?;
-        tui.inject_key(&Key::Enter)?;
-        tui.wait_for_text("blank: keep current key", settle)?;
+        tui.inject_key(&Key::Down)?;
+        tui.wait_for_text("Saved key", settle)?;
         tui.inject_key(&Key::Enter)?;
         tui.wait_for_text("Optional quota monitoring", settle)?;
 
@@ -251,10 +256,10 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     tui.wait_for_text(&base, settle)?;
     tui.inject_key(&Key::Enter)?;
     tui.wait_for_text("Chat Completions", settle)?;
-    tui.inject_key(&Key::Enter)?;
-    tui.wait_for_text("blank: no key", settle)?;
+    tui.inject_key(&Key::Down)?;
+    tui.wait_for_text("Optional", settle)?;
     tui.inject_key(&Key::Esc)?;
-    tui.wait_for_text_gone("blank: no key", settle)?;
+    tui.wait_for_text_gone("Optional", settle)?;
     assert_eq!(tui.quit_with_exit_command()?, 0);
     let drawn = String::from_utf8_lossy(tui.raw_output());
     assert!(!drawn.contains(KEY));
@@ -350,8 +355,8 @@ async fn question_waits_for_monitor() -> anyhow::Result<()> {
     tui.wait_for_text("http://127.0.0.1:", settle)?;
     tui.inject_key(&Key::Enter)?;
     tui.wait_for_text("Chat Completions", settle)?;
-    tui.inject_key(&Key::Enter)?;
-    tui.wait_for_text("blank: no key", settle)?;
+    tui.inject_key(&Key::Down)?;
+    tui.wait_for_text("Optional", settle)?;
     tui.inject_key(&Key::Enter)?;
     tui.wait_for_text("Optional quota monitoring", settle)?;
     let proxy = Arc::new(Mutex::new(Proxy::default()));

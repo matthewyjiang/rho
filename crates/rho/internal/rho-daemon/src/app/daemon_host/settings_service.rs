@@ -1,4 +1,4 @@
-//! The daemon's side of `rho/config/*`, `rho/models/*`, `rho/mcp/*`,
+//! The daemon's side of `rho/config/*`, `rho/provider/setup`, `rho/models/*`, `rho/mcp/*`,
 //! `rho/hooks/*`, `rho/instructions/*`, `rho/prompt_templates/*`,
 //! `rho/skills/*`, `rho/agents/*`, `rho/extensions/*`, `rho/plugins/*`, and `rho/sync/*`:
 //! each method hands its request to the module that owns it.
@@ -33,6 +33,14 @@ async fn extension_inventory(
 }
 
 impl SettingsService for DaemonHost {
+    async fn setup_provider(
+        &self,
+        params: ProviderSetupParams,
+    ) -> Result<(ProviderSetupResponse, Option<LoginStream>), RpcError> {
+        // Boxed: a debug build would keep two whole configs on the stack.
+        Box::pin(providers::setup(self, params)).await
+    }
+
     async fn place_session(
         &self,
         params: SessionPlaceParams,
@@ -97,20 +105,6 @@ impl SettingsService for DaemonHost {
         params: MonitorEnableParams,
     ) -> Result<MonitorEnableResponse, RpcError> {
         self.monitor.enable(owner, params).await
-    }
-
-    async fn get_cliproxyapi(
-        &self,
-        params: CliProxyApiGetParams,
-    ) -> Result<CliProxyApiGetResponse, RpcError> {
-        cliproxyapi::get(params, self.store_environment).await
-    }
-
-    async fn set_cliproxyapi(
-        &self,
-        params: CliProxyApiSetParams,
-    ) -> Result<CliProxyApiSetResponse, RpcError> {
-        cliproxyapi::set(params, self.store_environment, &self.sessions).await
     }
 
     async fn answer_config_schema(&self) -> Result<ConfigSchemaAnswer, RpcError> {

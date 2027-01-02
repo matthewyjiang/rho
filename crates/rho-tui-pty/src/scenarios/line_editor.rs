@@ -24,18 +24,14 @@ const STEPS: &[Step] = &[
         text: "Select provider to login",
         timeout: SETTLE,
     },
-    Step::TypeIntoField("Chat Completions"),
+    Step::TypeIntoField("custom"),
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "edit provider name",
+        text: "Add custom server",
         timeout: SETTLE,
     },
     Step::TypeIntoField("viewport-test"),
     Step::Key(Key::Enter),
-    Step::WaitText {
-        text: "edit base URL",
-        timeout: SETTLE,
-    },
     Step::Phase("edit_beyond_right_edge"),
     Step::Key(Key::End),
     Step::TypeText("/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaTAIL"),
@@ -87,9 +83,18 @@ const STEPS: &[Step] = &[
         text: "e\u{301}EN",
         timeout: SETTLE,
     },
-    // Cancel without persisting the deliberately invalid endpoint.
+    // Cancel without saving the deliberately invalid address.
     Step::Key(Key::Esc),
     Step::Resize { rows: 24, cols: 40 },
+    Step::WaitText {
+        text: "Select provider to login",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "Type a message",
+        timeout: SETTLE,
+    },
     Step::Phase("masked_caret"),
     Step::Custom(check_masked_editor),
     Step::ExitCommand,
@@ -160,8 +165,13 @@ fn check_setup_editor(harness: &mut PtyHarness) -> Result<()> {
     let content_left = (harness.screen().cols() - content_width) / 2;
     // Longer than both the painted field and the speculative terminal-wide field.
     let value = format!("SETUP-HEAD-{}-SETUP-TAIL", "a".repeat(128));
-    let visible_tail = &value[value.len() - usize::from(content_width - 1)..];
-    let expected_row = format!("{}{visible_tail}", " ".repeat(usize::from(content_left)));
+    let label = "→ Name        ";
+    let value_width = usize::from(content_width) - label.width() - 1;
+    let visible_tail = &value[value.len() - value_width..];
+    let expected_row = format!(
+        "{}{label}{visible_tail}",
+        " ".repeat(usize::from(content_left))
+    );
     let caret_column = content_left + content_width - 1;
     harness.paste(&value)?;
     harness.wait_for_text(&expected_row, SETTLE)?;
@@ -194,14 +204,17 @@ fn check_setup_editor(harness: &mut PtyHarness) -> Result<()> {
 // scrolling must not expose the underlying key. Owner: interactive TUI.
 fn check_masked_editor(harness: &mut PtyHarness) -> Result<()> {
     harness.submit_text("/login openai")?;
-    harness.wait_for_text("enter OpenAI API key", SETTLE)?;
+    harness.wait_for_text("Save and connect", SETTLE)?;
     harness.paste("界界")?;
     let (row, column) = wait_for_tail_caret(harness, "••")?;
+    let label = "→ API key     ";
+    let row_text = |harness: &PtyHarness| {
+        harness.screen().rows_text()[usize::from(row)]
+            .trim_end()
+            .to_owned()
+    };
     ensure!(
-        (
-            harness.screen().rows_text()[usize::from(row)].trim_end(),
-            column
-        ) == ("••", 2),
+        (row_text(harness), usize::from(column)) == (format!("{label}••"), label.width() + 2),
         "masked caret does not match the two displayed bullets: row={row}, column={column}\n{}",
         harness.screen().debug_dump()
     );
@@ -209,15 +222,11 @@ fn check_masked_editor(harness: &mut PtyHarness) -> Result<()> {
 
     harness.paste(&"s".repeat(50))?;
     let caret_column = harness.screen().cols() - 1;
-    let visible_mask = "•".repeat(usize::from(caret_column));
+    let visible_mask = "•".repeat(usize::from(caret_column) - label.width());
     harness.wait_for_text(&visible_mask, SETTLE)?;
     harness.wait_for_cursor((row, caret_column), SETTLE)?;
-    let column = harness.screen().cursor().1;
     ensure!(
-        (
-            harness.screen().rows_text()[usize::from(row)].trim_end(),
-            column
-        ) == (visible_mask.as_str(), caret_column),
+        row_text(harness) == format!("{label}{visible_mask}"),
         "masked tail must leave a cell for the caret\n{}",
         harness.screen().debug_dump()
     );
@@ -244,10 +253,10 @@ pub(super) const SETUP_LINE_EDITOR_SCENARIO: Scenario = Scenario::new(
             text: "Select provider to login",
             timeout: STARTUP,
         },
-        Step::TypeIntoField("Chat Completions"),
+        Step::TypeIntoField("custom"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "edit provider name",
+            text: "Add custom server",
             timeout: SETTLE,
         },
         Step::Phase("capped_setup_viewport"),

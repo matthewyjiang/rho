@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 use pretty_assertions::assert_eq;
 use rho_sdk::{tool::ToolErrorKind, ToolHost, ToolHostCall};
@@ -7,7 +10,8 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use super::{
-    list_tool_definitions, refresh_tools, McpServerOffers, McpToolSlot, SessionMaintenance,
+    find_command, list_tool_definitions, refresh_tools, McpServerOffers, McpToolSlot,
+    SessionMaintenance,
 };
 use crate::config::mcp::McpToolFilter;
 use crate::tools::mcp::{
@@ -382,5 +386,40 @@ fn a_server_reads_its_sessions_environment() {
     assert_eq!(
         (environment, headers),
         (BTreeMap::from(expected_environment), expected_headers)
+    );
+}
+
+// Covers: a server's program is found on the session's `PATH`, but never
+// through a relative entry of it, which would count from the daemon's
+// folder rather than the session's, also when it has no other entry
+// Owner: MCP stdio launch
+#[test]
+fn a_relative_path_entry_finds_no_server() {
+    let program = tempfile::Builder::new()
+        .prefix("rho-test-server")
+        .suffix(".exe")
+        .tempfile_in(".")
+        .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(program.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let name = program.path().file_name().unwrap().to_str().unwrap();
+    let here = std::env::current_dir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let finds = |folders: &[&Path]| {
+        let path = std::env::join_paths(folders).unwrap();
+        find_command(name, Some(&path)).is_ok()
+    };
+
+    let relative = Path::new(".");
+    assert_eq!(
+        [
+            finds(&[&here]),
+            finds(&[relative]),
+            finds(&[relative, elsewhere.path()]),
+        ],
+        [true, false, false]
     );
 }

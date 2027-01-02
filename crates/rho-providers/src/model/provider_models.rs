@@ -386,18 +386,13 @@ pub async fn refresh_provider_models_with_store(
     store: &dyn CredentialStore,
     endpoint: ProviderModelEndpoint<'_>,
 ) -> Result<ProviderModelRefresh, ModelError> {
-    let (provider, records) = fetch_model_records(provider, auth, store, endpoint).await?;
-    replace_cached_provider_model_records(
-        provider
-            .bound_endpoint
-            .map_or(provider.name, |e| e.cache_key),
-        &records,
-    )?;
-    Ok(ProviderModelRefresh {
-        provider: provider.name.to_string(),
-        models: records.into_iter().map(|record| record.model).collect(),
-    })
+    PreparedModels::fetch(provider, auth, store, endpoint, /*candidate_key*/ None)
+        .await?
+        .publish()
 }
+
+mod prepared;
+pub use prepared::PreparedModels;
 
 /// Asks API-key auth profile `auth`'s provider to list its models with `key`
 /// in place of a saved credential, so a login can refuse a key the provider

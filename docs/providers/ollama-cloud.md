@@ -27,7 +27,7 @@ One provider identity, two auth modes. Models stay `ollama-cloud/<hosted-model>`
 /login ollama-cloud
 ```
 
-Choose **API Key** and paste the key when prompted. Rho stores it in the configured credential store and refreshes the hosted model list.
+Choose **API key** and paste the key when prompted. Rho stores it in the configured credential store and refreshes the hosted model list.
 
 3. Select a model:
 

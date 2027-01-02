@@ -5,13 +5,10 @@ use rho_providers::{
 };
 
 use crate::tui::{
-    custom_provider_login::CustomHostStep,
     host_view::View,
-    login::SecretInput,
     setup_screen::{SetupScreen, SetupStep},
-    tests::{codex_login_target, test_app},
-    text_input::TextInput,
-    ComposerMode, PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
+    tests::test_app,
+    ComposerMode, InlineChoicePending, PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
 };
 
 fn pending() -> PendingLoginComposer {
@@ -61,6 +58,8 @@ enum CancelOccupant {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CancelComposer {
     Input,
+    /// The provider list, while the daemon is asked for it.
+    Providers,
     Picker,
 }
 
@@ -81,15 +80,13 @@ fn cancel_composer(app: &crate::tui::App) -> CancelComposer {
     match app.input_ui.composer() {
         ComposerMode::Input => CancelComposer::Input,
         ComposerMode::Picker(_) => CancelComposer::Picker,
+        ComposerMode::InlineChoice(modal)
+            if matches!(modal.pending, InlineChoicePending::Providers) =>
+        {
+            CancelComposer::Providers
+        }
         other => panic!("unexpected composer after login cancel: {other:?}"),
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CancelOverlay {
-    Pending,
-    Secret,
-    CustomHost,
 }
 
 fn set_cancel_occupant(app: &mut crate::tui::App, occupant: CancelOccupant) {
@@ -114,46 +111,6 @@ fn test_app_with_selectable_model() -> crate::tui::App {
     app
 }
 
-fn arm_login_overlay(app: &mut crate::tui::App, occupant: CancelOccupant, overlay: CancelOverlay) {
-    set_cancel_occupant(app, occupant);
-    match overlay {
-        CancelOverlay::Pending => {
-            app.input_ui
-                .set_composer(ComposerMode::InteractivePending(pending()));
-        }
-        CancelOverlay::Secret => {
-            app.input_ui
-                .set_composer(ComposerMode::SecretInput(SecretInput::new(
-                    codex_login_target(),
-                )));
-        }
-        CancelOverlay::CustomHost => {
-            app.input_ui
-                .set_composer(ComposerMode::TextInput(TextInput::custom_host(
-                    CustomHostStep::Name {
-                        api: rho_providers::provider::OpenAiCompatibleApi::ChatCompletions,
-                    },
-                    String::new(),
-                )));
-        }
-    }
-}
-
-fn cancel_login_overlay(app: &mut crate::tui::App, overlay: CancelOverlay) {
-    let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
-    match overlay {
-        CancelOverlay::Pending => {
-            app.handle_interactive_pending_key(esc).unwrap();
-        }
-        CancelOverlay::Secret => {
-            app.apply_secret_key(esc);
-        }
-        CancelOverlay::CustomHost => {
-            app.cancel_text_input().unwrap();
-        }
-    }
-}
-
 // Covers: Esc on a login overlay restores that setup step's picker (not
 // dismiss_setup_screen); with no selectable models, ChooseModel returns
 // to the provider picker instead of leaving a stale overlay.
@@ -164,12 +121,17 @@ fn cancelling_login_overlay_restores_setup_picker_or_session_input() {
     // that have already refreshed models. An empty cache matches CI and the
     // no-models fallback. xAI still works: it is a static catalog.
     let cache = tempfile::tempdir().unwrap();
+    // Never driven, so no daemon is asked for the providers.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let _runtime = runtime.enter();
     with_provider_models_cache_dir_for_tests(cache.path().to_path_buf(), || {
         let occupants = [
             (
                 CancelOccupant::SignIn,
                 CancelOccupant::SignIn,
-                CancelComposer::Picker,
+                CancelComposer::Providers,
                 false,
             ),
             (
@@ -187,30 +149,26 @@ fn cancelling_login_overlay_restores_setup_picker_or_session_input() {
             (
                 CancelOccupant::ChooseModel,
                 CancelOccupant::SignIn,
-                CancelComposer::Picker,
+                CancelComposer::Providers,
                 false,
             ),
         ];
-        let overlays = [
-            CancelOverlay::Pending,
-            CancelOverlay::Secret,
-            CancelOverlay::CustomHost,
-        ];
-        for overlay in overlays {
-            for (start, expected_occupant, expected_composer, selectable_model) in occupants {
-                let mut app = if selectable_model {
-                    test_app_with_selectable_model()
-                } else {
-                    test_app()
-                };
-                arm_login_overlay(&mut app, start, overlay);
-                cancel_login_overlay(&mut app, overlay);
-                pretty_assertions::assert_eq!(
-                    (cancel_occupant(&app), cancel_composer(&app)),
-                    (expected_occupant, expected_composer),
-                    "cancel {overlay:?} from {start:?} selectable_model={selectable_model}"
-                );
-            }
+        for (start, expected_occupant, expected_composer, selectable_model) in occupants {
+            let mut app = if selectable_model {
+                test_app_with_selectable_model()
+            } else {
+                test_app()
+            };
+            set_cancel_occupant(&mut app, start);
+            app.input_ui
+                .set_composer(ComposerMode::InteractivePending(pending()));
+            app.handle_interactive_pending_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+                .unwrap();
+            pretty_assertions::assert_eq!(
+                (cancel_occupant(&app), cancel_composer(&app)),
+                (expected_occupant, expected_composer),
+                "cancel from {start:?} selectable_model={selectable_model}"
+            );
         }
     });
 }

@@ -9,13 +9,7 @@ fn script(source: &str) -> Arc<Script> {
 }
 
 fn question(runner: Runner) -> Question {
-    Question {
-        function: "answer",
-        input: json!({"n": 1}),
-        limits: EngineLimits::default(),
-        deadline: Duration::from_secs(60),
-        runner,
-    }
+    Question::new("answer", [Argument::Data(json!({"n": 1}))], runner)
 }
 
 fn no_programs() -> Runner {
@@ -27,7 +21,7 @@ fn no_programs() -> Runner {
 // Owner: script engine
 #[tokio::test]
 async fn a_call_ends_with_an_answer_or_the_reason_there_is_none() {
-    let ask = |source: &str| script(source).ask(question(no_programs()));
+    let ask = |source: &str| script(source).ask(question(no_programs()), Duration::from_secs(60));
     let answer =
         ask("def answer(ask): return {\"n\": ask[\"n\"] + 1, \"s\": json.decode(\"[1]\")}");
     assert_eq!(answer.await.unwrap(), r#"{"n":2,"s":[1]}"#);
@@ -51,30 +45,39 @@ async fn a_call_ends_with_an_answer_or_the_reason_there_is_none() {
     }
 }
 
-// Covers: a program that never ends neither outlives the call nor keeps its
-// thread.
+// Covers: a program that never ends outlives the call or the time the script
+// gives it, or keeps its thread.
 // Owner: script engine
 #[tokio::test]
-async fn a_call_past_its_deadline_stops_the_program_it_waits_for() {
+async fn a_program_past_its_time_is_stopped() {
     struct Ended(Option<tokio::sync::oneshot::Sender<()>>);
     impl Drop for Ended {
         fn drop(&mut self) {
             let _ = self.0.take().unwrap().send(());
         }
     }
-    let (tell, ended) = tokio::sync::oneshot::channel();
-    let tell = std::sync::Mutex::new(Some(tell));
-    let runner: Runner = Arc::new(move |_| {
-        let running = Ended(tell.lock().unwrap().take());
-        Box::pin(async move {
-            let _running = running;
-            std::future::pending().await
-        })
-    });
-    let asked = script("def answer(ask): return run([\"x\"]).out").ask(Question {
-        deadline: Duration::from_millis(50),
-        ..question(runner)
-    });
-    assert!(matches!(asked.await, Err(Unanswered::TimedOut)));
-    ended.await.unwrap();
+    let whole = Duration::from_millis(50);
+    for (run, deadline) in [
+        ("run([\"x\"])", whole),
+        ("run([\"x\"], timeout = 1)", Duration::from_secs(60)),
+    ] {
+        let (tell, ended) = tokio::sync::oneshot::channel();
+        let tell = std::sync::Mutex::new(Some(tell));
+        let runner: Runner = Arc::new(move |_| {
+            let running = Ended(tell.lock().unwrap().take());
+            Box::pin(async move {
+                let _running = running;
+                std::future::pending().await
+            })
+        });
+        let asked = script(&format!("def answer(ask): return {run}.out"));
+        let answer = asked.ask(question(runner), deadline).await;
+        // Only the whole call's own end is a timeout to the caller.
+        assert!(answer.is_err());
+        assert_eq!(
+            matches!(answer, Err(Unanswered::TimedOut)),
+            deadline == whole
+        );
+        ended.await.unwrap();
+    }
 }

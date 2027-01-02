@@ -118,7 +118,5 @@ pub(crate) fn forget(
     Ok(true)
 }
 
-mod host;
 mod proxy;
-pub use host::{HostLogin, SavedHost};
 pub use proxy::ProxyLogin;

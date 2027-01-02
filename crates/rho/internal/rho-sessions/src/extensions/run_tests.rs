@@ -5,7 +5,7 @@ use tempfile::TempDir;
 use super::*;
 
 // Same tripwire as the program runner's process tests.
-const DEADLINE: Duration = Duration::from_secs(60);
+const DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn helper(script: &str) -> (TempDir, ProcessEnvironment) {
     let dir = tempfile::tempdir().unwrap();
@@ -31,7 +31,6 @@ async fn runs_literal_arguments_on_the_session_path() {
         exit 7"#,
     );
     let argument = "a b; $(echo expanded)";
-    let token = CancellationToken::new();
     let cwd = dir.path().join("work");
     let link = cwd.join("external");
     std::os::unix::fs::symlink(dir.path(), &link).unwrap();
@@ -40,15 +39,7 @@ async fn runs_literal_arguments_on_the_session_path() {
             .into_iter()
             .collect(),
     };
-    let run_helper = |environment| {
-        run(
-            vec!["true".into(), argument.into()],
-            &cwd,
-            environment,
-            DEADLINE,
-            &token,
-        )
-    };
+    let run_helper = |environment| run(vec!["true".into(), argument.into()], &cwd, environment);
     let output = run_helper(&environment).await.unwrap();
     assert_eq!(
         output,
@@ -73,8 +64,6 @@ async fn accepts_the_last_byte_but_rejects_one_more() {
             vec!["true".into(), size.to_string()],
             &dir.path().join("work"),
             &environment,
-            DEADLINE,
-            &CancellationToken::new(),
         )
         .await;
         if size == DEFAULT_MAX_OUTPUT_BYTES {
@@ -88,48 +77,33 @@ async fn accepts_the_last_byte_but_rejects_one_more() {
 // Covers: an interrupted helper leaves its background work running.
 // Owner: extension helper process supervision.
 #[tokio::test]
-async fn cancellation_and_timeout_stop_descendants() {
-    for cancel in [true, false] {
-        let (dir, environment) = helper("/bin/sleep 300 & echo $! > pid; wait");
-        let token = CancellationToken::new();
-        let cwd = dir.path().join("work");
-        let running = run(vec!["true".into()], &cwd, &environment, DEADLINE, &token);
-        tokio::pin!(running);
-        let marker = cwd.join("pid");
-        let started = async {
-            loop {
-                if let Some(pid) = std::fs::read_to_string(&marker)
-                    .ok()
-                    .and_then(|text| text.trim().parse::<i32>().ok())
-                {
-                    break pid;
-                }
-                tokio::task::yield_now().await;
+async fn an_interrupted_helper_takes_its_descendants_with_it() {
+    let (dir, environment) = helper("/bin/sleep 300 & echo $! > pid; wait");
+    let cwd = dir.path().join("work");
+    let marker = cwd.join("pid");
+    let started = async {
+        loop {
+            if let Some(pid) = std::fs::read_to_string(&marker)
+                .ok()
+                .and_then(|text| text.trim().parse::<i32>().ok())
+            {
+                break pid;
             }
-        };
-        let pid = tokio::select! {
-            pid = started => pid,
-            result = &mut running => panic!("helper ended before starting descendant: {result:?}"),
-        };
-        tokio::time::pause();
-        if cancel {
-            token.cancel();
-            assert!(matches!(
-                futures_util::poll!(&mut running),
-                std::task::Poll::Ready(Err(_))
-            ));
-        } else {
-            assert!(running.await.is_err());
+            tokio::task::yield_now().await;
         }
-        tokio::time::resume();
-        tokio::time::timeout(DEADLINE, async {
-            while process_is_running(pid) {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("helper descendant survived interruption");
-    }
+    };
+    // The engine drops the run when its time is up or the command is cancelled.
+    let pid = tokio::select! {
+        pid = started => pid,
+        ended = run(vec!["true".into()], &cwd, &environment) => panic!("helper ended: {ended:?}"),
+    };
+    tokio::time::timeout(DEADLINE, async {
+        while process_is_running(pid) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("helper descendant survived interruption");
 }
 
 // Covers: PATH entries controlled by the command's directory are consulted
@@ -150,15 +124,7 @@ async fn skips_relative_empty_and_working_directory_entries() {
         .into_iter()
         .collect(),
     };
-    let output = run(
-        vec!["true".into()],
-        &cwd,
-        &environment,
-        DEADLINE,
-        &CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    let output = run(vec!["true".into()], &cwd, &environment).await.unwrap();
     assert_eq!(output, (0, String::new()));
 }
 
@@ -181,15 +147,7 @@ async fn helpers_in_home_bin_work_from_home_and_its_parent() {
         .collect(),
     };
     for cwd in [&home, &parent] {
-        let output = run(
-            vec!["demo".into()],
-            cwd,
-            &environment,
-            DEADLINE,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+        let output = run(vec!["demo".into()], cwd, &environment).await.unwrap();
         assert_eq!(output, (0, "available".to_owned()));
     }
 }

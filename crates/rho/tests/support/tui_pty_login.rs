@@ -84,6 +84,28 @@ auth = "api-key"
         "Anthropic group must remain in the bare login picker:\n{screen}"
     );
 
+    // An alias opens a child of the provider list. A direct command has no parent.
+    let step = WaitTimeout::secs(10, "provider method navigation");
+    harness.type_into_field("muse").unwrap();
+    harness.inject_key(&Key::Enter).unwrap();
+    harness
+        .wait_for_text("Select Meta login method", step)
+        .unwrap();
+    harness.inject_key(&Key::Esc).unwrap();
+    harness.wait_for_text("> muse", step).unwrap();
+    harness.inject_key(&Key::Esc).unwrap();
+    harness.wait_for_text("Type a message", step).unwrap();
+    harness.submit_text("/login meta").unwrap();
+    harness
+        .wait_for_text("Select Meta login method", step)
+        .unwrap();
+    harness.inject_key(&Key::Esc).unwrap();
+    harness.wait_for_text("Type a message", step).unwrap();
+    harness.submit_text("/login").unwrap();
+    harness
+        .wait_for_text("Select provider to login", step)
+        .unwrap();
+
     // Filter to OpenAI so the test does not depend on picker sort order.
     harness.type_text("openai").unwrap();
     harness
@@ -96,7 +118,7 @@ auth = "api-key"
             WaitTimeout::secs(10, "openai methods"),
         )
         .unwrap();
-    // API Key is the first method.
+    harness.type_text("API key").unwrap();
     harness.inject_key(&Key::Enter).unwrap();
     harness
         .wait_for_text(
@@ -115,6 +137,13 @@ auth = "api-key"
         )
         .unwrap();
 
+    for shown in ["Select provider to login", "Type a message"] {
+        harness.inject_key(&Key::Esc).unwrap();
+        harness
+            .wait_for_text(shown, WaitTimeout::secs(10, "back out"))
+            .unwrap();
+    }
+
     // Direct provider args still prompt for the store before secrets.
     harness.submit_text("/login openai").unwrap();
     harness
@@ -131,7 +160,7 @@ auth = "api-key"
         )
         .unwrap();
     harness
-        .wait_for_text("enter", WaitTimeout::secs(10, "api key prompt"))
+        .wait_for_text("API key", WaitTimeout::secs(10, "api key prompt"))
         .unwrap();
     harness.inject_key(&Key::Esc).unwrap();
     assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
@@ -168,6 +197,78 @@ auth = "api-key"
         !screen.contains("Where should Rho store provider credentials?"),
         "chooser should not reappear after config is set:\n{screen}"
     );
+    assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
+}
+
+/// The rows the open picker lists for `filter`, once it has filtered.
+fn picker_rows(harness: &mut PtyHarness, filter: &str) -> Vec<String> {
+    let prompt = format!("> {filter}");
+    let rows = |screen: &rho_tui_pty::ScreenModel| {
+        let lines = screen.rows_text();
+        let start = lines.iter().position(|line| line.trim() == prompt)?;
+        let end = lines[start..]
+            .iter()
+            .position(|line| line.contains("(1/") || line.contains("no matches"))?;
+        Some(
+            lines[start + 1..start + end]
+                .iter()
+                .map(|line| line.trim_start_matches('→').trim().to_owned())
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>(),
+        )
+    };
+    harness
+        .wait_for_screen(&prompt, WaitTimeout::secs(10, "filtered"), |screen| {
+            rows(screen).is_some()
+        })
+        .unwrap();
+    rows(harness.screen()).unwrap()
+}
+
+// Covers: a provider is found by its name, company, config id and the names
+// of its sign-ins, and the words nearly every sign-in has ("API key",
+// "account") find no provider by themselves. Runs on the daemon's own
+// catalog, since the labels searched are the daemon's.
+// Owner: `/login` picker
+#[test]
+fn login_search_finds_providers_by_name_company_id_and_sign_in() {
+    let home = IsolatedHome::new().unwrap();
+    let mut harness =
+        PtyHarness::spawn_named(&ollama_plan(&home), "login_provider_search").unwrap();
+    harness
+        .wait_for_text("gpt-5.5", WaitTimeout::secs(20, "startup"))
+        .unwrap();
+    harness.submit_text("/login").unwrap();
+    harness
+        .wait_for_text("Select provider to login", WaitTimeout::secs(10, "picker"))
+        .unwrap();
+    for (filter, expected) in [
+        ("openai", &["OpenAI"][..]),
+        ("custom", &["Custom server"]),
+        ("moonshot", &["Moonshot AI"]),
+        ("xai", &["SpaceXSI"]),
+        ("aws-bedrock", &["AWS Bedrock"]),
+        ("gemini", &["Google"]),
+        ("muse", &["Meta"]),
+        ("codex", &["OpenAI"]),
+        ("chatgpt", &["OpenAI"]),
+        ("kimi", &["Moonshot AI"]),
+        ("zen", &["OpenCode"]),
+        ("subscription", &["Meta", "OpenCode"]),
+        ("claude-code", &["Anthropic"]),
+        ("antigravity", &["Google"]),
+        ("api", &["CLIProxyAPI"]),
+        ("key", &[]),
+        ("account", &[]),
+        ("oauth", &[]),
+    ] {
+        harness.type_into_field(filter).unwrap();
+        assert_eq!(picker_rows(&mut harness, filter), expected, "{filter:?}");
+        for _ in filter.chars() {
+            harness.inject_key(&Key::Backspace).unwrap();
+        }
+    }
+    harness.inject_key(&Key::Esc).unwrap();
     assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
 }
 
@@ -619,7 +720,7 @@ fn expect_no_ollama_model_listed(harness: &mut PtyHarness, what: &'static str) {
 fn keyless_ollama_login_lists_its_model(harness: &mut PtyHarness, base: &str) {
     harness.submit_text("/login ollama").unwrap();
     harness
-        .wait_for_text("edit base URL", WaitTimeout::secs(10, "endpoint prompt"))
+        .wait_for_text("Address", WaitTimeout::secs(10, "endpoint prompt"))
         .unwrap();
     for _ in 0.."http://127.0.0.1:11434/v1".len() {
         harness.inject_key(&Key::Backspace).unwrap();
@@ -627,10 +728,7 @@ fn keyless_ollama_login_lists_its_model(harness: &mut PtyHarness, base: &str) {
     harness.type_text(base).unwrap();
     harness.inject_key(&Key::Enter).unwrap();
     harness
-        .wait_for_text(
-            "enter API key (optional)",
-            WaitTimeout::secs(10, "key prompt"),
-        )
+        .wait_for_text("Optional", WaitTimeout::secs(10, "key prompt"))
         .unwrap();
     harness.inject_key(&Key::Enter).unwrap();
     harness

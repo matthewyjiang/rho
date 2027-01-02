@@ -53,13 +53,11 @@ fn a_git_that_may_not_prompt_has_nothing_to_prompt_with() {
             .map(|arg| arg.to_str().unwrap())
             .collect();
         let mut expected_args = before_subcommand;
-        expected_args.extend([
-            "-C",
-            "/plugins/repo",
-            "-c",
-            "core.hooksPath=/plugins/repo",
-            "fetch",
-        ]);
+        expected_args.extend(["-c", "core.hooksPath=/plugins/repo"]);
+        if cfg!(windows) {
+            expected_args.extend(["-c", "core.symlinks=false"]);
+        }
+        expected_args.extend(["-C", "/plugins/repo", "fetch"]);
         assert_eq!((actual_env, args), (env, expected_args), "{prompts:?}");
     }
 }

@@ -23,7 +23,6 @@ use super::{
     inline_shell, input_frame,
     line_editor_view::{EditorViewport, EditorWindow},
     list_picker_frame,
-    login::secret_input_frame,
     login_presentation::login_composer_view,
     palette::{ActivePalette, PaletteFrame, PaletteRow},
     questionnaire_frame,
@@ -133,9 +132,13 @@ impl App {
             return search.editor.retain_window(window);
         }
         match self.input_ui.composer_mut() {
-            ComposerMode::SecretInput(input) => input.editor.retain_window(window),
             ComposerMode::SecretAsk(ask) => ask.editor.retain_window(window),
             ComposerMode::TextInput(input) => input.editor.retain_window(window),
+            ComposerMode::InlineChoice(super::InlineChoiceModal {
+                pending: super::InlineChoicePending::ProviderForm(form),
+                choice,
+                ..
+            }) => form.retain_window(choice.selected_value(), window),
             ComposerMode::Input
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::Picker(_)
@@ -163,8 +166,7 @@ impl App {
             | ComposerMode::Approval(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::InlineChoice(_) => Theme::input_prompt(),
-            ComposerMode::SecretInput(_)
-            | ComposerMode::ProxyMonitor(_)
+            ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::InteractivePending(_) => Theme::dim(),
         };
@@ -278,7 +280,6 @@ impl App {
                     ..ComposerFrame::new(frame.lines, cursor)
                 }
             }
-            ComposerMode::SecretInput(secret) => secret_input_frame(secret, width),
             ComposerMode::ProxyMonitor(wizard) => wizard.frame(width),
             ComposerMode::TextInput(input) => text_input_frame(input, width),
             ComposerMode::InteractivePending(pending) => {
@@ -289,6 +290,11 @@ impl App {
                     ..ComposerFrame::new(view.lines, Position { x: 0, y: 0 })
                 }
             }
+            ComposerMode::InlineChoice(super::InlineChoiceModal {
+                pending: super::InlineChoicePending::ProviderForm(form),
+                choice,
+                ..
+            }) => form.frame(choice, width, viewport_height),
             ComposerMode::InlineChoice(modal) => inline_choice_frame(
                 &modal.choice,
                 width,
@@ -400,7 +406,6 @@ impl App {
             ComposerMode::SecretAsk(ask) => Some(secret_ask_frame(ask, width, keys)),
             ComposerMode::Input
             | ComposerMode::Picker(_)
-            | ComposerMode::SecretInput(_)
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::InteractivePending(_)
