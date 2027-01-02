@@ -576,7 +576,7 @@ mod tests {
     fn cost_rows_preserve_main_qualifier_and_amounts() {
         let rows = cost_field_rows(
             Some(1_500_000),
-            extra(500_000, 0, 0),
+            extra(500_000, 0),
             2_000_000,
             " estimated",
             "",
