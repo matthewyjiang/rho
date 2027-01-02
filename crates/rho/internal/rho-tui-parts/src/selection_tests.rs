@@ -41,6 +41,27 @@ fn selecting_any_cell_of_a_wide_grapheme_copies_the_whole_grapheme() {
     assert_eq!(selection.selected_text(&lines, 0), Some("🙂".into()));
 }
 
+// Covers: a drag that ends, or starts, in the blank rows under a short text
+// still copies the text it passed.
+// Owner: pure unit
+#[test]
+fn blank_rows_below_the_text_do_not_cancel_a_copy() {
+    let lines = [Line::raw("one"), Line::raw("two")];
+    let body = SelectionBody {
+        area: Rect::new(0, 0, 10, 6),
+        top_line: 0,
+        first_line: 0,
+        lines: &lines,
+        is_text: |_| true,
+    };
+    for (from, to) in [((1, 0), (0, 4)), ((0, 4), (1, 0))] {
+        let mut selection = DragSelection::default();
+        selection.press(body, from.into());
+        let copied = selection.release(body, to.into());
+        assert_eq!(copied.as_deref(), Some("ne\ntwo"), "{from:?} to {to:?}");
+    }
+}
+
 #[test]
 fn click_without_drag_does_not_copy() {
     let selection = TextSelection::new(SelectionPosition { line: 0, column: 0 });

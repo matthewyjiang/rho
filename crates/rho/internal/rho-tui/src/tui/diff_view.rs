@@ -296,7 +296,8 @@ impl DiffView {
 
 impl View for DiffView {
     fn scroll(&mut self, at: Position) -> &mut Scroll {
-        if !self.alone && at.y < self.files_area.bottom() {
+        let list = self.files_area.top()..self.files_area.bottom();
+        if !self.alone && list.contains(&at.y) {
             &mut self.files
         } else {
             &mut self.patch_text.scroll
