@@ -442,7 +442,7 @@ rho reads a pull request's URL in its own forms on the forge's host ([below](#wh
 }
 ```
 
-- `link_hosts` are the hosts of its links, in lowercase, with no scheme, port or path. `*.review.example.com` is each subdomain of `review.example.com`, not that host itself. A link on github.com, or on a host with an entry of its own in `[forges]`, is that forge's alone: rho never asks another adapter about it.
+- `link_hosts` are the hosts of its links, in lowercase, with no scheme, port or path. `*.review.example.com` is each subdomain of `review.example.com`, not that host itself. Links on hosts handled by another forge (github.com, gitlab.com, an enabled extension's host, or a host configured in `[forges]`) always belong to that forge and are never sent to another adapter.
 - `reference_pattern` is a regular expression, of up to 512 characters, in the syntax of Rust's `regex` crate. rho matches it against the whole reference, trimmed, as if it began with `^` and ended with `$`, and refuses a `describe` whose pattern doesn't compile by itself or is too large.
 
 rho asks `resolve` about each link on one of `link_hosts`, and each text the pattern matches, wherever a pull request is named: by a person, a client, or a session's agent. It reads:
