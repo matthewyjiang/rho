@@ -130,7 +130,7 @@ fn unanswered(why: NoAnswer, machine: &DaemonIdentity) -> NotOpened {
         NoAnswer::Refused(reason) => {
             NotOpened::failed(said_there(machine, &reason, &machine_name()))
         }
-        NoAnswer::Unlinked | NoAnswer::TooOld => NotOpened::failed(said),
+        NoAnswer::Unlinked | NoAnswer::TooOld | NoAnswer::TooOldHere => NotOpened::failed(said),
     }
 }
 
@@ -284,7 +284,9 @@ impl Sessions {
         let link = match link_to(&machine.id) {
             Ok(link) => link,
             // It never had the task, and it may stay so for good.
-            Err(why @ (NoAnswer::Unlinked | NoAnswer::TooOld)) if on.told == Told::Not => {
+            Err(why @ (NoAnswer::Unlinked | NoAnswer::TooOld | NoAnswer::TooOldHere))
+                if on.told == Told::Not =>
+            {
                 let why = format!("{}.", refused(why, &machine.name));
                 return Ok(Looked::Over(WorkEnd::NotStarted(why)));
             }

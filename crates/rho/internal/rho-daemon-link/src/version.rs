@@ -12,6 +12,13 @@ pub fn version_is_newer(candidate: &str, current: &str) -> bool {
     candidate > current
 }
 
+/// Whether this rho is older than `version`, which a linked machine runs: of
+/// two that can't keep a link, the older one needs the update
+/// ([`rho_protocol::LinkState::NeedsUpdate`]).
+pub fn this_rho_is_older_than(version: &str) -> bool {
+    version_is_newer(version, env!("RHO_APP_VERSION"))
+}
+
 /// Whether `version` carries a pre-release tag, such as `3.0.0-alpha.dev`.
 pub fn is_prerelease(version: &str) -> bool {
     parse_version(version).is_some_and(|version| matches!(version.stage, Stage::PreRelease(_)))

@@ -27,6 +27,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+use rho_daemon_link::version::this_rho_is_older_than;
 use rho_protocol::{
     Caller, DaemonId, DaemonIdentity, DeviceClientId, DeviceRevokeEverywhereParams,
     DeviceRevokeEverywhereResponse, DeviceRevokesDismissParams, DeviceRevokesDismissResponse,
@@ -252,7 +253,9 @@ fn waiting(
 ) -> PendingRevokeState {
     let link = links.view(machine).state;
     match link {
-        LinkState::NeedsUpdate { .. } => return PendingRevokeState::NeedsUpdate,
+        LinkState::NeedsUpdate { ref version } if !this_rho_is_older_than(version) => {
+            return PendingRevokeState::NeedsUpdate
+        }
         LinkState::Online { .. } => {}
         _ => return PendingRevokeState::Waiting { link },
     }

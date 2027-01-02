@@ -17,17 +17,21 @@ use std::{
     process::{Output, Stdio},
 };
 
+use futures_util::{SinkExt, StreamExt};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{DevicePair, MeshRename},
-    Client, CodePairing, DaemonId, DaemonIdentity, Device, DevicePairParams, LinkGrant, LinkOpener,
-    LinkedMachine, MeshRenameParams, PairRequest, PairResponse, PermissionMode,
+    methods::{DevicePair, MeshLink, MeshRename},
+    BridgeUrl, Client, CodePairing, DaemonId, DaemonIdentity, Device, DevicePairParams, ErrorCode,
+    LinkGrant, LinkOpener, LinkedMachine, MeshLinkParams, MeshRenameParams, PairRequest,
+    PairResponse, PairingCode, PermissionMode, ProtocolVersion, VersionMismatch, PROTOCOL_VERSION,
 };
 use serde::Deserialize;
+use serde_json::{json, Value};
 use tokio::{
-    io::{AsyncBufReadExt, BufReader},
-    net::TcpListener,
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{TcpListener, TcpStream},
 };
+use tokio_tungstenite::tungstenite::Message;
 
 use super::{
     devices::{install_bridge_record, record_bridge, serve_bridge_at, serve_restartable_bridge},
@@ -1034,5 +1038,106 @@ mod listening {
             })
             .await;
         assert!(!record.exists());
+    }
+}
+
+/// Serves, on a loopback port, the bridge of the machine `id`, whose rho
+/// says it is `version` and speaks another protocol than this one: it
+/// links, then refuses each hello. Where it listens.
+async fn serve_bridge_of_another_protocol(id: &DaemonId, version: &str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let link = json!({
+        "machine": {"id": id, "name": "mac"},
+        "token": format!("rho_daemon_{}", "0".repeat(64)),
+        "grant": {},
+        "features": ["mesh"],
+    });
+    let machine = json!({"id": id, "version": version});
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let (link, machine) = (link.clone(), machine.clone());
+            tokio::spawn(async move {
+                let mut head = [0; 64];
+                let count = stream.peek(&mut head).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&head[..count]).into_owned();
+                if head.starts_with("GET /ws ") {
+                    return refuse_hello(stream).await;
+                }
+                let answer = if head.starts_with("GET /machine ") {
+                    machine
+                } else {
+                    link
+                };
+                // Each request is small enough to come in one read.
+                let _ = stream.read(&mut [0; 8192]).await;
+                let body = answer.to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    address
+}
+
+/// Answers the hello that comes on `stream`, a WebSocket's, as a daemon of
+/// the next protocol does.
+async fn refuse_hello(stream: TcpStream) {
+    let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
+        return;
+    };
+    let Some(Ok(hello)) = ws.next().await else {
+        return;
+    };
+    let hello: Value = serde_json::from_str(hello.to_text().unwrap()).unwrap();
+    let newer = ProtocolVersion::new(PROTOCOL_VERSION.major, PROTOCOL_VERSION.minor + 1);
+    let refusal = json!({
+        "jsonrpc": "2.0",
+        "id": hello["id"],
+        "error": {
+            "code": ErrorCode::VersionMismatch.code(),
+            "message": "another protocol",
+            "data": VersionMismatch::between(newer, PROTOCOL_VERSION),
+        },
+    });
+    let _ = ws.send(Message::text(refusal.to_string())).await;
+    // Until the other side hangs up.
+    while let Some(Ok(_)) = ws.next().await {}
+}
+
+// Covers: of two linked machines whose rhos speak different protocols,
+// `rho machines` names the one with the older rho as needing the update, be
+// it the other or this one.
+// Owner: the mesh link's state, through a real daemon dialing a stand-in
+// for a bridge of another protocol.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn of_two_machines_with_different_protocols_the_older_needs_the_update() {
+    let id = DaemonId::new("1b4e28ba-2fa1-11d2-883f-0016d3cca427").unwrap();
+    for (version, listed) in [
+        ("999.0.0", "needs update here (rho 999.0.0 there)"),
+        ("0.0.1", "needs update (rho 0.0.1 there)"),
+    ] {
+        let lab = Machine::start("lab", &[]).await;
+        let address = serve_bridge_of_another_protocol(&id, version).await;
+        let pairing = CodePairing::new(
+            format!("ws://{address}/ws").parse::<BridgeUrl>().unwrap(),
+            format!("rho_code_{}", "0".repeat(32))
+                .parse::<PairingCode>()
+                .unwrap(),
+            "mac",
+        )
+        .for_link(id.clone());
+        lab.client
+            .request::<MeshLink>(&MeshLinkParams::new(pairing.to_string()))
+            .await
+            .unwrap();
+        lab.sandbox
+            .poll_until(listed, async || {
+                lab.said(&[]).await.contains(listed).then_some(())
+            })
+            .await;
     }
 }
