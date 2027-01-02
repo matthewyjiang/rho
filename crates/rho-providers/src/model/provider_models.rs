@@ -305,30 +305,28 @@ fn fallback_capability_model<'a>(provider: &str, model: &'a str) -> Option<&'a s
 
 struct CachedCapabilityRow {
     cache_version: i64,
-    reasoning_capabilities_json: Option<String>,
     raw_json: Option<String>,
     updated_at: Option<i64>,
 }
 
 fn cached_capability_row(provider: &str, model: &str) -> Option<CachedCapabilityRow> {
     with_provider_models_cache(|connection| {
-    connection
-        .query_row(
-            "select models.cache_version, models.reasoning_capabilities_json, models.raw_json, refresh.updated_at
+        connection
+            .query_row(
+                "select models.cache_version, models.raw_json, refresh.updated_at
              from provider_models models
              left join provider_model_refresh refresh on refresh.provider = models.provider
              where models.provider = ?1 and models.model = ?2",
-            params![cache_key(provider), model],
-            |row| {
-                Ok(CachedCapabilityRow {
-                    cache_version: row.get(0)?,
-                    reasoning_capabilities_json: row.get(1)?,
-                    raw_json: row.get(2)?,
-                    updated_at: row.get(3)?,
-                })
-            },
-        )
-        .ok()
+                params![cache_key(provider), model],
+                |row| {
+                    Ok(CachedCapabilityRow {
+                        cache_version: row.get(0)?,
+                        raw_json: row.get(1)?,
+                        updated_at: row.get(2)?,
+                    })
+                },
+            )
+            .ok()
     })
     .ok()
     .flatten()

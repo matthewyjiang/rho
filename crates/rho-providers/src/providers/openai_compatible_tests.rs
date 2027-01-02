@@ -1,12 +1,7 @@
 use super::*;
-use crate::model::{
-    provider_models::{
-        replace_cached_provider_models_for_tests, with_provider_models_cache_dir_for_tests,
-        ProviderModel,
-    },
-    ContentBlock, Message, ReasoningCapabilities, ReasoningLevelSet,
-};
+use crate::model::{ContentBlock, Message};
 use crate::openai_compatible_dialect::builtin_dialect;
+use crate::provider::DeclaredThinking;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use tokio::{

@@ -486,6 +486,7 @@ fn intern(
         model_id_codec: ModelIdCodec::Plain,
         // Own name unless `catalog` borrows another models.dev slug.
         metadata_upstream,
+        prices: None,
         catalog_lookup,
         openai_compatible_api: api,
         // A borrowed catalog row is the host's vocabulary: Off is selectable
