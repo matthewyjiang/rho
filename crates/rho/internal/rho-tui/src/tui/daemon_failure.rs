@@ -6,9 +6,22 @@
 
 use std::{fmt, sync::Arc};
 
-use rho_protocol::{methods::Method, ClientError, ErrorCode, TurnOutcome};
+use rho_protocol::{methods::Method, ClientError, ErrorCode, TurnOutcome, VersionFix};
 
 use rho_daemon_link::daemon_client::{Daemon, DaemonError, Link};
+
+/// Why nothing works in this window any more: the daemon is newer than this
+/// rho, most often because rho was updated while the window was open.
+const OLDER_WINDOW: &str = "this window is running an older Rho; exit and run the resume command it prints, or update this copy if it wasn't updated";
+
+/// The line for `what` having failed with `error`. A newer daemon refuses
+/// whatever this rho asks, so its reason stands alone.
+pub(super) fn failed(what: &str, error: &anyhow::Error) -> String {
+    match error.downcast_ref::<DaemonFailure>() {
+        Some(failure) if failure.is_older_window() => OLDER_WINDOW.to_owned(),
+        _ => format!("{what}: {error:#}"),
+    }
+}
 
 /// Sends `M` on this connection.
 pub(super) async fn ask_on<M: Method>(
@@ -80,6 +93,16 @@ impl DaemonFailure {
         }
     }
 
+    /// Whether the daemon refused this rho for being older than itself.
+    fn is_older_window(&self) -> bool {
+        match &self.0 {
+            DaemonError::Request(_) => false,
+            DaemonError::Unreachable(unreachable) => unreachable
+                .mismatch()
+                .is_some_and(|mismatch| mismatch.fix == VersionFix::UpdateClient),
+        }
+    }
+
     /// What failed, without how to look into it.
     pub(super) fn brief(&self) -> String {
         match &self.0 {
@@ -115,6 +138,9 @@ impl fmt::Display for DaemonFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
             DaemonError::Request(error) => Reason(error).fmt(formatter),
+            DaemonError::Unreachable(_) if self.is_older_window() => {
+                formatter.write_str(OLDER_WINDOW)
+            }
             DaemonError::Unreachable(unreachable) => match unreachable.handshake() {
                 Some(error) if names_method(error) => {
                     write!(

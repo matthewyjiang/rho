@@ -28,9 +28,7 @@ impl App {
         // says on its next turn when its model or prompt changed.
         if let Err(error) = self.resume_daemon_session(id, terminal).await {
             self.input_ui.set_composer(ComposerMode::Input);
-            self.insert_entry(&Entry::Error(format!(
-                "could not resume session: {error:#}"
-            )));
+            self.insert_failure("could not resume session", &error);
             self.set_status("resume failed");
         }
         Ok(())
