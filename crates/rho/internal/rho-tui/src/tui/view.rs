@@ -9,6 +9,7 @@ use ratatui::{
 };
 
 use super::conversation::LiveHistory;
+use super::window::Side;
 use super::{
     composer_chrome::ComposerDividerSlot,
     composer_pointer::lift_hovered_hit,
@@ -136,36 +137,26 @@ impl App {
             && self.window.panel().is_none()
             && matches!(self.input_ui.composer(), ComposerMode::Input)
         {
-            if let Some(right) = self.draw_right(frame, columns.right) {
+            let hits = self.draw_docks(frame, &columns, now).pop();
+            if let Some(hits) = hits {
                 self.input_ui
-                    .record_pointer_map(PointerMap::Right(right.into()));
-                return;
-            }
-            if let Some(left) = self.draw_left(frame, columns.left, now) {
-                self.input_ui
-                    .record_pointer_map(PointerMap::Sessions(left.into()));
+                    .record_pointer_map(PointerMap::Dock(hits.into()));
                 return;
             }
         }
         self.draw_session(frame, area, now);
     }
 
-    fn draw_left(
+    fn draw_docks(
         &mut self,
         frame: &mut Frame<'_>,
-        area: Rect,
+        columns: &super::window::Columns,
         now: Instant,
-    ) -> Option<super::sessions_view::DockHits> {
-        if area.is_empty() {
-            return None;
-        }
-        let focus = self.window.focus;
-        let pointer = self.last_mouse_position.map(Position::from);
-        Some(
-            self.window
-                .sessions_mut()?
-                .draw_dock(frame, area, focus, pointer, now),
-        )
+    ) -> Vec<super::panel_host::DockHits> {
+        [(Side::Left, columns.left), (Side::Right, columns.right)]
+            .into_iter()
+            .filter_map(|(side, area)| self.draw_dock(frame, side, area, now))
+            .collect()
     }
 
     fn draw_session(&mut self, frame: &mut Frame<'_>, area: Rect, now: Instant) {
@@ -217,23 +208,17 @@ impl App {
             self.draw_request_band(frame, surface.layout, &ctx.palette, request);
         }
         self.draw_composer(frame, surface, &mut ctx.composer, &mut ctx.palette);
-        let left = if columns.covers_main() {
-            None
+        let docks = if columns.covers_main() {
+            Vec::new()
         } else {
-            self.draw_left(frame, columns.left, now)
-        };
-        let right = if columns.covers_main() {
-            None
-        } else {
-            self.draw_right(frame, columns.right)
+            self.draw_docks(frame, &columns, now)
         };
         let map = self.draw_cursor(frame, surface).unwrap_or_else(|| {
             self.chat.record_hits(history);
             PointerMap::Session(
                 SessionHits {
                     columns,
-                    right,
-                    left,
+                    docks,
                     layout: ctx.layout,
                     settings: ctx.settings,
                     history_start,
@@ -611,10 +596,7 @@ impl App {
         match popup_cursor {
             Some(Some(position)) => frame.set_cursor_position(position),
             Some(None) => {}
-            None if matches!(
-                self.window.focused(),
-                super::host_view::View::Right(_) | super::host_view::View::Sessions(_)
-            ) => {}
+            None if matches!(self.window.focused(), super::host_view::View::Dock(_)) => {}
             None => caret.place(frame),
         }
         map

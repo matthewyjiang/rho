@@ -300,8 +300,6 @@ pub(super) enum PanelKeyOutcome {
     Handled,
     /// Fall through to the shared copy, scroll, and close keys.
     Unhandled,
-    /// The panel is done: close it.
-    Close,
 }
 
 /// The panel's frame at `area`, body wrapped with the scrollbar column reserved.

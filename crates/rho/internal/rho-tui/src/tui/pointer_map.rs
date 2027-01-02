@@ -3,7 +3,10 @@
 
 use std::sync::Arc;
 
+use crossterm::event::KeyCode;
 use ratatui::layout::Rect;
+
+use rho_sessions::commands::CommandId;
 
 use super::{
     composer_pointer::{ComposerChoice, ComposerHit},
@@ -14,6 +17,7 @@ use super::{
     mouse::SessionRailPointer,
     overlay_panel::OverlayPanelFrame,
     palette::PaletteRow,
+    panel_host::DockHits,
     picker::OverlayHits,
     screen_layout::ScreenLayout,
     side_chat::SideOverlayFrame,
@@ -25,8 +29,7 @@ use super::{
 #[derive(Clone)]
 pub(super) enum PointerMap {
     Session(Arc<SessionHits>),
-    Right(Arc<super::right_dock::DockHits>),
-    Sessions(Arc<super::sessions_view::DockHits>),
+    Dock(Arc<DockHits>),
     Setup {
         body: Rect,
         copy: Option<Arc<CopyHit>>,
@@ -38,8 +41,7 @@ pub(super) enum PointerMap {
 
 pub(super) struct SessionHits {
     pub(super) columns: super::window::Columns,
-    pub(super) right: Option<super::right_dock::DockHits>,
-    pub(super) left: Option<super::sessions_view::DockHits>,
+    pub(super) docks: Vec<DockHits>,
     pub(super) layout: ScreenLayout,
     pub(super) settings: HistoryRenderSettings,
     pub(super) history_start: usize,
@@ -52,6 +54,14 @@ pub(super) struct SessionHits {
 }
 
 impl PointerMap {
+    pub(super) fn docks(&self) -> &[DockHits] {
+        match self {
+            Self::Session(hits) => &hits.docks,
+            Self::Dock(hits) => std::slice::from_ref(hits),
+            Self::Setup { .. } | Self::Picker(_) | Self::Panel(_) | Self::Side(_) => &[],
+        }
+    }
+
     pub(super) fn copy_at(&self, column: u16, row: u16) -> Option<&str> {
         match self {
             Self::Session(hits) => hits.copy.as_ref()?.text_at(
@@ -63,21 +73,47 @@ impl PointerMap {
             Self::Setup { body, copy } => {
                 copy.as_ref()?.text_at(*body, /*start*/ 0, column, row)
             }
-            Self::Right(_)
-            | Self::Sessions(_)
-            | Self::Picker(_)
-            | Self::Panel(_)
-            | Self::Side(_) => None,
+            Self::Dock(_) | Self::Picker(_) | Self::Panel(_) | Self::Side(_) => None,
         }
     }
 }
 
 pub(super) use rho_tui_parts::Hits;
 
+pub(super) struct CopyLine(pub(super) usize);
+
+impl rho_tui_parts::Action for CopyLine {
+    type Key = KeyCode;
+
+    fn key(&self) -> KeyCode {
+        KeyCode::Char('c')
+    }
+}
+
+impl rho_tui_parts::Action for ToolCardHit {
+    type Key = KeyCode;
+
+    fn key(&self) -> KeyCode {
+        KeyCode::Enter
+    }
+}
+
+/// What a rail row opens, its command lists too.
+impl rho_tui_parts::Action for SessionRailPointer {
+    type Key = CommandId;
+
+    fn key(&self) -> CommandId {
+        match self {
+            Self::Agent(_) => CommandId::Attach,
+            Self::Process(_) | Self::Workflow(_) => CommandId::Background,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct HistoryHits {
     pub(super) cards: Hits<ToolCardHit>,
-    pub(super) copies: Hits<usize>,
+    pub(super) copies: Hits<CopyLine>,
 }
 
 impl Conversation {
@@ -125,7 +161,7 @@ impl Conversation {
                                 (right - columns.start) as u16,
                                 1,
                             ),
-                            line,
+                            CopyLine(line),
                         );
                     }
                 }

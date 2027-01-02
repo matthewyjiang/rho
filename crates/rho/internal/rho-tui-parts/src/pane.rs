@@ -1,5 +1,5 @@
 //! A docked pane with a header, optional field, footer and scrolling body.
-use crate::Hits;
+use crate::{Action, Hits};
 use ratatui::{
     layout::{Constraint, Layout, Margin, Position, Rect},
     style::{Modifier, Style},
@@ -45,7 +45,7 @@ impl Pane {
         }
     }
 
-    pub fn header<T>(
+    pub fn header<T: Action>(
         &mut self,
         frame: &mut Frame<'_>,
         title: Span<'_>,
@@ -57,7 +57,7 @@ impl Pane {
         }
     }
 
-    pub fn action<T>(
+    pub fn action<T: Action>(
         &self,
         frame: &mut Frame<'_>,
         mut button: Span<'_>,
@@ -84,7 +84,7 @@ impl Pane {
 
     /// Whole tabs only. When there is too little room, keep the selected one
     /// visible and use the same rectangles for paint, hover and clicks.
-    pub fn tabs<T: Copy + Eq>(
+    pub fn tabs<T: Action + Copy + Eq>(
         &self,
         frame: &mut Frame<'_>,
         area: Rect,
@@ -122,7 +122,7 @@ impl Pane {
         }
     }
 
-    pub fn field<T>(
+    pub fn field<T: Action>(
         &mut self,
         frame: &mut Frame<'_>,
         line: Line<'_>,
@@ -150,7 +150,7 @@ impl Pane {
         }
     }
 
-    pub fn row<T>(
+    pub fn row<T: Action>(
         &self,
         frame: &mut Frame<'_>,
         index: usize,

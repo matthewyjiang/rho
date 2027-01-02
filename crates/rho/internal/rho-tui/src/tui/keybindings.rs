@@ -98,8 +98,6 @@ impl App {
         } else if self.info.runtime.keybindings.search_transcript.matches(key) {
             self.open_transcript_search(terminal)
                 .map_err(|error| anyhow::anyhow!("could not read terminal size: {error}"))?;
-        } else if self.info.runtime.keybindings.open_background_matches(key) {
-            self.toggle_right_shortcut();
         } else if self.info.runtime.keybindings.select_card_matches(key) {
             self.select_card(terminal)
                 .map_err(|error| anyhow::anyhow!("could not read terminal size: {error}"))?;
@@ -175,8 +173,6 @@ impl App {
             self.insert_input_char('\n');
         } else if self.info.runtime.keybindings.search_transcript.matches(key) {
             self.open_transcript_search(terminal)?;
-        } else if self.info.runtime.keybindings.open_background_matches(key) {
-            self.toggle_right_shortcut();
         } else if self.info.runtime.keybindings.select_card_matches(key) {
             self.select_card(terminal)?;
         } else if self.handle_surface_focus_chord(key) {

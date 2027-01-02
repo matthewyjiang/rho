@@ -69,15 +69,6 @@ impl App {
             return Ok(());
         };
         let at = Position::new(column, row);
-        let left = match &map {
-            PointerMap::Sessions(left) => Some(left.as_ref()),
-            PointerMap::Session(ctx) => ctx.left.as_ref(),
-            PointerMap::Right(_)
-            | PointerMap::Setup { .. }
-            | PointerMap::Picker(_)
-            | PointerMap::Panel(_)
-            | PointerMap::Side(_) => None,
-        };
         let route = match &map {
             PointerMap::Session(ctx) => self.window.route(&ctx.columns, kind, column),
             _ => Route::HitTest,
@@ -85,48 +76,16 @@ impl App {
         if route == Route::Handled {
             return Ok(());
         }
-        if let Some(hits) = map.right() {
-            if route == Route::HitTest && hits.area.contains(at) {
-                self.clear_hovered_copy_buttons();
-                self.clear_rail_pointer_state();
-                self.right_pointer(hits, at, kind);
-                return Ok(());
-            }
-            if kind == MouseEventKind::Down(MouseButton::Left)
-                && self.window.focus == super::window::Focus::Right
-            {
-                self.return_to_chat();
-            }
-        }
-        if let Some(hits) = left {
-            if route == Route::HitTest && hits.area.contains(at) {
-                self.clear_hovered_copy_buttons();
-                self.clear_rail_pointer_state();
-                if kind == MouseEventKind::Down(MouseButton::Left) {
-                    self.flush_pending_paste_burst();
-                    if self.input_ui.composer().is_request() {
-                        self.put_request_aside();
-                    }
-                    self.window.focus = super::window::Focus::Left;
-                }
-                if self
-                    .window
-                    .sessions_mut()
-                    .is_some_and(|list| list.pointer(hits, at, kind))
-                {
-                    self.return_to_chat();
+        if route == Route::HitTest {
+            for hits in map.docks() {
+                if self.dock_pointer(hits, at, kind) {
                     if let Some(child) = self.sessions_view_opens.take() {
                         self.input_ui.request_pointer_action(
                             super::app_state::PointerAction::AttachChild(child),
                         );
                     }
+                    return Ok(());
                 }
-                return Ok(());
-            }
-            if kind == MouseEventKind::Down(MouseButton::Left)
-                && self.window.focus == super::window::Focus::Left
-            {
-                self.return_to_chat();
             }
         }
         let composer_copy = map.copy_at(column, row);
@@ -164,7 +123,7 @@ impl App {
                 }
                 return Ok(());
             }
-            PointerMap::Right(_) | PointerMap::Sessions(_) => return Ok(()),
+            PointerMap::Dock(_) => return Ok(()),
             PointerMap::Session(ctx) => ctx,
         };
         // A press on the message goes to it from the request above it.
@@ -190,7 +149,7 @@ impl App {
         let Some(hits) = self.chat.painted_hits() else {
             return Ok(());
         };
-        let copy_line = hits.copies.at(position).copied();
+        let copy_line = hits.copies.at(position).map(|line| line.0);
         let card = hits.cards.at(position).map(|hit| hit.target.clone());
         let rail = ctx
             .rails

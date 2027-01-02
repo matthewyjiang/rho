@@ -27,7 +27,7 @@ processes in the activity rail as command, freshness (`running`, or `quiet …`
 after 60s of silence), and elapsed time. It does not show the short process
 id. A finished job keeps its exit verdict until its result reaches the
 transcript, then leaves in the same repaint as the result card. Click a row
-to read its captured stdout and stderr, or press `Alt+J` to list, read, and
+to read its captured stdout and stderr, or run `/background` to list, read, and
 stop them from the keyboard. See
 [Background work](/interactive-tui/activity#background-work).
 

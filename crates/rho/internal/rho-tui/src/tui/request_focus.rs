@@ -339,19 +339,16 @@ impl App {
         self.request_band_visible()
             && !matches!(
                 self.input_ui.pointer_map(),
-                Some(
-                    super::pointer_map::PointerMap::Sessions(_)
-                        | super::pointer_map::PointerMap::Right(_)
-                )
+                Some(super::pointer_map::PointerMap::Dock(_))
             )
             && self.input_ui.request_on_screen()
             && matches!(self.input_ui.request_focus().hold, KeyHold::Until(_))
     }
 
-    /// The list of all sessions closed: the keyboard goes back to the request
-    /// that waited, or to the `/side` that a request answered meanwhile had
-    /// interrupted. A first Ctrl+C from before the list does not count there.
-    pub(super) fn resume_after_sessions(&mut self) {
+    /// The keyboard left a side panel: it goes back to the request that
+    /// waited, or to the `/side` that a request answered meanwhile had
+    /// interrupted. A first Ctrl+C from before the panel does not count there.
+    pub(super) fn resume_after_panel(&mut self) {
         self.ctrl_c_streak = 0;
         let focus = self.input_ui.request_focus_mut();
         if focus.beside.is_some() {
@@ -369,10 +366,7 @@ impl App {
         // and so does a first Ctrl+C.
         self.flush_pending_paste_burst();
         self.ctrl_c_streak = 0;
-        let interrupted = if matches!(
-            self.window.focused(),
-            super::host_view::View::Right(_) | super::host_view::View::Sessions(_)
-        ) {
+        let interrupted = if matches!(self.window.focused(), super::host_view::View::Dock(_)) {
             Interrupted::Dock
         } else if self.take_panel().is_some() || self.chat.focus.searching() {
             Interrupted::Other
@@ -407,10 +401,7 @@ impl App {
         }
         if beside.is_some() {
             // `/side` comes back once the list of sessions closes.
-            if matches!(
-                self.window.focused(),
-                super::host_view::View::Right(_) | super::host_view::View::Sessions(_)
-            ) {
+            if matches!(self.window.focused(), super::host_view::View::Dock(_)) {
                 self.input_ui.request_focus_mut().interrupted = interrupted;
             }
             return beside;
@@ -545,7 +536,7 @@ impl App {
     }
 
     /// Puts the open request aside for the list of all sessions, after which
-    /// [`Self::resume_after_sessions`] goes on where the person was.
+    /// [`Self::resume_after_panel`] goes on where the person was.
     pub(super) fn put_request_aside(&mut self) {
         if self.finish_request_keys() {
             self.input_ui.put_request_aside();

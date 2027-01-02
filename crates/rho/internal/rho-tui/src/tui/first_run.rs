@@ -13,7 +13,7 @@ use rho_protocol::SessionCapability;
 use rho_sessions::keybindings::{KeyBinding, Keybindings};
 use std::borrow::Cow;
 
-use super::theme::Theme;
+use super::{theme::Theme, window::Side};
 
 /// How much weight a header hint carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,20 +87,14 @@ const SIGNED_OUT_HEADLINE: &str = " Not signed in. Rho needs a provider before i
 /// `show_header_hints` in `clients/tui.toml`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum HeaderHints {
-    Shown {
-        sessions: Option<KeyBinding>,
-        background: Option<KeyBinding>,
-    },
+    Shown([Option<KeyBinding>; 2]),
     Hidden,
 }
 
 impl HeaderHints {
     pub(super) fn from_enabled(enabled: bool, keys: &Keybindings) -> Self {
         if enabled {
-            Self::Shown {
-                sessions: keys.open_sessions.clone(),
-                background: keys.open_background.clone(),
-            }
+            Self::Shown(Side::BOTH.map(|side| side.toggle(keys).cloned()))
         } else {
             Self::Hidden
         }
@@ -158,30 +152,22 @@ impl SetupState {
     pub(super) fn hints(self, header_hints: &HeaderHints) -> Vec<Hint> {
         match (self.signed_in, header_hints) {
             (false, _) => SIGNED_OUT_HINTS.to_vec(),
-            (
-                true,
-                HeaderHints::Shown {
-                    sessions,
-                    background,
-                },
-            ) => self
+            (true, HeaderHints::Shown(keys)) => self
                 .takes_reasoning
                 .then_some(REASONING_HINT)
                 .into_iter()
                 .chain(READY_HINTS.iter().cloned())
                 .chain(
-                    [
-                        (sessions, "Show all sessions"),
-                        (background, "Show background work"),
-                    ]
-                    .into_iter()
-                    .filter_map(|(binding, label)| {
-                        let key = binding.as_ref()?.to_string();
-                        Some(Hint {
-                            text: Cow::Owned(format!(" {key:<12} {label}")),
-                            tone: HintTone::Reference,
-                        })
-                    }),
+                    Side::BOTH
+                        .into_iter()
+                        .zip(keys)
+                        .filter_map(|(side, binding)| {
+                            let key = binding.as_ref()?.to_string();
+                            Some(Hint {
+                                text: Cow::Owned(format!(" {key:<12} {}", side.toggle_title())),
+                                tone: HintTone::Reference,
+                            })
+                        }),
                 )
                 .collect(),
             (true, HeaderHints::Hidden) => Vec::new(),
