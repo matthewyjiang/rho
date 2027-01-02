@@ -2,7 +2,7 @@ use std::path::Path;
 
 use futures_util::FutureExt;
 use pretty_assertions::assert_eq;
-use rho_protocol::{BotFace, BotRemoval, SecretValue};
+use rho_protocol::{BotRemoval, SecretValue};
 use rho_sdk::SessionId;
 
 use super::{

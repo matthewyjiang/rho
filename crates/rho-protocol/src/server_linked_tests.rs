@@ -239,7 +239,7 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
         ),
         (
             BOT_CHANNEL_CAN_READ,
-            json!({"channel": "1", "path": "/shop", "allowed": true}),
+            json!({"bot_id": "bot", "channel": "1", "path": "/shop", "allowed": true}),
             Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
         ),
         (SESSION_LIST, json!({}), Went::Read),

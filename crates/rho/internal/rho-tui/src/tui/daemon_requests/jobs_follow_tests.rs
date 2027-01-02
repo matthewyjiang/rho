@@ -6,9 +6,9 @@ use std::{
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{JobChangedNotification, Notification as _},
-    BuildId, Client, ClientHello, ClientInfo, DaemonId, DaemonIdentity, DaemonInfo,
-    HelloResponse, JobChangedParams, JobListResponse, JobState, JobSummary, Message, MessageReader,
-    MessageWriter, Notification, Request, Response,
+    BuildId, Client, ClientHello, ClientInfo, DaemonId, DaemonIdentity, DaemonInfo, HelloResponse,
+    JobChangedParams, JobListResponse, JobState, JobSummary, Message, MessageReader, MessageWriter,
+    Notification, Request, Response,
 };
 use serde_json::{json, Value};
 use tokio::{

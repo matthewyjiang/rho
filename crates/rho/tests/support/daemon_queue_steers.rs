@@ -11,6 +11,7 @@ use rho_protocol::{
 };
 
 use super::{
+    bot::new_bots_chat,
     queue::{attached, keyed, queue, queue_of, send, texts_up_to},
     sessions::{is_state, settled_job, Follower, Sandbox},
 };
@@ -374,7 +375,6 @@ enum Delivery {
 
 impl Delivery {
     async fn session(self, sandbox: &Sandbox, client: &Client) -> SessionId {
-        use rho_protocol::{methods::BotOpen, BotOpenParams};
         match self {
             Self::SendNow => {
                 sandbox
@@ -387,19 +387,7 @@ impl Delivery {
                     )
                     .await
             }
-            Self::Chat | Self::Reaction => {
-                let added = sandbox
-                    .rho("tool-call")
-                    .args(["bot", "new", "Pip"])
-                    .output()
-                    .unwrap();
-                assert!(added.status.success(), "{added:?}");
-                client
-                    .request::<BotOpen>(&BotOpenParams::default())
-                    .await
-                    .unwrap()
-                    .session
-            }
+            Self::Chat | Self::Reaction => new_bots_chat(sandbox, client).await,
         }
     }
 

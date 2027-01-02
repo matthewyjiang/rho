@@ -356,13 +356,14 @@ impl GitCall {
 impl ForgeCall {
     fn effect(&self) -> Effect {
         match self {
-            // They run `gh` or a forge adapter, which may refresh a sign-in.
+            // Reading runs `gh` or a forge adapter too, which may refresh a
+            // sign-in.
             Self::List(_)
-            | Self::Status(_)
             | Self::Diff(_)
             | Self::Artifacts(_)
-            | Self::Show(_) => Effect::Changes,
-            Self::Act(_) | Self::Fetch(_) => Effect::Changes,
+            | Self::Show(_)
+            | Self::Act(_)
+            | Self::Fetch(_) => Effect::Changes,
         }
     }
 }

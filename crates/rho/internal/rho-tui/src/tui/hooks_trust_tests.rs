@@ -14,10 +14,7 @@ use rho_sessions::workspace::ProjectTrust;
 fn settings(knows_it: bool, value: Option<bool>) -> DaemonSettings {
     let mut schema = rho_sessions::config::agent_schema();
     if !knows_it {
-        schema
-            .schema
-            .settings
-            .retain(|spec| spec.key.as_str() != KEY);
+        schema.settings.retain(|spec| spec.key.as_str() != KEY);
     }
     let values = |values| NamespaceValues {
         revision: ConfigRevision::new("1"),

@@ -7,7 +7,7 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::McpProbe, ClientEnvironment, McpProbeDraft, McpProbeOutcome, McpProbeParams,
-    McpProbeSecret, McpProbeServer, McpSecretKind, McpSecretSlot,
+    McpProbeSecret, McpProbeServer, McpSecretKind, McpSecretSlot, McpToolInfo,
 };
 use serde_json::{json, Value};
 

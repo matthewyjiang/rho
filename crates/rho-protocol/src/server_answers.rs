@@ -261,7 +261,6 @@ impl HostCall {
             },
             Self::Forge(call) => match call {
                 ForgeCall::List(_)
-                | ForgeCall::Status(_)
                 | ForgeCall::Diff(_)
                 | ForgeCall::Artifacts(_)
                 | ForgeCall::Show(_)

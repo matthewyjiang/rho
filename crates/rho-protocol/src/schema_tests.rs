@@ -263,7 +263,8 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("HookTools", reads_as(unseen_tag(), HookTools::Unknown)),
         ("HookWarning", reads_as(unseen_tag(), HookWarning::Unknown)),
         (
-            "HooksFileScope",
+            // Its scope, which is flattened into it.
+            "HooksFile",
             reads_as(json!({"scope": "a_newer_value"}), HooksFileScope::Unknown),
         ),
         (

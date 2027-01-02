@@ -114,7 +114,6 @@ fn settings_overview_covers_schema_and_rereads_file_changes() {
         }
     }
     let expected_keys: std::collections::BTreeSet<_> = schema
-        .schema
         .settings
         .iter()
         .map(|spec| spec.key.as_str().to_owned())

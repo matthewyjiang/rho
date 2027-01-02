@@ -11,7 +11,7 @@
 
 use tokio::sync::mpsc;
 
-use crate::methods::{LoginOutcome, LoginPrompt, ModelListRefresh};
+use crate::methods::{LoginOutcome, LoginPrompt};
 
 /// Opens the relay of one login.
 ///

@@ -43,7 +43,6 @@ use futures_util::future::join_all;
 use rho_protocol::{
     ErrorCode, RpcError, WorktreeContents, WorktreeDeleteOutcome, WorktreeDeleteResult,
     WorktreeDeletion, WorktreeFolder, WorktreeInFolderRefusal, WorktreeRefusal, WorktreeToDelete,
-    WorktreeVerdict,
 };
 
 use super::{

@@ -4,14 +4,17 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{BotOpen, SessionAttach, SessionCancel, SessionSurfaceAction},
-    BotOpenParams, Client, DaemonNotification, IdleWake, JobState, PromptedBy, ReplayWindow, Seq,
+    methods::{SessionAttach, SessionCancel, SessionSurfaceAction},
+    Client, DaemonNotification, IdleWake, JobState, PromptedBy, ReplayWindow, Seq,
     SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionEvent, SessionId,
     SessionSetup, SessionSurfaceActionParams, Surfaces, ToolCallId, ToolContent, ToolStatus,
 };
 use serde_json::{json, Value};
 
-use super::sessions::{is_state, settled_job, Follower, Sandbox, DEADLINE, UNLOAD_SOON};
+use super::{
+    bot::new_bots_chat,
+    sessions::{is_state, settled_job, Follower, Sandbox, DEADLINE, UNLOAD_SOON},
+};
 
 /// The provider id of the `ui` call every test here prompts.
 const CALL: &str = "show";
@@ -354,11 +357,7 @@ async fn a_later_action_wakes_the_idle_session_with_the_action_for_the_model() {
 async fn the_bots_private_chat_shows_surfaces_and_never_waits_on_one() {
     let sandbox = Sandbox::new();
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
-    let mut add = sandbox.rho("tool-call");
-    let added = add.args(["bot", "new", "Pip"]).output().unwrap();
-    assert!(added.status.success(), "{added:?}");
-    let opened = client.request::<BotOpen>(&BotOpenParams::default()).await;
-    let chat = opened.unwrap().session;
+    let chat = new_bots_chat(&sandbox, &client).await;
     let (mut follower, _) = follow(&sandbox, &chat).await;
 
     let mut waits = confirm(true);

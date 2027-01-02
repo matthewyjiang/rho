@@ -26,6 +26,10 @@ impl HostService for Receiver {
     }
 }
 impl wire::Service for Receiver {
+    fn identity(&self) -> wire::DaemonIdentity {
+        let id = wire::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap();
+        wire::DaemonIdentity::new(id, "test")
+    }
     fn refused_newer(&self, _: wire::ProtocolVersion) -> RestartCost {
         unreachable!()
     }

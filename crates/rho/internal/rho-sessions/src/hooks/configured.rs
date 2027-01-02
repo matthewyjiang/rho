@@ -14,7 +14,6 @@ use super::{
     catalog::{spawn_contract, HooksFileContents, HooksFileRead},
     config::ParsedHooks,
     diagnostics::{contract, missing_hook},
-    HookConfigError,
 };
 use crate::workspace::ProjectTrust;
 use rho_other_agents::paths::without_verbatim_prefix;

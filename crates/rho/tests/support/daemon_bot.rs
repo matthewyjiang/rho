@@ -3,8 +3,23 @@
 use std::process::Stdio;
 
 use pretty_assertions::assert_eq;
+use rho_protocol::{
+    methods::{BotGet, BotOpen},
+    BotGetParams, BotOpenParams, Client, SessionId,
+};
 
 use super::sessions::{Sandbox, DEADLINE};
+
+/// The private chat of a bot it adds to a machine with none.
+pub(super) async fn new_bots_chat(sandbox: &Sandbox, client: &Client) -> SessionId {
+    let mut add = sandbox.rho("tool-call");
+    let added = add.args(["bot", "new", "Pip"]).output().unwrap();
+    assert!(added.status.success(), "{added:?}");
+    let roster = client.request::<BotGet>(&BotGetParams::default()).await;
+    let bot = roster.unwrap().bots.remove(0).id;
+    let opened = client.request::<BotOpen>(&BotOpenParams::new(bot)).await;
+    opened.unwrap().session
+}
 
 // Covers: an agent talked into it adds or removes a bot, or opens its settings
 // Owner: `rho bot`
@@ -31,10 +46,7 @@ async fn an_agents_shell_changes_no_bot() {
 // Owner: CLI and public daemon protocol across connections and restart.
 #[tokio::test]
 async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
-    use rho_protocol::{
-        methods, BotGetParams, BotId, BotOpenParams, BotSetParams, BotState, DaemonNotification,
-        Place,
-    };
+    use rho_protocol::{methods, BotId, BotSetParams, BotState, DaemonNotification, Place};
 
     let sandbox = Sandbox::new();
     let (mut daemon, _) = sandbox.spawn_daemon(sandbox.rho("echo"), &[]).await;

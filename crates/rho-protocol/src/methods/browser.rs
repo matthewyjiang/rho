@@ -330,7 +330,7 @@ impl BrowserWatchResponse {
 }
 
 /// A size in CSS pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BrowserViewport {
     pub width: u32,

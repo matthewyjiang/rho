@@ -1,6 +1,6 @@
 use pretty_assertions::assert_eq;
 
-use super::{Device, DeviceKind, DevicePairResponse};
+use super::DevicePairResponse;
 
 // Covers: a pairing answer's debug form leaves out its pairing string, which
 // carries the live one-time code, so a client or daemon that logs the answer

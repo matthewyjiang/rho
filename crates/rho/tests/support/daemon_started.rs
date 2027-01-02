@@ -15,7 +15,7 @@ use rho_protocol::{
     ConfigNamespace, ConfigSchemaParams, ConfigSetParams, IdleWake, JobListParams, JobState,
     JobSummary, MessageOrigin, PermissionMode, QueuePlace, ReasoningLevel, SessionCancelParams,
     SessionChange, SessionConfigureParams, SessionEvent, SessionId, SessionListParams,
-    SessionNewParams, SessionNewResponse, SessionOptions, SessionSetup, SettingChange, SettingKey,
+    SessionNewParams, SessionNewResponse, SessionOptions, SessionSetup, SettingChange, SettingKey, SettingKind,
     SettingValue, StartedSessionDefaults,
 };
 

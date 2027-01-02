@@ -24,8 +24,8 @@ use std::{
 use rho_protocol::{
     display::NotificationInfo, methods::Method, BuildSkew, Client, ClientError,
     ConfigChangedParams, DaemonFeature, DaemonInfo, DaemonNotification, DetachReason, EntryId,
-    JobChangedParams, LoginId, LoginOutcome, LoginPrompt, MessageOrigin, ModelList,
-    ModelListRefresh, Notifications, Seq, SessionEvent, SessionId,
+    JobChangedParams, LoginId, LoginOutcome, LoginPrompt, MessageOrigin, ModelList, Notifications,
+    Seq, SessionEvent, SessionId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::{mpsc, oneshot};

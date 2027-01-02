@@ -103,8 +103,8 @@ fn environment_keeping_key_in(sandbox: &Sandbox, key_dir: &Path) -> ClientEnviro
 }
 
 /// Logs a new client with `environment` in to [`DEVICE_AUTH`]: the public
-/// key its prompt asks the user to approve, and how the login ended.
-async fn device_login(sandbox: &Sandbox, environment: ClientEnvironment) -> (String, LoginOutcome) {
+/// key its prompt asks the user to approve, and whether the login succeeded.
+async fn device_login(sandbox: &Sandbox, environment: ClientEnvironment) -> (String, bool) {
     let (client, mut notifications) = sandbox.connect_following().await;
     let login = client
         .request::<AuthLogin>(&AuthLoginParams {
@@ -124,9 +124,10 @@ async fn device_login(sandbox: &Sandbox, environment: ClientEnvironment) -> (Str
     let key = general_purpose::URL_SAFE_NO_PAD
         .decode(key.as_bytes())
         .unwrap();
+    let outcome = next_finished(&mut notifications).await.outcome;
     (
         String::from_utf8(key).unwrap(),
-        next_finished(&mut notifications).await.outcome,
+        matches!(outcome, LoginOutcome::Succeeded { .. }),
     )
 }
 
@@ -348,37 +349,27 @@ async fn each_clients_device_login_uses_the_key_in_its_own_directory() {
     let first = || environment_keeping_key_in(&sandbox, first_dir.path());
     let second = || environment_keeping_key_in(&sandbox, second_dir.path());
 
-    let (first_key, first_outcome) = device_login(&sandbox, first()).await;
+    let (first_key, first_succeeded) = device_login(&sandbox, first()).await;
     let after_first = (
         status(&client, DEVICE_AUTH, first()).await,
         status(&client, DEVICE_AUTH, second()).await,
         public_key_in(second_dir.path()),
     );
-    let (second_key, second_outcome) = device_login(&sandbox, second()).await;
+    let (second_key, second_succeeded) = device_login(&sandbox, second()).await;
 
     assert_ne!(first_key, second_key);
     assert_eq!(
         (
-            (first_outcome, Some(first_key)),
+            (first_succeeded, Some(first_key)),
             after_first,
-            (second_outcome, Some(second_key)),
+            (second_succeeded, Some(second_key)),
             status(&client, DEVICE_AUTH, second()).await,
             public_key_in(daemon_dir.path()),
         ),
         (
-            (
-                LoginOutcome::Succeeded {
-                    refreshed: Vec::new()
-                },
-                public_key_in(first_dir.path())
-            ),
+            (true, public_key_in(first_dir.path())),
             (AuthStatus::SignedIn, AuthStatus::SignedOut, None),
-            (
-                LoginOutcome::Succeeded {
-                    refreshed: Vec::new()
-                },
-                public_key_in(second_dir.path())
-            ),
+            (true, public_key_in(second_dir.path())),
             AuthStatus::SignedIn,
             None,
         ),

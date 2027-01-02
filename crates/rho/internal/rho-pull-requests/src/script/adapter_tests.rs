@@ -661,7 +661,7 @@ esac"#,
         assert!(!fake.dir.path().join("acted").exists(), "{says}");
     }
 
-    forge.act(&pr(1), merge(), /*seen*/ None).await.unwrap();
+    forge.act(&pr(1), merge()).await.unwrap();
     let acted: Value = serde_json::from_str(&fake.wrote("acted")).unwrap();
     let expected = json!({
         "host": HOST,

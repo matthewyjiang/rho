@@ -14,7 +14,7 @@ use rho_protocol::{
     methods::{AuthLoginCancel, McpLogin, McpLoginComplete, McpProbe, SessionMcp, Stop},
     AuthLoginCancelParams, AuthLoginFinishedParams, Client, ClientEnvironment, DaemonNotification,
     ErrorCode, LoginId, LoginOutcome, LoginPrompt, McpLoginCompleteParams, McpLoginParams,
-    McpProbeOutcome, McpProbeParams, McpProbeServer, Notifications, SessionMcpParams,
+    McpProbeOutcome, McpProbeParams, McpProbeServer, McpToolInfo, Notifications, SessionMcpParams,
     SessionMcpStatus, StopParams,
 };
 use rho_tui_pty::fake_oauth_mcp::FakeOAuthMcp;
