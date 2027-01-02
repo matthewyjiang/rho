@@ -166,6 +166,8 @@ impl View for PullRequestView {
             Mode::Confirm(confirm) if key.code == KeyCode::Enter => {
                 confirm.enter(now);
             }
+            // There is no other choice to go to.
+            Mode::Confirm(_) if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) => {}
             // Anything else was not meant as an answer.
             Mode::Confirm(_) => self.mode = Mode::Browse,
             Mode::Browse => {
@@ -186,7 +188,7 @@ impl View for PullRequestView {
         }
         match &mut self.mode {
             Mode::Comment { text, .. } => text.insert_text(pasted),
-            Mode::Confirm(_) => self.mode = Mode::Browse,
+            Mode::Confirm(_) => {}
             Mode::Browse => {
                 if let Some(list) = self.list_mut() {
                     list.type_text(pasted);

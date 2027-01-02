@@ -339,8 +339,9 @@ impl List {
     }
 
     pub(super) fn untype(&mut self) {
-        self.filter.pop();
-        self.filter_changed();
+        if self.filter.pop().is_some() {
+            self.filter_changed();
+        }
     }
 
     pub(super) fn page(&mut self, pages: isize) {

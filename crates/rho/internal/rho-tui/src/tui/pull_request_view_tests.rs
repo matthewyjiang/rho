@@ -21,7 +21,10 @@ use super::{
     CommentDrafts, PullRequestView, Scope, AT_A_GLANCE,
 };
 use crate::tui::{
-    panels::tests::{assert_one_meaning_per_key, pressing},
+    panels::{
+        tests::{assert_one_meaning_per_key, pressing},
+        View,
+    },
     pull_requests::{Answer, Sent, Subject},
     tests::test_app,
     Theme,
@@ -343,6 +346,33 @@ fn typing_does_not_act_on_the_pull_request_that_takes_its_place() {
     // Not for good.
     view.tick(Instant::now() + Duration::from_secs(60));
     assert!(pressing(view, KeyCode::Char('r')).wanted.is_some());
+}
+
+// Covers: a question closes unanswered on a key for another choice where there
+// is none, or on a paste.
+// Owner: pull request panel.
+#[test]
+fn a_question_stays_open_without_another_choice() {
+    let mut detail = PullRequestDetail::new(summary(12, "aaaa"), /*read_at*/ 1);
+    detail.actions = vec![PullRequestActionKind::Merge];
+    detail.merge_methods = vec![PullRequestMergeMethod::Squash];
+    let mut view = PullRequestView::new(
+        set(summary(12, "aaaa"), Vec::new()),
+        Some(id(12)),
+        CommentDrafts::default(),
+        /*under_way*/ None,
+    );
+    view.show_detail(Box::new(detail));
+    let mut view = pressing(view, KeyCode::Char('m'));
+    view.paste("text");
+    for key in [KeyCode::Tab, KeyCode::BackTab] {
+        view = pressing(view, key);
+    }
+    assert!(matches!(view.mode, Mode::Confirm(_)));
+    assert!(matches!(
+        pressing(view, KeyCode::Char('x')).mode,
+        Mode::Browse
+    ));
 }
 
 // Covers: a key does two things in the list, on one pull request, in a comment

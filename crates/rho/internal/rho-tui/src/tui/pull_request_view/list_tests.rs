@@ -85,6 +85,8 @@ fn selects_the_first_row_until_someone_chooses_another() {
     assert_eq!(opens(&mut list), Some(3));
 
     list.step(1);
+    // No filter to take a letter from.
+    list.untype();
     answer(
         &mut list,
         vec![("top", set(&[(1, Open, Pending), (2, Open, Failing)]))],
