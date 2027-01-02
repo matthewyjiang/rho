@@ -16,6 +16,29 @@ use rho_providers::{
     provider::KEYLESS_AUTH,
 };
 
+impl Form {
+    fn login_target(&self, provider: &str) -> LoginTarget {
+        let keyless = rho_providers::provider::provider_descriptor(provider)
+            .is_some_and(|d| d.has_none_auth())
+            && self.secret.value.is_empty()
+            && (self.clear || self.moved() || self.method.target.key == SetupKey::None);
+        let auth = if keyless {
+            KEYLESS_AUTH.into()
+        } else {
+            self.method
+                .auth
+                .clone()
+                .or_else(|| catalog::login_target_for_provider(provider).map(|target| target.auth))
+                .unwrap_or_else(|| KEYLESS_AUTH.into())
+        };
+        LoginTarget {
+            provider: provider.into(),
+            auth,
+            label: self.title.clone(),
+        }
+    }
+}
+
 impl App {
     pub(in crate::tui) async fn select_setup_method(
         &mut self,
@@ -218,25 +241,7 @@ impl App {
             Ok(ProviderSetupResponse::Connected { provider, models }) => {
                 let config = self.info.services.config_repository.load()?;
                 config.providers.activate()?;
-                let mut target = LoginTarget {
-                    label: form.title.clone(),
-                    provider: provider.clone(),
-                    auth: form
-                        .method
-                        .auth
-                        .clone()
-                        .or_else(|| {
-                            catalog::login_target_for_provider(&provider).map(|target| target.auth)
-                        })
-                        .unwrap_or_else(|| KEYLESS_AUTH.into()),
-                };
-                if rho_providers::provider::provider_descriptor(&provider)
-                    .is_some_and(|d| d.has_none_auth())
-                    && form.secret.value.is_empty()
-                    && (form.clear || form.moved() || form.method.target.key == SetupKey::None)
-                {
-                    target.auth = KEYLESS_AUTH.into();
-                }
+                let target = form.login_target(&provider);
                 let lists = LoginModelLists::Selected(vec![ModelListRefresh {
                     provider: provider.clone(),
                     list: ModelListKind::Chat,
@@ -263,19 +268,7 @@ impl App {
                     .load()?
                     .providers
                     .activate()?;
-                let target = LoginTarget {
-                    provider: model.provider.clone(),
-                    auth: form
-                        .method
-                        .auth
-                        .clone()
-                        .or_else(|| {
-                            catalog::login_target_for_provider(&model.provider)
-                                .map(|target| target.auth)
-                        })
-                        .unwrap_or_else(|| KEYLESS_AUTH.into()),
-                    label: form.title.clone(),
-                };
+                let target = form.login_target(&model.provider);
                 self.finish_daemon_login(target, LoginModelLists::Unchecked(vec![]), terminal)
                     .await?;
                 if self.setup_step().is_some() {

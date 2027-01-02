@@ -11,11 +11,15 @@ use rho_protocol::{
 };
 use rho_providers::{
     credentials::CredentialStoreBackend,
-    model::{catalog, provider_models::PreparedModels, ModelError},
+    model::{
+        catalog,
+        provider_models::{cached_provider_models, provider_models_are_fresh, PreparedModels},
+        ModelError,
+    },
     provider::{self, scope_custom_openai_compatible_providers, ProviderModelSource},
 };
 use rho_sessions::{
-    app::session_options::{model_choices, resolve_model, AuthPick},
+    app::session_options::model_choices, config::unchosen_auth,
     credential_store::AppCredentialStore,
 };
 use std::sync::Arc;
@@ -167,13 +171,14 @@ async fn submit(
                 || model
                     .chars()
                     .any(|ch| ch.is_control() || ch.is_whitespace())
-                || resolve_model(
+                || (provider_models_are_fresh(&draft.provider)
+                    && !cached_provider_models(&draft.provider).is_empty())
+                || unchosen_auth(
                     &draft.provider,
                     model,
-                    /*current*/ None,
-                    AuthPick::Named(&draft.auth),
-                )
-                .is_err()
+                    /*ran_on*/ None,
+                    std::slice::from_ref(&draft.auth),
+                ) != Some(draft.auth.as_str())
             {
                 return Err(invalid("model", "Enter a model name with no spaces."));
             }

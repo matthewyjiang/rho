@@ -31,7 +31,7 @@ impl App {
         self.tasks.abort(|id| *id == TaskId::Providers);
         self.provider_offers.clear();
         self.show_login_choice(
-            InlineChoice::notice("Select provider to login", ""),
+            InlineChoice::notice("Connecting…", ""),
             InlineChoicePending::Providers,
         );
         let link = self.info.session.daemon.connected_link();
@@ -124,7 +124,9 @@ impl App {
                     return None;
                 }
                 let mut item = PickerItem::new(entry.name.clone(), entry.id.clone());
-                item.search_terms.push(entry.id.clone());
+                if !entry.id.starts_with('+') {
+                    item.search_terms.push(entry.id.clone());
+                }
                 for method in &offer.methods {
                     item.search_terms.push(method.label.clone());
                     item.search_terms.extend(method.provider.iter().cloned());
