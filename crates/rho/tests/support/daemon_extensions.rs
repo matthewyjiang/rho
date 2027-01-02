@@ -153,13 +153,13 @@ async fn approvals_are_scoped_to_the_review_and_leave_config_alone() {
     let own = home.entries.iter().filter(|entry| entry.path.is_some());
     assert_eq!(own.count(), 1);
     assert_eq!(home.entries[0].id, "user/demo");
-    assert_eq!(home.entries[0].display_name, "demo");
+    assert_eq!(home.entries[0].display_name, "Demo");
     let workspace = Some(sandbox.workspace.clone());
     let params = ExtensionsListParams::new(workspace.clone());
     let list = agent.request::<ExtensionsList>(&params).await.unwrap();
     let entry = &list.entries[0];
     assert_eq!(entry.id, "project/demo");
-    assert_eq!(entry.display_name, "project/demo");
+    assert_eq!(entry.display_name, "Demo (project/demo)");
     assert_eq!(entry.status, Status::Disabled);
     let approve = Set::enable(
         workspace.clone(),
@@ -493,7 +493,7 @@ async fn guard_asks_a_person_before_launch_in_auto_and_delegated_bypass() {
         let Ask::Approval(approval) = request.ask else {
             panic!("expected approval")
         };
-        assert_eq!(approval.reason.lines().next(), Some("lab: Shared GPU"));
+        assert_eq!(approval.reason.lines().next(), Some("Lab: Shared GPU"));
         assert_eq!(request.subagent.is_some(), delegated);
         assert!(!sandbox.workspace.join("ran").exists());
         answer(

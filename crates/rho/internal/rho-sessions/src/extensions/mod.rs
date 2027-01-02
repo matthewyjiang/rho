@@ -73,6 +73,7 @@ struct UnreviewedGuard;
 
 struct Source {
     entry: Entry,
+    roots: Arc<inventory::Roots>,
     current: Arc<Cache>,
     warned: Once,
     reported_change: Mutex<Option<Pause>>,
@@ -95,7 +96,7 @@ enum Issue {
 }
 
 impl Source {
-    fn shared(entry: Entry) -> Arc<Self> {
+    fn shared(entry: Entry, roots: Arc<inventory::Roots>) -> Arc<Self> {
         static FILES: LazyLock<Mutex<Sources>> = LazyLock::new(Default::default);
         let mut files = FILES
             .lock()
@@ -111,10 +112,19 @@ impl Source {
         });
         Arc::new(Self {
             entry,
+            roots,
             current,
             warned: Once::new(),
             reported_change: Mutex::default(),
         })
+    }
+
+    /// What messages call it, as the lists do: that takes reading them all.
+    fn title(&self) -> String {
+        let entries = self.roots.inspect().unwrap_or_default();
+        let this = entries.into_iter().find(|entry| entry.id == self.entry.id);
+        let title = this.map_or_else(|| self.entry.id.clone(), |entry| entry.title());
+        title.escape_debug().to_string()
     }
 
     fn load(&self, input: &Invocation) -> Result<Option<Arc<Loaded>>> {
@@ -147,7 +157,7 @@ impl Source {
                     current: digest,
                 };
                 if last.as_ref() != Some(&pause) {
-                    let id = self.entry.name().escape_debug();
+                    let title = self.title();
                     let reason = if approved.is_some() {
                         "it changed since you enabled it"
                     } else {
@@ -159,12 +169,12 @@ impl Source {
                             .bytes()
                             .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
                     {
-                        format!("run `rho extensions enable {id}`")
+                        format!("run `rho extensions enable {name}`")
                     } else {
                         "open `/extensions`".to_owned()
                     };
                     input.notices.lock().unwrap().push(format!(
-                        "extension {id} is off because {reason}; {action} to review and approve it"
+                        "extension {title} is off because {reason}; {action} to review and approve it"
                     ));
                     *last = Some(pause);
                 }
@@ -198,14 +208,14 @@ impl Source {
 
     fn warn(&self, notices: &Mutex<Vec<String>>, issue: Issue) {
         self.warned.call_once(|| {
-            let id = self.entry.name().escape_debug();
+            let title = self.title();
             let message = match issue {
                 Issue::Log(error) => format!(
-                    "extension {id} could not write log: {}",
+                    "extension {title} could not write log: {}",
                     error.to_string().escape_debug()
                 ),
                 Issue::Skipped(error) => format!(
-                    "extension {id} skipped: {}",
+                    "extension {title} skipped: {}",
                     error.to_string().escape_debug()
                 ),
             };
@@ -268,34 +278,33 @@ impl Completion {
             let Some(digest) = pin.source.entry.guard else {
                 continue;
             };
-            let script = pin.script.clone();
+            let (source, script) = (pin.source.clone(), pin.script.clone());
             let input = self.input.clone();
             let text = self.text.clone();
             let changed = pin.changed;
-            let reply = match bounded(&self.input.command.cancellation, move |cancelled| {
-                script.invoke(input, &text, changed, Stage::Guard, &cancelled)
+            let decided = bounded(&self.input.command.cancellation, move |cancelled| {
+                let reply = script.invoke(input, &text, changed, Stage::Guard, &cancelled)?;
+                Ok(reply.guard.map(|guard| (guard, source.title())))
             })
-            .await
-            {
-                Ok(reply) => reply,
-                Err(error) => return Some(pin.source.failed(&self.input, error)),
-            };
-            let id = pin.source.entry.name().escape_debug();
+            .await;
             let plain = |reason: &str| {
                 rho_other_agents::control_chars::escape_controls(
                     &self.input.secrets.filter_str(reason),
                     rho_other_agents::control_chars::LineBreaks::Escape,
                 )
             };
-            match reply.guard {
-                None => continue,
-                Some(Guard::Stop(reason)) => {
+            match decided {
+                Err(error) => return Some(pin.source.failed(&self.input, error)),
+                Ok(None) => continue,
+                Ok(Some((Guard::Stop(reason), title))) => {
                     return Some(CommandRestriction::Stop(format!(
-                        "Command stopped by guard {id}: {}",
+                        "Command stopped by guard {title}: {}",
                         plain(&reason)
                     )))
                 }
-                Some(Guard::Ask(reason)) => asks.push(format!("{id}: {}", plain(&reason))),
+                Ok(Some((Guard::Ask(reason), title))) => {
+                    asks.push(format!("{title}: {}", plain(&reason)));
+                }
             }
             key.update(pin.source.entry.id.as_bytes());
             key.update(digest);
@@ -312,11 +321,11 @@ impl Completion {
 
 impl Source {
     fn failed(&self, input: &Invocation, error: anyhow::Error) -> CommandRestriction {
-        let id = self.entry.id.escape_debug();
+        let title = self.title();
         let detail = error.to_string();
         let detail = input.secrets.filter_str(&detail);
         CommandRestriction::Stop(format!(
-            "Command not run: guard {id} failed ({}). Open /extensions to review or turn it off, then retry.",
+            "Command not run: guard {title} failed ({}). Open /extensions to review or turn it off, then retry.",
             detail.escape_debug()
         ))
     }
@@ -347,9 +356,9 @@ impl CommandHooks for Extensions {
             };
             for source in files {
                 if source.entry.status == Status::MissingGuard {
-                    let id = source.entry.id.escape_debug();
+                    let title = source.title();
                     return completion.plan(Some(CommandRestriction::Stop(format!(
-                        "Command not run: guard {id} is missing. Turn it off in /extensions, then retry."
+                        "Command not run: guard {title} is missing. Turn it off in /extensions, then retry."
                     ))));
                 }
                 let file = source.clone();

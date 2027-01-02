@@ -18,9 +18,19 @@ use crate::cli::ExtensionsCommand;
 pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
     let entries = || inventory(&std::env::current_dir()?);
     let find = |id: &str| {
-        let mut matches = entries()?.into_iter().filter(|entry| {
-            entry.id == id || entry.id.split_once('/').is_some_and(|(_, name)| name == id)
-        });
+        let entries = entries()?;
+        let named = |entry: &Entry, same: fn(&str, &str) -> bool| {
+            let name = entry.id.split_once('/').map(|(_, name)| name);
+            same(&entry.id, id) || name.is_some_and(|name| same(name, id))
+        };
+        // Lists show a declared name that differs only in case without this one.
+        let exact = entries.iter().any(|entry| named(entry, |a, b| a == b));
+        let same = if exact {
+            |a: &str, b: &str| a == b
+        } else {
+            str::eq_ignore_ascii_case
+        };
+        let mut matches = entries.into_iter().filter(|entry| named(entry, same));
         let entry = matches.next().with_context(|| {
             format!("unknown extension {id:?}; run `rho extensions list` to see available IDs")
         })?;
@@ -67,7 +77,7 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
                 ExtensionAction::Update {
                     id: entry.id.clone(),
                 },
-                Some(entry.name()),
+                Some(entry.title()),
                 *yes,
             )
             .await?
@@ -78,7 +88,7 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
                 ExtensionAction::Remove {
                     id: entry.id.clone(),
                 },
-                Some(entry.name()),
+                Some(entry.title()),
                 *yes,
             )
             .await?;
@@ -132,22 +142,22 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
                     rho_sessions::stdio::stdin_is_terminal() && out.is_terminal(),
                     "enabling an extension needs a terminal; review its permissions and pass --yes to confirm"
                 );
-                let question = format!("Enable {}?", id.escape_debug());
+                let question = format!("Enable {}?", entry.title().escape_debug());
                 ensure!(confirm::ask(&question, &mut out)?, "not enabled");
             }
             set_enabled(&entry, /*enabled*/ true)?;
-            writeln!(out, "Enabled {}", entry.name().escape_debug())?;
+            writeln!(out, "Enabled {}", entry.title().escape_debug())?;
         }
         ExtensionsCommand::Disable { id } => {
             let entry = find(id)?;
             set_enabled(&entry, /*enabled*/ false)?;
-            writeln!(out, "Disabled {}", entry.name().escape_debug())?;
+            writeln!(out, "Disabled {}", entry.title().escape_debug())?;
         }
     }
     Ok(())
 }
 
-async fn manage(action: ExtensionAction, name: Option<&str>, yes: bool) -> Result<()> {
+async fn manage(action: ExtensionAction, name: Option<String>, yes: bool) -> Result<()> {
     let (verb, past, success) = match &action {
         ExtensionAction::Add { .. } => ("Add", "added", "Added"),
         ExtensionAction::Remove { .. } => ("Remove", "removed", "Removed"),
@@ -171,17 +181,17 @@ async fn manage(action: ExtensionAction, name: Option<&str>, yes: bool) -> Resul
             path_text(&path)
         ),
         ExtensionsPrepareResponse::Unchanged { id } => {
-            writeln!(out, "{} is up to date.", name.unwrap_or(&id).escape_debug())?;
+            writeln!(out, "{} is up to date.", name.unwrap_or(id).escape_debug())?;
             return Ok(());
         }
         ExtensionsPrepareResponse::Review { preview } => preview,
         _ => anyhow::bail!("unsupported extension action"),
     };
-    let id = name
-        .unwrap_or_else(|| preview.id.rsplit('/').next().unwrap_or(&preview.id))
+    let name = name
+        .unwrap_or_else(|| preview.definition.name.clone())
         .escape_debug()
         .to_string();
-    review(&mut out, &preview, &id)?;
+    review(&mut out, &preview, &name)?;
     match request.action {
         ExtensionAction::Add { .. } => {
             writeln!(out, "This extension stays off until you turn it on.")?
@@ -220,7 +230,7 @@ async fn manage(action: ExtensionAction, name: Option<&str>, yes: bool) -> Resul
             }
         );
         ensure!(
-            confirm::ask(&format!("{verb} {id}?"), &mut out)?,
+            confirm::ask(&format!("{verb} {name}?"), &mut out)?,
             "not {past}"
         );
     }
@@ -228,7 +238,7 @@ async fn manage(action: ExtensionAction, name: Option<&str>, yes: bool) -> Resul
     tokio::task::spawn_blocking(move || apply_install(params)).await??;
     writeln!(
         out,
-        "{success} {id}.{suffix}",
+        "{success} {name}.{suffix}",
         suffix = if adding { " It's off." } else { "" }
     )?;
     if let Some(path) = preview.settings_path {
@@ -251,7 +261,7 @@ async fn check_updates(entries: Vec<Entry>) -> Result<()> {
         if entry.install.is_none() {
             continue;
         }
-        let name = entry.name().escape_debug().to_string();
+        let name = entry.title().escape_debug().to_string();
         let request = ExtensionsPrepareParams::new(
             Some(std::env::current_dir()?),
             ExtensionAction::Update {

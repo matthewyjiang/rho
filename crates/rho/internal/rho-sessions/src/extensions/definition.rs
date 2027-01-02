@@ -2,11 +2,14 @@
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
+use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 use rho_pull_requests::script::host::declared_hosts;
 use rho_script::declaration::{fields, functions, literal};
 use rho_sdk::ProcessEnvironment;
 use starlark::syntax::{ast::Expr, AstModule};
 
+/// Names stand in lists, titles and questions. Rho's own have up to 18.
+const MAX_NAME_CHARS: usize = 64;
 const COMMAND_CALLBACKS: [&str; 3] = ["before_command", "after_command", "guard_command"];
 
 #[derive(Default)]
@@ -84,6 +87,15 @@ impl Definition {
         ensure!(
             !definition.version.trim().is_empty() && !definition.name.trim().is_empty(),
             "extension() needs a name and version"
+        );
+        let chars = definition.name.chars().count();
+        ensure!(
+            chars <= MAX_NAME_CHARS,
+            "name has {chars} characters; the limit is {MAX_NAME_CHARS}"
+        );
+        ensure!(
+            escape_controls(&definition.name, LineBreaks::Escape) == definition.name,
+            "name can't contain control or invisible characters"
         );
         if !definition.git_hosts.is_empty() {
             ensure!(

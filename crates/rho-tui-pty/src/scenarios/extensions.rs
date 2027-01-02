@@ -65,14 +65,14 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "cargo",
             timeout: SETTLE,
         },
-        Step::AssertText("rtk"),
+        Step::AssertText("RTK"),
         Step::AssertText("Enter turn on"),
         Step::Phase("list-narrow"),
         Step::Resize { rows: 36, cols: 44 },
         Step::Phase("confirmation-narrow"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Turn on build?",
+            text: "Turn on Build?",
             timeout: SETTLE,
         },
         Step::AssertText("Can run: cargo"),
@@ -92,13 +92,13 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Phase("approve"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Turn on build?",
+            text: "Turn on Build?",
             timeout: SETTLE,
         },
         Step::Key(Key::Down),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "extension build is on",
+            text: "extension Build is on",
             timeout: SETTLE,
         },
         Step::Key(Key::Esc),
@@ -109,7 +109,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Phase("gpu-approval"),
         Step::SubmitText(TRAIN),
         Step::WaitText {
-            text: "build: Training takes the lab GPU. Is it free?",
+            text: "Build: Training takes the lab GPU. Is it free?",
             timeout: SETTLE,
         },
         Step::WaitText {
@@ -128,7 +128,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Custom(remove_guard),
         Step::SubmitText(TRAIN),
         Step::WaitText {
-            text: "project/build is missing",
+            text: "guard build is missing",
             timeout: SETTLE,
         },
         Step::WaitText {
@@ -148,7 +148,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Phase("review-narrow"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Turn on the new version of build?",
+            text: "Turn on the new version of Build?",
             timeout: SETTLE,
         },
         Step::AssertText("Can run: make (was: cargo)"),
@@ -161,7 +161,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Key(Key::Char('y')),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "extension build is off",
+            text: "extension Build is off",
             timeout: SETTLE,
         },
         Step::AssertTextGone("(was: cargo)"),

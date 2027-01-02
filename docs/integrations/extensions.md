@@ -49,7 +49,7 @@ rho extensions enable demo
 rho extensions disable demo
 ```
 
-Use the file or folder name, not the name in the declaration. If both locations contain `demo`, use `user/demo` or `project/demo`.
+Rho displays an extension by its `name` (up to 64 characters). Commands such as `rho extensions enable rtk` use its file or folder name. If two extensions share a `name`, Rho shows their file or folder names too. If both locations contain `demo`, use `user/demo` or `project/demo`.
 
 `list` and `inspect` read declarations without running the scripts. `enable` shows the same overview and asks for confirmation. Without a terminal, inspect the file first and pass `--yes` to confirm. An extension starts disabled. Enabling or disabling takes effect on the next command, even in an open session. Disabling leaves the file in place.
 

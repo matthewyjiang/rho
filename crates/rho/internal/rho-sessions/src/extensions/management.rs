@@ -83,7 +83,7 @@ pub(super) fn wire_definition(d: super::Definition) -> ExtensionDefinition {
 }
 
 fn wire_entry(entry: Entry) -> ExtensionEntry {
-    let display_name = entry.name().to_owned();
+    let display_name = entry.title();
     let path = entry.location().map(Path::to_owned);
     let origin = match entry.scope {
         Scope::User => ExtensionOrigin::User,
