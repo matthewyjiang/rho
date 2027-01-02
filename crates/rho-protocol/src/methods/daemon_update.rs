@@ -169,8 +169,9 @@ pub struct DaemonUpdateParams {
     pub restart: UpdateRestart,
     /// Switches the machine to these releases: installs the newest of them,
     /// which going back to [`ReleaseChannel::Stable`] may be an older rho,
-    /// then follows them. Nothing is saved when the install fails; with
-    /// nothing newer to install it is saved all the same. Absent, the update
+    /// then follows them. Stable is saved before it is installed, so a
+    /// failed switch back follows it too; the beta once it is installed, or
+    /// at once with nothing to install unattended. Absent, the update
     /// follows the releases the machine does. Send it only to a daemon that
     /// names [`super::DaemonFeature::ReleaseChannels`]: an earlier one
     /// ignores it and updates.

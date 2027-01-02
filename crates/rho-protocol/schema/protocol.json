@@ -7184,7 +7184,7 @@
               "type": "null"
             }
           ],
-          "description": "Switches the machine to these releases: installs the newest of them,\nwhich going back to [`ReleaseChannel::Stable`] may be an older rho,\nthen follows them. Nothing is saved when the install fails; with\nnothing newer to install it is saved all the same. Absent, the update\nfollows the releases the machine does. Send it only to a daemon that\nnames [`super::DaemonFeature::ReleaseChannels`]: an earlier one\nignores it and updates."
+          "description": "Switches the machine to these releases: installs the newest of them,\nwhich going back to [`ReleaseChannel::Stable`] may be an older rho,\nthen follows them. Stable is saved before it is installed, so a\nfailed switch back follows it too; the beta once it is installed, or\nat once with nothing to install unattended. Absent, the update\nfollows the releases the machine does. Send it only to a daemon that\nnames [`super::DaemonFeature::ReleaseChannels`]: an earlier one\nignores it and updates."
         },
         "restart": {
           "$ref": "#/$defs/UpdateRestart",
