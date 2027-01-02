@@ -55,7 +55,7 @@ fn press(app: &mut App, terminal: &mut TestTerminal, code: KeyCode, modifiers: K
 // Owner: pure placement; a PTY cannot stop between two slices.
 #[test]
 fn older_rows_come_in_above_the_view() {
-    use crate::tui::text_selection::{SelectionPosition, TextSelection};
+    use rho_tui_parts::{SelectionPosition, TextSelection};
 
     for scrolled in [false, true] {
         let (mut app, mut terminal) = long_transcript(3000);

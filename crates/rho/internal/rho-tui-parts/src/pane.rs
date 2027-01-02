@@ -1,5 +1,5 @@
 //! A docked pane with a header, optional field, footer and scrolling body.
-use crate::{Action, Hits, RowFill};
+use crate::{Action, BarLook, Hits, RowFill, Scroll};
 use ratatui::{
     layout::{Constraint, Layout, Margin, Position, Rect},
     style::{Modifier, Style},
@@ -8,8 +8,17 @@ use ratatui::{
     Frame,
 };
 
+/// The colors of a [`Pane`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PaneLook {
+    pub surface: Style,
+    pub line: Style,
+    pub bar: BarLook,
+}
+
 pub struct Pane {
     pub body: Rect,
+    bar: BarLook,
     header: Rect,
     pointer: Option<Position>,
 }
@@ -18,8 +27,7 @@ impl Pane {
     pub fn draw(
         frame: &mut Frame<'_>,
         area: Rect,
-        surface: Style,
-        divider: Style,
+        look: PaneLook,
         pointer: Option<Position>,
     ) -> Self {
         frame.render_widget(Clear, area);
@@ -32,14 +40,15 @@ impl Pane {
         };
         let block = Block::new()
             .borders(border)
-            .border_style(divider)
-            .style(surface);
+            .border_style(look.line)
+            .style(look.surface);
         let body = block.inner(area).inner(Margin::new(1, 1));
         frame.render_widget(block, area);
         let [header, body] =
             Layout::vertical([Constraint::Length(2), Constraint::Fill(1)]).areas(body);
         Self {
             body,
+            bar: look.bar,
             pointer,
             header,
         }
@@ -142,6 +151,16 @@ impl Pane {
         if let Some(x) = caret.filter(|&x| x < usize::from(row.width)) {
             frame.set_cursor_position(Position::new(row.x + x as u16, row.y));
         }
+    }
+
+    /// The scrollbar of `area`, in the margin right of it. Nothing where all
+    /// rows fit.
+    pub fn bar(&self, frame: &mut Frame<'_>, area: Rect, scroll: &mut Scroll) {
+        let with_margin = Rect {
+            width: area.width + 1,
+            ..area
+        };
+        scroll.bar(frame, with_margin, &self.bar, self.pointer);
     }
 
     pub fn lines(&self, frame: &mut Frame<'_>, lines: &[Line<'_>]) {

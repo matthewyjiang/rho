@@ -26,7 +26,7 @@ use super::super::{
     live_started_at,
     provider_attempt::ProviderAttempt,
     render::truncate_one_line,
-    scrollbar::{HistoryScrollChrome, HistoryScrollbar, ScrollbarMouseInput},
+    scrollbar::{HistoryScrollChrome, ScrollbarMouseInput},
     theme::Theme,
     tool_card_hover,
     usage_cost::AttemptAwareRunUsage,
@@ -44,6 +44,7 @@ use super::tool_toggle::{
     latest_toggle_target, status_fallback_items, tool_card_at_line, HistoryItem, PaintedHistory,
     ToggleTarget,
 };
+use rho_tui_parts::Scrollbar;
 
 const TOGGLE_WIDTH_FALLBACK: usize = 80;
 
@@ -592,8 +593,8 @@ impl AttachmentApp {
         }
     }
 
-    fn history_scrollbar(&self) -> Option<HistoryScrollbar> {
-        HistoryScrollbar::new(
+    fn history_scrollbar(&self) -> Option<Scrollbar> {
+        Scrollbar::new(
             self.history_area,
             self.content_len,
             self.scroll
@@ -681,7 +682,7 @@ impl AttachmentApp {
             .history_scrollbar()
             .filter(|_| self.scroll.should_render(now))
         {
-            scrollbar.render(frame, self.scroll.drag().is_some());
+            scrollbar.draw(frame, &Theme::scrollbar(), self.scroll.drag().is_some());
         }
 
         let footer = vec![
@@ -752,7 +753,7 @@ impl AttachmentApp {
         }
         if self
             .history_scrollbar()
-            .is_some_and(|scrollbar| scrollbar.contains(column, row))
+            .is_some_and(|scrollbar| scrollbar.contains((column, row).into()))
         {
             return None;
         }

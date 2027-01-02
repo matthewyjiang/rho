@@ -1,5 +1,5 @@
-//! Pointer input on single-pane overlays: scrollbar hover and drag, and
-//! drag-to-select with copy, for a panel (`/hooks`) and the side chat.
+//! Pointer input on text: scrollbar hover and drag, and drag-to-select with
+//! copy, in a popup (`/hooks`), the side chat and a side panel (`/diff`).
 
 use std::{
     fmt::Write as _,
@@ -10,7 +10,7 @@ use std::{
 use anyhow::{bail, Context, Result};
 use unicode_width::UnicodeWidthChar;
 
-use super::{SETTLE, STARTUP, STREAM};
+use super::{diff_viewer::git, SETTLE, STARTUP, STREAM};
 use crate::{
     env::IsolatedHome,
     harness::PtyHarness,
@@ -134,6 +134,74 @@ pub(super) const SIDE_POINTER_SCENARIO: Scenario = Scenario::new(
     /* smoke */ false,
 )
 .with_env(&[("SSH_TTY", "rho-pty-clipboard")]);
+
+const PATCH_END: &str = "patch-end";
+/// Complete OSC 52 write of exactly `patch-end`.
+const PATCH_END_COPY: &[u8] = b"\x1b]52;c;cGF0Y2gtZW5k\x1b\\";
+
+// Covers: a side panel's text scrolls by its scrollbar and copies what is
+// dragged over, though the chat beside it has both too.
+// Owner: interactive TUI
+const DOCKED_POINTER_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::Phase("open_diff"),
+    Step::SubmitText("/diff"),
+    Step::WaitText {
+        text: "patch-start",
+        timeout: SETTLE,
+    },
+    Step::AssertTextGone(PATCH_END),
+    Step::Phase("drag_scrollbar"),
+    Step::Custom(drag_docked_thumb_to_bottom),
+    Step::Phase("drag_copy"),
+    Step::Custom(drag_copies_patch_end),
+    Step::Key(Key::Esc),
+    Step::ExitCommand,
+];
+
+pub(super) const DOCKED_POINTER_SCENARIO: Scenario = Scenario::new(
+    "docked_panel_pointer",
+    "Drag a side panel's scrollbar, then drag-select its text to copy it",
+    SIZE,
+    DOCKED_POINTER_STEPS,
+    /* smoke */ false,
+)
+.with_setup(setup_long_patch)
+.with_env(&[("SSH_TTY", "rho-pty-clipboard")]);
+
+fn setup_long_patch(home: &IsolatedHome) -> Result<()> {
+    let repo = &home.workspace;
+    git(repo, &["init", "-q", "-b", "main"])?;
+    let rows = "row\n".repeat(usize::from(SIZE.rows) * 2);
+    fs::write(
+        repo.join("long.txt"),
+        format!("patch-start\n{rows}{PATCH_END}\n"),
+    )?;
+    Ok(())
+}
+
+fn drag_docked_thumb_to_bottom(harness: &mut PtyHarness) -> Result<()> {
+    // The panel ends at the last column, which is its margin.
+    let column = SIZE.cols - 1;
+    let thumb = (0..SIZE.rows).find(|&row| {
+        let cell = harness.screen().cell(row, column);
+        cell.is_some_and(|cell| cell.contents == "█")
+    });
+    let thumb = thumb.context("the patch has no scrollbar")?;
+    harness.mouse(MouseButton::Left, column + 1, thumb + 1, true)?;
+    // Over the chat, where the panel still has the pointer.
+    harness.mouse_drag(10, SIZE.rows)?;
+    harness.mouse(MouseButton::Left, 10, SIZE.rows, false)?;
+    harness.wait_for_text(PATCH_END, SETTLE)
+}
+
+fn drag_copies_patch_end(harness: &mut PtyHarness) -> Result<()> {
+    drag_copy(harness, PATCH_END, PATCH_END_COPY)
+}
 
 /// Scrollbar column and the body rows it spans, in 0-based screen cells.
 struct Track {

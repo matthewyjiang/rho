@@ -264,18 +264,21 @@ pub(super) fn apply_overlay_pointer(
             picker.set_hovered_nav_row(overlay_nav_row_at(picker, layout, column, row));
         }
         PickerMouseEvent::Click(_) => {
-            if let Some(scrollbar) = hits.nav.filter(|scrollbar| scrollbar.contains(column, row)) {
-                let drag = scrollbar.begin_drag(row);
-                let top = scrollbar.top_line_for_pointer(row, drag);
+            if let Some(scrollbar) = hits
+                .nav
+                .filter(|scrollbar| scrollbar.contains((column, row).into()))
+            {
+                let drag = scrollbar.grab(row);
+                let top = scrollbar.top_at(row, drag);
                 picker.scroll_nav_to(top, layout.nav_viewport_rows());
                 picker.set_overlay_scrollbar_drag(Some(OverlayScrollbarDrag::Nav(drag)));
                 picker.focus_overlay_pane(OverlayFocus::Nav);
             } else if let Some(scrollbar) = hits
                 .detail
-                .filter(|scrollbar| scrollbar.contains(column, row))
+                .filter(|scrollbar| scrollbar.contains((column, row).into()))
             {
-                let drag = scrollbar.begin_drag(row);
-                let top = scrollbar.top_line_for_pointer(row, drag);
+                let drag = scrollbar.grab(row);
+                let top = scrollbar.top_at(row, drag);
                 picker.detail_scroll = top;
                 picker.set_overlay_scrollbar_drag(Some(OverlayScrollbarDrag::Detail(drag)));
                 picker.focus_overlay_pane(OverlayFocus::Detail);
@@ -301,15 +304,12 @@ pub(super) fn apply_overlay_pointer(
         PickerMouseEvent::Drag => match picker.overlay_scrollbar_drag() {
             Some(OverlayScrollbarDrag::Nav(drag)) => {
                 if let Some(scrollbar) = hits.nav {
-                    picker.scroll_nav_to(
-                        scrollbar.top_line_for_pointer(row, drag),
-                        layout.nav_viewport_rows(),
-                    );
+                    picker.scroll_nav_to(scrollbar.top_at(row, drag), layout.nav_viewport_rows());
                 }
             }
             Some(OverlayScrollbarDrag::Detail(drag)) => {
                 if let Some(scrollbar) = hits.detail {
-                    picker.detail_scroll = scrollbar.top_line_for_pointer(row, drag);
+                    picker.detail_scroll = scrollbar.top_at(row, drag);
                 }
             }
             None => {}

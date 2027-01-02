@@ -319,7 +319,7 @@ fn a_reaction_stands_under_the_message_that_asked() {
 // Owner: transcript selection
 #[test]
 fn copy_keeps_block_art_but_not_the_padding() {
-    use crate::tui::text_selection::{SelectionPosition, TextSelection};
+    use rho_tui_parts::{SelectionPosition, TextSelection};
     let mut app = test_app();
     app.show_bot_talk(Some(chat_with("Pip")));
     app.insert_entry(&Entry::User("▄▀".into()));

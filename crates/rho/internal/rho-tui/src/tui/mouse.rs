@@ -3,14 +3,15 @@ use std::time::Instant;
 use crossterm::event::{MouseButton, MouseEventKind};
 use ratatui::{backend::Backend, layout::Position, Terminal};
 
+use rho_tui_parts::{screen_lines, SelectionPosition, TextSelection};
+
 use super::{
     agent_rail::{AgentRailTarget, ChildTarget},
-    copy_interaction::{selection_position, selection_position_clamped},
     history_cache::HistoryLineSlice,
     picker::PickerMouseEvent,
     pointer_map::PointerMap,
     render::TRANSCRIPT_LEADING_GUTTER,
-    text_selection::{screen_lines, CopyNotice, TextSelection},
+    text_selection::CopyNotice,
     window::Route,
     App, ComposerMode,
 };
@@ -73,8 +74,13 @@ impl App {
             PointerMap::Session(ctx) => self.window.route(&ctx.columns, kind, column),
             _ => Route::HitTest,
         };
-        if route == Route::Handled {
-            return Ok(());
+        match route {
+            Route::Handled => return Ok(()),
+            Route::Side(side) => {
+                self.drag_in_dock(side, at, kind);
+                return Ok(());
+            }
+            Route::HitTest | Route::Main => {}
         }
         if route == Route::HitTest {
             for hits in map.docks() {
@@ -199,7 +205,7 @@ impl App {
                     copy_line.and_then(|line| self.history_rows(settings).copy_target(line));
                 let scrollbar = layout
                     .history_scrollbar
-                    .filter(|scrollbar| scrollbar.contains(column, row))
+                    .filter(|scrollbar| scrollbar.contains(at))
                     .filter(|_| ctx.scrollbar_visible);
                 self.chat
                     .viewport
@@ -270,9 +276,7 @@ impl App {
                         self.input_ui.clear_selection();
                         self.input_ui.cancel_pointer_click_sequence();
                     }
-                } else if let Some(position) =
-                    selection_position(history, history_start, column, row)
-                {
+                } else if let Some(position) = SelectionPosition::at(history, history_start, at) {
                     self.input_ui.clear_selection();
                     self.input_ui.cancel_pointer_click_sequence();
                     self.clear_rail_pointer_state();
@@ -289,7 +293,7 @@ impl App {
                     self.clear_rail_pointer_state();
                     self.chat.clear_text_selection();
                     self.screen_selection =
-                        selection_position_clamped(screen, 0, column, row).map(TextSelection::new);
+                        SelectionPosition::nearest(screen, 0, at).map(TextSelection::new);
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) => {
@@ -313,7 +317,7 @@ impl App {
                 } else if self.screen_selection.is_some() {
                     if let (Some(selection), Some(position)) = (
                         self.screen_selection.as_mut(),
-                        selection_position_clamped(screen, 0, column, row),
+                        SelectionPosition::nearest(screen, 0, at),
                     ) {
                         selection.update(position);
                     }
@@ -323,7 +327,7 @@ impl App {
                         .set_hovered_composer_copy(composer_copy.is_some());
                     if let (Some(selection), Some(position)) = (
                         self.chat.text_selection_mut().as_mut(),
-                        selection_position_clamped(history, history_start, column, row),
+                        SelectionPosition::nearest(history, history_start, at),
                     ) {
                         selection.update(position);
                     }
@@ -383,8 +387,7 @@ impl App {
                         self.composer_text_char_index_at(&layout, column, row, /*clamp*/ true);
                     self.input_ui.buffer_mut().pointer_release(index);
                 } else if let Some(mut selection) = self.chat.text_selection_mut().take() {
-                    let release_position =
-                        selection_position_clamped(history, history_start, column, row);
+                    let release_position = SelectionPosition::nearest(history, history_start, at);
                     if let Some(position) = release_position {
                         selection.update(position);
                     }
@@ -411,7 +414,7 @@ impl App {
                         self.clamp_history_scroll_for_terminal(terminal)?;
                     }
                 } else if let Some(mut selection) = self.screen_selection.take() {
-                    if let Some(position) = selection_position_clamped(screen, 0, column, row) {
+                    if let Some(position) = SelectionPosition::nearest(screen, 0, at) {
                         selection.update(position);
                     }
                     if selection.has_moved() {

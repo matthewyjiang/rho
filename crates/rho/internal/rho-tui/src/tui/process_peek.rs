@@ -16,7 +16,7 @@ use super::{
     host_view::View,
     process_panel::{self, ProcessPeekTarget},
     render::{truncate_one_line, wrap_line_hard},
-    scrollbar::{HistoryScrollChrome, HistoryScrollbar, ScrollbarMouseInput},
+    scrollbar::{HistoryScrollChrome, ScrollbarMouseInput},
     text_selection::render_copy_notice,
     theme::Theme,
     App, HistoryScroll, HISTORY_MOUSE_SCROLL_LINES, HISTORY_SCROLLBAR_REVEAL_DURATION,
@@ -25,6 +25,7 @@ use rho_other_agents::subagent;
 use rho_sessions::tools::process::{
     Chunk, HostProcessView, LiveProcessSummary, Snapshot, State, Stream,
 };
+use rho_tui_parts::Scrollbar;
 
 const FOOTER_HINT: &str = "↑↓ scroll · c copy · Esc back";
 const EVICTED_NOTICE: &str = "earlier output evicted";
@@ -295,8 +296,8 @@ impl ProcessPeekView {
         }
     }
 
-    fn history_scrollbar(&self) -> Option<HistoryScrollbar> {
-        HistoryScrollbar::new(
+    fn history_scrollbar(&self) -> Option<Scrollbar> {
+        Scrollbar::new(
             self.history_area,
             self.content_len,
             self.scroll
@@ -342,7 +343,7 @@ impl ProcessPeekView {
             .history_scrollbar()
             .filter(|_| self.scroll.should_render(now))
         {
-            scrollbar.render(frame, self.scroll.drag().is_some());
+            scrollbar.draw(frame, &Theme::scrollbar(), self.scroll.drag().is_some());
         }
 
         let footer = vec![

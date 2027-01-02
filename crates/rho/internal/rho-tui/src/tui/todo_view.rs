@@ -72,6 +72,10 @@ impl View for TodoView {
     fn scroll(&mut self, _at: Position) -> &mut Scroll {
         &mut self.text.scroll
     }
+
+    fn text_at(&mut self, _at: Position) -> Option<&mut Text> {
+        Some(&mut self.text)
+    }
 }
 
 impl Panel for TodoView {

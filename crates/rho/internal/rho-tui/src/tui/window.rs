@@ -148,6 +148,7 @@ impl Resize {
 #[derive(Clone, Copy)]
 enum Capture {
     Main,
+    Side(Side),
     Divider(Side, u16),
 }
 
@@ -155,6 +156,8 @@ enum Capture {
 pub(super) enum Route {
     HitTest,
     Main,
+    /// The panel on this side, wherever the pointer is.
+    Side(Side),
     Handled,
 }
 
@@ -284,7 +287,7 @@ impl<V> Window<V> {
         }
     }
 
-    /// Docks act on press. Chat and divider drags own every event through release.
+    /// What a press was on owns every event through the release.
     pub(super) fn route(&mut self, cols: &Columns, kind: MouseEventKind, column: u16) -> Route {
         if cols.covers_main() {
             self.capture = None;
@@ -302,9 +305,13 @@ impl<V> Window<V> {
                 Side::Right
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                self.capture = ((cols.left.is_empty() || column >= cols.left.right())
-                    && (cols.right.is_empty() || column < cols.right.x))
-                    .then_some(Capture::Main);
+                self.capture = Some(if column < cols.left.right() {
+                    Capture::Side(Side::Left)
+                } else if !cols.right.is_empty() && column >= cols.right.x {
+                    Capture::Side(Side::Right)
+                } else {
+                    Capture::Main
+                });
                 return Route::HitTest;
             }
             MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
@@ -316,6 +323,7 @@ impl<V> Window<V> {
                 match capture {
                     Some(Capture::Divider(side, _)) => side,
                     Some(Capture::Main) => return Route::Main,
+                    Some(Capture::Side(side)) => return Route::Side(side),
                     None => return Route::Handled,
                 }
             }

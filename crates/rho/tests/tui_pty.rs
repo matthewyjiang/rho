@@ -1578,6 +1578,13 @@ fn side_chat_selection_copy_and_scrollbar_drag() {
     assert_pass("side_chat_pointer");
 }
 
+// Covers: drag-select copies a side panel's text, and its scrollbar drags.
+// Owner: interactive TUI
+#[test]
+fn docked_panel_selection_copy_and_scrollbar_drag() {
+    assert_pass("docked_panel_pointer");
+}
+
 // Covers: provider and model hover and click as one target that opens the
 // model picker; a reasoning click cycles the effort; a model without
 // reasoning paints no reasoning target.

@@ -14,8 +14,8 @@ pub(in crate::tui) enum OverlayFocus {
 /// Active overlay scrollbar drag (nav or detail track).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::tui) enum OverlayScrollbarDrag {
-    Nav(super::super::scrollbar::HistoryScrollbarDrag),
-    Detail(super::super::scrollbar::HistoryScrollbarDrag),
+    Nav(rho_tui_parts::Grab),
+    Detail(rho_tui_parts::Grab),
 }
 
 impl UiPicker {

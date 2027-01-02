@@ -14,6 +14,7 @@ pub(in crate::tui) fn assert_one_meaning_per_key<P: Panel>(panel: P, tabs: usize
         panel,
         clicks: Hits::default(),
         keys: None,
+        pressed: None,
     };
     let typing = docked.panel.typing();
     let codes: Vec<_> = docked
@@ -60,6 +61,7 @@ pub(in crate::tui) fn pressing<P: Panel>(panel: P, code: KeyCode) -> P {
         panel,
         clicks: Hits::default(),
         keys: None,
+        pressed: None,
     };
     docked.key(KeyEvent::new(code, KeyModifiers::NONE), /*tabs*/ 1);
     docked.panel

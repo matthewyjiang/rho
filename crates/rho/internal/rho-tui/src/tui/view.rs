@@ -7,6 +7,7 @@ use ratatui::{
     widgets::{Clear, Paragraph},
     Frame,
 };
+use rho_tui_parts::highlight_selection;
 
 use super::conversation::LiveHistory;
 use super::window::Side;
@@ -17,7 +18,6 @@ use super::{
     composer_pointer::lift_hovered_hit,
     conversation::{Header, Rows},
     first_run::HeaderHints,
-    highlight_selection,
     palette::PaletteFrame,
     picker::picker_overlay_frame,
     pointer_map::{Hits, PointerMap, SessionHits},
@@ -139,6 +139,9 @@ impl App {
         {
             let hits = self.draw_docks(frame, &columns, now).pop();
             if let Some(hits) = hits {
+                if let Some(notice) = self.chat.copy_notice() {
+                    render_copy_notice(frame, area, notice, now);
+                }
                 self.input_ui
                     .record_pointer_map(PointerMap::Dock(hits.into()));
                 return;
@@ -293,7 +296,7 @@ impl App {
             .filter(|position| {
                 layout.history_content.contains((*position).into())
                     && !layout.history_scrollbar.is_some_and(|scrollbar| {
-                        scrollbar.contains(position.0, position.1)
+                        scrollbar.contains((*position).into())
                             && self.chat.should_render_scrollbar(now)
                     })
             })
@@ -427,7 +430,11 @@ impl App {
             .history_scrollbar
             .filter(|_| self.chat.should_render_scrollbar(now))
         {
-            scrollbar.render(frame, self.chat.viewport.drag().is_some());
+            scrollbar.draw(
+                frame,
+                &Theme::scrollbar(),
+                self.chat.viewport.drag().is_some(),
+            );
         }
         if let Some(button) = layout.jump_to_bottom {
             frame.render_widget(

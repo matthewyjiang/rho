@@ -5,10 +5,10 @@ use super::{
     composer_layout::content_width,
     render::display_width,
     request_band::{first_visible_line, MESSAGE_FLOOR_ROWS},
-    scrollbar::HistoryScrollbar,
     view_composer::ComposerFrame,
     App, HistoryScroll,
 };
+use rho_tui_parts::Scrollbar;
 
 /// Smallest width that still keeps prompt chrome and short status fields legible.
 ///
@@ -285,7 +285,7 @@ pub(super) struct ScreenLayout {
     pub(super) history: Rect,
     /// Region that may hold transcript lines. Excludes the bottom-follow activity band.
     pub(super) history_content: Rect,
-    pub(super) history_scrollbar: Option<HistoryScrollbar>,
+    pub(super) history_scrollbar: Option<Scrollbar>,
     /// Blank breathing room above the rail while bottom-following with activity.
     pub(super) activity_gap: Option<Rect>,
     pub(super) activity_rail: Option<Rect>,
@@ -455,7 +455,7 @@ impl App {
         ScreenLayout {
             history,
             history_content,
-            history_scrollbar: HistoryScrollbar::new(
+            history_scrollbar: Scrollbar::new(
                 history_content,
                 history_len,
                 self.visible_history_start(history_len, content_height),

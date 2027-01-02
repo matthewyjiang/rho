@@ -288,18 +288,34 @@ impl App {
         match kind {
             MouseEventKind::ScrollUp => dock.panel.scroll(at).by(-step),
             MouseEventKind::ScrollDown => dock.panel.scroll(at).by(step),
+            MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
+                self.drag_in_dock(hits.side, at, kind);
+            }
             _ if !pressed => {}
             _ => match hits.clicks.at(at) {
                 Some(HostClick::Close) => self.close_side(hits.side),
                 Some(HostClick::Open(id)) if *id != dock.id => self.open_dock(*id),
                 Some(HostClick::Open(_)) => {}
                 None => {
-                    if let Some(step) = dock.panel.click(at) {
+                    if let Some(step) = dock.panel.press(at) {
                         step(self);
                     }
                 }
             },
         }
         true
+    }
+
+    /// A drag or a release after a press on `side`, which has it wherever the
+    /// pointer went since.
+    pub(super) fn drag_in_dock(&mut self, side: Side, at: Position, kind: MouseEventKind) {
+        let Some(dock) = self.window.dock(side) else {
+            return;
+        };
+        if kind == MouseEventKind::Drag(MouseButton::Left) {
+            dock.panel.drag(at);
+        } else if let Some(text) = dock.panel.release(at) {
+            self.copy_text(&text, Instant::now());
+        }
     }
 }

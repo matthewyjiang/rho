@@ -479,7 +479,7 @@ fn picker_reserves_wrapped_footer_rows() {
 // Owner: transcript layout and selection, before terminal painting.
 #[test]
 fn surface_gutter_centers_without_indenting_copied_text() {
-    use crate::tui::text_selection::{SelectionPosition, TextSelection};
+    use rho_tui_parts::{SelectionPosition, TextSelection};
 
     let mut selection = TextSelection::with_leading_gutter(
         SelectionPosition { line: 0, column: 0 },

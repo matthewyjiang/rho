@@ -250,6 +250,7 @@ impl Panel for BackgroundView {
             usize::from(pane.body.height),
             selected.map(|at| at..at + 1),
         );
+        pane.bar(frame, pane.body, &mut self.scroll);
         for (y, index) in visible.enumerate() {
             let row = &self.rows[index];
             let line = row_line(row, selected == Some(index), width);

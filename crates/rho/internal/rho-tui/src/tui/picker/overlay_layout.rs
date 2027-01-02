@@ -6,10 +6,7 @@
 
 use ratatui::layout::{Position, Rect};
 
-use crate::tui::{
-    render::display_width,
-    scrollbar::{scrollbar_thumb, HistoryScrollbar, ScrollbarThumb},
-};
+use crate::tui::render::display_width;
 
 const TWO_COLUMN_MIN_INNER_WIDTH: usize = 60;
 const MIN_NAV_WIDTH: usize = 14;
@@ -36,7 +33,7 @@ const FOOTNOTE_ROWS: usize = 2;
 /// never re-flows when the bar appears.
 const DETAIL_SCROLLBAR_GUTTER: usize = 1;
 /// Narrowest nav pane that still spends a column on a scrollbar.
-const MIN_SCROLLBAR_PANE_WIDTH: usize = 4;
+pub(super) const MIN_SCROLLBAR_PANE_WIDTH: usize = 4;
 /// Fewest body rows an overlay keeps when a detail pane needs reading room.
 const MIN_DETAIL_BODY_ROWS: usize = 12;
 /// Fewest body rows a nav-only overlay keeps.
@@ -72,60 +69,6 @@ pub(in crate::tui) struct OverlayLayout {
     pub(in crate::tui) body_rows: usize,
     pub(super) show_footnote: bool,
     pub(in crate::tui) panes: OverlayPanes,
-}
-
-/// Canonical visibility and position of one picker overlay scrollbar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::tui) struct OverlayScrollbarState {
-    content_len: usize,
-    viewport_rows: usize,
-    top_line: usize,
-}
-
-impl OverlayScrollbarState {
-    pub(in crate::tui) fn nav(
-        pane_width: usize,
-        content_len: usize,
-        viewport_rows: usize,
-        top_line: usize,
-    ) -> Option<Self> {
-        if pane_width <= MIN_SCROLLBAR_PANE_WIDTH {
-            return None;
-        }
-        Self::visible(content_len, viewport_rows, top_line)
-    }
-
-    pub(in crate::tui) fn detail(
-        content_len: usize,
-        viewport_rows: usize,
-        top_line: usize,
-    ) -> Option<Self> {
-        Self::visible(content_len, viewport_rows, top_line)
-    }
-
-    fn visible(content_len: usize, viewport_rows: usize, top_line: usize) -> Option<Self> {
-        let top_line = clamp_overlay_scroll(top_line, content_len, viewport_rows);
-        scrollbar_thumb(content_len, viewport_rows, top_line, viewport_rows).map(|_| Self {
-            content_len,
-            viewport_rows,
-            top_line,
-        })
-    }
-
-    pub(in crate::tui) fn thumb(self) -> ScrollbarThumb {
-        scrollbar_thumb(
-            self.content_len,
-            self.viewport_rows,
-            self.top_line,
-            self.viewport_rows,
-        )
-        .expect("visible scrollbar state has a thumb")
-    }
-
-    pub(in crate::tui) fn hitbox(self, rect: Rect) -> HistoryScrollbar {
-        HistoryScrollbar::new(rect, self.content_len, self.top_line)
-            .expect("visible scrollbar state has a hitbox")
-    }
 }
 
 pub(in crate::tui) fn clamp_overlay_scroll(

@@ -13,10 +13,8 @@ use ratatui::{
     Frame,
 };
 
-use super::{
-    drag_selection::DragSelection, overlay_panel::OverlayPanelFrame,
-    scrollbar::HistoryScrollbarDrag, Theme, HISTORY_MOUSE_SCROLL_LINES,
-};
+use super::{overlay_panel::OverlayPanelFrame, Theme, HISTORY_MOUSE_SCROLL_LINES};
+use rho_tui_parts::{DragSelection, Grab};
 
 /// Pointer state for one open overlay. Hover is not stored: paint resolves it
 /// from the app's last pointer cell against the frame being painted, so a
@@ -25,7 +23,7 @@ use super::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct PanelPointer {
     selection: DragSelection,
-    scrollbar_drag: Option<HistoryScrollbarDrag>,
+    scrollbar_drag: Option<Grab>,
 }
 
 /// What the owning overlay must do after one pointer event.
@@ -105,13 +103,14 @@ impl PanelPointer {
         }
         if let Some(scrollbar) = frame
             .scrollbar()
-            .filter(|scrollbar| scrollbar.contains(column, row))
+            .filter(|scrollbar| scrollbar.contains((column, row).into()))
         {
-            let drag = scrollbar.begin_drag(row);
+            let drag = scrollbar.grab(row);
             self.scrollbar_drag = Some(drag);
-            return PanelPointerEffect::ScrollTo(scrollbar.top_line_for_pointer(row, drag));
+            return PanelPointerEffect::ScrollTo(scrollbar.top_at(row, drag));
         }
-        self.selection.press(frame.selection_body(), column, row);
+        self.selection
+            .press(frame.selection_body(), (column, row).into());
         PanelPointerEffect::None
     }
 
@@ -120,10 +119,11 @@ impl PanelPointer {
             return frame
                 .scrollbar()
                 .map_or(PanelPointerEffect::None, |scrollbar| {
-                    PanelPointerEffect::ScrollTo(scrollbar.top_line_for_pointer(row, drag))
+                    PanelPointerEffect::ScrollTo(scrollbar.top_at(row, drag))
                 });
         }
-        self.selection.drag(frame.selection_body(), column, row);
+        self.selection
+            .drag(frame.selection_body(), (column, row).into());
         PanelPointerEffect::None
     }
 
@@ -132,7 +132,7 @@ impl PanelPointer {
             return PanelPointerEffect::None;
         }
         self.selection
-            .release(frame.selection_body(), column, row)
+            .release(frame.selection_body(), (column, row).into())
             .map_or(PanelPointerEffect::None, PanelPointerEffect::Copy)
     }
 
@@ -181,9 +181,9 @@ impl PanelPointer {
         // Hover lights the thumb the way the history bar lights it mid-drag.
         if let Some(scrollbar) = overlay
             .scrollbar()
-            .filter(|scrollbar| self.scrollbar_drag.is_some() || scrollbar.contains(at.x, at.y))
+            .filter(|scrollbar| self.scrollbar_drag.is_some() || scrollbar.contains(at))
         {
-            scrollbar.render(frame, /*dragging*/ true);
+            scrollbar.draw(frame, &Theme::scrollbar(), /*dragging*/ true);
         }
     }
 }

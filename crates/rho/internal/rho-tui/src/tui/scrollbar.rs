@@ -1,23 +1,32 @@
 use std::time::{Duration, Instant};
 
 use crossterm::event::{MouseButton, MouseEventKind};
-use ratatui::{
-    layout::Rect,
-    style::{Modifier, Style},
-    text::Span,
-    Frame,
-};
+use ratatui::style::{Modifier, Style};
+use rho_tui_parts::{BarLook, Grab, Scrollbar};
 
-use super::{theme::Theme, HistoryScroll};
+use super::{HistoryScroll, Theme};
 
-/// Shared history scroll + auto-hide scrollbar interaction state.
+impl Theme {
+    /// Complete styles: a bar is drawn over cells that have bold text, a
+    /// diff's background or a selection, and none of it may show in the bar.
+    pub(super) fn scrollbar() -> BarLook {
+        let over = |style| Style::reset().patch(Self::surface()).patch(style);
+        BarLook {
+            thumb: over(Self::accent()),
+            lit: over(Self::brand()),
+            track: over(Self::dim().add_modifier(Modifier::DIM)),
+        }
+    }
+}
+
+/// Shared history scroll + auto-hide interaction state of its [`Scrollbar`].
 ///
 /// Owned by the main transcript UI and the read-only attach view so both paths
 /// share one reveal/drag/hover/clamp policy.
 #[derive(Clone, Debug, Default)]
 pub(super) struct HistoryScrollChrome {
     scroll: HistoryScroll,
-    drag: Option<HistoryScrollbarDrag>,
+    drag: Option<Grab>,
     visible_until: Option<Instant>,
     hovered: bool,
     /// Content length at the last [`Self::clamp`], so a manual position past
@@ -30,11 +39,11 @@ impl HistoryScrollChrome {
         self.scroll
     }
 
-    pub(super) fn drag(&self) -> Option<HistoryScrollbarDrag> {
+    pub(super) fn drag(&self) -> Option<Grab> {
         self.drag
     }
 
-    pub(super) fn set_drag(&mut self, drag: Option<HistoryScrollbarDrag>) {
+    pub(super) fn set_drag(&mut self, drag: Option<Grab>) {
         self.drag = drag;
     }
 
@@ -186,31 +195,30 @@ impl HistoryScrollChrome {
         }
     }
 
-    pub(super) fn update_hover(
-        &mut self,
-        scrollbar: Option<HistoryScrollbar>,
-        column: u16,
-        row: u16,
-    ) {
-        self.hovered = scrollbar.is_some_and(|scrollbar| scrollbar.contains(column, row));
+    pub(super) fn update_hover(&mut self, scrollbar: Option<Scrollbar>, column: u16, row: u16) {
+        self.hovered = scrollbar.is_some_and(|scrollbar| scrollbar.contains((column, row).into()));
     }
 
     pub(super) fn begin_scrollbar_drag(
         &mut self,
-        scrollbar: HistoryScrollbar,
+        scrollbar: Scrollbar,
         row: u16,
         now: Instant,
         reveal_duration: Duration,
     ) {
         self.reveal(now, reveal_duration);
-        let drag = scrollbar.begin_drag(row);
-        self.drag = Some(drag);
-        self.scroll = scrollbar.scroll_state_for_pointer(row, drag);
+        self.drag = Some(scrollbar.grab(row));
+        self.drag_to(scrollbar, row);
     }
 
-    pub(super) fn drag_to(&mut self, scrollbar: HistoryScrollbar, row: u16) {
+    pub(super) fn drag_to(&mut self, scrollbar: Scrollbar, row: u16) {
         if let Some(drag) = self.drag {
-            self.scroll = scrollbar.scroll_state_for_pointer(row, drag);
+            let top_line = scrollbar.top_at(row, drag);
+            self.scroll = if top_line >= scrollbar.last_top() {
+                HistoryScroll::Bottom
+            } else {
+                HistoryScroll::Manual { top_line }
+            };
         }
     }
 }
@@ -219,7 +227,7 @@ impl HistoryScrollChrome {
 pub(super) struct ScrollbarMouseInput {
     pub(super) now: Instant,
     pub(super) reveal_duration: Duration,
-    pub(super) scrollbar: Option<HistoryScrollbar>,
+    pub(super) scrollbar: Option<Scrollbar>,
     pub(super) content_len: usize,
     pub(super) viewport_len: usize,
     pub(super) wheel_lines: usize,
@@ -257,7 +265,7 @@ impl HistoryScrollChrome {
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 let hit = scrollbar
-                    .filter(|scrollbar| scrollbar.contains(column, row))
+                    .filter(|scrollbar| scrollbar.contains((column, row).into()))
                     .filter(|_| self.should_render(now));
                 self.update_hover(scrollbar, column, row);
                 if let Some(scrollbar) = hit {
@@ -284,226 +292,6 @@ impl HistoryScrollChrome {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct HistoryScrollbar {
-    pub(super) rect: Rect,
-    content_len: usize,
-    viewport_len: usize,
-    top_line: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum HistoryScrollbarDrag {
-    Thumb {
-        thumb_grab_offset: usize,
-        start_row: usize,
-        start_top_line: usize,
-    },
-    Track {
-        thumb_grab_offset: usize,
-    },
-}
-
-/// Thumb geometry for a one-column scrollbar track.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct ScrollbarThumb {
-    top: usize,
-    height: usize,
-}
-
-impl ScrollbarThumb {
-    pub(super) fn contains(self, row: usize) -> bool {
-        (self.top..self.top + self.height).contains(&row)
-    }
-}
-
-const THUMB_GLYPH: &str = "█";
-const TRACK_GLYPH: &str = "│";
-
-/// Glyph and style for one row of a one-column scrollbar track.
-///
-/// The thumb style stays a caller argument because the history bar brightens
-/// its thumb while dragging; the track and the glyphs are shared so every
-/// scrollbar in the UI looks the same by construction.
-///
-/// Styles reset first: history paint writes this column before the overlay,
-/// and `Cell::set_style` patches. Tool-card BOLD, diff washes, and selection
-/// reverse would otherwise leak in and make the bar look darker on those rows.
-pub(super) fn track_cell(
-    thumb: ScrollbarThumb,
-    row: usize,
-    thumb_style: Style,
-) -> (&'static str, Style) {
-    if thumb.contains(row) {
-        (THUMB_GLYPH, overlay_track_style(thumb_style))
-    } else {
-        (
-            TRACK_GLYPH,
-            overlay_track_style(Theme::dim().add_modifier(Modifier::DIM)),
-        )
-    }
-}
-
-fn overlay_track_style(role: Style) -> Style {
-    Style::reset().patch(Theme::surface()).patch(role)
-}
-
-/// [`track_cell`] as a span, for scrollbars rendered as line content.
-pub(super) fn track_span(thumb: ScrollbarThumb, row: usize, thumb_style: Style) -> Span<'static> {
-    let (glyph, style) = track_cell(thumb, row, thumb_style);
-    Span::styled(glyph, style)
-}
-
-/// Thumb geometry for a `track_height` row scrollbar, or `None` when the
-/// content fits the viewport and no bar should render.
-pub(super) fn scrollbar_thumb(
-    content_len: usize,
-    viewport_len: usize,
-    top_line: usize,
-    track_height: usize,
-) -> Option<ScrollbarThumb> {
-    if track_height == 0 || !should_show(content_len, viewport_len) {
-        return None;
-    }
-    let height = rounding_divide(viewport_len.saturating_mul(track_height), content_len)
-        .clamp(1, track_height);
-    let max_thumb_top = track_height.saturating_sub(height);
-    let max_top_line = content_len.saturating_sub(viewport_len);
-    let top = if max_thumb_top == 0 || max_top_line == 0 {
-        0
-    } else {
-        rounding_divide(
-            top_line.min(max_top_line).saturating_mul(max_thumb_top),
-            max_top_line,
-        )
-        .min(max_thumb_top)
-    };
-    Some(ScrollbarThumb { top, height })
-}
-
-impl HistoryScrollbar {
-    pub(super) fn new(history: Rect, content_len: usize, top_line: usize) -> Option<Self> {
-        let viewport_len = history.height as usize;
-        if history.width == 0 || !should_show(content_len, viewport_len) {
-            return None;
-        }
-
-        Some(Self {
-            rect: Rect::new(
-                history.x.saturating_add(history.width.saturating_sub(1)),
-                history.y,
-                1,
-                history.height,
-            ),
-            content_len,
-            viewport_len,
-            top_line,
-        })
-    }
-
-    pub(super) fn contains(&self, column: u16, row: u16) -> bool {
-        self.rect.contains((column, row).into())
-    }
-
-    pub(super) fn begin_drag(&self, row: u16) -> HistoryScrollbarDrag {
-        let row = self.clamped_track_row(row);
-        let thumb = self.thumb();
-        if thumb.contains(row) {
-            HistoryScrollbarDrag::Thumb {
-                thumb_grab_offset: row.saturating_sub(thumb.top),
-                start_row: row,
-                start_top_line: self.top_line.min(self.max_top_line()),
-            }
-        } else {
-            HistoryScrollbarDrag::Track {
-                thumb_grab_offset: thumb.height / 2,
-            }
-        }
-    }
-
-    pub(super) fn top_line_for_pointer(&self, row: u16, drag: HistoryScrollbarDrag) -> usize {
-        let row = self.clamped_track_row(row);
-        let thumb_grab_offset = match drag {
-            HistoryScrollbarDrag::Thumb {
-                thumb_grab_offset,
-                start_row,
-                start_top_line,
-            } => {
-                if row == start_row {
-                    return start_top_line;
-                }
-                thumb_grab_offset
-            }
-            HistoryScrollbarDrag::Track { thumb_grab_offset } => thumb_grab_offset,
-        };
-        let thumb = self.thumb();
-        let max_thumb_top = (self.rect.height as usize).saturating_sub(thumb.height);
-        if max_thumb_top == 0 {
-            return 0;
-        }
-        let thumb_top = row.saturating_sub(thumb_grab_offset).min(max_thumb_top);
-        rounding_divide(thumb_top.saturating_mul(self.max_top_line()), max_thumb_top)
-    }
-
-    pub(super) fn scroll_state_for_pointer(
-        &self,
-        row: u16,
-        drag: HistoryScrollbarDrag,
-    ) -> HistoryScroll {
-        scroll_state_for_top_line(
-            self.content_len,
-            self.viewport_len,
-            self.top_line_for_pointer(row, drag),
-        )
-    }
-
-    pub(super) fn render(&self, frame: &mut Frame<'_>, dragging: bool) {
-        let thumb = self.thumb();
-        let thumb_style = if dragging {
-            Theme::brand()
-        } else {
-            Theme::accent()
-        };
-        let buffer = frame.buffer_mut();
-
-        for row in 0..self.rect.height {
-            let (symbol, style) = track_cell(thumb, row as usize, thumb_style);
-            buffer[(self.rect.x, self.rect.y.saturating_add(row))]
-                .set_symbol(symbol)
-                .set_style(style);
-        }
-    }
-
-    fn thumb(&self) -> ScrollbarThumb {
-        let track_height = self.rect.height as usize;
-        // Construction already guarantees overflow; a full-track thumb is the
-        // safe fallback if that invariant ever breaks.
-        scrollbar_thumb(
-            self.content_len,
-            self.viewport_len,
-            self.top_line,
-            track_height,
-        )
-        .unwrap_or(ScrollbarThumb {
-            top: 0,
-            height: track_height.max(1),
-        })
-    }
-
-    fn clamped_track_row(&self, row: u16) -> usize {
-        if row <= self.rect.y {
-            0
-        } else {
-            row.saturating_sub(self.rect.y)
-                .min(self.rect.height.saturating_sub(1)) as usize
-        }
-    }
-
-    fn max_top_line(&self) -> usize {
-        self.content_len.saturating_sub(self.viewport_len)
-    }
-}
-
 pub(super) fn scroll_state_for_top_line(
     content_len: usize,
     viewport_len: usize,
@@ -516,16 +304,6 @@ pub(super) fn scroll_state_for_top_line(
     } else {
         HistoryScroll::Manual { top_line }
     }
-}
-
-fn should_show(content_len: usize, viewport_len: usize) -> bool {
-    viewport_len > 1 && content_len > viewport_len
-}
-
-fn rounding_divide(numerator: usize, denominator: usize) -> usize {
-    (numerator + denominator / 2)
-        .checked_div(denominator)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

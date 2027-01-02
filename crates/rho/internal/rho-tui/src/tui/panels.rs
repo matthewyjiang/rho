@@ -11,7 +11,7 @@ use ratatui::{
     text::{Line, Span},
     Frame,
 };
-use rho_tui_parts::{Hits, Pane, Scroll};
+use rho_tui_parts::{Hits, Pane, PaneLook, Scroll, Text};
 
 use super::{
     display_width,
@@ -152,7 +152,12 @@ pub(super) struct Paint<'a, P: Panel> {
 /// The part of a panel that does not depend on its actions.
 pub(super) trait View: Any + Send {
     /// What the wheel moves at `at`.
+    /// Whose scrollbar is right of it, too.
     fn scroll(&mut self, at: Position) -> &mut Scroll;
+    /// The text at `at`, where that can be selected.
+    fn text_at(&mut self, _at: Position) -> Option<&mut Text> {
+        None
+    }
     fn typing(&self) -> Typing {
         Typing::Nothing
     }
@@ -263,7 +268,13 @@ pub(super) struct Dock<'a> {
 /// Any [`Panel`], as [`docked`] makes it: the only reader of its keys.
 pub(super) trait AnyPanel: Send {
     fn key(&mut self, key: KeyEvent, tabs: usize) -> Press;
-    fn click(&mut self, at: Position) -> Then;
+    /// A press of the left button. A target takes it before the scrollbar, and
+    /// that before the text.
+    fn press(&mut self, at: Position) -> Then;
+    /// The pointer moved with the button held since [`Self::press`].
+    fn drag(&mut self, at: Position);
+    /// The text that was selected.
+    fn release(&mut self, at: Position) -> Option<String>;
     fn draw(&mut self, frame: &mut Frame<'_>, area: Rect, dock: Dock<'_>) -> Hits<HostClick>;
     /// What the wheel moves at `at`: the panel, or its `?` list.
     fn scroll(&mut self, at: Position) -> &mut Scroll;
@@ -276,6 +287,7 @@ pub(super) fn docked<P: Panel>(panel: P) -> Box<dyn AnyPanel> {
         panel,
         clicks: Hits::default(),
         keys: None,
+        pressed: None,
     })
 }
 
@@ -285,6 +297,8 @@ struct Docked<P: Panel> {
     clicks: Hits<Click<P>>,
     /// The `?` list, while it shows in the panel's place.
     keys: Option<Scroll>,
+    /// Where the pointer took hold of a scrollbar or a text.
+    pressed: Option<Position>,
 }
 
 /// What `code` does in `rows`.
@@ -306,6 +320,14 @@ fn footer_line(hints: &[Hint], width: usize) -> Line<'static> {
 }
 
 impl<P: Panel> Docked<P> {
+    /// The text at `at`, unless the `?` list covers it.
+    fn text_at(&mut self, at: Position) -> Option<&mut Text> {
+        match self.keys {
+            Some(_) => None,
+            None => self.panel.text_at(at),
+        }
+    }
+
     fn offered(&self, action: P::Action) -> Option<Offered<P::Action>> {
         self.panel.offers(action).then_some(Offered(action))
     }
@@ -428,8 +450,17 @@ impl<P: Panel> AnyPanel for Docked<P> {
         Press::Done(None)
     }
 
-    fn click(&mut self, at: Position) -> Then {
-        let click = self.clicks.at(at)?;
+    fn press(&mut self, at: Position) -> Then {
+        self.pressed = None;
+        let Some(click) = self.clicks.at(at) else {
+            self.pressed = Some(at);
+            if !self.scroll(at).press(at) {
+                if let Some(text) = self.text_at(at) {
+                    text.press(at);
+                }
+            }
+            return None;
+        };
         let action = click.action;
         if let Some(row) = click.row.clone() {
             if !self.panel.select(row) {
@@ -440,9 +471,32 @@ impl<P: Panel> AnyPanel for Docked<P> {
         self.panel.act(action)
     }
 
+    fn drag(&mut self, at: Position) {
+        let Some(pressed) = self.pressed else {
+            return;
+        };
+        if !self.scroll(pressed).drag(at) {
+            if let Some(text) = self.text_at(pressed) {
+                text.drag(at);
+            }
+        }
+    }
+
+    fn release(&mut self, at: Position) -> Option<String> {
+        let pressed = self.pressed.take()?;
+        if self.scroll(pressed).release() {
+            return None;
+        }
+        self.text_at(pressed)?.release(at)
+    }
+
     fn draw(&mut self, frame: &mut Frame<'_>, area: Rect, dock: Dock<'_>) -> Hits<HostClick> {
-        let divider = Theme::dim().add_modifier(Modifier::DIM);
-        let mut pane = Pane::draw(frame, area, Theme::surface(), divider, dock.pointer);
+        let look = PaneLook {
+            surface: Theme::surface(),
+            line: Theme::dim().add_modifier(Modifier::DIM),
+            bar: Theme::scrollbar(),
+        };
+        let mut pane = Pane::draw(frame, area, look, dock.pointer);
         let width = usize::from(pane.body.width);
         let mut host = Hits::default();
         let mut clicks = Hits::default();
@@ -493,6 +547,7 @@ impl<P: Panel> AnyPanel for Docked<P> {
             pane.footer(frame, vec![Line::default(), footer_line(&hints, width)]);
             let shown = scroll.visible(list.len(), usize::from(pane.body.height), None);
             pane.lines(frame, &list[shown]);
+            pane.bar(frame, pane.body, &mut scroll);
             self.keys = Some(scroll);
         } else {
             let mut footer = self.panel.pinned(width);
