@@ -41,11 +41,7 @@ impl SessionsView {
         };
         self.answered.insert(ask.clone());
         let (session, request) = ask.clone();
-        let params = SessionAnswerParams {
-            session,
-            request,
-            answer,
-        };
+        let params = SessionAnswerParams::new(session, request, answer);
         self.request(|daemon| async move {
             let refused = daemon_failure::ask::<SessionAnswer>(&daemon, &params)
                 .await

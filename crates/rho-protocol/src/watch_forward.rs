@@ -35,8 +35,8 @@ use crate::{
     jsonrpc,
     methods::{
         BotChangedNotification, BotState, ConfigChangedNotification, ConfigChangedParams,
-        ConfigGetResponse, ConfigNamespace, JobChangedNotification, JobChangedParams, JobListQuery,
-        JobListResponse, JobSummary, ModelChangedNotification, ModelList,
+        ConfigGetResponse, ConfigNamespace, JobChangedNotification, JobChangedParams,
+        JobListParams, JobListResponse, JobSummary, ModelChangedNotification, ModelList,
         SharedChangedNotification, SharedChangedParams, TriggerList, TriggersChangedNotification,
     },
     server_bot::BotWatch,
@@ -213,7 +213,7 @@ impl Forwarders {
     pub(crate) fn watch_jobs(
         self: &Arc<Self>,
         JobWatch(published, remote): JobWatch,
-        query: JobListQuery,
+        query: JobListParams,
         outbox: Outbox,
         visible: Option<impl Fn(&JobSummary) -> bool + Send + 'static>,
         answer: impl FnOnce(&JobListResponse),

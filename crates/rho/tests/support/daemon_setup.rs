@@ -70,7 +70,10 @@ pub(super) async fn asked_operation(
 ) -> Operation {
     sandbox
         .poll_until("the turn to ask", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             jobs.jobs.into_iter().find(|job| {
                 job.session.as_ref() == Some(session) && job.state == JobState::WaitingForInput
             })
@@ -899,7 +902,10 @@ async fn a_session_the_daemon_cannot_set_up_does_not_open() {
         )
         .await,
     ];
-    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let jobs = client
+        .request::<JobList>(&JobListParams::default())
+        .await
+        .unwrap();
 
     assert_eq!(
         (refused, jobs.jobs),

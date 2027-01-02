@@ -91,25 +91,6 @@ impl Method for SessionPromptQueried {
     type Result = SessionPromptAnswer;
 }
 
-/// [`JOB_LIST`] as the daemon reads it, which [`crate::Client::request`]
-/// sends whole: [`JobListQuery`], where [`JobList`] sends its
-/// [`JobListParams`] alone. The schema publishes the method once, under
-/// [`JobList`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add follow, finished, counts_turn_time and sessions to JobListParams and remove JobListQuery and JobListQueried.
-///
-/// [`JobListParams`] cannot gain fields in a minor, so the query that
-/// carries them travels under this marker until the major.
-pub struct JobListQueried;
-
-impl Method for JobListQueried {
-    const NAME: &'static str = JOB_LIST;
-    type Params = JobListQuery;
-    type Result = JobListResponse;
-}
-
 /// [`SESSION_NEW`] as the daemon reads it, which [`crate::Client::request`]
 /// sends whole: [`SessionNewQuery`], where [`SessionNew`] sends its
 /// [`SessionNewParams`] alone. The schema publishes the method once, under
@@ -146,25 +127,6 @@ impl Method for SessionSteerQueried {
     const NAME: &'static str = SESSION_STEER;
     type Params = SessionSteerQuery;
     type Result = SessionSteerResponse;
-}
-
-/// [`SESSION_ANSWER`] as the daemon reads it, which [`crate::Client::request`]
-/// sends whole: [`SessionAnswerQuery`], where [`SessionAnswer`] sends its
-/// [`SessionAnswerParams`] alone. The schema publishes the method once, under
-/// [`SessionAnswer`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.
-///
-/// [`SessionAnswerParams`] cannot gain fields in a minor, so the query that
-/// carries the fingerprint travels under this marker until the major.
-pub struct SessionAnswerQueried;
-
-impl Method for SessionAnswerQueried {
-    const NAME: &'static str = SESSION_ANSWER;
-    type Params = SessionAnswerQuery;
-    type Result = SessionAnswerResponse;
 }
 
 /// [`SESSION_ATTACH`] as the daemon reads and answers it, which

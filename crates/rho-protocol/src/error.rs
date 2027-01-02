@@ -184,7 +184,7 @@ error_codes! {
         EnvironmentOverride = -32013 => crate::EnvironmentOverride,
         /// The session's open input request with that id asks something
         /// other than the answer's fingerprint names
-        /// ([`crate::SessionAnswerQuery::fingerprint`]), so the daemon took
+        /// ([`crate::SessionAnswerParams::fingerprint`]), so the daemon took
         /// nothing and left the request open: the notification the
         /// fingerprint came from is about another request. Show the
         /// session's open requests instead.

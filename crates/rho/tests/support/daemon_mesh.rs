@@ -732,7 +732,7 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
         peer.request::<DevicePair>(&DevicePairParams::unnamed())
             .await,
     );
-    let jobs = refused(peer.request::<JobList>(&JobListParams {}).await);
+    let jobs = refused(peer.request::<JobList>(&JobListParams::default()).await);
     let outside = refused(
         peer.request::<SessionNew>(&new_session(std::env::temp_dir(), &there.sandbox))
             .await,

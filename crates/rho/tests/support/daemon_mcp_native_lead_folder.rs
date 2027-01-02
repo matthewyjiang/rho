@@ -217,11 +217,11 @@ async fn a_denied_lead_leaves_no_folder() {
     let asked = stopped(&host, &agent).await;
     let request: InputRequestId = serde_json::from_value(asked["inputs"][0]["id"].clone()).unwrap();
     client
-        .request::<SessionAnswer>(&SessionAnswerParams {
-            session: agent.clone(),
+        .request::<SessionAnswer>(&SessionAnswerParams::new(
+            agent.clone(),
             request,
-            answer: InputAnswer::Deny { reason: None },
-        })
+            InputAnswer::Deny { reason: None },
+        ))
         .await
         .unwrap();
     let job = settled_job(&sandbox, &client, &agent).await;

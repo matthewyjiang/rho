@@ -238,7 +238,7 @@ impl Connection {
                             caller.for_call(),
                         ))
                     }
-                    JOB_LIST => decode_params::<JobListQueried>(params)
+                    JOB_LIST => decode_params::<JobList>(params)
                         .map(|query| Route::Stream(StreamRequest::Jobs(query, caller.for_call()))),
                     BROWSER_WATCH => decode_params::<BrowserWatch>(params)
                         .map(|params| Route::Stream(StreamRequest::BrowserWatch(params))),

@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::SessionPromptQueried, BotLevel, ClientEnvironment, ContentBlock, InputAnswer,
-    PromptAuthor, SessionAnswerParams, SessionAnswerQuery, SessionPromptParams, SessionPromptQuery,
+    PromptAuthor, SessionAnswerParams, SessionPromptParams, SessionPromptQuery,
 };
 use rho_sdk::CancellationToken;
 
@@ -552,11 +552,11 @@ async fn work_approved_as_rho_ends_starts_once_with_the_next() {
         () = until(|| chat.has_bot_approvals(), "nothing was asked") => {}
     }
     let asked = chat.feed.attach(ResumeFrom::default()).inputs;
-    let yes = SessionAnswerQuery::from(SessionAnswerParams {
-        session: session_to_wire(chat.id.clone()),
-        request: asked[0].id,
-        answer: InputAnswer::AllowOnce,
-    });
+    let yes = SessionAnswerParams::new(
+        session_to_wire(chat.id.clone()),
+        asked[0].id,
+        InputAnswer::AllowOnce,
+    );
     Box::pin(first.answer(yes)).await.unwrap();
     let approved = bots.works();
     assert_eq!(approved.len(), 1);
@@ -788,14 +788,12 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
         assert_eq!(asks.len(), usize::from(required));
         if required {
             assert_eq!(bots.works(), before);
-            let allow = SessionAnswerParams {
-                session: session_to_wire(chat.id.clone()),
-                request: asks[0].id,
-                answer: InputAnswer::AllowOnce,
-            };
-            Box::pin(sessions.answer(SessionAnswerQuery::from(allow)))
-                .await
-                .unwrap();
+            let allow = SessionAnswerParams::new(
+                session_to_wire(chat.id.clone()),
+                asks[0].id,
+                InputAnswer::AllowOnce,
+            );
+            Box::pin(sessions.answer(allow)).await.unwrap();
         }
         let work = bots
             .works()
@@ -843,14 +841,9 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
                 other => panic!("{other:?}"),
             };
             waited.push(kind);
-            let answer = SessionAnswerParams {
-                session: session_to_wire(worker.id.clone()),
-                request: request.id,
-                answer,
-            };
-            Box::pin(sessions.answer(SessionAnswerQuery::from(answer)))
-                .await
-                .unwrap();
+            let answer =
+                SessionAnswerParams::new(session_to_wire(worker.id.clone()), request.id, answer);
+            Box::pin(sessions.answer(answer)).await.unwrap();
         };
         let waits: &[_] = if mode == auto {
             &[]
@@ -965,14 +958,12 @@ async fn work_runs_in_its_channels_mode_and_in_bypass_for_the_owner_alone() {
         let before = bots.works();
         Box::pin(sessions.show_bot_approvals_now(&bots)).await;
         let asked = chat.feed.attach(ResumeFrom::default()).inputs;
-        let allow = SessionAnswerParams {
-            session: session_to_wire(chat.id.clone()),
-            request: asked[0].id,
-            answer: InputAnswer::AllowOnce,
-        };
-        Box::pin(sessions.answer(SessionAnswerQuery::from(allow)))
-            .await
-            .unwrap();
+        let allow = SessionAnswerParams::new(
+            session_to_wire(chat.id.clone()),
+            asked[0].id,
+            InputAnswer::AllowOnce,
+        );
+        Box::pin(sessions.answer(allow)).await.unwrap();
         assert!(bots.open_approvals().is_empty());
         let work = bots
             .works()
@@ -1031,14 +1022,12 @@ async fn work_runs_in_its_channels_mode_and_in_bypass_for_the_owner_alone() {
         ended = &mut end => panic!("it asked nothing: {ended:?}"),
         () = until(|| !open().is_empty(), "the work never began") => {}
     }
-    let decline = SessionAnswerParams {
-        session: session_to_wire(worker.id.clone()),
-        request: open()[0].id,
-        answer: InputAnswer::Decline,
-    };
-    Box::pin(sessions.answer(SessionAnswerQuery::from(decline)))
-        .await
-        .unwrap();
+    let decline = SessionAnswerParams::new(
+        session_to_wire(worker.id.clone()),
+        open()[0].id,
+        InputAnswer::Decline,
+    );
+    Box::pin(sessions.answer(decline)).await.unwrap();
     let ended = tokio::time::timeout(TEST_BUDGET, end).await;
     let ended = ended.expect("it waits for someone").unwrap();
     assert_eq!(ended, WorkEnd::Answered("done".to_owned()));

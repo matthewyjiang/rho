@@ -75,7 +75,7 @@ pub(crate) enum ServiceCall {
     CancelSession(SessionCancelParams),
     SteerSession(SessionSteerQuery),
     UnsteerSession(SessionUnsteerParams),
-    AnswerSession(SessionAnswerQuery),
+    AnswerSession(SessionAnswerParams),
     AnswerQuestion(SessionAnswerQuestionParams),
     AnswerQuestionByAgent(SessionAnswerQuestionByAgentParams),
     ControlAct(SessionControlActParams),
@@ -234,9 +234,7 @@ impl ServiceCall {
             SESSION_CANCEL => decode_params::<SessionCancel>(params).map(Self::CancelSession),
             SESSION_STEER => decode_params::<SessionSteerQueried>(params).map(Self::SteerSession),
             SESSION_UNSTEER => decode_params::<SessionUnsteer>(params).map(Self::UnsteerSession),
-            SESSION_ANSWER => {
-                decode_params::<SessionAnswerQueried>(params).map(Self::AnswerSession)
-            }
+            SESSION_ANSWER => decode_params::<SessionAnswer>(params).map(Self::AnswerSession),
             SESSION_ANSWER_QUESTION => {
                 decode_params::<SessionAnswerQuestion>(params).map(Self::AnswerQuestion)
             }
@@ -419,10 +417,7 @@ impl ServiceCall {
                 ..
             })
             | Self::UnsteerSession(SessionUnsteerParams { session, .. })
-            | Self::AnswerSession(SessionAnswerQuery {
-                params: SessionAnswerParams { session, .. },
-                ..
-            })
+            | Self::AnswerSession(SessionAnswerParams { session, .. })
             | Self::AnswerQuestion(SessionAnswerQuestionParams { session, .. })
             | Self::AnswerQuestionByAgent(SessionAnswerQuestionByAgentParams { session, .. })
             | Self::HoldSession(SessionHoldParams { session, .. })
@@ -599,7 +594,7 @@ impl ServiceCall {
                 answer::<SessionUnsteer, _>(|| service.unsteer_session(params))
             }
             Self::AnswerSession(query) => {
-                answer::<SessionAnswer, _>(|| service.answer_session_query(query))
+                answer::<SessionAnswer, _>(|| service.answer_session(query))
             }
             Self::AnswerQuestion(params) => {
                 answer::<SessionAnswerQuestion, _>(|| service.answer_question(params))

@@ -411,11 +411,7 @@ async fn refuse(daemon: &Daemon, id: &SessionId, request: InputRequest) -> Optio
     // A request that closed meanwhile needs no answer.
     let _ = ask::<SessionAnswer>(
         daemon,
-        &SessionAnswerParams {
-            session: id.clone(),
-            request: request.id,
-            answer,
-        },
+        &SessionAnswerParams::new(id.clone(), request.id, answer),
     )
     .await;
     shown

@@ -22,7 +22,7 @@ use super::sessions::{settled_job, Sandbox, UNLOAD_SOON};
 /// The job of `session`'s turns.
 async fn job_of(client: &Client, session: &SessionId) -> JobSummary {
     client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs
@@ -408,7 +408,10 @@ async fn a_session_whose_files_were_away_keeps_its_limit() {
         .unwrap_err();
     sandbox
         .poll_until("the job to leave the list", async || {
-            let listed = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let listed = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             let gone = listed
                 .jobs
                 .iter()
@@ -513,7 +516,7 @@ async fn a_mode_asked_for_on_open_is_held_to_the_grants_cap() {
         open_in(Some(parent), /*grant*/ None, PermissionMode::Bypass).await,
     ];
     let jobs = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs

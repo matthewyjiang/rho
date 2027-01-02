@@ -13,10 +13,10 @@ use std::{
 use agent_client_protocol::{v1::schema as v1, v2::schema as v2};
 use agent_client_protocol::{v2::ConnectionTo as V2ConnectionTo, Client};
 use rho_protocol::{
-    methods::{JobList, JobListQueried, SessionObserveQueried},
-    ClientError, DetachReason, EntryId, ErrorCode, JobKind, JobListParams, JobListQuery, JobState,
-    ReplayStart, SessionAttachAnswer, SessionEvent, SessionId, SessionObserveParams,
-    SessionObserveQuery, SessionOptions,
+    methods::{JobList, JobList, SessionObserveQueried},
+    ClientError, DetachReason, EntryId, ErrorCode, JobKind, JobListParams, JobState, ReplayStart,
+    SessionAttachAnswer, SessionEvent, SessionId, SessionObserveParams, SessionObserveQuery,
+    SessionOptions,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -219,9 +219,9 @@ impl Relay {
     /// saved replay ends, wait for the feed rather than replaying the file
     /// again while the prompt is queued. A held prompt no longer queues.
     async fn reopening(&self) -> bool {
-        let query = JobListQuery::of_sessions(vec![self.session.clone()]);
+        let query = JobListParams::of_sessions(vec![self.session.clone()]);
         loop {
-            let Ok(list) = self.daemon.request::<JobListQueried>(&query).await else {
+            let Ok(list) = self.daemon.request::<JobList>(&query).await else {
                 return false;
             };
             let Some(job) = list.jobs.iter().find(|job| {
@@ -252,7 +252,11 @@ impl Relay {
                 return;
             }
         }
-        let jobs = match self.daemon.request::<JobList>(&JobListParams {}).await {
+        let jobs = match self
+            .daemon
+            .request::<JobList>(&JobListParams::default())
+            .await
+        {
             Ok(response) => response.jobs,
             Err(error) => {
                 tracing::debug!(target: "rho_coding_agent::app::acp::v2::relay", %error, "could not ask how a subagent's run ended");

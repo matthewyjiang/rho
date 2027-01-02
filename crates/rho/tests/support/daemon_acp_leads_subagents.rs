@@ -55,7 +55,7 @@ result = [start("reviewer"), start("default"), start("on-rho")]
         .session;
     let turn = stage.turn(&client, &session).await;
     let jobs = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs;

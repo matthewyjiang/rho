@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use rho_protocol::{
-    methods::JobListQueried, Client, ClientHello, ClientInfo, DaemonNotification, FinishedJobs,
-    JobListQuery, JobListResponse, Notifications, SessionSeen,
+    methods::JobList, Client, ClientHello, ClientInfo, DaemonNotification, FinishedJobs,
+    JobListParams, JobListResponse, Notifications, SessionSeen,
 };
 use rho_tui_pty::IsolatedHome;
 
@@ -31,7 +31,7 @@ impl OtherClient {
         });
         let (client, notifications, _) = Client::handshake(stream, hello).await.unwrap();
         let jobs = client
-            .request::<JobListQueried>(&JobListQuery::following(FinishedJobs::Include))
+            .request::<JobList>(&JobListParams::following(FinishedJobs::Include))
             .await
             .unwrap();
         Self {

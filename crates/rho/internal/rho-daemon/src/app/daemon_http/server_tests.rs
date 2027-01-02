@@ -743,7 +743,7 @@ async fn a_linked_machines_token_controls_sessions_until_it_is_unlinked() {
     .await;
     let status = client.request::<methods::Status>(&StatusParams {}).await;
     let jobs = client
-        .request::<methods::JobList>(&rho_protocol::JobListParams {})
+        .request::<methods::JobList>(&rho_protocol::JobListParams::default())
         .await;
     assert_eq!(
         (

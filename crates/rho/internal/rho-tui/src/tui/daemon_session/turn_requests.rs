@@ -56,11 +56,7 @@ impl DaemonSession {
             return;
         };
         attachment.events.answering(id);
-        let params = SessionAnswerParams {
-            session: attachment.id.clone(),
-            request: id,
-            answer,
-        };
+        let params = SessionAnswerParams::new(attachment.id.clone(), id, answer);
         let answered = match self.live_link() {
             Ok(link) => ask_on::<SessionAnswer>(&link, &params).await.map_err(Some),
             Err(_) => Err(None),

@@ -78,7 +78,7 @@ async fn an_outside_agent_drives_a_session_on_a_linked_machine() {
 
     let (viewer, mut notifications) = linked.a.connect_following().await;
     viewer
-        .request::<rho_protocol::methods::JobListQueried>(&rho_protocol::JobListQuery::following(
+        .request::<rho_protocol::methods::JobList>(&rho_protocol::JobListParams::following(
             rho_protocol::FinishedJobs::Include,
         ))
         .await
@@ -232,7 +232,7 @@ async fn a_linked_machines_grant_holds_an_outside_agents_start() {
     let sessions_off = linked.ask(start()).await;
     let on_b: Vec<SessionId> = linked
         .b_client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs
@@ -481,7 +481,10 @@ async fn a_read_of_a_silent_machine_does_not_hold_up_a_stop() {
 
 /// The sessions `client`'s daemon has a job for.
 async fn job_sessions(client: &rho_protocol::Client) -> BTreeSet<String> {
-    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let jobs = client
+        .request::<JobList>(&JobListParams::default())
+        .await
+        .unwrap();
     jobs.jobs
         .into_iter()
         .filter_map(|job| Some(job.session?.as_str().to_owned()))

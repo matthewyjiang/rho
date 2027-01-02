@@ -141,11 +141,11 @@ impl Terminal {
                 .await
                 .map(drop),
             Action::Answer(request, answer) => client
-                .request::<SessionAnswer>(&SessionAnswerParams {
+                .request::<SessionAnswer>(&SessionAnswerParams::new(
                     session,
-                    request: *request,
-                    answer: answer.clone(),
-                })
+                    *request,
+                    answer.clone(),
+                ))
                 .await
                 .map(drop),
             Action::Steer(text) => client

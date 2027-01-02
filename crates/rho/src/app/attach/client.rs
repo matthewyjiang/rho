@@ -181,7 +181,7 @@ async fn follow(
         .await
         .map_err(|error| AutomationExit::other(format!("{error:#}")))?;
     let jobs = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .map_err(|error| {
             AutomationExit::other(format!("could not list the daemon's jobs: {error}"))
@@ -392,7 +392,7 @@ async fn run_end(
     job: &JobId,
 ) -> Result<Option<Result<(), AutomationExit>>, AutomationExit> {
     let jobs = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .map_err(|error| {
             AutomationExit::other(format!("could not list the daemon's jobs: {error}"))

@@ -19,8 +19,8 @@ use crate::tui::daemon_failure::{ask_on, reach_running};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rho_protocol::{
-    methods::{JobList, JobListQueried},
-    DaemonFeature, FinishedJobs, JobListParams, JobListQuery, JobListResponse, JobSummary,
+    methods::{JobList, JobList},
+    DaemonFeature, FinishedJobs, JobListParams, JobListResponse, JobSummary,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -157,15 +157,15 @@ async fn ask(
     clock: &Clock,
 ) -> Result<Listed, DaemonFailure> {
     if !link.follows_jobs() {
-        let list = ask_on::<JobList>(&link, &JobListParams {}).await?;
+        let list = ask_on::<JobList>(&link, &JobListParams::default()).await?;
         return Ok(Listed::Once(list));
     }
     // Routed before asking, so no change sent after the answer is lost.
     let (sender, mut changes) = mpsc::unbounded_channel();
     daemon.route_jobs(sender);
     let since = clock.now();
-    let query = JobListQuery::following(FinishedJobs::Include).counting_turn_time();
-    let mut answer = ask_on::<JobListQueried>(&link, &query).await?;
+    let query = JobListParams::following(FinishedJobs::Include).counting_turn_time();
+    let mut answer = ask_on::<JobList>(&link, &query).await?;
     // What came before the answer is of an earlier follow, and may be older
     // than it. A change that came right after can't be told from it, so
     // then the list read next, which holds that change, stands instead.
@@ -175,7 +175,7 @@ async fn ask(
         unclear = true;
     }
     if unclear {
-        answer = ask_on::<JobList>(&link, &JobListParams {}).await?;
+        answer = ask_on::<JobList>(&link, &JobListParams::default()).await?;
     }
     let list = Arc::new(Mutex::new(CountedJobs::new(answer, clock.now().counted)));
     // A daemon that does not say when a turn ended and who saw it since

@@ -317,7 +317,7 @@ async fn prune_leaves_a_running_sessions_worktree_alone() {
     let client = sandbox.start_daemon("delay").await;
     let session = session_of(&detach(&sandbox, "delay", &["--worktree", "hello"]));
     let worktree = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs

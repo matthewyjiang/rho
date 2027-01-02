@@ -3480,8 +3480,8 @@ async fn job_client(service: &Arc<JobService>) -> (Client, crate::Notifications)
     (client, notifications)
 }
 
-async fn listed_jobs(client: &Client, query: JobListQuery) -> Vec<JobSummary> {
-    tokio::time::timeout(RESPONSE_DEADLINE, client.request::<JobListQueried>(&query))
+async fn listed_jobs(client: &Client, query: JobListParams) -> Vec<JobSummary> {
+    tokio::time::timeout(RESPONSE_DEADLINE, client.request::<JobList>(&query))
         .await
         .expect("the list answers within RESPONSE_DEADLINE")
         .unwrap()
@@ -3517,13 +3517,13 @@ async fn followed_job_list_answers_then_forwards_changed_jobs() {
     });
     let (client, mut notifications) = job_client(&service).await;
     let request = |query| listed_jobs(&client, query);
-    let follow = JobListQuery {
+    let follow = JobListParams {
         follow: true,
-        ..JobListQuery::default()
+        ..JobListParams::default()
     };
     assert_eq!(request(follow).await, vec![running.clone()]);
     assert_eq!(
-        request(JobListQuery::default()).await,
+        request(JobListParams::default()).await,
         [running.clone(), done.clone()]
     );
 
@@ -3568,7 +3568,7 @@ async fn only_a_client_that_counts_the_turns_time_is_spared_it() {
     });
     let (counting, mut counted) = job_client(&service).await;
     let (plain, mut every) = job_client(&service).await;
-    let follow = JobListQuery::following(FinishedJobs::Omit);
+    let follow = JobListParams::following(FinishedJobs::Omit);
     listed_jobs(&counting, follow.clone().counting_turn_time()).await;
     listed_jobs(&plain, follow).await;
 

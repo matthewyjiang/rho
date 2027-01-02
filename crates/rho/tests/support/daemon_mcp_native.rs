@@ -66,7 +66,7 @@ async fn ask(
 /// The job of `session`'s turns.
 async fn job_of(client: &Client, session: &SessionId) -> JobSummary {
     client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs
@@ -265,11 +265,11 @@ async fn ask_approved(
     let request: InputRequestId = serde_json::from_value(asked["inputs"][0]["id"].clone())
         .unwrap_or_else(|_| panic!("the call to ask first, not {asked}"));
     client
-        .request::<SessionAnswer>(&SessionAnswerParams {
-            session: agent.clone(),
+        .request::<SessionAnswer>(&SessionAnswerParams::new(
+            agent.clone(),
             request,
-            answer: InputAnswer::AllowOnce,
-        })
+            InputAnswer::AllowOnce,
+        ))
         .await
         .unwrap();
     let answered = sandbox
@@ -631,7 +631,10 @@ async fn started_while_idle(sandbox: &Sandbox, client: &Client, agent: &SessionI
     let agent_job = job_of(client, agent).await.id;
     sandbox
         .poll_until("the agent's turn to end", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             let agent_ended = jobs
                 .jobs
                 .iter()
@@ -807,7 +810,7 @@ async fn a_starter_loaded_after_the_continued_turn_ended_hears_its_end_once() {
     sandbox
         .poll_until("the agent idle while the worker runs", async || {
             let jobs = client
-                .request::<JobList>(&JobListParams {})
+                .request::<JobList>(&JobListParams::default())
                 .await
                 .unwrap()
                 .jobs;

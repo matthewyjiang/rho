@@ -730,7 +730,10 @@ pub(super) async fn settled(
     };
     sandbox
         .poll_until_seeing("the job to be listed and end", seen, async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             let job = jobs.jobs.into_iter().find(&pick)?;
             *last.lock().unwrap() = Some(job.clone());
             match job.state {
@@ -1225,7 +1228,10 @@ async fn a_finished_child_keeps_its_title_after_a_restart() {
     // Titled in the background, which may land after the child ended.
     // By title: the two may start within the second that orders jobs.
     let titles = async |client: &Client| {
-        let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+        let jobs = client
+            .request::<JobList>(&JobListParams::default())
+            .await
+            .unwrap();
         let mut titles = jobs
             .jobs
             .into_iter()
@@ -1267,7 +1273,7 @@ async fn a_finished_child_keeps_its_title_after_a_restart() {
     let client = sandbox.start_daemon("tool-call").await;
     let restarted = titles(&client).await;
     let started = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs
@@ -1583,7 +1589,10 @@ pub(super) async fn follow_up(
     // The call starts the second run before the parent's turn ends.
     settled_job(sandbox, client, session).await;
     let second = |job: &JobSummary| job.kind == JobKind::Subagent && job.id != first.id;
-    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let jobs = client
+        .request::<JobList>(&JobListParams::default())
+        .await
+        .unwrap();
     if !jobs.jobs.iter().any(second) {
         let answer = sandbox
             .session_records(session)
@@ -1694,7 +1703,10 @@ async fn a_person_prompts_a_finished_subagents_session() {
     });
 
     let job = prompt_as_a_person(&sandbox, &client, &child_session, &delegate.to_string()).await;
-    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let jobs = client
+        .request::<JobList>(&JobListParams::default())
+        .await
+        .unwrap();
     let started = jobs
         .jobs
         .iter()
@@ -1789,7 +1801,10 @@ async fn a_follow_up_is_refused_while_a_person_has_the_session_open() {
     });
     sandbox.prompt_tool_call(&client, &session, &refused).await;
     settled_job(&sandbox, &client, &session).await;
-    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let jobs = client
+        .request::<JobList>(&JobListParams::default())
+        .await
+        .unwrap();
     let runs_while_open = jobs
         .jobs
         .iter()
@@ -1908,7 +1923,10 @@ async fn an_external_runs_session_takes_no_rho_follow_up() {
         .prompt_tool_call_with_environment(&client, &session, &follow_up, environment)
         .await;
     settled_job(&sandbox, &client, &session).await;
-    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let jobs = client
+        .request::<JobList>(&JobListParams::default())
+        .await
+        .unwrap();
     let runs = jobs
         .jobs
         .iter()
@@ -2487,7 +2505,7 @@ async fn a_queued_subagent_shows_as_its_task() {
     let (queued, running) = sandbox
         .poll_until("one subagent to run and the other to queue", async || {
             let children: Vec<_> = client
-                .request::<JobList>(&JobListParams {})
+                .request::<JobList>(&JobListParams::default())
                 .await
                 .unwrap()
                 .jobs
@@ -2704,7 +2722,10 @@ async fn a_saved_plan_and_a_run_start_from_their_prompts() {
     let client = sandbox.start_daemon("fixed").await;
     let session = sandbox.new_session(&client).await;
     let workflow_runs = async || -> Vec<(Option<String>, JobState)> {
-        let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+        let jobs = client
+            .request::<JobList>(&JobListParams::default())
+            .await
+            .unwrap();
         jobs.jobs
             .into_iter()
             .filter(|job| job.kind == JobKind::Workflow)
@@ -2772,7 +2793,10 @@ async fn a_turn_ended_early_is_recorded_and_its_session_continues() {
             .await
             .unwrap_or_else(|error| panic!("{ending:?}: the prompt was refused: {error:?}"));
         let jobs_of_session = async |client: &Client| -> Vec<JobId> {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             jobs.jobs
                 .into_iter()
                 .filter(|job| job.session.as_ref() == Some(&session))
@@ -2819,7 +2843,7 @@ async fn a_turn_ended_early_is_recorded_and_its_session_continues() {
             .await;
         // A second turn would run until cancelled, as the fixture holds it.
         let state_once_sent_again = client
-            .request::<JobList>(&JobListParams {})
+            .request::<JobList>(&JobListParams::default())
             .await
             .unwrap()
             .jobs
@@ -2984,7 +3008,7 @@ async fn a_session_another_process_saved_reopens_once_it_lets_go() {
         .read_until(|event| matches!(event, SessionEvent::UserMessage { .. }))
         .await;
     let jobs: Vec<_> = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs
@@ -3388,22 +3412,18 @@ pub(super) async fn answer(
     request: InputRequestId,
     answer: InputAnswer,
 ) -> Result<(), Option<ErrorCode>> {
-    let params = SessionAnswerParams {
-        session: session.clone(),
-        request,
-        answer,
-    };
-    answer_query(client, &params.into()).await
+    let params = SessionAnswerParams::new(session.clone(), request, answer);
+    answer_query(client, &params).await
 }
 
 /// Sends `query`, an answer that may echo a push's fingerprint, and returns
 /// the error code a refusal carries.
 pub(super) async fn answer_query(
     client: &Client,
-    query: &rho_protocol::SessionAnswerQuery,
+    query: &rho_protocol::SessionAnswerParams,
 ) -> Result<(), Option<ErrorCode>> {
     client
-        .request::<rho_protocol::methods::SessionAnswerQueried>(query)
+        .request::<rho_protocol::methods::SessionAnswer>(query)
         .await
         .map(|_| ())
         .map_err(|error| match error {
@@ -3439,7 +3459,10 @@ async fn the_job_list_tells_what_a_waiting_job_asks() {
     let (client, session) = prompt_a_supervised_write(&sandbox).await;
     let waiting = sandbox
         .poll_until("the turn to ask", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             jobs.jobs.into_iter().find(|job| {
                 job.session.as_ref() == Some(&session) && job.state == JobState::WaitingForInput
             })
@@ -3523,7 +3546,10 @@ async fn an_approval_waits_for_any_client_to_answer() {
     // Nobody is attached while the turn asks.
     sandbox
         .poll_until("the turn to ask", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             jobs.jobs.into_iter().find(|job| {
                 job.session.as_ref() == Some(&session) && job.state == JobState::WaitingForInput
             })
@@ -3615,7 +3641,10 @@ async fn an_agents_connection_can_neither_answer_nor_hold_an_approval() {
     let sandbox = Sandbox::new();
     let (client, session) = prompt_a_supervised_write(&sandbox).await;
     let waiting = async || {
-        let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+        let jobs = client
+            .request::<JobList>(&JobListParams::default())
+            .await
+            .unwrap();
         jobs.jobs.into_iter().find(|job| {
             job.session.as_ref() == Some(&session) && job.state == JobState::WaitingForInput
         })
@@ -3630,11 +3659,11 @@ async fn an_agents_connection_can_neither_answer_nor_hold_an_approval() {
     };
 
     let answered = agent
-        .request::<SessionAnswer>(&SessionAnswerParams {
-            session: session.clone(),
+        .request::<SessionAnswer>(&SessionAnswerParams::new(
+            session.clone(),
             request,
-            answer: InputAnswer::AllowOnce,
-        })
+            InputAnswer::AllowOnce,
+        ))
         .await
         .map(drop)
         .map_err(refusal);

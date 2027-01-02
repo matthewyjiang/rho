@@ -25,9 +25,9 @@
 use std::{future::Future, path::Path, time::Duration};
 
 use rho_protocol::{
-    methods::{JobListQueried, Method},
+    methods::{JobList, Method},
     ClientEnvironment, ClientError, DaemonFeature, DaemonId, DaemonIdentity, FrameError,
-    JobListQuery, JobState, JobSummary, SessionAddress, SessionId,
+    JobListParams, JobState, JobSummary, SessionAddress, SessionId,
 };
 
 use super::{
@@ -214,8 +214,8 @@ impl Reached<'_> {
                 () = std::future::ready(()) => Ok(Vec::new()),
             };
         }
-        let query = JobListQuery::of_sessions(sessions);
-        Ok(self.read::<JobListQueried>(&query).await?.jobs)
+        let query = JobListParams::of_sessions(sessions);
+        Ok(self.read::<JobList>(&query).await?.jobs)
     }
 
     /// Sends `M`, waiting on a linked machine for as long as its link

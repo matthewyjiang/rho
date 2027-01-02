@@ -90,7 +90,7 @@ pub enum DaemonNotification {
     /// the models.
     ModelsChanged(ModelList),
     /// `rho/job/changed`: what changed in the jobs, for a connection that
-    /// follows the job list ([`crate::JobListQuery::following`]); apply it with
+    /// follows the job list ([`crate::JobListParams::following`]); apply it with
     /// [`crate::JobListResponse::apply`].
     JobChanged(JobChangedParams),
     /// The detailed session list changed: its linked sessions, or a mark or

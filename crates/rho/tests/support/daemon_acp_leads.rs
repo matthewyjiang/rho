@@ -235,7 +235,10 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
     }
 
     async fn job(&self, client: &Client, session: &SessionId) -> JobSummary {
-        let listed = client.request::<JobList>(&JobListParams {}).await.unwrap();
+        let listed = client
+            .request::<JobList>(&JobListParams::default())
+            .await
+            .unwrap();
         listed
             .jobs
             .into_iter()

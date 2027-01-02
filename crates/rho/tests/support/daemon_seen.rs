@@ -5,10 +5,9 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, JobListQueried, SessionListDetailed, SessionSeenMethod},
-    Client, DaemonNotification, FinishedJobs, InputAnswer, JobListParams, JobListQuery,
-    JobListResponse, Notifications, SessionEvent, SessionId, SessionListParams, SessionSeen,
-    SessionSeenParams,
+    methods::{JobList, JobList, SessionListDetailed, SessionSeenMethod},
+    Client, DaemonNotification, FinishedJobs, InputAnswer, JobListParams, JobListResponse,
+    Notifications, SessionEvent, SessionId, SessionListParams, SessionSeen, SessionSeenParams,
 };
 
 use super::sessions::{
@@ -77,7 +76,10 @@ async fn pushed_until(
 async fn unloaded(sandbox: &Sandbox, client: &Client, session: &SessionId) {
     sandbox
         .poll_until("the daemon to unload the idle session", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             let job = jobs
                 .jobs
                 .into_iter()
@@ -132,7 +134,7 @@ async fn seeing_a_session_clears_its_done_on_every_client_and_outlives_the_daemo
 
     let (other, mut notifications) = sandbox.connect_following().await;
     let mut jobs = other
-        .request::<JobListQueried>(&JobListQuery::following(FinishedJobs::Include))
+        .request::<JobList>(&JobListParams::following(FinishedJobs::Include))
         .await
         .unwrap();
     let done_before = (
@@ -150,7 +152,7 @@ async fn seeing_a_session_clears_its_done_on_every_client_and_outlives_the_daemo
     daemon.wait().unwrap();
     let client = sandbox.start_daemon_with(MODE, DAEMON_ARGS).await;
     let restarted_jobs = client
-        .request::<JobListQueried>(&JobListQuery::once(FinishedJobs::Include))
+        .request::<JobList>(&JobListParams::once(FinishedJobs::Include))
         .await
         .unwrap();
     let after_restart = (

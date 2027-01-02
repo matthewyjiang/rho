@@ -533,11 +533,11 @@ impl Service for DaemonHost {
         self.sessions.unsteer(params).await
     }
 
-    async fn answer_session_query(
+    async fn answer_session(
         &self,
-        query: rho_protocol::SessionAnswerQuery,
+        params: rho_protocol::SessionAnswerParams,
     ) -> Result<SessionAnswerResponse, RpcError> {
-        self.sessions.answer(query).await
+        self.sessions.answer(params).await
     }
 
     async fn answer_question(

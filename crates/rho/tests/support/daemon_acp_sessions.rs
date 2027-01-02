@@ -467,7 +467,10 @@ async fn a_cancel_ends_an_agents_turn_and_the_session_goes_on() {
         .await
         .unwrap();
     let cancelled_again = settled_job(&sandbox, &client, &session).await.state;
-    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let jobs = client
+        .request::<JobList>(&JobListParams::default())
+        .await
+        .unwrap();
 
     assert_eq!(
         (
@@ -1025,11 +1028,11 @@ pub(super) async fn answer(
     answer: InputAnswer,
 ) {
     client
-        .request::<SessionAnswer>(&SessionAnswerParams {
-            session: session.clone(),
-            request: request.id,
+        .request::<SessionAnswer>(&SessionAnswerParams::new(
+            session.clone(),
+            request.id,
             answer,
-        })
+        ))
         .await
         .expect("the request takes the answer");
 }
@@ -1928,7 +1931,7 @@ async fn a_new_session_on_a_runtime_the_machine_lacks_is_refused() {
         refused.push(opened);
     }
     let jobs = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs;

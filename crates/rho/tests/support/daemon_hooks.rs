@@ -274,7 +274,10 @@ async fn an_observer_is_told_of_a_missing_blocking_hook() {
     sandbox.prompt_tool_call(&client, &session, &delegate).await;
     let run = sandbox
         .poll_until("the run's stream to open", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             let run = (jobs.jobs.into_iter())
                 .find(|job| job.kind == JobKind::Subagent && job.live.is_some())?;
             run.session

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     BotChannelLeadParams as Target, BotId, BotLevel, ContentBlock, ErrorCode, InputAnswer,
-    SessionAnswerParams, SessionAnswerQuery, SessionEvent, SessionNewParams, SessionNewQuery,
+    SessionAnswerParams, SessionEvent, SessionNewParams, SessionNewQuery,
 };
 
 use rho_sdk::{
@@ -111,18 +111,11 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
             .unwrap();
         let asked = chat.feed.attach(ResumeFrom::default()).inputs;
         let answer = |answer| {
-            SessionAnswerQuery::from(SessionAnswerParams {
-                session: session_to_wire(chat.id.clone()),
-                request: asked[0].id,
-                answer,
-            })
+            SessionAnswerParams::new(session_to_wire(chat.id.clone()), asked[0].id, answer)
         };
         assert_ne!(session_to_wire(chat.id.clone()), other_chat);
-        let wrong = SessionAnswerQuery::from(SessionAnswerParams {
-            session: other_chat.clone(),
-            request: asked[0].id,
-            answer: InputAnswer::AllowOnce,
-        });
+        let wrong =
+            SessionAnswerParams::new(other_chat.clone(), asked[0].id, InputAnswer::AllowOnce);
         assert!(Box::pin(sessions.answer(wrong)).await.is_err());
         assert!(other.open_approvals().is_empty());
         let linked_send = InputAnswer::Answers {
@@ -274,11 +267,7 @@ async fn overlap(cancelling: bool) {
             .unwrap();
         let asks = owner.feed.attach(ResumeFrom::default()).inputs;
         assert_eq!(asks.len(), 1);
-        let answer = SessionAnswerQuery::from(SessionAnswerParams {
-            session: chat,
-            request: asks[0].id,
-            answer: InputAnswer::AllowOnce,
-        });
+        let answer = SessionAnswerParams::new(chat, asks[0].id, InputAnswer::AllowOnce);
         Box::pin(sessions.answer(answer)).await.unwrap();
     }
     assert_eq!(bots.requests(/*waiting*/ false).len(), 1);

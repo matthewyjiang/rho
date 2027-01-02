@@ -21,7 +21,10 @@ async fn finished_subagents_session(sandbox: &Sandbox, client: &Client) -> Sessi
 
 /// The states of the jobs of `session`'s turns that `rho/job/list` lists.
 async fn listed(client: &Client, session: &SessionId) -> Vec<JobState> {
-    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let jobs = client
+        .request::<JobList>(&JobListParams::default())
+        .await
+        .unwrap();
     jobs.jobs
         .into_iter()
         .filter(|job| job.kind == JobKind::Session && job.session.as_ref() == Some(session))

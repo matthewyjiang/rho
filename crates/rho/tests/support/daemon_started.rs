@@ -89,7 +89,7 @@ async fn attached(
 /// The job of `session`'s turns, as `rho/job/list` reports it now.
 async fn job_of(client: &Client, session: &SessionId) -> JobSummary {
     client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs
@@ -347,7 +347,7 @@ async fn a_started_session_lends_its_slot_to_the_subagents_it_waits_on() {
     sandbox.prompt_tool_call(&client, &child, &delegate).await;
     let ended = settled_job(&sandbox, &client, &child).await;
     let subagent = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs
@@ -387,7 +387,7 @@ async fn a_started_sessions_model_request_waits_for_a_slot() {
             "the turn to wait for a slot while its subagent runs",
             async || {
                 let jobs = client
-                    .request::<JobList>(&JobListParams {})
+                    .request::<JobList>(&JobListParams::default())
                     .await
                     .unwrap()
                     .jobs;
@@ -473,7 +473,7 @@ async fn a_subagent_waiting_for_an_answer_gives_its_slot_back() {
     let requeued = sandbox
         .poll_until("the answered subagent to wait for the slot", async || {
             let jobs = client
-                .request::<JobList>(&JobListParams {})
+                .request::<JobList>(&JobListParams::default())
                 .await
                 .unwrap()
                 .jobs;
@@ -845,7 +845,7 @@ async fn a_session_an_ended_subagent_starts_takes_its_owners_choice() {
     let subagent = sandbox
         .poll_until("the subagent's run to end", async || {
             client
-                .request::<JobList>(&JobListParams {})
+                .request::<JobList>(&JobListParams::default())
                 .await
                 .unwrap()
                 .jobs

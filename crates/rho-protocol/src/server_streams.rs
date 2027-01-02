@@ -13,7 +13,7 @@ use crate::{
     login_relay::LoginStream,
     methods::{
         AuthLogin, AuthLoginParams, BotGet, BotGetParams, BrowserWatch, BrowserWatchParams,
-        DaemonFeature, JobList, JobListQuery, LoginId, McpLogin, McpLoginParams, ProviderSetup,
+        DaemonFeature, JobList, JobListParams, LoginId, McpLogin, McpLoginParams, ProviderSetup,
         ProviderSetupParams, ProviderSetupResponse, RuntimeLogin, RuntimeLoginParams,
         SessionAttachQueried, SessionAttachQuery, SessionId, SessionObserveQuery, TriggersList,
         TriggersListParams,
@@ -47,7 +47,7 @@ pub(crate) enum StreamRequest {
     Watch(WatchRequest),
     /// `rho/job/list`, from this caller: then, if it follows the list, the
     /// jobs' changes.
-    Jobs(JobListQuery, Caller),
+    Jobs(JobListParams, Caller),
     /// `rho/triggers/list`: then the list's changes.
     Triggers(TriggersListParams),
     /// `rho/bot/get`: then the bot's changes.
@@ -347,7 +347,7 @@ async fn watch_browser<Svc: Service>(
 /// ([`Service::watch_jobs`]) answers once.
 async fn list_jobs<Svc: Service>(
     service: &Svc,
-    query: JobListQuery,
+    query: JobListParams,
     responder: Responder,
     forwarders: &Arc<Forwarders>,
 ) {

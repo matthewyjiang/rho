@@ -236,7 +236,10 @@ async fn deleting_a_session_deletes_its_forks_only_when_it_deletes() {
         follow(&sandbox, &forked).await.map(|_| ()),
         Err(Some(ErrorCode::SessionNotFound))
     );
-    let listed = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let listed = client
+        .request::<JobList>(&JobListParams::default())
+        .await
+        .unwrap();
     assert_eq!(listed.jobs, [], "both jobs go with the sessions");
 }
 

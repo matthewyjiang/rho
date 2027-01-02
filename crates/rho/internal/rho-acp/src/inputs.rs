@@ -412,11 +412,7 @@ async fn send(
     id: InputRequestId,
     answer: InputAnswer,
 ) -> Result<Sent, Unsent> {
-    let params = SessionAnswerParams {
-        session: context.session.clone(),
-        request: id,
-        answer,
-    };
+    let params = SessionAnswerParams::new(context.session.clone(), id, answer);
     let link = context.daemon.current().await.ok_or(Unsent::Disconnected)?;
     match link.request::<SessionAnswer>(&params).await {
         Ok(_) => Ok(Sent::Taken),

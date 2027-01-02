@@ -4,8 +4,7 @@
 //! starts on it. An agent's answers go through `answer_question`.
 
 use rho_protocol::{
-    RpcError, SessionAnswerParams, SessionAnswerQuery, SessionAnswerResponse, SessionHoldParams,
-    SessionHoldResponse,
+    RpcError, SessionAnswerParams, SessionAnswerResponse, SessionHoldParams, SessionHoldResponse,
 };
 
 use super::{inputs, secret_answer, Sessions};
@@ -17,18 +16,15 @@ impl Sessions {
     /// request still asks what the push showed.
     pub(in crate::app::daemon_host) async fn answer(
         &self,
-        query: SessionAnswerQuery,
+        params: SessionAnswerParams,
     ) -> Result<SessionAnswerResponse, RpcError> {
-        let SessionAnswerQuery {
-            params:
-                SessionAnswerParams {
-                    session,
-                    request,
-                    answer,
-                },
+        let SessionAnswerParams {
+            session,
+            request,
+            answer,
             fingerprint,
             ..
-        } = query;
+        } = params;
         let fingerprint = fingerprint.as_ref();
         let Some(session) = self.loaded_session(&session).await? else {
             return Err(inputs::not_open(request));

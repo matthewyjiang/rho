@@ -102,7 +102,7 @@ async fn start_on_b(
 async fn sessions_on_b(linked: &Linked) -> Vec<SessionId> {
     let jobs = linked
         .b_client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs;

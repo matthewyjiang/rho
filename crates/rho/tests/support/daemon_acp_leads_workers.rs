@@ -47,7 +47,7 @@ async fn worker(stage: &Stage, client: &Client, lead: &SessionId, folder: &Path)
         .await;
     settled_job(&stage.sandbox, client, lead).await;
     let listed = client
-        .request::<rho_protocol::methods::JobList>(&rho_protocol::JobListParams {})
+        .request::<rho_protocol::methods::JobList>(&rho_protocol::JobListParams::default())
         .await
         .unwrap();
     listed

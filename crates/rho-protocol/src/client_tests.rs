@@ -406,7 +406,7 @@ async fn overlapping_requests_pair_by_id_and_notifications_interleave() {
     }
     let (status, jobs) = tokio::join!(
         concurrent(client.request::<Status>(&StatusParams {})),
-        client.request::<JobList>(&JobListParams {}),
+        client.request::<JobList>(&JobListParams::default()),
     );
 
     assert_eq!(status.unwrap(), fake_status());

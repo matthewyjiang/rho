@@ -49,7 +49,7 @@ async fn a_daemon_out_of_open_files_keeps_its_sessions_and_its_waiting_clients()
                     .then_some(())
             })
             .await;
-        let jobs = client.request::<JobList>(&JobListParams {}).await;
+        let jobs = client.request::<JobList>(&JobListParams::default()).await;
         set_open_file_limit(pid, limit);
         jobs.unwrap().jobs
     });
@@ -57,7 +57,7 @@ async fn a_daemon_out_of_open_files_keeps_its_sessions_and_its_waiting_clients()
     let sessions = |jobs: Vec<rho_protocol::JobSummary>| -> Vec<_> {
         jobs.into_iter().filter_map(|job| job.session).collect()
     };
-    let after = waiting.request::<JobList>(&JobListParams {}).await;
+    let after = waiting.request::<JobList>(&JobListParams::default()).await;
     assert_eq!(
         (sessions(jobs), sessions(after.unwrap().jobs)),
         (vec![session.clone()], vec![session]),

@@ -3,8 +3,8 @@ use std::{path::PathBuf, sync::Arc};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     BotLevel, ClientEnvironment, ContentBlock, InputAnswer, PromptAuthor, SessionAnswerParams,
-    SessionAnswerQuery, SessionAttachParams, SessionAttachQuery, SessionId, SessionNewParams,
-    SessionNewQuery, SessionPromptParams, SessionPromptQuery, SessionSetup,
+    SessionAttachParams, SessionAttachQuery, SessionId, SessionNewParams, SessionNewQuery,
+    SessionPromptParams, SessionPromptQuery, SessionSetup,
 };
 
 use super::*;
@@ -105,11 +105,11 @@ impl Asking {
 
     async fn yes(&self) -> Result<(), String> {
         let asked = self.chat.feed.attach(ResumeFrom::default()).inputs;
-        let answer = SessionAnswerQuery::from(SessionAnswerParams {
-            session: session_to_wire(self.chat.id.clone()),
-            request: asked[0].id,
-            answer: InputAnswer::AllowOnce,
-        });
+        let answer = SessionAnswerParams::new(
+            session_to_wire(self.chat.id.clone()),
+            asked[0].id,
+            InputAnswer::AllowOnce,
+        );
         let answered = Box::pin(self.sessions.answer(answer)).await;
         answered.map(drop).map_err(|error| error.message)
     }

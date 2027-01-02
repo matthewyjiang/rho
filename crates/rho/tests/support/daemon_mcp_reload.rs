@@ -266,7 +266,10 @@ if stored["is_error"]:
     sandbox.prompt_tool_call(&client, &session, &ask).await;
     let request = sandbox
         .poll_until("the turn to ask for the secret", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             let job = jobs.jobs.into_iter().find(|job| {
                 job.session.as_ref() == Some(&session) && job.state == JobState::WaitingForInput
             })?;
@@ -274,13 +277,13 @@ if stored["is_error"]:
         })
         .await;
     client
-        .request::<SessionAnswer>(&SessionAnswerParams {
-            session: session.clone(),
-            request: request.id,
-            answer: InputAnswer::Secret {
+        .request::<SessionAnswer>(&SessionAnswerParams::new(
+            session.clone(),
+            request.id,
+            InputAnswer::Secret {
                 value: SecretValue::new(VALUE),
             },
-        })
+        ))
         .await
         .unwrap();
     let job = settled_job(&sandbox, &client, &session).await;
@@ -667,7 +670,10 @@ async fn a_subagent_starts_no_configured_server_while_config_does_not_load() {
 
     // Held in its turn, so its transcript is still the live one.
     gate.reached(&sandbox).await;
-    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let jobs = client
+        .request::<JobList>(&JobListParams::default())
+        .await
+        .unwrap();
     let child = jobs
         .jobs
         .into_iter()

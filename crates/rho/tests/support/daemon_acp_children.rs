@@ -125,7 +125,7 @@ async fn a_delegated_claude_runs_own_subagent_is_its_child_job() {
         // daemon reads all the run told before recording how it ended), so
         // one listing after it ended has every child it will have.
         let listed = client
-            .request::<JobList>(&JobListParams {})
+            .request::<JobList>(&JobListParams::default())
             .await
             .unwrap()
             .jobs;

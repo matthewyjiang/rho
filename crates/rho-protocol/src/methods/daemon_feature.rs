@@ -35,7 +35,7 @@ pub enum DaemonFeature {
     /// saying why, and answers [`super::DAEMON_REPLACE`] with
     /// [`crate::ErrorCode::MethodNotFound`].
     StoppingNotice,
-    /// It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows
+    /// It reads [`super::JobListParams`] for [`super::JOB_LIST`]: it follows
     /// the list with [`super::JOB_CHANGED`] and leaves finished jobs out as
     /// asked. An earlier daemon ignores every field and answers every job
     /// once, so a client polls it instead.
@@ -381,7 +381,7 @@ pub enum DaemonFeature {
     /// name until then.
     NewSessionPermissionMode,
     /// It checks the fingerprint an answer echoes
-    /// ([`super::SessionAnswerQuery::fingerprint`]) against the open
+    /// ([`super::SessionAnswerParams::fingerprint`]) against the open
     /// request, refusing a mismatch as
     /// [`crate::ErrorCode::FingerprintMismatch`]. An earlier daemon ignores
     /// the field and takes the answer unchecked, so a client sends an

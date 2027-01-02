@@ -53,7 +53,7 @@ async fn linked_follow_lists_only_visible_direct_children() {
     assert!(receive(&mut peer).await.get("result").is_some());
     peer.send(
         json!({"jsonrpc":"2.0", "id":2, "method":JOB_LIST,
-        "params":JobListQuery::following(FinishedJobs::Include)})
+        "params":JobListParams::following(FinishedJobs::Include)})
         .to_string(),
     )
     .await;

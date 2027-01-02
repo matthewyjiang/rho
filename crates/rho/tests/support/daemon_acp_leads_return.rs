@@ -323,7 +323,9 @@ async fn a_workers_report_reaches_a_lead_that_goes_back_once() {
         sandbox
             .poll_until("the worker to report", async || {
                 let jobs = client
-                    .request::<rho_protocol::methods::JobList>(&rho_protocol::JobListParams {})
+                    .request::<rho_protocol::methods::JobList>(
+                        &rho_protocol::JobListParams::default(),
+                    )
                     .await
                     .unwrap()
                     .jobs;

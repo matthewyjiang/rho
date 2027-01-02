@@ -78,7 +78,7 @@ async fn a_started_claude_session_lends_its_slot_while_it_waits_in_a_served_call
     fields.remove("turn");
     fields.remove("cursor");
     let child = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs

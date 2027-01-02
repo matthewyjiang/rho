@@ -84,7 +84,7 @@ async fn children(
     sandbox
         .poll_until_seeing(wanted, seen, async || {
             let jobs = client
-                .request::<JobList>(&JobListParams {})
+                .request::<JobList>(&JobListParams::default())
                 .await
                 .unwrap()
                 .jobs;

@@ -1,6 +1,6 @@
 //! The followed job list, with the time of each running turn counted here
 //! between the daemon's messages: the follow asks to be sent no job of
-//! which only that time passed ([`rho_protocol::JobListQuery`]'s
+//! which only that time passed ([`rho_protocol::JobListParams`]'s
 //! `counts_turn_time`).
 
 use std::{

@@ -59,7 +59,7 @@ pub struct PushContent {
     pub request: crate::InputRequestId,
     /// What the request asked, as an opaque token: a lock-screen answer
     /// sends it back with the answer
-    /// ([`crate::SessionAnswerQuery::fingerprint`]), and a daemon with
+    /// ([`crate::SessionAnswerParams::fingerprint`]), and a daemon with
     /// [`crate::DaemonFeature::AnswerFingerprints`] refuses the answer as
     /// [`crate::ErrorCode::FingerprintMismatch`] when the open request
     /// `request` no longer asks the same. A device never computes it: echo

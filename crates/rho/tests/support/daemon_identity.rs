@@ -476,7 +476,10 @@ async fn an_observed_subagent_session_names_its_agent() {
     let run = async |followed: bool| {
         sandbox
             .poll_until("the run's stream to open or close", async || {
-                let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+                let jobs = client
+                    .request::<JobList>(&JobListParams::default())
+                    .await
+                    .unwrap();
                 jobs.jobs.into_iter().find(|job| {
                     job.kind == JobKind::Subagent
                         && job.live.is_some() == followed
