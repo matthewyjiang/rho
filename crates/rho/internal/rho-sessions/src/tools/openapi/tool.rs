@@ -54,7 +54,7 @@ impl SourceClient {
     /// The HTTP client for spec fetches and calls. Redirects are followed by
     /// hand; see the module docs.
     pub(crate) fn http_client() -> reqwest::Result<reqwest::Client> {
-        crate::reqwest_client_builder()
+        rho_providers::reqwest_client_builder()
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(USER_AGENT)
             .build()

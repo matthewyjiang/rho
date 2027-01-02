@@ -211,7 +211,6 @@
         ["reqwest", "::", "get"]
       ],
       "allow": [
-        "crates/rho/internal/rho-sessions/src/tls.rs",
         "crates/rho/internal/rho-gateways/src/test_tls.rs",
         "crates/rho-providers/src/tls.rs"
       ],

@@ -465,7 +465,7 @@ struct Source {
 
 impl Source {
     fn client(&self, redirects: redirect::Policy) -> Result<reqwest::Client, InstallError> {
-        rho_sessions::tls::reqwest_client_builder()
+        rho_providers::reqwest_client_builder()
             .user_agent("rho-coding-agent")
             .https_only(self.releases.starts_with("https:"))
             .redirect(redirects)

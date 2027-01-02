@@ -160,7 +160,7 @@ fn fetch_remote_changelog(tag: &str) -> impl std::future::Future<Output = anyhow
         let mut headers = HeaderMap::new();
         headers.insert(USER_AGENT, HeaderValue::from_static("rho-coding-agent"));
         headers.insert(ACCEPT, HeaderValue::from_static("text/plain"));
-        let client = rho_sessions::tls::reqwest_client_builder()
+        let client = rho_providers::reqwest_client_builder()
             .default_headers(headers)
             .timeout(FETCH_TIMEOUT)
             .build()?;

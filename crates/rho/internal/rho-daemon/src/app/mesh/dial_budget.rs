@@ -194,7 +194,7 @@ pub(crate) enum Unsent {
 impl FarBridge {
     /// A client waiting within `budget`.
     pub(crate) fn new(budget: DialBudget) -> anyhow::Result<Self> {
-        let client = rho_sessions::tls::reqwest_client_builder()
+        let client = rho_providers::reqwest_client_builder()
             // A bridge listens on a private or overlay address, which a
             // proxy for the internet cannot reach.
             .no_proxy()

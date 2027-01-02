@@ -365,7 +365,7 @@ fn authorized_client(manager: AuthorizationManager) -> anyhow::Result<McpHttpCli
 /// no idle pooling, which stalls on Linux delayed ACK. Plain and OAuth
 /// sessions both send requests through it.
 pub(super) fn transport_http_client() -> anyhow::Result<reqwest::Client> {
-    crate::reqwest_client_builder()
+    rho_providers::reqwest_client_builder()
         .pool_max_idle_per_host(0)
         .redirect(reqwest::redirect::Policy::none())
         .build()
