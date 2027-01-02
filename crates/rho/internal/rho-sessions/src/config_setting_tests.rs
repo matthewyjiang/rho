@@ -3,8 +3,9 @@ use rho_protocol::ModelRuntime;
 
 use super::{
     any_value, load_settings, save_settings, unknown_keys, AnySetting, Apply, ConfigDocument,
-    ConfigError, ConfigWarning, IntegerSpec, ModelSetting, ModelSpec, Setting, SettingMeta,
+    ConfigError, IntegerSpec, ModelSetting, ModelSpec, Setting, SettingMeta,
 };
+use crate::config::ConfigWarning;
 use rho_other_agents::permission::PermissionMode;
 
 #[derive(Clone, Debug, Default, PartialEq)]
