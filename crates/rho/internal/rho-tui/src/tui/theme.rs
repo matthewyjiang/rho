@@ -112,7 +112,7 @@ impl ThemeState {
 }
 
 impl Rgb {
-    fn color(self) -> Color {
+    pub(super) fn color(self) -> Color {
         Color::Rgb(self.red, self.green, self.blue)
     }
 
@@ -164,18 +164,12 @@ fn scheme_dim_candidates(scheme: &ColorScheme) -> [Rgb; 3] {
 
 /// Prefer a candidate that is muted and readable on `background`; otherwise stay
 /// muted by blending body ink into the wash instead of jumping to full contrast.
-fn dim_on_background(
-    background: Rgb,
-    candidates: impl IntoIterator<Item = Rgb>,
-    body: Rgb,
-) -> Color {
+fn dim_on_background(background: Rgb, candidates: impl IntoIterator<Item = Rgb>, body: Rgb) -> Rgb {
     let background_luminance = background.luminance();
-    for candidate in candidates {
-        if candidate.is_usable_dim(background_luminance) {
-            return candidate.color();
-        }
-    }
-    background.blend_toward(body, DIM_BLEND_ALPHA).color()
+    candidates
+        .into_iter()
+        .find(|candidate| candidate.is_usable_dim(background_luminance))
+        .unwrap_or_else(|| background.blend_toward(body, DIM_BLEND_ALPHA))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,14 +191,11 @@ impl BlockColor {
     }
 }
 
-fn panel_dim_from_terminal(
-    dim: Color,
-    panel: BlockColor,
-    terminal: Option<&TerminalPalette>,
-) -> Color {
+fn panel_dim_from_terminal(panel: BlockColor, terminal: Option<&TerminalPalette>) -> Color {
     let Some(background) = panel.rgb else {
-        // Named collision with no RGB: keep a muted slot, not body white.
-        return if dim == panel.color { Color::Gray } else { dim };
+        // The named wash is bright black, which dim text often is too: keep a
+        // muted slot, not body white.
+        return Color::Gray;
     };
     let body = if is_light_background(background.luminance()) {
         Rgb::new(0, 0, 0)
@@ -216,6 +207,8 @@ fn panel_dim_from_terminal(
         terminal.and_then(|palette| palette.ansi.get(&AnsiColor::BrightBlack).copied()),
         body,
     )
+    .legible_on(background)
+    .color()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -269,7 +262,7 @@ impl Palette {
             text: None,
             surface: None,
             dim,
-            panel_dim: panel_dim_from_terminal(dim, panel, terminal),
+            panel_dim: panel_dim_from_terminal(panel, terminal),
             // Prefer sampled RGB when the host answered palette queries so brand,
             // version, and status colors track the real terminal theme instead of
             // generic named ANSI (which often looks "hardcoded").
@@ -292,9 +285,11 @@ impl Palette {
         let surface = scheme.background;
         let (diff_add_wash, diff_del_wash) = theme_diff::scheme_diff_washes(scheme);
         let dim_candidates = scheme_dim_candidates(scheme);
-        let dim = dim_on_background(scheme.background, dim_candidates, scheme.foreground);
+        let dim = dim_on_background(scheme.background, dim_candidates, scheme.foreground).color();
         let panel_dim = match panel.rgb {
-            Some(background) => dim_on_background(background, dim_candidates, scheme.foreground),
+            Some(background) => dim_on_background(background, dim_candidates, scheme.foreground)
+                .legible_on(background)
+                .color(),
             None => dim,
         };
         Self {

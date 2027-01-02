@@ -9,13 +9,12 @@ use crate::tui::{
     session_states::SessionState,
     Theme,
 };
-use ratatui::style::Style;
 use ratatui::{
     layout::Rect,
     text::{Line, Span},
     Frame,
 };
-use rho_tui_parts::{Pane, Viewport};
+use rho_tui_parts::{Pane, RowFill, Viewport};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -216,7 +215,7 @@ impl SessionsView {
                     frame,
                     start - 1,
                     vec![Line::styled(label, Theme::dim())],
-                    Style::default(),
+                    RowFill::default(),
                     None,
                 );
             }
@@ -230,7 +229,7 @@ impl SessionsView {
             } else if pointer.is_some_and(|point| viewport.contains(start, lines.len(), point)) {
                 Theme::list_hover()
             } else {
-                Style::default()
+                RowFill::default()
             };
             viewport.paint(
                 frame,

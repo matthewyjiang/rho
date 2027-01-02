@@ -1,5 +1,5 @@
 //! A docked pane with a header, optional field, footer and scrolling body.
-use crate::{Action, Hits};
+use crate::{Action, Hits, RowFill};
 use ratatui::{
     layout::{Constraint, Layout, Margin, Position, Rect},
     style::{Modifier, Style},
@@ -155,7 +155,7 @@ impl Pane {
         frame: &mut Frame<'_>,
         index: usize,
         mut line: Line<'_>,
-        target: Option<(&mut Hits<T>, T, Style)>,
+        target: Option<(&mut Hits<T>, T, RowFill)>,
     ) {
         let Some(rect) = self.body.rows().nth(index) else {
             return;
@@ -163,7 +163,8 @@ impl Pane {
         if let Some((hits, key, hover)) = target {
             hits.push(rect, key);
             if self.pointer.is_some_and(|point| rect.contains(point)) {
-                line = line.style(hover);
+                hover.recolor(&mut line);
+                line = line.style(hover.style);
             }
         }
         frame.render_widget(line, rect);

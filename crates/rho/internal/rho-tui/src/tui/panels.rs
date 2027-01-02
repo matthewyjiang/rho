@@ -453,7 +453,7 @@ impl<P: Panel> AnyPanel for Docked<P> {
                     .iter()
                     .map(|(id, name)| {
                         let style = if *id == dock.active {
-                            Theme::list_selection().patch(Theme::text_strong())
+                            Theme::list_selection().style.patch(Theme::text_strong())
                         } else {
                             Theme::dim()
                         };
