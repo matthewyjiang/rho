@@ -41,7 +41,7 @@ fn a_project_around_the_rho_home_shares_its_file() {
 
     crate::home_lock::move_into_state(&rho_home);
 
-    let store = PluginStateStore::load(project.path(), None, Some(&rho_home)).unwrap();
+    let store = PluginStateStore::load(project.path(), /*home*/ None, Some(&rho_home)).unwrap();
     assert!(!store.is_enabled(PluginScope::Project, "demo"));
     assert!(!rho_home.join("plugins.toml").exists());
 }
