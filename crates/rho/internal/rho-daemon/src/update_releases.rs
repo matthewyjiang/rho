@@ -5,7 +5,7 @@
 
 use anyhow::Context;
 use rho_daemon_link::{daemon::probe_version, version::is_prerelease};
-use rho_sessions::{app::config_repository::ConfigRepository, config::Releases};
+use rho_sessions::config::{Config, Releases};
 
 use super::InstallMethod;
 
@@ -50,7 +50,7 @@ impl Target {
                 method.label()
             );
         }
-        ConfigRepository::new(None).load()?;
+        load()?;
         Ok(Self::Switch(releases))
     }
 
@@ -67,11 +67,16 @@ impl Target {
     }
 }
 
+/// This machine's config. Its warnings are left out: an update may run while
+/// the TUI owns the terminal.
+fn load() -> anyhow::Result<Config> {
+    Ok(Config::load_with_warnings(&Config::default_path()?)?.0)
+}
+
 /// The releases the config names. One that can't be read names none: then
 /// an update takes Stable, which is never older than the rho that runs.
 pub(super) fn saved() -> Releases {
-    ConfigRepository::new(None)
-        .load()
+    load()
         .ok()
         .and_then(|config| config.releases)
         .unwrap_or_default()
@@ -84,13 +89,12 @@ pub fn save_switch(
     switched: Switched,
     current: &str,
 ) -> anyhow::Result<&'static str> {
-    let before = ConfigRepository::new(None)
-        .update(|config| {
-            // Stable is the default, so it leaves no line in the file.
-            let chosen = (releases == Releases::Beta).then_some(releases);
-            std::mem::replace(&mut config.releases, chosen)
-        })
-        .context("could not save which releases this machine follows")?;
+    let before = Config::edit(&Config::default_path()?, |config| {
+        // Stable is the default, so it leaves no line in the file.
+        let chosen = (releases == Releases::Beta).then_some(releases);
+        std::mem::replace(&mut config.releases, chosen)
+    })
+    .context("could not save which releases this machine follows")?;
     Ok(match (releases, switched) {
         (Releases::Beta, Switched::NothingNewer) if !is_prerelease(current) => {
             "switched to the 4.0 beta; no newer beta is out yet, so you'll get the first one when it comes out"

@@ -654,7 +654,7 @@ impl Config {
     /// another writer holds it. Nothing is written when the file does not
     /// load before the edit, or would not load after it. What an editor
     /// saves meanwhile, which takes no lock, stays beside the change.
-    pub(crate) fn edit<T>(path: &Path, edit: impl FnOnce(&mut Config) -> T) -> anyhow::Result<T> {
+    pub fn edit<T>(path: &Path, edit: impl FnOnce(&mut Config) -> T) -> anyhow::Result<T> {
         // Waits out a save under way before the lock, which refuses others.
         ConfigDocument::read(path)?;
         let _lock = crate::edit_lock::acquire_edit_lock(path)
