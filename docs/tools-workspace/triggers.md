@@ -10,7 +10,7 @@ Triggers need Rho running, so timed ones suit a machine that stays on. Whatever 
 
 ## Add one
 
-Ask Rho: "every morning at 9, tell me what changed since yesterday", or "look at it when CI fails on main". It adds a trigger that runs in the same session.
+Ask Rho: "every morning at 9, tell me what changed since yesterday", or "look at it when CI fails on main". It adds a trigger that runs in the same session, and removes it once its job is done.
 
 Or use the command line, where each run gets a new session in the current folder, unless `--session` names one:
 
