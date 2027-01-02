@@ -472,7 +472,12 @@ impl App {
         reference: &str,
         trigger: SwitchTrigger,
     ) -> anyhow::Result<Option<SwitchOutcome>> {
-        let Some(options) = &self.daemon_options else {
+        // A login publishes the draft's new options asynchronously. The picker
+        // already shows the new list, so Enter can beat that notification.
+        let draft = self
+            .setup_login()
+            .and_then(|_| self.info.session.daemon.draft_options());
+        let Some(options) = draft.as_ref().or(self.daemon_options.as_ref()) else {
             return Ok(None);
         };
         match model_choice(&options.model, reference) {
