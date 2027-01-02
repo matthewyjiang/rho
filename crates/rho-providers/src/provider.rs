@@ -647,6 +647,7 @@ pub use custom_openai_compatible::{
 };
 pub(crate) use provider_files::ThinkingLevels;
 use provider_files::PROVIDERS;
+pub use provider_files::{key_page, KeyPage};
 
 /// Built-in provider table, excluding config-defined hosts.
 pub fn builtin_providers() -> &'static [ProviderDescriptor] {
