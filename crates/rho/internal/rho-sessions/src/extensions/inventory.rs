@@ -404,7 +404,7 @@ impl Root {
 
 fn list(dir: &Path) -> Result<Vec<fs::DirEntry>> {
     match fs::read_dir(dir).and_then(Iterator::collect) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) if error.kind() == ErrorKind::NotFound && !dir.is_symlink() => Ok(Vec::new()),
         result => result.with_context(|| dir.display().to_string()),
     }
 }
