@@ -128,10 +128,10 @@ fn out_of_range_values_name_the_key_limit_and_place() {
 // Owner: config load
 #[test]
 fn an_unknown_key_is_ignored_said_and_kept() {
-    let text = "telemetry = \"off\"\n\n[behavior]\nreleases = \"beta\"\n\n[newer.table]\nkey = 1\n\n[model]\ncontext_window = 1\n";
+    let text = "telemetry = \"off\"\n\n[behavior]\nfrom_newer = \"beta\"\n\n[newer.table]\nkey = 1\n\n[model]\ncontext_window = 1\n";
     let placed = [
         "unknown key `telemetry` (line 1, column 1)",
-        "unknown key `behavior.releases` (line 4, column 1)",
+        "unknown key `behavior.from_newer` (line 4, column 1)",
         "unknown key `newer.table.key` (line 7, column 1)",
         "unknown key `model.context_window` (line 10, column 1)",
     ];
