@@ -255,13 +255,7 @@ pub(crate) async fn check_unattended(
     environment: &ClientEnvironment,
 ) -> anyhow::Result<UpdateCheck> {
     let (method, lookups) = install_method(environment).await?;
-    let target = match switch {
-        // Its answer is of Stable, which says that `method` has no beta.
-        Some(Releases::Beta) if !method.has_beta() => Target::Follow(Releases::Stable),
-        Some(releases) => Target::Switch(releases),
-        None => Target::followed(method),
-    };
-    let update = latest_release(current_version, target).await?;
+    let update = latest_release(current_version, Target::checked(switch, method)).await?;
     let (by, _) = daemon_update(method, &lookups);
     UpdateCheck::new(update, method, by, &lookups)
 }

@@ -518,6 +518,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "ReasoningLevel",
             reads_as(unseen(), ReasoningLevel::Unknown),
         ),
+        (
+            "ReleaseChannel",
+            reads_as(unseen(), ReleaseChannel::Unknown),
+        ),
         ("Resolution", reads_as(unseen(), Resolution::Unknown)),
         ("RetryReason", reads_as(unseen(), RetryReason::Unknown)),
         (
@@ -695,10 +699,6 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), UpdateOutcome::Unknown),
         ),
         ("UpdateRestart", reads_as(unseen(), UpdateRestart::Unknown)),
-        (
-            "ReleaseChannel",
-            reads_as(unseen(), ReleaseChannel::Unknown),
-        ),
         (
             "UpdateRestarting",
             reads_as(unseen_kind(), UpdateRestarting::Unknown),

@@ -40,6 +40,17 @@ impl Target {
         })
     }
 
+    /// What a check looks up: what `switch` would install, or what this
+    /// machine follows. Where `method` has no beta, that is Stable, which
+    /// the check then says.
+    pub fn checked(switch: Option<Releases>, method: InstallMethod) -> Self {
+        match switch {
+            Some(Releases::Beta) if !method.has_beta() => Self::Follow(Releases::Stable),
+            Some(releases) => Self::Switch(releases),
+            None => Self::followed(method),
+        }
+    }
+
     /// A switch to `releases`. Fails where `method` does not have them, or
     /// the config that keeps the choice can't be read, before anything is
     /// installed.

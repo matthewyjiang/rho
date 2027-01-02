@@ -362,6 +362,11 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
         stable,
     }) = &cli.command
     {
+        let switch = match (*beta, *stable) {
+            (true, _) => Some(Releases::Beta),
+            (false, true) => Some(Releases::Stable),
+            (false, false) => None,
+        };
         let version = env!("CARGO_PKG_VERSION");
         let result = if *check {
             let format = if *json {
@@ -369,13 +374,8 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             } else {
                 update_cli::CheckFormat::Text
             };
-            update_cli::run_check(version, format).await
+            update_cli::run_check(version, switch, format).await
         } else {
-            let switch = match (*beta, *stable) {
-                (true, _) => Some(Releases::Beta),
-                (false, true) => Some(Releases::Stable),
-                (false, false) => None,
-            };
             update_cli::run_update(version, switch).await?;
             for note in super::separate_servers::service_notes() {
                 eprintln!("warning: {note}");

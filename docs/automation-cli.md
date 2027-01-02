@@ -459,7 +459,7 @@ rho update --beta    # switch this machine to 4.0 beta releases and update
 rho update --stable  # switch back to Stable
 ```
 
-On the beta, `rho update` installs the newest release, betas included, and 4.0.0 once it is out. With no beta out yet, `--beta` changes nothing but the choice, and the next `rho update` after one comes out installs it. `--stable` installs the newest stable release, even though it is older than the beta you have. No other update ever goes to an older version. Sessions used in the beta may not open in Stable. They stay saved and will open again in 4.0.
+Add `--check` to either to see what it would install. On the beta, `rho update` installs the newest release, betas included, and 4.0.0 once it is out. With no beta out yet, `--beta` changes nothing but the choice, and the next `rho update` after one comes out installs it. `--stable` installs the newest stable release, even though it is older than the beta you have. No other update ever goes to an older version. Sessions used in the beta may not open in Stable. They stay saved and will open again in 4.0.
 
 The choice is saved as `behavior.releases` once the switch is done, so a failed one changes nothing. Updates you start from a frontend, such as Rho UI, follow it too. Betas are only on GitHub, so the beta needs Rho from the install script, or built with Cargo where the installer has no Rho. With a package manager, `--beta` changes nothing and points to [Switching from a package manager](/installation#switching-from-a-package-manager).
 
@@ -614,7 +614,7 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho forge check [--host HOST] [--env NAME[=SOURCE]]... <PULL REQUEST> -- <COMMAND>...` | Check a [forge adapter](/integrations/forge-adapters#checking-an-adapter) against a pull request and name every field that doesn't match the format. Never changes the pull request. Exits 1 when anything is wrong. |
 | `rho browser install` | Download the pinned chrome-headless-shell into `~/.rho/browser/`, verify it, and start it once to check that it runs here; with `[browser] executable` set, check that browser instead. When it cannot start, the error names the cause and the fix. See [Browser](/configuration#browser). |
 | `rho doctor [--json]` | Run the same setup diagnostics as the interactive `/doctor` overlay and print a text report (or one JSON document). Root `--provider`, `--model`, `--auth`, and `--reasoning` apply to this invocation the same way they do for `rho run`. It also checks the [daemon](/daemon#checking-the-daemon) without starting one. Exits with status 1 when any check fails; warnings exit 0. |
-| `rho update [--check [--json] \| --beta \| --stable]` | Update Rho using the detected installation method. `--check` only reports whether an update exists and how it would install. `--beta` and `--stable` switch this machine between [Stable and the 4.0 beta](#stable-and-the-4-0-beta). |
+| `rho update [--check [--json]] [--beta \| --stable]` | Update Rho using the detected installation method. `--check` only reports whether an update exists and how it would install. `--beta` and `--stable` switch this machine between [Stable and the 4.0 beta](#stable-and-the-4-0-beta). |
 | `rho uninstall [--purge] [--dry-run]` | Preview and confirm uninstall; preserve local data unless `--purge` is given. |
 | `rho help [COMMAND]` | Show help for Rho or a subcommand. |
 

@@ -133,22 +133,28 @@ async fn run_update_command(method: InstallMethod, git_ref: &str) -> anyhow::Res
 
 /// Runs `rho update --check`. Unlike `rho update`, which goes on without the
 /// release, a failed lookup is an error: the check has nothing else to report.
-pub(crate) async fn run_check(current_version: &str, format: CheckFormat) -> anyhow::Result<()> {
+pub(crate) async fn run_check(
+    current_version: &str,
+    switch: Option<Releases>,
+    format: CheckFormat,
+) -> anyhow::Result<()> {
     let method = detect_install_method();
-    let update = latest_release(current_version, Target::followed(method))
+    let update = latest_release(current_version, Target::checked(switch, method))
         .await
         .context("could not check the latest rho release")?;
     let check = UpdateCheck::new(update, method, By::RhoUpdate, &Lookups::OfThisProcess)?;
     match format {
         CheckFormat::Json => println!("{}", serde_json::to_string(&check)?),
-        CheckFormat::Text => print_summary(&check),
+        CheckFormat::Text => {
+            println!("{}", following(Target::followed(method).releases()));
+            print_summary(&check);
+        }
     }
     Ok(())
 }
 
 fn print_summary(check: &UpdateCheck) {
     println!("install method: {}", check.method.label());
-    println!("{}", following(check.channel));
     let Some(command) = &check.command else {
         println!(
             "rho is up to date (v{}, latest release v{}).",
