@@ -26,19 +26,13 @@ impl Sessions {
         params: BrowserControlParams,
     ) -> Result<BrowserControlResponse, RpcError> {
         let browser = self.session_browser(&params.session).await?;
-        let viewport = match (params.driver, params.viewport) {
-            (BrowserControlDriver::Agent, Some(_)) => {
-                return Err(RpcError::new(
-                    ErrorCode::InvalidParams,
-                    "a hand-back names no viewport: the agent's tabs render at its own",
-                ))
-            }
-            (BrowserControlDriver::Agent, None) => {
+        let viewport = match params.driver {
+            BrowserControlDriver::Agent => {
                 browser.hand_back();
                 VIEWPORT
             }
-            (BrowserControlDriver::User, asked) => browser
-                .take_over(connection, asked.map(person_viewport))
+            BrowserControlDriver::User { viewport } => browser
+                .take_over(connection, viewport.map(person_viewport))
                 .await
                 .map_err(|refused| answer(&params.session, refused))?,
             _ => {

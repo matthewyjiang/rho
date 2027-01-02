@@ -136,7 +136,7 @@ async fn a_person_drives_from_taking_over_until_their_connection_leaves() {
         .await
         .err()
         .and_then(|error| error.error_code());
-    let take_over = BrowserControlParams::new(id, BrowserControlDriver::User);
+    let take_over = BrowserControlParams::new(id, BrowserControlDriver::User { viewport: None });
     sessions.control_browser(person, take_over).await.unwrap();
     until(
         || told_driver(&session) == Some(wire::BrowserDriver::User),
@@ -186,7 +186,7 @@ async fn a_take_over_that_cannot_give_a_browser_changes_nothing() {
         let refused = sessions
             .control_browser(
                 ConnectionId::new(1),
-                BrowserControlParams::new(id, BrowserControlDriver::User),
+                BrowserControlParams::new(id, BrowserControlDriver::User { viewport: None }),
             )
             .await
             .err()
@@ -249,7 +249,7 @@ async fn a_person_takes_over_whatever_tools_the_agent_has() {
         let taken = sessions
             .control_browser(
                 ConnectionId::new(1),
-                BrowserControlParams::new(id, BrowserControlDriver::User),
+                BrowserControlParams::new(id, BrowserControlDriver::User { viewport: None }),
             )
             .await
             .map(|answer| answer.viewport)
@@ -292,7 +292,7 @@ async fn a_person_drives_the_running_tool_sets_tabs_once_a_newer_one_drops() {
     let taken = sessions
         .control_browser(
             ConnectionId::new(1),
-            BrowserControlParams::new(id, BrowserControlDriver::User),
+            BrowserControlParams::new(id, BrowserControlDriver::User { viewport: None }),
         )
         .await
         .map(|answer| answer.viewport)
@@ -327,12 +327,8 @@ async fn a_persons_size_sizes_the_tabs_clamped_until_the_hand_back() {
     let session = load_browsing(&sessions, &root, browser.clone()).await;
     let id = wire::SessionId::new(session.id.to_string());
     let connection = ConnectionId::new(1);
-    let control = |driver, viewport: Option<BrowserViewport>| {
+    let control = |driver| {
         let params = BrowserControlParams::new(id.clone(), driver);
-        let params = match viewport {
-            Some(viewport) => params.with_viewport(viewport),
-            None => params,
-        };
         let sessions = Arc::clone(&sessions);
         async move {
             sessions
@@ -357,25 +353,18 @@ async fn a_persons_size_sizes_the_tabs_clamped_until_the_hand_back() {
     let fits = || tools.fits.load(Ordering::Relaxed);
 
     let while_agent = resize(600, 900).await;
-    let taken = control(
-        BrowserControlDriver::User,
-        Some(BrowserViewport::new(100, 5000)),
-    )
+    let taken = control(BrowserControlDriver::User {
+        viewport: Some(BrowserViewport::new(100, 5000)),
+    })
     .await;
     let sized_at_take_over = browser.viewport();
     let resized = resize(600, 900).await;
     let sized_at_resize = browser.viewport();
-    let refused_hand_back = control(
-        BrowserControlDriver::Agent,
-        Some(BrowserViewport::new(500, 500)),
-    )
-    .await;
-    let handed_back = control(BrowserControlDriver::Agent, None).await;
+    let handed_back = control(BrowserControlDriver::Agent).await;
     let sized_at_hand_back = browser.viewport();
-    control(
-        BrowserControlDriver::User,
-        Some(BrowserViewport::new(800, 600)),
-    )
+    control(BrowserControlDriver::User {
+        viewport: Some(BrowserViewport::new(800, 600)),
+    })
     .await
     .unwrap();
     sessions.browser_connection_left(connection);
@@ -388,7 +377,6 @@ async fn a_persons_size_sizes_the_tabs_clamped_until_the_hand_back() {
             while_agent,
             (taken, sized_at_take_over),
             (resized, sized_at_resize),
-            refused_hand_back,
             (handed_back, sized_at_hand_back),
             sized_once_left,
         ),
@@ -396,7 +384,6 @@ async fn a_persons_size_sizes_the_tabs_clamped_until_the_hand_back() {
             Err(Some(ErrorCode::NotDriver)),
             (Ok(Some(BrowserViewport::new(320, 4096))), sized(320, 4096)),
             (Ok(BrowserViewport::new(600, 900)), sized(600, 900)),
-            Err(Some(ErrorCode::InvalidParams)),
             (Ok(Some(BrowserViewport::new(1280, 800))), sized(1280, 800)),
             sized(1280, 800),
         )
