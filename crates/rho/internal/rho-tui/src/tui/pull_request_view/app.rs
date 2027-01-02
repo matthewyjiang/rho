@@ -13,9 +13,10 @@ use super::{
     super::{
         background_tasks::{OnCancel, TaskId, UiOutput},
         pull_requests::{Answer, Sent, Subject},
-        App, Entry, PanelOverlay,
+        App, Entry,
     },
     act::{Act, Ended},
+    keys::NAME,
     CommentDrafts, PullRequestView, Scope,
 };
 
@@ -35,11 +36,27 @@ pub(in crate::tui) struct Shown {
 }
 
 impl App {
-    /// Opens `/pr`, linking `args` first when it names a pull request.
+    /// Opens or closes `/pr`, or opens it and links what `args` names.
     pub(in crate::tui) fn execute_pull_request_command(
         &mut self,
         args: &str,
     ) -> anyhow::Result<()> {
+        let text = args.trim();
+        if text.is_empty() {
+            self.toggle_panel(NAME);
+            return Ok(());
+        }
+        let mut view = self.new_pull_request_view();
+        // `12` alone is the repository's #12.
+        let bare = text.bytes().all(|byte| byte.is_ascii_digit());
+        let hash = if bare { "#" } else { "" };
+        view.want(Act::Link(format!("{hash}{text}")));
+        self.open_panel_as(NAME, view);
+        self.refresh_pull_request_view();
+        Ok(())
+    }
+
+    pub(super) fn new_pull_request_view(&mut self) -> PullRequestView {
         let known = &self.pull_requests;
         let mut view = PullRequestView::new(
             known.set().clone(),
@@ -50,49 +67,48 @@ impl App {
         if let Some(detail) = known.detail() {
             view.show_detail(Box::new(detail.clone()));
         }
-        if matches!(self.pull_request_subject(), Some(Subject::Session(_))) {
+        view.of = self.pull_request_subject();
+        if matches!(view.of, Some(Subject::Session(_))) {
             view.scope = Scope::Deciding(/*tree*/ None);
             // One for a list closed since is not all of this one's.
             self.tasks.abort(|id| *id == TaskId::PullRequestList);
             self.owe_daemon_jobs();
         }
-        let text = args.trim();
-        if !text.is_empty() {
-            // `12` alone is the repository's #12.
-            let bare = text.bytes().all(|byte| byte.is_ascii_digit());
-            let hash = if bare { "#" } else { "" };
-            view.want(Act::Link(format!("{hash}{text}")));
+        view
+    }
+
+    /// Starts an open `/pr` over once the terminal follows another session.
+    fn follow_pull_request_subject(&mut self) -> bool {
+        let followed = self.pull_request_subject();
+        let view = self.window.docked::<PullRequestView>();
+        let is_other = view.is_some_and(|view| view.of != followed);
+        // One that ended still shows what it had.
+        if followed.is_none() || !is_other {
+            return false;
         }
-        self.open_panel(PanelOverlay::PullRequest(Box::new(view)));
-        self.set_status_quiet("pull request");
-        self.refresh_pull_request_view();
-        Ok(())
+        let view = self.new_pull_request_view();
+        if let Some(open) = self.pull_request_view_mut() {
+            *open = view;
+        }
+        true
     }
 
     /// Whose the pull request on screen is: the session's it was opened of
     /// over the list, else the followed one's.
     fn pull_request_view_subject(&self) -> Option<Subject> {
-        let opened = match self.window.panel() {
-            Some(PanelOverlay::PullRequest(view)) => view.opened().cloned(),
-            _ => None,
-        };
-        opened
+        let view = self.window.docked::<PullRequestView>();
+        view.and_then(|view| view.opened().cloned())
             .map(Subject::Session)
             .or_else(|| self.pull_request_subject())
     }
 
     pub(super) fn pull_request_view_mut(&mut self) -> Option<&mut PullRequestView> {
-        match self.window.panel_mut() {
-            Some(PanelOverlay::PullRequest(view)) => Some(view),
-            _ => None,
-        }
+        self.window.docked_mut()
     }
 
     /// How long from `now` until an open `/pr` has something to do.
     pub(in crate::tui) fn pull_request_view_due_in(&self, now: Instant) -> Option<Duration> {
-        let Some(PanelOverlay::PullRequest(view)) = self.window.panel() else {
-            return None;
-        };
+        let view = self.window.docked::<PullRequestView>()?;
         let asking = self.tasks.contains(|id| *id == TaskId::PullRequestShow)
             || self.pull_request_view_subject().is_none();
         let looked_at = self.pull_requests.is_looked_at(now);
@@ -104,6 +120,7 @@ impl App {
 
     /// Sends what an open `/pr` wants. Returns whether the screen changed.
     pub(in crate::tui) fn refresh_pull_request_view(&mut self) -> bool {
+        let restarted = self.follow_pull_request_subject();
         let now = Instant::now();
         let looked_at = self.pull_requests.is_looked_at(now);
         // Before the list is read, which may be there only now.
@@ -120,13 +137,13 @@ impl App {
         let Some(view) = self.pull_request_view_mut() else {
             return false;
         };
-        let mut changed = view.tick(now) || decided;
+        let mut changed = view.tick(now) || decided || restarted;
         if followed.is_none() && matches!(view.scope, Scope::Deciding(_)) {
             view.scope = Scope::Own;
             changed = true;
         }
         if subject.is_none() && view.unread.is_none() {
-            view.unread = Some(ENDED.to_owned());
+            view.say_unread(Some(ENDED.to_owned()));
             changed = true;
         }
         if let (None, Some(list)) = (&followed, view.list_mut()) {
@@ -260,7 +277,7 @@ impl App {
             return true;
         };
         if view.shown == asked || asked.is_none() {
-            view.unread = unread;
+            view.say_unread(unread);
         }
         if let Some(detail) = detail {
             view.show_detail(detail);

@@ -108,9 +108,9 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             Ok(())
         }),
         Step::Phase("link"),
-        Step::Key(Key::Esc),
+        Step::Key(Key::Char('q')),
         Step::WaitTextGone {
-            text: "Esc close",
+            text: "all keys",
             timeout: STREAM,
         },
         Step::SubmitText("/pr 15"),
@@ -146,9 +146,9 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "Title of 12",
             timeout: STREAM,
         },
-        Step::Key(Key::Esc),
+        Step::Key(Key::Char('q')),
         Step::WaitTextGone {
-            text: "Esc close",
+            text: "all keys",
             timeout: STREAM,
         },
         Step::ExitCommand,
@@ -198,17 +198,16 @@ pub(super) const LIST: Scenario = Scenario::new(
         },
         // It opened by itself, so keys work after a moment.
         Step::WaitText {
-            text: "Esc back",
+            text: "back to list",
             timeout: STREAM,
         },
         Step::Phase("filter"),
         Step::Key(Key::Esc),
         Step::WaitText {
-            text: "Type to search",
+            text: "/ Filter",
             timeout: STREAM,
         },
-        // On the row of the one it left.
-        Step::AssertText("→ failing   #15"),
+        Step::AssertText("#15 · failing"),
         Step::AssertText("Title of 12"),
         Step::AssertText("Title of 15"),
         Step::TypeText("of 15"),
@@ -219,13 +218,13 @@ pub(super) const LIST: Scenario = Scenario::new(
         Step::Phase("open"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Esc back",
+            text: "back to list",
             timeout: STREAM,
         },
         Step::Phase("unlink_from_each"),
         Step::Key(Key::Char('u')),
         Step::WaitText {
-            text: "Tab session",
+            text: "Tab change session",
             timeout: STREAM,
         },
         Step::Key(Key::Tab),
@@ -248,7 +247,7 @@ pub(super) const LIST: Scenario = Scenario::new(
             text: "Enter unlink",
             timeout: STREAM,
         },
-        Step::AssertTextGone("Tab session"),
+        Step::AssertTextGone("Tab change session"),
         Step::Key(Key::Enter),
         Step::Phase("back_on_the_list"),
         Step::WaitText {
@@ -261,8 +260,9 @@ pub(super) const LIST: Scenario = Scenario::new(
             timeout: STREAM,
         },
         Step::Key(Key::Esc),
+        // Back in the chat.
         Step::WaitTextGone {
-            text: "Type to search",
+            text: "all keys",
             timeout: STREAM,
         },
         Step::ExitCommand,
@@ -304,7 +304,8 @@ pub(super) const FOLDER: Scenario = Scenario::new(
         Step::AssertText("Title of 12"),
         Step::AssertText("team/parcel"),
         Step::AssertText("m merge"),
-        Step::AssertTextGone("u unlink"),
+        // Nothing to unlink, so it asks nothing that would take the next key.
+        Step::Key(Key::Char('u')),
         Step::Phase("merge"),
         Step::Custom(merge),
         Step::Phase("next"),
@@ -319,9 +320,9 @@ pub(super) const FOLDER: Scenario = Scenario::new(
             text: "atlas #15",
             timeout: STREAM,
         },
-        Step::Key(Key::Esc),
+        Step::Key(Key::Char('q')),
         Step::WaitTextGone {
-            text: "Esc close",
+            text: "all keys",
             timeout: STREAM,
         },
         Step::ExitCommand,
@@ -352,7 +353,7 @@ pub(super) const FOLDER_LIST: Scenario = Scenario::new(
         Step::Phase("list"),
         Step::SubmitText("/pr"),
         Step::WaitText {
-            text: "Type to search",
+            text: "/ Filter",
             timeout: STREAM,
         },
         Step::WaitText {
@@ -368,7 +369,7 @@ pub(super) const FOLDER_LIST: Scenario = Scenario::new(
         Step::Phase("open"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Esc back",
+            text: "back to list",
             timeout: STREAM,
         },
         Step::WaitText {
@@ -377,12 +378,13 @@ pub(super) const FOLDER_LIST: Scenario = Scenario::new(
         },
         Step::Key(Key::Esc),
         Step::WaitText {
-            text: "Type to search",
+            text: "/ Filter",
             timeout: STREAM,
         },
         Step::Key(Key::Esc),
+        // Back in the chat.
         Step::WaitTextGone {
-            text: "Type to search",
+            text: "all keys",
             timeout: STREAM,
         },
         Step::ExitCommand,
@@ -417,7 +419,7 @@ fn merge(harness: &mut PtyHarness) -> Result<()> {
         "the forge was asked for {merges:?}"
     );
     // The second Enter did not close the view either.
-    harness.assert_screen_contains("Esc close")
+    harness.assert_screen_contains("all keys")
 }
 
 /// The requests of `kind` the forge took.

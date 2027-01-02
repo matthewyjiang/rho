@@ -182,8 +182,10 @@ impl App {
                 return true;
             }
         }
-        if !self.handle_dock_key(key)
-            && !self.handle_paste_burst_key(key)
+        // First, so the line breaks of a paste that comes as single keys don't
+        // send what a panel's prompt has of it so far.
+        if !self.handle_paste_burst_key(key)
+            && !self.handle_dock_key(key)
             && !self.handle_panel_overlay_key(key, terminal)
         {
             return false;

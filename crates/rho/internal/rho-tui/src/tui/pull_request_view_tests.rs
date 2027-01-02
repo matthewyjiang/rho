@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyCode;
 use pretty_assertions::assert_eq;
 use ratatui::style::Style;
 use rho_protocol::{
@@ -21,10 +21,10 @@ use super::{
     CommentDrafts, PullRequestView, Scope, AT_A_GLANCE,
 };
 use crate::tui::{
-    overlay_panel::PanelBody,
+    panels::tests::{assert_one_meaning_per_key, pressing},
     pull_requests::{Answer, Sent, Subject},
     tests::test_app,
-    PanelOverlay, Theme,
+    Theme,
 };
 
 fn id(number: u32) -> PullRequestId {
@@ -50,6 +50,16 @@ fn link(number: u32) -> LinkedPullRequest {
         PullRequestLinkOrigin::Agent,
         /*linked_at*/ 1,
     )
+}
+
+fn member(session: &str, depth: usize) -> Member {
+    Member {
+        session: SessionId::new(session),
+        title: session.into(),
+        folder: "/w".into(),
+        depth,
+        stream: None,
+    }
 }
 
 fn set(branch: PullRequestSummary, linked: Vec<LinkedPullRequest>) -> SessionPullRequests {
@@ -185,13 +195,6 @@ async fn only_a_set_told_of_since_outdoes_what_an_act_answers() {
 // Owner: pure logic; the PTY fixture's daemon can't fail one read.
 #[test]
 fn lists_the_family_once_the_jobs_can_be_read() {
-    let member = |session: &str, depth| Member {
-        session: SessionId::new(session),
-        title: session.into(),
-        folder: "/w".into(),
-        depth,
-        stream: None,
-    };
     let mut view = PullRequestView::new(
         set(summary(12, "aaaa"), Vec::new()),
         Some(id(12)),
@@ -201,7 +204,7 @@ fn lists_the_family_once_the_jobs_can_be_read() {
     view.scope = Scope::Deciding(/*tree*/ None);
     view.show_tree(Err("the daemon is not connected".into()));
     assert!(view.follows_jobs());
-    assert_eq!(view.footer(/*width*/ 80), "Esc close", "no other key works");
+    let mut view = pressing(view, KeyCode::Enter);
     view.show_tree(Ok(Tree {
         members: vec![member("top", 0), member("child", 1)],
         leads: Vec::new(),
@@ -266,7 +269,7 @@ fn lists_more_than_a_few_once_they_are_known() {
     }
 }
 
-// Covers: the row of numbers has no room at 80 columns for as many as are not
+// Covers: the row of numbers has no room in the panel for as many as are not
 // listed.
 // Owner: pure logic.
 #[test]
@@ -277,7 +280,7 @@ fn the_row_of_numbers_shows_as_many_as_are_not_listed() {
         .collect();
     let numbers: Vec<_> = ids.iter().map(|id| (id, Style::default())).collect();
     for shown in 0..ids.len() {
-        let line = strip_line(&numbers, shown, /*width*/ 69);
+        let line = strip_line(&numbers, shown, /*width*/ 41);
         let text: String = line.spans.iter().map(|span| &*span.content).collect();
         for id in &ids {
             assert!(text.contains(&format!("#{}", id.number)), "{text:?}");
@@ -310,35 +313,6 @@ fn reads_the_next_one_only_while_looked_at() {
     }
 }
 
-// Covers: Enter right after a paste adds a line to the comment instead of
-// sending it, when letters were typed quickly before the paste
-// Owner: paste burst timing, which a PTY cannot hold open
-#[test]
-fn enter_after_a_paste_into_a_comment_is_typed() {
-    let mut detail = PullRequestDetail::new(summary(12, "aaaa"), /*read_at*/ 1);
-    detail.actions = vec![PullRequestActionKind::Comment];
-    let mut view = PullRequestView::new(
-        set(summary(12, "aaaa"), Vec::new()),
-        Some(id(12)),
-        CommentDrafts::default(),
-        /*under_way*/ None,
-    );
-    view.show_detail(Box::new(detail));
-    view.begin_comment();
-    let mut app = test_app();
-    app.open_panel(PanelOverlay::PullRequest(Box::new(view)));
-    let now = Instant::now();
-    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
-    for letter in ['g', 'a', 'p'] {
-        assert!(app.handle_paste_burst_key_at(key(KeyCode::Char(letter)), now));
-    }
-
-    app.apply_external_paste(" and the platform edge");
-
-    let soon = now + Duration::from_millis(50);
-    assert!(!app.handle_paste_burst_key_at(key(KeyCode::Enter), soon));
-}
-
 // Covers: letters typed into a comment act on another pull request, once the
 // one commented on was unlinked meanwhile.
 // Owner: pure logic; the event's moment is not a PTY scenario's to choose.
@@ -356,21 +330,108 @@ fn typing_does_not_act_on_the_pull_request_that_takes_its_place() {
     );
     view.show_detail(Box::new(detail));
     view.show_detail(Box::new(linked));
-    let letter = |letter| KeyEvent::new(KeyCode::Char(letter), KeyModifiers::NONE);
-    let now = Instant::now();
-    view.key(letter('c'), now);
-    assert!(view.is_typing());
+    let mut view = pressing(view, KeyCode::Char('c'));
+    assert!(matches!(view.mode, Mode::Comment { .. }));
 
     view.show_set(set(summary(12, "aaaa"), Vec::new()));
-    view.key(letter('r'), Instant::now());
+    let mut view = pressing(view, KeyCode::Char('r'));
     assert_eq!(
         (view.shown.clone(), view.wanted.take()),
         (Some(id(12)), None)
     );
 
     // Not for good.
-    view.key(letter('r'), Instant::now() + Duration::from_secs(60));
-    assert!(view.wanted.is_some());
+    view.tick(Instant::now() + Duration::from_secs(60));
+    assert!(pressing(view, KeyCode::Char('r')).wanted.is_some());
+}
+
+// Covers: a key does two things in the list, on one pull request, in a comment
+// or in a question, or does what the panel's own keys do.
+// Owner: pull request panel.
+#[test]
+fn each_key_has_one_meaning_in_every_state() {
+    let view = || {
+        let mut detail = PullRequestDetail::new(summary(12, "aaaa"), /*read_at*/ 1);
+        detail.actions = vec![
+            PullRequestActionKind::Merge,
+            PullRequestActionKind::Comment,
+            PullRequestActionKind::Draft,
+        ];
+        detail.merge_methods = vec![
+            PullRequestMergeMethod::Squash,
+            PullRequestMergeMethod::Merge,
+        ];
+        let mut view = PullRequestView::new(
+            set(summary(12, "aaaa"), vec![link(12), link(15)]),
+            Some(id(12)),
+            CommentDrafts::default(),
+            /*under_way*/ None,
+        );
+        view.show_detail(Box::new(detail));
+        view
+    };
+    for asks in [None, Some('m'), Some('c'), Some('u')] {
+        let mut view = view();
+        if let Some(key) = asks {
+            view = pressing(view, KeyCode::Char(key));
+            assert!(!matches!(view.mode, Mode::Browse), "{key}");
+            view.tick(Instant::now() + Duration::from_secs(60));
+        }
+        let view = assert_one_meaning_per_key(view, /*tabs*/ 4);
+        assert!(matches!(pressing(view, KeyCode::Esc).mode, Mode::Browse));
+    }
+
+    let mut view = view();
+    view.scope = Scope::Deciding(/*tree*/ None);
+    let mut view = assert_one_meaning_per_key(view, /*tabs*/ 4);
+    view.show_tree(Ok(Tree {
+        members: vec![member("top", 0), member("child", 1)],
+        leads: Vec::new(),
+    }));
+    view.show_set_of(
+        &SessionId::new("top"),
+        set(summary(12, "aaaa"), vec![link(15)]),
+    );
+    let view = assert_one_meaning_per_key(view, /*tabs*/ 4);
+    assert!(view.list().is_some());
+}
+
+// Covers: the second line of a paste that comes as single keys sends the
+// comment, or Shift+Enter does.
+// Owner: app state; a PTY can't hold the time between two keys.
+#[tokio::test]
+async fn a_comment_takes_more_than_one_line() {
+    use crossterm::event::{KeyEvent, KeyModifiers};
+    let mut detail = PullRequestDetail::new(summary(12, "aaaa"), /*read_at*/ 1);
+    detail.actions = vec![PullRequestActionKind::Comment];
+    let mut view = PullRequestView::new(
+        set(summary(12, "aaaa"), Vec::new()),
+        Some(id(12)),
+        CommentDrafts::default(),
+        /*under_way*/ None,
+    );
+    view.show_detail(Box::new(detail));
+    view.begin_comment();
+    let mut app = test_app();
+    app.open_panel_as("PR", view);
+    let now = Instant::now();
+    let keys = [
+        KeyCode::Char('a'),
+        KeyCode::Char('b'),
+        KeyCode::Enter,
+        KeyCode::Char('c'),
+    ];
+    for key in keys {
+        assert!(app.handle_paste_burst_key_at(KeyEvent::new(key, KeyModifiers::NONE), now));
+    }
+    app.flush_pending_paste_burst();
+    app.handle_dock_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+    app.handle_dock_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+    let view = app.pull_request_view_mut().unwrap();
+    let Mode::Comment { text, .. } = &view.mode else {
+        panic!("sent");
+    };
+    assert_eq!(text.text(), "ab\nc\nd");
 }
 
 // Covers: a narrow terminal hides from the merge question what stands against
@@ -472,10 +533,7 @@ fn asks_for_each_pull_request_where_it_is_checked_out() {
     let mut targets = Vec::new();
     for _ in 0..3 {
         targets.push((view.shown.clone().unwrap().number, view.target()));
-        view.key(
-            KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
-            Instant::now(),
-        );
+        view = pressing(view, KeyCode::Tab);
     }
     let linked = |number| PullRequestTarget::Linked {
         pull_request: link(number).url,

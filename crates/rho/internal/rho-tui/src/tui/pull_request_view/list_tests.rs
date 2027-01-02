@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     BranchLookup, BranchPullRequest, HostPath, LinkedPullRequest, PullRequestId,
@@ -8,7 +7,7 @@ use rho_protocol::{
     PullRequestTrouble, RepoPullRequest, SessionId, SessionPullRequests,
 };
 
-use super::{List, ListKey};
+use super::List;
 use crate::tui::{
     listed_pull_requests::Answered,
     pull_request_view::tree::{Member, Tree},
@@ -64,21 +63,14 @@ fn answer(list: &mut List, sets: Vec<(&str, SessionPullRequests)>) {
     });
 }
 
-fn press(list: &mut List, code: KeyCode) -> ListKey {
-    list.key(KeyEvent::new(code, KeyModifiers::NONE))
-}
-
 /// The pull request `Enter` opens.
 fn opens(list: &mut List) -> Option<u32> {
-    match press(list, KeyCode::Enter) {
-        ListKey::Open(id, _) => Some(id.number),
-        ListKey::Handled | ListKey::Unhandled => None,
-    }
+    list.enter().map(|(id, _)| id.number)
 }
 
 // Covers: Enter on a list nobody moved in opens the one that was on top
 // before a later read put another there; or a row someone went to loses the
-// selection as the order changes, or goes out of sight.
+// selection as the order changes.
 // Owner: pure logic.
 #[test]
 fn selects_the_first_row_until_someone_chooses_another() {
@@ -91,15 +83,13 @@ fn selects_the_first_row_until_someone_chooses_another() {
     );
     answer(&mut list, vec![("child", set(&[(3, Open, Failing)]))]);
     assert_eq!(opens(&mut list), Some(3));
-    assert!(!list.take_moved(), "the first row is where it was");
 
-    press(&mut list, KeyCode::Down);
+    list.step(1);
     answer(
         &mut list,
         vec![("top", set(&[(1, Open, Pending), (2, Open, Failing)]))],
     );
     assert_eq!(opens(&mut list), Some(1));
-    assert!(list.take_moved());
 }
 
 // Covers: going back to the list after `/pr <number>` selects another row
@@ -115,7 +105,7 @@ fn selecting_one_takes_it_out_of_its_fold() {
             &mut list,
             vec![("top", set(&[(1, Open, Passing), (2, state, Passing)]))],
         );
-        press(&mut list, KeyCode::Char(' '));
+        list.type_text(" ");
         list.select(&id(2));
         assert_eq!(opens(&mut list), Some(2), "{state:?}");
     }
@@ -224,17 +214,17 @@ fn a_read_for_one_session_counts_for_all_that_link_it() {
     // Alone, or as an answer for some of the sessions.
     let failing = || set(&[(1, Open, Failing)]);
     list.show_set(&SessionId::new("child"), failing());
-    press(&mut list, KeyCode::Home);
+    list.step(isize::MIN);
     assert_eq!(opens(&mut list), Some(1));
 
     answer(
         &mut list,
         vec![("top", set(&[(1, Open, Pending), (2, Open, Passing)]))],
     );
-    press(&mut list, KeyCode::Home);
+    list.step(isize::MIN);
     assert_eq!(opens(&mut list), Some(2));
     answer(&mut list, vec![("child", failing())]);
-    press(&mut list, KeyCode::Home);
+    list.step(isize::MIN);
     assert_eq!(opens(&mut list), Some(1));
 }
 
@@ -243,11 +233,10 @@ fn a_read_for_one_session_counts_for_all_that_link_it() {
 #[test]
 fn a_long_search_shows_its_end() {
     let mut list = list();
-    list.paste(&"keep typed text out of requests ".repeat(5));
-    list.paste("END");
-    for width in [49, 69, 109] {
-        let lines = list.pinned_lines(width, /*said*/ None);
-        let search = lines.last().unwrap();
+    list.type_text(&"keep typed text out of requests ".repeat(5));
+    list.type_text("END");
+    for width in [42, 76] {
+        let (search, _) = list.filter_line(width);
         assert!(search.width() <= width, "{search}");
         assert!(search.to_string().contains("END"), "{search}");
     }
@@ -266,7 +255,7 @@ fn finds_a_failing_draft_by_either_word() {
             &mut list,
             vec![("top", set(&[(1, Open, Passing), (2, Draft, Failing)]))],
         );
-        list.paste(search);
+        list.type_text(search);
         assert_eq!(list.rows().len(), 1, "{search}");
         assert_eq!(opens(&mut list), Some(expected), "{search}");
     }

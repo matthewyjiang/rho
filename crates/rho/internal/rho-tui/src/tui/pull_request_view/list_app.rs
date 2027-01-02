@@ -11,12 +11,11 @@ use super::{
     super::{
         background_tasks::{TaskId, UiOutput},
         listed_pull_requests::{self, Answered},
-        overlay_panel::{reveal_panel_cursor, terminal_area},
         pull_requests::Subject,
-        App, DefaultTerminal, PanelOverlay,
+        App,
     },
-    list::List,
     tree::Tree,
+    PullRequestView,
 };
 
 /// A finished read for the list of `top`.
@@ -30,10 +29,8 @@ impl App {
     /// Whether an open `/pr` goes by the daemon's jobs: it lists them, or
     /// does not know yet whether to.
     pub(in crate::tui) fn pull_request_list_open(&self) -> bool {
-        match self.window.panel() {
-            Some(PanelOverlay::PullRequest(view)) => view.follows_jobs(),
-            _ => false,
-        }
+        let view = self.window.docked::<PullRequestView>();
+        view.is_some_and(PullRequestView::follows_jobs)
     }
 
     /// Takes the daemon's `jobs` for an open list.
@@ -105,18 +102,6 @@ impl App {
         }
     }
 
-    /// Keeps the selected row in sight when a read moved it, so `Enter` opens
-    /// what one sees. One who scrolled away stays there otherwise.
-    pub(in crate::tui) fn reveal_moved_pull_request(&mut self, terminal: &DefaultTerminal) {
-        let Some(view) = self.pull_request_view_mut() else {
-            return;
-        };
-        let moved = view.list_mut().is_some_and(List::take_moved);
-        if let (true, Some(area)) = (moved, terminal_area(terminal)) {
-            reveal_panel_cursor(view, area);
-        }
-    }
-
     /// Returns whether the screen changed.
     pub(in crate::tui) fn apply_pull_request_list(
         &mut self,
@@ -138,6 +123,7 @@ impl App {
         // The followed session's own is newer: events bring it.
         self.sync_pull_request_view();
         if let Some(view) = self.pull_request_view_mut() {
+            view.text.changed();
             view.open_linked();
         }
         self.refresh_pull_request_view();

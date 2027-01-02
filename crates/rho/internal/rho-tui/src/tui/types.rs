@@ -247,7 +247,6 @@ pub(super) enum PanelOverlay {
     Context(Box<super::context_overlay::ContextOverlay>),
     Spend(Box<super::spend_overlay::SpendOverlay>),
     Triggers(Box<super::triggers_view::TriggersView>),
-    PullRequest(Box<super::pull_request_view::PullRequestView>),
 }
 
 impl ComposerMode {

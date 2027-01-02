@@ -57,6 +57,7 @@ impl<A: Copy> Row<A> {
             KeyCode::PageUp => "PgUp".into(),
             KeyCode::PageDown => "PgDn".into(),
             KeyCode::Delete => "Delete".into(),
+            KeyCode::BackTab => "Shift+Tab".into(),
             other => other.to_string(),
         });
         let label = names.collect::<Vec<_>>().join("/");
@@ -160,6 +161,11 @@ pub(super) trait View: Any + Send {
     }
     fn typing(&self) -> Typing {
         Typing::Nothing
+    }
+    /// Whether the prompt it asks takes several lines. Shift+Enter then adds
+    /// one, and so does a line break in a paste that comes as single keys.
+    fn takes_lines(&self) -> bool {
+        false
     }
     /// A key that no row takes just now.
     fn text(&mut self, _key: KeyEvent) {}
@@ -340,7 +346,8 @@ impl<P: Panel> Docked<P> {
     fn host_rows(&self, tabs: usize) -> impl Iterator<Item = &'static Row<HostAction>> {
         let typing = self.panel.typing();
         HOST.iter().filter(move |row| match row.keys[0].1 {
-            HostAction::Tab(_) => tabs > 1,
+            // Arrows move the caret in a prompt.
+            HostAction::Tab(_) => tabs > 1 && typing != Typing::Everything,
             HostAction::Close => typing == Typing::Nothing,
             HostAction::Chat => true,
             HostAction::Keys => typing != Typing::Everything,
@@ -433,6 +440,11 @@ impl<P: Panel> AnyPanel for Docked<P> {
                 KeyCode::End => scroll.by(isize::MAX),
                 _ => {}
             }
+            return Press::Done(None);
+        }
+        let shift_enter = code == KeyCode::Enter && key.modifiers.contains(KeyModifiers::SHIFT);
+        if shift_enter && self.panel.takes_lines() {
+            self.panel.text(key);
             return Press::Done(None);
         }
         let action = pressed(self.rows(), code)
@@ -605,6 +617,7 @@ impl Default for Panels {
             kinds: vec![
                 super::sessions_view::KIND,
                 super::diff_view::KIND,
+                super::pull_request_view::KIND,
                 super::background_view::KIND,
                 super::todo_view::KIND,
             ],

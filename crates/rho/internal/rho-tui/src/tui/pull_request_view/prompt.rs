@@ -116,19 +116,12 @@ impl Confirm {
         Enter::TooEarly
     }
 
-    /// Goes to the next answer there is, or the one before: a merge method,
-    /// or a session to unlink from.
-    pub(super) fn step(&mut self, by: isize) {
-        fn rotate<T>(choices: &mut [T], by: isize) {
-            if by < 0 {
-                choices.rotate_right(1);
-            } else {
-                choices.rotate_left(1);
-            }
-        }
+    /// Goes to the next answer there is: a merge method, or a session to
+    /// unlink from.
+    pub(super) fn next_choice(&mut self) {
         match &mut self.what {
-            Asked::Merge { methods, .. } => rotate(methods, by),
-            Asked::Unlink(linkers) => rotate(linkers, by),
+            Asked::Merge { methods, .. } => methods.rotate_left(1),
+            Asked::Unlink(linkers) => linkers.rotate_left(1),
         }
     }
 
