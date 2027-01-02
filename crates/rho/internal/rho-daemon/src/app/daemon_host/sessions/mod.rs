@@ -776,7 +776,11 @@ impl Sessions {
             myself: Weak::clone(myself),
             settings,
             subagents,
-            queues: queue::Queues::open(&rho_home.join("daemon"), &jobs, Weak::clone(myself)),
+            queues: queue::Queues::open(
+                &rho_other_agents::paths::daemon_state_dir(rho_home),
+                &jobs,
+                Weak::clone(myself),
+            ),
             jobs,
             loaded: Mutex::default(),
             choices: choices::Transactions::default(),

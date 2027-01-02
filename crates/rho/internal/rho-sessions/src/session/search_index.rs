@@ -846,8 +846,7 @@ impl Transcript {
         );
         // A header without an origin predates them, so its evidence stays in
         // person-facing scopes, like an unreadable one's.
-        let bot = root
-            .parent()
+        let bot = rho_other_agents::paths::home_of(root)
             .and_then(|rho_home| rho_bot::paths::bot_address(&cwd, rho_home));
         let person_facing = serde_json::from_value::<SessionOrigin>(header["origin"].clone())
             .ok()

@@ -22,7 +22,10 @@ use rho_sessions::{config::Config, credential_store, edit_lock::acquire_edit_loc
 const STORE_ERROR: &str = "could not access the daemon's CLIProxyAPI monitoring credential";
 
 fn path() -> anyhow::Result<PathBuf> {
-    Ok(rho_other_agents::paths::rho_dir()?.join("cliproxyapi-monitor"))
+    Ok(rho_other_agents::paths::state_path(
+        &rho_other_agents::paths::rho_dir()?,
+        "cliproxyapi-monitor",
+    ))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

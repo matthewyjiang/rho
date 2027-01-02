@@ -53,7 +53,7 @@ impl GlobalFiles {
     pub(super) fn new(rho_home: &Path) -> Self {
         Self {
             home: rho_other_agents::paths::home_dir(),
-            lock_dir: rho_home.join("locks"),
+            lock_dir: rho_other_agents::paths::state_path(rho_home, "locks"),
             edits: Mutex::new(()),
         }
     }

@@ -514,7 +514,7 @@ pub(crate) fn user_state_path(rho_home: Option<&Path>) -> anyhow::Result<PathBuf
         Some(path) => path.to_path_buf(),
         None => rho_other_agents::paths::rho_dir()?,
     };
-    Ok(root.join("plugins.toml"))
+    Ok(rho_other_agents::paths::state_path(&root, "plugins.toml"))
 }
 
 pub(crate) fn project_state_path(cwd: &Path) -> PathBuf {

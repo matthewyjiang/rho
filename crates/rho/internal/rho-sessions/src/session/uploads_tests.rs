@@ -80,14 +80,26 @@ fn locked_retirement_is_recoverable_at_startup() -> io::Result<()> {
     Ok(())
 }
 
-// Covers: an uncommitted deletion never authorizes startup to destroy files.
+// Covers: an uncommitted deletion authorizes startup to destroy files, or a
+// deleted session's files stay where Rho 4.0 moved them.
 // Owner: durable retirement evidence.
 #[test]
 fn pending_intent_is_not_a_deletion() -> io::Result<()> {
-    let temp = tempfile::tempdir()?;
-    let home = temp.path().canonicalize()?;
+    let [temp, moved] = [tempfile::tempdir()?, tempfile::tempdir()?];
+    let state = moved.path().canonicalize()?.join("state");
+    rho_atomic_file::create_private_dir(&state.join("sessions"))?;
+    drop(ensure(&Dir::home(&state)?, ROOT)?);
+    fs::write(state.join("home.lock"), "")?;
+    for home in [&temp, &moved] {
+        deletes_only_with_evidence(&home.path().canonicalize()?)?;
+    }
+    assert!(!moved.path().join(ROOT).exists());
+    Ok(())
+}
+
+fn deletes_only_with_evidence(home: &Path) -> io::Result<()> {
     let cwd = home.join("work");
-    let store = super::super::session_root_in(&home);
+    let store = super::super::session_root_in(home);
     let session =
         super::super::Session::create_with_id_in_root_for_test(&store, &cwd, "retained").unwrap();
     let resolved = super::super::persistence::ResolvedSession {
@@ -98,23 +110,23 @@ fn pending_intent_is_not_a_deletion() -> io::Result<()> {
     drop(session);
     let owner = Owner::new(&cwd, "retained");
     let batch = Uuid::new_v4().to_string();
-    owner.directory(&home)?.create(&batch)?.file("slot")?;
+    owner.directory(home)?.create(&batch)?.file("slot")?;
     drop(prepare_delete(&store, &resolved).unwrap().unwrap());
     // Take only this workspace offline. The store root also contains the
     // shared index, which Windows cannot rename while its database is open.
     let workspace = super::super::layout::session_dir_in_root(&store, &cwd);
     let offline = home.join("offline");
     fs::rename(&workspace, &offline).expect("move the transcript workspace offline");
-    assert!(reconcile(&home).is_err());
+    assert!(reconcile(home).is_err());
     assert!(!workspace.exists());
-    assert!(owner.path(&home).join(&batch).join("slot").is_file());
+    assert!(owner.path(home).join(&batch).join("slot").is_file());
     fs::rename(&offline, &workspace).expect("restore the transcript workspace");
-    reconcile(&home)?;
-    assert!(owner.path(&home).join(&batch).join("slot").is_file());
+    reconcile(home)?;
+    assert!(owner.path(home).join(&batch).join("slot").is_file());
     drop(prepare_delete(&store, &resolved).unwrap().unwrap());
     fs::remove_file(resolved.path)?;
-    reconcile(&home)?;
-    assert!(!owner.path(&home).exists());
+    reconcile(home)?;
+    assert!(!owner.path(home).exists());
     Ok(())
 }
 

@@ -1,4 +1,7 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 /// Returns the user's home directory using platform-appropriate environment variables.
 pub(crate) fn home_dir() -> Option<PathBuf> {
@@ -43,6 +46,31 @@ fn rho_dir_from_env(mut var: impl FnMut(&str) -> Option<OsString>) -> anyhow::Re
     Ok(home.join(".rho"))
 }
 
+/// Where the Rho home `rho_home` keeps `name`, a file or folder that is Rho's
+/// own: `state/<name>` once Rho 4.0 moved it there, else `<name>`. Ask for it
+/// at each use rather than keep the answer, as another Rho may move it.
+#[doc(hidden)]
+pub fn state_path(rho_home: &Path, name: &str) -> PathBuf {
+    let moved = rho_home.join("state").join(name);
+    if moved.exists() {
+        moved
+    } else {
+        rho_home.join(name)
+    }
+}
+
+/// The Rho home that keeps `folder`, a [`state_path`] of it. The lock tells
+/// `state/` from a home that is itself named `state`.
+#[doc(hidden)]
+pub fn home_of(folder: &Path) -> Option<&Path> {
+    let above = folder.parent()?;
+    if above.join("home.lock").exists() {
+        above.parent()
+    } else {
+        Some(above)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,6 +92,26 @@ mod tests {
             .unwrap(),
             PathBuf::from("/var/lib/rho")
         );
+    }
+
+    // Covers: where Rho 4.0 moved the sessions, `state` passes for the home,
+    // so a bot's session is taken for an ordinary one; or a home that is
+    // named `state` itself is not found.
+    // Owner: pure unit
+    #[test]
+    fn a_home_is_found_from_what_it_keeps() {
+        let temp = tempfile::tempdir().unwrap();
+        let named_state = temp.path().join("state");
+        let moved = temp.path().join("moved");
+        for home in [&named_state, &moved] {
+            std::fs::create_dir_all(home.join("sessions")).unwrap();
+            assert_eq!(home_of(&state_path(home, "sessions")), Some(&**home));
+        }
+
+        std::fs::create_dir(moved.join("state")).unwrap();
+        std::fs::write(moved.join("state/home.lock"), "").unwrap();
+        std::fs::rename(moved.join("sessions"), moved.join("state/sessions")).unwrap();
+        assert_eq!(home_of(&state_path(&moved, "sessions")), Some(&*moved));
     }
 
     #[test]

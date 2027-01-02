@@ -144,11 +144,11 @@ impl LockPath {
             Some(path) => path.to_owned(),
             None => {
                 // The OS keychain is shared even across different RHO_HOME values.
-                crate::paths::home_dir()
+                let home = crate::paths::home_dir()
                     .or_else(std::env::home_dir)
                     .filter(|home| home.is_absolute())
-                    .ok_or(LockError::Unavailable)?
-                    .join(".rho/keychain-renewals")
+                    .ok_or(LockError::Unavailable)?;
+                crate::paths::state_path(&home.join(".rho"), "keychain-renewals")
             }
         };
         let id = hex::encode(Sha256::digest(account.as_bytes()));

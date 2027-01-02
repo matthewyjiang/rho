@@ -137,7 +137,7 @@ impl GuestInstalls {
     ) -> Self {
         Self {
             guest: Arc::new(GuestFolder {
-                path: rho_home.join("guest"),
+                path: rho_other_agents::paths::state_path(rho_home, "guest"),
                 source,
                 loading,
                 turn: Mutex::default(),

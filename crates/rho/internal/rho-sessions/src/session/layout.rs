@@ -212,7 +212,7 @@ pub(super) fn session_root() -> anyhow::Result<PathBuf> {
 
 /// Where the Rho home `rho_home` keeps its sessions.
 pub fn session_root_in(rho_home: &Path) -> PathBuf {
-    rho_home.join("sessions")
+    rho_other_agents::paths::state_path(rho_home, "sessions")
 }
 
 /// The ids of the sessions with a transcript under `session_root`, one that

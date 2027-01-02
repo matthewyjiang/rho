@@ -68,7 +68,7 @@ pub(super) enum Reader {
 
 impl Reader {
     pub fn of(root: &Path, cwd: &Path) -> Self {
-        match root.parent().and_then(|home| bot_address(cwd, home)) {
+        match rho_other_agents::paths::home_of(root).and_then(|home| bot_address(cwd, home)) {
             Some((bot, BotPlace::Chat)) => Self::BotChat(bot),
             Some((_, BotPlace::Channel(_))) | None => Self::Session,
         }

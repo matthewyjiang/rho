@@ -118,7 +118,7 @@ impl ConfigStore {
             })),
             agent_config: Mutex::new(None),
             concurrency,
-            clients: Clients::new(rho_home.join("clients")),
+            clients: Clients::new(rho_home),
         };
         store.refresh_agent_blocking();
         store

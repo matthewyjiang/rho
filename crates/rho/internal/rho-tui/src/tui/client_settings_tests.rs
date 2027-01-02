@@ -30,17 +30,22 @@ fn loads_client_and_local_files() {
 
     let mut keybindings = toml::from_str::<Keybindings>("open_editor = \"ctrl+e\"\n").unwrap();
     keybindings.editing_mode = EditingMode::Vim;
-    assert_eq!(
-        TuiSettings::load(dir.path()).unwrap(),
-        TuiSettings {
-            zen_mode: true,
-            output_streaming: StreamingMode::Paragraph,
-            prompt_history_limit: 0,
-            theme: "dracula".into(),
-            keybindings,
-            ..TuiSettings::default()
-        }
-    );
+    let expected = TuiSettings {
+        zen_mode: true,
+        output_streaming: StreamingMode::Paragraph,
+        prompt_history_limit: 0,
+        theme: "dracula".into(),
+        keybindings,
+        ..TuiSettings::default()
+    };
+    assert_eq!(TuiSettings::load(dir.path()).unwrap(), expected);
+
+    // Rho 4.0 puts both in one file.
+    let [client, local] = ["clients/tui.toml", "tui.toml"]
+        .map(|name| std::fs::read_to_string(dir.path().join(name)).unwrap());
+    std::fs::remove_dir_all(dir.path().join("clients")).unwrap();
+    write(dir.path(), "tui.toml", &format!("{client}{local}"));
+    assert_eq!(TuiSettings::load(dir.path()).unwrap(), expected);
 }
 
 // Covers: the display, update-check and keybinding values of a home rho 2.x

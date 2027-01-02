@@ -9,7 +9,10 @@ use anyhow::Context as _;
 use tracing::Instrument;
 
 use {
-    crate::cli::{AcpArgs, Cli, Command, CredentialStoreCommand, OutputFormat},
+    crate::cli::{
+        AcpArgs, Cli, Command, CredentialStoreCommand, DaemonCommand, McpCommand, OutputFormat,
+        WorkflowCommand,
+    },
     rho_daemon::update,
     rho_herdr::HerdrReporter,
     rho_protocol::SessionPart,
@@ -167,8 +170,33 @@ fn acp_launch(cli: &Cli, args: &AcpArgs) -> anyhow::Result<rho_acp::Launch> {
     })
 }
 
+/// Whether the command runs sessions or a server in this process, not in the
+/// daemon.
+fn writes_home_itself(cli: &Cli) -> bool {
+    matches!(
+        cli.command,
+        Some(
+            Command::Run { .. }
+                | Command::Workflow {
+                    command: WorkflowCommand::Run { .. } | WorkflowCommand::Resume { .. }
+                }
+                | Command::Daemon {
+                    command: Some(DaemonCommand::Serve(_))
+                }
+                | Command::Mcp {
+                    command: McpCommand::Serve(_)
+                }
+        )
+    )
+}
+
 async fn run_startup(cli: Cli) -> anyhow::Result<()> {
     cli_config::validate(&cli)?;
+    // Before anything opens the credential store, which keeps its path.
+    let _home = writes_home_itself(&cli)
+        .then(rho_other_agents::paths::rho_dir)
+        .transpose()?
+        .map(|home| rho_sessions::home_lock::share(&home));
     upgrade_2x_config(&cli)?;
     if let EarlyDispatch::Handled(result) = dispatch_early_command(&cli).await? {
         return result;

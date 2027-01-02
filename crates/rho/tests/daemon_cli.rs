@@ -160,6 +160,8 @@ mod queue_steers;
 #[path = "support/git_repo.rs"]
 mod git_repo;
 
+#[path = "support/daemon_moved_home.rs"]
+mod moved_home;
 #[path = "support/daemon_tool_output.rs"]
 mod tool_output;
 

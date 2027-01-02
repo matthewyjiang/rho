@@ -55,7 +55,7 @@ impl SpecCache {
     pub(crate) fn default_dir() -> Option<PathBuf> {
         rho_other_agents::paths::rho_dir()
             .ok()
-            .map(|rho| rho.join("cache").join("openapi"))
+            .map(|rho| rho_other_agents::paths::state_path(&rho, "cache").join("openapi"))
     }
 
     fn paths(&self, url: &Url) -> (PathBuf, PathBuf) {

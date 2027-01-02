@@ -590,7 +590,7 @@ impl Session {
     ) -> anyhow::Result<CleanupOutcome> {
         delete::cleanup_missing_targets_in_roots(
             &session_root()?,
-            &rho_other_agents::paths::rho_dir()?.join("subagents"),
+            &rho_other_agents::paths::state_path(&rho_other_agents::paths::rho_dir()?, "subagents"),
             targets,
             &options,
         )
@@ -643,7 +643,7 @@ impl Session {
     ) -> anyhow::Result<DeleteOutcome> {
         delete::delete_target_in_roots(
             &session_root()?,
-            &rho_other_agents::paths::rho_dir()?.join("subagents"),
+            &rho_other_agents::paths::state_path(&rho_other_agents::paths::rho_dir()?, "subagents"),
             target,
             &options,
         )
@@ -655,7 +655,7 @@ impl Session {
     ) -> anyhow::Result<BatchDeleteOutcome> {
         delete::delete_targets_in_roots(
             &session_root()?,
-            &rho_other_agents::paths::rho_dir()?.join("subagents"),
+            &rho_other_agents::paths::state_path(&rho_other_agents::paths::rho_dir()?, "subagents"),
             targets,
             &options,
         )

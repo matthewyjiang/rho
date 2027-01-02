@@ -34,7 +34,7 @@ pub(super) struct Pack(HashMap<&'static str, Bytes>);
 
 impl Pack {
     pub(super) async fn load(home: &Path) -> Result<Self, String> {
-        let path = home.join("guest").join(NAME);
+        let path = rho_other_agents::paths::state_path(home, "guest").join(NAME);
         tokio::task::spawn_blocking(move || {
             Self::read(&path).map_err(|e| {
                 format!(

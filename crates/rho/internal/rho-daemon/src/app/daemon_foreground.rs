@@ -94,6 +94,12 @@ pub async fn run_foreground(
         Some(handoff) => daemon::take_handoff(paths, handoff)
             .context("could not take over the restarted daemon's lock and socket")?,
     };
+    // Another Rho's daemon can have moved it before this one had the lock.
+    anyhow::ensure!(
+        rho_other_agents::paths::daemon_state_dir(&paths.home) == paths.state_dir,
+        "another rho daemon moved {}; start this one again",
+        paths.state_dir.display()
+    );
     let Handed {
         lock,
         socket: inherited,

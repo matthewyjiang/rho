@@ -14,7 +14,7 @@ use super::{SessionMark, SessionOrigin, SessionSummary};
 /// is gone, is listed as done, so that a person finds it to read or delete. The bot's record tells them
 /// apart at each listing, so no save can leave one out.
 pub(super) fn keep(session_root: &Path, sessions: &mut Vec<SessionSummary>) {
-    let rho_home = session_root.parent().unwrap_or(session_root);
+    let rho_home = rho_other_agents::paths::home_of(session_root).unwrap_or(session_root);
     // Read after the list, so a session that just began is in it.
     let mut bots = BTreeMap::new();
     sessions.retain_mut(|session| {

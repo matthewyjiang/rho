@@ -15,7 +15,7 @@ pub(super) struct SessionSubagentsDir {
 
 impl SessionSubagentsDir {
     pub(super) fn parse(rho_root: &Path, path: &Path) -> anyhow::Result<Self> {
-        let sessions_root = rho_root.join("sessions");
+        let sessions_root = rho_other_agents::paths::state_path(rho_root, "sessions");
         let relative = path.strip_prefix(&sessions_root).map_err(|_| {
             anyhow::anyhow!(
                 "session delegated run directory is outside {}",
@@ -76,7 +76,7 @@ pub(super) fn validate_run_directory(rho_root: &Path, id: &str, path: &Path) -> 
         path.display()
     );
 
-    let global_root = rho_root.join("subagents");
+    let global_root = rho_other_agents::paths::state_path(rho_root, "subagents");
     if path.parent() == Some(global_root.as_path()) && is_trusted_directory(&global_root) {
         return Ok(());
     }
@@ -97,7 +97,7 @@ pub(super) fn validate_run_directory(rho_root: &Path, id: &str, path: &Path) -> 
 }
 
 pub(super) fn scan_session_directories(rho_root: &Path, id: &str) -> anyhow::Result<Vec<PathBuf>> {
-    let sessions_root = rho_root.join("sessions");
+    let sessions_root = rho_other_agents::paths::state_path(rho_root, "sessions");
     let mut matches = Vec::new();
     if !is_trusted_directory(&sessions_root) {
         return Ok(matches);
