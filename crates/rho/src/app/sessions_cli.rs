@@ -17,7 +17,7 @@ use super::confirm;
 use crate::cli::{ExportFormat, SessionsCommand};
 use rho_daemon_link::daemon::ConnectAs;
 use rho_daemon_link::daemon_connect::{self, Reach};
-use rho_other_agents::presentation::format_updated_ago;
+use rho_other_agents::presentation::age::Age;
 use rho_sessions::{
     presentation::label::short_id,
     session::{is_cross_project, DeleteOptions, Session, SessionSummary},
@@ -146,7 +146,7 @@ fn print_session_list(
         .max(8);
     let updated_width = sessions
         .iter()
-        .map(|session| format_updated_ago(session.updated_at, now).len())
+        .map(|session| Age::since(session.updated_at, now).short().len())
         .max()
         .unwrap_or(8)
         .max(8);
@@ -157,7 +157,7 @@ fn print_session_list(
             .as_deref()
             .map(one_line)
             .unwrap_or_else(|| "(untitled)".into());
-        let updated = format_updated_ago(session.updated_at, now);
+        let updated = Age::since(session.updated_at, now).short();
         if all_projects {
             println!(
                 "{:<id_width$}  {:<updated_width$}  {}  {}",

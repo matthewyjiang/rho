@@ -472,7 +472,7 @@ fn nanos_to_seconds(nanos: u64) -> i64 {
 pub fn format_age_since(at_unix: i64, now_unix: i64) -> Option<String> {
     let at = u64::try_from(at_unix).ok().filter(|at| *at > 0)?;
     let now = u64::try_from(now_unix).unwrap_or(0);
-    Some(crate::presentation::format_updated_ago(at, now))
+    Some(crate::presentation::age::Age::since(at, now).short())
 }
 
 /// Collects stream rate-limit windows and flushes them to the Claude cache.

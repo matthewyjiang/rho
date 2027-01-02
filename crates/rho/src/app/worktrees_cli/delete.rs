@@ -19,6 +19,7 @@ use rho_protocol::{
 use super::{super::confirm, human_bytes};
 use rho_daemon_link::daemon::ConnectAs;
 use rho_daemon_link::daemon_connect::{self, Reach};
+use rho_other_agents::presentation::age::Age;
 
 /// A folder that can be deleted, and what the person is told of it.
 struct Picked {
@@ -266,7 +267,9 @@ fn describe(
     let mut text = String::new();
     for (Picked { folder, loss, .. }, size) in picked.iter().zip(sizes) {
         let title = folder.session.as_ref().and_then(|id| titles.get(id));
-        let used = folder.used_at.map(|at| used(at, now));
+        let used = folder
+            .used_at
+            .map(|at| format!("used {}", Age::since(at, now).long()));
         let heading: Vec<String> = title
             .map(|title| shown(title))
             .into_iter()
@@ -382,17 +385,6 @@ fn worktree_effects(head: Option<&WorktreeHead>, loss: &WorktreeLoss) -> (String
 pub(super) fn counted(count: u64, what: &str) -> String {
     let plural = if count == 1 { "" } else { "s" };
     format!("{count} {what}{plural}")
-}
-
-fn used(at: u64, now: u64) -> String {
-    let past = now.saturating_sub(at);
-    let (count, unit) = match past {
-        0..60 => return "used just now".to_owned(),
-        60..3600 => (past / 60, "minute"),
-        3600..86_400 => (past / 3600, "hour"),
-        _ => (past / 86_400, "day"),
-    };
-    format!("used {} ago", counted(count, unit))
 }
 
 /// Why a folder can't be deleted.

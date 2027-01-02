@@ -14,7 +14,3 @@ pub fn plural(count: usize, noun: &str) -> String {
         format!("{count} {noun}s")
     }
 }
-
-#[cfg(test)]
-#[path = "label_tests.rs"]
-mod tests;

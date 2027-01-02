@@ -1,7 +1,7 @@
 //! Machine and permission labels shared by both frontends.
 use crate::version::this_rho_is_older_than;
 use chrono::{DateTime, FixedOffset};
-use rho_other_agents::paths::shown_folder;
+use rho_other_agents::{paths::shown_folder, presentation::age::Age};
 use rho_protocol::{AwayReason, LinkGrant, LinkState, LinkedMachine, PermissionMode};
 use std::path::{Path, PathBuf};
 
@@ -45,17 +45,9 @@ impl Clock {
         }
     }
 
-    /// How long before now `secs` was: `3 days ago`.
-    pub fn ago(&self, secs: u64) -> String {
-        let past = self.now.saturating_sub(secs);
-        let (count, unit) = match past {
-            0..60 => return "just now".to_owned(),
-            60..3600 => (past / 60, "minute"),
-            3600..86_400 => (past / 3600, "hour"),
-            _ => (past / 86_400, "day"),
-        };
-        let plural = if count == 1 { "" } else { "s" };
-        format!("{count} {unit}{plural} ago")
+    /// How long before now the unix second `at` was: `3 days ago`.
+    pub fn ago(&self, at: u64) -> String {
+        Age::since(at, self.now).long()
     }
 }
 
