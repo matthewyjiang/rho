@@ -46,12 +46,10 @@ async fn a_client_that_connects_while_the_config_is_saved_gets_its_mode() {
     assert!(listens, "the daemon listens while it waits for its config");
     let session = sandbox.new_session(&client).await;
     let attached = client
-        .request::<SessionAttach>(&SessionAttachParams {
+        .request::<SessionAttach>(&SessionAttachParams::new(
             session,
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     assert_eq!(

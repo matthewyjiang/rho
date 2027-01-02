@@ -3,8 +3,8 @@ use std::{path::PathBuf, sync::Arc};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     BotLevel, ClientEnvironment, ContentBlock, InputAnswer, PromptAuthor, SessionAnswerParams,
-    SessionAttachParams, SessionAttachQuery, SessionId, SessionNewParams, SessionPromptParams,
-    SessionPromptQuery, SessionSetup,
+    SessionAttachParams, SessionId, SessionNewParams, SessionPromptParams, SessionPromptQuery,
+    SessionSetup,
 };
 
 use super::*;
@@ -191,12 +191,7 @@ async fn a_turn_a_restart_cut_off_goes_on_once_the_hook_is_right() {
     };
     let Asking { sessions, chat, .. } = &asking;
     sessions.resume_after_restart(vec![chat.id.clone()]);
-    let attach = SessionAttachQuery::from(SessionAttachParams {
-        session: session_to_wire(chat.id.clone()),
-        environment: Default::default(),
-        setup: Default::default(),
-        after: None,
-    });
+    let attach = SessionAttachParams::new(session_to_wire(chat.id.clone()), Default::default());
     let _follows = Box::pin(sessions.attach(attach)).await.unwrap();
     assert!(!asking.has_turn());
     std::fs::remove_file(&asking.hooks).unwrap();
@@ -286,12 +281,7 @@ async fn only_a_person_starts_a_turn_in_a_chat_that_misses_a_blocking_hook() {
     assert!(!asking.has_turn());
 
     sessions.resume_after_restart(vec![chat.id.clone()]);
-    let attach = SessionAttachQuery::from(SessionAttachParams {
-        session: id,
-        environment: Default::default(),
-        setup: Default::default(),
-        after: None,
-    });
+    let attach = SessionAttachParams::new(id, Default::default());
     Box::pin(sessions.attach(attach)).await.unwrap();
     assert!(sessions.restart_resumes.waits(&chat.id) && !asking.has_turn());
 

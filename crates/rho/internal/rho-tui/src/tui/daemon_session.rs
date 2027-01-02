@@ -46,9 +46,8 @@ use std::{
 
 use anyhow::Context;
 use rho_protocol::{
-    display::NotificationSubject, methods::SessionAttachQueried, ClientEnvironment, DetachReason,
-    SessionAttachAnswer, SessionAttachParams, SessionAttachQuery, SessionId, SessionNewParams,
-    SessionOptions,
+    display::NotificationSubject, methods::SessionAttach, ClientEnvironment, DetachReason,
+    SessionAttachParams, SessionAttachResponse, SessionId, SessionNewParams, SessionOptions,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -626,7 +625,7 @@ impl DaemonSession {
                         // A lost connection never sends prompts or answers on
                         // a new unseen attachment.
                         let link = daemon.current().await.context(LOST)?;
-                        let answer = ask_on::<SessionAttachQueried>(&link, &params).await?;
+                        let answer = ask_on::<SessionAttach>(&link, &params).await?;
                         Ok(Reattached {
                             answer,
                             relinked: None,
@@ -732,13 +731,12 @@ impl DaemonSession {
 
 /// The params that attach `attachment` again after its cursor, with
 /// `launch`'s setup.
-fn reattach_params(attachment: &Attachment, launch: &DaemonLaunch) -> SessionAttachQuery {
-    launch.attach_query(SessionAttachParams {
-        session: attachment.id.clone(),
-        after: attachment.position.cursor().cloned(),
-        environment: ClientEnvironment::of_this_process(),
-        setup: launch.setup.clone(),
-    })
+fn reattach_params(attachment: &Attachment, launch: &DaemonLaunch) -> SessionAttachParams {
+    launch.attach_query(
+        SessionAttachParams::new(attachment.id.clone(), ClientEnvironment::of_this_process())
+            .with_after(attachment.position.cursor().cloned())
+            .with_setup(launch.setup.clone()),
+    )
 }
 
 /// What the followed session's attachment brought next.
@@ -790,10 +788,10 @@ async fn next_request_view(requests: &mut Option<DaemonRequests>) -> Option<Daem
 /// session runs without.
 fn begin_replay(
     events: &mut DaemonEvents,
-    answer: &SessionAttachAnswer,
+    answer: &SessionAttachResponse,
     launch: Option<LaunchSwitch>,
 ) -> Vec<DaemonView> {
-    let response = &answer.response;
+    let response = answer;
     let mut views = vec![events.replay(response.replay)];
     events.missing_hooks = answer.missing.clone();
     if response.replay == rho_protocol::Replay::Reset {

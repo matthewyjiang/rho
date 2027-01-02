@@ -45,7 +45,7 @@
 //! transcript holds no cursor past 0 and resets again.
 //!
 //! Each event goes out with when it happened
-//! ([`wire::SessionEventEnvelope::at`]): a live event when the feed takes
+//! ([`wire::SessionEventParams::at`]): a live event when the feed takes
 //! it, which the buffer keeps for a tail, and a saved one when its row was
 //! saved. The state a reset replays ahead of the transcript, and the
 //! activity an attach's replay ends with, carry none.
@@ -243,7 +243,7 @@ pub(super) fn attach_response(
     workspace: &Path,
     attached: Attached,
     missing: Vec<wire::MissingHook>,
-) -> (wire::SessionAttachAnswer, Subscription) {
+) -> (wire::SessionAttachResponse, Subscription) {
     let Attached {
         stream,
         from,
@@ -258,22 +258,21 @@ pub(super) fn attach_response(
         queue,
         subscription,
     } = attached;
-    let response = wire::SessionAttachResponse {
+    let mut answer = wire::SessionAttachResponse::new(
         stream,
-        workspace: workspace.to_path_buf(),
-        replay: from.replay(),
+        workspace.to_path_buf(),
+        from.replay(),
         replay_events,
-        state: job,
-        turn,
-        // Far below `u64::MAX` milliseconds.
-        turn_elapsed_ms: turn_elapsed
-            .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)),
-        inputs,
-        title,
+        job,
         options,
-        background,
-    };
-    let mut answer = wire::SessionAttachAnswer::new(response);
+    );
+    answer.turn = turn;
+    // Far below `u64::MAX` milliseconds.
+    answer.turn_elapsed_ms =
+        turn_elapsed.map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX));
+    answer.inputs = inputs;
+    answer.title = title;
+    answer.background = background;
     from.answer(&mut answer);
     if !queue.messages.is_empty() {
         answer = answer.with_queue(queue);

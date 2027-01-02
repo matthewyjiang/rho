@@ -6,8 +6,8 @@ use crate::tui::daemon_failure::{ask_on, reach, reach_running};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use rho_protocol::{
-    methods::SessionAttachQueried, ClientEnvironment, ErrorCode, ModelOptions, ModelRef,
-    SessionAttachAnswer, SessionAttachQuery, SessionChange, SessionId, SessionNewParams,
+    methods::SessionAttach, ClientEnvironment, ErrorCode, ModelOptions, ModelRef,
+    SessionAttachParams, SessionAttachResponse, SessionChange, SessionId, SessionNewParams,
     SessionOptions, SetupModel,
 };
 use rho_sdk::CancellationToken;
@@ -37,7 +37,7 @@ pub(super) type Reattach = Pin<Box<dyn Future<Output = anyhow::Result<Reattached
 
 /// What a reattach came back with.
 pub(super) struct Reattached {
-    pub(super) answer: SessionAttachAnswer,
+    pub(super) answer: SessionAttachResponse,
     /// After the daemon restarted: where the session attached again.
     pub(super) relinked: Option<Relinked>,
 }
@@ -83,7 +83,7 @@ pub(super) fn refused(error: &anyhow::Error) -> bool {
 pub(super) struct Relink {
     pub(super) daemon: Arc<Daemon>,
     /// The attach, after the session's cursor.
-    pub(super) params: SessionAttachQuery,
+    pub(super) params: SessionAttachParams,
     /// What opened the session, when it had saved nothing yet, and
     /// the options it ran with, which a new session in its place takes.
     pub(super) opened: Option<(SessionNewParams, Option<SessionOptions>)>,
@@ -172,11 +172,11 @@ impl Relink {
             params,
             opened,
         } = self;
-        let id = &params.params.session;
+        let id = &params.session;
         let routed = daemon.route_channel(id);
         let settings_changes = route_settings(daemon);
         let settings = load_settings(&link).await;
-        match ask_on::<SessionAttachQueried>(&link, params).await {
+        match ask_on::<SessionAttach>(&link, params).await {
             Ok(answer) => Ok(Reattached {
                 answer,
                 relinked: Some(Relinked {
@@ -227,9 +227,9 @@ impl Relink {
                     let lost_model = lost_model(&refused, &created.options.model);
                     let routed = daemon.route_channel(&session);
                     let mut attach = params.clone();
-                    attach.params.session = session.clone();
+                    attach.session = session.clone();
                     attach.params.after = None;
-                    let answer = ask_on::<SessionAttachQueried>(&link, &attach).await?;
+                    let answer = ask_on::<SessionAttach>(&link, &attach).await?;
                     Ok(Reattached {
                         answer,
                         relinked: Some(Relinked {

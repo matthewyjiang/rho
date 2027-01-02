@@ -50,12 +50,10 @@ async fn follow(
 ) -> Result<(Client, Notifications, SessionAttachResponse), Option<ErrorCode>> {
     let (client, notifications) = sandbox.connect_following().await;
     let attached = client
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .map_err(rpc_code)?;
     Ok((client, notifications, attached))

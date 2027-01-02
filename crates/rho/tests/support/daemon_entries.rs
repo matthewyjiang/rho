@@ -6,10 +6,9 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionAttachQueried, SessionHistory, SessionObserveQueried},
-    Cursor, DaemonNotification, EntryId, Notifications, ReplayWindow, SessionAttachAnswer,
-    SessionAttachParams, SessionAttachQuery, SessionEvent, SessionHistoryParams, SessionId,
-    SessionObserveParams, SessionObserveQuery,
+    methods::{SessionAttach, SessionHistory, SessionObserve},
+    Cursor, DaemonNotification, EntryId, Notifications, ReplayWindow, SessionAttachParams,
+    SessionAttachResponse, SessionEvent, SessionHistoryParams, SessionId, SessionObserveParams,
 };
 
 use super::sessions::{settled_job, Sandbox, DEADLINE};
@@ -28,8 +27,8 @@ async fn replayed(notifications: &mut Notifications, count: u64) -> Vec<Kept> {
             .await
             .expect("the daemon sends the replay")
             .expect("the connection stays open");
-        if let DaemonNotification::SessionEventEnvelope(envelope) = notification {
-            events.push((envelope.params.event, envelope.after_entry));
+        if let DaemonNotification::SessionEvent(envelope) = notification {
+            events.push((envelope.event, envelope.after_entry));
         }
     }
     events
@@ -57,25 +56,20 @@ fn conversation(events: &[Kept]) -> Vec<Kept> {
 }
 
 /// Attaches to `session` with `query`'s cursors; the answer and the replay.
-async fn attach(sandbox: &Sandbox, query: SessionAttachQuery) -> (SessionAttachAnswer, Vec<Kept>) {
+async fn attach(
+    sandbox: &Sandbox,
+    query: SessionAttachParams,
+) -> (SessionAttachResponse, Vec<Kept>) {
     let (client, notifications) = sandbox.connect_following().await;
-    let mut notifications = notifications.with_session_event_envelopes();
-    let answer = client
-        .request::<SessionAttachQueried>(&query)
-        .await
-        .unwrap();
-    let events = replayed(&mut notifications, answer.response.replay_events).await;
+    let mut notifications = notifications;
+    let answer = client.request::<SessionAttach>(&query).await.unwrap();
+    let events = replayed(&mut notifications, answer.replay_events).await;
     (answer, events)
 }
 
 impl Sandbox {
-    fn attach_query(&self, session: &SessionId, after: Option<Cursor>) -> SessionAttachQuery {
-        SessionAttachQuery::new(SessionAttachParams {
-            session: session.clone(),
-            after,
-            environment: self.client_environment(),
-            setup: Default::default(),
-        })
+    fn attach_query(&self, session: &SessionId, after: Option<Cursor>) -> SessionAttachParams {
+        SessionAttachParams::new(session.clone(), self.client_environment()).with_after(after)
     }
 
     /// Stops the daemon and starts another, which has loaded nothing.
@@ -121,7 +115,7 @@ async fn a_restarted_daemon_resumes_windows_and_pages_by_entry() {
         .clone()
         .expect("the second prompt's message is stamped");
     let stale = Cursor {
-        stream: whole.response.stream,
+        stream: whole.stream,
         seq: rho_protocol::Seq(1),
     };
 
@@ -136,17 +130,10 @@ async fn a_restarted_daemon_resumes_windows_and_pages_by_entry() {
 
     sandbox.restart_daemon().await;
     let (client, notifications) = sandbox.connect_following().await;
-    let mut notifications = notifications.with_session_event_envelopes();
-    let query = SessionObserveQuery::new(SessionObserveParams {
-        session: session.clone(),
-        after: None,
-    })
-    .with_window(ReplayWindow::new(1));
-    let windowed = client
-        .request::<SessionObserveQueried>(&query)
-        .await
-        .unwrap();
-    let window = replayed(&mut notifications, windowed.response.replay_events).await;
+    let mut notifications = notifications;
+    let query = SessionObserveParams::new(session.clone()).with_window(ReplayWindow::new(1));
+    let windowed = client.request::<SessionObserve>(&query).await.unwrap();
+    let window = replayed(&mut notifications, windowed.replay_events).await;
     let mut pages = vec![conversation(&window)];
     let mut through = windowed.earlier.clone();
     // A page holds at least one entry, so the pages end within this many.

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use rho_protocol::{RpcError, SessionAttachAnswer, SessionAttachQuery, Subscription, Surfaces};
+use rho_protocol::{RpcError, SessionAttachParams, SessionAttachResponse, Subscription, Surfaces};
 
 use super::{
     attach_response,
@@ -24,18 +24,21 @@ impl Sessions {
     /// if the restart that ran this daemon interrupted it.
     pub(in crate::app::daemon_host) async fn attach(
         &self,
-        query: SessionAttachQuery,
-    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
+        params: SessionAttachParams,
+    ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
         self.refuse_when_stopping()?;
-        let SessionAttachQuery {
-            params,
+        let SessionAttachParams {
+            session,
+            after,
+            environment,
+            setup: asked,
             after_entry,
             known_surfaces,
             window,
             defer_tool_output,
             unattended,
             ..
-        } = query;
+        } = params;
         // Taken under the turn lock a prompt starts its turn under, so an
         // attach never sees the last turn's end once the job list says the
         // next turn runs, and the idle unload never takes a session a client
@@ -43,18 +46,17 @@ impl Sessions {
         // Applied only if this attach reopens the session: one the daemon
         // has loaded keeps the environment and setup it opened with.
         // Its grant is its environment's: an attach names none.
-        let draws = params.setup.surfaces;
+        let draws = asked.surfaces;
         // Applied to a loaded session too, from its next turn.
-        let prompt = params
-            .setup
+        let prompt = asked
             .system_prompt
             .as_ref()
             .map(setup::host_prompt)
             .transpose()?;
         let mut with = OpenWith::under(
-            grant::asked(/*named*/ None, &params.environment)?,
-            &params.environment,
-            params.setup,
+            grant::asked(/*named*/ None, &environment)?,
+            &environment,
+            asked,
         )?;
         if unattended {
             with = with.watched_like(None);
@@ -62,40 +64,35 @@ impl Sessions {
         // A turn the restart interrupted continues first, so the client
         // attaches to the turn that continues it.
         let (session, (resumed, attached)) = self
-            .enter_session(
-                &params.session,
-                &with,
-                FirstTurn::Daemon,
-                |session, turn| {
-                    let resumed = self.resume_interrupted(session, turn);
-                    // Read from every attach, not only one that opens the
-                    // session: a `ui` call waits for the user only while a
-                    // client that draws surfaces follows the session.
-                    let viewer = match draws {
-                        Surfaces::Unsupported => None,
-                        Surfaces::Drawn => session
-                            .background
-                            .surfaces()
-                            .map(|surfaces| surfaces.viewer()),
-                    };
-                    let attached = session.feed.attach_viewer(
-                        ResumeFrom {
-                            after: params.after.as_ref(),
-                            entry: after_entry.as_ref(),
-                            known_surfaces: known_surfaces.as_ref(),
-                            window,
-                            deferral: defer_tool_output,
-                        },
-                        viewer,
-                    );
-                    // No client follows it once the daemon stops: the next
-                    // one tells.
-                    if !unattended && session.feed.followed() {
-                        self.queues.tell_set_aside(session);
-                    }
-                    Ok((resumed, attached))
-                },
-            )
+            .enter_session(&session, &with, FirstTurn::Daemon, |session, turn| {
+                let resumed = self.resume_interrupted(session, turn);
+                // Read from every attach, not only one that opens the
+                // session: a `ui` call waits for the user only while a
+                // client that draws surfaces follows the session.
+                let viewer = match draws {
+                    Surfaces::Unsupported => None,
+                    Surfaces::Drawn => session
+                        .background
+                        .surfaces()
+                        .map(|surfaces| surfaces.viewer()),
+                };
+                let attached = session.feed.attach_viewer(
+                    ResumeFrom {
+                        after: after.as_ref(),
+                        entry: after_entry.as_ref(),
+                        known_surfaces: known_surfaces.as_ref(),
+                        window,
+                        deferral: defer_tool_output,
+                    },
+                    viewer,
+                );
+                // No client follows it once the daemon stops: the next
+                // one tells.
+                if !unattended && session.feed.followed() {
+                    self.queues.tell_set_aside(session);
+                }
+                Ok((resumed, attached))
+            })
             .await?;
         self.pull_request_service().opened(&session.id, unix_ms());
         if let Some(prompt) = prompt {
@@ -124,7 +121,7 @@ impl LoadedSession {
     pub(super) fn attach_response(
         &self,
         attached: Attached,
-    ) -> (SessionAttachAnswer, Subscription) {
+    ) -> (SessionAttachResponse, Subscription) {
         let missing = self.environment.watch().reported();
         attach_response(&self.workspace, attached, missing)
     }

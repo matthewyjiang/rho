@@ -170,12 +170,10 @@ async fn a_change_reaches_attached_clients_and_the_next_turn() {
     assert!(!agents.is_empty(), "the menu lists the workspace's agents");
     let (watcher, mut notifications) = sandbox.connect_following().await;
     let attached = watcher
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     assert_eq!(attached.options, before);
@@ -373,12 +371,10 @@ async fn a_change_sent_during_a_turn_applies_at_its_end_before_the_next_turn() {
     let session = sandbox.new_session(&client).await;
     let (watcher, mut notifications) = sandbox.connect_following().await;
     let before = watcher
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap()
         .options;
@@ -469,12 +465,7 @@ async fn a_change_outlasts_the_idle_unload() {
     let session = sandbox.new_session(&client).await;
     // Followed, so the unload keeps the session until the changes applied.
     let (watcher, _) = sandbox.connect_following().await;
-    let attach = SessionAttachParams {
-        session: session.clone(),
-        after: None,
-        environment: sandbox.client_environment(),
-        setup: SessionSetup::default(),
-    };
+    let attach = SessionAttachParams::new(session.clone(), sandbox.client_environment());
     watcher.request::<SessionAttach>(&attach).await.unwrap();
     // Saved, so the unload has a file to reopen.
     sandbox.prompt(&client, &session).await.unwrap();

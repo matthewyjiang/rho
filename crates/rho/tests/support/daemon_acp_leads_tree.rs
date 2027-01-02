@@ -72,12 +72,10 @@ async fn a_claude_tree_reports_up_rereads_after_a_compaction_and_survives_a_rest
     assert!(restarted.success(), "{}", stage.log());
     let client = stage.sandbox.connect().await;
     client
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: lead.clone(),
-            after: None,
-            environment: stage.environment.clone(),
-            setup: taking_turns(),
-        })
+        .request::<SessionAttach>(
+            &SessionAttachParams::new(lead.clone(), stage.environment.clone())
+                .with_setup(taking_turns()),
+        )
         .await
         .unwrap_or_else(|error| panic!("the lead reopens: {error}\n{}", stage.log()));
     stage.script(3, vec![prompts(&orchestrator, "Carry on."), end()]);

@@ -4,10 +4,10 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionAttachQueried, SessionToolOutput},
+    methods::{SessionAttach, SessionToolOutput},
     Client, ClientError, DaemonNotification, DeferredKind, ErrorCode, Notifications,
-    SessionAttachParams, SessionAttachQuery, SessionEvent, SessionId, SessionToolOutputParams,
-    ToolContent, ToolOutputDeferral, ToolOutputGone, ToolOutputRef, ToolStatus,
+    SessionAttachParams, SessionEvent, SessionId, SessionToolOutputParams, ToolContent,
+    ToolOutputDeferral, ToolOutputGone, ToolOutputRef, ToolStatus,
 };
 use serde_json::json;
 
@@ -37,20 +37,12 @@ async fn follow(
     deferral: Option<ToolOutputDeferral>,
 ) -> (Client, Notifications, u64) {
     let (client, notifications) = sandbox.connect_following().await;
-    let mut query = SessionAttachQuery::new(SessionAttachParams {
-        session: session.clone(),
-        after: None,
-        environment: sandbox.client_environment(),
-        setup: Default::default(),
-    });
+    let mut query = SessionAttachParams::new(session.clone(), sandbox.client_environment());
     if let Some(deferral) = deferral {
         query = query.with_defer_tool_output(deferral);
     }
-    let answer = client
-        .request::<SessionAttachQueried>(&query)
-        .await
-        .unwrap();
-    (client, notifications, answer.response.replay_events)
+    let answer = client.request::<SessionAttach>(&query).await.unwrap();
+    (client, notifications, answer.replay_events)
 }
 
 /// The refs of the deferred items in the `count` events `notifications`

@@ -282,12 +282,10 @@ impl Attacher for Daemon {
         Box::pin(async move {
             let link = self.link().await.map_err(daemon::unreachable)?;
             refuse_unapplied_system_prompt(&link, setup)?;
-            let params = SessionAttachParams {
-                session: session.clone(),
-                after: after.cloned(),
-                environment: ClientEnvironment::of_this_process(),
-                setup: setup.clone(),
-            };
+            let params =
+                SessionAttachParams::new(session.clone(), ClientEnvironment::of_this_process())
+                    .with_after(after.cloned())
+                    .with_setup(setup.clone());
             link.request::<SessionAttach>(&params)
                 .await
                 .map_err(|error| daemon::daemon_error(&error))

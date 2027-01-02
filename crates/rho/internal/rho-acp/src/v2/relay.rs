@@ -13,10 +13,9 @@ use std::{
 use agent_client_protocol::{v1::schema as v1, v2::schema as v2};
 use agent_client_protocol::{v2::ConnectionTo as V2ConnectionTo, Client};
 use rho_protocol::{
-    methods::{JobList, SessionObserveQueried},
+    methods::{JobList, SessionObserve},
     ClientError, DetachReason, EntryId, ErrorCode, JobKind, JobListParams, JobState, ReplayStart,
-    SessionAttachAnswer, SessionEvent, SessionId, SessionObserveParams, SessionObserveQuery,
-    SessionOptions,
+    SessionAttachResponse, SessionEvent, SessionId, SessionObserveParams, SessionOptions,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -157,20 +156,18 @@ impl Relay {
                 state.resume_after.clone()
             };
             let routed = self.daemon.route_channel(&self.session);
-            let params = SessionObserveParams {
-                session: self.session.clone(),
-                after: self
-                    .position
+            let params = SessionObserveParams::new(self.session.clone()).with_after(
+                self.position
                     .as_ref()
                     .and_then(StreamPosition::cursor)
                     .cloned(),
-            };
-            let query = SessionObserveQuery::new(params);
+            );
+            let query = params;
             let query = match after_entry {
                 Some(entry) => query.with_after_entry(entry),
                 None => query,
             };
-            let next = match self.daemon.request::<SessionObserveQueried>(&query).await {
+            let next = match self.daemon.request::<SessionObserve>(&query).await {
                 Ok(answer) => {
                     self.begin(&answer);
                     self.read(routed).await
@@ -303,8 +300,8 @@ impl Relay {
     /// replay of its history is over. An observe again after the cursor
     /// shows its replay as [`Show::resumed`] says, and so does a first one
     /// that takes over from a relay that stopped.
-    fn begin(&mut self, answer: &SessionAttachAnswer) {
-        let response = &answer.response;
+    fn begin(&mut self, answer: &SessionAttachResponse) {
+        let response = answer;
         // A history this cuts short ends with this observe's options and
         // state, which the resume expects before it hears it is through.
         let mut reported = false;

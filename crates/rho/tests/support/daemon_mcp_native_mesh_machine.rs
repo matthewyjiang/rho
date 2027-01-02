@@ -496,10 +496,7 @@ async fn job_sessions(client: &rho_protocol::Client) -> BTreeSet<String> {
 async fn last_turn(sandbox: &Sandbox, session: &SessionId) -> Option<TurnId> {
     let client = sandbox.connect().await;
     client
-        .request::<SessionObserve>(&SessionObserveParams {
-            session: session.clone(),
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(session.clone()))
         .await
         .unwrap()
         .turn

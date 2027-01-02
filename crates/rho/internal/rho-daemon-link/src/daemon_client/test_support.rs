@@ -14,17 +14,13 @@ pub fn attach_response(
     state: JobState,
     turn: Option<&str>,
 ) -> SessionAttachResponse {
-    SessionAttachResponse {
-        stream: StreamId::new("stream"),
-        workspace: "/work".into(),
+    let mut response = SessionAttachResponse::new(
+        StreamId::new("stream"),
+        "/work".into(),
         replay,
         replay_events,
         state,
-        turn: turn.map(TurnId::new),
-        turn_elapsed_ms: None,
-        inputs: Vec::new(),
-        title: None,
-        options: SessionOptions {
+        SessionOptions {
             model: ModelOptions {
                 auth: "api-key".into(),
                 current: ModelRef {
@@ -42,6 +38,7 @@ pub fn attach_response(
             commands: Vec::new(),
             added_dirs: Vec::new(),
         },
-        background: Vec::new(),
-    }
+    );
+    response.turn = turn.map(TurnId::new);
+    response
 }

@@ -192,19 +192,14 @@ impl Service for FakeDaemon {
         );
         *self.events_tx.lock().unwrap() = Some(publisher);
         Ok((
-            SessionAttachResponse {
-                stream: StreamId::new("stream-1"),
-                workspace: PathBuf::from("/tmp"),
-                replay: Replay::Tail,
-                replay_events: 0,
-                state: JobState::Idle,
-                turn: None,
-                turn_elapsed_ms: None,
-                inputs: Vec::new(),
-                background: Vec::new(),
-                title: None,
-                options: test_options(),
-            },
+            SessionAttachResponse::new(
+                StreamId::new("stream-1"),
+                PathBuf::from("/tmp"),
+                Replay::Tail,
+                0,
+                JobState::Idle,
+                test_options(),
+            ),
             subscription,
         ))
     }
@@ -619,12 +614,10 @@ async fn runs_rpc_and_notifications_over_websocket(options: HandshakeOptions) {
 
     // Attach and receive streamed notification + detach reason on close.
     let attached = client
-        .request::<methods::SessionAttach>(&SessionAttachParams {
-            session: SessionId::new("sess-1"),
-            after: None,
-            environment: ClientEnvironment::default(),
-            setup: Default::default(),
-        })
+        .request::<methods::SessionAttach>(&SessionAttachParams::new(
+            SessionId::new("sess-1"),
+            ClientEnvironment::default(),
+        ))
         .await
         .unwrap();
     assert_eq!(attached.stream, StreamId::new("stream-1"));

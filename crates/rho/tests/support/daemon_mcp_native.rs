@@ -721,12 +721,10 @@ async fn restart(sandbox: &Sandbox) -> Client {
 /// that way.
 async fn attach_taking_turns(sandbox: &Sandbox, client: &Client, session: &SessionId) {
     client
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: taking_turns(),
-        })
+        .request::<SessionAttach>(
+            &SessionAttachParams::new(session.clone(), sandbox.client_environment())
+                .with_setup(taking_turns()),
+        )
         .await
         .unwrap();
 }

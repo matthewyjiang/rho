@@ -423,12 +423,10 @@ async fn a_devin_session_reopens_in_the_mode_its_new_asked_for() {
     // Kept attached, so the reopened session stays loaded.
     let (person, _notifications) = sandbox.connect_following().await;
     person
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: environment.clone(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            environment.clone(),
+        ))
         .await
         .unwrap();
     let reopened = client

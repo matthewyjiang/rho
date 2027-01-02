@@ -252,12 +252,11 @@ async fn attach_with(
     setup: SessionSetup,
 ) -> SessionAttachResponse {
     client
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after,
-            environment: sandbox.client_environment(),
-            setup,
-        })
+        .request::<SessionAttach>(
+            &SessionAttachParams::new(session.clone(), sandbox.client_environment())
+                .with_after(after)
+                .with_setup(setup),
+        )
         .await
         .unwrap()
 }

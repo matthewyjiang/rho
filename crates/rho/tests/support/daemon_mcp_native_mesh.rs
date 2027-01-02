@@ -251,10 +251,7 @@ impl Linked {
     /// The permission mode `b`'s session `session` runs in.
     async fn mode_on_b(&self, session: &SessionId) -> PermissionMode {
         self.b_client
-            .request::<SessionObserve>(&SessionObserveParams {
-                session: session.clone(),
-                after: None,
-            })
+            .request::<SessionObserve>(&SessionObserveParams::new(session.clone()))
             .await
             .unwrap()
             .options

@@ -471,10 +471,7 @@ async fn reading_a_session_brings_back_its_worktree_after_its_branch_was_deleted
     );
 
     let observed = client
-        .request::<SessionObserve>(&SessionObserveParams {
-            session,
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(session))
         .await;
 
     assert_eq!(
@@ -524,10 +521,7 @@ async fn a_session_in_anothers_worktree_gets_it_back() {
         let is_listed = listed.sessions.iter().any(|row| row.session == guest);
         let opened = match reads {
             true => client
-                .request::<SessionObserve>(&SessionObserveParams {
-                    session: guest.clone(),
-                    after: None,
-                })
+                .request::<SessionObserve>(&SessionObserveParams::new(guest.clone()))
                 .await
                 .map(drop)
                 .map_err(|error| error.to_string()),
@@ -589,10 +583,7 @@ async fn a_worktree_a_person_removed_stays_removed() {
     );
 
     let observed = client
-        .request::<SessionObserve>(&SessionObserveParams {
-            session,
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(session))
         .await;
 
     assert_eq!(
@@ -629,10 +620,7 @@ async fn a_branch_checked_out_elsewhere_lets_a_read_but_not_turns_restore() {
     );
 
     let observed = client
-        .request::<SessionObserve>(&SessionObserveParams {
-            session: session.clone(),
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(session.clone()))
         .await;
     let after_read = worktree.path.exists();
     let attached = attach(&sandbox, "fixed", &session);
@@ -670,10 +658,7 @@ async fn a_checkout_left_by_a_crash_does_not_block_reading() {
     );
 
     let observed = client
-        .request::<SessionObserve>(&SessionObserveParams {
-            session,
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(session))
         .await;
 
     assert_eq!(

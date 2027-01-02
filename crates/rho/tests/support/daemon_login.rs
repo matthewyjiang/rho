@@ -226,12 +226,10 @@ async fn a_relayed_login_signs_in_a_running_session() {
     let (session, before) = (opened.session, opened.options);
     let (watcher, mut events) = sandbox.connect_following().await;
     watcher
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     let (login_client, mut notifications) = sandbox.connect_following().await;
@@ -304,12 +302,10 @@ async fn a_login_moves_a_session_that_named_no_auth_to_it() {
             .session;
         let (watcher, mut events) = sandbox.connect_following().await;
         let attached = watcher
-            .request::<SessionAttach>(&SessionAttachParams {
-                session: session.clone(),
-                after: None,
-                environment: sandbox.client_environment(),
-                setup: SessionSetup::default(),
-            })
+            .request::<SessionAttach>(&SessionAttachParams::new(
+                session.clone(),
+                sandbox.client_environment(),
+            ))
             .await
             .unwrap();
         let (login_client, mut notifications) = sandbox.connect_following().await;

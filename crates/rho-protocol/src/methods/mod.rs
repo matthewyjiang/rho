@@ -63,8 +63,8 @@
 //! | [`SESSION_CONTROL_ACT`] | [`SessionControlActParams`] | [`SessionControlActResponse`] |
 //! | [`SESSION_HOLD`] | [`SessionHoldParams`] | [`SessionHoldResponse`] |
 //! | [`SESSION_SURFACE_ACTION`] | [`SessionSurfaceActionParams`] | [`SessionSurfaceActionResponse`] |
-//! | [`SESSION_ATTACH`] | [`SessionAttachQuery`]: [`SessionAttachParams`], with an entry cursor, a window and a tool output deferral beside it | [`SessionAttachAnswer`]: [`SessionAttachResponse`], with where the replay resumed and what it left out beside it |
-//! | [`SESSION_OBSERVE`] | [`SessionObserveQuery`]: [`SessionObserveParams`], with an entry cursor, a window and a tool output deferral beside it | [`SessionAttachAnswer`] |
+//! | [`SESSION_ATTACH`] | [`SessionAttachParams`] | [`SessionAttachResponse`]: [`SessionAttachResponse`], with where the replay resumed and what it left out beside it |
+//! | [`SESSION_OBSERVE`] | [`SessionObserveParams`] | [`SessionAttachResponse`] |
 //! | [`SESSION_EXPORT_BEGIN`] | [`SessionExportBeginParams`] | [`SessionExportBeginResponse`] |
 //! | [`SESSION_EXPORT_READ`] | [`SessionExportReadParams`] | [`SessionExportReadResponse`] |
 //! | [`SESSION_EXPORT_CLOSE`] | [`SessionExportCloseParams`] | [`SessionExportCloseResponse`] |
@@ -242,7 +242,7 @@
 //!
 //! | Notification | Params |
 //! |---|---|
-//! | [`SESSION_EVENT`] | [`SessionEventEnvelope`]: [`SessionEventParams`], with the event's time, notification, entry and origin beside it |
+//! | [`SESSION_EVENT`] | [`SessionEventParams`]: [`SessionEventParams`], with the event's time, notification, entry and origin beside it |
 //! | [`SESSION_DETACHED`] | [`SessionDetachedParams`] |
 //! | [`AUTH_LOGIN_PROMPT`] | [`AuthLoginPromptParams`] |
 //! | [`AUTH_LOGIN_FINISHED`] | [`AuthLoginFinishedParams`] |
@@ -499,7 +499,7 @@ pub trait Method {
 /// encodes, and [`crate::Client`] decodes, most notifications with their
 /// params type; one declared `as` a wire type travels as that type instead,
 /// which adds keys beside the params' own: [`SessionEventNotification`]
-/// travels as [`SessionEventEnvelope`], which the client decodes whole.
+/// travels as [`SessionEventParams`], which the client decodes whole.
 pub trait Notification {
     const NAME: &'static str;
     type Params: Serialize + DeserializeOwned + JsonSchema;
@@ -633,10 +633,8 @@ protocol! {
         SessionControlAct = SESSION_CONTROL_ACT: SessionControlActParams => SessionControlActResponse,
         SessionHold = SESSION_HOLD: SessionHoldParams => SessionHoldResponse,
         SessionSurfaceAction = SESSION_SURFACE_ACTION: SessionSurfaceActionParams => SessionSurfaceActionResponse,
-        // NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
-        SessionAttach = SESSION_ATTACH: SessionAttachParams as SessionAttachQuery => SessionAttachResponse as SessionAttachAnswer,
-        // NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
-        SessionObserve = SESSION_OBSERVE: SessionObserveParams as SessionObserveQuery => SessionAttachResponse as SessionAttachAnswer,
+        SessionAttach = SESSION_ATTACH: SessionAttachParams => SessionAttachResponse,
+        SessionObserve = SESSION_OBSERVE: SessionObserveParams => SessionAttachResponse,
         SessionExportBegin = SESSION_EXPORT_BEGIN: SessionExportBeginParams => SessionExportBeginResponse,
         SessionExportRead = SESSION_EXPORT_READ: SessionExportReadParams => SessionExportReadResponse,
         SessionExportClose = SESSION_EXPORT_CLOSE: SessionExportCloseParams => SessionExportCloseResponse,
@@ -860,8 +858,7 @@ protocol! {
         HostShellForeground = HOST_SHELL_FOREGROUND: HostShellForegroundParams => HostShellForegroundResponse,
     }
     notifications {
-        // NEXT_MAJOR(rho-protocol): add optional at, notification and after_entry fields to SessionEventParams and remove SessionEventEnvelope.
-        SessionEventNotification = SESSION_EVENT: SessionEventParams as SessionEventEnvelope,
+        SessionEventNotification = SESSION_EVENT: SessionEventParams,
         SessionDetachedNotification = SESSION_DETACHED: SessionDetachedParams,
         AuthLoginPromptNotification = AUTH_LOGIN_PROMPT: AuthLoginPromptParams,
         AuthLoginFinishedNotification = AUTH_LOGIN_FINISHED: AuthLoginFinishedParams,

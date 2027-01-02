@@ -5,7 +5,7 @@
 //! ([`rho_protocol::ReplayStart`]), then the turn in progress.
 //!
 //! A replay of the transcript carries the stamps the protocol promises
-//! ([`wire::SessionEventEnvelope::after_entry`]): each of the transcript's
+//! ([`wire::SessionEventParams::after_entry`]): each of the transcript's
 //! boundaries ([`SavedTranscript::boundaries`]) goes on the event after it,
 //! so the first event after the state carries the entry a resume started
 //! after, or a later one that meets it, and the event after the transcript
@@ -55,7 +55,7 @@ impl ReplayedFrom {
 
     /// Sets the saved entry `answer`, of this replay's kind, says its
     /// replay starts after.
-    pub(super) fn answer(self, answer: &mut wire::SessionAttachAnswer) {
+    pub(super) fn answer(self, answer: &mut wire::SessionAttachResponse) {
         match self {
             Self::Cursor => {}
             Self::Entry(entry) => answer.resumed_after = Some(entry),

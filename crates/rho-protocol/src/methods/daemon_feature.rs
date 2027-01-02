@@ -65,13 +65,13 @@ pub enum DaemonFeature {
     /// [`crate::ErrorCode::MethodNotFound`].
     HostFs,
     /// It marks where a session's saved conversation stands in its stream
-    /// ([`super::SessionEventEnvelope::after_entry`]) and resumes an attach
+    /// ([`super::SessionEventParams::after_entry`]) and resumes an attach
     /// or observe from such an entry
-    /// ([`super::SessionAttachQuery::after_entry`]). An earlier daemon
+    /// ([`super::SessionAttachParams::after_entry`]). An earlier daemon
     /// stamps no event and ignores the field.
     EntryCursors,
     /// It bounds a reset to the newest saved entries
-    /// ([`super::SessionAttachQuery::window`]) and serves
+    /// ([`super::SessionAttachParams::window`]) and serves
     /// [`super::SESSION_HISTORY`]. An earlier daemon ignores the field,
     /// replays whole, and answers [`super::SESSION_HISTORY`] with
     /// [`crate::ErrorCode::MethodNotFound`].
@@ -174,7 +174,7 @@ pub enum DaemonFeature {
     /// It reads [`super::SessionPromptQuery::from`] and
     /// [`super::SessionSteerQuery::from`], and marks each user message
     /// another session sent, or rho wrote, with
-    /// [`super::SessionEventEnvelope::origin`] and
+    /// [`super::SessionEventParams::origin`] and
     /// [`super::HistoryEvent::origin`], live and on replay. An earlier daemon
     /// ignores `from` and marks no message, so every user message looks like
     /// the person's.

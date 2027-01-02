@@ -300,10 +300,7 @@ async fn a_prompt_refused_for_its_trust_leaves_the_session_and_its_viewers_alone
 
     let refused = prompt_as(&client, &session, "hello", sandbox.client_environment()).await;
     let observed = client
-        .request::<SessionObserve>(&SessionObserveParams {
-            session: session.clone(),
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(session.clone()))
         .await
         .map(|observed| observed.state)
         .map_err(|error| error.to_string());
@@ -407,10 +404,7 @@ async fn an_unloaded_session_replays_as_the_agent_it_was_saved_as() {
 async fn observed_agent(sandbox: &Sandbox, session: &SessionId) -> Result<Option<String>, String> {
     let (observer, mut notifications) = sandbox.connect_following().await;
     let observed = observer
-        .request::<SessionObserve>(&SessionObserveParams {
-            session: session.clone(),
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(session.clone()))
         .await
         .map_err(|error| error.to_string())?;
     let mut agent = None;
@@ -631,10 +625,7 @@ async fn an_unloaded_session_replays_without_its_clients_key() {
     let client = sandbox.connect().await;
 
     let observed = client
-        .request::<SessionObserve>(&SessionObserveParams {
-            session,
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(session))
         .await;
 
     assert_eq!(

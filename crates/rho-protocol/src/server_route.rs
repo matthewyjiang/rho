@@ -157,24 +157,22 @@ impl Connection {
                         Ok(Route::Export(call, caller.for_call()))
                     }
                     SESSION_ATTACH => {
-                        let mut query = decode_params::<SessionAttachQueried>(params)?;
+                        let mut params = decode_params::<SessionAttach>(params)?;
                         if self.knows_hooks_setting {
-                            let environment = &mut query.params.environment;
+                            let environment = &mut params.environment;
                             *environment = std::mem::take(environment).knowing_hooks_setting();
                         }
-                        declared.permit_setup(&query.params.setup)?;
-                        let request = AttachRequest::Attach(Box::new(query));
+                        declared.permit_setup(&params.setup)?;
+                        let request = AttachRequest::Attach(Box::new(params));
                         Ok(Route::Stream(StreamRequest::Attach(
                             request,
                             caller.for_call(),
                         )))
                     }
-                    SESSION_OBSERVE => {
-                        decode_params::<SessionObserveQueried>(params).map(|query| {
-                            let request = AttachRequest::Observe(query);
-                            Route::Stream(StreamRequest::Attach(request, caller.for_call()))
-                        })
-                    }
+                    SESSION_OBSERVE => decode_params::<SessionObserve>(params).map(|query| {
+                        let request = AttachRequest::Observe(query);
+                        Route::Stream(StreamRequest::Attach(request, caller.for_call()))
+                    }),
                     SESSION_DETACH => decode_params::<SessionDetach>(params).map(Route::Detach),
                     PROVIDER_SETUP => decode_params::<ProviderSetup>(params).map(|params| {
                         Route::Stream(StreamRequest::ProviderSetup(Box::new(params)))

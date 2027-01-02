@@ -128,12 +128,7 @@ async fn follow(sandbox: &Sandbox, session: &SessionId) -> (Client, Notification
     let (client, notifications) = sandbox.connect_following().await;
     call::<SessionAttach>(
         &client,
-        &SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        },
+        &SessionAttachParams::new(session.clone(), sandbox.client_environment()),
     )
     .await
     .unwrap();
@@ -837,12 +832,7 @@ async fn a_delete_detaches_a_loaded_sessions_clients_and_removes_it() {
     let jobs = sessions_with_jobs(&client).await;
     let reattached = call::<SessionAttach>(
         &client,
-        &SessionAttachParams {
-            session: deleted.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        },
+        &SessionAttachParams::new(deleted.clone(), sandbox.client_environment()),
     )
     .await
     .map(|_| ());

@@ -420,11 +420,11 @@ async fn overlapping_requests_pair_by_id_and_notifications_interleave() {
     assert_eq!(
         received,
         vec![
-            DaemonNotification::SessionEvent(SessionEventParams {
-                session: SessionId::new("s"),
-                seq: Seq(1),
-                event: SessionEvent::Notice { text: "hi".into() },
-            }),
+            DaemonNotification::SessionEvent(SessionEventParams::new(
+                SessionId::new("s"),
+                Seq(1),
+                SessionEvent::Notice { text: "hi".into() }
+            )),
             DaemonNotification::SessionDetached(SessionDetachedParams {
                 session: SessionId::new("s"),
                 reason: DetachReason::Lagged,

@@ -50,12 +50,7 @@ async fn new_session(
 
 /// Attach params for `session` that bring nothing for it.
 fn attach(sandbox: &Sandbox, session: &SessionId) -> SessionAttachParams {
-    SessionAttachParams {
-        session: session.clone(),
-        after: None,
-        environment: sandbox.client_environment(),
-        setup: SessionSetup::default(),
-    }
+    SessionAttachParams::new(session.clone(), sandbox.client_environment())
 }
 
 /// What `session`'s turn asks approval for, once the turn waits on it.
@@ -358,13 +353,10 @@ async fn a_reopen_that_narrows_a_session_saves_it_narrowed() {
     assert_eq!(sandbox.prompt(&client, &session).await, Ok(()));
     settled_job(&sandbox, &client, &session).await;
     sandbox.wait_unloaded(&session, /*times*/ 1).await;
-    let narrowing = SessionAttachParams {
-        setup: SessionSetup {
-            without: BTreeSet::from([SessionPart::Tools]),
-            ..SessionSetup::default()
-        },
-        ..attach(&sandbox, &session)
-    };
+    let narrowing = attach(&sandbox, &session).with_setup(SessionSetup {
+        without: BTreeSet::from([SessionPart::Tools]),
+        ..SessionSetup::default()
+    });
     let (follower, _notifications) = sandbox.connect_following().await;
     follower.request::<SessionAttach>(&narrowing).await.unwrap();
     follower
@@ -837,10 +829,7 @@ async fn a_session_opened_without_saving_leaves_no_file() {
     sandbox.wait_unloaded(&kept, /*times*/ 1).await;
     let (reopener, _notifications) = sandbox.connect_following().await;
     let reopened = reopener
-        .request::<SessionAttach>(&SessionAttachParams {
-            setup: unsaved,
-            ..attach(&sandbox, &kept)
-        })
+        .request::<SessionAttach>(&attach(&sandbox, &kept).with_setup(unsaved))
         .await
         .map(|_| ())
         .map_err(|error| match error {

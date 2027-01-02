@@ -1,7 +1,7 @@
 //! What a notification card is about, typed: its stable id, how urgently it
 //! wants the reader, its subject, and one item per event it tells of. The
 //! daemon sends it beside the card's event
-//! ([`crate::SessionEventEnvelope::notification`]), so a client can draw
+//! ([`crate::SessionEventParams::notification`]), so a client can draw
 //! chips, fold routine cards and open what a card is about without parsing
 //! [`super::NotificationCard`]'s display strings.
 
@@ -42,7 +42,7 @@ impl fmt::Display for NotificationId {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): fold NotificationInfo's id, urgency, subject, items, answers and resolution into NotificationCard and remove SessionEventEnvelope::notification.
+/// NEXT_MAJOR(rho-protocol): fold NotificationInfo's id, urgency, subject, items, answers and resolution into NotificationCard and remove SessionEventParams::notification.
 ///
 /// `NotificationCard` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change; until then this rides

@@ -1956,12 +1956,10 @@ async fn an_external_runs_session_file_records_its_run() {
 
     // An attach, as the TUI's resume, would continue it.
     let resumed = client
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: run_session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            run_session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .map(drop)
         .map_err(|error| error.error_code());
@@ -2062,10 +2060,9 @@ async fn an_ended_external_workflow_nodes_session_replays() {
 
     let (client, mut notifications) = sandbox.connect_following().await;
     client
-        .request::<rho_protocol::methods::SessionObserve>(&rho_protocol::SessionObserveParams {
-            session: node_session,
-            after: None,
-        })
+        .request::<rho_protocol::methods::SessionObserve>(&rho_protocol::SessionObserveParams::new(
+            node_session,
+        ))
         .await
         .unwrap();
     let mut said = String::new();
@@ -2158,10 +2155,9 @@ async fn deleting_a_session_deletes_its_external_runs_sessions() {
         .expect("the run is recorded under a session");
     let observe = async || {
         client
-            .request::<rho_protocol::methods::SessionObserve>(&rho_protocol::SessionObserveParams {
-                session: run_session.clone(),
-                after: None,
-            })
+            .request::<rho_protocol::methods::SessionObserve>(
+                &rho_protocol::SessionObserveParams::new(run_session.clone()),
+            )
             .await
             .map(drop)
             .map_err(|error| error.error_code())
@@ -2979,12 +2975,10 @@ async fn a_session_another_process_saved_reopens_once_it_lets_go() {
         .await;
     let attach = async |client: &Client| {
         client
-            .request::<SessionAttach>(&SessionAttachParams {
-                session: session.clone(),
-                after: None,
-                environment: sandbox.client_environment(),
-                setup: SessionSetup::default(),
-            })
+            .request::<SessionAttach>(&SessionAttachParams::new(
+                session.clone(),
+                sandbox.client_environment(),
+            ))
             .await
             .map(|_| ())
             .map_err(|error| error.error_code())
@@ -3099,12 +3093,11 @@ impl Follower {
     ) -> (Self, SessionAttachResponse) {
         let (client, notifications) = sandbox.connect_following().await;
         let attached = client
-            .request::<SessionAttach>(&SessionAttachParams {
-                session: session.clone(),
-                after,
-                environment: sandbox.client_environment(),
-                setup,
-            })
+            .request::<SessionAttach>(
+                &SessionAttachParams::new(session.clone(), sandbox.client_environment())
+                    .with_after(after)
+                    .with_setup(setup),
+            )
             .await
             .unwrap();
         let follower = Self {

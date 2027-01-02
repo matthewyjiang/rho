@@ -72,12 +72,10 @@ async fn a_lead_opens_with_its_projects() {
     }
     sandbox.wait_unloaded(&session, /*times*/ 1).await;
     let reopened = client
-        .request::<SessionAttach>(&SessionAttachParams {
+        .request::<SessionAttach>(&SessionAttachParams::new(
             session,
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     assert_eq!(reopened.options.added_dirs, projects.to_vec());

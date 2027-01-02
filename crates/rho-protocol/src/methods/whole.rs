@@ -97,38 +97,6 @@ impl Method for SessionSteerQueried {
     type Result = SessionSteerResponse;
 }
 
-/// [`SESSION_ATTACH`] as the daemon reads and answers it, which
-/// [`crate::Client::request`] sends and decodes whole: [`SessionAttachQuery`]
-/// and [`SessionAttachAnswer`], where [`SessionAttach`] sends its
-/// [`SessionAttachParams`] and reads its [`SessionAttachResponse`] alone.
-/// The schema publishes the method once, under [`SessionAttach`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
-pub struct SessionAttachQueried;
-
-impl Method for SessionAttachQueried {
-    const NAME: &'static str = SESSION_ATTACH;
-    type Params = SessionAttachQuery;
-    type Result = SessionAttachAnswer;
-}
-
-/// [`SESSION_OBSERVE`] as the daemon reads and answers it, as
-/// [`SessionAttachQueried`] is for [`SESSION_ATTACH`]. The schema publishes
-/// the method once, under [`SessionObserve`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
-pub struct SessionObserveQueried;
-
-impl Method for SessionObserveQueried {
-    const NAME: &'static str = SESSION_OBSERVE;
-    type Params = SessionObserveQuery;
-    type Result = SessionAttachAnswer;
-}
-
 /// [`SHARED_SET`] as the daemon reads it, which [`crate::Client::request`]
 /// sends whole: [`SharedSetQuery`], where [`SharedSet`] sends its
 /// [`SharedSetParams`] alone. The schema publishes the method once, under

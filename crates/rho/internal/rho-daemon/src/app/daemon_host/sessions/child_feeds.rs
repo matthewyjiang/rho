@@ -18,7 +18,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use rho_protocol::{self as wire, DetachReason, SessionAttachAnswer, Subscription, TurnOutcome};
+use rho_protocol::{self as wire, DetachReason, SessionAttachResponse, Subscription, TurnOutcome};
 use rho_sdk::SessionId;
 use tokio::sync::watch;
 
@@ -118,7 +118,7 @@ impl RunStream {
     pub(super) fn attach(
         &self,
         from: super::ResumeFrom<'_>,
-    ) -> (SessionAttachAnswer, Subscription) {
+    ) -> (SessionAttachResponse, Subscription) {
         let from = super::ResumeFrom {
             deferral: from.deferral,
             ..super::ResumeFrom::cursor(from.after)

@@ -2,7 +2,7 @@
 //! session control, or rho itself. Session control names the sender on its
 //! prompt ([`SessionPromptQuery::from`]) and steer
 //! ([`super::SessionSteerQuery::from`]), and the daemon sends the origin
-//! beside the message's event ([`super::SessionEventEnvelope::origin`],
+//! beside the message's event ([`super::SessionEventParams::origin`],
 //! [`super::HistoryEvent::origin`]), so a client can show such a message as
 //! what it is rather than as the person's own.
 
@@ -218,7 +218,7 @@ pub struct SessionPromptQuery {
     /// it. `params.author` still decides whether the daemon saves and shows
     /// the prompt as a user message; `from` decides whose message it is.
     /// The daemon saves it with the message, marks the message with it
-    /// ([`super::SessionEventEnvelope::origin`]), and tells the model which
+    /// ([`super::SessionEventParams::origin`]), and tells the model which
     /// session wrote the message. It takes it as said, as it takes
     /// [`super::SessionNewParams::parent`], so nothing it grants rests on
     /// it. A prompt from [`super::PromptAuthor::Client`] saves no message,

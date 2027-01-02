@@ -265,7 +265,7 @@ impl DaemonSession {
             skew = link.skew();
             self.target.send_replace(Target::Attached { link, session });
         }
-        let response = &answer.response;
+        let response = &answer;
         attachment.position.reattached(response);
         if response.replay == rho_protocol::Replay::Reset {
             attachment.history = super::history::History::new(answer.earlier.clone());

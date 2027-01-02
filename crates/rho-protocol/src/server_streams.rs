@@ -15,7 +15,7 @@ use crate::{
         AuthLogin, AuthLoginParams, BotGet, BotGetParams, BrowserWatch, BrowserWatchParams,
         DaemonFeature, JobList, JobListParams, LoginId, McpLogin, McpLoginParams, ProviderSetup,
         ProviderSetupParams, ProviderSetupResponse, RuntimeLogin, RuntimeLoginParams,
-        SessionAttachQueried, SessionAttachQuery, SessionId, SessionObserveQuery, TriggersList,
+        SessionAttach, SessionAttachParams, SessionId, SessionObserveParams, TriggersList,
         TriggersListParams,
     },
     server::Service,
@@ -170,15 +170,15 @@ async fn follow_bot<Svc: Service>(
 /// A request that subscribes the connection to a session's events.
 pub(crate) enum AttachRequest {
     /// Boxed for `clippy::large_enum_variant`: it carries a setup.
-    Attach(Box<SessionAttachQuery>),
-    Observe(SessionObserveQuery),
+    Attach(Box<SessionAttachParams>),
+    Observe(SessionObserveParams),
 }
 
 impl AttachRequest {
     fn session(&self) -> &SessionId {
         match self {
-            Self::Attach(query) => &query.params.session,
-            Self::Observe(query) => &query.params.session,
+            Self::Attach(params) => &params.session,
+            Self::Observe(params) => &params.session,
         }
     }
 }
@@ -192,21 +192,18 @@ async fn attach<Svc: Service>(
     forwarders: &Arc<Forwarders>,
 ) {
     let (session, attached) = match request {
-        AttachRequest::Attach(query) => (
-            query.params.session.clone(),
-            service.attach_session_query(*query).await,
+        AttachRequest::Attach(params) => (
+            params.session.clone(),
+            service.attach_session(*params).await,
         ),
-        AttachRequest::Observe(query) => (
-            query.params.session.clone(),
-            service.observe_session_query(query).await,
+        AttachRequest::Observe(params) => (
+            params.session.clone(),
+            service.observe_session(params).await,
         ),
     };
     // Both answer with an attach's answer.
     let attached = attached.and_then(|(answer, subscription)| {
-        Ok((
-            encode_result::<SessionAttachQueried>(&answer)?,
-            subscription,
-        ))
+        Ok((encode_result::<SessionAttach>(&answer)?, subscription))
     });
     match attached {
         Ok((result, subscription)) => {

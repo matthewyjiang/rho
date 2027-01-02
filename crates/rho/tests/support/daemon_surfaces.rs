@@ -4,11 +4,10 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{BotOpen, SessionAttachQueried, SessionCancel, SessionSurfaceAction},
+    methods::{BotOpen, SessionAttach, SessionCancel, SessionSurfaceAction},
     BotOpenParams, Client, DaemonNotification, IdleWake, JobState, PromptedBy, ReplayWindow, Seq,
-    SessionAttachParams, SessionAttachQuery, SessionAttachResponse, SessionCancelParams,
-    SessionEvent, SessionId, SessionSetup, SessionSurfaceActionParams, Surfaces, ToolCallId,
-    ToolContent, ToolStatus,
+    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionEvent, SessionId,
+    SessionSetup, SessionSurfaceActionParams, Surfaces, ToolCallId, ToolContent, ToolStatus,
 };
 use serde_json::{json, Value};
 
@@ -635,14 +634,10 @@ async fn a_live_update_builds_the_surface_for_the_client_a_window_cut_off() {
         settled_job(&sandbox, &client, &session).await;
     }
     let (cut, mut notifications) = sandbox.connect_following().await;
-    let query = SessionAttachQuery::new(SessionAttachParams {
-        session: session.clone(),
-        after: None,
-        environment: sandbox.client_environment(),
-        setup: drawing(),
-    })
-    .with_window(ReplayWindow::new(1));
-    let attached = cut.request::<SessionAttachQueried>(&query).await.unwrap();
+    let query = SessionAttachParams::new(session.clone(), sandbox.client_environment())
+        .with_setup(drawing())
+        .with_window(ReplayWindow::new(1));
+    let attached = cut.request::<SessionAttach>(&query).await.unwrap();
 
     let update = ui("update", "form", "$/n = 2");
     sandbox.prompt_tool_call(&client, &session, &update).await;

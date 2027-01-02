@@ -24,8 +24,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use rho_protocol::{
     methods::{
-        SessionAnswer, SessionAttachQueried, SessionCancel, SessionDelete, SessionFork,
-        SessionPrompt,
+        SessionAnswer, SessionAttach, SessionCancel, SessionDelete, SessionFork, SessionPrompt,
     },
     Ask, ClientEnvironment, ContentBlock, IdleWake, InputAnswer, InputRequest, SecretAsks,
     SessionAnswerParams, SessionAttachParams, SessionCancelParams, SessionDeleteParams,
@@ -238,21 +237,17 @@ async fn open(
     .await?;
     let id = forked.session;
     let routed = daemon.route_channel(&id);
-    let attached = ask::<SessionAttachQueried>(
+    let attached = ask::<SessionAttach>(
         daemon,
-        &SessionAttachParams {
-            session: id.clone(),
-            after: None,
-            environment: ClientEnvironment::of_this_process(),
-            setup: setup.clone(),
-        }
-        .into(),
+        &SessionAttachParams::new(id.clone(), ClientEnvironment::of_this_process())
+            .with_setup(setup.clone())
+            .into(),
     )
     .await;
     match attached {
         Ok(answer) => {
             let fork = Fork {
-                position: StreamPosition::attached(&answer.response),
+                position: StreamPosition::attached(&answer),
                 id,
                 routed,
                 running: false,

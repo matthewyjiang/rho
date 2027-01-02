@@ -399,12 +399,10 @@ async fn a_claude_lead_and_its_worker_go_on_across_a_restart() {
 
     stage.script(2, vec![prompts(&worker, "Carry on."), end()]);
     client
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: lead.clone(),
-            after: None,
-            environment: stage.environment.clone(),
-            setup: taking_turns(),
-        })
+        .request::<SessionAttach>(
+            &SessionAttachParams::new(lead.clone(), stage.environment.clone())
+                .with_setup(taking_turns()),
+        )
         .await
         .unwrap_or_else(|error| panic!("the lead reopens: {error}\n{}", stage.log()));
     let interrupted = stage.prompt_of(&stage.sandbox.workspace, 2).await;

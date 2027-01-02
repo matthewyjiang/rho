@@ -446,17 +446,9 @@ echo '{"repo":{"owner":"acme","name":"widgets"},"number":'$number',"title":"Widg
     assert_eq!(read(), [1, 2, 3], "none again after 10 minutes");
 
     let look = async {
-        let attach = wire::SessionAttachParams {
-            session: opened[0].0.clone(),
-            environment: Default::default(),
-            setup: Default::default(),
-            after: None,
-        };
+        let attach = wire::SessionAttachParams::new(opened[0].0.clone(), Default::default());
         let _attached = Box::pin(sessions.attach(attach.into())).await.unwrap();
-        let observe = wire::SessionObserveParams {
-            session: opened[1].0.clone(),
-            after: None,
-        };
+        let observe = wire::SessionObserveParams::new(opened[1].0.clone());
         let _observed = sessions.observe(observe.into()).await.unwrap();
         loop {
             let changed = service.changes();

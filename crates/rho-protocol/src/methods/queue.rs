@@ -32,7 +32,7 @@ pub const SESSION_QUEUE_SEND_NOW: &str = "rho/session/queue/sendNow";
 
 /// A session's whole queue, in the order it runs:
 /// [`super::SessionEvent::Queue`] and
-/// [`super::SessionAttachAnswer::queue`] carry it, each replacing the last.
+/// [`super::SessionAttachResponse::queue`] carry it, each replacing the last.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct SessionQueue {

@@ -49,12 +49,10 @@ async fn attach(
     session: &SessionId,
 ) -> Result<String, RpcError> {
     client
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: with_xai_key(sandbox),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            with_xai_key(sandbox),
+        ))
         .await
         .map(|attached| attached.options.model.current.model)
         .map_err(|error| match error {
@@ -148,10 +146,7 @@ async fn a_broken_prompt_file_stops_only_the_sessions_of_its_model() {
     assert!(refused.message.contains("config-model.md"), "{refused:?}");
     // Read without the key its model needs, which a run would.
     let read = client
-        .request::<SessionObserve>(&SessionObserveParams {
-            session: session.clone(),
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(session.clone()))
         .await;
     assert!(read.is_ok(), "{read:?}");
     let reader = sandbox.connect().await;

@@ -718,30 +718,14 @@ impl Service for DaemonHost {
         &self,
         params: SessionAttachParams,
     ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
-        let (answer, subscription) = self.sessions.attach(params.into()).await?;
-        Ok((answer.response, subscription))
-    }
-
-    async fn attach_session_query(
-        &self,
-        query: SessionAttachQuery,
-    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
-        self.sessions.attach(query).await
+        self.sessions.attach(params).await
     }
 
     async fn observe_session(
         &self,
         params: SessionObserveParams,
     ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
-        let (answer, subscription) = self.sessions.observe(params.into()).await?;
-        Ok((answer.response, subscription))
-    }
-
-    async fn observe_session_query(
-        &self,
-        query: SessionObserveQuery,
-    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
-        self.sessions.observe(query).await
+        self.sessions.observe(params).await
     }
 
     async fn session_history(

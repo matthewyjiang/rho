@@ -42,11 +42,11 @@ impl Service for Serving {
         unreachable!("the test lists no jobs")
     }
 
-    async fn attach_session_query(
+    async fn attach_session(
         &self,
-        query: wire::SessionAttachQuery,
-    ) -> Result<(wire::SessionAttachAnswer, wire::Subscription), RpcError> {
-        self.0.attach(query).await
+        params: wire::SessionAttachParams,
+    ) -> Result<(wire::SessionAttachResponse, wire::Subscription), RpcError> {
+        self.0.attach(params).await
     }
 
     async fn answer_prompt_query(
@@ -98,5 +98,5 @@ pub(super) async fn connected(sessions: &Arc<Sessions>) -> (Client, wire::Notifi
         version: "0".into(),
     });
     let (client, events, _) = Client::handshake(stream, hello).await.unwrap();
-    (client, events.with_session_event_envelopes())
+    (client, events)
 }

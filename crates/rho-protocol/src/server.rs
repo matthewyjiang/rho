@@ -543,7 +543,10 @@ pub trait Service: SettingsService + Send + Sync {
     /// the response, then forwards the subscription's events until the
     /// publisher ends it, the client detaches or attaches the session again,
     /// or the connection ends. Events published before this resolves follow
-    /// the response.
+    /// the response. A service that reads the entry cursor, window or tool
+    /// output deferral names [`DaemonFeature::EntryCursors`],
+    /// [`DaemonFeature::ReplayWindows`] or
+    /// [`DaemonFeature::DeferredToolOutput`] in [`Self::features`].
     fn attach_session(
         &self,
         params: SessionAttachParams,
@@ -562,44 +565,6 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<(SessionAttachResponse, Subscription), RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_OBSERVE)
-    }
-
-    /// Handles `rho/session/attach` as [`Self::attach_session`] does, also
-    /// reading the query's entry cursor, window and tool output deferral and
-    /// saying how the replay used them ([`SessionAttachAnswer`]). By
-    /// default, [`Self::attach_session`] of the query's params, which
-    /// ignores them; a service that overrides it names
-    /// [`DaemonFeature::EntryCursors`], [`DaemonFeature::ReplayWindows`] or
-    /// [`DaemonFeature::DeferredToolOutput`], for what it reads, in
-    /// [`Self::features`].
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
-    fn attach_session_query(
-        &self,
-        query: SessionAttachQuery,
-    ) -> impl Future<Output = Result<(SessionAttachAnswer, Subscription), RpcError>> + Send {
-        async move {
-            let (response, subscription) = self.attach_session(query.params).await?;
-            Ok((SessionAttachAnswer::new(response), subscription))
-        }
-    }
-
-    /// Handles `rho/session/observe` as [`Self::observe_session`] does, as
-    /// [`Self::attach_session_query`] does for an attach.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
-    fn observe_session_query(
-        &self,
-        query: SessionObserveQuery,
-    ) -> impl Future<Output = Result<(SessionAttachAnswer, Subscription), RpcError>> + Send {
-        async move {
-            let (response, subscription) = self.observe_session(query.params).await?;
-            Ok((SessionAttachAnswer::new(response), subscription))
-        }
     }
 
     /// Answers `rho/session/history`: a page of the session's saved

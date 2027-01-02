@@ -49,8 +49,8 @@ use crate::{
     methods::{
         AuthLoginFinishedNotification, AuthLoginFinishedParams, AuthLoginPromptNotification,
         AuthLoginPromptParams, BrowserCursorNotification, BrowserFrameNotification, LoginId,
-        Notification, SessionDetachedNotification, SessionDetachedParams, SessionEventEnvelope,
-        SessionEventNotification, SessionEventParams, SessionId,
+        Notification, SessionDetachedNotification, SessionDetachedParams, SessionEventNotification,
+        SessionEventParams, SessionId,
     },
     server_outbox::{Outbox, Outgoing},
     subscription::{Next, StreamEvent, Subscription},
@@ -326,12 +326,10 @@ async fn forward(
             origin,
             about,
         } = event;
-        let envelope = SessionEventEnvelope {
-            params: SessionEventParams {
-                session: session.clone(),
-                seq,
-                event,
-            },
+        let params = SessionEventParams {
+            session: session.clone(),
+            seq,
+            event,
             at,
             notification,
             after_entry,
@@ -340,7 +338,7 @@ async fn forward(
         };
         // A publisher sends only events that encode (`Publisher`), replayed
         // or live.
-        let message = encode(SessionEventNotification::NAME, &envelope)
+        let message = encode(SessionEventNotification::NAME, &params)
             .expect("published session events encode");
         forwarders.send(&session, id, message, &outbox).await
     };

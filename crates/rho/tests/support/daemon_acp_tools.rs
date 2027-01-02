@@ -1484,15 +1484,14 @@ async fn a_restart_continues_a_claude_turn_with_the_prompt_the_agent_never_got()
         // As the terminal UI reattaches, taking the daemon's turns.
         let client = sandbox.connect().await;
         let reattached = client
-            .request::<SessionAttach>(&SessionAttachParams {
-                session: session.clone(),
-                after: None,
-                environment: environment.clone(),
-                setup: SessionSetup {
-                    idle_wake: IdleWake::Turn,
-                    ..SessionSetup::default()
-                },
-            })
+            .request::<SessionAttach>(
+                &SessionAttachParams::new(session.clone(), environment.clone()).with_setup(
+                    SessionSetup {
+                        idle_wake: IdleWake::Turn,
+                        ..SessionSetup::default()
+                    },
+                ),
+            )
             .await
             .unwrap();
         let continued = settled_job(&sandbox, &client, &session).await.state;

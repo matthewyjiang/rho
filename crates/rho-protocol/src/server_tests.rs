@@ -2263,9 +2263,12 @@ impl Service for AttachService {
 
     hosts_no_sessions!();
 
+    /// Answers with the params' entry as where it resumed, and its window's
+    /// budget in the entry it left out, so a test sees what the route passed
+    /// on.
     async fn attach_session(
         &self,
-        _: SessionAttachParams,
+        params: SessionAttachParams,
     ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
         let (publisher, subscription) = subscription(self.backlog, Vec::new());
         for seq in 1..=self.early {
@@ -2273,17 +2276,13 @@ impl Service for AttachService {
             let _ = publisher.try_publish(Seq(seq), notice(seq));
         }
         self.publishers.send(publisher).unwrap();
-        let response = SessionAttachResponse {
-            stream: StreamId::new("stream"),
-            workspace: "/work".into(),
-            replay: Replay::Reset,
-            replay_events: 0,
-            state: JobState::Idle,
-            turn: None,
-            turn_elapsed_ms: None,
-            inputs: Vec::new(),
-            title: None,
-            options: SessionOptions {
+        let mut response = SessionAttachResponse::new(
+            StreamId::new("stream"),
+            "/work".into(),
+            Replay::Reset,
+            /*replay_events*/ 0,
+            JobState::Idle,
+            SessionOptions {
                 model: ModelOptions {
                     auth: "api-key".into(),
                     current: ModelRef {
@@ -2301,44 +2300,25 @@ impl Service for AttachService {
                 commands: Vec::new(),
                 added_dirs: Vec::new(),
             },
-            background: Vec::new(),
-        };
+        );
+        response.resumed_after = params.after_entry;
+        response.earlier = params
+            .window
+            .map(|window| EntryId::new(format!("before {}", window.max_bytes)));
         Ok((response, subscription))
     }
 
-    /// Attaches as [`Self::attach_session`] does, and answers with the
-    /// query's entry as where it resumed, and its window's budget in the
-    /// entry it left out, so a test sees what the route passed on.
-    async fn attach_session_query(
+    /// Answers as [`Self::attach_session`] does for the same session, entry
+    /// and window.
+    async fn observe_session(
         &self,
-        query: SessionAttachQuery,
-    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
-        let resumed_after = query.after_entry.clone();
-        let earlier = query
-            .window
-            .map(|window| EntryId::new(format!("before {}", window.max_bytes)));
-        let (response, subscription) = self.attach_session(query.params).await?;
-        let mut answer = SessionAttachAnswer::new(response);
-        answer.resumed_after = resumed_after;
-        answer.earlier = earlier;
-        Ok((answer, subscription))
-    }
-
-    /// Answers as [`Self::attach_session_query`] does for the same session,
-    /// entry and window.
-    async fn observe_session_query(
-        &self,
-        query: SessionObserveQuery,
-    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
-        let mut attach = SessionAttachQuery::new(SessionAttachParams {
-            session: query.params.session,
-            after: query.params.after,
-            environment: ClientEnvironment::default(),
-            setup: Default::default(),
-        });
-        attach.after_entry = query.after_entry;
-        attach.window = query.window;
-        self.attach_session_query(attach).await
+        params: SessionObserveParams,
+    ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
+        let mut attach = SessionAttachParams::new(params.session, ClientEnvironment::default())
+            .with_after(params.after);
+        attach.after_entry = params.after_entry;
+        attach.window = params.window;
+        self.attach_session(attach).await
     }
 }
 
@@ -2348,7 +2328,7 @@ impl SettingsService for AttachService {}
 #[derive(Debug, PartialEq)]
 enum Seen {
     Response(Outcome),
-    Event(SessionEventEnvelope),
+    Event(SessionEventParams),
     Detached(SessionDetachedParams),
     LoginPrompt(AuthLoginPromptParams),
     LoginFinished(AuthLoginFinishedParams),
@@ -2364,11 +2344,11 @@ fn answered(id: i64) -> Seen {
 }
 
 fn event(seq: u64) -> Seen {
-    Seen::Event(SessionEventEnvelope::new(SessionEventParams {
-        session: SessionId::new("s"),
-        seq: Seq(seq),
-        event: notice(seq),
-    }))
+    Seen::Event(SessionEventParams::new(
+        SessionId::new("s"),
+        Seq(seq),
+        notice(seq),
+    ))
 }
 
 fn detached(reason: DetachReason) -> Seen {
@@ -2659,25 +2639,17 @@ async fn attach_and_observe_queries_and_their_answers_carry_entry_cursors() {
         version: "0".into(),
     });
     let (client, _notifications, _) = Client::handshake(client, hello).await.unwrap();
-    let attach = SessionAttachQuery::new(SessionAttachParams {
-        session: SessionId::new("s"),
-        after: None,
-        environment: ClientEnvironment::default(),
-        setup: Default::default(),
-    })
-    .with_after_entry(card_entry())
-    .with_window(ReplayWindow::new(65_536));
-    let observe = SessionObserveQuery::new(SessionObserveParams {
-        session: SessionId::new("s"),
-        after: None,
-    })
-    .with_after_entry(card_entry())
-    .with_window(ReplayWindow::new(65_536));
+    let attach = SessionAttachParams::new(SessionId::new("s"), ClientEnvironment::default())
+        .with_after_entry(card_entry())
+        .with_window(ReplayWindow::new(65_536));
+    let observe = SessionObserveParams::new(SessionId::new("s"))
+        .with_after_entry(card_entry())
+        .with_window(ReplayWindow::new(65_536));
 
     let answers = tokio::time::timeout(RESPONSE_DEADLINE, async {
         [
-            client.request::<SessionAttachQueried>(&attach).await,
-            client.request::<SessionObserveQueried>(&observe).await,
+            client.request::<SessionAttach>(&attach).await,
+            client.request::<SessionObserve>(&observe).await,
         ]
     })
     .await
@@ -2692,69 +2664,39 @@ async fn attach_and_observe_queries_and_their_answers_carry_entry_cursors() {
     }
 }
 
-// Covers: a `Client` whose notifications opted into envelopes receives an
-// event's time and notification as the server forwards them, and a default
-// one still receives the bare `SessionEvent`. A miss leaves Rust clients
-// unable to read either, or changes what every existing client receives.
-// Runs the real forwarder and client together, so it also fails when the
-// server's encoding and the client's decoding disagree, which neither side's
-// own tests catch.
+// Covers: a `Client` receives an event's time, notification and entry as the
+// server forwards them. Runs the real forwarder and client together, so it
+// also fails when the server's encoding and the client's decoding disagree,
+// which neither side's own tests catch.
 // Owner: protocol client notifications.
 #[tokio::test]
-async fn only_a_client_that_opts_in_receives_an_events_time_and_notification() {
-    let params = SessionEventParams {
-        session: SessionId::new("s"),
-        seq: Seq(1),
-        event: notice(1),
-    };
-    let mut envelope = SessionEventEnvelope::new(params.clone());
-    envelope.at = Some(CARD_AT);
-    envelope.notification = Some(Box::new(card_notification()));
-    envelope.after_entry = Some(card_entry());
-    /// How a case sets up a client's notifications.
-    type Setup = fn(Notifications) -> Notifications;
-    let cases: [(&str, Setup, DaemonNotification); 2] = [
-        (
-            "default",
-            |notifications| notifications,
-            DaemonNotification::SessionEvent(params),
-        ),
-        (
-            "opted in",
-            Notifications::with_session_event_envelopes,
-            DaemonNotification::SessionEventEnvelope(envelope),
-        ),
-    ];
-    for (name, opt, expected) in cases {
-        let (service, mut publishers) = AttachService::new(8, 0);
-        let (client, server) = duplex(64 * 1024);
-        tokio::spawn(async move {
-            serve_connection(server, &test_info(), service, std::future::pending()).await
-        });
-        let hello = crate::ClientHello::frontend(ClientInfo {
-            name: "test".into(),
-            version: "0".into(),
-        });
-        let (client, notifications, _) = Client::handshake(client, hello).await.unwrap();
-        let mut notifications = opt(notifications);
-        let attach = SessionAttachParams {
-            session: SessionId::new("s"),
-            after: None,
-            environment: ClientEnvironment::default(),
-            setup: Default::default(),
-        };
-        tokio::time::timeout(RESPONSE_DEADLINE, client.request::<SessionAttach>(&attach))
-            .await
-            .expect("the attach answers within RESPONSE_DEADLINE")
-            .unwrap();
-        let publisher = publishers.recv().await.unwrap();
-        assert_eq!(publisher.try_publish_event(timed_card()), Ok(()));
+async fn a_client_receives_an_events_time_and_notification() {
+    let mut expected = SessionEventParams::new(SessionId::new("s"), Seq(1), notice(1));
+    expected.at = Some(CARD_AT);
+    expected.notification = Some(Box::new(card_notification()));
+    expected.after_entry = Some(card_entry());
+    let (service, mut publishers) = AttachService::new(8, 0);
+    let (client, server) = duplex(64 * 1024);
+    tokio::spawn(async move {
+        serve_connection(server, &test_info(), service, std::future::pending()).await
+    });
+    let hello = crate::ClientHello::frontend(ClientInfo {
+        name: "test".into(),
+        version: "0".into(),
+    });
+    let (client, mut notifications, _) = Client::handshake(client, hello).await.unwrap();
+    let attach = SessionAttachParams::new(SessionId::new("s"), ClientEnvironment::default());
+    tokio::time::timeout(RESPONSE_DEADLINE, client.request::<SessionAttach>(&attach))
+        .await
+        .expect("the attach answers within RESPONSE_DEADLINE")
+        .unwrap();
+    let publisher = publishers.recv().await.unwrap();
+    assert_eq!(publisher.try_publish_event(timed_card()), Ok(()));
 
-        let received = tokio::time::timeout(RESPONSE_DEADLINE, notifications.recv())
-            .await
-            .expect("the event arrives within RESPONSE_DEADLINE");
-        assert_eq!(received, Some(expected), "{name}");
-    }
+    let received = tokio::time::timeout(RESPONSE_DEADLINE, notifications.recv())
+        .await
+        .expect("the event arrives within RESPONSE_DEADLINE");
+    assert_eq!(received, Some(DaemonNotification::SessionEvent(expected)));
 }
 
 // Covers: when the client leaves, the connection drops its subscriptions at

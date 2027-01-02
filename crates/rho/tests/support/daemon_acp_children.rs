@@ -548,10 +548,7 @@ async fn an_antigravity_sessions_agent_runs_on_antigravity() {
     })
     .await;
     let observed = client
-        .request::<SessionObserve>(&SessionObserveParams {
-            session: explorer.session.unwrap(),
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(explorer.session.unwrap()))
         .await
         .unwrap();
     let model = observed.options.model.current;

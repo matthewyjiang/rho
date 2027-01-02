@@ -13,10 +13,10 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{JobList, SessionAttachQueried, SessionObserve},
+    methods::{JobList, SessionAttach, SessionObserve},
     Client, ClientError, Cursor, DaemonNotification, DetachReason, ErrorCode, JobId, JobKind,
-    JobListParams, JobState, JobSummary, Replay, SessionAttachParams, SessionAttachQuery,
-    SessionAttachResponse, SessionEvent, SessionId, SessionObserveParams, SessionSetup,
+    JobListParams, JobState, JobSummary, Replay, SessionAttachParams, SessionAttachResponse,
+    SessionEvent, SessionId, SessionObserveParams, SessionSetup,
 };
 
 use super::{
@@ -356,23 +356,15 @@ async fn request_attach(
 ) -> Result<SessionAttachResponse, ClientError> {
     match target {
         Target::Session(session) => {
-            let params = SessionAttachParams {
-                session: session.clone(),
-                after: after.cloned(),
-                // Only a session the attach reopens takes it (#1659).
-                environment: rho_protocol::ClientEnvironment::of_this_process(),
-                setup: SessionSetup::default(),
-            };
+            let params = // Only a session the attach reopens takes it (#1659).
+                SessionAttachParams::new(session.clone(), rho_protocol::ClientEnvironment::of_this_process()).with_after(after.cloned());
             // It prints no warning, so it opens no session that has one.
-            let query = SessionAttachQuery::from(params).unattended();
-            let answer = client.request::<SessionAttachQueried>(&query).await?;
-            Ok(answer.response)
+            let query = params.unattended();
+            let answer = client.request::<SessionAttach>(&query).await?;
+            Ok(answer)
         }
         Target::Run { session, .. } => {
-            let params = SessionObserveParams {
-                session: session.clone(),
-                after: after.cloned(),
-            };
+            let params = SessionObserveParams::new(session.clone()).with_after(after.cloned());
             client.request::<SessionObserve>(&params).await
         }
     }

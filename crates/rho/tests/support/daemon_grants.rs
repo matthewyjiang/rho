@@ -190,12 +190,10 @@ async fn a_reopened_sessions_job_holds_the_grant_it_reopened_under() {
     // Kept attached, so the session stays loaded while its job is read.
     let (person, _notifications) = sandbox.connect_following().await;
     person
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     let reopened = job_of(&client, &session).await.grant;
@@ -337,12 +335,10 @@ async fn a_reopened_child_session_keeps_its_limit() {
     // Kept attached, so the session stays loaded while its job is read.
     let (person, notifications) = sandbox.connect_following().await;
     person
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: child.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            child.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     let reopened = job_of(&client, &child).await.grant;
@@ -416,12 +412,10 @@ async fn a_session_whose_files_were_away_keeps_its_limit() {
     std::fs::rename(&away, &files).unwrap();
     let (person, _notifications) = sandbox.connect_following().await;
     person
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: child.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            child.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
 

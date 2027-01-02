@@ -682,10 +682,7 @@ async fn a_subagent_starts_no_configured_server_while_config_does_not_load() {
         .expect("the subagent runs in a session");
     let (observer, mut notifications) = sandbox.connect_following().await;
     observer
-        .request::<SessionObserve>(&SessionObserveParams {
-            session: child.clone(),
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(child.clone()))
         .await
         .unwrap();
     let told = async {

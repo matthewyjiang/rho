@@ -31,11 +31,11 @@ async fn user_messages(
             .await
             .expect("the daemon sends the session's next event")
             .expect("the connection stays open");
-        let DaemonNotification::SessionEventEnvelope(envelope) = notification else {
+        let DaemonNotification::SessionEvent(envelope) = notification else {
             continue;
         };
         read += 1;
-        if let SessionEvent::UserMessage { content, .. } = &envelope.params.event {
+        if let SessionEvent::UserMessage { content, .. } = &envelope.event {
             let text = content
                 .iter()
                 .filter_map(|block| match block {
@@ -45,7 +45,7 @@ async fn user_messages(
                 .collect();
             shown.push((text, envelope.origin.clone()));
         }
-        if done(&envelope.params.event) {
+        if done(&envelope.event) {
             break;
         }
     }
@@ -59,14 +59,12 @@ pub(super) async fn replayed_user_messages(
     session: &SessionId,
 ) -> (Client, Notifications, Vec<Shown>) {
     let (client, notifications) = sandbox.connect_following().await;
-    let mut notifications = notifications.with_session_event_envelopes();
+    let mut notifications = notifications;
     let attached = client
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: Default::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     let shown = user_messages(&mut notifications, Some(attached.replay_events), |_| false).await;

@@ -316,12 +316,10 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
     /// turns.
     async fn attach(&self, client: &Client, session: &SessionId) {
         client
-            .request::<SessionAttach>(&SessionAttachParams {
-                session: session.clone(),
-                after: None,
-                environment: self.environment.clone(),
-                setup: taking_turns(),
-            })
+            .request::<SessionAttach>(
+                &SessionAttachParams::new(session.clone(), self.environment.clone())
+                    .with_setup(taking_turns()),
+            )
             .await
             .expect("the client attaches");
     }

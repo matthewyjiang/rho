@@ -112,10 +112,7 @@ async fn an_unloaded_sessions_own_file_is_read_without_the_child_settings_lock()
     let choice = folder.join("started_sessions.json");
     let made = std::process::Command::new("mkfifo").arg(&choice).status();
     assert!(made.unwrap().success());
-    let params = wire::SessionObserveParams {
-        session: session_to_wire(id),
-        after: None,
-    };
+    let params = wire::SessionObserveParams::new(session_to_wire(id));
     let observed = tokio::spawn({
         let sessions = Arc::clone(&sessions);
         async move { sessions.observe(params.into()).await.map(drop) }

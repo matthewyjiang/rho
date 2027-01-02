@@ -6,8 +6,7 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        JobList, SessionAttachQueried, SessionHooksReload, SessionNew, SessionObserveQueried,
-        SessionReportRead,
+        JobList, SessionAttach, SessionHooksReload, SessionNew, SessionObserve, SessionReportRead,
     },
     Client, HookStatus, HooksReloadOutcome, JobKind, JobListParams, SessionAttachParams,
     SessionHooksReloadParams, SessionHooksReport, SessionId, SessionNewParams,
@@ -196,14 +195,9 @@ async fn a_missing_blocking_hook_is_told_to_a_person_and_stops_a_run_with_nobody
         .expect("it opens as its starter did")
         .session;
     let wrong = [missing(&persons).await, missing(&started).await];
-    let attach = SessionAttachParams {
-        session: persons.clone(),
-        after: None,
-        environment: sandbox.client_environment(),
-        setup: SessionSetup::default(),
-    };
+    let attach = SessionAttachParams::new(persons.clone(), sandbox.client_environment());
     let attached = client
-        .request::<SessionAttachQueried>(&attach.into())
+        .request::<SessionAttach>(&attach.into())
         .await
         .expect("a person attaches");
     let refused = detach(&sandbox, "fixed", &["hello"]);
@@ -281,12 +275,9 @@ async fn an_observer_is_told_of_a_missing_blocking_hook() {
 
     let mut missing = Vec::new();
     for session in [session, run] {
-        let params = SessionObserveParams {
-            session,
-            after: None,
-        };
+        let params = SessionObserveParams::new(session);
         let observed = client
-            .request::<SessionObserveQueried>(&params.into())
+            .request::<SessionObserve>(&params.into())
             .await
             .unwrap();
         let hooks = observed.missing.into_iter();
