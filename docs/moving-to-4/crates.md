@@ -18,7 +18,9 @@ Nothing breaks.
 | `rho/auth/cliproxyapi/get` and `rho/auth/cliproxyapi/set` | `setup` and `rho/provider/setup` |
 | `child_threads` in session setup | Nothing. The daemon always runs subagents. |
 
-**What to do:** Send version `0.2` in `rho/hello` and replace any removed fields or methods above. See [Protocol](/protocol).
+`rho/provider/list` now needs the `answer` capability.
+
+**What to do:** Send version `0.2` in `rho/hello` and replace any removed fields or methods above. If you call `rho/provider/list`, declare `answer` in the hello too. See [Protocol](/protocol).
 
 ## rho-protocol
 
