@@ -767,7 +767,7 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
         listed
             .devices
             .into_iter()
-            .filter(|device| device.kind == Some(DeviceKind::Peer))
+            .filter(|device| device.kind == DeviceKind::Peer)
             .map(|device| (device.name, device.connected))
             .collect::<Vec<_>>(),
         [(here.name.clone(), true)]

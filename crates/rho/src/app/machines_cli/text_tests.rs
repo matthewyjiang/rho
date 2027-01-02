@@ -31,7 +31,7 @@ fn reader() -> Reader {
 }
 
 fn device(name: &str, platform: &str) -> Device {
-    let mut device = Device::new(name);
+    let mut device = Device::new(name, DeviceKind::App);
     device.platform = Some(platform.to_owned());
     device
 }

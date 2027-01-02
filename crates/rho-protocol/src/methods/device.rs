@@ -180,17 +180,8 @@ pub struct Device {
     /// The device has a connection to the daemon open through the bridge
     /// right now.
     pub connected: bool,
-    /// What kind of device holds the token. Absent from a daemon that
-    /// predates it, whose devices are all apps.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): make Device::kind required.
-    ///
-    /// A new required field is a major change, so it is optional until
-    /// then; read an absent kind as [`DeviceKind::App`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<DeviceKind>,
+    /// What kind of device holds the token.
+    pub kind: DeviceKind,
     /// The id the client sent when it redeemed its code
     /// ([`crate::PairRequest::client_id`]), which is the same on each
     /// machine it paired with. Absent for a device whose client sends none,
@@ -234,9 +225,9 @@ pub enum DeviceKind {
 }
 
 impl Device {
-    /// The device whose token is named `name`, not connected, of which
-    /// nothing else is known.
-    pub fn new(name: impl Into<String>) -> Self {
+    /// The device of `kind` whose token is named `name`, not connected, of
+    /// which nothing else is known.
+    pub fn new(name: impl Into<String>, kind: DeviceKind) -> Self {
         Self {
             name: name.into(),
             platform: None,
@@ -244,7 +235,7 @@ impl Device {
             last_seen: None,
             push: None,
             connected: false,
-            kind: None,
+            kind,
             client_id: None,
             vouched_by: None,
             also_on: Vec::new(),
@@ -266,14 +257,6 @@ impl Device {
     /// one did.
     pub fn with_vouched_by(self, vouched_by: Option<super::DaemonId>) -> Self {
         Self { vouched_by, ..self }
-    }
-
-    /// The device, which is of `kind`.
-    pub fn with_kind(self, kind: DeviceKind) -> Self {
-        Self {
-            kind: Some(kind),
-            ..self
-        }
     }
 
     /// The device, registered for push in `push`, if registered.
