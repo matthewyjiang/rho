@@ -7,7 +7,7 @@ use std::{
 };
 
 use ratatui::{layout::Rect, style::Style, Frame};
-use rho_tui_parts::draw_notices;
+use rho_tui_parts::{draw_notices, NoticeFrame};
 
 use super::{clipboard::CopyOutcome, render::truncate_one_line, theme::Theme, App};
 
@@ -83,12 +83,12 @@ impl Notices<'_> {
         let copied = self.copied.map(|notice| rho_tui_parts::Notice {
             text: notice.message.as_str().into(),
             style: tone_style(notice.tone),
-            boxed: true,
+            frame: NoticeFrame::Box,
         });
         let status = self.status.map(|(message, tone)| rho_tui_parts::Notice {
             text: truncate_one_line(message, width.saturating_sub(2).max(1)).into(),
             style: tone_style(tone),
-            boxed: false,
+            frame: NoticeFrame::Plain,
         });
         copied.into_iter().chain(status).collect()
     }
