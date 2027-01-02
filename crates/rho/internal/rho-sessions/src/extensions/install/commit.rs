@@ -62,7 +62,7 @@ impl Action {
             Action::Update(update) => {
                 let definition = prepare(&update.package.path)?;
                 let next = update
-                    .enabled(root, approval)
+                    .enabled(approval)
                     .then(|| {
                         serde_json::to_vec(&Grant::new(name, record.script_digest, definition))
                     })

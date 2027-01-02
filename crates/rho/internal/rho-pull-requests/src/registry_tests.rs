@@ -237,7 +237,7 @@ async fn the_scripts_that_are_on_serve_their_hosts() {
     *entries.lock().unwrap() = ForgesConfig::default();
     on.lock().unwrap().clear();
     assert_eq!(source("codeberg.org").await, None);
-    let way_back = no_forge("codeberg.org");
+    let way_back = crate::no_forge("codeberg.org");
     assert!(
         way_back.starts_with("Gitea and Codeberg is turned off")
             && way_back.contains("`rho extensions enable gitea`"),

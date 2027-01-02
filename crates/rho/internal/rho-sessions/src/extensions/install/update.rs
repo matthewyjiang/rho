@@ -56,12 +56,12 @@ impl Update {
         Ok(())
     }
 
-    pub fn enabled(&self, root: &Root, grant: Option<&[u8]>) -> bool {
+    pub fn enabled(&self, grant: Option<&[u8]>) -> bool {
         grant.and_then(Grant::approved_digest) == Some(self.installed.script_digest)
     }
 
-    pub fn comparison(self, root: &Root, grant: Option<&[u8]>, next: &Receipt) -> ExtensionUpdate {
-        let enabled = self.enabled(root, grant);
+    pub fn comparison(self, grant: Option<&[u8]>, next: &Receipt) -> ExtensionUpdate {
+        let enabled = self.enabled(grant);
         let previous_commit = self.installed.install.commit;
         let compare_url = previous_commit
             .as_deref()

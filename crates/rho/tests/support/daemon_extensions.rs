@@ -133,7 +133,7 @@ async fn approvals_are_scoped_to_the_review_and_leave_config_alone() {
     }
     let client = sandbox.start_daemon("fixed").await;
     let agent = sandbox.connect_as_agent().await;
-    let params = ExtensionsListParams {};
+    let params = ExtensionsListParams::default();
     let list = agent.request::<ExtensionsList>(&params).await.unwrap();
     let entry = &list.entries[0];
     assert_eq!(entry.id, "user/demo");
@@ -260,7 +260,7 @@ async fn a_built_in_host_goes_off_and_on_at_once() {
     }
 
     let listed = client
-        .request::<ExtensionsList>(&ExtensionsListParams {})
+        .request::<ExtensionsList>(&ExtensionsListParams::default())
         .await
         .unwrap();
     let entry = listed.entries.iter().find(|entry| entry.id == id).unwrap();
@@ -295,7 +295,7 @@ async fn a_non_unicode_target_does_not_break_the_inventory() {
     symlink(target, dir.join("linked.star")).unwrap();
     let client = sandbox.start_daemon("fixed").await;
     let list = client
-        .request::<ExtensionsList>(&ExtensionsListParams {})
+        .request::<ExtensionsList>(&ExtensionsListParams::default())
         .await
         .unwrap();
     assert_eq!(list.entries[0].id, "user/linked");
@@ -326,7 +326,7 @@ fail("must not evaluate during settings review")
 "#).unwrap();
     }
     let client = sandbox.start_daemon("fixed").await;
-    let params = ExtensionsListParams {};
+    let params = ExtensionsListParams::default();
     let list = client.request::<ExtensionsList>(&params).await.unwrap();
     let entry = &list.entries[0];
     let settings = entry.settings.as_ref().unwrap();

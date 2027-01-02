@@ -30,7 +30,7 @@ use rho_tools::{
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, LazyLock, Mutex, Once, Weak},
 };
 

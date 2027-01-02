@@ -1,6 +1,6 @@
 //! Rows and confirmation use the same permissions. Labels never identify the target.
 
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use super::{install, settings};
 use crate::tui::{

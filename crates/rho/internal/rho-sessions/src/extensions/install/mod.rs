@@ -5,14 +5,14 @@ mod tree;
 mod update;
 
 use super::{
-    inventory::{self, Root, Roots, Scope},
+    inventory::{self, Root, Roots},
     management,
     source::{self, Package, Resolved},
     Definition,
 };
 use anyhow::{bail, ensure, Context, Result};
 use rho_protocol::{
-    ExtensionAction, ExtensionInstall, ExtensionOrigin, ExtensionReview, ExtensionsApplyParams,
+    ExtensionAction, ExtensionInstall, ExtensionReview, ExtensionsApplyParams,
     ExtensionsListResponse, ExtensionsPrepareParams, ExtensionsPrepareResponse,
 };
 use serde::{Deserialize, Serialize};
@@ -163,7 +163,7 @@ fn resolve(
         action.commit(root, &name, &record, &destination, grant_bytes.as_deref())?;
     }
     let comparison = match action {
-        Action::Update(update) => Some(update.comparison(root, grant_bytes.as_deref(), &record)),
+        Action::Update(update) => Some(update.comparison(grant_bytes.as_deref(), &record)),
         Action::Add(_) | Action::Remove => None,
     };
     let mut preview = ExtensionReview::new(

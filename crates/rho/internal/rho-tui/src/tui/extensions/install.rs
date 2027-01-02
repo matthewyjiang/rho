@@ -8,7 +8,7 @@ use rho_protocol::{
 
 use super::{pages, settings, Edit, Page, Request};
 use crate::tui::{
-    picker::{DetailBlock, DetailField, DetailSheet, DetailTone, OverlayShape},
+    picker::{DetailBlock, DetailField, DetailSheet, DetailTone},
     text_input::TextInput,
     App, ComposerMode, PickerItem, UiPicker,
 };
