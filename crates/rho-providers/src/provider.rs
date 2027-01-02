@@ -646,6 +646,7 @@ pub use custom_openai_compatible::{
     validate_custom_provider_name, CliProxyApi, CliProxyApiKey, CustomHostAuth, CustomProviderSpec,
     CustomProviderThreadScope,
 };
+pub(crate) use provider_files::LIMITS;
 use provider_files::PROVIDERS;
 pub(crate) use provider_files::{
     accepts_gzip, DeclaredThinking, Effort, EffortField, ThinkingLevels,

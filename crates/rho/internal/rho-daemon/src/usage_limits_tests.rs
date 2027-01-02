@@ -161,9 +161,33 @@ async fn codex_source_sends_oauth_and_account_headers() {
     );
 }
 
+pub(super) fn kimi_code() -> &'static ProviderLimits {
+    let mut files = ProviderLimits::all().iter();
+    files
+        .find(|limits| limits.provider.name == "kimi-code")
+        .unwrap()
+}
+
+// Covers: words of a provider's file that break the view
+// Owner: provider limits conversion
 #[test]
-fn parses_kimi_weekly_and_rolling_windows() {
-    let payload: KimiUsagePayload = serde_json::from_value(serde_json::json!({
+fn a_files_words_are_one_short_line() {
+    let bar = LimitBar {
+        window: LimitBarWindow::Named("a\nb".into()),
+        left: 1.5,
+        resets: None,
+        note: Some("x".repeat(500)),
+    };
+    let limits = ProviderUsageLimits::from_bars(vec![Some(bar)]);
+    let window = &limits.windows[0];
+    assert_eq!(window.label, "a b");
+    assert_eq!(window.remaining_percent, Some(100.0));
+    assert_eq!(window.note, Some("x".repeat(WORDS_MAX_CHARS)));
+}
+
+#[tokio::test]
+async fn parses_kimi_weekly_and_rolling_windows() {
+    let answer = serde_json::json!({
         "usage": {
             "limit": "100",
             "remaining": "75",
@@ -180,11 +204,10 @@ fn parses_kimi_weekly_and_rolling_windows() {
                 "resetTime": "2026-02-07T12:32:50.757941Z"
             }
         }]
-    }))
-    .unwrap();
+    });
 
     assert_eq!(
-        payload.windows().windows,
+        file_bars(kimi_code(), answer).await.unwrap().windows,
         vec![
             UsageLimitWindow {
                 label: "5-hour".into(),
@@ -207,66 +230,6 @@ fn parses_kimi_weekly_and_rolling_windows() {
                 note: None,
             },
         ]
-    );
-}
-
-#[tokio::test]
-async fn kimi_source_sends_oauth_header() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/usages", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let mut request = vec![0; 4096];
-        let count = stream.read(&mut request).await.unwrap();
-        let request = String::from_utf8_lossy(&request[..count]).to_ascii_lowercase();
-        assert!(request.contains("authorization: bearer access-token"));
-        assert!(request.contains("accept: application/json"));
-        let body = r#"{"usage":{"limit":"100","remaining":"75","resetTime":"2026-02-11T17:32:50.757941Z"},"limits":[]}"#;
-        stream
-            .write_all(
-                format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .as_bytes(),
-            )
-            .await
-            .unwrap();
-    });
-
-    let source = TokenUsageSource::<KimiUsage>::with_endpoint(endpoint);
-    let limits = source
-        .fetch_with_tokens(
-            Arc::new(TestStore::default()),
-            &mut AccountTokens {
-                access_token: "access-token".into(),
-                refresh_token: None,
-                expires_at_unix: None,
-                scope: "kimi:code".into(),
-                token_type: "Bearer".into(),
-                expires_in: None,
-            },
-            TokenAuthSource::Store,
-        )
-        .await
-        .unwrap();
-    server.await.unwrap();
-
-    assert_eq!(
-        limits,
-        ProviderUsageLimits {
-            partial: false,
-            windows: vec![UsageLimitWindow {
-                label: "Weekly".into(),
-                remaining_percent: Some(75.0),
-                resets_at_unix: Some(
-                    chrono::DateTime::parse_from_rfc3339("2026-02-11T17:32:50.757941Z")
-                        .unwrap()
-                        .timestamp()
-                ),
-                note: None,
-            }],
-        }
     );
 }
 

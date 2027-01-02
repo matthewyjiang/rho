@@ -12,6 +12,10 @@ extension(
         prices = {"catalog": "moonshotai", "prefix": "kimi-"},
         effort = {"field": "reasoning_effort", "send_unknown": ["*"]},
         login_entry = "moonshot",
+        limits = limits(
+            url = "https://api.kimi.com/coding/v1/usages",
+            read = read_limits,
+        ),
         logins = [account(
             id = "kimi-oauth",
             env = "KIMI_ACCESS_TOKEN",
@@ -21,3 +25,28 @@ extension(
         )],
     )],
 )
+
+def read_limits(answer):
+    bars = [
+        read_bar(limit["detail"], length(limit.get("window")))
+        for limit in answer.get("limits") or []
+    ]
+    if answer.get("usage"):
+        bars.append(read_bar(answer["usage"], "Weekly"))
+    return bars
+
+# Kimi writes some numbers as text, and says what is left or what is used.
+def read_bar(detail, window):
+    limit = float(detail["limit"])
+    left = detail.get("remaining")
+    if left == None and detail.get("used") != None:
+        left = limit - float(detail["used"])
+    if limit <= 0 or left == None:
+        return None
+    return bar(window = window, left = float(left) / limit, resets = detail["resetTime"])
+
+def length(window):
+    for unit, seconds in [("MINUTE", 60), ("HOUR", 60 * 60), ("DAY", 24 * 60 * 60)]:
+        if window and unit in window["timeUnit"]:
+            return window["duration"] * seconds
+    return "Usage"

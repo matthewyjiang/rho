@@ -373,7 +373,7 @@ fn late_quota_rotations_only_replace_the_original_login() {
         Some(kimi("next"))
     );
     assert_eq!(load_xai_tokens(&store).unwrap(), Some(xai("next")));
-    store.delete_secret(kimi_code().account()).unwrap();
+    store.delete_secret(kimi_code().account).unwrap();
     save_xai_tokens(&store, &xai("other")).unwrap();
     kimi_code()
         .save_renewed(&store, &kimi("next"), &kimi("late"))

@@ -5679,6 +5679,7 @@ dependencies = [
  "sha2 0.11.3",
  "signature",
  "ssh-key",
+ "starlark",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

@@ -36,8 +36,8 @@ pub use starlark::syntax::AstModule;
 
 static GLOBALS: LazyLock<Globals> = LazyLock::new(|| globals(functions::asked));
 
-/// The functions of a kind of script: Starlark's own, `extension`, `run` and `json`,
-/// and what `kind` adds.
+/// The functions of a kind of script: Starlark's own, `run` and `json`, and what
+/// `kind` adds.
 pub fn globals(kind: impl FnOnce(&mut GlobalsBuilder)) -> Globals {
     GlobalsBuilder::standard()
         .with(functions::shared)
@@ -136,7 +136,9 @@ pub fn parse(name: &str, source: String) -> Result<AstModule> {
     AstModule::parse(name, source, &Dialect::Standard).map_err(|error| anyhow::anyhow!("{error}"))
 }
 
-/// A file whose own statements ran. Calls share nothing they could change.
+/// A file whose own statements ran, all but its `extension(...)`, which is only
+/// read ([`declaration`]): it can name functions that the file defines after
+/// it. Calls share nothing they could change.
 pub struct Script(FrozenModule);
 
 impl Script {
@@ -147,6 +149,7 @@ impl Script {
 
     /// [`Self::load`] for a kind of script with functions of its own.
     pub fn load_with(ast: AstModule, globals: &Globals) -> Result<Self> {
+        let ast = declaration::without(ast)?;
         let until = Instant::now() + LOAD_DEADLINE;
         Module::with_temp_heap(|module| {
             {

@@ -10,7 +10,6 @@ use starlark::{
     eval::Evaluator,
     starlark_module,
     values::{
-        dict::DictRef,
         list::UnpackList,
         none::{NoneOr, NoneType},
         structs::AllocStruct,
@@ -85,13 +84,6 @@ fn ended(eval: &Evaluator<'_, '_, '_>, end: End, message: &str) -> Result<NoneTy
 
 #[starlark_module]
 pub(crate) fn shared(builder: &mut GlobalsBuilder) {
-    /// Read from the file's text ([`crate::declaration`]), so running it does
-    /// nothing.
-    fn extension<'v>(#[starlark(kwargs)] fields: DictRef<'v>) -> anyhow::Result<NoneType> {
-        let _ = fields;
-        Ok(NoneType)
-    }
-
     fn run<'v>(
         argv: UnpackList<&'v str>,
         #[starlark(default = NoneOr::None)] timeout: NoneOr<i32>,

@@ -14,8 +14,8 @@ use sha2::{Digest, Sha256};
 
 use super::{
     antigravity as agy, claude_probe as usage_probe, now_unix, CodexUsage, CredentialStore,
-    KimiUsage, OpenCodeGoUsage, ProviderUsageLimits, TokenAuthSource, TokenUsageSource,
-    UsageProvider, UsageProviderKind, XaiUsage,
+    LimitsLogin, OpenCodeGoUsage, ProviderLimits, ProviderUsageLimits, TokenAuthSource,
+    TokenUsageSource, UsageProvider, UsageProviderKind, XaiUsage,
 };
 use crate::usage_limits_cache::{Binding, Slot};
 use rho_other_agents::claude_runtime::{
@@ -50,9 +50,13 @@ pub(crate) struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         use UsageProviderKind::*;
+        let files = ProviderLimits::all()
+            .iter()
+            .map(|limits| File(limits.provider.name));
         Self {
-            slots: [Codex, KimiCode, OpenCodeGo, Xai, Antigravity, ClaudeCode]
+            slots: [Codex, OpenCodeGo, Xai, Antigravity, ClaudeCode]
                 .into_iter()
+                .chain(files)
                 .map(|kind| (kind, Slot::default()))
                 .collect(),
             client: OnceLock::new(),
@@ -65,7 +69,10 @@ impl UsageProviderKind {
     fn section(self) -> LimitsSection {
         let (id, label) = match self {
             Self::Codex => ("codex", CodexUsage::PROVIDER),
-            Self::KimiCode => ("kimi-code", KimiUsage::PROVIDER),
+            Self::File(id) => {
+                let provider = rho_providers::provider::provider_descriptor(id);
+                (id, provider.map_or(id, |provider| provider.display_name))
+            }
             Self::OpenCodeGo => ("opencode-go", OpenCodeGoUsage::PROVIDER),
             Self::Xai => ("xai", XaiUsage::PROVIDER),
             Self::Antigravity => ("antigravity", agy::PROVIDER),
@@ -148,8 +155,12 @@ impl Limits {
                 UsageProviderKind::Codex => {
                     self.http::<CodexUsage>(slot, row, credentials, live).await
                 }
-                UsageProviderKind::KimiCode => {
-                    self.http::<KimiUsage>(slot, row, credentials, live).await
+                UsageProviderKind::File(id) => {
+                    let limits = ProviderLimits::all();
+                    match limits.iter().find(|limits| limits.provider.name == id) {
+                        Some(limits) => self.file(limits, slot, row, credentials, live).await,
+                        None => None,
+                    }
                 }
                 UsageProviderKind::OpenCodeGo => {
                     self.http::<OpenCodeGoUsage>(slot, row, credentials, live)
@@ -166,6 +177,63 @@ impl Limits {
         Ok(LimitsReadResponse::new(sections))
     }
 
+    fn client(&self) -> &Result<reqwest::Client, reqwest::Error> {
+        // Same per-request bound as Rho's other fixed-host web reads
+        // (tools/web/util.rs), including token exchanges and retries.
+        self.client.get_or_init(|| {
+            rho_sessions::web_client::no_redirect_builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+        })
+    }
+
+    /// As [`Self::http`], for a provider whose file reads its limits.
+    async fn file(
+        &self,
+        limits: &'static ProviderLimits,
+        slot: &Slot,
+        mut row: LimitsSection,
+        credentials: &Credentials,
+        live: bool,
+    ) -> Option<LimitsSection> {
+        let Ok((store, login, binding)) = signed_in(limits, credentials).await.transpose()? else {
+            return unavailable(row);
+        };
+        row.refreshable = true;
+        row.sample = slot.last(binding);
+        if !live {
+            return Some(row);
+        }
+        let request = async {
+            let Ok(client) = self.client() else {
+                return unavailable(row.clone());
+            };
+            let result = super::read_file_limits(client, limits, &login).await;
+            // Asking may have renewed the sign-in, and the person may have
+            // signed out or in meanwhile.
+            let Ok((_, _, current)) = signed_in(limits, credentials).await.transpose()? else {
+                let mut failed = row.clone();
+                failed.sample = None;
+                return unavailable(failed);
+            };
+            let used = key(
+                credentials.pinned,
+                store.as_ref(),
+                /*source*/ None,
+                &login.identity().await,
+            );
+            if current != used {
+                return None;
+            }
+            let result = result.map_err(|error| error.failure());
+            Some(finish(slot, current, row.clone(), result))
+        };
+        match slot.refresh(binding, request).await {
+            Ok(result) => result,
+            Err(_) => unavailable(row),
+        }
+    }
+
     async fn http<P: UsageProvider>(
         &self,
         slot: &Slot,
@@ -178,20 +246,14 @@ impl Limits {
         else {
             return unavailable(row);
         };
-        let binding = key(credentials.pinned, store.as_ref(), source, &tokens);
+        let binding = key(credentials.pinned, store.as_ref(), Some(source), &tokens);
         row.refreshable = true;
         row.sample = slot.last(binding);
         if !live {
             return Some(row);
         }
         let request = async {
-            // Same per-request bound as Rho's other fixed-host web reads
-            // (tools/web/util.rs), including token exchanges and retries.
-            let Ok(client) = self.client.get_or_init(|| {
-                rho_sessions::web_client::no_redirect_builder()
-                    .timeout(Duration::from_secs(30))
-                    .build()
-            }) else {
+            let Ok(client) = self.client() else {
                 return unavailable(row.clone());
             };
             let result = TokenUsageSource::<P>::new(client.clone())
@@ -215,6 +277,34 @@ impl Limits {
     }
 }
 
+/// The sign-in that `limits` are asked with, if there is one.
+async fn signed_in(
+    limits: &'static ProviderLimits,
+    credentials: &Credentials,
+) -> Result<Option<(Arc<dyn CredentialStore>, LimitsLogin, Binding)>, super::UsageLimitsError> {
+    let resolve = credentials.resolve.clone();
+    let found = rho_other_agents::read_worker::read_off_workers(move || {
+        let store = resolve().ok_or(super::UsageLimitsError::StoreUnavailable)?;
+        AppCredentialStore::reread_external_logins();
+        let login = limits
+            .login(store.clone())
+            .map_err(|_| super::UsageLimitsError::InvalidReport)?;
+        Ok::<_, super::UsageLimitsError>(login.map(|login| (store, login)))
+    })
+    .await??;
+    let Some((store, login)) = found else {
+        return Ok(None);
+    };
+    let identity = login.identity().await;
+    let binding = key(
+        credentials.pinned,
+        store.as_ref(),
+        /*source*/ None,
+        &identity,
+    );
+    Ok(Some((store, login, binding)))
+}
+
 async fn settle<P: UsageProvider>(
     credentials: &Credentials,
     slot: &Slot,
@@ -232,8 +322,14 @@ async fn settle<P: UsageProvider>(
         failed.sample = None;
         return unavailable(failed);
     };
-    let updated = key(credentials.pinned, store, source, tokens);
-    if key(credentials.pinned, selected.as_ref(), active, &current) != updated {
+    let updated = key(credentials.pinned, store, Some(source), tokens);
+    if key(
+        credentials.pinned,
+        selected.as_ref(),
+        Some(active),
+        &current,
+    ) != updated
+    {
         return None;
     }
     Some(finish(
@@ -260,7 +356,7 @@ async fn configured<P: UsageProvider>(
 fn key(
     pinned: bool,
     store: &dyn CredentialStore,
-    source: TokenAuthSource,
+    source: Option<TokenAuthSource>,
     tokens: &impl serde::Serialize,
 ) -> Binding {
     let mut digest = Sha256::new();

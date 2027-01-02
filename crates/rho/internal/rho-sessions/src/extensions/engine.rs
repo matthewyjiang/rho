@@ -12,7 +12,7 @@ use starlark::{
     environment::{Globals, GlobalsBuilder},
     eval::Evaluator,
     starlark_module,
-    values::{dict::DictRef, list::ListRef, none::NoneType, Value},
+    values::{list::ListRef, none::NoneType, Value},
 };
 use std::{
     sync::{Arc, LazyLock, OnceLock},
@@ -43,11 +43,6 @@ struct Log {
 
 #[starlark_module]
 fn api(builder: &mut GlobalsBuilder) {
-    /// Read from the file's text, like the `extension()` it belongs in.
-    fn setting<'v>(#[starlark(kwargs)] fields: DictRef<'v>) -> anyhow::Result<NoneType> {
-        let _ = fields;
-        Ok(NoneType)
-    }
     fn change<'v>(text: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
         Ok(eval.heap().alloc(("change", text)))
     }

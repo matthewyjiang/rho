@@ -20,6 +20,18 @@ pub fn fields(ast: &AstModule) -> Result<Vec<(&str, &AstExpr)>> {
     named_call(first, "extension")
 }
 
+/// The file without the `extension()` it starts with. Every line stays where it
+/// was, for the errors that name one.
+pub(crate) fn without(ast: AstModule) -> Result<AstModule> {
+    fields(&ast)?;
+    let file = ast.file_span(statements(&ast)[0].span);
+    let (source, read) = (file.file.source(), file.source_span());
+    let rest = &source[file.span.end().get() as usize..];
+    let blank: String = read.chars().filter(|c| *c == '\n').collect();
+    let before = &source[..file.span.begin().get() as usize];
+    crate::parse(file.filename(), format!("{before}{blank}{rest}"))
+}
+
 /// The functions a file defines at its top level, `b = a` included.
 pub fn functions(ast: &AstModule) -> impl Iterator<Item = &str> {
     statements(ast).iter().filter_map(|stmt| match &stmt.node {
@@ -41,7 +53,8 @@ fn statements(ast: &AstModule) -> &[starlark::syntax::ast::AstStmt] {
 
 /// A declaration's plain data: text, whole numbers, `True`, `False`, `None`,
 /// lists and dictionaries. `kind(field = value)` reads as
-/// `{"kind": {"field": value}}`.
+/// `{"kind": {"field": value}}`, and the name of a function as
+/// `{"function": name}`.
 pub fn data(expr: &AstExpr) -> Result<Json> {
     Ok(match &expr.node {
         Expr::Literal(AstLiteral::String(text)) => Json::from(text.node.as_str()),
@@ -55,6 +68,7 @@ pub fn data(expr: &AstExpr) -> Result<Json> {
         Expr::Identifier(name) if name.node.ident == "True" => Json::from(true),
         Expr::Identifier(name) if name.node.ident == "False" => Json::from(false),
         Expr::Identifier(name) if name.node.ident == "None" => Json::Null,
+        Expr::Identifier(name) => Json::from_iter([("function", name.node.ident.as_str())]),
         Expr::List(items) => items.iter().map(data).collect::<Result<_>>()?,
         Expr::Dict(entries) => {
             let mut fields = Map::new();
