@@ -11,6 +11,7 @@ use super::{
     pointer_map::PointerMap,
     render::TRANSCRIPT_LEADING_GUTTER,
     text_selection::{screen_lines, CopyNotice, TextSelection},
+    window::Route,
     App, ComposerMode,
 };
 
@@ -77,13 +78,15 @@ impl App {
             | PointerMap::Panel(_)
             | PointerMap::Side(_) => None,
         };
-        if let PointerMap::Session(ctx) = &map {
-            if self.window.divider(&ctx.columns, kind, column) {
-                return Ok(());
-            }
+        let route = match &map {
+            PointerMap::Session(ctx) => self.window.route(&ctx.columns, kind, column),
+            _ => Route::HitTest,
+        };
+        if route == Route::Handled {
+            return Ok(());
         }
         if let Some(hits) = map.right() {
-            if hits.area.contains(at) {
+            if route == Route::HitTest && hits.area.contains(at) {
                 self.clear_hovered_copy_buttons();
                 self.clear_rail_pointer_state();
                 self.right_pointer(hits, at, kind);
@@ -96,7 +99,7 @@ impl App {
             }
         }
         if let Some(hits) = left {
-            if hits.area.contains(at) {
+            if route == Route::HitTest && hits.area.contains(at) {
                 self.clear_hovered_copy_buttons();
                 self.clear_rail_pointer_state();
                 if kind == MouseEventKind::Down(MouseButton::Left) {

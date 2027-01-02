@@ -24,17 +24,16 @@ impl TodoView {
     pub(super) fn draw(&mut self, frame: &mut Frame<'_>, pane: &Pane, list: Option<&TodoList>) {
         let width = usize::from(pane.body.width);
         let height = usize::from(pane.body.height);
+        let mut reveal = None;
         if width != self.width {
             let (lines, current) = Self::rows(list, width);
             self.width = width;
-            self.lines = lines;
-            if let Some(row) = current {
-                self.scroll.follow();
-                self.scroll
-                    .visible(self.lines.len(), height, Some(row..row + 1));
+            if self.lines.is_empty() {
+                reveal = current.map(|row| row..row + 1);
             }
+            self.lines = lines;
         }
-        let visible = self.scroll.visible(self.lines.len(), height, None);
+        let visible = self.scroll.visible(self.lines.len(), height, reveal);
         pane.lines(frame, &self.lines[visible]);
     }
 

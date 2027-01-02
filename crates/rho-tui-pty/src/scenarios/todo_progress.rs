@@ -136,6 +136,8 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
             text: "✓ finished step 1",
             timeout: STREAM,
         },
+        Step::Resize { rows: 14, cols: 60 },
+        Step::AssertText("✓ finished step 1"),
         Step::Key(Key::End),
         Step::WaitText {
             text: "▸ verify task retention",

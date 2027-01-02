@@ -36,10 +36,25 @@ fn drag_changes_only_the_grabbed_width_on_release() {
     let area = Rect::new(0, 0, 148, 37);
     let before = window.columns(area);
     let button = MouseButton::Left;
-    assert!(window.divider(&before, MouseEventKind::Down(button), 98));
-    assert!(window.divider(&before, MouseEventKind::Drag(button), 33));
+    for edge in [before.left.x, before.right.right() - 1] {
+        window.route(&before, MouseEventKind::Down(button), before.main.x);
+        for kind in [MouseEventKind::Drag(button), MouseEventKind::Up(button)] {
+            assert_eq!(window.route(&before, kind, edge), Route::Main);
+        }
+    }
+    assert_eq!(
+        window.route(&before, MouseEventKind::Down(button), 98),
+        Route::Handled
+    );
+    assert_eq!(
+        window.route(&before, MouseEventKind::Drag(button), 33),
+        Route::Handled
+    );
     assert_eq!(window.columns(area).main, before.main);
-    assert!(window.divider(&before, MouseEventKind::Up(button), 33));
+    assert_eq!(
+        window.route(&before, MouseEventKind::Up(button), 33),
+        Route::Handled
+    );
     let after = window.columns(area);
     assert_eq!(after.left, before.left);
     assert_eq!(after.right, Rect::new(90, 0, 58, 37));

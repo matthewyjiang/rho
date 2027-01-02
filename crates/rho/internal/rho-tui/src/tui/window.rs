@@ -5,7 +5,7 @@ pub(super) struct Window<V> {
     main: V,
     left_width: u16,
     right_width: u16,
-    guide: Option<(Side, u16)>,
+    capture: Option<Capture>,
     pub(super) right: Option<V>,
     pub(super) left: Option<V>,
     pub(super) focus: Focus,
@@ -35,7 +35,7 @@ impl<V> Window<V> {
             left_width: DEFAULT_LEFT,
             right_width: DEFAULT_RIGHT,
             right: None,
-            guide: None,
+            capture: None,
             left: None,
             focus: Focus::Main,
             popup: None,
@@ -55,11 +55,11 @@ impl<V> Window<V> {
             }
             Area::Main => self.main = view,
             Area::Popup => {
-                self.guide = None;
+                self.capture = None;
                 self.popup = Some(view)
             }
             Area::Whole => {
-                self.guide = None;
+                self.capture = None;
                 self.whole = Some(view)
             }
         }
@@ -116,6 +116,19 @@ const MIN_MAIN: u16 = 2 * 32 + 2;
 enum Side {
     Left,
     Right,
+}
+
+#[derive(Clone, Copy)]
+enum Capture {
+    Main,
+    Divider(Side, u16),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Route {
+    HitTest,
+    Main,
+    Handled,
 }
 
 pub(super) struct Columns {
@@ -184,16 +197,15 @@ impl<V> Window<V> {
         if self.focus == Focus::Left {
             self.focus = Focus::Main;
         }
-        self.guide = None;
+        self.capture = None;
         self.left.take()
     }
 
-    /// Capture the divider at press time. Moving only paints a guide; the
-    /// transcript changes width once, on release.
-    pub(super) fn divider(&mut self, cols: &Columns, kind: MouseEventKind, column: u16) -> bool {
+    /// Docks act on press. Chat and divider drags own every event through release.
+    pub(super) fn route(&mut self, cols: &Columns, kind: MouseEventKind, column: u16) -> Route {
         if cols.covers_main() {
-            self.guide = None;
-            return false;
+            self.capture = None;
+            return Route::HitTest;
         }
         let side = match kind {
             MouseEventKind::Down(MouseButton::Left)
@@ -206,13 +218,25 @@ impl<V> Window<V> {
             {
                 Side::Right
             }
-            MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
-                let Some((side, _)) = self.guide else {
-                    return false;
-                };
-                side
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.capture = ((cols.left.is_empty() || column >= cols.left.right())
+                    && (cols.right.is_empty() || column < cols.right.x))
+                    .then_some(Capture::Main);
+                return Route::HitTest;
             }
-            _ => return false,
+            MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
+                let capture = if kind == MouseEventKind::Up(MouseButton::Left) {
+                    self.capture.take()
+                } else {
+                    self.capture
+                };
+                match capture {
+                    Some(Capture::Divider(side, _)) => side,
+                    Some(Capture::Main) => return Route::Main,
+                    None => return Route::Handled,
+                }
+            }
+            _ => return Route::HitTest,
         };
         let (width, guide, saved) = match side {
             Side::Left if !cols.left.is_empty() => {
@@ -238,21 +262,21 @@ impl<V> Window<V> {
                 (width, cols.right.right() - width, &mut self.right_width)
             }
             Side::Left | Side::Right => {
-                self.guide = None;
-                return false;
+                self.capture = None;
+                return Route::HitTest;
             }
         };
         if kind == MouseEventKind::Up(MouseButton::Left) {
             *saved = width;
-            self.guide = None;
+            self.capture = None;
         } else {
-            self.guide = Some((side, guide));
+            self.capture = Some(Capture::Divider(side, guide));
         }
-        true
+        Route::Handled
     }
 
     pub(super) fn paint_guide(&self, frame: &mut Frame<'_>, style: Style) {
-        if let Some((_, x)) = self.guide {
+        if let Some(Capture::Divider(_, x)) = self.capture {
             let area = frame.area();
             if x < area.left() || x >= area.right() {
                 return;

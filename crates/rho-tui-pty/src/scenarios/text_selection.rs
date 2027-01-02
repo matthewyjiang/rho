@@ -86,7 +86,7 @@ fn assert_drag_copy_skips_gutters(harness: &mut PtyHarness) -> Result<()> {
     let (reply_row, _) = screen_cell(harness, "fixture response: drag select target")?;
     let before = harness.raw_sequence_occurrences(PROMPT_AND_REPLY_COPY);
     // SGR mouse coordinates are 1-based: column 1 is the left gutter cell and
-    // `cols` the right one.
+    // `cols` inside the dock, beyond the chat’s right gutter.
     let right_gutter = harness.screen().cols();
     harness.mouse(MouseButton::Left, 1, prompt_row + 1, true)?;
     harness.mouse_drag(right_gutter, reply_row + 1)?;
@@ -245,7 +245,17 @@ pub(super) const TEXT_SELECTION_DRAG_STEPS: &[Step] = &[
     Step::Phase("drag_and_check_highlight"),
     Step::Custom(assert_drag_updates_highlight_before_release),
     Step::Phase("drag_copy_skips_gutters"),
+    Step::Key(crate::keys::Key::Alt('j')),
+    Step::WaitText {
+        text: "Nothing in the background",
+        timeout: SETTLE,
+    },
     Step::Custom(assert_drag_copy_skips_gutters),
+    Step::Key(crate::keys::Key::Alt('j')),
+    Step::WaitTextGone {
+        text: "Nothing in the background",
+        timeout: SETTLE,
+    },
     Step::Phase("click_keeps_recalled_prompt"),
     Step::Custom(assert_composer_click_keeps_recalled_prompt),
     Step::ExitCommand,
