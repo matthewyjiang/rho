@@ -461,7 +461,7 @@ rho update --stable  # switch back to Stable
 
 Add `--check` to either to see what it would install. On the beta, `rho update` installs the newest release, betas included, and 4.0.0 once it is out. With no beta out yet, `--beta` changes nothing but the choice, and the next `rho update` after one comes out installs it. `--stable` installs the newest stable release, even though it is older than the beta you have. No other update ever goes to an older version. Sessions used in the beta may not open in Stable. They stay saved and will open again in 4.0.
 
-The choice is saved as `behavior.releases` once the switch is done, so a failed one changes nothing. Updates you start from a frontend, such as Rho UI, follow it too. Betas are only on GitHub, so the beta needs Rho from the install script, or built with Cargo where the installer has no Rho. With a package manager, `--beta` changes nothing and points to [Switching from a package manager](/installation#switching-from-a-package-manager).
+The choice is saved as `behavior.releases`: the beta once it is installed, and Stable before, so a switch back that fails leaves the beta you have but installs no newer one. Run it again to finish. Updates you start from a frontend, such as Rho UI, follow it too. Betas are only on GitHub, so the beta needs Rho from the install script, or built with Cargo where the installer has no Rho. With a package manager, `--beta` changes nothing and points to [Switching from a package manager](/installation#switching-from-a-package-manager).
 
 To look up betas, Rho asks the GitHub API, which allows 60 requests an hour from one network address. If that fails, `rho update` says why and changes nothing.
 

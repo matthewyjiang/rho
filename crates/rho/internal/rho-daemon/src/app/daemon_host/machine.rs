@@ -548,7 +548,7 @@ impl HostService for Machine {
         log_call(&caller, DAEMON_UPDATE_CHECK, []);
         // How rho was installed is found as the update finds it.
         let environment = self.login_environment().await;
-        machine_update::check(environment, params.channel).await
+        machine_update::check(environment, self.updates.replaced(), params.channel).await
     }
 
     async fn install_runtime(

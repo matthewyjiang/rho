@@ -22,7 +22,7 @@ use reqwest::{
 use rho_sessions::config::Releases;
 use serde::Deserialize;
 
-use crate::version::parse_version;
+use crate::version::{is_prerelease, parse_version};
 
 pub const CRATE_NAME: &str = "rho-coding-agent";
 const RELEASE_TAG_PREFIX: &str = "rho-coding-agent-v";
@@ -173,6 +173,12 @@ pub fn release_tag_to_version(tag: &str) -> Option<String> {
         .then(|| version.to_string())
 }
 
+/// Whether `tag` is a stable rho release's. GitHub's own marks are not
+/// enough: a beta marked Latest by mistake would reach everyone.
+fn is_stable(tag: &str) -> bool {
+    release_tag_to_version(tag).is_some_and(|version| !is_prerelease(&version))
+}
+
 /// The tag of the newest complete stable rho release.
 pub async fn latest_release_tag() -> Result<String, LookupError> {
     newest_release_tag(Releases::Stable).await
@@ -222,8 +228,7 @@ impl Repository {
             .head(format!("{}/releases/latest", self.website))
             .send()
             .await?;
-        let Some(tag) = redirected_tag(&latest).filter(|tag| release_tag_to_version(tag).is_some())
-        else {
+        let Some(tag) = redirected_tag(&latest).filter(|tag| is_stable(tag)) else {
             return Ok(None);
         };
         if let Some(archive) = self.archive {
@@ -263,7 +268,9 @@ impl Repository {
                 .into_iter()
                 .filter(|release| release.is_complete(self.archive));
             let newest = match which {
-                Releases::Stable => complete.find(|release| !release.prerelease),
+                Releases::Stable => {
+                    complete.find(|release| !release.prerelease && is_stable(&release.tag_name))
+                }
                 Releases::Beta => complete.max_by_key(|release| {
                     release_tag_to_version(&release.tag_name)
                         .and_then(|version| parse_version(&version))

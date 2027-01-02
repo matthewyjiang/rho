@@ -58,19 +58,21 @@ async fn github(answers: HashMap<String, String>) -> (Repository, Arc<Mutex<Vec<
 // Covers: the newest release offered is always a published rho release with
 // this machine's files: from the website alone when its Latest is one, so
 // the API's limit does not matter, and from the API's list when Latest is
-// another crate's, has no files yet, or the website does not answer.
+// another crate's, a beta, has no files yet, or the website does not answer.
 // Owner: update lookup
 #[tokio::test]
 async fn offers_only_a_complete_rho_release() {
     const NEW: &str = "rho-coding-agent-v3.1.0";
     const OLD: &str = "rho-coding-agent-v3.0.0";
+    // Published as if it were stable.
+    const MISMARKED: &str = "rho-coding-agent-v4.0.0-beta.2";
     let limited = || {
         format!("403 Forbidden\r\nx-ratelimit-remaining: 0\r\nx-ratelimit-reset: {RESET}\r\n\r\n")
     };
     let list = || {
         let release = |tag: &str, draft: bool, files: &[&str]| {
             let assets: Vec<_> = files.iter().map(|name| json!({ "name": name })).collect();
-            let beta = tag.contains("-beta");
+            let beta = tag.contains("-beta") && tag != MISMARKED;
             json!({ "tag_name": tag, "draft": draft, "prerelease": beta, "assets": assets })
         };
         let both = [ARCHIVE, "rho-test.tar.gz.sha256"];
@@ -78,6 +80,7 @@ async fn offers_only_a_complete_rho_release() {
             release("rho-protocol-v9.0.0", false, &both),
             release("rho-coding-agent-v3.2.0", true, &both),
             release("rho-coding-agent-vbroken", false, &both),
+            release(MISMARKED, false, &both),
             release("rho-coding-agent-v4.0.0-beta.1", false, &both),
             release(NEW, false, &[ARCHIVE]),
             release(OLD, false, &both),
@@ -97,6 +100,7 @@ async fn offers_only_a_complete_rho_release() {
             true,
         ),
         (Some(NEW), false, list(), Ok(OLD.to_owned()), true),
+        (Some(MISMARKED), true, list(), Ok(OLD.to_owned()), true),
         (None, false, list(), Ok(OLD.to_owned()), true),
         (None, false, limited(), limit, true),
         (

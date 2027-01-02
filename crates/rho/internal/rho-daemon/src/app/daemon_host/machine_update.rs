@@ -222,6 +222,11 @@ impl<I: Install> Updates<I> {
         }
     }
 
+    /// The version of a rho that already replaced the daemon's executable.
+    pub(super) fn replaced(&self) -> Option<String> {
+        (self.shared.daemon.replaced)()
+    }
+
     /// Answers `rho/daemon/update`: starts the update `caller` asked for,
     /// with the installer in the login `environment`, unless one is under
     /// way or waits for its result, or the daemon is moving onto a new rho
@@ -279,7 +284,7 @@ impl<I: Install> Updates<I> {
         // No clone of `caller` outlives this call, which would keep its
         // connection's streams, and so `left`, from ending.
         let (connection, left) = (caller.connection, caller.left());
-        let replaced = (self.shared.daemon.replaced)();
+        let replaced = self.replaced();
         let install = Arc::clone(&self.install);
         let task = Task {
             shared: Arc::clone(&self.shared),
@@ -503,13 +508,15 @@ fn next_move(lands: Lands, restart: UpdateRestart, in_progress: u64) -> (UpdateR
 /// Answers `rho/daemon/update/check`: what `rho update --check --json`
 /// reports on the daemon's machine, with how rho was installed found in the
 /// login `environment`, as the update finds it, or what switching it to
-/// `channel` would install. It touches no update.
+/// `channel` would install. `replaced` is as an update's. It touches no
+/// update.
 pub(super) async fn check(
     environment: ClientEnvironment,
+    replaced: Option<String>,
     channel: Option<ReleaseChannel>,
 ) -> Result<DaemonUpdateCheck, RpcError> {
     let switch = channel.map(releases).transpose()?;
-    check_unattended(env!("RHO_APP_VERSION"), switch, &environment)
+    check_unattended(env!("RHO_APP_VERSION"), switch, replaced, &environment)
         .await
         .map(DaemonUpdateCheck::from)
         .map_err(check_failed)

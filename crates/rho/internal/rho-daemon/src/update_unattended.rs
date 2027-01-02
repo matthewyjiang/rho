@@ -25,8 +25,8 @@ use rho_protocol::ClientEnvironment;
 use rho_sessions::config::Releases;
 
 use super::{
-    announce, cargo_update_root_in, detect_install_method_in, latest_release, mise_tool_in,
-    prepare, release_tag_to_version, save_switch, scoop, update_in_place, By, InstallMethod,
+    announce, cargo_update_root_in, detect_install_method_in, finish_switch, latest_release,
+    mise_tool_in, prepare, release_tag_to_version, scoop, update_in_place, By, InstallMethod,
     Lookups, Plan, Report, ScoopFolder, Switched, Target, UpdateCheck, Updater,
 };
 use crate::{
@@ -114,7 +114,7 @@ pub(crate) enum Lands {
 /// the version a rho that already replaced this one at its path printed,
 /// which the daemon waits to restart onto: when it is newer, nothing is
 /// installed again. `switch` names the releases a person switches this
-/// machine to, which are saved once it is done.
+/// machine to.
 ///
 /// # Errors
 ///
@@ -132,7 +132,7 @@ pub(crate) async fn update_unattended(
     let own_path = started_path();
     let (method, lookups) = install_method(environment).await?;
     if let Some(releases) = switch {
-        let target = Target::switch(releases, method)?;
+        let target = Target::start_switch(releases, method)?;
         // It switches the rho installed, which the daemon may not run yet.
         let installed = replaced.as_deref().unwrap_or(current_version);
         let mut done = install(
@@ -144,11 +144,11 @@ pub(crate) async fn update_unattended(
         )
         .await?;
         let switched = match &done {
-            Unattended::NeedsTerminal { .. } => return Ok(done),
+            Unattended::NeedsTerminal { .. } => Switched::ByHand,
             Unattended::Installed { .. } => Switched::Installed,
             Unattended::UpToDate => Switched::NothingNewer,
         };
-        report.say(save_switch(releases, switched, installed)?);
+        report.say(finish_switch(releases, switched, installed)?);
         if let (Unattended::UpToDate, Some(to)) = (&done, replaced) {
             done = Unattended::Installed {
                 to,
@@ -243,7 +243,8 @@ async fn install(
 /// What `rho update --check` reports for the rho this process runs,
 /// version `current_version`, or for a switch of it to the releases
 /// `switch` names, with how rho was installed found as
-/// [`update_unattended`] finds it, in the login `environment`.
+/// [`update_unattended`] finds it, in the login `environment`. A switch is
+/// of the rho installed, so of the one that already `replaced` this one.
 ///
 /// # Errors
 ///
@@ -252,9 +253,12 @@ async fn install(
 pub(crate) async fn check_unattended(
     current_version: &str,
     switch: Option<Releases>,
+    replaced: Option<String>,
     environment: &ClientEnvironment,
 ) -> anyhow::Result<UpdateCheck> {
     let (method, lookups) = install_method(environment).await?;
+    let installed = replaced.as_deref().filter(|_| switch.is_some());
+    let current_version = installed.unwrap_or(current_version);
     let update = latest_release(current_version, Target::checked(switch, method)).await?;
     let (by, _) = daemon_update(method, &lookups);
     UpdateCheck::new(update, method, by, &lookups)

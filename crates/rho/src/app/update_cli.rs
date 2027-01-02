@@ -10,9 +10,9 @@ use anyhow::Context;
 use rho_daemon::{
     daemon_install,
     update::{
-        announce, check_switched, detect_install_method, following, latest_release, prepare,
-        save_switch, update_in_place, By, InstallMethod, Lookups, Plan, Report, Switched, Target,
-        UpdateCheck, Updater,
+        announce, check_switched, detect_install_method, finish_switch, following, latest_release,
+        only_stable, prepare, update_in_place, By, InstallMethod, Lookups, Plan, Report, Switched,
+        Target, UpdateCheck, Updater,
     },
 };
 use rho_daemon_link::release_lookup::release_tag_to_version;
@@ -45,7 +45,7 @@ impl Report for Terminal {
 pub async fn run_update(current_version: &str, switch: Option<Releases>) -> anyhow::Result<()> {
     let method = detect_install_method();
     let target = match switch {
-        Some(releases) => Target::switch(releases, method)?,
+        Some(releases) => Target::start_switch(releases, method)?,
         None => Target::followed(method),
     };
     let mut terminal = Terminal;
@@ -59,7 +59,7 @@ pub async fn run_update(current_version: &str, switch: Option<Releases>) -> anyh
     .await?
     else {
         if let Some(releases) = switch {
-            let line = save_switch(releases, Switched::NothingNewer, current_version)?;
+            let line = finish_switch(releases, Switched::NothingNewer, current_version)?;
             println!("{line}");
         }
         return Ok(());
@@ -88,13 +88,17 @@ pub async fn run_update(current_version: &str, switch: Option<Releases>) -> anyh
             println!("{}", why.why());
             println!("copy and run this command yourself to update:");
             println!("{}", method.update_command(&git_ref)?);
+            if let Some(releases) = switch {
+                let line = finish_switch(releases, Switched::ByHand, current_version)?;
+                println!("{line}");
+            }
             // Nothing is installed yet for the daemon to follow.
             return Ok(());
         }
         Plan::InPlace(update) => update_in_place(method, &update, &mut terminal).await?,
     }
     if let Some(releases) = switch {
-        let line = save_switch(releases, Switched::Installed, current_version)?;
+        let line = finish_switch(releases, Switched::Installed, current_version)?;
         println!("{line}");
     }
     if let Some(watched) = watched {
@@ -147,13 +151,20 @@ pub(crate) async fn run_check(
         CheckFormat::Json => println!("{}", serde_json::to_string(&check)?),
         CheckFormat::Text => {
             println!("{}", following(Target::followed(method).releases()));
-            print_summary(&check);
+            // The check is of Stable where the method has no beta.
+            let possible = switch.filter(|releases| *releases == check.channel);
+            if possible != switch {
+                println!("{}", only_stable(method));
+            }
+            print_summary(&check, possible);
         }
     }
     Ok(())
 }
 
-fn print_summary(check: &UpdateCheck) {
+/// Says what `check` found, and how to install it: with the `switch` it is
+/// of, or a plain `rho update`.
+fn print_summary(check: &UpdateCheck, switch: Option<Releases>) {
     println!("install method: {}", check.method.label());
     let Some(command) = &check.command else {
         println!(
@@ -166,7 +177,12 @@ fn print_summary(check: &UpdateCheck) {
         "rho v{} is available (current v{}).",
         check.latest, check.current
     );
-    println!("update command: {command}");
+    // The command alone would install the release without the switch.
+    match switch {
+        Some(Releases::Beta) => return println!("run `rho update --beta` to switch to it."),
+        Some(Releases::Stable) => return println!("run `rho update --stable` to switch to it."),
+        None => println!("update command: {command}"),
+    }
     match check.method.updater(By::RhoUpdate) {
         Updater::PrintsCommand(why) => {
             println!("{}", why.why());

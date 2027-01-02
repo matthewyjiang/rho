@@ -37,7 +37,7 @@ pub use check::UpdateCheck;
 #[cfg(windows)]
 pub use in_place::remove_update_leftovers;
 pub(crate) use in_place::{hold_swaps, process_runs, verify_checksum};
-pub use releases::{check_switched, following, save_switch, Switched, Target};
+pub use releases::{check_switched, finish_switch, following, only_stable, Switched, Target};
 pub(crate) use unattended::{
     check_unattended, is_copy, scoop_rho_of_copy, update_unattended, Lands, Unattended,
 };
@@ -490,8 +490,8 @@ impl Plan {
 /// Looks up the latest release of `target`'s for `method`, saying so to `report` as `rho
 /// update` does, and plans the update `by` runs; `None` once rho is up to
 /// date. Both `rho update` and the daemon's update ([`update_unattended`])
-/// start here. Only an update to Stable goes on without the release: the
-/// commands it then runs know of no other.
+/// start here. Only an update of a stable rho to Stable goes on without the
+/// release: the commands it then runs know of no other.
 pub async fn prepare(
     method: InstallMethod,
     by: By,
@@ -513,7 +513,7 @@ pub async fn prepare(
             report.say(&format!("rho is up to date (v{current_version})."));
             return Ok(None);
         }
-        Err(err) if target != Target::Follow(Releases::Stable) => {
+        Err(err) if !target.updates_blindly(current_version) => {
             return Err(err.context("could not check the latest rho release"));
         }
         Err(err) => Err(err),

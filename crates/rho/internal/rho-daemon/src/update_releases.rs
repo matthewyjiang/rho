@@ -1,7 +1,12 @@
 //! Which releases an update takes: the ones this machine follows, its
 //! `behavior.releases`, or the ones a person switches it to. Only a switch
-//! back from a beta to Stable ever installs an older rho, and a switch is
-//! saved once it is done.
+//! back from a beta to Stable ever installs an older rho.
+//!
+//! Stable is saved before it is installed and the beta after, so that a
+//! switch that ends halfway never leaves a stable rho whose next update
+//! installs a beta nobody asked for.
+
+use std::path::Path;
 
 use anyhow::Context;
 use rho_daemon_link::{daemon::probe_version, version::is_prerelease};
@@ -27,6 +32,8 @@ pub enum Target {
 pub enum Switched {
     /// It installed the newest release.
     Installed,
+    /// A person installs it, with the command they were given.
+    ByHand,
     /// No release is newer than the rho that runs.
     NothingNewer,
 }
@@ -51,17 +58,29 @@ impl Target {
         }
     }
 
-    /// A switch to `releases`. Fails where `method` does not have them, or
-    /// the config that keeps the choice can't be read, before anything is
-    /// installed.
-    pub fn switch(releases: Releases, method: InstallMethod) -> anyhow::Result<Self> {
+    /// Starts a switch to `releases`, which [`finish_switch`] ends: Stable is
+    /// saved already. Fails where `method` does not have them, or the choice
+    /// can't be kept, before anything is installed.
+    pub fn start_switch(releases: Releases, method: InstallMethod) -> anyhow::Result<Self> {
+        Self::start_switch_in(&Config::default_path()?, releases, method)
+    }
+
+    fn start_switch_in(
+        config: &Path,
+        releases: Releases,
+        method: InstallMethod,
+    ) -> anyhow::Result<Self> {
         if releases == Releases::Beta && !method.has_beta() {
-            anyhow::bail!(
-                "installed with {}, which only has Stable, so nothing was changed; see {SWITCHING_DOCS}",
-                method.label()
-            );
+            anyhow::bail!("{}", only_stable(method));
         }
-        load()?;
+        match releases {
+            Releases::Stable => save(config, releases).context(
+                "could not save that this machine follows Stable, so nothing was changed",
+            )?,
+            Releases::Beta => {
+                load(config)?;
+            }
+        }
         Ok(Self::Switch(releases))
     }
 
@@ -71,6 +90,13 @@ impl Target {
         }
     }
 
+    /// Whether an update of rho `current` goes on when the newest release
+    /// can't be looked up. The command it then runs installs the latest
+    /// stable one, which is older than a beta.
+    pub(super) fn updates_blindly(self, current: &str) -> bool {
+        self == Self::Follow(Releases::Stable) && !is_prerelease(current)
+    }
+
     /// Whether rho `current` may make way for an older one: a person
     /// switches back from a beta.
     pub(super) fn goes_back_from(self, current: &str) -> bool {
@@ -78,43 +104,65 @@ impl Target {
     }
 }
 
-/// This machine's config. Its warnings are left out: an update may run while
+/// The config at `path`. Its warnings are left out: an update may run while
 /// the TUI owns the terminal.
-fn load() -> anyhow::Result<Config> {
-    Ok(Config::load_with_warnings(&Config::default_path()?)?.0)
+fn load(path: &Path) -> anyhow::Result<Config> {
+    Ok(Config::load_with_warnings(path)?.0)
+}
+
+fn save(path: &Path, releases: Releases) -> anyhow::Result<()> {
+    Config::edit(path, |config| {
+        // Stable is the default, so it leaves no line in the file.
+        config.releases = (releases == Releases::Beta).then_some(releases);
+    })
 }
 
 /// The releases the config names. One that can't be read names none: then
 /// an update takes Stable, which is never older than the rho that runs.
 pub(super) fn saved() -> Releases {
-    load()
+    Config::default_path()
+        .and_then(|path| load(&path))
         .ok()
         .and_then(|config| config.releases)
         .unwrap_or_default()
 }
 
-/// Ends the switch of a rho that was `current` to `releases`: saves it, and
-/// says so in a line.
-pub fn save_switch(
+/// Ends the switch of a rho that was `current` to `releases`, saving the
+/// beta, and says so in a line.
+pub fn finish_switch(
     releases: Releases,
     switched: Switched,
     current: &str,
 ) -> anyhow::Result<&'static str> {
-    let before = Config::edit(&Config::default_path()?, |config| {
-        // Stable is the default, so it leaves no line in the file.
-        let chosen = (releases == Releases::Beta).then_some(releases);
-        std::mem::replace(&mut config.releases, chosen)
-    })
-    .context("could not save which releases this machine follows")?;
-    Ok(match (releases, switched) {
-        (Releases::Beta, Switched::NothingNewer) if !is_prerelease(current) => {
-            "switched to the 4.0 beta; no newer beta is out yet, so you'll get the first one when it comes out"
+    finish_switch_in(&Config::default_path()?, releases, switched, current)
+}
+
+fn finish_switch_in(
+    config: &Path,
+    releases: Releases,
+    switched: Switched,
+    current: &str,
+) -> anyhow::Result<&'static str> {
+    if releases == Releases::Beta {
+        save(config, releases).context(match switched {
+            Switched::Installed => {
+                "the beta is installed, but could not save that this machine follows it; switch to the beta again to get the next ones"
+            }
+            Switched::ByHand | Switched::NothingNewer => "could not save that this machine follows the beta",
+        })?;
+        if switched == Switched::NothingNewer && !is_prerelease(current) {
+            return Ok("switched to the 4.0 beta; no newer beta is out yet, so you'll get the first one when it comes out");
         }
-        (Releases::Stable, Switched::NothingNewer) if before != Some(Releases::Beta) => {
-            "already on Stable"
-        }
-        (releases, _) => following(releases),
-    })
+    }
+    Ok(following(releases))
+}
+
+/// Says that `method` has no beta, and where to read how to get it.
+pub fn only_stable(method: InstallMethod) -> String {
+    format!(
+        "installed with {}, which only has Stable, so it can't switch to the beta; see {SWITCHING_DOCS}",
+        method.label()
+    )
 }
 
 /// Says which releases this machine follows.
