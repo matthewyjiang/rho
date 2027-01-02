@@ -32,7 +32,6 @@ pub(super) async fn open_new(
         Some(ErrorCode::SessionOpenFailed | ErrorCode::ModelRequired)
     ) || model.is_none()
         || model == params.setup.model
-        || !link.applies_setup_models()
     {
         return Err(error);
     }

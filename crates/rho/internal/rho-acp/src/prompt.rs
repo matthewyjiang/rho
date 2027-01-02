@@ -141,17 +141,13 @@ impl Adapter {
 
     /// How the daemon answers `place`'s prompt, when an earlier prompt on
     /// the session named its key, as on another connection or before
-    /// `rho acp` restarted; `None` when none did, the prompt names no key,
-    /// or the daemon is an earlier one that cannot say. A cancel that
-    /// drops the prompt meanwhile fails it.
+    /// `rho acp` restarted; `None` when none did or the prompt names no key.
+    /// A cancel that drops the prompt meanwhile fails it.
     async fn sent_before(&self, place: &Place) -> Result<Option<Prompted>, AcpError> {
         let Some(key) = place.key() else {
             return Ok(None);
         };
         let link = self.daemon.link().await.map_err(daemon::unreachable)?;
-        if !link.answers_retries() {
-            return Ok(None);
-        }
         let params = SessionPromptSentParams::new(place.live().id.clone(), daemon_key(key));
         let sent = place
             .unless_dropped(link.request::<SessionPromptSent>(&params))
@@ -180,12 +176,8 @@ impl Adapter {
         let (began, turn) = oneshot::channel();
         live.deliver(&link, Control::Arm { waiter, turn }).await?;
         let idempotency_key = match insert {
-            Insert::Held(place) if link.answers_retries() => place.key().map(daemon_key),
-            // An earlier daemon answers a retry as the prompt that started
-            // the session's latest turn, which may have ended without its
-            // saying it started none, so the pump would wait for that turn
-            // forever.
-            Insert::Held(_) | Insert::Now => None,
+            Insert::Held(place) => place.key().map(daemon_key),
+            Insert::Now => None,
         };
         let params = SessionPromptParams {
             author: rho_protocol::PromptAuthor::Person,

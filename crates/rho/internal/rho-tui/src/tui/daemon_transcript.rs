@@ -291,9 +291,6 @@ impl App {
                 DaemonView::Jobs(jobs) => {
                     self.show_sessions_view(&jobs);
                     self.show_pull_request_list(&jobs);
-                    if let Ok(jobs) = &jobs {
-                        self.ask_for_returned_question(jobs).await;
-                    }
                     self.show_daemon_jobs(jobs);
                 }
                 DaemonView::SessionCalls(calls) => self.show_session_calls(calls),

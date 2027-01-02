@@ -1,9 +1,7 @@
 //! The job list the rails and the list of sessions read (`Read::Jobs`),
-//! followed where the daemon can: one `rho/job/list` with `follow`, then each
-//! `rho/job/changed` applied as it arrives, so a read is answered here
-//! without asking the daemon. A daemon without
-//! [`rho_protocol::DaemonFeature::JobChanges`] answers once, and each read
-//! asks it again.
+//! followed: one `rho/job/list` with `follow`, then each `rho/job/changed`
+//! applied as it arrives, so a read is answered here without asking the
+//! daemon.
 //!
 //! It counts the time of running turns itself (`counted_jobs.rs`). That
 //! count may stop while the machine sleeps, so a read after that follows
@@ -18,9 +16,7 @@
 use crate::tui::daemon_failure::{ask_on, reach_running};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rho_protocol::{
-    methods::JobList, DaemonFeature, FinishedJobs, JobListParams, JobListResponse, JobSummary,
-};
+use rho_protocol::{methods::JobList, FinishedJobs, JobListParams, JobSummary};
 use tokio::{
     sync::{mpsc, watch},
     task::JoinHandle,
@@ -54,17 +50,10 @@ struct Followed {
     applying: JoinHandle<()>,
 }
 
-/// What one `rho/job/list` answered.
-enum Listed {
-    /// Listed once, by a daemon that cannot follow it.
-    Once(JobListResponse),
-    Followed(Followed),
-}
-
 impl JobsFollow {
     /// The daemon's jobs: the followed list while a follow keeps it current,
     /// else a list asked where `target` says, or of whichever daemon runs
-    /// while no session is followed, and followed when the daemon can.
+    /// while no session is followed, and followed from then on.
     pub(super) async fn read(
         &self,
         target: watch::Receiver<Target>,
@@ -88,8 +77,7 @@ impl JobsFollow {
         view
     }
 
-    /// Lists the jobs as [`Self::read`] says, into `followed` when the
-    /// daemon follows them.
+    /// Lists the jobs as [`Self::read`] says, and follows them as `followed`.
     async fn follow(
         &self,
         followed: &mut Option<Followed>,
@@ -117,12 +105,11 @@ impl JobsFollow {
             }
         };
         DaemonView::Jobs(match answer {
-            Some(Ok(Listed::Followed(follow))) => {
+            Some(Ok(follow)) => {
                 let jobs = lock(&follow.list).at(self.clock.now().counted);
                 *followed = Some(follow);
                 Ok(jobs)
             }
-            Some(Ok(Listed::Once(list))) => Ok(list.jobs),
             Some(Err(error)) => Err(error.to_string()),
             None => Err(LOST.to_owned()),
         })
@@ -145,7 +132,7 @@ impl Drop for Followed {
     }
 }
 
-/// Lists the daemon's jobs on `link`, following them when it can. The
+/// Lists the daemon's jobs on `link`, following them. The
 /// list of sessions says how the last turn ended, so the follow keeps
 /// finished jobs.
 async fn ask(
@@ -154,11 +141,7 @@ async fn ask(
     target: watch::Receiver<Target>,
     views: &mpsc::UnboundedSender<DaemonView>,
     clock: &Clock,
-) -> Result<Listed, DaemonFailure> {
-    if !link.follows_jobs() {
-        let list = ask_on::<JobList>(&link, &JobListParams::default()).await?;
-        return Ok(Listed::Once(list));
-    }
+) -> Result<Followed, DaemonFailure> {
     // Routed before asking, so no change sent after the answer is lost.
     let (sender, mut changes) = mpsc::unbounded_channel();
     daemon.route_jobs(sender);
@@ -177,20 +160,14 @@ async fn ask(
         answer = ask_on::<JobList>(&link, &JobListParams::default()).await?;
     }
     let list = Arc::new(Mutex::new(CountedJobs::new(answer, clock.now().counted)));
-    // A daemon that does not say when a turn ended and who saw it since
-    // leaves the TUI to notify of its own session as it did before.
-    let mut calling = link
-        .names(DaemonFeature::SessionSeen)
-        .then(|| CallingSessions::new(target, views.clone()));
+    let mut calling = CallingSessions::new(target, views.clone());
     let applying = tokio::spawn({
         let list = Arc::clone(&list);
         let views = views.clone();
         let clock = clock.clone();
         async move {
             loop {
-                if let Some(calling) = &mut calling {
-                    calling.tell(lock(&list).as_sent());
-                }
+                calling.tell(lock(&list).as_sent());
                 let Some(changed) = changes.recv().await else {
                     break;
                 };
@@ -202,11 +179,11 @@ async fn ask(
             let _ = views.send(DaemonView::SessionCalls(None));
         }
     });
-    Ok(Listed::Followed(Followed {
+    Ok(Followed {
         list,
         since,
         applying,
-    }))
+    })
 }
 
 fn lock(list: &Mutex<CountedJobs>) -> std::sync::MutexGuard<'_, CountedJobs> {

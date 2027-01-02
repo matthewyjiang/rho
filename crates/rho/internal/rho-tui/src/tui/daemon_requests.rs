@@ -580,10 +580,9 @@ impl DaemonRequests {
         }
     }
 
-    /// How many changes the daemon has yet to answer. One from before the
-    /// message queue has at most the first; dropping this drops the rest.
-    pub(super) fn unanswered_changes(&self) -> usize {
-        Arc::strong_count(&self.unanswered) - 1
+    /// Whether the daemon has yet to answer a change.
+    pub(super) fn has_unanswered_changes(&self) -> bool {
+        Arc::strong_count(&self.unanswered) > 1
     }
 
     /// The settings a pick sent from here moved, as chosen, once the

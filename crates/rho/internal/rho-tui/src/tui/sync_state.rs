@@ -35,8 +35,6 @@ pub(super) enum SyncUpdate {
 /// What the terminal knows of what this machine syncs.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum SyncReading {
-    /// The daemon is too old to sync.
-    Unsupported,
     /// It could not be read yet, for this reason.
     Failed(String),
     Read(Box<View>),
@@ -93,7 +91,6 @@ impl App {
     /// what that means for a change made there.
     pub(super) fn sync_trouble(&self) -> Option<SyncTrouble> {
         match self.daemon_settings.as_ref()?.sync_reading() {
-            SyncReading::Unsupported => None,
             SyncReading::Failed(why) => Some(SyncTrouble::SavesHere(why.clone())),
             SyncReading::Read(view) if !view.is_syncing() => None,
             SyncReading::Read(view) => view.settings().err().map(SyncTrouble::Refuses),
@@ -146,14 +143,9 @@ impl App {
 
     /// Reads what syncs, once the read under way is done.
     pub(super) fn read_sync(&mut self) {
-        // Read with the settings, on a daemon that can sync.
-        match self
-            .daemon_settings
-            .as_ref()
-            .map(|settings| settings.sync_reading())
-        {
-            None | Some(SyncReading::Unsupported) => return,
-            Some(SyncReading::Failed(_) | SyncReading::Read(_)) => {}
+        // First read with the settings.
+        if self.daemon_settings.is_none() {
+            return;
         }
         match self.sync_read {
             SyncRead::Settled => {

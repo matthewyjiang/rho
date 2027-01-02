@@ -133,10 +133,7 @@ impl DaemonSession {
         // carried, so a broken prompt file for it fails the open rather
         // than leave the session on the config's model.
         let link = reach(&self.daemon).await.context(LOST)?;
-        let picked = link
-            .applies_setup_models()
-            .then(|| draft.options.picked_model())
-            .flatten();
+        let picked = draft.options.picked_model();
         let carried = draft.options.origins().model_origin() == SettingOrigin::Carried;
         if carried
             || self

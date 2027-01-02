@@ -1,7 +1,7 @@
 //! What a list of sessions asks the daemon to do with one this TUI does not
 //! follow: hand it a message, or start another.
 
-use crate::tui::daemon_failure::{ask, reach};
+use crate::tui::daemon_failure::ask;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -9,24 +9,21 @@ use std::{
 
 use rho_protocol::{
     methods::{SessionNew, SessionPromptQueried},
-    ClientEnvironment, ContentBlock, DaemonFeature, PromptAuthor, SessionId, SessionNewParams,
-    SessionPart, SessionPromptParams, SessionPromptQuery,
+    ClientEnvironment, ContentBlock, PromptAuthor, SessionId, SessionNewParams, SessionPart,
+    SessionPromptParams, SessionPromptQuery,
 };
 
 use super::{daemon_failure::DaemonFailure, daemon_launch::DaemonLaunch};
 use rho_daemon_link::daemon_client::Daemon;
 
 /// Hands `text` to `session`: the turn under way reads it, else it starts the
-/// next. Returns whether the daemon can have a turn read it; an earlier one
-/// runs it after the turn.
+/// next.
 pub(super) async fn message(
     daemon: Arc<Daemon>,
     session: SessionId,
     text: String,
-) -> Result<bool, DaemonFailure> {
-    let steers = reach(&daemon).await?.names(DaemonFeature::PromptSteers);
-    send(&daemon, prompt_of(session, text).steering()).await?;
-    Ok(steers)
+) -> Result<(), DaemonFailure> {
+    send(&daemon, prompt_of(session, text).steering()).await
 }
 
 /// Starts a turn of `session` on `text`, as the person at this TUI.

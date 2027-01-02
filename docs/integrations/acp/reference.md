@@ -60,7 +60,7 @@ A host that sends `"protocolVersion": 2` gets the [ACP v2 Preview](https://agent
 - **Authentication.** `authenticate` and `logout` are `auth/login` and `auth/logout`.
 - **Errors and validation.** A request naming a session that doesn't exist or isn't open on the connection (`session/prompt`, `session/resume`, `session/set_config_option`, `tool_call/cancel`, `terminal/cancel`) fails with `-32002` and `data.sessionId` set to the requested ID. `-32602` (invalid params) refuses each of these, and none of them creates a session or inserts a prompt:
   - a prompt with no content blocks, or with a block type Rho doesn't advertise, such as `audio`;
-  - a `systemPrompt` in a mode other than `append` or `override`, with a block other than `text`, with no blocks, or whose text is empty or only whitespace, or any `systemPrompt` while the running daemon is too old to apply one (`rho daemon restart` replaces it);
+  - a `systemPrompt` in a mode other than `append` or `override`, with a block other than `text`, with no blocks, or whose text is empty or only whitespace;
   - two MCP servers with the same `name`;
   - a stdio MCP server whose `command` isn't an absolute path.
 
