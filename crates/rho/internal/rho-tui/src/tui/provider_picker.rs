@@ -260,13 +260,18 @@ mod tests {
     // Owner: login group picker
     #[test]
     fn a_runtimes_own_row_is_offered_only_to_any_sign_in() {
+        let decision_host = rho_providers::provider::builtin_providers()
+            .iter()
+            .find(|provider| !provider.serves_chat())
+            .unwrap()
+            .name;
         let values = |purpose| {
             login_group_picker(purpose)
                 .items
                 .into_iter()
                 .map(|item| item.value)
                 .filter(|value| {
-                    ["devin", "anthropic", "google", "typesafe"].contains(&value.as_str())
+                    ["devin", "anthropic", "google", decision_host].contains(&value.as_str())
                 })
                 .collect::<Vec<_>>()
         };
@@ -280,7 +285,7 @@ mod tests {
                     "anthropic".to_owned(),
                     "devin".to_owned(),
                     "google".to_owned(),
-                    "typesafe".to_owned()
+                    decision_host.to_owned()
                 ],
                 vec!["anthropic".to_owned(), "google".to_owned()],
             )

@@ -514,7 +514,7 @@
     {
       "roots": ["crates/rho/src", "crates/rho/internal", "crates/rho-providers/src"],
       "production_only": true,
-      "sequences": [["\"minimax\""], ["\"poolside\""], ["\"qwen-token-plan\""]],
+      "sequences": [["\"minimax\""], ["\"openrouter\""], ["\"openrouter-oauth\""], ["\"poolside\""], ["\"qwen-token-plan\""], ["\"typesafe\""]],
       "allow": [
         "crates/rho/internal/rho-sessions/src/usage/history.rs",
         "crates/rho/internal/rho-tui/src/tui/smoke_injection.rs"

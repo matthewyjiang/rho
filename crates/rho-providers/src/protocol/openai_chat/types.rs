@@ -222,7 +222,7 @@ pub(crate) struct OpenAiTool<'a> {
 pub(crate) struct OpenAiToolFunction<'a> {
     pub(crate) name: &'a str,
     pub(crate) description: &'a str,
-    pub(crate) parameters: std::borrow::Cow<'a, serde_json::Value>,
+    pub(crate) parameters: &'a serde_json::Value,
     pub(crate) strict: bool,
 }
 

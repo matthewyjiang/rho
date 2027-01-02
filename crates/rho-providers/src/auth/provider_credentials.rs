@@ -104,7 +104,7 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
                     ProviderAuthKind::ApiKey { .. } => CompatibleAuth::ApiKey(
                         load_api_key_for_mode(selected.auth_kind, self.store.as_ref())?,
                     ),
-                    ProviderAuthKind::BearerCredential {
+                    ProviderAuthKind::BrowserKey {
                         env_var,
                         account,
                         missing_message,

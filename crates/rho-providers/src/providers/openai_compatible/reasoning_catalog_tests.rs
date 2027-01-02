@@ -18,14 +18,14 @@ fn catalog_toggle_and_explicit_effort_shape_chat_requests() {
         for (provider, dialect) in [
             ("opencode-go", OpenAiCompatibleDialect::Standard),
             ("qwen-token-plan", builtin_dialect("qwen-token-plan")),
-            ("openrouter", OpenAiCompatibleDialect::OpenRouter),
+            ("openrouter", builtin_dialect("openrouter")),
         ] {
             let slug = if provider == "qwen-token-plan" {
                 "alibaba-token-plan"
             } else {
                 provider
             };
-            let toggle_model = if dialect == OpenAiCompatibleDialect::OpenRouter {
+            let toggle_model = if provider == "openrouter" {
                 "anthropic/claude-toggle-test"
             } else {
                 "qwen3.7-max"
@@ -43,7 +43,7 @@ fn catalog_toggle_and_explicit_effort_shape_chat_requests() {
                     ]}
                 }}
             });
-            if dialect == OpenAiCompatibleDialect::OpenRouter {
+            if provider == "openrouter" {
                 // Aggregator ids hydrate reasoning from the upstream owner's document.
                 catalog["anthropic"] = json!({
                     "npm": "@ai-sdk/anthropic", "models": {
@@ -118,12 +118,12 @@ fn catalog_toggle_and_explicit_effort_shape_chat_requests() {
                     ]}], "stream": true, "stream_options": {"include_usage": true}
                 });
                 if let Some(effort) = effort {
-                    if dialect == OpenAiCompatibleDialect::OpenRouter {
+                    if provider == "openrouter" {
                         expected["reasoning"] = json!({"effort": effort});
                     } else {
                         expected["reasoning_effort"] = json!(effort);
                     }
-                } else if dialect == OpenAiCompatibleDialect::OpenRouter {
+                } else if provider == "openrouter" {
                     expected["reasoning"] = json!({"enabled": true});
                 }
                 assert_eq!(body, expected, "{provider}/{model} {level:?}");

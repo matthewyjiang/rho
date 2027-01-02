@@ -2,17 +2,14 @@ use std::{future::Future, pin::Pin};
 
 use crate::{
     auth::{
-        browser, codex_oauth, github_copilot_device, kimi_oauth, meta_oauth, ollama_device,
-        openrouter_oauth, xai_oauth,
+        browser, browser_key, codex_oauth, github_copilot_device, kimi_oauth, meta_oauth,
+        ollama_device, xai_oauth,
     },
     credentials::{
         self, CodexTokens, CredentialResult, CredentialStore, GitHubCopilotTokens, KimiTokens,
         MetaTokens, XaiTokens,
     },
-    provider::{
-        self, AuthMode, BearerCredentialAcquisition, BrowserOAuthFlow, ProviderAuthKind,
-        ResolvedProviderProfile,
-    },
+    provider::{self, AuthMode, BrowserKeyLogin, ProviderAuthKind, ResolvedProviderProfile},
 };
 
 pub type AuthenticationFuture = Pin<
@@ -133,9 +130,7 @@ impl CompletedAuthentication {
             }
             LoginCredentials::Kimi(tokens) => credentials::save_kimi_tokens(store, &tokens),
             LoginCredentials::Meta(tokens) => credentials::save_meta_tokens(store, &tokens),
-            LoginCredentials::OpenRouter(key) => {
-                credentials::save_openrouter_oauth_key(store, &key)
-            }
+            LoginCredentials::BrowserKey { account, key } => store.set_secret(account, &key),
             LoginCredentials::Xai(tokens) => credentials::save_xai_tokens(store, &tokens),
         }
     }
@@ -152,7 +147,7 @@ enum LoginCredentials {
     GithubCopilot(GitHubCopilotTokens),
     Kimi(KimiTokens),
     Meta(MetaTokens),
-    OpenRouter(String),
+    BrowserKey { account: &'static str, key: String },
     Xai(XaiTokens),
 }
 
@@ -189,12 +184,8 @@ impl ProviderAuthentication {
             ProviderAuthKind::AwsCli { .. } => AuthenticationMethod::Interactive {
                 provider_label: "AWS",
             },
-            ProviderAuthKind::BearerCredential { acquisition, .. } => match acquisition {
-                BearerCredentialAcquisition::BrowserOAuth(flow) => {
-                    AuthenticationMethod::Interactive {
-                        provider_label: flow.provider_label(),
-                    }
-                }
+            ProviderAuthKind::BrowserKey { login, .. } => AuthenticationMethod::Interactive {
+                provider_label: login.provider_label,
             },
         })
     }
@@ -215,7 +206,7 @@ impl ProviderAuthentication {
 
     /// Headless sessions prefer device-code when the provider actually has both
     /// grants. GitHub, Kimi, and Ollama are always their device/URL flow;
-    /// OpenRouter is always the browser grant.
+    /// a [`ProviderAuthKind::BrowserKey`] is always the browser grant.
     pub fn preferred_mode(
         provider_or_auth: &str,
         availability: BrowserAvailability,
@@ -267,13 +258,11 @@ impl ProviderAuthentication {
                         .into(),
                 ));
             }
-            ProviderAuthKind::BearerCredential { acquisition, .. } => match acquisition {
-                BearerCredentialAcquisition::BrowserOAuth(BrowserOAuthFlow::OpenRouter) => {
-                    // OpenRouter has no device-code grant. `--device-auth` still
-                    // runs the browser/PKCE flow; the printed URL works headless.
-                    start_openrouter().await?
-                }
-            },
+            // There is no device-code grant. `--device-auth` still runs the
+            // browser/PKCE flow; the printed URL works headless.
+            ProviderAuthKind::BrowserKey { login, account, .. } => {
+                start_browser_key(login, account).await?
+            }
         };
         Ok(interactive_login(started, availability))
     }
@@ -546,20 +535,19 @@ async fn start_meta() -> Result<StartedLogin, AuthenticationError> {
     })
 }
 
-async fn start_openrouter() -> Result<StartedLogin, AuthenticationError> {
-    let login = openrouter_oauth::start_openrouter_browser_login()
-        .await
-        .map_err(flow_error)?;
+async fn start_browser_key(
+    login: &'static BrowserKeyLogin,
+    account: &'static str,
+) -> Result<StartedLogin, AuthenticationError> {
+    let waiting = browser_key::start(login).await?;
     Ok(StartedLogin {
-        provider_label: "OpenRouter",
-        prompt: authorize_prompt(login.authorize_url.clone(), "OpenRouter"),
+        provider_label: login.provider_label,
+        prompt: authorize_prompt(waiting.authorize_url.clone(), login.provider_label),
         completion: InteractiveLoginCompletion::Confirm(Box::pin(async move {
-            openrouter_oauth::complete_openrouter_browser_login(login)
-                .await
-                .map(|key| CompletedAuthentication {
-                    credentials: LoginCredentials::OpenRouter(key),
-                })
-                .map_err(flow_error)
+            let key = browser_key::complete(waiting).await?;
+            Ok(CompletedAuthentication {
+                credentials: LoginCredentials::BrowserKey { account, key },
+            })
         })),
     })
 }

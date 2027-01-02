@@ -1,8 +1,6 @@
-use serde_json::Value;
-
 use crate::{
-    protocol::openai_chat::{ChatReasoningReplay, ChatToolCallPolicy, OpenAiMessage, OpenAiTool},
-    provider::ThinkingLevels,
+    protocol::openai_chat::{ChatReasoningReplay, ChatToolCallPolicy, OpenAiMessage},
+    provider::DeclaredThinking,
 };
 
 #[path = "mistral_history.rs"]
@@ -21,10 +19,8 @@ pub enum OpenAiCompatibleDialect {
     Declared {
         lenient_tool_calls: bool,
         /// Replaces the catalog's levels and `reasoning_effort`.
-        thinking: Option<&'static ThinkingLevels>,
+        thinking: Option<DeclaredThinking>,
     },
-    OpenRouter,
-    Moonshot,
     KimiCode,
     /// Mistral La Plateforme. It rejects undeclared request fields and carries
     /// reasoning as `thinking` content chunks instead of `reasoning_content`.
@@ -40,12 +36,9 @@ impl OpenAiCompatibleDialect {
                 lenient_tool_calls: true,
                 ..
             } => ChatToolCallPolicy::Lenient,
-            Self::Standard
-            | Self::Declared { .. }
-            | Self::OpenRouter
-            | Self::Moonshot
-            | Self::KimiCode
-            | Self::Mistral => ChatToolCallPolicy::Strict,
+            Self::Standard | Self::Declared { .. } | Self::KimiCode | Self::Mistral => {
+                ChatToolCallPolicy::Strict
+            }
         }
     }
 
@@ -58,12 +51,7 @@ impl OpenAiCompatibleDialect {
     pub(crate) fn sends_prompt_cache_key(self) -> bool {
         match self {
             Self::Custom => false,
-            Self::Standard
-            | Self::Declared { .. }
-            | Self::OpenRouter
-            | Self::Moonshot
-            | Self::KimiCode
-            | Self::Mistral => true,
+            Self::Standard | Self::Declared { .. } | Self::KimiCode | Self::Mistral => true,
         }
     }
 
@@ -75,12 +63,9 @@ impl OpenAiCompatibleDialect {
     pub(crate) fn reasoning_replay(self) -> ChatReasoningReplay {
         match self {
             Self::Custom => ChatReasoningReplay::AsStreamed,
-            Self::Standard
-            | Self::Declared { .. }
-            | Self::OpenRouter
-            | Self::Moonshot
-            | Self::KimiCode
-            | Self::Mistral => ChatReasoningReplay::ReasoningContent,
+            Self::Standard | Self::Declared { .. } | Self::KimiCode | Self::Mistral => {
+                ChatReasoningReplay::ReasoningContent
+            }
         }
     }
 
@@ -88,84 +73,7 @@ impl OpenAiCompatibleDialect {
     pub(crate) fn normalize_messages(self, messages: &mut [OpenAiMessage]) {
         match self {
             Self::Mistral => mistral_history::normalize(messages),
-            Self::Standard
-            | Self::Custom
-            | Self::Declared { .. }
-            | Self::OpenRouter
-            | Self::Moonshot
-            | Self::KimiCode => {}
-        }
-    }
-
-    pub(crate) fn normalize_tool(self, mut tool: OpenAiTool<'_>) -> OpenAiTool<'_> {
-        match self {
-            Self::Standard
-            | Self::Custom
-            | Self::Declared { .. }
-            | Self::OpenRouter
-            | Self::Mistral => tool,
-            Self::Moonshot | Self::KimiCode => {
-                normalize_moonshot_parameters(tool.function.parameters.to_mut());
-                tool
-            }
-        }
-    }
-}
-
-fn normalize_moonshot_parameters(parameters: &mut Value) {
-    let Some(object) = parameters.as_object_mut() else {
-        return;
-    };
-
-    // Moonshot requires function parameters to be an object, but rejects a
-    // root object type combined with anyOf. Keep the required root type and
-    // rely on tool argument validation for the root alternatives.
-    object.insert("type".into(), Value::String("object".into()));
-    object.remove("anyOf");
-    for value in object.values_mut() {
-        normalize_moonshot_schema(value);
-    }
-}
-
-fn normalize_moonshot_schema(schema: &mut Value) {
-    let Some(object) = schema.as_object_mut() else {
-        return;
-    };
-
-    let parent_type = object.get("type").cloned();
-    let can_move_parent_type = parent_type.as_ref().is_some_and(|parent_type| {
-        object
-            .get("anyOf")
-            .and_then(Value::as_array)
-            .is_some_and(|branches| {
-                branches.iter().all(|branch| {
-                    branch.as_object().is_some_and(|branch| {
-                        branch.get("type").is_none_or(|kind| kind == parent_type)
-                    })
-                })
-            })
-    });
-    if can_move_parent_type {
-        let parent_type = parent_type.expect("checked above");
-        if let Some(branches) = object.get_mut("anyOf").and_then(Value::as_array_mut) {
-            for branch in branches {
-                if let Some(branch) = branch.as_object_mut() {
-                    branch.entry("type").or_insert_with(|| parent_type.clone());
-                }
-            }
-        }
-        object.remove("type");
-    }
-
-    for value in object.values_mut() {
-        match value {
-            Value::Array(values) => {
-                for value in values {
-                    normalize_moonshot_schema(value);
-                }
-            }
-            Value::Object(_) => normalize_moonshot_schema(value),
-            _ => {}
+            Self::Standard | Self::Custom | Self::Declared { .. } | Self::KimiCode => {}
         }
     }
 }

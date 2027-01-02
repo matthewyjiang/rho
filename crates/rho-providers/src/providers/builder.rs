@@ -440,7 +440,7 @@ fn compatible_auth_matches_kind(auth: &CompatibleAuth, kind: ProviderAuthKind) -
             | (CompatibleAuth::ApiKey(_), ProviderAuthKind::ApiKey { .. })
             | (
                 CompatibleAuth::ApiKey(_),
-                ProviderAuthKind::BearerCredential { .. }
+                ProviderAuthKind::BrowserKey { .. }
             )
             | (
                 CompatibleAuth::KimiOAuth(_),
