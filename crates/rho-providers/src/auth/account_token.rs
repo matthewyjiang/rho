@@ -13,7 +13,6 @@ use crate::{
         CredentialStore,
     },
     model::ModelError,
-    provider::{self, ProviderAuthKind},
 };
 
 /// An account that a provider's file describes: where to sign in with a
@@ -33,9 +32,10 @@ pub struct AccountSignIn {
 }
 
 impl AccountSignIn {
+    #[cfg(test)]
     pub(crate) fn find(auth: &str) -> Option<&'static Self> {
-        match provider::resolve_auth_mode(auth)?.1.auth_kind {
-            ProviderAuthKind::Account(sign_in) => Some(sign_in),
+        match crate::provider::resolve_auth_mode(auth)?.1.auth_kind {
+            crate::provider::ProviderAuthKind::Account(sign_in) => Some(sign_in),
             _ => None,
         }
     }
