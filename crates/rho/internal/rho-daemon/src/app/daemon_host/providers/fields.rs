@@ -65,7 +65,7 @@ pub(super) fn key(
             url: url.map(String::from),
         },
     );
-    field.required = !optional && target.key == SetupKey::None;
+    field.required = !optional;
     field.help = match target.key {
         SetupKey::Environment => {
             Some("Set by an environment variable; can't be changed here.".into())

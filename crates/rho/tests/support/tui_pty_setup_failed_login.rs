@@ -87,7 +87,9 @@ fn a_failed_sign_in_in_setup_says_why_and_can_be_tried_again() {
     // A custom provider: a wrong name, then a wrong key.
     enter(&mut tui, "Custom server", "Add custom server");
     tui.type_into_field("my host").unwrap();
-    tui.inject_key(&Key::Up).unwrap();
+    for _ in 0..4 {
+        tui.inject_key(&Key::Down).unwrap();
+    }
     tui.inject_key(&Key::Enter).unwrap();
     tui.wait_for_text("Start with a lowercase", STEP).unwrap();
     tui.assert_screen_contains("my host").unwrap();

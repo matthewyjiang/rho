@@ -64,11 +64,12 @@ impl App {
             return Ok(());
         }
         let login = method.kind == SetupKind::Login && method.fields.is_empty();
-        if (login
-            || method
+        let needs_key = method.target.key != SetupKey::Environment
+            && method
                 .fields
                 .iter()
-                .any(|field| field.required && matches!(field.input, SetupInput::Key { .. })))
+                .any(|field| field.required && matches!(field.input, SetupInput::Key { .. }));
+        if (login || needs_key)
             && self.begin_store_choice_if_needed(StoreChoiceNext::Setup(method.target.id.clone()))
         {
             return Ok(());
@@ -232,6 +233,12 @@ impl App {
         };
         match result {
             Ok(ProviderSetupResponse::Invalid { field, message }) => {
+                let field = field.filter(|id| {
+                    form.field(id).is_some() || (form.manual.is_some() && id == "model")
+                });
+                if field.as_deref() != Some("model") {
+                    form.manual = None;
+                }
                 form.error = Some((field, message));
             }
             Ok(ProviderSetupResponse::Manual { .. }) => {

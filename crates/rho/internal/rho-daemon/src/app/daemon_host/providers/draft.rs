@@ -121,12 +121,12 @@ impl Draft {
                     "Set by an environment variable; can't be changed here.",
                 ));
             }
-            if changed && params.key.is_none() {
-                return Err(invalid("key","New host or port: saved key won't be sent. Leave blank to remove it, or enter a new key."));
-            }
             if !env {
                 draft.previous_key =
                     credential_writes::saved_api_key(mode.id, store).map_err(|_| failed())?;
+                if changed && draft.previous_key.is_some() && params.key.is_none() {
+                    return Err(invalid("key","New host or port: saved key won't be sent. Leave blank to remove it, or enter a new key."));
+                }
                 if method.target.id == CREATE
                     && draft.previous_key.is_some()
                     && params.key.is_none()

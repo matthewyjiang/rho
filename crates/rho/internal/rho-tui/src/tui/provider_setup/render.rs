@@ -44,7 +44,7 @@ impl Form {
                     return Some(("Saved key will be removed on save.", Theme::warning()));
                 }
             }
-            if field.required {
+            if field.required && field.help.is_none() {
                 return Some((obtain, Theme::dim()));
             }
         }

@@ -116,7 +116,7 @@ auth = "api-key"
         .unwrap();
 
     // Direct provider args still prompt for the store before secrets.
-    harness.submit_text("/login openai-api-key").unwrap();
+    harness.submit_text("/login openai").unwrap();
     harness
         .wait_for_text(
             "Where should Rho store provider credentials?",

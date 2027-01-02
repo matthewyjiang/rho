@@ -115,8 +115,8 @@ async fn discover(draft: &Draft, params: &Params) -> Result<Discovery, Response>
             "Sign-in command failed. Check your setup and try again.",
         )),
         Err(error) => {
-            let status = match error {
-                ModelError::HttpStatus { status, .. } => Some(status),
+            let status = match &error {
+                ModelError::HttpStatus { status, .. } => Some(*status),
                 ModelError::Request(e) => e.status(),
                 _ => None,
             };
@@ -125,8 +125,11 @@ async fn discover(draft: &Draft, params: &Params) -> Result<Discovery, Response>
                     "key",
                     "Key was rejected or lacks access. Check your key and try again.",
                 )),
-                Some(403..=405)
-                    if descriptor.model_source == ProviderModelSource::CachedProviderModels =>
+                Some(403..=405) | None
+                    if descriptor.model_source == ProviderModelSource::CachedProviderModels
+                        && (status.is_some()
+                            || (!params.values.contains_key("address")
+                                && matches!(error, ModelError::Request(_)))) =>
                 {
                     Ok(Discovery::Manual)
                 }
