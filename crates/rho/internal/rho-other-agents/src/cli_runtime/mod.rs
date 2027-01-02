@@ -36,6 +36,4 @@ pub use probe::PROBE_OUTPUT_CAP_BYTES;
 pub(crate) use probe::{run_bounded_probe, run_bounded_probe_in};
 pub use probe::{BoundedOutput, ProbeError};
 pub use prompt::{CliPrompt, PromptBlock, PromptKind};
-pub use stderr_tail::StderrTail;
-#[cfg(all(any(test, feature = "test-support"), unix))]
-pub use stderr_tail::MAX_STDERR_BYTES;
+pub use stderr_tail::{StderrTail, MAX_STDERR_BYTES};

@@ -6,6 +6,7 @@
 //! thread. Dropping the owner terminates descendants, including on cancellation.
 
 use std::{
+    future::{pending, Future},
     io,
     pin::pin,
     process::{ExitStatus, Output, Stdio},
@@ -14,7 +15,7 @@ use std::{
 
 use tokio::{
     io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _},
-    process::Command,
+    process::{Child, ChildStdin, Command},
 };
 
 /// Terminates a supervised process tree.
@@ -125,7 +126,7 @@ pub async fn supervised_feed(
 /// How much [`supervised_feed`] reads at once: what a pipe holds on Linux.
 const FEED_BYTES: usize = 64 << 10;
 
-/// How long after a command ended [`supervised_output_capped`] still reads.
+/// How long after a command ended its output is still read.
 /// What it printed is in the pipe by then and takes milliseconds to read;
 /// only a process that left its tree keeps the pipe open longer.
 const DRAIN_DEADLINE: Duration = Duration::from_secs(1);
@@ -146,6 +147,16 @@ pub enum CappedError {
     Io(io::Error),
     /// It printed more than [`OutputCaps::stdout`], and was killed.
     TooLong,
+}
+
+/// Why [`supervised_output_head`] has no output.
+#[derive(Debug)]
+pub enum HeadError<S> {
+    /// It didn't start.
+    Spawn(io::Error),
+    Io(io::Error),
+    /// The caller's `stop` came first, and it was killed.
+    Stopped(S),
 }
 
 /// [`supervised_output_with_input`] for a program that may print anything:
@@ -170,55 +181,116 @@ pub async fn supervised_output_streamed(
     caps: OutputCaps,
     on_printed: impl FnMut(&[u8]),
 ) -> Result<Output, CappedError> {
-    SupervisedTree::prepare(command);
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(CappedError::Io)?;
-    let mut tree = SupervisedTree::attach(&child).map_err(CappedError::Io)?;
-    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let (mut child, tree) = spawn_piped(command).map_err(CappedError::Io)?;
     let (mut printed, mut tail) = (Vec::new(), Vec::new());
-    let status = {
-        let write = async {
-            if let Some(mut stdin) = stdin {
-                // A child that exits without reading all of it says why itself.
-                let _ = stdin.write_all(&input).await;
-            }
-            Ok(())
-        };
-        let mut pipes = pin!(async {
-            tokio::try_join!(
-                write,
-                read_whole(stdout, caps.stdout, &mut printed, on_printed),
-                read_tail(stderr, caps.stderr_tail, &mut tail),
-            )
-        });
-        let mut ended = pin!(async {
-            let status = child.wait().await.map_err(CappedError::Io);
-            tree.kill();
-            status
-        });
-        tokio::select! {
-            status = &mut ended => {
-                let status = status?;
-                if let Ok(read) = tokio::time::timeout(DRAIN_DEADLINE, pipes).await {
-                    read?;
-                }
-                status
-            }
-            read = &mut pipes => {
-                read?;
-                ended.await?
-            }
-        }
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let pipes = async {
+        tokio::try_join!(
+            async {
+                write_input(stdin, &input).await;
+                Ok(())
+            },
+            read_whole(stdout, caps.stdout, &mut printed, on_printed),
+            async {
+                read_tail(stderr, caps.stderr_tail, &mut tail)
+                    .await
+                    .map_err(CappedError::Io)
+            },
+        )
+        .map(|_| ())
     };
+    let status = run_to_end(child, tree, pipes, pending())
+        .await?
+        .map_err(CappedError::Io)?;
     Ok(Output {
         status,
         stdout: printed,
         stderr: tail,
     })
+}
+
+/// [`supervised_output_capped`] for a program that may print past
+/// [`OutputCaps::stdout`]: the rest is read and dropped, and the program goes
+/// on. Ends it once `stop` resolves, as at a deadline, unless the program
+/// itself ended before.
+pub async fn supervised_output_head<S>(
+    command: &mut Command,
+    input: &[u8],
+    caps: OutputCaps,
+    stop: impl Future<Output = S>,
+) -> Result<Output, HeadError<S>> {
+    let (mut child, tree) = spawn_piped(command).map_err(HeadError::Spawn)?;
+    let (mut head, mut tail) = (Vec::new(), Vec::new());
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let pipes = async {
+        tokio::try_join!(
+            async {
+                write_input(stdin, input).await;
+                Ok(())
+            },
+            read_head(stdout, caps.stdout, &mut head),
+            read_tail(stderr, caps.stderr_tail, &mut tail),
+        )
+        .map(|_| ())
+        .map_err(HeadError::Io)
+    };
+    let stop = async { HeadError::Stopped(stop.await) };
+    let status = run_to_end(child, tree, pipes, stop).await?;
+    Ok(Output {
+        status: status.map_err(HeadError::Io)?,
+        stdout: head,
+        stderr: tail,
+    })
+}
+
+/// Starts `command` in a tree of its own, with all three streams piped.
+fn spawn_piped(command: &mut Command) -> io::Result<(Child, SupervisedTree)> {
+    SupervisedTree::prepare(command);
+    let child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let tree = SupervisedTree::attach(&child)?;
+    Ok((child, tree))
+}
+
+/// How `child` ended, while `pipes` feeds and reads it. What it started is
+/// killed once it ends, and `pipes` then has [`DRAIN_DEADLINE`] left. `stop`
+/// or a failure of `pipes` before that kills all of it.
+async fn run_to_end<E>(
+    mut child: Child,
+    mut tree: SupervisedTree,
+    pipes: impl Future<Output = Result<(), E>>,
+    stop: impl Future<Output = E>,
+) -> Result<io::Result<ExitStatus>, E> {
+    let (mut pipes, mut stop) = (pin!(pipes), pin!(stop));
+    let mut open = true;
+    let status = loop {
+        tokio::select! {
+            biased;
+            status = child.wait() => break status,
+            read = &mut pipes, if open => {
+                read?;
+                open = false;
+            }
+            why = &mut stop => return Err(why),
+        }
+    };
+    tree.kill();
+    if open {
+        if let Ok(read) = tokio::time::timeout(DRAIN_DEADLINE, pipes).await {
+            read?;
+        }
+    }
+    Ok(status)
+}
+
+async fn write_input(stdin: Option<ChildStdin>, input: &[u8]) {
+    if let Some(mut stdin) = stdin {
+        // A child that exits without reading all of it says why itself.
+        let _ = stdin.write_all(input).await;
+    }
 }
 
 /// Reads all `pipe` gives into `read`, unless it is over `most` bytes, and
@@ -244,14 +316,28 @@ async fn read_whole(
     Ok(())
 }
 
+/// Reads all `pipe` gives, keeping the first `most` bytes in `head`.
+async fn read_head(
+    pipe: Option<impl AsyncRead + Unpin>,
+    most: usize,
+    head: &mut Vec<u8>,
+) -> io::Result<()> {
+    if let Some(mut pipe) = pipe {
+        while pipe.read_buf(head).await? > 0 {
+            head.truncate(most);
+        }
+    }
+    Ok(())
+}
+
 /// Reads all `pipe` gives, keeping the last `most` bytes in `tail`.
 async fn read_tail(
     pipe: Option<impl AsyncRead + Unpin>,
     most: usize,
     tail: &mut Vec<u8>,
-) -> Result<(), CappedError> {
+) -> io::Result<()> {
     if let Some(mut pipe) = pipe {
-        while pipe.read_buf(tail).await.map_err(CappedError::Io)? > 0 {
+        while pipe.read_buf(tail).await? > 0 {
             tail.drain(..tail.len().saturating_sub(most));
         }
     }

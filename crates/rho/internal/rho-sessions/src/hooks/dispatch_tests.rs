@@ -95,6 +95,30 @@ async fn a_valid_continue_lets_the_call_proceed() {
     assert_eq!(engine.activity()[0].outcome.label(), "continued");
 }
 
+// Covers: a hook's "continue" counts though it left a process of its own
+// behind that holds its output open, as a daemon it started does, instead of
+// being denied once the blocking hook budget is used up.
+// Owner: host blocking dispatcher.
+#[tokio::test]
+async fn a_process_a_hook_left_behind_does_not_turn_its_continue_into_a_denial() {
+    let (home, engine) = Fixture::new()
+        // Job control gives the background job a group of its own.
+        .hook(
+            "gate",
+            "before_tool_use",
+            "10s",
+            &format!("bash -c 'set -m; sleep 1000 & echo $! > \"$0.pid\"' \"$0\"; {CONTINUE}"),
+        )
+        .engine();
+
+    let decision = decide(engine).await;
+
+    let pid = std::fs::read_to_string(home.path().join("gate.sh.pid")).unwrap();
+    let killed = std::process::Command::new("kill").arg(pid.trim()).status();
+    assert!(killed.unwrap().success(), "nothing was left behind: {pid}");
+    assert_eq!(decision, HookDecision::Continue);
+}
+
 #[tokio::test]
 async fn hooks_run_in_configured_order_and_the_first_denial_wins() {
     let (_home, engine) = Fixture::new()
