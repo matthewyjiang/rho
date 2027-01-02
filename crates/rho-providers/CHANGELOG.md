@@ -1,5 +1,36 @@
 # Changelog
 
+## [5.0.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v4.0.0...rho-providers-v5.0.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **providers:** read Anthropic from a file ([#3603](https://github.com/matthewyjiang/rho/issues/3603))
+* **providers:** read Mistral and OpenCode from files ([#3600](https://github.com/matthewyjiang/rho/issues/3600))
+* **providers:** read Kimi Code from a file ([#3572](https://github.com/matthewyjiang/rho/issues/3572))
+* **providers:** share setup forms between first run and login ([#3524](https://github.com/matthewyjiang/rho/issues/3524))
+* **providers:** read TypeSafe, OpenRouter and Moonshot AI from files ([#3566](https://github.com/matthewyjiang/rho/issues/3566))
+
+### Features
+
+* **extensions:** describe what a provider's file can say in Rust types ([#3598](https://github.com/matthewyjiang/rho/issues/3598)) ([f5b54cb](https://github.com/matthewyjiang/rho/commit/f5b54cb7fc0dd9e970e56dd88e28110ab19f63de))
+* keep caches, logs and plugin state in state ([#3563](https://github.com/matthewyjiang/rho/issues/3563)) ([148e443](https://github.com/matthewyjiang/rho/commit/148e44321fa1005d582fc24ab3f1d8b1e3076378))
+* **providers:** read /limits of Kimi Code in its file ([#3581](https://github.com/matthewyjiang/rho/issues/3581)) ([87db9c3](https://github.com/matthewyjiang/rho/commit/87db9c3a7ab958a469f49f04c4fa89220e19bc83))
+* **providers:** read Anthropic from a file ([#3603](https://github.com/matthewyjiang/rho/issues/3603)) ([545d142](https://github.com/matthewyjiang/rho/commit/545d1429c85b19b5f68f276e7cb6b99a724b26d5))
+* **providers:** read Kimi Code from a file ([#3572](https://github.com/matthewyjiang/rho/issues/3572)) ([3eb63f5](https://github.com/matthewyjiang/rho/commit/3eb63f57dd1b57d59f122a81c09194613ad1eb46))
+* **providers:** read Mistral and OpenCode from files ([#3600](https://github.com/matthewyjiang/rho/issues/3600)) ([b3ed741](https://github.com/matthewyjiang/rho/commit/b3ed741a0be964d0758dda6546523f43368e2503))
+* **providers:** read Poolside, MiniMax and Qwen from files ([#3534](https://github.com/matthewyjiang/rho/issues/3534)) ([42dfc1c](https://github.com/matthewyjiang/rho/commit/42dfc1c853a9522ec926f300b61f00ce27d57981))
+* **providers:** read TypeSafe, OpenRouter and Moonshot AI from files ([#3566](https://github.com/matthewyjiang/rho/issues/3566)) ([8103de9](https://github.com/matthewyjiang/rho/commit/8103de931f498e474a733e3bbb8db7d94a843c72))
+* **providers:** share setup forms between first run and login ([#3524](https://github.com/matthewyjiang/rho/issues/3524)) ([9475bfa](https://github.com/matthewyjiang/rho/commit/9475bfa3f0089244cc0de143f16d0b30d6a01244))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.17.0 to 6.17.1
+    * rho-script bumped from 0.0.0 to 0.1.0
+
 ## [4.0.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.24.2...rho-providers-v4.0.0) (2027-01-02)
 
 

@@ -1,6 +1,6 @@
 [package]
 name = "rho-providers"
-version = "4.0.0"
+version = "5.0.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Model provider runtimes, credentials, and model catalog for Rho"
@@ -9,9 +9,9 @@ repository = "https://github.com/matthewyjiang/rho"
 readme = "README.md"
 
 [dependencies]
-rho-sdk = { version = "6.17.0", path = "../rho-sdk" }
+rho-sdk = { version = "6.17.1", path = "../rho-sdk" }
 # Reads the built-in providers, `providers/*.star`.
-rho-script = { version = "0.0.0", path = "../rho-script" }
+rho-script = { version = "0.1.0", path = "../rho-script" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tokio = { version = "1", features = ["full"] }
 reqwest = { workspace = true }

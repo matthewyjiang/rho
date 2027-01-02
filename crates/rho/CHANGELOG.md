@@ -1,5 +1,92 @@
 # Changelog
 
+## [4.0.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.46.0...rho-coding-agent-v4.0.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **providers:** read Anthropic from a file ([#3603](https://github.com/matthewyjiang/rho/issues/3603))
+* **protocol:** give the remaining messages one type each ([#3606](https://github.com/matthewyjiang/rho/issues/3606))
+* **providers:** read Mistral and OpenCode from files ([#3600](https://github.com/matthewyjiang/rho/issues/3600))
+* **extensions:** keep extensions in one place ([#3593](https://github.com/matthewyjiang/rho/issues/3593))
+* **protocol:** give the hello, status and pairing one type each ([#3578](https://github.com/matthewyjiang/rho/issues/3578))
+* **protocol:** give each session message one type
+* **protocol:** give each session message one type ([#3575](https://github.com/matthewyjiang/rho/issues/3575))
+* **providers:** read Kimi Code from a file ([#3572](https://github.com/matthewyjiang/rho/issues/3572))
+* **providers:** share setup forms between first run and login ([#3524](https://github.com/matthewyjiang/rho/issues/3524))
+* **providers:** read TypeSafe, OpenRouter and Moonshot AI from files ([#3566](https://github.com/matthewyjiang/rho/issues/3566))
+* **protocol:** speak 0.2 and name the older side of a link ([#3553](https://github.com/matthewyjiang/rho/issues/3553))
+* **daemon:** `rho daemon serve --http` and `rho mcp serve --http` are removed. The daemon serves the bridge (`rho daemon bridge setup`) and MCP over HTTP (`rho mcp setup`) itself; a bridge service rho installed moves by itself.
+* **config:** remove the old key names open_sessions and open_background ([#3558](https://github.com/matthewyjiang/rho/issues/3558))
+* **cli:** remove the old bot, bridge pair and MCP remote commands ([#3550](https://github.com/matthewyjiang/rho/issues/3550))
+* **config:** stop converting Rho 2.x settings ([#3544](https://github.com/matthewyjiang/rho/issues/3544))
+* **acp:** remove rho acp --t3code ([#3543](https://github.com/matthewyjiang/rho/issues/3543))
+
+### Features
+
+* **acp:** remove rho acp --t3code ([#3543](https://github.com/matthewyjiang/rho/issues/3543)) ([acce17e](https://github.com/matthewyjiang/rho/commit/acce17e71673820e58d51d56ab34823f42f8ec6f))
+* **cli:** remove the old bot, bridge pair and MCP remote commands ([#3550](https://github.com/matthewyjiang/rho/issues/3550)) ([e2730f0](https://github.com/matthewyjiang/rho/commit/e2730f064d5920161618cd665e864a61af474f94))
+* **config:** remove the old key names open_sessions and open_background ([#3558](https://github.com/matthewyjiang/rho/issues/3558)) ([429a284](https://github.com/matthewyjiang/rho/commit/429a284a39d066b97377f1907b3b86f8ec4d340f))
+* **config:** stop converting Rho 2.x settings ([#3544](https://github.com/matthewyjiang/rho/issues/3544)) ([55cdde0](https://github.com/matthewyjiang/rho/commit/55cdde009e98593703d6a469d98346bf88a3bdea))
+* **daemon:** run the bridge and MCP server only in the daemon ([#3556](https://github.com/matthewyjiang/rho/issues/3556)) ([10e8d04](https://github.com/matthewyjiang/rho/commit/10e8d0416ebbf6b1e0a33a1e00a7ed696f8b2321))
+* **extensions:** connect Codeberg, Gitea and GitCafe with built-in extensions ([#3535](https://github.com/matthewyjiang/rho/issues/3535)) ([768599a](https://github.com/matthewyjiang/rho/commit/768599a0ac8bcc3f657599ddb5aad03ba3a340aa))
+* **extensions:** describe what a provider's file can say in Rust types ([#3598](https://github.com/matthewyjiang/rho/issues/3598)) ([f5b54cb](https://github.com/matthewyjiang/rho/commit/f5b54cb7fc0dd9e970e56dd88e28110ab19f63de))
+* **extensions:** keep extensions in one place ([#3593](https://github.com/matthewyjiang/rho/issues/3593)) ([fab6836](https://github.com/matthewyjiang/rho/commit/fab6836d9956ce3b2b411116eefb875fa48d1db8))
+* **extensions:** let scripts pass input and named variables to programs ([#3580](https://github.com/matthewyjiang/rho/issues/3580)) ([c4faad7](https://github.com/matthewyjiang/rho/commit/c4faad7c96bc025222fe22b84d1b47fc25136bd6))
+* **extensions:** show extensions by their declared name ([#3577](https://github.com/matthewyjiang/rho/issues/3577)) ([5c5923a](https://github.com/matthewyjiang/rho/commit/5c5923a9d50e00c01605f34277c5408afee07f69))
+* keep caches, logs and plugin state in state ([#3563](https://github.com/matthewyjiang/rho/issues/3563)) ([148e443](https://github.com/matthewyjiang/rho/commit/148e44321fa1005d582fc24ab3f1d8b1e3076378))
+* keep new background processes' files in state ([#3564](https://github.com/matthewyjiang/rho/issues/3564)) ([cf3de20](https://github.com/matthewyjiang/rho/commit/cf3de2010945ee6073e4bfabb39c19e01c51d34c))
+* **protocol:** read only what was said from a session's history ([#3560](https://github.com/matthewyjiang/rho/issues/3560)) ([f6480c1](https://github.com/matthewyjiang/rho/commit/f6480c126bff81be6dcf542057431c03146854d9))
+* **protocol:** speak 0.2 and name the older side of a link ([#3553](https://github.com/matthewyjiang/rho/issues/3553)) ([6eff021](https://github.com/matthewyjiang/rho/commit/6eff021f0c46ee631665094fb69f0e95d502546b))
+* **providers:** read /limits of Kimi Code in its file ([#3581](https://github.com/matthewyjiang/rho/issues/3581)) ([87db9c3](https://github.com/matthewyjiang/rho/commit/87db9c3a7ab958a469f49f04c4fa89220e19bc83))
+* **providers:** read Anthropic from a file ([#3603](https://github.com/matthewyjiang/rho/issues/3603)) ([545d142](https://github.com/matthewyjiang/rho/commit/545d1429c85b19b5f68f276e7cb6b99a724b26d5))
+* **providers:** read Kimi Code from a file ([#3572](https://github.com/matthewyjiang/rho/issues/3572)) ([3eb63f5](https://github.com/matthewyjiang/rho/commit/3eb63f57dd1b57d59f122a81c09194613ad1eb46))
+* **providers:** read Mistral and OpenCode from files ([#3600](https://github.com/matthewyjiang/rho/issues/3600)) ([b3ed741](https://github.com/matthewyjiang/rho/commit/b3ed741a0be964d0758dda6546523f43368e2503))
+* **providers:** read Poolside, MiniMax and Qwen from files ([#3534](https://github.com/matthewyjiang/rho/issues/3534)) ([42dfc1c](https://github.com/matthewyjiang/rho/commit/42dfc1c853a9522ec926f300b61f00ce27d57981))
+* **providers:** read TypeSafe, OpenRouter and Moonshot AI from files ([#3566](https://github.com/matthewyjiang/rho/issues/3566)) ([8103de9](https://github.com/matthewyjiang/rho/commit/8103de931f498e474a733e3bbb8db7d94a843c72))
+* **providers:** share setup forms between first run and login ([#3524](https://github.com/matthewyjiang/rho/issues/3524)) ([9475bfa](https://github.com/matthewyjiang/rho/commit/9475bfa3f0089244cc0de143f16d0b30d6a01244))
+* **sessions:** remove an added directory from a session ([#3590](https://github.com/matthewyjiang/rho/issues/3590)) ([670c85e](https://github.com/matthewyjiang/rho/commit/670c85e88025aa7760e9a3b4ee656fc0920ca941))
+* **tui:** scroll and select with the mouse in side panels ([#3601](https://github.com/matthewyjiang/rho/issues/3601)) ([3357c89](https://github.com/matthewyjiang/rho/commit/3357c89e90dffaae531726ca6ef9e871ba06a326))
+* **tui:** show uncommitted changes in a panel beside the chat ([#3576](https://github.com/matthewyjiang/rho/issues/3576)) ([46a5c42](https://github.com/matthewyjiang/rho/commit/46a5c4210565cf2332058af5768cbd4a4ac5cb58))
+* **worktrees:** add new worktrees in work/worktrees ([#3565](https://github.com/matthewyjiang/rho/issues/3565)) ([9cbc5a6](https://github.com/matthewyjiang/rho/commit/9cbc5a601a0da357e7ca7289386014c09ff04947))
+
+
+### Bug Fixes
+
+* **daemon:** tell the agent a workflow's result again when a restart lost it ([#3571](https://github.com/matthewyjiang/rho/issues/3571)) ([21f4bd1](https://github.com/matthewyjiang/rho/commit/21f4bd110ecacca98cdbde407601f7da64cbbad5))
+* **forges:** say in rho forge check when resolve is never asked ([#3588](https://github.com/matthewyjiang/rho/issues/3588)) ([4917758](https://github.com/matthewyjiang/rho/commit/4917758567f8ea889084b2c61114511cd1f840c0))
+* **install:** put rho in place in one step, also while it runs ([#3586](https://github.com/matthewyjiang/rho/issues/3586)) ([19ce550](https://github.com/matthewyjiang/rho/commit/19ce55055cad6dd615ed197b4910e9527a8b1548))
+* **process:** don't wait for processes a finished program left behind ([#3567](https://github.com/matthewyjiang/rho/issues/3567)) ([f793325](https://github.com/matthewyjiang/rho/commit/f793325c36013c8e52bd8c1dd3a9716e9ab32d44))
+* say what to change in the errors people meet on the way to 4.0 ([#3608](https://github.com/matthewyjiang/rho/issues/3608)) ([2bad24c](https://github.com/matthewyjiang/rho/commit/2bad24cba24623fff318fc8e24c68d80a1f26bcf))
+* **tui:** make colored text readable on selected and hovered rows ([#3574](https://github.com/matthewyjiang/rho/issues/3574)) ([db52fc9](https://github.com/matthewyjiang/rho/commit/db52fc9ed412744a6001292ed591c0106c78e386))
+* **tui:** make dim text readable on selected and hovered rows ([#3557](https://github.com/matthewyjiang/rho/issues/3557)) ([94422c9](https://github.com/matthewyjiang/rho/commit/94422c995c36fb4a90003e38b5628de86cdc498d))
+* **tui:** say once what to do in a window older than its daemon ([#3587](https://github.com/matthewyjiang/rho/issues/3587)) ([f74d39e](https://github.com/matthewyjiang/rho/commit/f74d39e0cc56461acd56748c4efcaf8629c3e55b))
+* **tui:** send a pull request comment on Enter right after a paste ([#3579](https://github.com/matthewyjiang/rho/issues/3579)) ([0e8878d](https://github.com/matthewyjiang/rho/commit/0e8878d6be824dc35d49bf2c8a148488bcbb8618))
+* **tui:** send on Enter after an arrow key or Esc that follows quick typing ([#3583](https://github.com/matthewyjiang/rho/issues/3583)) ([98286e8](https://github.com/matthewyjiang/rho/commit/98286e893061cb20f93f97b24b45c383b1b923d6))
+* **update:** always find the newest beta, and go back to Stable with 4.0.0 ([#3589](https://github.com/matthewyjiang/rho/issues/3589)) ([c7eaa12](https://github.com/matthewyjiang/rho/commit/c7eaa124abb85e43869195af44884fae3381987d))
+
+
+### Performance Improvements
+
+* **advisor:** keep the reviewed conversation cacheable between calls ([#3599](https://github.com/matthewyjiang/rho/issues/3599)) ([a8c4332](https://github.com/matthewyjiang/rho/commit/a8c433253f0734529f3a22db910857714fac31a1))
+
+
+### Code Refactoring
+
+* **protocol:** give each session message one type ([b3bf2ef](https://github.com/matthewyjiang/rho/commit/b3bf2ef5f03f9bb9c43f11b297f16b5a586ba04c))
+* **protocol:** give each session message one type ([#3575](https://github.com/matthewyjiang/rho/issues/3575)) ([b3bf2ef](https://github.com/matthewyjiang/rho/commit/b3bf2ef5f03f9bb9c43f11b297f16b5a586ba04c))
+* **protocol:** give the hello, status and pairing one type each ([#3578](https://github.com/matthewyjiang/rho/issues/3578)) ([96af050](https://github.com/matthewyjiang/rho/commit/96af050d1aac2633856cbfe05d7803025ed72625))
+* **protocol:** give the remaining messages one type each ([#3606](https://github.com/matthewyjiang/rho/issues/3606)) ([51d4618](https://github.com/matthewyjiang/rho/commit/51d46185690b15117a44fe15a90f4a2420892301))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.17.0 to 6.17.1
+    * rho-providers bumped from 4.0.0 to 5.0.0
+    * rho-protocol bumped from 1.45.0 to 2.0.0
+
 ## [3.46.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.45.0...rho-coding-agent-v3.46.0) (2027-01-02)
 
 

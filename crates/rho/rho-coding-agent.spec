@@ -14,7 +14,7 @@
 
 Name:           rho-coding-agent
 # x-release-please-start-version
-Version:        3.46.0
+Version:        4.0.0
 # x-release-please-end
 Release:        1%{?dist}
 Summary:        Lightning-fast coding agents, on all your machines, with any model

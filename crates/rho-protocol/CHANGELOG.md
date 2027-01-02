@@ -1,5 +1,40 @@
 # Changelog
 
+## [2.0.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.45.0...rho-protocol-v2.0.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **protocol:** give the remaining messages one type each ([#3606](https://github.com/matthewyjiang/rho/issues/3606))
+* **extensions:** keep extensions in one place ([#3593](https://github.com/matthewyjiang/rho/issues/3593))
+* **protocol:** give the hello, status and pairing one type each ([#3578](https://github.com/matthewyjiang/rho/issues/3578))
+* **protocol:** give each session message one type
+* **protocol:** give each session message one type ([#3575](https://github.com/matthewyjiang/rho/issues/3575))
+* **providers:** share setup forms between first run and login ([#3524](https://github.com/matthewyjiang/rho/issues/3524))
+* **protocol:** speak 0.2 and name the older side of a link ([#3553](https://github.com/matthewyjiang/rho/issues/3553))
+* **daemon:** `rho daemon serve --http` and `rho mcp serve --http` are removed. The daemon serves the bridge (`rho daemon bridge setup`) and MCP over HTTP (`rho mcp setup`) itself; a bridge service rho installed moves by itself.
+
+### Features
+
+* **daemon:** run the bridge and MCP server only in the daemon ([#3556](https://github.com/matthewyjiang/rho/issues/3556)) ([10e8d04](https://github.com/matthewyjiang/rho/commit/10e8d0416ebbf6b1e0a33a1e00a7ed696f8b2321))
+* **extensions:** connect Codeberg, Gitea and GitCafe with built-in extensions ([#3535](https://github.com/matthewyjiang/rho/issues/3535)) ([768599a](https://github.com/matthewyjiang/rho/commit/768599a0ac8bcc3f657599ddb5aad03ba3a340aa))
+* **extensions:** keep extensions in one place ([#3593](https://github.com/matthewyjiang/rho/issues/3593)) ([fab6836](https://github.com/matthewyjiang/rho/commit/fab6836d9956ce3b2b411116eefb875fa48d1db8))
+* **extensions:** let scripts pass input and named variables to programs ([#3580](https://github.com/matthewyjiang/rho/issues/3580)) ([c4faad7](https://github.com/matthewyjiang/rho/commit/c4faad7c96bc025222fe22b84d1b47fc25136bd6))
+* **extensions:** show extensions by their declared name ([#3577](https://github.com/matthewyjiang/rho/issues/3577)) ([5c5923a](https://github.com/matthewyjiang/rho/commit/5c5923a9d50e00c01605f34277c5408afee07f69))
+* keep caches, logs and plugin state in state ([#3563](https://github.com/matthewyjiang/rho/issues/3563)) ([148e443](https://github.com/matthewyjiang/rho/commit/148e44321fa1005d582fc24ab3f1d8b1e3076378))
+* **protocol:** read only what was said from a session's history ([#3560](https://github.com/matthewyjiang/rho/issues/3560)) ([f6480c1](https://github.com/matthewyjiang/rho/commit/f6480c126bff81be6dcf542057431c03146854d9))
+* **protocol:** speak 0.2 and name the older side of a link ([#3553](https://github.com/matthewyjiang/rho/issues/3553)) ([6eff021](https://github.com/matthewyjiang/rho/commit/6eff021f0c46ee631665094fb69f0e95d502546b))
+* **providers:** share setup forms between first run and login ([#3524](https://github.com/matthewyjiang/rho/issues/3524)) ([9475bfa](https://github.com/matthewyjiang/rho/commit/9475bfa3f0089244cc0de143f16d0b30d6a01244))
+* **sessions:** remove an added directory from a session ([#3590](https://github.com/matthewyjiang/rho/issues/3590)) ([670c85e](https://github.com/matthewyjiang/rho/commit/670c85e88025aa7760e9a3b4ee656fc0920ca941))
+
+
+### Code Refactoring
+
+* **protocol:** give each session message one type ([b3bf2ef](https://github.com/matthewyjiang/rho/commit/b3bf2ef5f03f9bb9c43f11b297f16b5a586ba04c))
+* **protocol:** give each session message one type ([#3575](https://github.com/matthewyjiang/rho/issues/3575)) ([b3bf2ef](https://github.com/matthewyjiang/rho/commit/b3bf2ef5f03f9bb9c43f11b297f16b5a586ba04c))
+* **protocol:** give the hello, status and pairing one type each ([#3578](https://github.com/matthewyjiang/rho/issues/3578)) ([96af050](https://github.com/matthewyjiang/rho/commit/96af050d1aac2633856cbfe05d7803025ed72625))
+* **protocol:** give the remaining messages one type each ([#3606](https://github.com/matthewyjiang/rho/issues/3606)) ([51d4618](https://github.com/matthewyjiang/rho/commit/51d46185690b15117a44fe15a90f4a2420892301))
+
 ## [1.45.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.44.0...rho-protocol-v1.45.0) (2027-01-02)
 
 
