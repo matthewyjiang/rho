@@ -103,7 +103,7 @@ async fn an_interrupted_helper_takes_its_descendants_with_it() {
     // The engine drops the run when its time is up or the command is cancelled.
     let pid = tokio::select! {
         pid = started => pid,
-        ended = run(vec!["true".into()], None, &cwd, &environment) => panic!("helper ended: {ended:?}"),
+        ended = run(vec!["true".into()], /*stdin*/ None, &cwd, &environment) => panic!("helper ended: {ended:?}"),
     };
     tokio::time::timeout(DEADLINE, async {
         while process_is_running(pid) {
@@ -132,7 +132,7 @@ async fn skips_relative_empty_and_working_directory_entries() {
         .into_iter()
         .collect(),
     };
-    let output = run(vec!["true".into()], None, &cwd, &environment)
+    let output = run(vec!["true".into()], /*stdin*/ None, &cwd, &environment)
         .await
         .unwrap();
     assert_eq!(output, (0, String::new()));
@@ -157,7 +157,7 @@ async fn helpers_in_home_bin_work_from_home_and_its_parent() {
         .collect(),
     };
     for cwd in [&home, &parent] {
-        let output = run(vec!["demo".into()], None, cwd, &environment)
+        let output = run(vec!["demo".into()], /*stdin*/ None, cwd, &environment)
             .await
             .unwrap();
         assert_eq!(output, (0, "available".to_owned()));
