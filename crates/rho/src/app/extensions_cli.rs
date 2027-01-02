@@ -12,6 +12,7 @@ use rho_sessions::extensions::{
     apply_install, check, inventory, permission_list, prepare, set_enabled, Entry, Status,
 };
 
+use super::confirm;
 use crate::cli::ExtensionsCommand;
 
 pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
@@ -131,11 +132,8 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
                     rho_sessions::stdio::stdin_is_terminal() && out.is_terminal(),
                     "enabling an extension needs a terminal; review its permissions and pass --yes to confirm"
                 );
-                write!(out, "Enable {}? [y/N] ", id.escape_debug())?;
-                out.flush()?;
-                let mut answer = String::new();
-                io::stdin().read_line(&mut answer)?;
-                ensure!(answer.trim().eq_ignore_ascii_case("y"), "not enabled");
+                let question = format!("Enable {}?", id.escape_debug());
+                ensure!(confirm::ask(&question, &mut out)?, "not enabled");
             }
             set_enabled(&entry, /*enabled*/ true)?;
             writeln!(out, "Enabled {}", entry.name().escape_debug())?;
@@ -221,11 +219,10 @@ async fn manage(action: ExtensionAction, name: Option<&str>, yes: bool) -> Resul
                 "adding or removing"
             }
         );
-        write!(out, "{verb} {id}? [y/N] ")?;
-        out.flush()?;
-        let mut answer = String::new();
-        io::stdin().read_line(&mut answer)?;
-        ensure!(answer.trim().eq_ignore_ascii_case("y"), "not {past}");
+        ensure!(
+            confirm::ask(&format!("{verb} {id}?"), &mut out)?,
+            "not {past}"
+        );
     }
     let params = ExtensionsApplyParams::new(request, preview.revision);
     tokio::task::spawn_blocking(move || apply_install(params)).await??;

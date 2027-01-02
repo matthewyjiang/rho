@@ -2,7 +2,7 @@
 
 use std::{
     collections::BTreeMap,
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -13,6 +13,7 @@ use rho_protocol::{
 };
 use serde::Serialize;
 
+use super::confirm;
 use crate::cli::{ExportFormat, SessionsCommand};
 use rho_daemon_link::daemon::ConnectAs;
 use rho_daemon_link::daemon_connect::{self, Reach};
@@ -381,12 +382,8 @@ fn confirm_missing_workspace_cleanup(
             rho_other_agents::paths::display(cwd)
         );
     }
-    eprint!("Delete {session_count} session(s)? [y/N] ");
-    io::stderr().flush()?;
-    let mut line = String::new();
-    io::stdin().read_line(&mut line)?;
-    let answer = line.trim();
-    if !answer.eq_ignore_ascii_case("y") && !answer.eq_ignore_ascii_case("yes") {
+    let question = format!("Delete {session_count} session(s)?");
+    if !confirm::ask(&question, &mut io::stderr())? {
         anyhow::bail!("cleanup cancelled");
     }
     Ok(())
@@ -429,16 +426,12 @@ fn confirm_cross_project(session: &SessionSummary) -> anyhow::Result<()> {
             rho_other_agents::paths::display(&session.cwd)
         );
     }
-    eprint!(
-        "Delete session {} from workspace {}? [y/N] ",
+    let question = format!(
+        "Delete session {} from workspace {}?",
         short_id(&session.id),
         rho_other_agents::paths::display(&session.cwd)
     );
-    io::stderr().flush()?;
-    let mut line = String::new();
-    io::stdin().read_line(&mut line)?;
-    let answer = line.trim();
-    if !answer.eq_ignore_ascii_case("y") && !answer.eq_ignore_ascii_case("yes") {
+    if !confirm::ask(&question, &mut io::stderr())? {
         anyhow::bail!("delete cancelled");
     }
     Ok(())

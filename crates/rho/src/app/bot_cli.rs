@@ -16,6 +16,7 @@ use rho_protocol::{
 use rho_providers::auth::browser::{self, BrowserAvailability};
 
 use super::{
+    confirm,
     inline_rows::{choose, Row, Turn},
     secret_input,
 };
@@ -215,8 +216,8 @@ async fn agreed(client: &Selected<'_>, part: BotPart, question: &str) -> anyhow:
         println!("\nDeleted\n  {}", removed.join("\n  "));
     }
     println!("\nKept\n  {kept}\n");
-    let answer = typed("Delete? [y/N] ").await?.to_lowercase();
-    Ok(answer == "y" || answer == "yes")
+    let ask = || confirm::ask("Delete?", &mut std::io::stdout());
+    Ok(tokio::task::spawn_blocking(ask).await??)
 }
 
 /// What `removal` deletes, a line for each kind.

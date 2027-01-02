@@ -61,7 +61,7 @@ pub(super) async fn unpair(client: &Client, device: &str, yes: bool) -> anyhow::
     let everywhere = std::iter::once(listed.this_machine.name.clone())
         .chain(listed.machines.iter().map(|machine| machine.name.clone()));
     let question = format!(
-        "revoke {name} on {}? it can no longer reach any of them [y/N] ",
+        "revoke {name} on {}? it can no longer reach any of them",
         and_list(everywhere)
     );
     if !go_ahead(yes, &question, &format!("left {name} paired"), &what)? {
@@ -101,7 +101,7 @@ pub(super) async fn unlink(client: &Client, name: &str, yes: bool) -> anyhow::Re
         format!(" and on {others}")
     };
     let question = format!(
-        "unlink {name} here{also}? it can no longer start or drive sessions on any of them [y/N] "
+        "unlink {name} here{also}? it can no longer start or drive sessions on any of them"
     );
     if !go_ahead(yes, &question, &format!("left {name} linked"), &what)? {
         return Ok(());

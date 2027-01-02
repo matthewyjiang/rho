@@ -8,6 +8,8 @@ use std::{
 
 use rho_sessions::app::shutdown_signal::ShutdownSignals;
 
+use crate::app::confirm::is_yes;
+
 /// The person left: Ctrl+C, or no more input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("stopped")]
@@ -119,6 +121,6 @@ impl Person {
     /// Whether the person says yes to `question`; Enter is no.
     pub(super) async fn agrees(&mut self, question: &str) -> Result<bool, PersonLeft> {
         let said = self.ask(&format!("{question} [y/N] ")).await?;
-        Ok(said.eq_ignore_ascii_case("y") || said.eq_ignore_ascii_case("yes"))
+        Ok(is_yes(&said))
     }
 }

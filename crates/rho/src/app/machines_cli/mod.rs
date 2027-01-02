@@ -13,7 +13,7 @@ mod sync_text;
 mod text;
 
 use std::{
-    io::{self, IsTerminal, Write as _},
+    io::{self, IsTerminal},
     path::PathBuf,
 };
 
@@ -25,6 +25,7 @@ use rho_protocol::{
     MeshRenameParams, PermissionMode,
 };
 
+use super::confirm;
 use crate::cli::MachinesCommand;
 use rho_daemon_link::daemon::ConnectAs;
 use rho_daemon_link::daemon_connect::{self, Reach};
@@ -282,7 +283,7 @@ async fn unlink(client: &Client, name: &str, yes: bool) -> anyhow::Result<()> {
     let target = name;
     let name = &machine.name;
     let question = format!(
-        "unlink {name}? it can no longer start or drive sessions here, and this machine forgets how to reach it [y/N] "
+        "unlink {name}? it can no longer start or drive sessions here, and this machine forgets how to reach it"
     );
     if !go_ahead(yes, &question, &format!("left {name} linked"), &what)? {
         return Ok(());
@@ -304,27 +305,16 @@ fn go_ahead(yes: bool, question: &str, left: &str, what: &str) -> anyhow::Result
     if yes {
         return Ok(true);
     }
-    let answer = confirm(question).map_err(|why| could_not_say(what, &why))?;
+    if !prompt::Person::can_answer() {
+        let why = "pass --yes to do it without a terminal to ask at";
+        return Err(could_not_say(what, why));
+    }
+    let answer = confirm::ask(question, &mut io::stdout())
+        .map_err(|error| could_not_say(what, &error.to_string()))?;
     if !answer {
         println!("{left}");
     }
     Ok(answer)
-}
-
-/// Asks `question` at the terminal: whether the person said yes. Without a
-/// terminal to ask at, why not.
-fn confirm(question: &str) -> Result<bool, String> {
-    if !prompt::Person::can_answer() {
-        return Err("pass --yes to do it without a terminal to ask at".to_owned());
-    }
-    print!("{question}");
-    io::stdout().flush().map_err(|error| error.to_string())?;
-    let mut answer = String::new();
-    io::stdin()
-        .read_line(&mut answer)
-        .map_err(|error| error.to_string())?;
-    let answer = answer.trim();
-    Ok(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
 }
 
 /// Whether this machine's daemon names `feature` in its hello.

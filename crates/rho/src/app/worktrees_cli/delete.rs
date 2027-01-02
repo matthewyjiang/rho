@@ -16,7 +16,7 @@ use rho_protocol::{
     WorktreeInFolderLoss, WorktreeListParams, WorktreeLoss, WorktreeRefusal, WorktreeToDelete,
 };
 
-use super::human_bytes;
+use super::{super::confirm, human_bytes};
 use rho_daemon_link::daemon::ConnectAs;
 use rho_daemon_link::daemon_connect::{self, Reach};
 
@@ -133,7 +133,8 @@ async fn delete(
         .map_or(0, |since| since.as_secs());
     print!("{}", describe(&picked, &sizes, titles, now));
     std::io::stdout().flush()?;
-    if !yes && !confirmed(picked.len())? {
+    let question = format!("Delete {}?", counted(picked.len() as u64, "worktree"));
+    if !yes && !confirm::ask(&question, &mut std::io::stderr())? {
         // As the person wants, so no failure.
         println!("left {} as is", counted(picked.len() as u64, "worktree"));
         return Ok(round);
@@ -425,15 +426,6 @@ pub(super) fn shown(text: &str) -> String {
     text.chars()
         .map(|char| if char.is_control() { ' ' } else { char })
         .collect()
-}
-
-fn confirmed(count: usize) -> anyhow::Result<bool> {
-    eprint!("Delete {}? [y/N] ", counted(count as u64, "worktree"));
-    std::io::stderr().flush()?;
-    let mut line = String::new();
-    std::io::stdin().read_line(&mut line)?;
-    let answer = line.trim();
-    Ok(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
 }
 
 #[cfg(test)]
