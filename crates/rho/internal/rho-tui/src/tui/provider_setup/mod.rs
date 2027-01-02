@@ -177,7 +177,7 @@ impl App {
             .join(", ");
         self.fail_sign_in(
             "login failed",
-            format!("unsupported login provider '{value}'. Use {commands}"),
+            format!("could not sign in: unknown provider '{value}'; use {commands}"),
         );
     }
 
