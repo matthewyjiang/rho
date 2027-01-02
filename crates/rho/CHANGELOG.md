@@ -1,5 +1,68 @@
 # Changelog
 
+## [3.46.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.45.0...rho-coding-agent-v3.46.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **providers:** keep provider ids and wiring private ([#3500](https://github.com/matthewyjiang/rho/issues/3500))
+
+### Features
+
+* **daemon:** say what replaces separate bridge and MCP servers ([#3542](https://github.com/matthewyjiang/rho/issues/3542)) ([1a5619c](https://github.com/matthewyjiang/rho/commit/1a5619ca8d15f9d35d9c3b48cc145c37d0fb54e9))
+* **extensions:** add and remove reviewed copies from the terminal ([4a6c7c2](https://github.com/matthewyjiang/rho/commit/4a6c7c272705b800fdb533236e0994b6bed63909))
+* **extensions:** add and remove reviewed copies from the terminal ([#3509](https://github.com/matthewyjiang/rho/issues/3509)) ([4a6c7c2](https://github.com/matthewyjiang/rho/commit/4a6c7c272705b800fdb533236e0994b6bed63909))
+* **extensions:** ask or stop before a shell command runs ([#3520](https://github.com/matthewyjiang/rho/issues/3520)) ([1fc1d13](https://github.com/matthewyjiang/rho/commit/1fc1d13d6052841af2cc1c9f41dffcf2b211b6a5))
+* **extensions:** compare and update managed copies on request ([e9196b5](https://github.com/matthewyjiang/rho/commit/e9196b5f8c4fe11eff8833d7974dcf7abc161fd8))
+* **extensions:** compare and update managed copies on request ([#3513](https://github.com/matthewyjiang/rho/issues/3513)) ([e9196b5](https://github.com/matthewyjiang/rho/commit/e9196b5f8c4fe11eff8833d7974dcf7abc161fd8))
+* **extensions:** let an extension ask or stop before a shell command runs ([1fc1d13](https://github.com/matthewyjiang/rho/commit/1fc1d13d6052841af2cc1c9f41dffcf2b211b6a5))
+* **sessions:** keep where a person puts any session, whatever its mark ([#3533](https://github.com/matthewyjiang/rho/issues/3533)) ([016101b](https://github.com/matthewyjiang/rho/commit/016101b084a22969b4e666812d62f59a3078edf3))
+* **triggers:** have agents remove a trigger once its job is done ([#3531](https://github.com/matthewyjiang/rho/issues/3531)) ([756d430](https://github.com/matthewyjiang/rho/commit/756d430f750686dbdb96fd307230215930567e33))
+* **tui:** dock background work and todo beside chat ([#3522](https://github.com/matthewyjiang/rho/issues/3522)) ([726e793](https://github.com/matthewyjiang/rho/commit/726e793c758ddb6a8c3966ea632f3dbaf03e4f8e))
+* **tui:** keep sessions beside the chat while you work ([3934f8c](https://github.com/matthewyjiang/rho/commit/3934f8c5d611e11dbf66b38c5f09ec3358356c67))
+* **tui:** keep sessions beside the chat while you work ([#3511](https://github.com/matthewyjiang/rho/issues/3511)) ([3934f8c](https://github.com/matthewyjiang/rho/commit/3934f8c5d611e11dbf66b38c5f09ec3358356c67))
+* **tui:** show background work and the todo list beside the chat ([726e793](https://github.com/matthewyjiang/rho/commit/726e793c758ddb6a8c3966ea632f3dbaf03e4f8e))
+* **tui:** toggle side panels by place and show their keys with ? ([#3525](https://github.com/matthewyjiang/rho/issues/3525)) ([d384fab](https://github.com/matthewyjiang/rho/commit/d384fab1dc6d93fd0fb870fefc6a81b951a46b37))
+* **update:** switch between stable releases and the 4.0 beta ([#3546](https://github.com/matthewyjiang/rho/issues/3546)) ([ce3e632](https://github.com/matthewyjiang/rho/commit/ce3e63267b128ad72e96d225c85e1b96baf49788))
+* work on a home Rho 4.0 tidied ([#3547](https://github.com/matthewyjiang/rho/issues/3547)) ([b1606a2](https://github.com/matthewyjiang/rho/commit/b1606a27ec46f8429a079cd4b82377114e2d44a3))
+
+
+### Bug Fixes
+
+* **agents:** let leads follow the configured reasoning level ([#3521](https://github.com/matthewyjiang/rho/issues/3521)) ([fb68256](https://github.com/matthewyjiang/rho/commit/fb68256c70d767c16c08262abdc7fc6ee210ac72))
+* **config:** publish the credential store choice so setup can save its next setting ([562bf13](https://github.com/matthewyjiang/rho/commit/562bf13aaf27ad15ebb6d33c0bfae3eabc06455d))
+* **config:** warn about unknown keys instead of refusing the file ([#3548](https://github.com/matthewyjiang/rho/issues/3548)) ([7f5337e](https://github.com/matthewyjiang/rho/commit/7f5337e3b613e415f6a2f3882407b4c54eaf16d9))
+* **daemon:** let setup save the first model after choosing a credential store ([#3519](https://github.com/matthewyjiang/rho/issues/3519)) ([562bf13](https://github.com/matthewyjiang/rho/commit/562bf13aaf27ad15ebb6d33c0bfae3eabc06455d))
+* **hooks:** keep a hook's decision when it leaves a process behind ([#3549](https://github.com/matthewyjiang/rho/issues/3549)) ([4a38abe](https://github.com/matthewyjiang/rho/commit/4a38abec3256e875aee6f1a8875c453eb80bfb46))
+* **mesh:** say which linked machine needs the update ([#3545](https://github.com/matthewyjiang/rho/issues/3545)) ([c7c91fa](https://github.com/matthewyjiang/rho/commit/c7c91faec8158fbdf7b0c490a94e62d316f85c2d))
+* **runtime:** find newly installed agents without restarting ([8f28fbd](https://github.com/matthewyjiang/rho/commit/8f28fbddffc444727ed3a58ca8ae176d141a432e))
+* **runtime:** find newly installed agents without restarting ([#3471](https://github.com/matthewyjiang/rho/issues/3471)) ([8f28fbd](https://github.com/matthewyjiang/rho/commit/8f28fbddffc444727ed3a58ca8ae176d141a432e))
+* **tui:** call the Enter key the same in every hint on macOS ([#3559](https://github.com/matthewyjiang/rho/issues/3559)) ([dfcb91b](https://github.com/matthewyjiang/rho/commit/dfcb91ba23013ba6672436bd847cfe3c0f0d372b))
+* **tui:** keep setup on model selection when discovery fails ([7823e5c](https://github.com/matthewyjiang/rho/commit/7823e5c505d23fd91f711b2483efb557b48b8282))
+* **tui:** keep setup on model selection when discovery fails ([#3498](https://github.com/matthewyjiang/rho/issues/3498)) ([7823e5c](https://github.com/matthewyjiang/rho/commit/7823e5c505d23fd91f711b2483efb557b48b8282))
+* **tui:** require two Escape presses to stop a turn ([fd9c16e](https://github.com/matthewyjiang/rho/commit/fd9c16e807a89cffbf3f2936395bb1b5b539b3de))
+* **tui:** require two Escape presses to stop a turn ([#3510](https://github.com/matthewyjiang/rho/issues/3510)) ([fd9c16e](https://github.com/matthewyjiang/rho/commit/fd9c16e807a89cffbf3f2936395bb1b5b539b3de))
+* **tui:** show every answer to a request in a docked sessions list ([#3554](https://github.com/matthewyjiang/rho/issues/3554)) ([5d49060](https://github.com/matthewyjiang/rho/commit/5d49060ce76d8cdbce42f13a84361784668fb0c6))
+
+
+### Performance Improvements
+
+* **tui:** open recent messages first and load older history ([4489a05](https://github.com/matthewyjiang/rho/commit/4489a055f6ca86bab8470f339085c40c727e2ab1))
+* **tui:** open recent messages first and load older history on demand ([#3518](https://github.com/matthewyjiang/rho/issues/3518)) ([4489a05](https://github.com/matthewyjiang/rho/commit/4489a055f6ca86bab8470f339085c40c727e2ab1))
+
+
+### Code Refactoring
+
+* **providers:** keep provider ids and wiring private ([#3500](https://github.com/matthewyjiang/rho/issues/3500)) ([0a0a960](https://github.com/matthewyjiang/rho/commit/0a0a960ce6f5f70a2228651c21a36daca8b64eab))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.24.2 to 4.0.0
+    * rho-protocol bumped from 1.44.0 to 1.45.0
+
 ## [3.45.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.44.0...rho-coding-agent-v3.45.0) (2027-01-01)
 
 

@@ -1,5 +1,29 @@
 # Changelog
 
+## [4.0.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.24.2...rho-providers-v4.0.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **providers:** keep provider ids and wiring private ([#3500](https://github.com/matthewyjiang/rho/issues/3500))
+
+### Features
+
+* **extensions:** ask or stop before a shell command runs ([#3520](https://github.com/matthewyjiang/rho/issues/3520)) ([1fc1d13](https://github.com/matthewyjiang/rho/commit/1fc1d13d6052841af2cc1c9f41dffcf2b211b6a5))
+* **extensions:** let an extension ask or stop before a shell command runs ([1fc1d13](https://github.com/matthewyjiang/rho/commit/1fc1d13d6052841af2cc1c9f41dffcf2b211b6a5))
+* work on a home Rho 4.0 tidied ([#3547](https://github.com/matthewyjiang/rho/issues/3547)) ([b1606a2](https://github.com/matthewyjiang/rho/commit/b1606a27ec46f8429a079cd4b82377114e2d44a3))
+
+
+### Bug Fixes
+
+* **auth:** keep a browser sign-in waiting past stray requests ([#3551](https://github.com/matthewyjiang/rho/issues/3551)) ([2a1c386](https://github.com/matthewyjiang/rho/commit/2a1c3864e2b08df64a997030b3586fa896720aea))
+* **kimi:** keep a working sign-in when an early renewal fails ([#3540](https://github.com/matthewyjiang/rho/issues/3540)) ([d27621e](https://github.com/matthewyjiang/rho/commit/d27621eaf980c9cd779d3fb39e558f3438865d4b))
+
+
+### Code Refactoring
+
+* **providers:** keep provider ids and wiring private ([#3500](https://github.com/matthewyjiang/rho/issues/3500)) ([0a0a960](https://github.com/matthewyjiang/rho/commit/0a0a960ce6f5f70a2228651c21a36daca8b64eab))
+
 ## [3.24.2](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.24.1...rho-providers-v3.24.2) (2027-01-01)
 
 

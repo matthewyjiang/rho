@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.45.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.44.0...rho-protocol-v1.45.0) (2027-01-02)
+
+
+### Features
+
+* **extensions:** add and remove reviewed copies from the terminal ([4a6c7c2](https://github.com/matthewyjiang/rho/commit/4a6c7c272705b800fdb533236e0994b6bed63909))
+* **extensions:** add and remove reviewed copies from the terminal ([#3509](https://github.com/matthewyjiang/rho/issues/3509)) ([4a6c7c2](https://github.com/matthewyjiang/rho/commit/4a6c7c272705b800fdb533236e0994b6bed63909))
+* **extensions:** ask or stop before a shell command runs ([#3520](https://github.com/matthewyjiang/rho/issues/3520)) ([1fc1d13](https://github.com/matthewyjiang/rho/commit/1fc1d13d6052841af2cc1c9f41dffcf2b211b6a5))
+* **extensions:** compare and update managed copies on request ([e9196b5](https://github.com/matthewyjiang/rho/commit/e9196b5f8c4fe11eff8833d7974dcf7abc161fd8))
+* **extensions:** compare and update managed copies on request ([#3513](https://github.com/matthewyjiang/rho/issues/3513)) ([e9196b5](https://github.com/matthewyjiang/rho/commit/e9196b5f8c4fe11eff8833d7974dcf7abc161fd8))
+* **extensions:** let an extension ask or stop before a shell command runs ([1fc1d13](https://github.com/matthewyjiang/rho/commit/1fc1d13d6052841af2cc1c9f41dffcf2b211b6a5))
+* **sessions:** keep where a person puts any session, whatever its mark ([#3533](https://github.com/matthewyjiang/rho/issues/3533)) ([016101b](https://github.com/matthewyjiang/rho/commit/016101b084a22969b4e666812d62f59a3078edf3))
+* **update:** switch between stable releases and the 4.0 beta ([#3546](https://github.com/matthewyjiang/rho/issues/3546)) ([ce3e632](https://github.com/matthewyjiang/rho/commit/ce3e63267b128ad72e96d225c85e1b96baf49788))
+
+
+### Bug Fixes
+
+* **mesh:** say which linked machine needs the update ([#3545](https://github.com/matthewyjiang/rho/issues/3545)) ([c7c91fa](https://github.com/matthewyjiang/rho/commit/c7c91faec8158fbdf7b0c490a94e62d316f85c2d))
+* **runtime:** find newly installed agents without restarting ([8f28fbd](https://github.com/matthewyjiang/rho/commit/8f28fbddffc444727ed3a58ca8ae176d141a432e))
+* **runtime:** find newly installed agents without restarting ([#3471](https://github.com/matthewyjiang/rho/issues/3471)) ([8f28fbd](https://github.com/matthewyjiang/rho/commit/8f28fbddffc444727ed3a58ca8ae176d141a432e))
+
 ## [1.44.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.43.0...rho-protocol-v1.44.0) (2027-01-01)
 
 
