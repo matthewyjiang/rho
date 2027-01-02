@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.42.1](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.42.0...rho-agent-tools-v2.42.1) (2027-01-02)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.17.0 to 6.17.1
+    * rho-protocol bumped from 1.45.0 to 2.0.0
+
 ## [2.42.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.41.0...rho-agent-tools-v2.42.0) (2027-01-02)
 
 

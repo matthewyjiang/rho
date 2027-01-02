@@ -1,6 +1,6 @@
 [package]
 name = "rho-script"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Reads and runs the Starlark files that extend the Rho coding agent"
@@ -17,7 +17,7 @@ include = ["/src/**", "/reference/**", "/CHANGELOG.md", "/README.md", "/LICENSE"
 anyhow = "1"
 futures-util = "0.3"
 percent-encoding = "2"
-rho-sdk = { version = "6.17.0", path = "../rho-sdk" }
+rho-sdk = { version = "6.17.1", path = "../rho-sdk" }
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 # Scripts build requests, whose fields keep the order they are written in.

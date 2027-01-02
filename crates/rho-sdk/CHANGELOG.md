@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.17.1](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.17.0...rho-sdk-v6.17.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **sdk:** announce a reply the provider returns whole ([#3591](https://github.com/matthewyjiang/rho/issues/3591)) ([ebeee15](https://github.com/matthewyjiang/rho/commit/ebeee151ad97b1f25f61098922959920d1d7f02c))
+
 ## [6.17.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.16.0...rho-sdk-v6.17.0) (2027-01-02)
 
 
