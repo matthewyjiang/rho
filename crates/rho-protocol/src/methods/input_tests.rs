@@ -3,9 +3,8 @@ use serde_json::json;
 
 use super::{
     Ask, InputAnswer, InputAsker, InputRequest, InputRequestId, Question, QuestionAsk, Selection,
-    SessionAnswerParams,
 };
-use crate::{AskFingerprint, PermissionMode, SessionId, SubagentRef};
+use crate::{PermissionMode, SessionId, SubagentRef};
 
 // Covers: a plan approval's answer without feedback is on the wire as it
 // was before answers could carry any, so a client and a daemon on either

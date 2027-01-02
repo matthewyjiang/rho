@@ -404,9 +404,10 @@ async fn overlapping_requests_pair_by_id_and_notifications_interleave() {
     fn concurrent<T: Send + Sync>(request: T) -> T {
         request
     }
+    let every_job = JobListParams::default();
     let (status, jobs) = tokio::join!(
         concurrent(client.request::<Status>(&StatusParams {})),
-        client.request::<JobList>(&JobListParams::default()),
+        client.request::<JobList>(&every_job),
     );
 
     assert_eq!(status.unwrap(), fake_status());
