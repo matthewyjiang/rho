@@ -44,10 +44,7 @@ use agent_client_protocol::{
     v1::{ConnectionTo, Responder},
     Agent, Client, ConnectTo, Error as AcpError, JsonRpcResponse, Role,
 };
-use rho_protocol::{
-    methods::{SessionList, SessionListDetailed},
-    SessionListParams, SubagentRef,
-};
+use rho_protocol::{methods::SessionList, SessionListParams, SubagentRef};
 
 use auth::LoginFlight;
 use host_features::{NegotiatedFeatures, Turns};
@@ -322,7 +319,7 @@ impl Adapter {
     ) -> Result<ListSessionsResponse, AcpError> {
         let page = self
             .daemon
-            .request::<SessionListDetailed>(&list_params(request))
+            .request::<SessionList>(&list_params(request))
             .await
             .map_err(daemon::request_failed)?;
         Ok(requests::root_session_list(page))

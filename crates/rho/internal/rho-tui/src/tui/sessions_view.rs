@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rho_protocol::{DetailedSessionSummary, InputRequestId, JobKind, JobSummary, SessionId};
+use rho_protocol::{InputRequestId, JobKind, JobSummary, SessionId, SessionSummary};
 use tokio::sync::mpsc;
 
 use super::{
@@ -77,7 +77,7 @@ enum Reading {
 /// The saved sessions, and when to read them again.
 #[derive(Default)]
 struct Saved {
-    sessions: Vec<DetailedSessionSummary>,
+    sessions: Vec<SessionSummary>,
     reading: Reading,
     under_way: bool,
     /// Something changed since the last read began, or it failed.
@@ -231,7 +231,7 @@ impl SessionsView {
         let listed = self.saved.sessions.iter();
         let due = self
             .pull_requests
-            .due(listed.map(|saved| &saved.summary.session), Instant::now());
+            .due(listed.map(|saved| &saved.session), Instant::now());
         if !due.is_empty() {
             reads::read_pull_requests(Arc::clone(&self.daemon), due, self.updates.clone());
         }
@@ -285,9 +285,7 @@ impl SessionsView {
             Update::Changed => self.read_saved(),
             Update::Deleted(session) => {
                 self.drafts.remove(&session);
-                self.saved
-                    .sessions
-                    .retain(|saved| saved.summary.session != session);
+                self.saved.sessions.retain(|saved| saved.session != session);
                 self.jobs
                     .retain(|job| job.session.as_ref() != Some(&session));
                 self.read_saved();

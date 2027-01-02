@@ -7,12 +7,12 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         MeshGrantSet, MeshLink, MeshLinkCode, MeshList, MeshRename, SessionAnswer,
-        SessionConfigure, SessionListDetailed, SessionObserve,
+        SessionConfigure, SessionList, SessionObserve,
     },
     Client, DaemonIdentity, InputAnswer, InputRequestId, LinkGrant, MeshGrantSetParams,
     MeshLinkCodeParams, MeshLinkParams, MeshListParams, MeshRenameParams, PermissionMode,
     SessionAddress, SessionAnswerParams, SessionChange, SessionConfigureParams, SessionId,
-    SessionListParams, SessionObserveParams,
+    SessionListParams, SessionObserveParams, Starter,
 };
 use serde_json::{json, Value};
 
@@ -349,7 +349,7 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
     let job = job_of(&linked.b_client, &on_b(&worker)).await;
     let remote = linked
         .a_client
-        .request::<SessionListDetailed>(&SessionListParams {
+        .request::<SessionList>(&SessionListParams {
             cwd: None,
             cursor: None,
             limit: None,
@@ -383,10 +383,14 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
             outcome(&replied),
             read["session"].clone(),
             entry.map(|entry| (entry["parent"].clone(), entry["workspace"].clone())),
-            (job.parent, job.parent_address, job.workspace),
+            (job.started_by, job.workspace),
             remote
                 .iter()
-                .map(|row| (row.address.clone(), row.machine.clone(), row.parent.clone()))
+                .map(|row| (
+                    row.address.clone(),
+                    row.machine.clone(),
+                    row.started_by.clone()
+                ))
                 .collect::<Vec<_>>(),
         ),
         (
@@ -396,17 +400,19 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
             json!(worker),
             Some((json!(linked.agent), json!(workspace))),
             (
-                None,
-                Some(SessionAddress::new(
-                    linked.a_id.id.clone(),
-                    linked.agent.clone()
-                )),
+                Some(Starter::Session {
+                    machine: Some(linked.a_id.id.clone()),
+                    session: linked.agent.clone(),
+                }),
                 workspace.clone(),
             ),
             vec![(
                 SessionAddress::new(linked.b_id.id.clone(), on_b(&worker)),
                 "b".to_owned(),
-                linked.agent.clone(),
+                Starter::Session {
+                    machine: None,
+                    session: linked.agent.clone(),
+                },
             )],
         ),
         "a's log:\n{}\nb's log:\n{}",
@@ -508,7 +514,7 @@ async fn a_list_of_every_machine_names_one_it_cannot_reach() {
         .await;
     let remote = linked
         .a_client
-        .request::<SessionListDetailed>(&SessionListParams {
+        .request::<SessionList>(&SessionListParams {
             cwd: None,
             cursor: None,
             limit: None,

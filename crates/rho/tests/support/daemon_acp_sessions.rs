@@ -8,16 +8,16 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, ModelRefresh, RuntimeList, SessionAnswer, SessionCancel, SessionConfigure,
-        SessionFork, SessionHooksReload, SessionInspect, SessionMcpReload, SessionNew,
-        SessionPrompt, SessionSteer, SessionTree,
+        SessionFork, SessionHooksReload, SessionMcpReload, SessionNew, SessionPrompt,
+        SessionReportRead, SessionSteer, SessionTree,
     },
     AgentRuntime, ApprovalAsk, ApprovalSource, Ask, Client, ClientEnvironment, ClientError,
     ContentBlock, EngineUnsupported, ErrorCode, InputAnswer, InputRequest, JobListParams, JobState,
     ModelChoice, ModelRef, ModelRefreshParams, Operation, PermissionMode, ReasoningLevel,
     RuntimeListParams, RuntimeModels, SessionAnswerParams, SessionCancelParams, SessionCapability,
     SessionChange, SessionConfigureParams, SessionEvent, SessionForkParams,
-    SessionHooksReloadParams, SessionId, SessionInspectParams, SessionMcpReloadParams,
-    SessionNewParams, SessionPromptParams, SessionReport, SessionSetup, SessionSteerParams,
+    SessionHooksReloadParams, SessionId, SessionMcpReloadParams, SessionNewParams,
+    SessionPromptParams, SessionReport, SessionReportParams, SessionSetup, SessionSteerParams,
     SessionTreeParams, SetupModel, ToolCallId, TurnErrorKind, TurnOutcome,
 };
 
@@ -185,10 +185,10 @@ async fn ask(
             .await
             .map(drop),
         SessionCapability::ContextReports => client
-            .request::<SessionInspect>(&SessionInspectParams {
-                session: session.clone(),
-                report: SessionReport::Context,
-            })
+            .request::<SessionReportRead>(&SessionReportParams::new(
+                session.clone(),
+                SessionReport::Context,
+            ))
             .await
             .map(drop),
         SessionCapability::Attachments => client

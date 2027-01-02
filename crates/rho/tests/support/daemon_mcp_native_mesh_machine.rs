@@ -10,10 +10,9 @@ use std::collections::BTreeSet;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, MeshGrantSet, MeshList, MeshUnlink, SessionListDetailed, SessionObserve},
-    JobListParams, JobState, LinkGrant, MachineStarter, MeshGrantSetParams, MeshListParams,
-    MeshUnlinkParams, SessionId, SessionListDetailedResponse, SessionListParams,
-    SessionObserveParams, TurnId,
+    methods::{JobList, MeshGrantSet, MeshList, MeshUnlink, SessionList, SessionObserve},
+    JobListParams, JobState, LinkGrant, MeshGrantSetParams, MeshListParams, MeshUnlinkParams,
+    SessionId, SessionListParams, SessionListResponse, SessionObserveParams, Starter, TurnId,
 };
 use serde_json::{json, Value};
 
@@ -33,11 +32,19 @@ use crate::mesh::online;
 /// The token `a`'s outside agent holds.
 pub(super) const TOKEN: &str = "grok";
 
+/// The outside agent that holds [`TOKEN`], on its own machine.
+fn holder() -> Starter {
+    Starter::OutsideAgent {
+        machine: None,
+        via: Some(TOKEN.to_owned()),
+    }
+}
+
 /// The first page of the sessions `client`'s daemon lists, every
 /// workspace's.
-async fn listed(client: &rho_protocol::Client) -> SessionListDetailedResponse {
+async fn listed(client: &rho_protocol::Client) -> SessionListResponse {
     client
-        .request::<SessionListDetailed>(&SessionListParams {
+        .request::<SessionList>(&SessionListParams {
             cwd: None,
             cursor: None,
             limit: None,
@@ -90,9 +97,9 @@ async fn an_outside_agent_drives_a_session_on_a_linked_machine() {
             if matches!(
                 change,
                 rho_protocol::DaemonNotification::RemoteSessionsChanged(_)
-            ) && listed(&viewer).await.remote_by_holder.iter().any(|row| {
+            ) && listed(&viewer).await.remote.iter().any(|row| {
                 row.address.session == on_b(&worker)
-                    && row.holder == TOKEN
+                    && row.started_by == holder()
                     && row.job.as_ref().is_some_and(|job| {
                         job.state == JobState::WaitingForInput
                             && job
@@ -119,8 +126,8 @@ async fn an_outside_agent_drives_a_session_on_a_linked_machine() {
         .await
         .sessions
         .into_iter()
-        .find(|row| row.summary.session == on_b(&worker))
-        .map(|row| (row.parent, row.parent_address, row.started_by_machine));
+        .find(|row| row.session == on_b(&worker))
+        .map(|row| row.started_by);
     let on_a = listed(&linked.a_client).await;
     let every = linked
         .ask(json!({"action": "list", "machine": "*"}))
@@ -146,15 +153,17 @@ async fn an_outside_agent_drives_a_session_on_a_linked_machine() {
         .await;
     let ended = linked.done(&worker).await;
 
-    let starter = MachineStarter::new(linked.a_id.id.clone(), Some(TOKEN.to_owned()));
+    let starter = Starter::OutsideAgent {
+        machine: Some(linked.a_id.id.clone()),
+        via: Some(TOKEN.to_owned()),
+    };
     assert_eq!(
         (
             asked["inputs"][0]["ask"]["kind"].clone(),
             answered.map(|answered| answered["session"].clone()),
             outcome(&replied)["answers"].clone(),
-            (job.parent, job.parent_address, job.started_by_machine),
+            job.started_by,
             on_b_listed,
-            on_a.remote.len(),
             (
                 every["sessions"]
                     .as_array()
@@ -165,12 +174,12 @@ async fn an_outside_agent_drives_a_session_on_a_linked_machine() {
                     .contains(&json!(worker)),
                 every.get("unreachable").cloned()
             ),
-            on_a.remote_by_holder
+            on_a.remote
                 .iter()
                 .map(|row| (
                     row.address.session.clone(),
                     row.machine.clone(),
-                    row.holder.clone()
+                    row.started_by.clone()
                 ))
                 .collect::<Vec<_>>(),
         ),
@@ -178,11 +187,10 @@ async fn an_outside_agent_drives_a_session_on_a_linked_machine() {
             json!("question"),
             Ok(json!(worker)),
             json!([{"id": "color", "answer": "Blue"}]),
-            (None, None, Some(starter.clone())),
-            Some((None, None, Some(starter))),
-            0,
+            Some(starter.clone()),
+            Some(Some(starter)),
             (true, None),
-            vec![(on_b(&worker), "b".to_owned(), TOKEN.to_owned())],
+            vec![(on_b(&worker), "b".to_owned(), holder())],
         ),
         "a's log:\n{}\nb's log:\n{}",
         linked.a.isolated.daemon_log(),
@@ -246,7 +254,7 @@ async fn a_linked_machines_grant_holds_an_outside_agents_start() {
             refusal(outside_folders),
             refusal(sessions_off),
             on_b,
-            on_a.remote_by_holder.len(),
+            on_a.remote.len(),
         ),
         (
             format!(

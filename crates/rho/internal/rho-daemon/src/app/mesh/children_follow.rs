@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use rho_protocol::{
     methods::JobList, Client, DaemonId, FinishedJobs, JobChangedParams, JobKind, JobListParams,
-    JobSummary, SessionId,
+    JobSummary, SessionId, Starter,
 };
 use serde::{Serialize, Serializer};
 use tokio::{sync::mpsc, task::JoinSet};
@@ -103,18 +103,16 @@ impl RemoteChildren {
 
 impl ChildStarter {
     fn matches(&self, here: &DaemonId, job: &JobSummary) -> bool {
-        if job.kind != JobKind::Session || job.parent.is_some() {
-            return false;
-        }
-        match (self, &job.parent_address, &job.started_by_machine) {
-            (Self::Session { parent, .. }, Some(address), None) => {
-                address.machine == *here && address.session == *parent
+        job.kind == JobKind::Session
+            && match (self, &job.started_by) {
+                (Self::Session { parent, .. }, Some(Starter::Session { machine, session })) => {
+                    machine.as_ref() == Some(here) && session == parent
+                }
+                (Self::Holder { holder }, Some(Starter::OutsideAgent { machine, via })) => {
+                    machine.as_ref() == Some(here) && via.as_ref() == Some(holder)
+                }
+                _ => false,
             }
-            (Self::Holder { holder }, None, Some(starter)) => {
-                starter.machine == *here && starter.via.as_ref() == Some(holder)
-            }
-            _ => false,
-        }
     }
 }
 

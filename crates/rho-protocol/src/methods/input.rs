@@ -614,7 +614,7 @@ pub enum Resolution {
     /// declared answering session started the asking one, but it does not
     /// prove who sent the answer. It names no session: the daemon accepts
     /// only the asker's parent, which a client already knows from
-    /// [`super::JobSummary::parent`].
+    /// [`super::JobSummary::started_by`].
     AnsweredBySession,
     /// An answer through [`SESSION_ANSWER_QUESTION_BY_AGENT`] closed the
     /// question: an agent outside any session answered it, as an MCP client
@@ -723,7 +723,7 @@ pub struct SessionAnswerResponse {}
 ///
 /// The daemon answers only a question ([`Ask::Question`], a subagent's
 /// included), only for the session whose job started `session`'s job
-/// ([`super::JobSummary::parent`]), and only while that session's grant
+/// ([`super::JobSummary::started_by`]), and only while that session's grant
 /// has write access ([`super::GrantAccess::Write`]); it checks the
 /// grant's access only, not its workspaces, since starting `session`
 /// already took reaching its workspace. Anything else is refused: an

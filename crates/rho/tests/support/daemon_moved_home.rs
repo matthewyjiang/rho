@@ -33,10 +33,7 @@ async fn a_home_rho_4_moved_keeps_its_sessions_and_gains_no_second_files() {
     let delegate = json!({"id": "delegate", "name": "agent", "arguments": {"agent_id": "default", "prompt": "hi"}});
     sandbox.prompt_tool_call(&client, &session, &delegate).await;
     let parent = settled_job(&sandbox, &client, &session).await;
-    settled(&sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&parent.id)
-    })
-    .await;
+    settled(&sandbox, &client, |job| job.parent() == Some(&parent.id)).await;
     run("true");
     drop(client);
     let stop = sandbox.rho(MODE).args(["daemon", "stop"]).status().unwrap();

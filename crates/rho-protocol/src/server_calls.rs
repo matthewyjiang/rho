@@ -89,7 +89,6 @@ pub(crate) enum ServiceCall {
     SessionMcpComplete(SessionMcpCompleteParams),
     SessionMcpReload(SessionMcpReloadParams),
     SessionProcesses(SessionProcessesParams),
-    ListSessionBackground,
     SessionBackgroundStop(SessionBackgroundStopParams),
     SessionBackgroundHold(SessionBackgroundHoldParams),
     SessionBackgroundEnded(SessionBackgroundEndedParams),
@@ -97,7 +96,6 @@ pub(crate) enum ServiceCall {
     ShowSessionPullRequest(SessionPullRequestShowParams),
     LinkSessionPullRequest(SessionPullRequestLinkParams),
     UnlinkSessionPullRequest(SessionPullRequestUnlinkParams),
-    InspectSession(SessionInspectParams),
     ReportSession(SessionReportParams),
     SessionTree(SessionTreeParams),
     SessionHistory(SessionHistoryParams),
@@ -107,7 +105,6 @@ pub(crate) enum ServiceCall {
     ReloadSessionHooks(SessionHooksReloadParams),
     RefreshSessionCommands(SessionCommandsRefreshParams),
     ListSessions(SessionListParams),
-    ListSessionsDetailed(SessionListParams),
     ListOwnedSessions(SessionOwnedParams),
     SearchSessions(SessionSearchParams),
     SessionEvidence(SessionEvidenceParams),
@@ -270,8 +267,6 @@ impl ServiceCall {
             SESSION_PROCESSES => {
                 decode_params::<SessionProcesses>(params).map(Self::SessionProcesses)
             }
-            SESSION_BACKGROUND_LIST => decode_params::<SessionBackgroundList>(params)
-                .map(|SessionBackgroundListParams {}| Self::ListSessionBackground),
             SESSION_BACKGROUND_STOP => {
                 decode_params::<SessionBackgroundStop>(params).map(Self::SessionBackgroundStop)
             }
@@ -292,7 +287,6 @@ impl ServiceCall {
             }
             SESSION_PULL_REQUEST_UNLINK => decode_params::<SessionPullRequestUnlink>(params)
                 .map(Self::UnlinkSessionPullRequest),
-            SESSION_INSPECT => decode_params::<SessionInspect>(params).map(Self::InspectSession),
             SESSION_REPORT => decode_params::<SessionReportRead>(params).map(Self::ReportSession),
             SESSION_TREE => decode_params::<SessionTree>(params).map(Self::SessionTree),
             SESSION_HISTORY => decode_params::<SessionHistory>(params).map(Self::SessionHistory),
@@ -310,9 +304,6 @@ impl ServiceCall {
                 decode_params::<SessionCommandsRefresh>(params).map(Self::RefreshSessionCommands)
             }
             SESSION_LIST => decode_params::<SessionList>(params).map(Self::ListSessions),
-            SESSION_LIST_DETAILED => {
-                decode_params::<SessionListDetailed>(params).map(Self::ListSessionsDetailed)
-            }
             SESSION_OWNED => decode_params::<SessionOwned>(params).map(Self::ListOwnedSessions),
             SESSION_SEARCH => decode_params::<SessionSearch>(params).map(Self::SearchSessions),
             SESSION_EVIDENCE => {
@@ -435,7 +426,6 @@ impl ServiceCall {
             | Self::ShowSessionPullRequest(SessionPullRequestShowParams { session, .. })
             | Self::LinkSessionPullRequest(SessionPullRequestLinkParams { session, .. })
             | Self::UnlinkSessionPullRequest(SessionPullRequestUnlinkParams { session, .. })
-            | Self::InspectSession(SessionInspectParams { session, .. })
             | Self::ReportSession(SessionReportParams { session, .. })
             | Self::SessionTree(SessionTreeParams { session, .. })
             | Self::SessionHistory(SessionHistoryParams { session, .. })
@@ -462,14 +452,12 @@ impl ServiceCall {
             // for.
             | Self::ForkSession(_)
             | Self::ListSessions(_)
-            | Self::ListSessionsDetailed(_)
             // Names the session whose children it lists, which it reads
             // from the store, not from the session's events.
             | Self::ListOwnedSessions(_)
             | Self::SearchSessions(_)
             | Self::SessionEvidence(_)
             | Self::DeleteSession(_)
-            | Self::ListSessionBackground
             | Self::ListSessionPullRequests(_)
             | Self::PruneWorktrees(_)
             | Self::ListWorktrees(_)
@@ -632,9 +620,6 @@ impl ServiceCall {
             Self::SessionProcesses(params) => {
                 answer::<SessionProcesses, _>(|| service.session_processes(params))
             }
-            Self::ListSessionBackground => {
-                answer::<SessionBackgroundList, _>(|| service.list_session_background())
-            }
             Self::SessionBackgroundStop(params) => {
                 answer::<SessionBackgroundStop, _>(|| service.session_background_stop(params))
             }
@@ -656,9 +641,6 @@ impl ServiceCall {
             Self::UnlinkSessionPullRequest(params) => answer::<SessionPullRequestUnlink, _>(|| {
                 service.unlink_session_pull_request(params)
             }),
-            Self::InspectSession(params) => {
-                answer::<SessionInspect, _>(|| service.inspect_session(params))
-            }
             Self::ReportSession(params) => {
                 answer::<SessionReportRead, _>(|| service.report_session(params))
             }
@@ -683,9 +665,6 @@ impl ServiceCall {
             }
             Self::ListSessions(params) => {
                 answer::<SessionList, _>(|| service.list_sessions(params))
-            }
-            Self::ListSessionsDetailed(params) => {
-                answer::<SessionListDetailed, _>(|| service.list_sessions_detailed(params))
             }
             Self::ListOwnedSessions(params) => {
                 answer::<SessionOwned, _>(|| service.list_owned_sessions(params))

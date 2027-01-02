@@ -12,7 +12,7 @@ use serde_json::json;
 
 use super::{
     ended_background::{list, restart, stop, MODE},
-    sessions::{settled_job, Sandbox, UNLOAD_SOON},
+    sessions::{background, settled_job, Sandbox, UNLOAD_SOON},
     tools::{running, Sleepers},
 };
 
@@ -62,13 +62,8 @@ async fn restart_preserves_the_stream_and_stop_ends_the_group() {
     let [shell, child] = pids.0[..] else {
         panic!("expected shell and child");
     };
-    let listed = client
-        .request::<rho_protocol::methods::SessionBackgroundList>(
-            &rho_protocol::SessionBackgroundListParams {},
-        )
-        .await
-        .unwrap();
-    let row = &listed.sessions[0].work[0];
+    let listed = background(&client, &session).await;
+    let row = &listed[0];
     assert_eq!(row.process_title.as_deref(), Some("Run fixture"));
     assert_eq!(row.title, command);
     let rho_protocol::BackgroundItem::Process { id } = &row.item else {

@@ -219,10 +219,10 @@ pub(super) enum DaemonView {
     /// The session's MCP servers stopped connecting, so a held prompt may
     /// go.
     ToolSourcesLoaded,
-    /// A report the person asked for, as the daemon presents it.
+    /// A report the person asked for.
     Report {
         report: rho_protocol::SessionReport,
-        result: Result<serde_json::Value, super::daemon_reports::ReportRefusal>,
+        result: Result<rho_protocol::SessionReportData, super::daemon_reports::ReportRefusal>,
     },
     /// The hooks the session runs without, all of them.
     MissingHooks(Vec<rho_sessions::hooks::MissingHookView>),

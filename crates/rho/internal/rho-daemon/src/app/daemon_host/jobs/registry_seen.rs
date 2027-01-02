@@ -31,7 +31,6 @@ use super::{finished::Work, persist, starter::latest_session_jobs, JobRegistry, 
 use crate::app::daemon_host::jobs::{
     unix_now_ms, JobEvent, JobId, JobRecord, JobState, JobSubject, TurnEnd,
 };
-use rho_sessions::app::session_address::Addressed;
 
 /// Where the worktree was that was added for `record`'s session, if the daemon
 /// removed it.
@@ -224,11 +223,7 @@ impl JobRegistry {
                     .get(id)
                     .map(|(id, record)| JobListing {
                         seen: record.seen,
-                        parent_address: record
-                            .parent_address
-                            .clone()
-                            .and_then(Addressed::into_remote),
-                        started_by_machine: record.started_by_machine.clone(),
+                        started_by: record.linked_starter(),
                         work: Work::of(
                             record,
                             waited_on.contains(id),
@@ -247,11 +242,8 @@ impl JobRegistry {
 pub(in crate::app::daemon_host) struct JobListing {
     /// When its last turn ended and a person last saw it since.
     pub(in crate::app::daemon_host) seen: SessionSeen,
-    /// The linked machine's session that started it, if one did.
-    pub(in crate::app::daemon_host) parent_address: Option<rho_protocol::SessionAddress>,
-    /// The linked machine that started it with no session of its own, if
-    /// one did.
-    pub(in crate::app::daemon_host) started_by_machine: Option<rho_protocol::MachineStarter>,
+    /// What started it on a linked machine, if anything did.
+    pub(in crate::app::daemon_host) started_by: Option<rho_protocol::Starter>,
     /// What says whether its work is over.
     pub(in crate::app::daemon_host) work: Work,
 }

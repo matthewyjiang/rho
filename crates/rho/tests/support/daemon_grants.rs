@@ -145,14 +145,14 @@ async fn the_daemon_holds_each_sessions_grant_and_parent_on_its_job() {
 
     assert_eq!(
         (
-            (opened.parent.clone(), opened.grant),
-            (started.parent, started.grant),
+            (opened.started_by.clone(), opened.grant),
+            (started.started_by, started.grant),
             (under_a_grant, prompted),
             (by_a_person, afterwards),
         ),
         (
             (None, None),
-            (Some(opened.id), Some(deeper)),
+            (Some(opened.id.into()), Some(deeper)),
             (
                 (
                     "0".to_owned(),

@@ -111,7 +111,7 @@ pub(super) async fn tree(
                 .unwrap()
                 .jobs;
             jobs.into_iter()
-                .find(|job| job.parent.as_ref() == Some(&orchestrator_job))
+                .find(|job| job.parent() == Some(&orchestrator_job))
                 .and_then(|job| job.session)
         })
         .await;

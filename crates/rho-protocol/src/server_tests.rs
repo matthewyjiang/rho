@@ -3385,9 +3385,7 @@ fn job(id: &str, state: JobState) -> JobSummary {
         kind: JobKind::Subagent,
         state,
         workspace: "/work".into(),
-        parent: None,
-        parent_address: None,
-        started_by_machine: None,
+        started_by: None,
         grant: None,
         grant_limit: None,
         session: None,
@@ -3401,7 +3399,7 @@ fn job(id: &str, state: JobState) -> JobSummary {
         live: None,
         worktree: None,
         worktree_stale: false,
-        child: None,
+        role: None,
         seen: Default::default(),
         prompted_by: None,
         waiting: None,
@@ -3501,6 +3499,7 @@ async fn followed_job_list_answers_then_forwards_changed_jobs() {
 async fn only_a_client_that_counts_the_turns_time_is_spared_it() {
     let running = |elapsed, title: Option<&str>| JobSummary {
         live: Some(crate::JobLive {
+            background: Vec::new(),
             title: title.map(str::to_owned),
             model: ModelRef {
                 provider: "xai".into(),

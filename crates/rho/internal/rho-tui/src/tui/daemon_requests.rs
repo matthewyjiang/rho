@@ -36,15 +36,15 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        ConfigSet, HooksTrustSet, SessionBackgroundStop, SessionHooksReload, SessionInspect,
-        SessionRename,
+        ConfigSet, HooksTrustSet, SessionBackgroundStop, SessionHooksReload, SessionRename,
+        SessionReportRead,
     },
     BackgroundItem, ConfigNamespace, ConfigSetParams, ConfigSetResponse, ConfigWriter,
     ContentBlock, ErrorCode, HooksReloadOutcome, HooksTrustSetParams, IdempotencyKey,
     ProcessOutputParams, PromptAuthor, SessionBackgroundStopParams, SessionChange,
-    SessionHooksReloadParams, SessionId, SessionInspectParams, SessionInspectResponse,
-    SessionPromptResponse, SessionRenameParams, SessionReport, SessionRewindResponse, SettingKey,
-    TreeNodeId,
+    SessionHooksReloadParams, SessionId, SessionPromptResponse, SessionRenameParams, SessionReport,
+    SessionReportData, SessionReportParams, SessionReportResponse, SessionRewindResponse,
+    SettingKey, TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -206,10 +206,10 @@ fn rewind_view(
     }
 }
 
-/// What the TUI shows of a report the daemon answered `answer` with.
+/// The report the daemon answered `answer` with.
 fn report_answer(
-    answer: Option<(Arc<Link>, Result<SessionInspectResponse, DaemonFailure>)>,
-) -> Result<serde_json::Value, ReportRefusal> {
+    answer: Option<(Arc<Link>, Result<SessionReportResponse, DaemonFailure>)>,
+) -> Result<SessionReportData, ReportRefusal> {
     match answer {
         Some((_, answer)) => answer
             .map(|answer| answer.report)
@@ -455,40 +455,23 @@ impl DaemonRequests {
                     Change::ReloadHooks => {
                         let answer =
                             on_attachment(&mut control_target, |link, session| async move {
-                                let reload = ask_on::<SessionHooksReload>(
+                                let reloaded = ask_on::<SessionHooksReload>(
                                     &link,
                                     &SessionHooksReloadParams::new(session.clone()),
                                 )
-                                .await;
-                                let outcome = match reload {
-                                    Ok(answer) => Some(answer.outcome),
-                                    // A daemon from before the method reloads
-                                    // the hooks as it reads them.
-                                    Err(error)
-                                        if error.error_code()
-                                            == Some(ErrorCode::MethodNotFound) =>
-                                    {
-                                        None
-                                    }
-                                    Err(error) => return Err(error),
-                                };
-                                let report = ask_on::<SessionInspect>(
-                                    &link,
-                                    &SessionInspectParams {
-                                        session,
-                                        report: SessionReport::Hooks,
-                                    },
-                                )
-                                .await;
-                                Ok((outcome, report))
+                                .await?;
+                                let report =
+                                    SessionReportParams::new(session, SessionReport::Hooks);
+                                let report = ask_on::<SessionReportRead>(&link, &report).await;
+                                Ok((reloaded.outcome, report))
                             })
                             .await;
                         let answer = answer.map(|(link, reloaded)| {
                             let report = reloaded.and_then(|(outcome, report)| {
                                 let refused = match outcome {
-                                    Some(HooksReloadOutcome::Refused { reason }) => Some(reason),
-                                    Some(HooksReloadOutcome::Reloaded) | None => None,
-                                    Some(_) => Some(
+                                    HooksReloadOutcome::Refused { reason } => Some(reason),
+                                    HooksReloadOutcome::Reloaded => None,
+                                    _ => Some(
                                         "this rho does not know the daemon's answer".to_owned(),
                                     ),
                                 };

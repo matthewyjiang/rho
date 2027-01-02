@@ -216,7 +216,7 @@ pub enum DaemonFeature {
     /// saw it since ([`super::SessionSeen`]), across its restarts: it serves
     /// [`super::SESSION_SEEN`] and reports them with each session job
     /// ([`super::JobSummary::seen`]) and listed session
-    /// ([`super::DetailedSessionSummary::seen`]). An earlier daemon reports
+    /// ([`super::SessionSummary::seen`]). An earlier daemon reports
     /// neither and answers [`super::SESSION_SEEN`] with
     /// [`crate::ErrorCode::MethodNotFound`], so a client keeps Done itself.
     SessionSeen,
@@ -251,10 +251,10 @@ pub enum DaemonFeature {
     /// It takes [`super::SessionNewParams::started_by_machine`] from a
     /// linked machine that starts a session with no session of its own, as
     /// an outside agent's call there does, and reports it as
-    /// [`super::JobSummary::started_by_machine`] and
-    /// [`super::DetailedSessionSummary::started_by_machine`]; it lists the
+    /// [`super::JobSummary::started_by`] and
+    /// [`super::SessionSummary::started_by`]; it lists the
     /// sessions its own outside agents started on linked machines in
-    /// [`super::SessionListDetailedResponse::remote_by_holder`]. An earlier
+    /// [`super::SessionListResponse::remote`]. An earlier
     /// daemon ignores the field, so a machine sends it only to a daemon
     /// that names this.
     ///
@@ -663,10 +663,9 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor ignores the fields, so a client tells one
     /// that takes them by this name until then.
     TriggerAgentAndMode,
-    /// It keeps where the person put a pinned session among the pinned ones
-    /// ([`super::SessionMarkParams::place`]) and a bot among the bots
-    /// ([`super::BotSetParams::place`]). An earlier daemon ignores both, so a
-    /// client sends either only once the daemon names this.
+    /// It keeps where the person put a bot among the bots
+    /// ([`super::BotSetParams::place`]). An earlier daemon ignores it, so a
+    /// client sends it only once the daemon names this.
     ///
     /// # Next major
     ///
@@ -710,7 +709,7 @@ pub enum DaemonFeature {
     AgentDone,
     /// It keeps where the person put any session ([`super::SESSION_PLACE`]),
     /// whatever mark it has or gets, and lists when each was created
-    /// ([`super::DetailedSessionSummary::created_at`]). An earlier daemon
+    /// ([`super::SessionSummary::created_at`]). An earlier daemon
     /// keeps the place of a pinned session alone, until its next mark.
     ///
     /// # Next major

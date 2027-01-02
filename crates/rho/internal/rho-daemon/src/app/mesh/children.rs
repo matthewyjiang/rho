@@ -2,12 +2,12 @@
 //! session control (remote children), as this daemon last heard of them:
 //! which machine and session, the session here that started it, the
 //! workspace it works in there, and its title and job state as last heard.
-//! `rho/session/list_detailed` lists them
-//! ([`rho_protocol::SessionListDetailedResponse::remote`]), so a client
+//! `rho/session/list` lists them
+//! ([`rho_protocol::SessionListResponse::remote`]), so a client
 //! folds a worker on another machine under the session that started it,
 //! even while that machine sleeps. So does it the sessions an outside agent
 //! holding an MCP server token, and no session here, started, under the
-//! token ([`rho_protocol::SessionListDetailedResponse::remote_by_holder`]).
+//! token.
 //!
 //! They live in one file in the daemon's state directory, rewritten whole
 //! on each change and read once as the daemon starts. A child is recorded
@@ -23,8 +23,7 @@ use std::{
 };
 
 use rho_protocol::{
-    DaemonId, HolderRemoteSession, JobState, JobSummary, RemoteSessionSummary, SessionAddress,
-    SessionId,
+    DaemonId, JobState, JobSummary, RemoteSessionSummary, SessionAddress, SessionId, Starter,
 };
 use serde::{Deserialize, Serialize};
 
@@ -206,54 +205,44 @@ impl RemoteChildren {
         detached
     }
 
-    /// The remote children, as `rho/session/list_detailed` lists them, the
-    /// most recently heard of first: those sessions here started, only
-    /// those whose starting session works in `cwd` when one is given, and
-    /// those holders started, only when none is, as they work in no
-    /// workspace here.
-    pub(crate) fn listed(
-        &self,
-        cwd: Option<&Path>,
-    ) -> (Vec<RemoteSessionSummary>, Vec<HolderRemoteSession>) {
+    /// The remote children, as `rho/session/list` lists them, the most
+    /// recently heard of first: those sessions here started, only those
+    /// whose starting session works in `cwd` when one is given, and those
+    /// holders started, only when none is, as they work in no workspace
+    /// here.
+    pub(crate) fn listed(&self, cwd: Option<&Path>) -> Vec<RemoteSessionSummary> {
         let mut children = self.lock().clone();
         children.sort_by_key(|child| std::cmp::Reverse(child.updated_at));
-        let mut by_session = Vec::new();
-        let mut by_holder = Vec::new();
-        for child in children {
-            match child.starter {
-                ChildStarter::Session {
-                    parent,
-                    parent_workspace,
-                } if cwd.is_none_or(|cwd| parent_workspace == cwd) => {
-                    let mut row = RemoteSessionSummary::new(
-                        child.address,
-                        child.machine,
+        children
+            .into_iter()
+            .filter_map(|child| {
+                let started_by = match child.starter {
+                    ChildStarter::Session {
                         parent,
-                        child.cwd,
-                        child.updated_at,
-                    )
-                    .heard(child.title, child.state)
-                    .detached_since(child.detached_since);
-                    row.job = child.job;
-                    by_session.push(row);
-                }
-                ChildStarter::Holder { holder } if cwd.is_none() => {
-                    let mut row = HolderRemoteSession::new(
-                        child.address,
-                        child.machine,
-                        holder,
-                        child.cwd,
-                        child.updated_at,
-                    )
-                    .heard(child.title, child.state)
-                    .detached_since(child.detached_since);
-                    row.job = child.job;
-                    by_holder.push(row);
-                }
-                ChildStarter::Session { .. } | ChildStarter::Holder { .. } => {}
-            }
-        }
-        (by_session, by_holder)
+                        parent_workspace,
+                    } if cwd.is_none_or(|cwd| parent_workspace == cwd) => Starter::Session {
+                        machine: None,
+                        session: parent,
+                    },
+                    ChildStarter::Holder { holder } if cwd.is_none() => Starter::OutsideAgent {
+                        machine: None,
+                        via: Some(holder),
+                    },
+                    ChildStarter::Session { .. } | ChildStarter::Holder { .. } => return None,
+                };
+                let mut row = RemoteSessionSummary::new(
+                    child.address,
+                    child.machine,
+                    started_by,
+                    child.cwd,
+                    child.updated_at,
+                )
+                .heard(child.title, child.state)
+                .detached_since(child.detached_since);
+                row.job = child.job;
+                Some(row)
+            })
+            .collect()
     }
 
     pub(crate) fn working_for(&self, parent: &rho_sdk::SessionId) -> bool {

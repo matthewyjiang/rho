@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    Ask, ChildInfo, ChildRole, InputAsker, InputRequest, InputRequestId, JobId, JobKind, JobLive,
-    JobState, JobSummary, JobWaiting, ModelRef, PromptedBy, SessionId, SessionSeen,
+    Ask, ChildRole, InputAsker, InputRequest, InputRequestId, JobId, JobKind, JobLive, JobState,
+    JobSummary, JobWaiting, ModelRef, PromptedBy, SessionId, SessionSeen,
 };
 
 use super::{calling, state_of, Call, Calling, SessionState};
@@ -16,9 +16,7 @@ fn job(id: &str, state: JobState) -> JobSummary {
         kind: JobKind::Session,
         state,
         workspace: PathBuf::from("/work/parcel"),
-        parent: None,
-        parent_address: None,
-        started_by_machine: None,
+        started_by: None,
         session: Some(SessionId::new(id)),
         run: None,
         workflow_run: None,
@@ -32,7 +30,7 @@ fn job(id: &str, state: JobState) -> JobSummary {
         grant_limit: None,
         worktree: None,
         worktree_stale: false,
-        child: None,
+        role: None,
         seen: SessionSeen::new(state.ended().then_some(5), None),
         prompted_by: Some(PromptedBy::Person),
         waiting: None,
@@ -52,7 +50,7 @@ fn seen(job: JobSummary) -> JobSummary {
 
 fn child(job: JobSummary) -> JobSummary {
     JobSummary {
-        parent: Some(JobId::new("starter")),
+        started_by: Some(JobId::new("starter").into()),
         ..job
     }
 }
@@ -67,7 +65,8 @@ fn waiting(job: JobSummary) -> JobSummary {
 
 fn reopened_subagent(job: JobSummary) -> JobSummary {
     JobSummary {
-        child: Some(ChildInfo::new(ChildRole::Delegated).titled("Map it")),
+        role: Some(ChildRole::Delegated),
+        title: Some("Map it".into()),
         ..child(job)
     }
 }
@@ -75,6 +74,7 @@ fn reopened_subagent(job: JobSummary) -> JobSummary {
 fn asking(id: &str, title: Option<&str>, requests: &[(u64, Option<&str>)]) -> JobSummary {
     JobSummary {
         live: Some(JobLive {
+            background: Vec::new(),
             title: title.map(str::to_owned),
             model: ModelRef {
                 provider: "xai".into(),

@@ -2,10 +2,10 @@ use std::{collections::HashMap, path::PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    Ask, BranchLookup, BranchPullRequest, DetailedSessionSummary, InputAsker, InputRequest,
-    InputRequestId, JobId, JobKind, JobLive, JobState, JobSummary, LinkedPullRequest, ModelRef,
-    PromptedBy, PullRequestId, PullRequestLinkOrigin, PullRequestRollup, PullRequestState,
-    PullRequestSummary, SessionId, SessionPullRequests, SessionSeen, SessionSummary,
+    Ask, BranchLookup, BranchPullRequest, InputAsker, InputRequest, InputRequestId, JobId, JobKind,
+    JobLive, JobState, JobSummary, LinkedPullRequest, ModelRef, PromptedBy, PullRequestId,
+    PullRequestLinkOrigin, PullRequestRollup, PullRequestState, PullRequestSummary, SessionId,
+    SessionPullRequests, SessionSeen, SessionSummary,
 };
 
 use super::{super::Scope, nodes, Sources};
@@ -24,9 +24,7 @@ pub(in crate::tui::sessions_view) fn job(
         kind: JobKind::Session,
         state,
         workspace: PathBuf::from("/work/parcel"),
-        parent: starter.map(JobId::new),
-        parent_address: None,
-        started_by_machine: None,
+        started_by: starter.map(|job| JobId::new(job).into()),
         session: Some(SessionId::new(id)),
         run: None,
         workflow_run: None,
@@ -36,6 +34,7 @@ pub(in crate::tui::sessions_view) fn job(
         error: None,
         queue: None,
         live: Some(JobLive {
+            background: Vec::new(),
             title: Some(id.to_owned()),
             model: ModelRef {
                 provider: "xai".into(),
@@ -62,7 +61,7 @@ pub(in crate::tui::sessions_view) fn job(
         grant_limit: None,
         worktree: None,
         worktree_stale: false,
-        child: None,
+        role: None,
         seen: SessionSeen::new(state.ended().then_some(updated_at * 1000), None),
         prompted_by: Some(PromptedBy::Person),
         waiting: None,
@@ -75,17 +74,12 @@ pub(in crate::tui::sessions_view) fn job(
 
 /// Session `id` as saved in `/work/<folder>`, its last turn ended `seen` or
 /// not.
-fn saved(id: &str, folder: &str, seen: SessionSeen) -> DetailedSessionSummary {
-    let summary = SessionSummary {
-        session: SessionId::new(id),
-        cwd: PathBuf::from("/work").join(folder),
-        added_dirs: Vec::new(),
-        title: Some(format!("saved {id}")),
-        first_user_message: None,
-        last_user_message: None,
-        updated_at: 1,
-    };
-    DetailedSessionSummary::new(summary, None, None, None).with_seen(seen)
+fn saved(id: &str, folder: &str, seen: SessionSeen) -> SessionSummary {
+    let cwd = PathBuf::from("/work").join(folder);
+    let mut row = SessionSummary::new(SessionId::new(id), cwd, 1, 1);
+    row.title = Some(format!("saved {id}"));
+    row.seen = seen;
+    row
 }
 
 fn pull_request(number: u32, state: PullRequestState) -> PullRequestSummary {

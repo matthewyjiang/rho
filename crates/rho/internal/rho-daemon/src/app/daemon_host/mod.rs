@@ -556,12 +556,6 @@ impl Service for DaemonHost {
         self.sessions.processes(params).await
     }
 
-    async fn list_session_background(
-        &self,
-    ) -> Result<rho_protocol::SessionBackgroundListResponse, RpcError> {
-        Ok(self.sessions.background_list())
-    }
-
     async fn session_background_stop(
         &self,
         params: rho_protocol::SessionBackgroundStopParams,
@@ -646,13 +640,6 @@ impl Service for DaemonHost {
         self.sessions.reload_mcp(params).await
     }
 
-    async fn inspect_session(
-        &self,
-        params: rho_protocol::SessionInspectParams,
-    ) -> Result<rho_protocol::SessionInspectResponse, RpcError> {
-        self.sessions.inspect(params).await
-    }
-
     async fn report_session(
         &self,
         params: rho_protocol::SessionReportParams,
@@ -735,13 +722,6 @@ impl Service for DaemonHost {
         params: SessionListParams,
     ) -> Result<SessionListResponse, RpcError> {
         self.sessions.list(params).await
-    }
-
-    async fn list_sessions_detailed(
-        &self,
-        params: SessionListParams,
-    ) -> Result<SessionListDetailedResponse, RpcError> {
-        self.sessions.list_detailed(params).await
     }
 
     async fn list_owned_sessions(

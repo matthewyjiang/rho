@@ -4,7 +4,7 @@
 //!
 //! A handoff is a [`super::SessionEvent::Compaction`] whose trigger is
 //! [`super::CompactionTrigger::Handoff`]; [`super::SessionEvent::Handoff`]
-//! and [`super::TreeRowContent::Handoff`] say what it moved between.
+//! and [`super::TreeRowContent::Compaction`] say what it moved between.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use super::{AgentRuntime, ModelRef, PermissionMode};
 
 /// What a handoff moved the session between, and the permission mode it
 /// changed to make the move, if any. [`super::SessionEvent::Handoff`] and
-/// [`super::TreeRowContent::Handoff`] carry it, so a client draws a live
+/// [`super::TreeRowContent::Compaction`] carry it, so a client draws a live
 /// handoff and a saved one from the same value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]

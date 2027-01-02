@@ -76,7 +76,6 @@
 //! | [`SESSION_MCP_RESOURCE`] | [`SessionMcpResourceParams`] | [`SessionMcpResourceResponse`] |
 //! | [`SESSION_MCP_COMPLETE`] | [`SessionMcpCompleteParams`] | [`SessionMcpCompleteResponse`] |
 //! | [`SESSION_PROCESSES`] | [`SessionProcessesParams`] | [`SessionProcessesResponse`] |
-//! | [`SESSION_BACKGROUND_LIST`] | [`SessionBackgroundListParams`] | [`SessionBackgroundListResponse`] |
 //! | [`SESSION_BACKGROUND_STOP`] | [`SessionBackgroundStopParams`] | [`SessionBackgroundStopResponse`] |
 //! | [`SESSION_BACKGROUND_HOLD`] | [`SessionBackgroundHoldParams`] | [`SessionBackgroundHoldResponse`] |
 //! | [`SESSION_BACKGROUND_ENDED`] | [`SessionBackgroundEndedParams`] | [`SessionBackgroundEndedResponse`] |
@@ -84,7 +83,6 @@
 //! | [`SESSION_PULL_REQUEST_SHOW`] | [`SessionPullRequestShowParams`] | [`SessionPullRequestShowResponse`] |
 //! | [`SESSION_PULL_REQUEST_LINK`] | [`SessionPullRequestLinkParams`] | [`SessionPullRequestLinkResponse`] |
 //! | [`SESSION_PULL_REQUEST_UNLINK`] | [`SessionPullRequestUnlinkParams`] | [`SessionPullRequestUnlinkResponse`] |
-//! | [`SESSION_INSPECT`] | [`SessionInspectParams`] | [`SessionInspectResponse`] |
 //! | [`SESSION_REPORT`] | [`SessionReportParams`] | [`SessionReportResponse`] |
 //! | [`SESSION_TREE`] | [`SessionTreeParams`] | [`SessionTreeResponse`] |
 //! | [`SESSION_REWIND_PREVIEW`] | [`SessionRewindPreviewParams`] | [`SessionRewindPreviewResponse`] |
@@ -94,7 +92,6 @@
 //! | [`SESSION_CONFIGURE`] | [`SessionConfigureParams`] | [`SessionConfigureResponse`] |
 //! | [`SESSION_STARTED_INHERIT`] | [`SessionStartedInheritParams`] | [`SessionStartedInheritResponse`] |
 //! | [`SESSION_LIST`] | [`SessionListParams`] | [`SessionListResponse`] |
-//! | [`SESSION_LIST_DETAILED`] | [`SessionListParams`] | [`SessionListDetailedResponse`] |
 //! | [`SESSION_OWNED`] | [`SessionOwnedParams`] | [`SessionOwnedResponse`] |
 //! | [`SESSION_SEARCH`] | [`SessionSearchParams`] | [`SessionSearchResponse`] |
 //! | [`SESSION_EVIDENCE`] | [`SessionEvidenceParams`] | [`SessionEvidenceResponse`] |
@@ -357,6 +354,7 @@ mod setup;
 mod shared_setup;
 mod shell;
 mod skills;
+mod starter;
 mod store;
 mod surface;
 mod sync;
@@ -460,6 +458,7 @@ pub use setup::*;
 pub use shared_setup::*;
 pub use shell::*;
 pub use skills::*;
+pub use starter::*;
 pub use store::*;
 pub use surface::*;
 pub use sync::*;
@@ -641,7 +640,6 @@ protocol! {
         SessionMcpComplete = SESSION_MCP_COMPLETE: SessionMcpCompleteParams => SessionMcpCompleteResponse,
         SessionMcpReload = SESSION_MCP_RELOAD: SessionMcpReloadParams => SessionMcpReloadResponse,
         SessionProcesses = SESSION_PROCESSES: SessionProcessesParams => SessionProcessesResponse,
-        SessionBackgroundList = SESSION_BACKGROUND_LIST: SessionBackgroundListParams => SessionBackgroundListResponse,
         SessionBackgroundStop = SESSION_BACKGROUND_STOP: SessionBackgroundStopParams => SessionBackgroundStopResponse,
         SessionBackgroundHold = SESSION_BACKGROUND_HOLD: SessionBackgroundHoldParams => SessionBackgroundHoldResponse,
         SessionBackgroundEnded = SESSION_BACKGROUND_ENDED: SessionBackgroundEndedParams => SessionBackgroundEndedResponse,
@@ -649,7 +647,6 @@ protocol! {
         SessionPullRequestShow = SESSION_PULL_REQUEST_SHOW: SessionPullRequestShowParams => SessionPullRequestShowResponse,
         SessionPullRequestLink = SESSION_PULL_REQUEST_LINK: SessionPullRequestLinkParams => SessionPullRequestLinkResponse,
         SessionPullRequestUnlink = SESSION_PULL_REQUEST_UNLINK: SessionPullRequestUnlinkParams => SessionPullRequestUnlinkResponse,
-        SessionInspect = SESSION_INSPECT: SessionInspectParams => SessionInspectResponse,
         SessionReportRead = SESSION_REPORT: SessionReportParams => SessionReportResponse,
         SessionTree = SESSION_TREE: SessionTreeParams => SessionTreeResponse,
         SessionRewindPreview = SESSION_REWIND_PREVIEW: SessionRewindPreviewParams => SessionRewindPreviewResponse,
@@ -657,7 +654,6 @@ protocol! {
         SessionHooksReload = SESSION_HOOKS_RELOAD: SessionHooksReloadParams => SessionHooksReloadResponse,
         SessionCommandsRefresh = SESSION_COMMANDS_REFRESH: SessionCommandsRefreshParams => SessionCommandsRefreshResponse,
         SessionList = SESSION_LIST: SessionListParams => SessionListResponse,
-        SessionListDetailed = SESSION_LIST_DETAILED: SessionListParams => SessionListDetailedResponse,
         SessionOwned = SESSION_OWNED: SessionOwnedParams => SessionOwnedResponse,
         SessionSearch = SESSION_SEARCH: SessionSearchParams => SessionSearchResponse,
         SessionEvidenceRead = SESSION_EVIDENCE: SessionEvidenceParams => SessionEvidenceResponse,

@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
-use crate::methods::{SessionId, SessionListDetailedResponse, SessionNewParams};
+use crate::methods::SessionNewParams;
 
 fn node0() -> DaemonId {
     DaemonId::new("1b4e28ba-2fa1-11d2-883f-0016d3cca427").unwrap()
@@ -42,39 +42,4 @@ fn a_new_session_names_the_machine_that_started_it() {
             query
         );
     }
-}
-
-// Covers: a session list carries the sessions an outside agent started on
-// linked machines under its holder, and one from an earlier rho, without
-// them, reads as none.
-// Owner: protocol wire contract.
-#[test]
-fn a_session_list_names_the_holder_of_a_session_started_elsewhere() {
-    let address = SessionAddress::new(node0(), SessionId::new("s1"));
-    let listed = SessionListDetailedResponse::new(Vec::new(), None).with_remote_by_holder(vec![
-        HolderRemoteSession::new(address.clone(), "workstation", "grok", "/w".into(), 7)
-            .heard(Some("Fix it".to_owned()), Some(JobState::Running)),
-    ]);
-    let wire = json!({
-        "sessions": [],
-        "remote_by_holder": [{
-            "address": {"machine": node0(), "session": "s1"},
-            "machine": "workstation",
-            "holder": "grok",
-            "cwd": "/w",
-            "title": "Fix it",
-            "state": "running",
-            "updated_at": 7,
-        }],
-    });
-
-    assert_eq!(serde_json::to_value(&listed).unwrap(), wire);
-    assert_eq!(
-        serde_json::from_value::<SessionListDetailedResponse>(wire).unwrap(),
-        listed
-    );
-    assert_eq!(
-        serde_json::from_value::<SessionListDetailedResponse>(json!({"sessions": []})).unwrap(),
-        SessionListDetailedResponse::new(Vec::new(), None)
-    );
 }

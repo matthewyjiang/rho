@@ -256,23 +256,13 @@ pub enum TreeRowContent {
     /// A prompt and the turn it started.
     Turn(TreeTurn),
     /// A compaction of the conversation.
-    Compaction(CompactionCounts),
-    /// A handoff: a compaction that moved the session onto another model
-    /// or runtime ([`super::CompactionTrigger::Handoff`]), with its counts
-    /// and what it moved between. A daemon that predates it sends none.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): give TreeRowContent::Compaction an optional handoff and remove TreeRowContent::Handoff.
-    ///
-    /// `Compaction` is a newtype of [`CompactionCounts`], whose fields sit
-    /// flat in the row, so giving it a handoff is a major change; until
-    /// then a handoff's row is this variant, its counts flat in the row as
-    /// a compaction's are.
-    Handoff {
+    Compaction {
         #[serde(flatten)]
         counts: CompactionCounts,
-        handoff: super::ContextHandoff,
+        /// What it moved between, if it moved the session onto another model
+        /// or runtime ([`super::CompactionTrigger::Handoff`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handoff: Option<super::ContextHandoff>,
     },
     /// A row a newer daemon sends that this crate does not know; daemons
     /// never send it.

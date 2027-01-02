@@ -15,7 +15,7 @@ use crate::{
         AuthLogin, AuthLoginParams, BotGet, BotGetParams, BrowserWatch, BrowserWatchParams,
         DaemonFeature, JobList, JobListParams, LoginId, McpLogin, McpLoginParams, ProviderSetup,
         ProviderSetupParams, ProviderSetupResponse, RuntimeLogin, RuntimeLoginParams,
-        SessionAttach, SessionAttachParams, SessionId, SessionObserveParams, TriggersList,
+        SessionAttach, SessionAttachParams, SessionId, SessionObserveParams, Starter, TriggersList,
         TriggersListParams,
     },
     server::Service,
@@ -98,11 +98,7 @@ pub(crate) async fn serve<Svc: Service + 'static>(
             let visible = move |job: &JobSummary| {
                 job.kind == JobKind::Session
                     && job.session.is_some()
-                    && match (&job.parent_address, &job.started_by_machine) {
-                        (Some(parent), None) => parent.machine == machine,
-                        (None, Some(starter)) => starter.machine == machine,
-                        _ => false,
-                    }
+                    && job.started_by.as_ref().and_then(Starter::machine) == Some(&machine)
                     && service.host().linked().shows_in(&job.workspace)
             };
             let finished = query.finished_jobs();

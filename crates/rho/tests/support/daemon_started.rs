@@ -11,17 +11,19 @@ use rho_protocol::{
         ConfigGet, ConfigSchemaMethod, ConfigSet, JobList, SessionCancel, SessionConfigure,
         SessionList, SessionNew,
     },
-    AgentRuntime, Budget, ChildInfo, ChildRole, Client, ConfigGetParams, ConfigLayer,
-    ConfigNamespace, ConfigSchemaParams, ConfigSetParams, IdleWake, JobListParams, JobState,
-    JobSummary, MessageOrigin, PermissionMode, QueuePlace, ReasoningLevel, SessionCancelParams,
-    SessionChange, SessionConfigureParams, SessionEvent, SessionId, SessionListParams,
-    SessionNewParams, SessionNewResponse, SessionOptions, SessionSetup, SettingChange, SettingKey, SettingKind,
+    AgentRuntime, Budget, ChildRole, Client, ConfigGetParams, ConfigLayer, ConfigNamespace,
+    ConfigSchemaParams, ConfigSetParams, IdleWake, JobListParams, JobState, JobSummary,
+    MessageOrigin, PermissionMode, QueuePlace, ReasoningLevel, SessionCancelParams, SessionChange,
+    SessionConfigureParams, SessionEvent, SessionId, SessionListParams, SessionNewParams,
+    SessionNewResponse, SessionOptions, SessionSetup, SettingChange, SettingKey, SettingKind,
     SettingValue, StartedSessionDefaults,
 };
 
 use super::{
     message_origins::replayed_user_messages,
-    sessions::{answer, blue, settled, settled_job, Follower, Sandbox, UNLOAD_SOON},
+    sessions::{
+        answer, blue, child_of, settled, settled_job, shown, Follower, Sandbox, UNLOAD_SOON,
+    },
 };
 
 /// A `tool-call` fixture prompt that runs bash until `go` exists in its
@@ -133,27 +135,30 @@ async fn sessions_a_session_starts_are_its_children_and_share_the_agent_budget()
     // shows as its prompt from the moment it queues, cut at a word to 80
     // characters.
     let started = || {
-        Some(
-            ChildInfo::new(ChildRole::Started)
-                .running_as("default", AgentRuntime::Rho)
-                .titled(
-                    r#"{"id":"bash","name":"bash","arguments":{"command":"while [ ! -e go ]; do sleep…"#
-                        .to_owned(),
-                ),
+        child_of(
+            ChildRole::Started,
+            "default",
+            AgentRuntime::Rho,
+            r#"{"id":"bash","name":"bash","arguments":{"command":"while [ ! -e go ]; do sleep…"#,
         )
     };
     assert_eq!(
-        queued.map(|job| (job.parent, job.child, job.state, job.queue)),
+        queued.map(|job| (job.started_by.clone(), shown(&job), job.state, job.queue)),
         [
-            (Some(parent_job.clone()), started(), JobState::Running, None),
             (
-                Some(parent_job.clone()),
+                Some(parent_job.clone().into()),
+                started(),
+                JobState::Running,
+                None
+            ),
+            (
+                Some(parent_job.clone().into()),
                 started(),
                 JobState::Queued,
                 place(1)
             ),
             (
-                Some(parent_job.clone()),
+                Some(parent_job.clone().into()),
                 started(),
                 JobState::Queued,
                 place(2)
@@ -303,8 +308,7 @@ async fn a_started_session_shows_its_prompts_plain_first_line_until_titled() {
     sandbox.prompt_tool_call(&client, &parent, &start).await;
     let parent_job = settled_job(&sandbox, &client, &parent).await.id;
     let started = settled(&sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&parent_job)
-            && job.child.as_ref().map(|child| child.role) == Some(ChildRole::Started)
+        job.parent() == Some(&parent_job) && job.role == Some(ChildRole::Started)
     })
     .await;
     let session = started.session.clone().expect("a session job");
@@ -318,7 +322,7 @@ async fn a_started_session_shows_its_prompts_plain_first_line_until_titled() {
         .and_then(|summary| summary.first_user_message);
 
     assert_eq!(
-        (started.child.and_then(|child| child.title), listed),
+        (started.title, listed),
         (
             Some("Fix the parser in lexer.rs".to_owned()),
             Some("Fix the parser in lexer.rs See the issue. fixture-untitled-session".to_owned()),
@@ -354,7 +358,7 @@ async fn a_started_session_lends_its_slot_to_the_subagents_it_waits_on() {
         .unwrap()
         .jobs
         .into_iter()
-        .find(|job| job.parent.as_ref() == Some(&ended.id))
+        .find(|job| job.parent() == Some(&ended.id))
         .map(|job| job.state);
 
     assert_eq!(
@@ -396,9 +400,7 @@ async fn a_started_sessions_model_request_waits_for_a_slot() {
                 let turn = jobs
                     .iter()
                     .find(|job| job.session.as_ref() == Some(&child))?;
-                let subagent = jobs
-                    .iter()
-                    .find(|job| job.parent.as_ref() == Some(&turn.id))?;
+                let subagent = jobs.iter().find(|job| job.parent() == Some(&turn.id))?;
                 (subagent.state == JobState::Running && turn.state == JobState::Queued)
                     .then_some(turn.queue)
             },
@@ -482,9 +484,7 @@ async fn a_subagent_waiting_for_an_answer_gives_its_slot_back() {
             let turn = jobs
                 .iter()
                 .find(|job| job.session.as_ref() == Some(&asking))?;
-            let subagent = jobs
-                .iter()
-                .find(|job| job.parent.as_ref() == Some(&turn.id))?;
+            let subagent = jobs.iter().find(|job| job.parent() == Some(&turn.id))?;
             (subagent.state == JobState::Queued).then_some(subagent.queue)
         })
         .await;
@@ -808,10 +808,15 @@ async fn a_rebound_child_lists_its_new_agent_once_it_unloads() {
         .unwrap();
     settled_job(&sandbox, &client, &child).await;
     sandbox.wait_unloaded(&child, /*times*/ 1).await;
+    let listed = job_of(&client, &child).await;
 
     assert_eq!(
-        job_of(&client, &child).await.child,
-        Some(ChildInfo::new(ChildRole::Started).running_as("explorer", AgentRuntime::Rho)),
+        (listed.role, listed.agent.as_deref(), listed.engine),
+        (
+            Some(ChildRole::Started),
+            Some("explorer"),
+            Some(AgentRuntime::Rho)
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -852,9 +857,7 @@ async fn a_session_an_ended_subagent_starts_takes_its_owners_choice() {
                 .unwrap()
                 .jobs
                 .into_iter()
-                .find(|job| {
-                    job.parent.as_ref() == Some(&lead_job) && job.state == JobState::Completed
-                })
+                .find(|job| job.parent() == Some(&lead_job) && job.state == JobState::Completed)
                 .and_then(|job| job.session)
         })
         .await;

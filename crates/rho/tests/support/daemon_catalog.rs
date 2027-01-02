@@ -1,5 +1,5 @@
 //! The session catalog over the daemon's socket (`rho/session/list`,
-//! `rho/session/list_detailed`, `rho/session/rename`, `rho/session/mark`,
+//! `rho/session/rename`, `rho/session/mark`,
 //! `rho/session/delete`), through the real binary: a list holds every
 //! workspace's sessions or one workspace's, a detailed list names each
 //! session's agent and the session that started it, a rename reaches
@@ -20,15 +20,14 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, Method, SessionAttach, SessionCancel, SessionDelete, SessionList,
-        SessionListDetailed, SessionMarkMethod, SessionNew, SessionPlace, SessionRename,
-        SessionSearch,
+        SessionMarkMethod, SessionNew, SessionPlace, SessionRename, SessionSearch,
     },
     Client, ClientError, DaemonNotification, DetachReason, ErrorCode, JobKind, JobListParams,
     NewSessionMark, Notifications, Place, RpcError, SessionAttachParams, SessionCancelParams,
     SessionDeleteParams, SessionDetachedParams, SessionEvent, SessionId, SessionListParams,
     SessionListResponse, SessionMark, SessionMarkParams, SessionMarkResponse, SessionNewParams,
     SessionPlaceParams, SessionPlaceResponse, SessionRenameParams, SessionRenameResponse,
-    SessionSearchParams, SessionSummary,
+    SessionSearchParams, SessionSummary, Starter,
 };
 
 use super::sessions::{
@@ -87,28 +86,28 @@ async fn saved_session(sandbox: &Sandbox, client: &Client, cwd: PathBuf) -> Sess
 }
 
 /// What the list reports of a session the `fixed` fixture answered once,
-/// saved in `cwd`. The save time is the daemon's to report;
-/// [`without_time`] clears it.
+/// saved in `cwd`, as [`without_time`] leaves it.
 fn prompted_once(session: &SessionId, cwd: &Path) -> SessionSummary {
-    SessionSummary {
-        session: session.clone(),
-        cwd: cwd.to_path_buf(),
-        added_dirs: Vec::new(),
-        title: None,
-        first_user_message: Some("hello".into()),
-        last_user_message: Some("hello".into()),
-        updated_at: 0,
-    }
+    let mut row = SessionSummary::new(session.clone(), cwd, 0, 0);
+    row.first_user_message = Some("hello".into());
+    row.last_user_message = Some("hello".into());
+    row.agent = Some("default".into());
+    row
 }
 
-/// `sessions` with their save times cleared, for whole-object comparison.
+/// `sessions` with what the daemon stamps on them cleared, for
+/// whole-object comparison: when they were created, saved and ended, and the
+/// mark it shows once their work is over.
 fn without_time(sessions: &[SessionSummary]) -> Vec<SessionSummary> {
     sessions
         .iter()
         .cloned()
-        .map(|summary| SessionSummary {
-            updated_at: 0,
-            ..summary
+        .map(|mut row| {
+            row.created_at = 0;
+            row.updated_at = 0;
+            row.seen = Default::default();
+            row.mark = None;
+            row
         })
         .collect()
 }
@@ -242,55 +241,6 @@ async fn the_list_holds_every_workspace_or_one() {
     );
 }
 
-// Covers: an attached client that never hears a pinned session was moved, as
-// its mark reads the same; a place left out of the list; and a place sent
-// with another mark dropped without a word rather than refused.
-// Owner: daemon session catalog.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_pin_takes_a_place_and_no_other_mark_does() {
-    let sandbox = Sandbox::new();
-    let (_daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
-    let session = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
-    let place = Place::since(1_792_133_980, session.as_str());
-    let pin = SessionMarkParams::new(session.clone(), Some(NewSessionMark::Pinned));
-    let pinned = call::<SessionMarkMethod>(&client, &pin).await.unwrap();
-    let (_watcher, mut notifications) = follow(&sandbox, &session).await;
-
-    let to_place = SessionMarkParams::pinned_at(session.clone(), place.clone());
-    let moved = call::<SessionMarkMethod>(&client, &to_place).await.unwrap();
-    let told = next_notification(&mut notifications, |notification| match notification {
-        DaemonNotification::SessionEvent(params) => match params.event {
-            SessionEvent::MarkChanged { mark } => Some(mark),
-            _ => None,
-        },
-        notification => panic!("expected the session's events, got {notification:?}"),
-    })
-    .await;
-    let mut refused = Vec::new();
-    for mark in [Some(NewSessionMark::Kept), None] {
-        let mut params = to_place.clone();
-        params.mark = mark;
-        let error = call::<SessionMarkMethod>(&client, &params).await.err();
-        refused.push(error.and_then(|error| error.error_code()));
-    }
-    let listed = call::<SessionListDetailed>(&client, &SessionListParams::default())
-        .await
-        .unwrap();
-    let listed: Vec<_> = (listed.sessions.into_iter())
-        .map(|row| (row.mark, row.place))
-        .collect();
-
-    assert_eq!(
-        (&moved.mark, &told, refused, listed),
-        (
-            &pinned.mark,
-            &pinned.mark,
-            vec![Some(ErrorCode::InvalidParams); 2],
-            vec![(pinned.mark.clone(), Some(place))]
-        )
-    );
-}
-
 // Covers: a session the person moved back where it was, or anywhere else, by
 // what isn't a move: a mark, one cleared, a turn, or a restart; one that is not
 // pinned refused a place; an attached client that never hears of the move; a
@@ -303,14 +253,14 @@ async fn a_moved_session_stays_at_its_place_until_it_is_moved() {
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
     let session = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
     let arranged = async |client: &Client| {
-        let listed = call::<SessionListDetailed>(client, &SessionListParams::default())
+        let listed = call::<SessionList>(client, &SessionListParams::default())
             .await
             .unwrap();
         let [row] = <[_; 1]>::try_from(listed.sessions).expect("one session is listed");
         (row.place, row.created_at, row.mark)
     };
     let (unmoved, created_at, _) = arranged(&client).await;
-    assert!(unmoved.is_none() && created_at.is_some(), "{created_at:?}");
+    assert!(unmoved.is_none() && created_at > 0, "{created_at}");
     let place = |at| Place::since(at, session.as_str());
     let put = async |at| {
         let params = SessionPlaceParams::new(session.clone(), place(at));
@@ -366,30 +316,33 @@ async fn a_moved_session_stays_at_its_place_until_it_is_moved() {
     assert_eq!(arranged(&client).await, again);
 }
 
-/// Each session `rho/session/list_detailed` lists, in every workspace: its
-/// id, agent, and parent, in id order.
+/// Each listed session, in every workspace: its id, agent, and the session
+/// that started it, in id order.
 async fn agents_and_parents(
     client: &Client,
 ) -> Vec<(SessionId, Option<String>, Option<SessionId>)> {
-    let mut rows: Vec<_> = call::<SessionListDetailed>(client, &SessionListParams::default())
+    let mut rows: Vec<_> = call::<SessionList>(client, &SessionListParams::default())
         .await
         .unwrap()
         .sessions
         .into_iter()
-        .map(|row| (row.summary.session, row.agent, row.parent))
+        .map(|row| {
+            let parent = row.started_by.as_ref().and_then(Starter::session).cloned();
+            (row.session, row.agent, parent)
+        })
         .collect();
     rows.sort();
     rows
 }
 
-// Covers: the detailed list names the agent each session was saved as,
+// Covers: the list names the agent each session was saved as,
 // `default` for the default agent, and the session its `parent` resolves
 // to: the one named, or, for a subagent run's session, which no list holds,
 // the session whose turn runs the subagent; a `parent` no job of the daemon
 // writes records none.
 // Owner: daemon session catalog and `rho/session/new`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_detailed_list_names_agents_and_the_sessions_that_started_them() {
+async fn the_list_names_agents_and_the_sessions_that_started_them() {
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
     let archivist = sandbox.isolated.home.join(".agents/agents/archivist.md");
@@ -475,10 +428,13 @@ async fn the_detailed_list_names_agents_and_the_sessions_that_started_them() {
             limit: NonZeroU32::new(limit),
             ..SessionListParams::default()
         };
-        call::<SessionListDetailed>(&client, &params).await.unwrap()
+        call::<SessionList>(&client, &params).await.unwrap()
     };
     let all = list(100).await;
-    let last_main = all.sessions.iter().rposition(|row| row.parent.is_none());
+    let last_main = all
+        .sessions
+        .iter()
+        .rposition(|row| row.started_by.is_none());
     // Two have no parent, so the page before the last of them is not empty.
     let (newest, later) = all.sessions.split_at(last_main.unwrap());
     let first = list(newest.len() as u32).await;
@@ -525,6 +481,8 @@ async fn a_rename_reaches_attached_clients_and_the_list() {
     })
     .await;
     let listed = list(&client, SessionListParams::default()).await;
+    let mut renamed = prompted_once(&session, &sandbox.workspace);
+    renamed.title = Some("Release notes".into());
     let invalid = |message: &str| -> Result<SessionRenameResponse, RpcError> {
         Err(RpcError::new(ErrorCode::InvalidParams, message))
     };
@@ -539,10 +497,7 @@ async fn a_rename_reaches_attached_clients_and_the_list() {
                 ),
             ],
             (session.clone(), "Release notes".to_owned()),
-            vec![SessionSummary {
-                title: Some("Release notes".into()),
-                ..prompted_once(&session, &sandbox.workspace)
-            }],
+            vec![renamed],
         )
     );
 }
@@ -598,15 +553,16 @@ async fn a_rename_on_the_command_line_reaches_the_daemons_clients() {
     );
 }
 
-/// Each session `rho/session/list_detailed` lists, in every workspace, as
-/// `rho/session/list` lists it, with its mark.
+/// Each listed session, in every workspace, with its mark taken out of it.
 async fn marks(client: &Client) -> Vec<(SessionSummary, Option<SessionMark>)> {
-    call::<SessionListDetailed>(client, &SessionListParams::default())
+    list(client, SessionListParams::default())
         .await
-        .unwrap()
         .sessions
         .into_iter()
-        .map(|row| (row.summary, row.mark))
+        .map(|mut row| {
+            let mark = row.mark.take();
+            (row, mark)
+        })
         .collect()
 }
 
@@ -836,6 +792,12 @@ async fn a_delete_detaches_a_loaded_sessions_clients_and_removes_it() {
     )
     .await
     .map(|_| ());
+    // It still names the deleted session that started it.
+    let mut kept_row = prompted_once(&kept, &sandbox.workspace);
+    kept_row.started_by = Some(Starter::Session {
+        machine: None,
+        session: deleted.clone(),
+    });
     assert_eq!(
         (detached, without_time(&listed.sessions), jobs, reattached),
         (
@@ -843,7 +805,7 @@ async fn a_delete_detaches_a_loaded_sessions_clients_and_removes_it() {
                 session: deleted.clone(),
                 reason: DetachReason::Deleted,
             },
-            vec![prompted_once(&kept, &sandbox.workspace)],
+            vec![kept_row],
             HashSet::from([kept]),
             Err(RpcError::new(
                 ErrorCode::SessionNotFound,
@@ -1007,7 +969,7 @@ async fn a_lost_row_is_made_up_for_behind_the_next_list_or_search() {
                 let hello = SessionSearchParams::new("hello", None, None, None);
                 let page = call::<SessionSearch>(&client, &hello).await.unwrap();
                 let hits = page.sessions.into_iter();
-                hits.map(|hit| hit.session.summary.session).collect()
+                hits.map(|hit| hit.session.session).collect()
             }
         }
     };

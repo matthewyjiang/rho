@@ -84,7 +84,7 @@ async fn a_started_claude_session_lends_its_slot_while_it_waits_in_a_served_call
         .jobs
         .into_iter()
         .find(|job| job.session.as_ref() == Some(&started))
-        .map(|job| (job.parent, job.state));
+        .map(|job| (job.started_by, job.state));
 
     assert_eq!(
         (ended.state, waited, outcome, child),
@@ -95,7 +95,7 @@ async fn a_started_claude_session_lends_its_slot_while_it_waits_in_a_served_call
                 text: REPLY.to_owned(),
                 stop: AnswerStop::EndTurn,
             }),
-            Some((Some(ended.id.clone()), JobState::Completed)),
+            Some((Some(ended.id.clone().into()), JobState::Completed)),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

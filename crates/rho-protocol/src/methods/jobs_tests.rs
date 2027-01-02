@@ -56,9 +56,7 @@ fn session_job(state: JobState, told: Option<Vec<bool>>) -> JobSummary {
         kind: JobKind::Session,
         state,
         workspace: PathBuf::from("/work"),
-        parent: None,
-        parent_address: None,
-        started_by_machine: None,
+        started_by: None,
         grant: None,
         grant_limit: None,
         session: None,
@@ -70,6 +68,7 @@ fn session_job(state: JobState, told: Option<Vec<bool>>) -> JobSummary {
         error: None,
         queue: None,
         live: told.map(|told| JobLive {
+            background: Vec::new(),
             title: None,
             model: ModelRef {
                 provider: "anthropic".into(),
@@ -82,7 +81,7 @@ fn session_job(state: JobState, told: Option<Vec<bool>>) -> JobSummary {
         }),
         worktree: None,
         worktree_stale: false,
-        child: None,
+        role: None,
         seen: Default::default(),
         prompted_by: None,
         waiting: None,

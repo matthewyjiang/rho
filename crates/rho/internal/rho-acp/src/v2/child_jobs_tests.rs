@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    self as wire, BackgroundStatus, ChildInfo, ChildRole, JobId, JobKind, JobState, JobSummary,
+    self as wire, BackgroundStatus, ChildRole, JobId, JobKind, JobState, JobSummary,
 };
 
 use super::{run_ended, started_by, StartedChild};
@@ -13,9 +13,7 @@ fn job(id: &str, kind: JobKind, session: &str, state: JobState) -> JobSummary {
         kind,
         state,
         workspace: PathBuf::from("/work"),
-        parent: None,
-        parent_address: None,
-        started_by_machine: None,
+        started_by: None,
         session: Some(wire::SessionId::new(session)),
         run: None,
         workflow_run: None,
@@ -29,7 +27,7 @@ fn job(id: &str, kind: JobKind, session: &str, state: JobState) -> JobSummary {
         grant_limit: None,
         worktree: None,
         worktree_stale: false,
-        child: None,
+        role: None,
         seen: Default::default(),
         prompted_by: None,
         waiting: None,
@@ -107,13 +105,10 @@ fn child(
     session: &str,
     title: Option<&str>,
 ) -> JobSummary {
-    let info = ChildInfo::new(role);
     JobSummary {
-        parent: Some(JobId::new(parent)),
-        child: Some(match title {
-            Some(title) => info.titled(title),
-            None => info,
-        }),
+        started_by: Some(JobId::new(parent).into()),
+        role: Some(role),
+        title: title.map(str::to_owned),
         ..job(id, JobKind::Session, session, JobState::Idle)
     }
 }

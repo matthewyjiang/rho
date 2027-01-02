@@ -11,7 +11,7 @@ fn line_text(line: &Line<'_>) -> String {
 
 fn hook(command: Vec<String>) -> HookContractView {
     HookContractView {
-        status: HookListedStatus::Active,
+        status: HookStatus::Active,
         id: "user:check".into(),
         event: "before_tool_use".into(),
         tools: "bash".into(),
@@ -75,12 +75,12 @@ fn argv_tokens_stay_intact_and_wrap_under_the_value() {
 #[test]
 fn each_status_but_active_adds_its_own_note() {
     let cases = [
-        (HookListedStatus::Active, None),
-        (HookListedStatus::Off, Some(Theme::dim())),
-        (HookListedStatus::Untrusted, Some(Theme::warning())),
-        (HookListedStatus::Pending, Some(Theme::warning())),
-        (HookListedStatus::NeedsReopen, Some(Theme::warning())),
-        (HookListedStatus::Stale, Some(Theme::warning())),
+        (HookStatus::Active, None),
+        (HookStatus::Off, Some(Theme::dim())),
+        (HookStatus::Untrusted, Some(Theme::warning())),
+        (HookStatus::Pending, Some(Theme::warning())),
+        (HookStatus::NeedsReopen, Some(Theme::warning())),
+        (HookStatus::Stale, Some(Theme::warning())),
     ];
 
     let notes: Vec<_> = cases

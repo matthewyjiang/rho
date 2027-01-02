@@ -1,6 +1,6 @@
 //! Serializable views of the hook configuration and recent hook activity:
-//! [`HookReport`] for diagnostics and the `/hooks` overlay, and the typed
-//! report a daemon session answers, both read from one [`HookSnapshot`].
+//! the report a daemon session answers, read from one [`HookSnapshot`], and
+//! [`HookReport`], how diagnostics and the `/hooks` overlay show it.
 //!
 //! A daemon session's report reads its hooks files again and checks them
 //! against the hooks the session runs ([`HookSnapshot::checked`]); it never
@@ -17,10 +17,12 @@ use rho_protocol::{
     SessionHooksReport, SkippedHooksFile,
 };
 use rho_sdk::hooks::HookEventKind;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+
+use crate::app::compaction_report::wire_name;
 
 use super::{
-    activity::{HookActivity, HookOutcome},
+    activity::{HookActivity, HookOutcome, QUEUE},
     catalog::{HookCatalog, HookSpawnContract, HookState},
     config::{ConfiguredHookEvent, HookConfigError, WorkflowHookEventKind},
     dispatch::HookEngine,
@@ -28,10 +30,10 @@ use super::{
 };
 
 /// What a hook will execute, ready to show before trust is granted.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HookContractView {
     /// Whether the session runs it, and how it differs from its file.
-    pub status: HookListedStatus,
+    pub status: HookStatus,
     pub id: String,
     pub event: String,
     pub tools: String,
@@ -39,40 +41,20 @@ pub struct HookContractView {
     pub working_directory: String,
     pub timeout: String,
     pub environment: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
 }
 
-/// Whether a session runs a hook a report lists, as [`HookStatus`] tells
-/// it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HookListedStatus {
-    /// The session runs it as its file defines it.
-    Active,
-    /// It belongs to the project's file, which the session does not trust.
-    Untrusted,
-    /// Its file sets `enabled = false`, so it does not run.
-    Off,
-    /// Its file defines it, but the session does not run it yet.
-    Pending,
-    /// Its file defines it, but the session started without a hook of its
-    /// kind, so it runs only once the session is opened again.
-    NeedsReopen,
-    /// The session still runs it, but its file no longer defines it so.
-    Stale,
-}
-
 /// One recorded hook invocation.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HookActivityView {
     pub hook: String,
     pub event: String,
     pub outcome: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
     pub truncated: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
 
@@ -83,43 +65,51 @@ impl HookActivityView {
     }
 }
 
-impl From<&HookActivity> for HookActivityView {
-    fn from(activity: &HookActivity) -> Self {
+impl From<&HookActivityRecord> for HookActivityView {
+    fn from(record: &HookActivityRecord) -> Self {
+        let (outcome, detail) = match &record.outcome {
+            rho_protocol::HookOutcome::Continued => ("continued", None),
+            rho_protocol::HookOutcome::Denied { reason } => ("denied", Some(reason.clone())),
+            rho_protocol::HookOutcome::Observed => ("observed", None),
+            rho_protocol::HookOutcome::Failed { reason } => {
+                (HookOutcome::FAILED, Some(reason.clone()))
+            }
+            rho_protocol::HookOutcome::Dropped => ("dropped", None),
+            _ => ("unknown", None),
+        };
         Self {
-            hook: activity.hook_label().to_owned(),
-            event: activity.event.wire_name().to_owned(),
-            outcome: activity.outcome.label().to_owned(),
-            duration_ms: activity
-                .duration
-                .map(|duration| duration.as_millis() as u64),
-            truncated: activity.truncated,
-            detail: activity.outcome.detail().map(str::to_owned),
+            hook: record.hook.clone().unwrap_or_else(|| QUEUE.to_owned()),
+            event: wire_name(record.event),
+            outcome: outcome.to_owned(),
+            duration_ms: record.duration_ms,
+            truncated: record.output_truncated,
+            detail,
         }
     }
 }
 
 /// Everything `rho(action="hooks")` reports.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HookReport {
     pub enabled: bool,
     pub files: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped_untrusted: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped_untrusted_error: Option<String>,
     /// A hooks file a reload would refuse; the session keeps the hooks
     /// listed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub invalid: Option<InvalidHooksFileView>,
     /// What the session, or one it started, runs without.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<MissingHookView>,
     pub hooks: Vec<HookContractView>,
     pub recent_activity: Vec<HookActivityView>,
 }
 
 /// A hooks file that does not load, as [`HookReport`] shows it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct InvalidHooksFileView {
     pub path: String,
     /// What is wrong, without the path.
@@ -128,7 +118,7 @@ pub struct InvalidHooksFileView {
 
 /// A hook that does not run because its file is wrong, as [`HookReport`]
 /// shows it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MissingHookView {
     pub path: String,
     /// What is wrong and with which entry, without the path.
@@ -162,9 +152,8 @@ impl From<&rho_protocol::MissingHook> for MissingHookView {
     }
 }
 
-/// What a session's hooks are and did, read at one moment: the source of
-/// both [`HookReport`] and the typed report a daemon session answers
-/// (`SessionReport::Hooks`).
+/// What a session's hooks are and did, read at one moment: the source of the
+/// report a daemon session answers (`SessionReport::Hooks`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HookSnapshot {
     enabled: bool,
@@ -180,7 +169,7 @@ pub struct HookSnapshot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ListedHook {
     contract: HookSpawnContract,
-    status: HookListedStatus,
+    status: HookStatus,
 }
 
 impl HookSnapshot {
@@ -250,21 +239,19 @@ impl HookSnapshot {
             .filter(|contract| contract.event.runs_in_a_session() && !would_run.contains(contract))
             .map(|contract| ListedHook {
                 contract: contract.clone(),
-                status: HookListedStatus::Stale,
+                status: HookStatus::Stale,
             })
             .collect();
         let hooks = defined
             .into_iter()
             .map(|(state, contract)| {
                 let status = match state {
-                    HookState::Untrusted => HookListedStatus::Untrusted,
-                    HookState::Off => HookListedStatus::Off,
-                    HookState::Runs if !contract.event.runs_in_a_session() => {
-                        HookListedStatus::Active
-                    }
-                    HookState::Runs if runs.contains(&contract) => HookListedStatus::Active,
-                    HookState::Runs if reloadable => HookListedStatus::Pending,
-                    HookState::Runs => HookListedStatus::NeedsReopen,
+                    HookState::Untrusted => HookStatus::Untrusted,
+                    HookState::Off => HookStatus::Off,
+                    HookState::Runs if !contract.event.runs_in_a_session() => HookStatus::Active,
+                    HookState::Runs if runs.contains(&contract) => HookStatus::Active,
+                    HookState::Runs if reloadable => HookStatus::Pending,
+                    HookState::Runs => HookStatus::NeedsReopen,
                 };
                 ListedHook { contract, status }
             })
@@ -294,46 +281,14 @@ impl HookSnapshot {
                 .into_iter()
                 .map(|(state, contract)| ListedHook {
                     status: match state {
-                        HookState::Runs => HookListedStatus::Active,
-                        HookState::Off => HookListedStatus::Off,
-                        HookState::Untrusted => HookListedStatus::Untrusted,
+                        HookState::Runs => HookStatus::Active,
+                        HookState::Off => HookStatus::Off,
+                        HookState::Untrusted => HookStatus::Untrusted,
                     },
                     contract,
                 })
                 .collect(),
             activity: Vec::new(),
-        }
-    }
-
-    /// The serializable view `rho(action="hooks")` and the `/hooks` overlay
-    /// show.
-    pub fn report(&self) -> HookReport {
-        HookReport {
-            enabled: self.enabled,
-            files: self
-                .files
-                .iter()
-                .map(|path| rho_other_agents::paths::display(path))
-                .collect(),
-            skipped_untrusted: self
-                .skipped_untrusted
-                .as_ref()
-                .map(|skipped| rho_other_agents::paths::display(&skipped.path)),
-            skipped_untrusted_error: self
-                .skipped_untrusted
-                .as_ref()
-                .and_then(|skipped| skipped.error.clone()),
-            invalid: self.invalid.as_ref().map(|invalid| InvalidHooksFileView {
-                path: rho_other_agents::paths::display(&invalid.path),
-                error: invalid.error.clone(),
-            }),
-            missing: self
-                .missing
-                .iter()
-                .map(|problem| MissingHookView::from(&missing_hook(problem)))
-                .collect(),
-            hooks: self.hooks.iter().map(contract_view).collect(),
-            recent_activity: self.activity.iter().map(HookActivityView::from).collect(),
         }
     }
 
@@ -345,8 +300,36 @@ impl HookSnapshot {
             skipped_untrusted: self.skipped_untrusted.clone(),
             invalid: self.invalid.clone(),
             missing: self.missing.iter().map(missing_hook).collect(),
-            hooks: self.hooks.iter().map(listed_contract).collect(),
+            hooks: self
+                .hooks
+                .iter()
+                .map(|hook| contract(&hook.contract, hook.status))
+                .collect(),
             recent_activity: self.activity.iter().map(activity_record).collect(),
+        }
+    }
+}
+
+impl From<&SessionHooksReport> for HookReport {
+    fn from(report: &SessionHooksReport) -> Self {
+        let path = |path: &PathBuf| rho_other_agents::paths::display(path);
+        let skipped = report.skipped_untrusted.as_ref();
+        Self {
+            enabled: report.enabled,
+            files: report.files.iter().map(path).collect(),
+            skipped_untrusted: skipped.map(|skipped| path(&skipped.path)),
+            skipped_untrusted_error: skipped.and_then(|skipped| skipped.error.clone()),
+            invalid: report.invalid.as_ref().map(|invalid| InvalidHooksFileView {
+                path: path(&invalid.path),
+                error: invalid.error.clone(),
+            }),
+            missing: report.missing.iter().map(MissingHookView::from).collect(),
+            hooks: report.hooks.iter().map(HookContractView::from).collect(),
+            recent_activity: report
+                .recent_activity
+                .iter()
+                .map(HookActivityView::from)
+                .collect(),
         }
     }
 }
@@ -390,7 +373,7 @@ impl HookInspector {
     }
 
     pub fn report(&self) -> HookReport {
-        self.snapshot().report()
+        HookReport::from(&self.snapshot().session_report())
     }
 }
 
@@ -404,37 +387,32 @@ impl std::fmt::Debug for HookInspector {
 }
 
 /// Renders one listed hook's resolved spawn contract.
-fn contract_view(hook: &ListedHook) -> HookContractView {
-    let contract = &hook.contract;
-    HookContractView {
-        status: hook.status,
-        id: contract.id.clone(),
-        event: contract.event.wire_name().to_owned(),
-        tools: contract.tools.describe(),
-        command: contract.command.clone(),
-        working_directory: rho_other_agents::paths::display(&contract.working_directory),
-        timeout: humantime::format_duration(contract.timeout).to_string(),
-        environment: contract.environment.clone(),
-        warning: (!contract.missing_edit_tools.is_empty()).then(|| {
-            format!(
+impl From<&HookContract> for HookContractView {
+    fn from(hook: &HookContract) -> Self {
+        let warnings = hook.warnings.iter().filter_map(|warning| match warning {
+            HookWarning::MissingEditTools { tools } => Some(format!(
                 "skips some edit tools; add {} so this hook runs for every edit format",
-                contract.missing_edit_tools.join(", ")
-            )
-        }),
+                tools.join(", ")
+            )),
+            _ => None,
+        });
+        let timeout = std::time::Duration::from_millis(hook.timeout_ms);
+        Self {
+            status: hook.status,
+            id: hook.id.clone(),
+            event: wire_name(hook.event),
+            tools: match &hook.tools {
+                HookTools::All => "*".to_owned(),
+                HookTools::Matching { patterns } => patterns.join(", "),
+                _ => "unknown".to_owned(),
+            },
+            command: hook.command.clone(),
+            working_directory: rho_other_agents::paths::display(&hook.working_directory),
+            timeout: humantime::format_duration(timeout).to_string(),
+            environment: hook.environment.clone(),
+            warning: warnings.reduce(|all, next| format!("{all}; {next}")),
+        }
     }
-}
-
-/// A listed hook as the typed report carries it.
-fn listed_contract(hook: &ListedHook) -> HookContract {
-    let status = match hook.status {
-        HookListedStatus::Active => HookStatus::Active,
-        HookListedStatus::Untrusted => HookStatus::Untrusted,
-        HookListedStatus::Off => HookStatus::Off,
-        HookListedStatus::Pending => HookStatus::Pending,
-        HookListedStatus::NeedsReopen => HookStatus::NeedsReopen,
-        HookListedStatus::Stale => HookStatus::Stale,
-    };
-    contract(&hook.contract, status)
 }
 
 /// `contract` as the typed reports carry it, with `status`.

@@ -4,7 +4,7 @@
 //! ([`super::JobSummary::seen`]), so [`super::JOB_CHANGED`] pushes every
 //! change to a connection that follows finished jobs too
 //! ([`super::FinishedJobs::Include`]), and with each session
-//! [`super::SESSION_LIST_DETAILED`] lists; [`SESSION_SEEN`] says a person
+//! [`super::SESSION_LIST`] lists; [`SESSION_SEEN`] says a person
 //! saw the session. A Done session's job has ended, so a connection that
 //! leaves finished jobs out hears none of it, and reads Done from the list.
 //!

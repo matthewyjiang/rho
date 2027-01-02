@@ -8,8 +8,9 @@
 
 use crate::tui::daemon_failure::ask_on;
 use rho_protocol::{
-    methods::{HooksList, SessionInspect},
-    ClientEnvironment, HooksFileStatus, HooksListParams, SessionInspectParams, SessionReport,
+    methods::{HooksList, SessionReportRead},
+    ClientEnvironment, HooksFileStatus, HooksListParams, SessionReport, SessionReportData,
+    SessionReportParams,
 };
 
 use super::{
@@ -19,7 +20,7 @@ use super::{
     App, Entry,
 };
 use rho_daemon_link::daemon_client::Daemon;
-use rho_sessions::hooks::{HookReport, MissingHookView};
+use rho_sessions::hooks::MissingHookView;
 
 const SEE: &str = "/hooks";
 
@@ -43,18 +44,14 @@ impl MissingHooksOf {
         match self {
             Self::Session => {
                 let (_, answer) = on_attachment(target, |link, session| async move {
-                    ask_on::<SessionInspect>(
-                        &link,
-                        &SessionInspectParams {
-                            session,
-                            report: SessionReport::Hooks,
-                        },
-                    )
-                    .await
+                    let report = SessionReportParams::new(session, SessionReport::Hooks);
+                    ask_on::<SessionReportRead>(&link, &report).await
                 })
                 .await?;
-                let report: HookReport = serde_json::from_value(answer.ok()?.report).ok()?;
-                Some(report.missing)
+                let SessionReportData::Hooks(report) = answer.ok()?.report else {
+                    return None;
+                };
+                Some(report.missing.iter().map(MissingHookView::from).collect())
             }
             Self::Draft(params) => {
                 let answer = on_connection(target, daemon, |link| {

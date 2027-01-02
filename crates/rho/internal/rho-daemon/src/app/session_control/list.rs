@@ -9,7 +9,9 @@
 use std::collections::HashMap;
 
 use futures_util::future::join_all;
-use rho_protocol::{methods::JobList, JobId, JobKind, JobListParams, JobSummary, SessionId};
+use rho_protocol::{
+    methods::JobList, JobId, JobKind, JobListParams, JobSummary, SessionId, Starter,
+};
 
 use super::{
     canonical, catalog,
@@ -178,15 +180,14 @@ impl SessionControl {
         let sessions = jobs
             .into_iter()
             .filter_map(|job| {
-                let parent_address = job.parent_address.clone();
+                let linked = job.started_by.as_ref().and_then(Starter::linked_session);
                 let mut entry = SessionEntry::of_job(job, &writers, &mut saved)?;
                 // A parent its machine's own job writes is a session there.
                 if let Reached::Peer { machine, .. } = &reached {
                     entry.parent = entry.parent.map(|parent| qualified(&machine.name, &parent));
                 }
                 if entry.parent.is_none() {
-                    entry.parent =
-                        parent_address.map(|address| self.shown_address(caller, &address));
+                    entry.parent = linked.map(|address| self.shown_address(caller, &address));
                 }
                 Some(shown_on(&reached, entry))
             })

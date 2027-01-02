@@ -2,10 +2,7 @@
 
 use super::{context_window, model_scoped_config, SessionRuntime};
 use crate::{
-    app::{
-        context_report::{mcp_tool_servers, session_context_report},
-        provider_context_report::ProviderContextReport,
-    },
+    app::context_report::{mcp_tool_servers, session_context_report},
     compaction::CompactionConfig,
     config::Config,
     diagnostics::{CompactionContext, CompactionDiagnostics},
@@ -40,13 +37,6 @@ impl SessionRuntime {
             last_provider_check: session.last_compaction_decision().map(Into::into),
             last_compaction: self.built.diagnostics.last_compaction(),
         }
-    }
-
-    /// What of the conversation the session's model cannot be sent:
-    /// nothing, since a turn hands off what it cannot read first (see
-    /// `handoff.rs`).
-    pub fn provider_context_report(&self) -> ProviderContextReport {
-        ProviderContextReport::nothing_omitted(self.built.provider.identity())
     }
 
     /// The session's hooks report: its hooks files read again and checked

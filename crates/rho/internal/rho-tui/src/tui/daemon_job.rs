@@ -2,7 +2,7 @@
 //! sessions and the agent rail: its title, whether it waits on a person, the
 //! agent a child job runs as, and the run a subagent's job follows.
 
-use rho_protocol::{AgentRuntime as WireRuntime, ChildInfo, ChildRole, JobKind, JobSummary};
+use rho_protocol::{AgentRuntime as WireRuntime, ChildRole, JobKind, JobSummary};
 
 use super::agent_rail::SubagentAttachTarget;
 use rho_other_agents::agent_runtime::AgentRuntime;
@@ -14,11 +14,10 @@ use rho_sessions::presentation::label::short_id;
 /// workflow node's job names its node, and a started session is followed
 /// instead.
 pub(super) fn child_run(job: &JobSummary) -> Option<SubagentAttachTarget> {
-    let child = job.child.as_ref()?;
-    match child.role {
+    match job.role? {
         ChildRole::Delegated | ChildRole::Runtime => Some(SubagentAttachTarget {
             run_id: job.run.clone()?,
-            agent_id: child.agent.clone().unwrap_or_else(|| "agent".into()),
+            agent_id: job.agent.clone().unwrap_or_else(|| "agent".into()),
         }),
         ChildRole::Started | ChildRole::WorkflowNode | ChildRole::Unknown => None,
         // `ChildRole` is non-exhaustive.
@@ -30,14 +29,10 @@ pub(super) fn child_run(job: &JobSummary) -> Option<SubagentAttachTarget> {
 /// client opened again: its parent hears nothing of them, and lists the
 /// subagent by its run.
 pub(super) fn is_reopened_subagent(job: &JobSummary) -> bool {
-    job.kind == JobKind::Session
-        && job
-            .child
-            .as_ref()
-            .is_some_and(|child| child.role == ChildRole::Delegated)
+    job.kind == JobKind::Session && job.role == Some(ChildRole::Delegated)
 }
 
-/// What `job` shows as: its live title, the newest; else a child's, kept
+/// What `job` shows as: its live title, the newest; else the one kept
 /// once it ends; else its kind and the id a person names it by.
 pub(super) fn title(job: &JobSummary) -> String {
     titled(job).unwrap_or_else(|| untitled(job))
@@ -49,7 +44,7 @@ pub(super) fn titled(job: &JobSummary) -> Option<String> {
     job.live
         .as_ref()
         .and_then(|live| titled(&live.title))
-        .or_else(|| job.child.as_ref().and_then(|child| titled(&child.title)))
+        .or_else(|| titled(&job.title))
 }
 
 /// What a job with no title yet is called: its kind and the id a person
@@ -104,11 +99,12 @@ pub(super) struct ChildAgent {
 }
 
 impl ChildAgent {
-    /// The agent of `child`, when the daemon knows it.
-    pub(super) fn of(child: &ChildInfo) -> Option<Self> {
+    /// The agent of `job`, for a child whose agent the daemon knows.
+    pub(super) fn of(job: &JobSummary) -> Option<Self> {
+        job.role?;
         Some(Self {
-            id: child.agent.clone()?,
-            engine: child.engine,
+            id: job.agent.clone()?,
+            engine: job.engine,
         })
     }
 

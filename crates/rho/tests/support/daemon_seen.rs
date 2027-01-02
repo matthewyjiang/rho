@@ -5,7 +5,7 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionListDetailed, SessionSeenMethod},
+    methods::{JobList, SessionList, SessionSeenMethod},
     Client, DaemonNotification, FinishedJobs, InputAnswer, JobListParams, JobListResponse,
     Notifications, SessionEvent, SessionId, SessionListParams, SessionSeen, SessionSeenParams,
 };
@@ -34,13 +34,13 @@ async fn see(client: &Client, session: &SessionId) -> SessionSeen {
 /// What the session list says of `session`'s seen state.
 async fn listed(client: &Client, session: &SessionId) -> SessionSeen {
     let page = client
-        .request::<SessionListDetailed>(&SessionListParams::default())
+        .request::<SessionList>(&SessionListParams::default())
         .await
         .unwrap();
     let row = page
         .sessions
         .into_iter()
-        .find(|row| row.summary.session == *session);
+        .find(|row| row.session == *session);
     row.expect("the session is listed").seen
 }
 

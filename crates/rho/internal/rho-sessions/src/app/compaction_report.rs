@@ -11,7 +11,6 @@ use rho_protocol::{
     CompletedCompactions, ModelRef, SessionCompactionReport,
 };
 use rho_sdk::{CompactionExtent, CompactionSkipReason, CompactionThreshold};
-use serde::{Deserialize, Serialize};
 
 use crate::{
     compaction_metrics::{
@@ -23,7 +22,7 @@ use crate::{
 };
 
 /// One labelled value of the section.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompactionRow {
     pub label: String,
     pub value: String,
@@ -31,7 +30,7 @@ pub struct CompactionRow {
 
 /// The section's rows in display order, read from the typed report; none
 /// when the session has nothing to say about compaction.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompactionReport {
     pub rows: Vec<CompactionRow>,
 }
@@ -155,7 +154,7 @@ impl CompactionReport {
 }
 
 /// The snake_case name a protocol enum value has on the wire.
-fn wire_name(value: impl Serialize) -> String {
+pub(crate) fn wire_name(value: impl serde::Serialize) -> String {
     match serde_json::to_value(value) {
         Ok(serde_json::Value::String(name)) => name,
         _ => "unknown".to_owned(),

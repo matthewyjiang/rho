@@ -9,30 +9,16 @@ use std::{num::NonZeroU32, ops::Range, path::PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{MessageId, SessionId, SessionMark, ToolCallId};
+use super::{AgentRuntime, MessageId, SessionId, SessionMark, SessionSeen, Starter, ToolCallId};
 
 /// List the sessions a person can resume, newest first, a page at a time.
 pub const SESSION_LIST: &str = "rho/session/list";
-/// List the sessions [`SESSION_LIST`] lists, with the same params and
-/// paging, each with the agent it runs as, the session that started it,
-/// and its mark: what a client that groups sessions under the one that
-/// started them, or sorts them by their marks, reads. A daemon from before
-/// this method answers [`crate::ErrorCode::MethodNotFound`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): fold agent, parent, mark and engine into SessionSummary and remove rho/session/list_detailed.
-///
-/// [`SessionSummary`] is not `#[non_exhaustive]`, so a field is a major
-/// change; until then this method sends its rows with those fields beside
-/// them.
-pub const SESSION_LIST_DETAILED: &str = "rho/session/list_detailed";
 /// Notification to local job followers: a session was marked, titled or
 /// deleted, or the linked sessions changed.
 pub const REMOTE_SESSIONS_CHANGED: &str = "rho/session/remote_changed";
 
-/// Reread [`SESSION_LIST_DETAILED`]: the first page has the latest `remote`
-/// and `remote_by_holder` rows, and any page may have changed.
+/// Reread [`SESSION_LIST`]: the first page has the latest `remote` rows, and
+/// any page may have changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct RemoteSessionsChangedParams {}
@@ -130,14 +116,14 @@ impl SessionOwnedResponse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct OwnedSession {
-    /// The session as [`SESSION_LIST_DETAILED`] shows it.
-    pub session: DetailedSessionSummary,
+    /// The session as [`SESSION_LIST`] shows it.
+    pub session: SessionSummary,
     pub owned_as: OwnedAs,
 }
 
 impl OwnedSession {
     /// Builds it from each of its fields.
-    pub fn new(session: DetailedSessionSummary, owned_as: OwnedAs) -> Self {
+    pub fn new(session: SessionSummary, owned_as: OwnedAs) -> Self {
         Self { session, owned_as }
     }
 }
@@ -167,11 +153,42 @@ pub enum OwnedAs {
 /// saved during the walk moves ahead of the cursor and is missed, so list
 /// again from the first page for a fresh view.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct SessionListResponse {
     pub sessions: Vec<SessionSummary>,
     /// The cursor of the next page; absent on the last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
+    /// On the first page only: the sessions this daemon's sessions and
+    /// outside agents started on linked machines, as this daemon last heard
+    /// of them, whether or not those machines are reachable now, so a
+    /// client folds each under its starter. A list that names a
+    /// [`SessionListParams::cwd`] has only those whose starting session
+    /// works there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote: Vec<RemoteSessionSummary>,
+    /// On the first page only: of the later pages, every session a client that
+    /// puts each under the one that started it needs to show what a person
+    /// sees at once. Those are the main rows, unless their mark puts them
+    /// away: leads, and those no listed session started; and the starters, at
+    /// any depth, of this page's sessions and of those at work. Newest first;
+    /// empty when they are more than [`SessionListParams::limit`]. Each comes
+    /// again on its own page, and that row wins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub top: Vec<SessionSummary>,
+}
+
+impl SessionListResponse {
+    /// A page of `sessions`, with nothing in [`Self::remote`] or
+    /// [`Self::top`].
+    pub fn new(sessions: Vec<SessionSummary>, next_cursor: Option<String>) -> Self {
+        Self {
+            sessions,
+            next_cursor,
+            remote: Vec::new(),
+            top: Vec::new(),
+        }
+    }
 }
 
 /// One session, as [`SESSION_LIST`] reports it. Only sessions with a saved
@@ -179,6 +196,7 @@ pub struct SessionListResponse {
 /// ran: `rho run`'s, subagents', and workflow nodes'. [`SESSION_OWNED`]
 /// lists a session's subagents' and forks'.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct SessionSummary {
     pub session: SessionId,
     /// The workspace the session was saved in, which an attach reopens it
@@ -201,88 +219,82 @@ pub struct SessionSummary {
     /// Unix time, in seconds, of the session's last save. The compaction of
     /// a quiet session does not count.
     pub updated_at: u64,
-}
-
-/// Result of [`SESSION_LIST_DETAILED`]: a page of [`SESSION_LIST`]'s, its
-/// rows detailed. Goes at the next major with [`SESSION_LIST_DETAILED`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct SessionListDetailedResponse {
-    pub sessions: Vec<DetailedSessionSummary>,
-    /// The cursor of the next page, as [`SessionListResponse::next_cursor`];
-    /// absent on the last.
+    /// Unix time, in seconds, when the session was created, which never
+    /// changes.
+    pub created_at: u64,
+    /// The agent the session runs as, by id, as
+    /// [`super::SessionNewParams::agent`] takes it: the one a `/agent:` first
+    /// prompt rebound it to, if one did, and `default` for the default
+    /// agent. Absent for a session saved before agents were recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-    /// On the first page only: the sessions this daemon's sessions started
-    /// on linked machines through session control, as this daemon last
-    /// heard of them, whether or not those machines are reachable now, so a
-    /// client folds each under the session that started it. Only those
-    /// whose starting session works in [`SessionListParams::cwd`], when the
-    /// list names one. Empty from a daemon that does not name
-    /// [`super::DaemonFeature::Mesh`].
-    ///
-    /// NEXT_MAJOR(rho-protocol): list another machine's sessions in SessionListDetailedResponse::sessions, named by SessionAddress, and remove remote.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub remote: Vec<RemoteSessionSummary>,
-    /// On the first page of a list that names no
-    /// [`SessionListParams::cwd`] only: the sessions this daemon's outside
-    /// agents, holding no session here, started on linked machines through
-    /// session control, as this daemon last heard of them, so a client
-    /// lists each under its holder. Empty from a daemon that does not name
-    /// [`super::DaemonFeature::MachineStarter`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub remote_by_holder: Vec<super::HolderRemoteSession>,
-    /// On the first page only: of the later pages, every session a client that
-    /// puts each under the one that started it needs to show what a person
-    /// sees at once. Those are the main rows, unless their mark puts them
-    /// away: leads, and those no listed session started; and the starters, at
-    /// any depth, of this page's sessions and of those at work. Newest first;
-    /// empty when they are more than [`SessionListParams::limit`], and from an
-    /// earlier daemon. Each comes again on its own page, and that row wins.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub top: Vec<DetailedSessionSummary>,
+    pub agent: Option<String>,
+    /// What runs the session's turns: rho's own loop, or an agent of
+    /// another runtime.
+    pub engine: AgentRuntime,
+    /// What started the session through session control: a
+    /// [`Starter::Session`], of this daemon or a linked one, or a linked
+    /// machine's [`Starter::OutsideAgent`]. For one a subagent or workflow
+    /// node started, the session whose turn runs that subagent or workflow.
+    /// A list may not hold the session it names, which may be deleted, a
+    /// fork, unsaved, in another workspace or on another page: a client
+    /// treats one it cannot find as none. Absent for a session nothing
+    /// started that way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<Starter>,
+    /// How the person has marked the session ([`super::SESSION_MARK`]);
+    /// absent while it has no mark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<SessionMark>,
+    /// Where the person put the session among the others, whatever its mark,
+    /// the latest place on top. Absent while they never moved it: a list a
+    /// person orders then puts it at [`super::Place::since`] it was pinned or
+    /// [created](Self::created_at).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<super::Place>,
+    /// When the session's last turn ended and a person last saw it since,
+    /// as its job says ([`super::JobSummary::seen`]); empty for a session no
+    /// job of the daemon ran a turn of.
+    #[serde(flatten)]
+    pub seen: SessionSeen,
+    /// The Discord channel this session answers in as the machine's bot, by
+    /// id ([`super::BotChannel::id`]), also once another session has taken
+    /// its place; absent for any other session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_channel: Option<String>,
 }
 
-impl SessionListDetailedResponse {
-    /// Builds it from each of its fields but [`Self::remote`],
-    /// [`Self::remote_by_holder`] and [`Self::top`], which
-    /// [`Self::with_remote`], [`Self::with_remote_by_holder`] and
-    /// [`Self::with_top`] set.
-    pub fn new(sessions: Vec<DetailedSessionSummary>, next_cursor: Option<String>) -> Self {
+impl SessionSummary {
+    /// Session `session`, saved in `cwd` on rho's own loop, with nothing
+    /// else known of it.
+    pub fn new(
+        session: SessionId,
+        cwd: impl Into<PathBuf>,
+        created_at: u64,
+        updated_at: u64,
+    ) -> Self {
         Self {
-            sessions,
-            next_cursor,
-            remote: Vec::new(),
-            remote_by_holder: Vec::new(),
-            top: Vec::new(),
+            session,
+            cwd: cwd.into(),
+            added_dirs: Vec::new(),
+            title: None,
+            first_user_message: None,
+            last_user_message: None,
+            updated_at,
+            created_at,
+            agent: None,
+            engine: AgentRuntime::Rho,
+            started_by: None,
+            mark: None,
+            place: None,
+            seen: SessionSeen::default(),
+            bot_channel: None,
         }
-    }
-
-    /// It, listing `top` ([`Self::top`]).
-    #[must_use]
-    pub fn with_top(self, top: Vec<DetailedSessionSummary>) -> Self {
-        Self { top, ..self }
-    }
-
-    /// It, listing `remote_by_holder` ([`Self::remote_by_holder`]).
-    #[must_use]
-    pub fn with_remote_by_holder(self, remote_by_holder: Vec<super::HolderRemoteSession>) -> Self {
-        Self {
-            remote_by_holder,
-            ..self
-        }
-    }
-
-    /// It, listing `remote` ([`Self::remote`]).
-    #[must_use]
-    pub fn with_remote(self, remote: Vec<RemoteSessionSummary>) -> Self {
-        Self { remote, ..self }
     }
 }
 
-/// A session of a linked machine that a session of this daemon started
-/// through session control, as [`SessionListDetailedResponse::remote`]
-/// lists it: what this daemon last heard of it.
+/// A session of a linked machine that a session or an outside agent of this
+/// daemon started, as [`SessionListResponse::remote`] lists it: what this
+/// daemon last heard of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct RemoteSessionSummary {
@@ -291,8 +303,8 @@ pub struct RemoteSessionSummary {
     /// What this machine calls that machine, as when it last heard of the
     /// session.
     pub machine: String,
-    /// The session of this daemon that started it.
-    pub parent: SessionId,
+    /// What started it: a session or an outside agent of this daemon.
+    pub started_by: Starter,
     /// Its workspace on its machine, as it was started in.
     pub cwd: PathBuf,
     /// Its title, as last heard; absent until this daemon heard one.
@@ -315,19 +327,19 @@ pub struct RemoteSessionSummary {
 
 impl RemoteSessionSummary {
     /// Session `address`, of the machine this one calls `machine`, which
-    /// `parent` started in `cwd`, last heard of at `updated_at`, with no
+    /// `started_by` started in `cwd`, last heard of at `updated_at`, with no
     /// title or state heard yet.
     pub fn new(
         address: super::SessionAddress,
         machine: impl Into<String>,
-        parent: SessionId,
+        started_by: Starter,
         cwd: PathBuf,
         updated_at: u64,
     ) -> Self {
         Self {
             address,
             machine: machine.into(),
-            parent,
+            started_by,
             cwd,
             title: None,
             state: None,
@@ -355,176 +367,6 @@ impl RemoteSessionSummary {
             state,
             ..self
         }
-    }
-}
-
-/// One session, as [`SESSION_LIST_DETAILED`] reports it: its
-/// [`SessionSummary`]'s fields, then the agent it runs as, the session that
-/// started it, its mark, what runs it, and whether it was seen. Goes at the
-/// next major with [`SESSION_LIST_DETAILED`].
-///
-/// On the wire it is a [`SessionSummary`] with more optional fields,
-/// so folding them into it changes no row a client reads.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct DetailedSessionSummary {
-    #[serde(flatten)]
-    pub summary: SessionSummary,
-    /// The agent the session runs as, by id, as
-    /// [`super::SessionNewParams::agent`] takes it: the one a `/agent:` first
-    /// prompt rebound it to, if one did, and `default` for the default
-    /// agent. Absent for a session saved before agents were recorded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
-    /// The session that started this one through session control, saved
-    /// with the session: the one [`super::SessionNewParams::parent`] named,
-    /// or, when that names a subagent's or workflow node's session, the
-    /// session whose turn runs that subagent or workflow. Absent for a
-    /// session nothing started that way, one whose `parent` no job of the
-    /// daemon writes, and one started before the daemon saved it. The id
-    /// alone names the parent, and a list may not hold it: the parent may be
-    /// deleted, a fork, unsaved, in another workspace or on another page.
-    /// A client treats a parent it cannot find as none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<SessionId>,
-    /// The session of another machine that started this one through
-    /// session control, as its job keeps it
-    /// ([`super::JobSummary::parent_address`]); `parent` is then absent.
-    /// Absent for a session no job of the daemon runs.
-    ///
-    /// NEXT_MAJOR(rho-protocol): make DetailedSessionSummary::parent a SessionAddress and remove parent_address.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_address: Option<super::SessionAddress>,
-    /// The linked machine that started this one with no session of its
-    /// own, as an outside agent's call there did, as its job keeps it
-    /// ([`super::JobSummary::started_by_machine`]); `parent` and
-    /// `parent_address` are then absent. Absent for a session no job of the
-    /// daemon runs.
-    ///
-    /// NEXT_MAJOR(rho-protocol): name a listed session's starter with one field that is a session, a session address or a machine, and remove started_by_machine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started_by_machine: Option<super::MachineStarter>,
-    /// How the person has marked the session ([`super::SESSION_MARK`]);
-    /// absent while it has no mark, and from a daemon that keeps none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mark: Option<SessionMark>,
-    /// Where the person put the session among the others, whatever its mark,
-    /// the latest place on top. Absent while they never moved it: a list a
-    /// person orders then puts it at [`super::Place::since`] it was pinned or
-    /// [created](Self::created_at). A daemon that does not name
-    /// [`super::DaemonFeature::SessionPlace`] has one for a pinned session
-    /// alone, and one that does not name
-    /// [`super::DaemonFeature::CustomOrder`] has none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub place: Option<super::Place>,
-    /// Unix time, in seconds, when the session was created, which never
-    /// changes. Absent from a daemon that does not name
-    /// [`super::DaemonFeature::SessionPlace`].
-    ///
-    /// NEXT_MAJOR(rho-protocol): make DetailedSessionSummary::created_at required.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<u64>,
-    /// What runs the session's turns, for a sidebar's runtime chip: rho's
-    /// own loop, or an agent of another runtime. Absent from a daemon that
-    /// predates it, whose sessions all run on rho's own loop.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine: Option<super::AgentRuntime>,
-    /// When the session's last turn ended and a person last saw it since,
-    /// as its job says ([`super::JobSummary::seen`]); empty for a session no
-    /// job of the daemon ran a turn of, and from a daemon that does not
-    /// name [`super::DaemonFeature::SessionSeen`].
-    #[serde(flatten)]
-    pub seen: super::SessionSeen,
-    /// The Discord channel this session answers in as the machine's bot, by
-    /// id ([`super::BotChannel::id`]), also once another session has taken
-    /// its place; absent for any other session.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bot_channel: Option<String>,
-}
-
-impl DetailedSessionSummary {
-    /// Builds it from each of its fields but [`Self::engine`], which
-    /// [`Self::on_engine`] sets.
-    pub fn new(
-        summary: SessionSummary,
-        agent: Option<String>,
-        parent: Option<SessionId>,
-        mark: Option<SessionMark>,
-    ) -> Self {
-        Self {
-            summary,
-            agent,
-            parent,
-            parent_address: None,
-            started_by_machine: None,
-            mark,
-            place: None,
-            created_at: None,
-            engine: None,
-            seen: super::SessionSeen::default(),
-            bot_channel: None,
-        }
-    }
-
-    /// It, put at `place` among the others ([`Self::place`]).
-    #[must_use]
-    pub fn with_place(self, place: Option<super::Place>) -> Self {
-        Self { place, ..self }
-    }
-
-    /// It, created at `created_at` ([`Self::created_at`]).
-    #[must_use]
-    pub fn with_created_at(self, created_at: u64) -> Self {
-        Self {
-            created_at: Some(created_at),
-            ..self
-        }
-    }
-
-    /// It, answering in the Discord channel `channel`
-    /// ([`Self::bot_channel`]).
-    #[must_use]
-    pub fn with_bot_channel(self, channel: Option<String>) -> Self {
-        Self {
-            bot_channel: channel,
-            ..self
-        }
-    }
-
-    /// It, started by `parent`, a session of another machine
-    /// ([`Self::parent_address`]).
-    #[must_use]
-    pub fn with_parent_address(self, parent: Option<super::SessionAddress>) -> Self {
-        Self {
-            parent_address: parent,
-            ..self
-        }
-    }
-
-    /// It, started by `machine`, a linked machine with no session of its
-    /// own in the call ([`Self::started_by_machine`]).
-    #[must_use]
-    pub fn with_started_by_machine(self, machine: Option<super::MachineStarter>) -> Self {
-        Self {
-            started_by_machine: machine,
-            ..self
-        }
-    }
-
-    /// It, run by `engine`.
-    #[must_use]
-    pub fn on_engine(self, engine: super::AgentRuntime) -> Self {
-        Self {
-            engine: Some(engine),
-            ..self
-        }
-    }
-
-    /// It, with what its job says of its last turn's end and when it was
-    /// seen.
-    #[must_use]
-    pub fn with_seen(self, seen: super::SessionSeen) -> Self {
-        Self { seen, ..self }
     }
 }
 
@@ -614,9 +456,9 @@ impl SessionSearchResponse {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct SessionSearchHit {
-    /// The session as [`SESSION_LIST_DETAILED`] shows it, so a client
-    /// needn't have listed it.
-    pub session: DetailedSessionSummary,
+    /// The session as [`SESSION_LIST`] shows it, so a client needn't have
+    /// listed it.
+    pub session: SessionSummary,
     /// How many of its messages match.
     pub matching_messages: u64,
     /// Its best one or two matching messages, best first.
@@ -626,7 +468,7 @@ pub struct SessionSearchHit {
 impl SessionSearchHit {
     /// Builds it from each of its fields.
     pub fn new(
-        session: DetailedSessionSummary,
+        session: SessionSummary,
         matching_messages: u64,
         excerpts: Vec<SearchExcerpt>,
     ) -> Self {
@@ -780,7 +622,7 @@ fn refuses(work: &DeleteWork) -> bool {
 /// which a client that follows it hears as [`super::JobChangedParams::removed`].
 /// The sessions it started through session control
 /// ([`super::SessionNewParams::parent`]) stay, still naming it as
-/// [`DetailedSessionSummary::parent`].
+/// [`SessionSummary::started_by`].
 ///
 /// A session whose turn is under way, a settings change waiting or
 /// applying, background work running, such as a subagent, or a run it started not yet

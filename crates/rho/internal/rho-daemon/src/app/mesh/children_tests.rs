@@ -1,9 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{
-    DaemonId, HolderRemoteSession, JobState, RemoteSessionSummary, SessionAddress, SessionId,
-};
+use rho_protocol::{DaemonId, JobState, RemoteSessionSummary, SessionAddress, SessionId, Starter};
 use serde_json::json;
 
 use super::{ChildStarter, Heard, RemoteChild, RemoteChildren};
@@ -33,7 +31,10 @@ fn summary(session: &str, parent: &str, updated_at: u64) -> RemoteSessionSummary
     RemoteSessionSummary::new(
         SessionAddress::new(mac(), SessionId::new(session)),
         "mac",
-        SessionId::new(parent),
+        Starter::Session {
+            machine: None,
+            session: SessionId::new(parent),
+        },
         PathBuf::from("/Users/matt/rho"),
         updated_at,
     )
@@ -69,7 +70,7 @@ fn remote_children_keep_what_was_last_heard_across_a_restart() {
     );
 
     let reloaded = RemoteChildren::load(state.path());
-    let (mut every, _) = reloaded.listed(/*cwd*/ None);
+    let mut every = reloaded.listed(/*cwd*/ None);
     // Hearing of it stamps the time it heard.
     assert!(every[0].updated_at > 200, "{every:?}");
     every[0].updated_at = 300;
@@ -80,7 +81,7 @@ fn remote_children_keep_what_was_last_heard_across_a_restart() {
     worker.machine = "macbook".to_owned();
     assert_eq!(every, vec![worker, summary("other", "lead-2", 200)]);
     assert_eq!(
-        reloaded.listed(Some(Path::new("/home/matt/notes"))).0,
+        reloaded.listed(Some(Path::new("/home/matt/notes"))),
         vec![summary("other", "lead-2", 200)]
     );
     assert!(reloaded.started_by(
@@ -126,20 +127,23 @@ fn a_holders_remote_child_is_listed_under_its_holder() {
     let reloaded = RemoteChildren::load(state.path());
     assert_eq!(
         reloaded.listed(/*cwd*/ None),
-        (
-            vec![summary("worker", "lead", 100)],
-            vec![HolderRemoteSession::new(
+        vec![
+            RemoteSessionSummary::new(
                 SessionAddress::new(mac(), SessionId::new("bot-run")),
                 "mac",
-                "grok",
+                Starter::OutsideAgent {
+                    machine: None,
+                    via: Some("grok".to_owned()),
+                },
                 PathBuf::from("/Users/matt/rho"),
                 200,
-            )],
-        )
+            ),
+            summary("worker", "lead", 100),
+        ]
     );
     assert_eq!(
         reloaded.listed(Some(Path::new("/home/matt/rho"))),
-        (vec![summary("worker", "lead", 100)], Vec::new())
+        vec![summary("worker", "lead", 100)]
     );
 }
 
@@ -154,7 +158,7 @@ fn a_restart_retains_only_the_visible_childs_basic_job() {
     children.started(child("worker", "lead", "/project", 1));
     let job = serde_json::from_value(json!({
         "id":"job", "kind":"session", "session":"worker", "workspace":"/work",
-        "parent_address":{"machine":here,"session":"lead"},
+        "started_by":{"kind":"session","machine":here,"session":"lead"},
         "created_at":1, "updated_at":2, "state":"waiting_for_input",
         "title":"reviews", "agent":"worker", "engine":"rho",
         "error":"private command"
@@ -163,7 +167,7 @@ fn a_restart_retains_only_the_visible_childs_basic_job() {
     assert!(children.refresh(&mut children.lock(), &here, &mac(), &[job]));
     children.save();
     let reloaded = RemoteChildren::load(state.path());
-    let rows = reloaded.listed(/*cwd*/ None).0;
+    let rows = reloaded.listed(/*cwd*/ None);
     let saved = rows[0].job.as_ref().unwrap();
     assert_eq!(
         (saved.agent.as_deref(), saved.state, saved.error.as_ref()),
@@ -171,7 +175,7 @@ fn a_restart_retains_only_the_visible_childs_basic_job() {
     );
     assert!(children.refresh(&mut children.lock(), &here, &mac(), &[]));
     children.save();
-    let rows = RemoteChildren::load(state.path()).listed(/*cwd*/ None).0;
+    let rows = RemoteChildren::load(state.path()).listed(/*cwd*/ None);
     assert_eq!(
         (rows[0].title.as_deref(), rows[0].job.as_ref()),
         (Some("reviews"), None)

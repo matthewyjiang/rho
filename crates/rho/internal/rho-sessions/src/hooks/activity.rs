@@ -11,6 +11,9 @@ use super::config::ConfiguredHookEvent;
 /// How many records are retained before the oldest is dropped.
 const MAX_RECORDS: usize = 256;
 
+/// What a record of the observational queue itself is listed as.
+pub(super) const QUEUE: &str = "<queue>";
+
 /// What one hook invocation resulted in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HookOutcome {
@@ -62,9 +65,9 @@ pub struct HookActivity {
 }
 
 impl HookActivity {
-    /// The hook's id, or `<queue>` for the observational queue's own record.
+    /// The hook's id, or [`QUEUE`].
     pub fn hook_label(&self) -> &str {
-        self.hook_id.as_deref().unwrap_or("<queue>")
+        self.hook_id.as_deref().unwrap_or(QUEUE)
     }
 }
 

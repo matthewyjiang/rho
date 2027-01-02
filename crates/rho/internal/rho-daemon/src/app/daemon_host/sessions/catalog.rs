@@ -1,6 +1,5 @@
-//! The session catalog over the socket (#1670, #1667): `rho/session/list`
-//! and `rho/session/list_detailed`, `rho/session/owned`,
-//! `rho/session/rename`, `rho/session/seen`, and `rho/session/delete`, over
+//! The session catalog over the socket (#1670, #1667): `rho/session/list`,
+//! `rho/session/owned`, `rho/session/rename`, `rho/session/seen`, and `rho/session/delete`, over
 //! the session store's catalog, titles, and delete, which ACP's
 //! `session/list` and `session/delete` and `rho sessions` use too, and the
 //! seen state the job of a session's turns keeps (`jobs/registry_seen.rs`).
@@ -21,9 +20,9 @@ use std::{num::NonZeroU32, num::NonZeroUsize, sync::Arc};
 
 use rho_protocol::{
     self as wire, DetachReason, ErrorCode, RpcError, SessionDeleteParams, SessionDeleteResponse,
-    SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionOwnedParams,
-    SessionOwnedResponse, SessionRenameParams, SessionRenameResponse, SessionSeen,
-    SessionSeenParams, SessionSeenResponse,
+    SessionListParams, SessionListResponse, SessionOwnedParams, SessionOwnedResponse,
+    SessionRenameParams, SessionRenameResponse, SessionSeen, SessionSeenParams,
+    SessionSeenResponse,
 };
 use rho_sdk::SessionId;
 use tokio::sync::OwnedMutexGuard;
@@ -49,44 +48,29 @@ use rho_sessions::{
     sqlite_support::extended_code,
 };
 
-/// The most sessions one `rho/session/list` or `rho/session/list_detailed`
-/// page holds.
+/// The most sessions one `rho/session/list` page holds.
 //
 // Measured on a copy of a dev machine's store: its 505 listable sessions
-// encode to `rho/session/list_detailed` rows of 489 B at most each (418 B as
-// `rho/session/list` rows), counting a 36-character `parent` on every one,
+// encode to rows of 489 B at most each, counting a 36-character starter on every one,
 // so a full page is about 490 KB, far under the 16 MiB line limit
 // (`rho_protocol::MAX_LINE_BYTES`), and twice that whole store still lists
 // in one page. A client that wants more follows `next_cursor`.
 const MAX_PAGE_SIZE: usize = 1000;
 
 impl Sessions {
-    /// One page of the saved sessions a person can resume, newest first:
-    /// [`Self::list_detailed`]'s, without the details.
+    /// One page of the saved sessions a person can resume, newest first,
+    /// each with the agent it runs as, the session that started it, and its
+    /// mark.
     pub(in crate::app::daemon_host) async fn list(
         &self,
         params: SessionListParams,
     ) -> Result<SessionListResponse, RpcError> {
-        let page = self.list_detailed(params).await?;
-        Ok(SessionListResponse {
-            sessions: page.sessions.into_iter().map(|row| row.summary).collect(),
-            next_cursor: page.next_cursor,
-        })
-    }
-
-    /// One page of the saved sessions a person can resume, newest first,
-    /// each with the agent it runs as, the session that started it, and its
-    /// mark.
-    pub(in crate::app::daemon_host) async fn list_detailed(
-        &self,
-        params: SessionListParams,
-    ) -> Result<SessionListDetailedResponse, RpcError> {
         let SessionListParams { cwd, cursor, limit } = params;
         let limit = page_size(limit)?;
         // The first page carries the remote children, which never page.
-        let (remote, remote_by_holder) = match (&cursor, self.remote_children.get()) {
+        let remote = match (&cursor, self.remote_children.get()) {
             (None, Some(children)) => children.listed(cwd.as_deref()),
-            _ => (Vec::new(), Vec::new()),
+            _ => Vec::new(),
         };
         let jobs = self.jobs.clone();
         let (page, top) = store_blocking("list the sessions", move || {
@@ -111,14 +95,14 @@ impl Sessions {
             .zip(seen)
             .map(|(summary, seen)| summary_to_wire(summary, seen));
         let sessions = rows.by_ref().take(listed).collect();
-        Ok(SessionListDetailedResponse::new(sessions, page.next_cursor)
-            .with_top(rows.collect())
-            .with_remote(remote)
-            .with_remote_by_holder(remote_by_holder))
+        let mut answer = SessionListResponse::new(sessions, page.next_cursor);
+        answer.top = rows.collect();
+        answer.remote = remote;
+        Ok(answer)
     }
 
     /// Lists `children`, the sessions this daemon's sessions started on
-    /// linked machines, with [`Self::list_detailed`]'s first page. The
+    /// linked machines, with [`Self::list`]'s first page. The
     /// daemon's mesh hands them over once, as it starts.
     pub(in crate::app::daemon_host) fn list_remote_children(&self, children: RemoteChildren) {
         let _ = self.remote_children.set(children);
@@ -723,10 +707,7 @@ fn owned_as(origin: Option<SessionOrigin>) -> wire::OwnedAs {
 
 /// `summary` as a listed row, with what the daemon says of it beside
 /// (`Sessions::listing_of`).
-pub(super) fn summary_to_wire(
-    summary: SessionSummary,
-    listing: Listing,
-) -> wire::DetailedSessionSummary {
+pub(super) fn summary_to_wire(summary: SessionSummary, listing: Listing) -> wire::SessionSummary {
     let engine = summary.runtime();
     let bot_channel = rho_other_agents::paths::rho_dir()
         .ok()
@@ -758,31 +739,28 @@ pub(super) fn summary_to_wire(
     });
     let Listing { job, finished_at } = listing;
     let mark = SessionMark::shown(mark, finished_at, updated_at);
-    let summary = wire::SessionSummary {
-        session: wire::SessionId::new(id),
-        cwd,
-        added_dirs,
-        title,
-        // As plain text: an untitled session is labelled with its first.
-        first_user_message: first_user_message
-            .as_deref()
-            .and_then(rho_sessions::title::label),
-        last_user_message: last_user_message
-            .as_deref()
-            .and_then(rho_sessions::title::label),
-        updated_at,
-    };
-    // `parent` on the wire, as `rho/session/new` names the session that
-    // starts another.
-    let parent = started_by.map(wire::SessionId::new);
-    wire::DetailedSessionSummary::new(summary, agent, parent, mark.map(marks::mark_to_wire))
-        .with_place(place)
-        .with_created_at(created_at)
-        .on_engine(engine)
-        .with_seen(job.seen)
-        .with_parent_address(job.parent_address)
-        .with_started_by_machine(job.started_by_machine)
-        .with_bot_channel(bot_channel)
+    // Its file names a session of this daemon, its job one of another.
+    let started_by = started_by
+        .map(|session| wire::Starter::Session {
+            machine: None,
+            session: wire::SessionId::new(session),
+        })
+        .or(job.started_by);
+    // As plain text: an untitled session is labelled with its first.
+    let label = |message: Option<String>| rho_sessions::title::label(message.as_deref()?);
+    let mut row = wire::SessionSummary::new(wire::SessionId::new(id), cwd, created_at, updated_at);
+    row.added_dirs = added_dirs;
+    row.title = title;
+    row.first_user_message = label(first_user_message);
+    row.last_user_message = label(last_user_message);
+    row.agent = agent;
+    row.engine = engine;
+    row.started_by = started_by;
+    row.mark = mark.map(marks::mark_to_wire);
+    row.place = place;
+    row.seen = job.seen;
+    row.bot_channel = bot_channel;
+    row
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {

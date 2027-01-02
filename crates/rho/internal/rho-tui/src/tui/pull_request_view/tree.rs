@@ -89,8 +89,7 @@ impl Tree {
 }
 
 fn is_lead(job: &JobSummary) -> bool {
-    let agent = job.child.as_ref().and_then(|child| child.agent.as_deref());
-    agent == Some(LEAD_AGENT_ID)
+    job.agent.as_deref() == Some(LEAD_AGENT_ID)
 }
 
 /// The session that started `job`'s, itself or through a subagent of its.
@@ -101,7 +100,7 @@ fn starter<'a>(
     let mut at = job;
     // No job is its own starter, so this ends within as many as there are.
     for _ in 0..by_id.len() {
-        at = by_id.get(at.parent.as_ref()?)?;
+        at = by_id.get(at.parent()?)?;
         if at.kind == JobKind::Session {
             return at.session.as_ref();
         }

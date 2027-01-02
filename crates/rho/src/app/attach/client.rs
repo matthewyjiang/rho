@@ -483,7 +483,7 @@ fn resolve(jobs: &[JobSummary], id: &str) -> Result<Target, AutomationExit> {
 
 /// The session `job` runs in: its nearest session job ancestor's.
 fn session_of<'a>(jobs: &'a [JobSummary], job: &JobSummary) -> Option<&'a SessionId> {
-    let mut parent = job.parent.as_ref()?;
+    let mut parent = job.parent()?;
     // Each step goes up one job, so a chain is never longer than the list,
     // even one a confused daemon made circular.
     for _ in 0..jobs.len() {
@@ -491,7 +491,7 @@ fn session_of<'a>(jobs: &'a [JobSummary], job: &JobSummary) -> Option<&'a Sessio
         if ancestor.kind == JobKind::Session {
             return ancestor.session.as_ref();
         }
-        parent = ancestor.parent.as_ref()?;
+        parent = ancestor.parent()?;
     }
     None
 }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionAttach, SessionConfigure, SessionListDetailed, SessionNew},
+    methods::{JobList, SessionAttach, SessionConfigure, SessionList, SessionNew},
     Client, ClientEnvironment, ClientError, ErrorCode, IdleWake, JobListParams, JobState,
     JobSummary, SessionAttachParams, SessionChange, SessionConfigureParams, SessionId,
     SessionListParams, SessionOptions, SessionSetup,
@@ -249,13 +249,13 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
     /// The session list's row of `session`.
     async fn row(&self, client: &Client, session: &SessionId) -> Value {
         let listed = client
-            .request::<SessionListDetailed>(&SessionListParams::default())
+            .request::<SessionList>(&SessionListParams::default())
             .await
             .unwrap();
         let row = listed
             .sessions
             .into_iter()
-            .find(|row| &row.summary.session == session)
+            .find(|row| &row.session == session)
             .expect("the session is listed");
         serde_json::to_value(row).unwrap()
     }

@@ -5,9 +5,7 @@
 use crate::tui::daemon_failure::ask;
 use std::{num::NonZeroU32, sync::Arc};
 
-use rho_protocol::{
-    methods::SessionListDetailed, DetailedSessionSummary, SessionId, SessionListParams,
-};
+use rho_protocol::{methods::SessionList, SessionId, SessionListParams, SessionSummary};
 use tokio::sync::mpsc;
 
 use crate::tui::{
@@ -24,7 +22,7 @@ pub(super) type Updates = mpsc::UnboundedSender<Update>;
 pub(super) enum Update {
     /// Saved sessions, newest first: the newest of them, or `all`.
     Saved {
-        sessions: Vec<DetailedSessionSummary>,
+        sessions: Vec<SessionSummary>,
         all: bool,
     },
     /// Why the saved sessions could not be read.
@@ -75,7 +73,7 @@ async fn saved(
     daemon: &Daemon,
     first: bool,
     updates: &Updates,
-) -> Result<Vec<DetailedSessionSummary>, DaemonFailure> {
+) -> Result<Vec<SessionSummary>, DaemonFailure> {
     let mut sessions = Vec::new();
     let mut params = SessionListParams {
         cwd: None,
@@ -83,7 +81,7 @@ async fn saved(
         limit: (!first).then_some(PAGE),
     };
     loop {
-        let page = ask::<SessionListDetailed>(daemon, &params).await?;
+        let page = ask::<SessionList>(daemon, &params).await?;
         sessions.extend(page.sessions);
         let Some(cursor) = page.next_cursor else {
             return Ok(sessions);

@@ -23,8 +23,7 @@ Symbol renames and removals for `rho-protocol` 2.0 and `rho-providers` 5.0. See 
 | `HelloAnswer` | `HelloResponse` |
 | `DaemonStatusAnswer` | `DaemonStatus` |
 | `SessionEventEnvelope` | `SessionEventParams` |
-| `SessionBackgroundListAnswer` | `SessionBackgroundListResponse` |
-| `ListedSessionBackground` | `SessionBackground` |
+| `SessionBackgroundListAnswer`, `ListedSessionBackground` | `JobLive::background` |
 | `ListedBackgroundWork` | `BackgroundWork` |
 | `SessionProcessesAnswer` | `SessionProcessesResponse` |
 | `ListedProcess` | `SessionProcess` |
@@ -40,13 +39,18 @@ Symbol renames and removals for `rho-protocol` 2.0 and `rho-providers` 5.0. See 
 | `HandshakeOptions` | `ClientHello::compressed`, `with_host_info` and `with_hooks_setting` |
 | `HOST_STREAM_FAILURE_MAX_BYTES` | `HOST_STREAM_END_WORDS_MAX_BYTES` |
 | `SessionNewQueried`, `SessionAttachQueried`, `SessionObserveQueried`, `SessionCancelQueried`, `SessionAnswerQueried`, `JobListQueried`, `HelloQueried` | Same name without `Queried` |
-| `SessionPromptAnswered`, `SessionProcessesAnswered`, `SessionBackgroundListAnswered`, `SessionMcpAnswered`, `SessionMcpReloadAnswered`, `HelloAnswered`, `StatusAnswered` | Same name without `Answered` |
+| `SessionPromptAnswered`, `SessionProcessesAnswered`, `SessionMcpAnswered`, `SessionMcpReloadAnswered`, `HelloAnswered`, `StatusAnswered` | Same name without `Answered` |
 | `DaemonNotification::SessionEventEnvelope` | `DaemonNotification::SessionEvent` |
 | `EndedBackgroundWork::process_title` | `EndedBackgroundWork::work.process_title` |
 | `SessionChange::SelectNode` with a string | `SessionChange::SelectNode` with a `TreeNodeId` |
 | `ProviderEntry::methods`, `SignInMethod` | `ProviderEntry::setup`, `ProviderOffer` |
 | `AuthKind::Keyless` | Removed |
 | `CliProxyApi…` types, `AUTH_CLIPROXYAPI_GET` and `AUTH_CLIPROXYAPI_SET` | `ProviderSetup` |
+| `DetailedSessionSummary`, `SessionListDetailed`, `SessionListDetailedResponse` | `SessionSummary`, `SessionList`, `SessionListResponse` |
+| `HolderRemoteSession` | `RemoteSessionSummary` |
+| `ChildInfo`, `JobSummary::child` | `JobSummary::role`, `agent`, `engine` and `title` |
+| `parent`, `parent_address` and `started_by_machine` of `JobSummary` and `DetailedSessionSummary` | `started_by`, a `Starter` |
+| `SessionInspect`, `SessionInspectParams`, `SessionInspectResponse`, `SessionProviderContextReport` | `SessionReportMethod`, `SessionReportParams`, `SessionReportResponse`, `SessionReportData` |
 | `ChildThreads`, `SessionSetup::child_threads` | Removed |
 
 ### Methods
@@ -63,7 +67,6 @@ Symbol renames and removals for `rho-protocol` 2.0 and `rho-providers` 5.0. See 
 | `Service::answer_session_processes` | `session_processes` |
 | `Service::answer_session_mcp` | `session_mcp` |
 | `Service::answer_session_mcp_reload` | `session_mcp_reload` |
-| `Service::answer_session_background_list` | `list_session_background` |
 | `Service::answer_status` | `status` |
 | `Service::left_connection` | `left` |
 | `Service::control_browser_from` | `control_browser` |

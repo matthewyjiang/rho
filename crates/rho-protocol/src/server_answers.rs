@@ -45,8 +45,7 @@ impl ServiceCall {
             | Self::RewindSession(_) => Answers::Eventually,
             // They wait for what holds the session's engine, such as a model
             // change that writes a summary.
-            Self::InspectSession(_)
-            | Self::ReportSession(_)
+            Self::ReportSession(_)
             | Self::PreviewSessionRewind(_)
             | Self::ReloadSessionHooks(_) => Answers::Eventually,
             // They run the ordered lane, behind the calls before them, a
@@ -131,13 +130,11 @@ impl ServiceCall {
             Self::SessionMcp(_)
             | Self::SessionMcpCatalog(_)
             | Self::SessionProcesses(_)
-            | Self::ListSessionBackground
             | Self::SessionBackgroundHold(_)
             | Self::SessionBackgroundEnded(_)
             | Self::SessionTree(_)
             | Self::RefreshSessionCommands(_)
             | Self::ListSessions(_)
-            | Self::ListSessionsDetailed(_)
             | Self::ListOwnedSessions(_)
             | Self::SearchSessions(_)
             | Self::RenameSession(_)

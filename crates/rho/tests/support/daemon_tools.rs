@@ -9,18 +9,18 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        McpSecretSet, SessionBackgroundHold, SessionBackgroundList, SessionBackgroundStop,
-        SessionCancel, SessionDelete, SessionMcp,
+        McpSecretSet, SessionBackgroundHold, SessionBackgroundStop, SessionCancel, SessionDelete,
+        SessionMcp,
     },
     BackgroundStatus, DeleteWork, ErrorCode, IdleWake, JobState, McpSecretKind, McpSecretSetParams,
-    McpSecretSlot, SessionBackgroundHoldParams, SessionBackgroundListParams,
-    SessionBackgroundStopParams, SessionCancelParams, SessionDeleteParams, SessionEvent,
-    SessionMcpParams, SessionMcpStatus, SessionSetup, TurnOutcome,
+    McpSecretSlot, SessionBackgroundHoldParams, SessionBackgroundStopParams, SessionCancelParams,
+    SessionDeleteParams, SessionEvent, SessionMcpParams, SessionMcpStatus, SessionSetup,
+    TurnOutcome,
 };
 use serde_json::json;
 
 use super::{
-    sessions::{settled_job, through_codemode, Follower, Sandbox, UNLOAD_SOON},
+    sessions::{background, settled_job, through_codemode, Follower, Sandbox, UNLOAD_SOON},
     upgrade::{fifo, open_gate},
 };
 
@@ -69,14 +69,14 @@ impl Drop for Sleepers {
 
 // Covers: a session whose turns completed while background processes they
 // started run on, as a TUI session's turns do, lists those processes in
-// `rho/session/background/list`, each saying whether the session waits on
+// `rho/job/list`, each saying whether the session waits on
 // it: a task it does, a service it doesn't. So a client that never attached
 // shows the session busy rather than done, but not for a server it keeps
 // running. Once the task exits and the daemon's turn gives the model its
 // result, only the service is left.
 // Owner: daemon session background.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_background_list_shows_work_that_outlives_the_turn() {
+async fn the_job_list_shows_work_that_outlives_the_turn() {
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
     let client = sandbox.start_daemon("tool-call").await;
@@ -105,14 +105,9 @@ async fn the_background_list_shows_work_that_outlives_the_turn() {
         completed = Some(settled_job(&sandbox, &client, &session).await.state);
     }
     let listed = async || {
-        let list = client
-            .request::<SessionBackgroundList>(&SessionBackgroundListParams {})
+        background(&client, &session)
             .await
-            .unwrap();
-        list.sessions
             .into_iter()
-            .filter(|listed| listed.session == session)
-            .flat_map(|listed| listed.work)
             .map(|work| (work.title, work.status, work.awaited))
             .collect::<Vec<_>>()
     };
@@ -258,15 +253,9 @@ async fn a_held_session_starts_no_turn_for_its_stopped_work_and_unloads() {
     let _leftover = Sleepers(vec![pid]);
     settled_job(&sandbox, &client, &session).await;
     let records = sandbox.session_records(&session).len();
-    let list = client
-        .request::<SessionBackgroundList>(&SessionBackgroundListParams {})
+    let work = background(&client, &session)
         .await
-        .unwrap();
-    let work = list
-        .sessions
         .into_iter()
-        .filter(|listed| listed.session == session)
-        .flat_map(|listed| listed.work)
         .map(|work| work.item)
         .next()
         .expect("the daemon lists the process");

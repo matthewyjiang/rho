@@ -372,13 +372,6 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_PROCESSES)
     }
 
-    /// Handles [`SESSION_BACKGROUND_LIST`].
-    fn list_session_background(
-        &self,
-    ) -> impl Future<Output = Result<SessionBackgroundListResponse, RpcError>> + Send {
-        unsupported(SESSION_BACKGROUND_LIST)
-    }
-
     /// Handles [`SESSION_BACKGROUND_STOP`].
     fn session_background_stop(
         &self,
@@ -437,16 +430,6 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionPullRequestUnlinkResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_PULL_REQUEST_UNLINK)
-    }
-
-    /// Handles `rho/session/inspect`: read a report about the loaded
-    /// session between its turns, refusing while one runs.
-    fn inspect_session(
-        &self,
-        params: SessionInspectParams,
-    ) -> impl Future<Output = Result<SessionInspectResponse, RpcError>> + Send {
-        let _ = params;
-        unsupported(SESSION_INSPECT)
     }
 
     /// Handles `rho/session/report`: read a report about the loaded session
@@ -570,17 +553,6 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionListResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_LIST)
-    }
-
-    /// Answers `rho/session/list_detailed`: a page of the saved sessions a
-    /// person can resume, as [`Self::list_sessions`] answers, each with the
-    /// agent it runs as and the session that started it.
-    fn list_sessions_detailed(
-        &self,
-        params: SessionListParams,
-    ) -> impl Future<Output = Result<SessionListDetailedResponse, RpcError>> + Send {
-        let _ = params;
-        unsupported(SESSION_LIST_DETAILED)
     }
 
     /// Answers `rho/session/owned`: a page of the saved sessions one

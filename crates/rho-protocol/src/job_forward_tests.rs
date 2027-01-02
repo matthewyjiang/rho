@@ -17,9 +17,7 @@ fn job(id: &str, created_at: u64, state: JobState) -> JobSummary {
         kind: JobKind::Subagent,
         state,
         workspace: PathBuf::from("/work"),
-        parent: None,
-        parent_address: None,
-        started_by_machine: None,
+        started_by: None,
         grant: None,
         grant_limit: None,
         session: None,
@@ -33,7 +31,7 @@ fn job(id: &str, created_at: u64, state: JobState) -> JobSummary {
         live: None,
         worktree: None,
         worktree_stale: false,
-        child: None,
+        role: None,
         seen: Default::default(),
         prompted_by: None,
         waiting: None,
@@ -142,6 +140,7 @@ fn applied_changes_hold_what_a_fresh_list_answers() {
 fn built(at: u64, state: JobState, elapsed: Option<u64>) -> BuiltJobs {
     let running = JobSummary {
         live: Some(JobLive {
+            background: Vec::new(),
             title: None,
             model: ModelRef {
                 provider: "xai".into(),

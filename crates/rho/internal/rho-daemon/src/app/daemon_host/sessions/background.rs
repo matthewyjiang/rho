@@ -1,7 +1,6 @@
 //! A loaded session's background work: the processes, workflow runs and
 //! subagents its turns started that run on their own. Its clients follow it
-//! as [`wire::SessionEvent::Background`], list every session's with
-//! [`wire::SESSION_BACKGROUND_LIST`], stop one piece with
+//! as [`wire::SessionEvent::Background`], read it in [`wire::JobLive::background`], stop one piece with
 //! [`wire::SESSION_BACKGROUND_STOP`], and list what ended with
 //! [`wire::SESSION_BACKGROUND_ENDED`], which the watcher records (see
 //! `background_history`).
@@ -219,6 +218,21 @@ impl SessionBackground {
             self.workflows.clone(),
             self.sources(),
         )
+    }
+
+    /// Says of each piece of `work` whether the session waits on it, and of
+    /// a process what its agent named it.
+    pub(super) fn describe(&self, work: &mut [wire::BackgroundWork]) {
+        if work.is_empty() {
+            return;
+        }
+        let (awaited, processes) = (self.awaited(), self.processes());
+        for work in work {
+            work.awaited = awaited::awaits(awaited.as_ref(), &work.item);
+            if let wire::BackgroundItem::Process { id } = &work.item {
+                work.process_title = processes.as_ref().and_then(|manager| manager.title(id));
+            }
+        }
     }
 
     /// Whether work a turn started runs, also in a session nothing wakes.
@@ -508,44 +522,6 @@ impl Sessions {
                 () = watcher => {}
             }
         });
-    }
-
-    /// `rho/session/background/list`: each loaded session with background
-    /// work, by session id, each item saying whether the session waits on
-    /// it.
-    pub(in crate::app::daemon_host) fn background_list(
-        &self,
-    ) -> wire::SessionBackgroundListResponse {
-        // Copied out first, so the daemon-wide map is not held while each
-        // feed's list is cloned.
-        let loaded: Vec<_> = self
-            .loaded()
-            .iter()
-            .map(|(session, loaded)| (session.clone(), Arc::clone(loaded)))
-            .collect();
-        let mut sessions: Vec<_> = loaded
-            .into_iter()
-            .map(|(session, loaded)| {
-                let awaited = loaded.background.awaited();
-                let processes = loaded.background.processes();
-                let work = loaded.feed.background().into_iter().map(|mut work| {
-                    work.awaited = awaited::awaits(awaited.as_ref(), &work.item);
-                    if let wire::BackgroundItem::Process { id } = &work.item {
-                        work.process_title =
-                            processes.as_ref().and_then(|manager| manager.title(id));
-                    }
-                    work
-                });
-                let session = wire::SessionId::new(session.to_string());
-                wire::SessionBackground {
-                    session,
-                    work: work.collect(),
-                }
-            })
-            .filter(|listed| !listed.work.is_empty())
-            .collect();
-        sessions.sort_by(|a, b| a.session.cmp(&b.session));
-        wire::SessionBackgroundListResponse { sessions }
     }
 
     /// `rho/session/background/ended`: the session's ended work, loaded or

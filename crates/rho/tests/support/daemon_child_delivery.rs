@@ -133,7 +133,7 @@ async fn child_of(sandbox: &Sandbox, client: &Client, parent: &JobSummary) -> Jo
                 .unwrap();
             jobs.jobs
                 .into_iter()
-                .find(|job| job.parent.as_ref() == Some(&parent.id))
+                .find(|job| job.parent() == Some(&parent.id))
         })
         .await
 }

@@ -7,8 +7,8 @@ use agent_client_protocol::v1::schema::{
 };
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    ContentBlock, DetailedSessionSummary, McpServer, SessionId, SessionListDetailedResponse,
-    SessionListResponse, SessionPart, SessionSetup, SessionSummary,
+    ContentBlock, McpServer, SessionId, SessionListResponse, SessionPart, SessionSetup,
+    SessionSummary, Starter,
 };
 use serde_json::json;
 
@@ -162,19 +162,22 @@ fn launch_flags_and_host_request_make_the_session_setup() {
 // Owner: ACP request mapping
 #[test]
 fn listed_sessions_carry_label_time_and_cursor() {
-    let summary = |id: &str, title: Option<&str>| SessionSummary {
-        session: SessionId::new(id),
-        cwd: "/work".into(),
-        added_dirs: vec!["/docs".into()],
-        title: title.map(str::to_owned),
-        first_user_message: Some("fix the build".into()),
-        last_user_message: None,
-        updated_at: 1_700_000_000,
+    let summary = |id: &str, title: Option<&str>| {
+        let mut row = SessionSummary::new(
+            SessionId::new(id),
+            "/work",
+            /*created_at*/ 0,
+            /*updated_at*/ 1_700_000_000,
+        );
+        row.added_dirs = vec!["/docs".into()];
+        row.title = title.map(str::to_owned);
+        row.first_user_message = Some("fix the build".into());
+        row
     };
-    let listed = session_list(SessionListResponse {
-        sessions: vec![summary("a", Some("Build fix")), summary("b", None)],
-        next_cursor: Some("page-2".into()),
-    });
+    let listed = session_list(SessionListResponse::new(
+        vec![summary("a", Some("Build fix")), summary("b", None)],
+        Some("page-2".into()),
+    ));
 
     assert_eq!(
         serde_json::to_value(listed).unwrap(),
@@ -208,18 +211,14 @@ fn listed_sessions_carry_label_time_and_cursor() {
 #[test]
 fn v2_list_leaves_out_children_of_listed_sessions() {
     let row = |id: &str, parent: Option<&str>| {
-        let summary = SessionSummary {
-            session: SessionId::new(id),
-            cwd: "/work".into(),
-            added_dirs: Vec::new(),
-            title: Some(id.to_owned()),
-            first_user_message: None,
-            last_user_message: None,
-            updated_at: 0,
-        };
-        DetailedSessionSummary::new(summary, None, parent.map(SessionId::new), None)
+        let mut row = SessionSummary::new(SessionId::new(id), "/work", 0, 0);
+        row.started_by = parent.map(|parent| Starter::Session {
+            machine: None,
+            session: SessionId::new(parent),
+        });
+        row
     };
-    let listed = root_session_list(SessionListDetailedResponse::new(
+    let listed = root_session_list(SessionListResponse::new(
         vec![
             row("parent", None),
             row("child", Some("parent")),

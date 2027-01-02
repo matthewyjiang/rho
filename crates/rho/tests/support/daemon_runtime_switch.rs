@@ -4,7 +4,7 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionConfigure, SessionListDetailed, SessionPrompt},
+    methods::{SessionConfigure, SessionList, SessionPrompt},
     AgentRuntime, ClientEnvironment, ClientError, ContentBlock, ContextHandoff, ErrorCode,
     HandoffSide, IdleWake, ModelRef, PermissionMode, PermissionModeChange,
     PermissionModeUnsupported, SessionChange, SessionConfigureParams, SessionEvent, SessionId,
@@ -129,16 +129,16 @@ async fn replayed(sandbox: &Sandbox, session: &SessionId) -> Vec<String> {
     shown
 }
 
-/// The runtime `rho/session/list_detailed` lists `session` on.
+/// The runtime `rho/session/list` lists `session` on.
 async fn listed_engine(client: &rho_protocol::Client, session: &SessionId) -> Option<AgentRuntime> {
     client
-        .request::<SessionListDetailed>(&SessionListParams::default())
+        .request::<SessionList>(&SessionListParams::default())
         .await
         .unwrap()
         .sessions
         .into_iter()
-        .find(|listed| listed.summary.session == *session)
-        .and_then(|listed| listed.engine)
+        .find(|listed| listed.session == *session)
+        .map(|listed| listed.engine)
 }
 
 // Covers: a model of Antigravity's sent to a Rho session that answered
