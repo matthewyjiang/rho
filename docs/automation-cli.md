@@ -509,8 +509,8 @@ All targets are revalidated after confirmation and before any deletion. If the
 data purge fails, the executable remains available to retry.
 
 Uninstall also stops this Rho home's running [daemon](/daemon), which
-interrupts any turns in progress. It also stops and disables any saved services for
-[`rho mcp serve --http` or `rho daemon serve --http`](/daemon#running-as-a-service), then deletes their files
+interrupts any turns in progress. It also stops and disables the saved
+[services](/daemon#running-as-a-service), those of an earlier Rho too, then deletes their files
 (`rho-mcp.service`, `rho-daemon-http.service`, `dev.rho.mcp.plist`,
 `dev.rho.daemon-http.plist`, or on Windows the scheduled task
 `\rho\rho-daemon-http` and its `rho-daemon-http.xml`, whose bridge it ends

@@ -1,8 +1,8 @@
 //! `rho daemon bridge setup` on Windows, through the real binary and Task
 //! Scheduler: it registers a scheduled task of this user's, which keeps the
 //! daemon running and opens no console window; a second machine links with
-//! it; setup ends the bridge an earlier rho's task ran, and remove deletes
-//! the task. Each machine's tasks
+//! it; the task an earlier rho wrote moves its bridge to the daemon, and remove
+//! deletes the task. Each machine's tasks
 //! go in one Task Scheduler folder, `\rho-test\`, under a name of its own
 //! (`RHO_TEST_TASK_FOLDER`), so the tests leave one folder behind, as
 //! `schtasks` deletes no folder.
@@ -123,28 +123,29 @@ impl Machine {
         pairing
     }
 
-    /// Has the task run a bridge of its own on `address`, in place of the
-    /// daemon's, as an earlier rho's setup left it: that bridge's pid.
-    async fn run_as_an_earlier_rho(&self, address: &str) -> u32 {
+    /// Has the task run the bridge on `address` as an earlier rho's setup
+    /// left it, in place of the daemon, once the daemon serves it no more.
+    async fn run_as_an_earlier_rho(&self, address: &str) {
         let home = &self.sandbox.isolated;
-        let definition = home.home.join("AppData/Local/rho/rho-daemon-http.xml");
-        let bytes = fs::read(&definition).unwrap();
-        let units: Vec<u16> = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|unit| u16::from_le_bytes(*unit))
-            .collect();
-        let earlier = String::from_utf16(&units)
-            .unwrap()
+        let definition = self.definition();
+        let earlier = utf16(&fs::read(&definition).unwrap())
             .replace(
                 "<!-- Written by `rho daemon service on`",
                 &format!("<!-- rho-bridge-pair {{\"url\":\"ws://{address}/ws\",\"listen\":\"{address}\"}} -->\n<!-- Written by `rho daemon bridge setup`"),
             )
-            .replace("daemon start", &format!("daemon serve --http {address}"));
+            .replace("daemon start", &format!("daemon serve --http {address}"))
+            // For the rho the task starts, which moves this machine's task: a
+            // task runs in the user's own environment, not the sandbox's.
+            .replace(
+                "/s /c &quot;",
+                &format!(
+                    "/s /c &quot;set &quot;{TASK_FOLDER_VARIABLE}={}&quot;&amp;&amp; set &quot;HOME={}&quot;&amp;&amp; ",
+                    self.folder,
+                    home.home.display()
+                ),
+            );
         let bytes: Vec<u8> = earlier.encode_utf16().flat_map(u16::to_le_bytes).collect();
         fs::write(&definition, bytes).unwrap();
-        let daemon = self.bridge_on(address);
         fs::remove_file(home.rho_home().join("daemon/network.json")).unwrap();
         self.sandbox
             .poll_until("the daemon to stop listening", async || {
@@ -153,11 +154,12 @@ impl Machine {
             .await;
         let xml = definition.to_str().unwrap();
         schtasks(&["/create", "/tn", &self.task(), "/xml", xml, "/f"]).expect("the task registers");
-        self.sandbox
-            .poll_until("the task's own bridge", async || {
-                self.bridge_on(address).filter(|pid| Some(*pid) != daemon)
-            })
-            .await
+    }
+
+    /// The file its task is registered from.
+    fn definition(&self) -> std::path::PathBuf {
+        let home = &self.sandbox.isolated.home;
+        home.join("AppData/Local/rho/rho-daemon-http.xml")
     }
 
     async fn listed(&self) -> Listed {
@@ -223,20 +225,19 @@ fn schtasks(args: &[&str]) -> Option<String> {
         return None;
     }
     let bytes = output.stdout;
-    let utf16 = bytes.starts_with(&[0xFF, 0xFE]) || bytes.get(1) == Some(&0);
-    Some(if utf16 {
-        let units: Vec<u16> = bytes
-            .strip_prefix(&[0xFF, 0xFE])
-            .unwrap_or(&bytes)
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|unit| u16::from_le_bytes(*unit))
-            .collect();
-        String::from_utf16_lossy(&units)
+    let is_utf16 = bytes.starts_with(&[0xFF, 0xFE]) || bytes.get(1) == Some(&0);
+    Some(if is_utf16 {
+        utf16(bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(&bytes))
     } else {
         String::from_utf8_lossy(&bytes).into_owned()
     })
+}
+
+/// The text in `bytes`, UTF-16 as a task's definition is.
+fn utf16(bytes: &[u8]) -> String {
+    let units = bytes.as_chunks::<2>().0.iter();
+    let units: Vec<u16> = units.map(|unit| u16::from_le_bytes(*unit)).collect();
+    String::from_utf16_lossy(&units)
 }
 
 /// The text of the first `<name>` element in `xml`.
@@ -406,47 +407,37 @@ async fn machines_whose_bridges_are_tasks_link() {
     );
 }
 
-// Covers: setup moves the bridge an earlier rho runs as a task to the
-// daemon, ending the one that took over from it after an update, which the
-// task's end would leave running; remove deletes the task and closes the
-// address, and the daemon runs on.
-// Owner: bridge setup and remove on Windows, through Task Scheduler.
+// Covers: the task an earlier rho wrote, which runs the bridge as a process of
+// its own, moves it to the daemon by itself once it starts the updated rho, and
+// keeps the daemon running from then on; remove deletes the task and closes
+// the address, and the daemon runs on.
+// Owner: the removed `rho daemon serve` on Windows, through Task Scheduler.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn setup_ends_the_bridge_an_earlier_task_left() {
-    let (first, second) = (HeldAddress::claim(), HeldAddress::claim());
+async fn an_earlier_bridges_task_moves_it_to_the_daemon() {
+    let address = HeldAddress::claim();
     let win = Machine::start("win").await;
-    win.set_up(&first).await;
-    let daemon = win.bridge_on(&first).expect("the daemon recorded itself");
-    let earlier = win.run_as_an_earlier_rho(&first).await;
-    win.install.replace();
-    let successor = win
-        .sandbox
-        .poll_until("the bridge to hand over to the new rho", async || {
-            win.bridge_on(&first)
-                .filter(|pid| ![daemon, earlier].contains(pid))
+    let pairing = win.set_up(&address).await;
+    let daemon = win.bridge_on(&address);
+    win.run_as_an_earlier_rho(&address).await;
+    win.sandbox
+        .poll_until("the task to keep the daemon running", async || {
+            let text = utf16(&fs::read(win.definition()).ok()?);
+            (text.contains("daemon start") && win.bridge_on(&address).is_some()).then_some(())
         })
         .await;
 
-    let pairing = win.set_up(&second).await;
-    let moved = (
-        runs(successor),
-        win.bridge_on(&second),
-        upgrade_status(&pairing).await,
-    );
+    let moved = (win.bridge_on(&address), upgrade_status(&pairing).await);
     win.said(&["daemon", "bridge", "remove", "--token", "test"])
         .await;
     win.sandbox
         .poll_until("the address to be free", async || {
-            std::net::TcpListener::bind(&*second).ok()
+            std::net::TcpListener::bind(&*address).ok()
         })
         .await;
     let removed = (
         schtasks(&["/query", "/tn", &win.task()]).is_some(),
-        runs(daemon),
+        daemon.is_some_and(runs),
     );
 
-    assert_eq!(
-        (moved, removed),
-        ((false, Some(daemon), 101), (false, true))
-    );
+    assert_eq!((moved, removed), ((daemon, 101), (false, true)));
 }

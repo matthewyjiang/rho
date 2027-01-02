@@ -9,29 +9,33 @@ use rho_protocol::{methods, NetworkService, StatusParams};
 use super::serve;
 use crate::{
     app::{
-        daemon_cli::setup::{service, Service},
-        separate_servers::mcp_service_note,
+        daemon_cli::setup::{service, Service, NO_SERVICE},
+        removed_servers::mcp_service_note,
     },
-    cli::{Cli, McpServeArgs},
+    cli::{Cli, McpSetupArgs},
 };
 use rho_daemon::app::{
     daemon_http::{
         self_check::{PROBE_INTERVAL, PROBE_TIMEOUT},
-        setup::store_to_name,
+        setup::{ensure_port, store_to_name},
     },
     daemon_listen::{
         check,
         record::{self, ListenAddress, ListenRecord, Serves},
     },
-    mcp_server::ENDPOINT,
+    mcp_server::{Settings, ENDPOINT},
 };
 use rho_daemon_link::daemon::DaemonPaths;
 use rho_daemon_link::daemon_connect;
 use rho_sessions::app::config_repository::ConfigRepository;
 
-pub(super) async fn setup(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> {
-    let listen = args.http.context("--http is required")?;
-    let settings = serve::settings(args)?;
+pub(super) async fn setup(args: &McpSetupArgs, cli: &Cli) -> anyhow::Result<()> {
+    let listen = args.http;
+    ensure_port(listen, /*default*/ 8765)?;
+    let settings = Settings {
+        max_watches: args.max_watches,
+        ..serve::settings(&args.limits)?
+    };
     let mcp = ListenAddress {
         address: listen,
         serves: Serves::Mcp,
@@ -53,7 +57,9 @@ pub(super) async fn setup(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> 
         })?;
     }
     // First, as it may move a bridge, whose store the record then keeps.
-    service(Service::On).await?;
+    if !args.no_service {
+        service(Service::On).await?;
+    }
     let before = record::read(&state_dir);
     let mut record = ListenRecord::load(&state_dir)?;
     record.mcp = settings;
@@ -68,6 +74,9 @@ pub(super) async fn setup(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> 
         return Err(error);
     }
     println!("the daemon serves MCP on http://{listen}{ENDPOINT}; `rho mcp token rotate <name>` makes a token for a host");
+    if args.no_service {
+        println!("{NO_SERVICE}");
+    }
     Ok(())
 }
 

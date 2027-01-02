@@ -13,7 +13,7 @@
 //! | Login session | [`login_session`], [`session_of_new_daemon`] |
 //! | Memory | [`limit_memory_arenas`], [`release_freed_memory`] |
 //! | Open files | [`raise_open_file_limit`] |
-//! | Restart | [`relaunch`], [`take_handoff`], [`STARTS_BESIDE_A_STOPPED_ONE`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
+//! | Restart | [`relaunch`], [`take_handoff`], [`STARTS_BESIDE_A_STOPPED_ONE`]; on Unix `adopt` |
 //! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`], [`start_service`], [`reload_services`], [`keep_user_services_running`], [`current_user_sid`], [`end_process`]; on Windows `process_image` |
 //!
 //! What each must guarantee:
@@ -45,9 +45,7 @@
 //!   returns the lock file alone, for the new run to lock and bind as any
 //!   daemon does, and [`connect_restarting`] waits for it instead. Either way
 //!   `Listener::hold_for_restart` leaves no connection open to a client
-//!   that nothing will serve. On Windows `wait_for_exit` returns once the
-//!   process it names is gone, at once if it is already, and fails after
-//!   `PREDECESSOR_EXIT_TIMEOUT`. [`STARTS_BESIDE_A_STOPPED_ONE`] says
+//!   that nothing will serve. [`STARTS_BESIDE_A_STOPPED_ONE`] says
 //!   whether any daemon can start before the process of a stopped one is
 //!   gone, which decides how long that one may finish a save.
 //! - **Memory.** [`release_freed_memory`] returns memory the allocator holds
@@ -109,10 +107,6 @@ pub use imp::{current_user_sid, end_process, keep_user_services_running};
 // The executable a process runs, as Scoop compares it.
 #[cfg(windows)]
 pub use imp::process_image;
-// Taking over from a process that exits for this one, as an upgraded HTTP
-// server does on Windows.
-#[cfg(windows)]
-pub use imp::wait_for_exit;
 // Re-executing in place hands descriptors on only on Unix.
 #[cfg(unix)]
-pub use imp::{adopt, reap_exited_children, set_close_on_exec};
+pub use imp::adopt;

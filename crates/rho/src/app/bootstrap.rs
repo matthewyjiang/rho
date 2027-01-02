@@ -8,10 +8,7 @@ use std::{
 use tracing::Instrument;
 
 use {
-    crate::cli::{
-        Cli, Command, CredentialStoreCommand, DaemonCommand, McpCommand, OutputFormat,
-        WorkflowCommand,
-    },
+    crate::cli::{Cli, Command, CredentialStoreCommand, McpCommand, OutputFormat, WorkflowCommand},
     rho_daemon::update,
     rho_herdr::HerdrReporter,
     rho_protocol::SessionPart,
@@ -157,9 +154,6 @@ fn writes_home_itself(cli: &Cli) -> bool {
             Command::Run { .. }
                 | Command::Workflow {
                     command: WorkflowCommand::Run { .. } | WorkflowCommand::Resume { .. }
-                }
-                | Command::Daemon {
-                    command: Some(DaemonCommand::Serve(_))
                 }
                 | Command::Mcp {
                     command: McpCommand::Serve(_)
@@ -381,11 +375,7 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             };
             update_cli::run_check(version, switch, format).await
         } else {
-            update_cli::run_update(version, switch).await?;
-            for note in super::separate_servers::service_notes() {
-                eprintln!("warning: {note}");
-            }
-            Ok(())
+            update_cli::run_update(version, switch).await
         };
         return Ok(EarlyDispatch::Handled(result));
     }

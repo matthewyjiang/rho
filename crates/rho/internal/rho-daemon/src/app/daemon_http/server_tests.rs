@@ -41,15 +41,12 @@ use rho_protocol::{DaemonId, DaemonIdentity, PairResponse};
 use rho_providers::credentials::MemoryCredentialStore;
 use tempfile::TempDir;
 
-use super::{
-    accept_until, Allowed, BoxFuture, DaemonConnector, RunsIn, ServerState, Shared, TokenLoader,
-};
+use super::{handle, Allowed, BoxFuture, DaemonConnector, ServerState, Shared, TokenLoader};
 use crate::app::mesh::{
     identity,
     link::{link_features, LinkRequest, LINK_ENDPOINT},
     store::{DialToken, LinkSet, Linked},
 };
-use crate::app::server_log::ServerLog;
 use crate::app::{
     daemon_http::{
         pairing_codes::{DeviceName, MintedCode, PairingCodeSet},
@@ -57,9 +54,9 @@ use crate::app::{
         test_store::CodesStore,
         tokens::{unix_now, DaemonTokenSet},
     },
+    http_drain::Drain,
     http_guard::{AllowedHost, AllowedOrigin},
     http_newcomers::Newcomers,
-    http_upgrade::Drain,
     mcp_server::token_store::Accounts,
 };
 use rho_daemon_link::daemon::Opener;
@@ -342,7 +339,6 @@ impl TestHarness {
             },
             host_env,
             Shared::new(
-                RunsIn::OwnProcess(ServerLog::Stderr("test")),
                 InMemoryConnector {
                     service: Arc::clone(&daemon),
                 },
@@ -357,7 +353,7 @@ impl TestHarness {
             async move {
                 accept_until(
                     &listener,
-                    &Newcomers::with_limit(ServerLog::Stderr("test"), MAX_NEWCOMERS),
+                    &Newcomers::with_limit(MAX_NEWCOMERS),
                     &state,
                     async {
                         let _ = stopped.await;
@@ -835,7 +831,6 @@ async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket()
             },
             ClientEnvironment::default(),
             Shared::new(
-                RunsIn::OwnProcess(ServerLog::Stderr("test")),
                 InMemoryConnector {
                     service: Arc::new(FakeDaemon::new()),
                 },
@@ -853,7 +848,7 @@ async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket()
         let server = tokio::spawn(async move {
             accept_until(
                 &listener,
-                &Newcomers::with_limit(ServerLog::Stderr("test"), MAX_NEWCOMERS),
+                &Newcomers::with_limit(MAX_NEWCOMERS),
                 &state,
                 async {
                     let _ = stopped.await;
@@ -939,92 +934,6 @@ async fn a_device_gets_in_past_a_flood_without_a_token() {
         assert_eq!(answer, WsMessage::Pong(vec![1].into()));
     }
     harness.stop().await;
-}
-
-// Covers: an in-place upgrade stops accepting and hands back the listening
-// socket, and each open WebSocket gets the daemon's answer to a request
-// already under way before it closes with `Away`; the drain ends once it has.
-// Owner: daemon_http::server in-place upgrade + bridge close ordering.
-#[tokio::test]
-async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let (accounts, _locks) = test_accounts();
-    let secret = accounts
-        .update(|tokens: &mut DaemonTokenSet| tokens.rotate("upgrade-test"))
-        .unwrap()
-        .secret()
-        .to_owned();
-    let daemon = Arc::new(FakeDaemon::new());
-    let (entered_tx, entered) = oneshot::channel();
-    let (release, release_rx) = oneshot::channel();
-    *daemon.held_session_new.lock().unwrap() = Some(HeldCall {
-        entered: entered_tx,
-        release: release_rx,
-    });
-    let state = ServerState::new(
-        Allowed {
-            hosts: vec![AllowedHost::parse("127.0.0.1").unwrap()],
-            origins: Vec::new(),
-        },
-        ClientEnvironment::default(),
-        Shared::new(
-            RunsIn::OwnProcess(ServerLog::Stderr("test")),
-            InMemoryConnector { service: daemon },
-            SharedTokenLoader::new(accounts.clone()),
-            accounts,
-            std::path::PathBuf::new(),
-            Arc::new(Drain::new()),
-        ),
-    );
-    let (upgrade_tx, replaced) = oneshot::channel::<String>();
-    let server = tokio::spawn({
-        let state = Arc::clone(&state);
-        async move {
-            let version = accept_until(
-                &listener,
-                &Newcomers::with_limit(ServerLog::Stderr("test"), MAX_NEWCOMERS),
-                &state,
-                async { replaced.await.unwrap() },
-            )
-            .await
-            .unwrap();
-            (version, listener)
-        }
-    });
-
-    let (client, _notifications, closed) = connect_client(
-        authorized_request(addr, &secret),
-        HandshakeOptions::default(),
-    )
-    .await;
-    let created = tokio::spawn(async move {
-        client
-            .request::<methods::SessionNew>(&session_new_params(ClientEnvironment::default()))
-            .await
-    });
-    entered.await.unwrap();
-
-    upgrade_tx.send("9.9.9".to_owned()).unwrap();
-    let (version, listener) = server.await.unwrap();
-    assert_eq!(version, "9.9.9");
-    assert_eq!(listener.local_addr().unwrap(), addr);
-
-    let settle = state.shared.drain.settle(Duration::from_secs(30));
-    tokio::pin!(settle);
-    // The first poll begins the drain, which waits on the open WebSocket.
-    assert!(futures_util::poll!(&mut settle).is_pending());
-    release.send(()).unwrap();
-
-    assert_eq!(
-        created.await.unwrap().unwrap().session,
-        SessionId::new("sess-1")
-    );
-    assert_eq!(
-        closed.await.unwrap().close.map(|frame| frame.code),
-        Some(CloseCode::Away)
-    );
-    assert_eq!(settle.await, 0);
 }
 
 /// `POST /pair` to the harness's bridge with `body`, as JSON, and `host` as
@@ -1247,7 +1156,6 @@ async fn an_open_websocket_records_its_token_seen_at_most_once_a_minute() {
     let changes = Arc::clone(&loader.changes);
     let checking = tokio::spawn(async move {
         super::until_cut_off(
-            ServerLog::Stderr("test"),
             &loader,
             &secret,
             &Opener::Device("phone".to_owned(), "gen".to_owned()),
@@ -1436,7 +1344,6 @@ async fn a_stuck_last_seen_write_does_not_hold_up_a_revocation() {
     let changes = Arc::clone(&loader.0.changes);
     let checking = tokio::spawn(async move {
         super::until_cut_off(
-            ServerLog::Stderr("test"),
             &loader,
             &secret,
             &Opener::Device("phone".to_owned(), "gen".to_owned()),
@@ -1457,4 +1364,21 @@ async fn a_stuck_last_seen_write_does_not_hold_up_a_revocation() {
         .expect("the revoked token's WebSocket closes")
         .unwrap();
     assert_eq!(close.code, CloseCode::Policy);
+}
+
+/// Serves the bridge on `listener` until `until` resolves, as
+/// `app::daemon_listen` does.
+async fn accept_until<C: DaemonConnector, T: TokenLoader>(
+    listener: &TcpListener,
+    newcomers: &Newcomers,
+    state: &Arc<ServerState<C, T>>,
+    until: impl std::future::Future<Output = ()>,
+) -> std::io::Result<()> {
+    let drain = &state.shared.drain;
+    let state = Arc::clone(state);
+    let handle = move |request, peer, progress| {
+        let state = Arc::clone(&state);
+        async move { handle(state, request, peer, &progress).await }
+    };
+    crate::app::http_connection::accept_until(listener, newcomers, drain, handle, until).await
 }

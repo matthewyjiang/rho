@@ -34,10 +34,13 @@ use crate::app::{
     daemon_listen::record::{self, ListenAddress, ListenRecord, Serves},
     http_guard::{is_private, AllowedHost},
 };
-use rho_daemon_link::daemon::{DaemonPaths, ServiceFiles, ServiceManager};
+use rho_daemon_link::{
+    daemon::{DaemonPaths, ServiceFiles, ServiceManager},
+    version::version_is_newer,
+};
 
 /// The bridge's port when setup picks its address: the one `docs/daemon.md`
-/// gives the bridge, beside `rho mcp serve --http`'s 8765.
+/// gives the bridge, beside the MCP server's 8765.
 pub(crate) const DEFAULT_PORT: u16 = 8766;
 
 /// Where the bridge listens, as the flags ask, before any overlay is asked.
@@ -60,6 +63,7 @@ impl Listen {
     /// Reads the flags, refusing what would carry the token over the
     /// internet in the clear or leave a proxy nothing to reach.
     pub fn of(http: Option<SocketAddr>, url: Option<&str>) -> anyhow::Result<Self> {
+        http.map_or(Ok(()), |listen| ensure_port(listen, DEFAULT_PORT))?;
         match (url, http) {
             (Some(url), http) => {
                 let url: BridgeUrl = url.parse().context("--url")?;
@@ -97,6 +101,17 @@ impl Listen {
             Self::Proxy { .. } => false,
         }
     }
+}
+
+/// Refuses port 0: clients keep the address, so it can't be another each time
+/// the daemon starts. Suggests `default`.
+pub fn ensure_port(listen: SocketAddr, default: u16) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        listen.port() != 0,
+        "--http {listen} does not specify a port; pass an explicit port, such as {}:{default}",
+        listen.ip()
+    );
+    Ok(())
 }
 
 /// Where the bridge listens and how clients reach it.
@@ -156,7 +171,7 @@ pub fn plan(
 
 /// Why `rho daemon bridge` refuses on an OS without systemd, launchd or
 /// Task Scheduler.
-const NO_SERVICE_MANAGER: &str = "rho daemon bridge installs a systemd, launchd or Task Scheduler service, which this OS has none of; run the bridge as a service by hand: https://matthewyjiang.github.io/rho/bridge#by-hand";
+const NO_SERVICE_MANAGER: &str = "this OS has no supported service manager (systemd, launchd or Task Scheduler); pass --no-service and keep `rho daemon run` running yourself; see https://matthewyjiang.github.io/rho/bridge#by-hand";
 
 /// The service manager setup installs the bridge under on this OS.
 fn this_manager() -> anyhow::Result<ServiceManager> {
@@ -314,16 +329,19 @@ pub fn address_gone(listen: SocketAddr) -> String {
     )
 }
 
+/// The first rho whose daemon follows the record as it changes and reads all
+/// that is written in it.
+const FOLLOWS: &str = "3.38.0";
+
 /// `store`, if the record must name it as it is not the running daemon's own.
-/// Refuses a daemon of another version, which may read the record only as it
-/// starts.
+/// Refuses a daemon from before [`FOLLOWS`].
 pub async fn store_to_name(
     store: Option<CredentialStoreBackend>,
 ) -> anyhow::Result<Option<CredentialStoreBackend>> {
     let daemon = rho_daemon_link::daemon_connect::connect().await?;
     let running = daemon.hello.daemon.version;
     anyhow::ensure!(
-        running == env!("RHO_APP_VERSION"),
+        !version_is_newer(FOLLOWS, &running),
         "the running daemon is rho {running}; run `rho daemon restart`, which interrupts running turns and then continues them, and then this again"
     );
     let status = daemon.client.request::<StatusAnswered>(&StatusParams {});
@@ -407,6 +425,21 @@ pub async fn turn_on(
     Err(failed)
 }
 
+/// [`turn_on`], leaving it to the person to keep the daemon running, as in a
+/// container.
+pub async fn turn_on_without_service(
+    plan: &Plan,
+    store: Option<CredentialStoreBackend>,
+) -> Result<self_check::Serving, InstallFailed> {
+    let paths = DaemonPaths::of_this_process()?;
+    let before = record::read(&paths.state_dir);
+    let served = serve(&paths, plan, store).await;
+    if served.is_err() {
+        record::write(&paths.state_dir, &before).map_err(anyhow::Error::from)?;
+    }
+    served
+}
+
 /// Has the daemon serve the bridge, once nothing else holds its port.
 async fn serve(
     paths: &DaemonPaths,
@@ -454,7 +487,7 @@ pub fn keep_running(service: &ServiceFiles, text: &str) -> anyhow::Result<()> {
     }
     service
         .install(text)
-        .with_context(|| format!("could not install {}", service.definition.display()))
+        .with_context(|| format!("could not install {}; if this machine has no service manager (such as a container), pass --no-service and keep `rho daemon run` running yourself", service.definition.display()))
 }
 
 /// The service that starts the daemon again once it stopped, if one does.

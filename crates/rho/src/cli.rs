@@ -24,14 +24,15 @@ mod triggers;
 pub(crate) use bot::{in_terminal as bot_terminal, Target as BotTarget};
 pub use bot::{BotArgs, BotCommand, BotFaceName};
 pub use daemon::{
-    BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
-    DaemonServiceCommand, DaemonTokenCommand, ProxyMonitorCommand,
+    BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServiceCommand,
+    DaemonTokenCommand, ProxyMonitorCommand,
 };
 pub use extensions::ExtensionsCommand;
 pub use forge::ForgeCommand;
 pub use machines::{MachinesCommand, SyncCommand, VouchSetting};
 pub use mcp::{
-    McpCommand, McpSecretCommand, McpServeArgs, McpTokenCommand, McpTokenScope, McpWebhookCommand,
+    McpCommand, McpLimits, McpSecretCommand, McpServeArgs, McpSetupArgs, McpTokenCommand,
+    McpTokenScope, McpWebhookCommand,
 };
 pub use triggers::TriggersCommand;
 

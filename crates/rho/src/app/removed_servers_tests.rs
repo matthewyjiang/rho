@@ -7,7 +7,7 @@ use super::{setup_in, Server};
 // that service's own options, its --config too, whole and quoted for a shell;
 // none is printed for one that runs rho through a shell or a script, or whose
 // options only systemd can fill in.
-// Owner: separate server notes, pure.
+// Owner: what is left of the separate servers, pure.
 #[test]
 fn a_saved_service_gives_the_setup_that_replaces_it() {
     let unit = |start: &str| format!("[Service]\nExecStart={start}\nRestart=always\n");
@@ -28,7 +28,7 @@ fn a_saved_service_gives_the_setup_that_replaces_it() {
         ),
         (
             Systemd,
-            unit("/opt/rho --config /etc/alt.toml mcp serve --http 127.0.0.1:8765"),
+            unit("\"/opt/rho\" --config /etc/alt.toml mcp serve --http 127.0.0.1:8765"),
             Some("rho --config /etc/alt.toml mcp setup --http 127.0.0.1:8765"),
         ),
         (

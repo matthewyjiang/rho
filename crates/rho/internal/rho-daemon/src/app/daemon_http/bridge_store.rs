@@ -137,15 +137,12 @@ fn path(state_dir: &Path) -> PathBuf {
     state_dir.join(FILE)
 }
 
-/// The bridge that records: the store it reads its tokens from, its own
-/// pid, and the pid of the bridge it upgrades in place of
-/// (`--predecessor`), whose record it takes over even while that one has
-/// not exited yet.
+/// The bridge that records: the store it reads its tokens from, and its
+/// pid.
 #[derive(Clone, Copy, Debug)]
 pub struct Recording {
     pub backend: CredentialStoreBackend,
     pub pid: u32,
-    pub predecessor: Option<u32>,
 }
 
 /// The pid of a record that no bridge wrote as running: no process has it,
@@ -164,8 +161,7 @@ pub(crate) fn record(
 ) -> anyhow::Result<()> {
     let backend = bridge.backend;
     let _lock = lock(state_dir)?;
-    let ours = |pid| pid == bridge.pid || Some(pid) == bridge.predecessor;
-    let others = |pid| !ours(pid) && process_runs(pid);
+    let others = |pid| pid != bridge.pid && process_runs(pid);
     let (earlier, mut listeners) = match read(state_dir)? {
         Some(recorded) => {
             if let Some(pid) = recorded.pids().find(|pid| others(*pid)) {

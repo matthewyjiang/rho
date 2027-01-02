@@ -1,4 +1,4 @@
-//! `rho mcp webhook`: the targets `rho mcp serve --http` POSTs watched
+//! `rho mcp webhook`: the targets the MCP server POSTs watched
 //! sessions' news to. The secret is read from stdin only, never from argv,
 //! where shell history and process lists would keep it, and never printed.
 //! `list` shows each target's last delivery and the watches stalled on it,

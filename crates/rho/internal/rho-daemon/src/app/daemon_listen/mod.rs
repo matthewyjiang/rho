@@ -1,6 +1,5 @@
 //! The daemon listening on the network itself, on the addresses a private
-//! record names ([`record`]), in place of a bridge and an MCP server of
-//! processes of their own ([`hosted`]).
+//! record names ([`record`]) ([`hosted`]).
 //!
 //! Each address has a task that binds it, or takes over the socket the
 //! daemon this one restarted from listened on, and serves it until the
@@ -39,7 +38,7 @@ use super::{
         bridge_store::{self, OpenedOnUse, Recording},
         hosted::HostedBridge,
     },
-    http_upgrade::Drain,
+    http_drain::Drain,
     mcp_server::{self, token_store::Accounts, HttpMcp, Terms},
 };
 use rho_daemon_link::daemon::{DaemonPaths, Ending, Pipes, Shutdown};
@@ -136,7 +135,7 @@ impl Network {
         });
         let mcp = terms.map(|terms| {
             let dir = rho_other_agents::paths::state_path(&paths.home, mcp_server::watch::DIR);
-            Arc::new(HttpMcp::in_daemon(accounts, terms, dir))
+            Arc::new(HttpMcp::new(accounts, terms, dir))
         });
         if mcp.is_some() {
             state.mcp_reads(store);
@@ -298,7 +297,6 @@ impl RecordedAddresses {
             let daemon = Recording {
                 backend,
                 pid: std::process::id(),
-                predecessor: None,
             };
             bridge_store::record(&state_dir, daemon, &addresses)
         })

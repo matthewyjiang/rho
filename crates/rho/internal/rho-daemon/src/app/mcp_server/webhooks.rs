@@ -1,4 +1,4 @@
-//! The webhook targets `rho mcp serve --http` POSTs a watched session's
+//! The webhook targets the MCP server POSTs a watched session's
 //! news to, kept in rho's credential store beside the tokens: one entry
 //! holds every target's name, URL, secret, and the tokens bound to it.
 //!

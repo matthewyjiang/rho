@@ -1,7 +1,6 @@
 //! The bridge as the daemon serves it itself, on addresses it listens on
-//! (`crate::app::daemon_listen`): what `rho daemon serve --http` serves, by
-//! the same code, with the daemon at the other end of a pipe in place of its
-//! socket.
+//! (`crate::app::daemon_listen`): [`super::server`] with the daemon at
+//! the other end of a pipe.
 
 use std::{
     net::{IpAddr, SocketAddr},
@@ -15,17 +14,14 @@ use tokio::io::DuplexStream;
 
 pub(crate) use super::server::RECHECK_INTERVAL;
 use super::{
-    server::{
-        handle, Allowed, BoxFuture, DaemonConnector, RunsIn, ServerState, Shared, StoreTokenLoader,
-    },
+    server::{handle, Allowed, BoxFuture, DaemonConnector, ServerState, Shared, StoreTokenLoader},
     tokens::DaemonTokenSet,
 };
 use crate::app::{
     http_connection::Body,
+    http_drain::Drain,
     http_newcomers::Progress,
-    http_upgrade::Drain,
     mcp_server::{shared_reads::SharedReads, token_store::Accounts},
-    server_log::ServerLog,
 };
 use rho_daemon_link::daemon::{Opener, Pipes};
 
@@ -62,17 +58,10 @@ impl HostedBridge {
         state_dir: PathBuf,
         drain: Arc<Drain>,
     ) -> Self {
-        let loader = StoreTokenLoader::new(ServerLog::Daemon, accounts.clone());
+        let loader = StoreTokenLoader::new(accounts.clone());
         Self {
             tokens: Arc::clone(&loader.tokens),
-            shared: Shared::new(
-                RunsIn::Daemon,
-                PipeConnector(pipes),
-                loader,
-                accounts,
-                state_dir,
-                drain,
-            ),
+            shared: Shared::new(PipeConnector(pipes), loader, accounts, state_dir, drain),
         }
     }
 

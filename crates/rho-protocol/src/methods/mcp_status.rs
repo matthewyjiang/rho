@@ -36,7 +36,7 @@ pub struct McpGetResponse {
     /// home, oldest first. A server that stopped, or was killed, is not
     /// listed.
     pub servers: Vec<McpServeServer>,
-    /// Every token `rho mcp serve --http` accepts, in the order `rho mcp
+    /// Every token the daemon's MCP server accepts, in the order `rho mcp
     /// token list` shows them.
     pub tokens: Vec<McpServeToken>,
     /// Every webhook target, in the order `rho mcp webhook list` shows
@@ -109,7 +109,7 @@ impl McpServeTransport {
     }
 }
 
-/// One token of `rho mcp serve --http`: what it reaches, and the MCP
+/// One token of the daemon's MCP server: what it reaches, and the MCP
 /// client that last called with it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]

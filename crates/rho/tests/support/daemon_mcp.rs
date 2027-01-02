@@ -9,8 +9,8 @@
 //! into the sessions it starts is in [`caller`]; how every call goes
 //! through the daemon, which counts each holder's sessions in one table, is
 //! in [`act`]; a token driving a session a person opened is in [`reach`];
-//! webhook watches are in [`webhooks`]; an HTTP server upgrading in place is in [`upgrade`]; the HTTP server
-//! saying the requests it refuses is in [`refusals`].
+//! webhook watches are in [`webhooks`]; the HTTP server saying the requests it
+//! refuses is in [`refusals`].
 
 use std::{path::PathBuf, process::Stdio};
 
@@ -26,8 +26,8 @@ use rmcp::{
     RoleClient, ServiceExt,
 };
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, BufReader};
 
+use super::serve_http::HeldAddress;
 use super::sessions::{settled_job, Follower, Sandbox, DEADLINE, UNLOAD_SOON};
 
 #[path = "daemon_mcp_act.rs"]
@@ -50,9 +50,6 @@ mod reach;
 
 #[path = "daemon_mcp_refusals.rs"]
 mod refusals;
-
-#[path = "daemon_mcp_upgrade.rs"]
-mod upgrade;
 
 #[path = "daemon_mcp_webhooks.rs"]
 mod webhooks;
@@ -727,63 +724,21 @@ async fn a_read_only_stdio_server_refuses_the_tools_that_write() {
     );
 }
 
-/// `rho mcp serve --http` on a free loopback port, with `args` and `env`;
-/// returns the process and its endpoint URL once it listens.
-async fn http_server(
-    sandbox: &Sandbox,
-    args: &[&str],
-    env: &[(&str, &str)],
-) -> (tokio::process::Child, String) {
-    let mut command = sandbox.rho("tool-call");
-    command.envs(env.iter().copied());
-    let (server, _, url) = listening(command, args).await;
-    (server, url)
-}
-
-/// What a server prints to its stderr, line by line.
-type Stderr = tokio::io::Lines<BufReader<tokio::process::ChildStderr>>;
-
-/// `command` run as `rho mcp serve --http` on a free loopback port, with
-/// `args`: the process, its stderr after the line saying where it listens,
-/// and its endpoint URL. Lines before that one
-/// are skipped, and shown if it never comes.
-async fn listening(
-    command: std::process::Command,
-    args: &[&str],
-) -> (tokio::process::Child, Stderr, String) {
-    let mut command = tokio::process::Command::from(command);
-    command
-        .args(["mcp", "serve", "--http", "127.0.0.1:0"])
+/// Has `sandbox`'s daemon serve MCP over HTTP, with `args`, as a person does
+/// where no service runs; one starts if none runs. Its address, which is the
+/// test's until dropped, and its endpoint URL.
+async fn http_server(sandbox: &Sandbox, args: &[&str]) -> (HeldAddress, String) {
+    let address = HeldAddress::claim();
+    let setup = tokio::process::Command::from(sandbox.rho("tool-call"))
+        .args(["mcp", "setup", "--no-service", "--http", &address])
         .args(args)
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let mut server = command.spawn().unwrap();
-    let mut stderr = BufReader::new(server.stderr.take().unwrap()).lines();
-    let mut skipped = Vec::new();
-    let url = loop {
-        let line = tokio::time::timeout(DEADLINE, stderr.next_line())
-            .await
-            .unwrap_or_else(|_| panic!("the server says where it listens; it printed {skipped:?}"))
-            .unwrap()
-            .unwrap_or_else(|| panic!("the server says where it listens; it printed {skipped:?}"));
-        match line.strip_prefix(LISTENING) {
-            Some(url) => break url.to_owned(),
-            None => skipped.push(line),
-        }
-    };
-    (server, stderr, url)
-}
-
-/// How a server's line saying where it listens starts.
-const LISTENING: &str = "rho mcp serve listening on ";
-
-/// The next line a server prints to its stderr.
-async fn next_line(stderr: &mut Stderr) -> String {
-    tokio::time::timeout(DEADLINE, stderr.next_line())
+        .output()
         .await
-        .expect("the server prints a line")
-        .unwrap()
-        .expect("the server's stderr stays open")
+        .unwrap();
+    assert!(setup.status.success(), "{setup:?}");
+    let url = format!("http://{address}/mcp");
+    (address, url)
 }
 
 /// Creates token `name` with `args` and returns its secret.
@@ -843,7 +798,7 @@ async fn initialize(url: &str, headers: &[(&str, &str)]) -> reqwest::Response {
 // Covers: a known MCP transport session is private to its token principal for
 // requests, notifications, streams/resume, and deletion; unknown and deleted IDs
 // are indistinguishable from another token's session.
-// Owner: rho mcp serve --http session authorization, through the actual binary.
+// Owner: the daemon's MCP server session authorization, through the actual binary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_sessions_belong_to_the_token_that_initialized_them() {
     use reqwest::Method;
@@ -859,7 +814,7 @@ async fn http_sessions_belong_to_the_token_that_initialized_them() {
         "Bearer {}",
         rotate(&sandbox, "other", &["--workspace", &allowed])
     );
-    let (_server, url) = http_server(&sandbox, &[], &[]).await;
+    let (_server, url) = http_server(&sandbox, &[]).await;
     let response = initialize(&url, &[("Authorization", &owner)]).await;
     assert_eq!(response.status().as_u16(), 200);
     let session = response.headers()["mcp-session-id"]
@@ -949,7 +904,7 @@ async fn http_client(url: &str, token: &str) -> McpClient {
 // Covers: the HTTP transport refuses a missing or wrong bearer token and a
 // browser origin it does not allow, and the core refuses a read-only token's
 // write and a workspace outside a token's list, naming that list (#1672).
-// Owner: rho mcp serve --http auth.
+// Owner: the daemon's MCP server auth.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_refuses_what_its_tokens_do_not_allow() {
     rho_providers::ensure_rustls_ring_provider();
@@ -961,7 +916,7 @@ async fn http_refuses_what_its_tokens_do_not_allow() {
         "writer",
         &["--scope", "write", "--workspace", &allowed],
     );
-    let (_server, url) = http_server(&sandbox, &[], &[]).await;
+    let (_server, url) = http_server(&sandbox, &[]).await;
     let bearer = |token: &str| format!("Bearer {token}");
 
     let statuses = [

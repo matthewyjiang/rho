@@ -390,9 +390,11 @@ async fn a_read_of_a_silent_machine_does_not_hold_up_a_stop() {
     linked.done(&ended).await;
     let turn = last_turn(&linked.b, &on_b(&ended)).await;
     let sessions = job_sessions(&linked.b_client).await;
-    let bridge = libc::pid_t::try_from(linked.bridge.id().unwrap()).unwrap();
+    let info = linked.b.isolated.rho_home().join("daemon/daemon.json");
+    let info: Value = serde_json::from_slice(&std::fs::read(info).unwrap()).unwrap();
+    let b_daemon = libc::pid_t::try_from(info["pid"].as_i64().unwrap()).unwrap();
     // SAFETY: signals this test's own child, which is not reaped yet.
-    assert_eq!(unsafe { libc::kill(bridge, libc::SIGSTOP) }, 0);
+    assert_eq!(unsafe { libc::kill(b_daemon, libc::SIGSTOP) }, 0);
 
     let (waited, read, listed, prompted, opened, ()) = tokio::join!(
         linked.ask(json!({"action": "wait", "session": running, "timeout_secs": 50})),
@@ -449,7 +451,7 @@ async fn a_read_of_a_silent_machine_does_not_hold_up_a_stop() {
     );
 
     // SAFETY: as above.
-    assert_eq!(unsafe { libc::kill(bridge, libc::SIGCONT) }, 0);
+    assert_eq!(unsafe { libc::kill(b_daemon, libc::SIGCONT) }, 0);
     // By then it read all that `a` sent before its link closed.
     linked
         .b
@@ -840,17 +842,12 @@ async fn a_link_that_drops_mid_new_says_the_session_may_be_open() {
     )
     .await;
     let worktree = HeldWorktree::of(&linked.b);
-    let bridge = linked.bridge.id().unwrap().to_string();
 
     let (asked, ()) = tokio::join!(
         linked.ask(json!({"action": "new", "machine": "b", "workspace": worktree.workspace, "prompt": "hello", "worktree": true})),
         async {
             worktree.asked(&linked.a).await;
-            let killed = std::process::Command::new("kill")
-                .args(["-9", &bridge])
-                .status()
-                .unwrap();
-            assert!(killed.success());
+            linked.bridge.stop().await;
         }
     );
     worktree.release();

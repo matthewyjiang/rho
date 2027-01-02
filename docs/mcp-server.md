@@ -185,7 +185,7 @@ The write tools are refused:
 this server's caller has read access; `new` needs write
 ```
 
-`--scope write` is the default. `--scope` does not work with `--http`, where each [token](#tokens) carries its own scope.
+`--scope write` is the default. Over HTTP each [token](#tokens) carries its own scope.
 
 ## Over HTTP
 
@@ -195,29 +195,23 @@ To have the [daemon](/daemon#one-service) serve MCP over HTTP from now on, after
 rho mcp setup --http 127.0.0.1:8765
 ```
 
-Run it again to change the address or an option; what you leave out goes back to its default. `rho mcp remove` stops it. `rho daemon status` shows the address. To run a server in the foreground instead, with the same options:
+Run it again to change the address or an option; what you leave out goes back to its default. `rho mcp remove` stops it. `rho daemon status` shows the address. Without a service manager, as in a container, add `--no-service` and keep `rho daemon run` running yourself.
 
-```bash
-rho mcp serve --http 127.0.0.1:8765
-```
+If you ran an MCP server with `rho mcp serve --http` before Rho 4.0, [set it up in the daemon](/daemon#from-separate-services).
 
-That is deprecated and will be removed in Rho 4.0. [From separate services](/daemon#from-separate-services) says how to move.
-
-The server prints its URL, `http://127.0.0.1:8765/mcp`, on stderr. Port `0` picks a free port.
+The server's URL is `http://127.0.0.1:8765/mcp`.
 
 It binds a loopback address, or this machine's address on a private network: `10.x`, `172.16–31.x`, `192.168.x`, an overlay network peer's `100.64.0.0/10` address such as NetBird's or Tailscale's, or an IPv6 unique local address. It refuses any other address, including `0.0.0.0`.
 
 ```bash
-rho mcp serve --http 100.75.19.168:8765   # this machine's NetBird address
+rho mcp setup --http 100.75.19.168:8765   # this machine's NetBird address
 ```
 
-On a private network address the server speaks plain HTTP, and says so on stderr: anyone who can read traffic on that network can read the requests, bearer tokens included. Use it on a network that encrypts its own traffic, such as NetBird or Tailscale, or one you trust. Requests to the address are accepted as their `Host` without `--allow-host`. To reach the server from anywhere else, use a tunnel such as an SSH forward.
+On a private network address the server speaks plain HTTP: anyone who can read traffic on that network can read the requests, bearer tokens included. Use it on a network that encrypts its own traffic, such as NetBird or Tailscale, or one you trust. Requests to the address are accepted as their `Host` without `--allow-host`. To reach the server from anywhere else, use a tunnel such as an SSH forward.
 
 ### Updates {#http-updates}
 
-When you update Rho, the HTTP server notices the new executable within a second, as the [daemon](/daemon#upgrading-in-place) does, and switches to it on the same address: on macOS and Linux as the same process, and on Windows as a new process with the same arguments, in the same console (see [the daemon's bridge](/daemon#over-http) for what that means in a terminal or under a service wrapper). First it stops taking new connections and lets the calls under way finish, waiting at most 90 seconds, then cuts the rest short. A host that connects meanwhile waits until the new version answers, except on Windows, where it is refused for that moment and calls again. The hosts' MCP sessions end with the switch, so each host starts a new one, as MCP hosts do for a session the server no longer knows. A host that doesn't, and keeps calling without its session, fails every call with `400 Bad Request: Session ID is required`: reconnect it, which starts a new session. The server logs those requests ([Refused requests](#http-refusals)). Watches carry over, and news that came during the switch is sent; a webhook POST under way at the moment of the switch may be sent twice, as after a crash. If calls still run after 90 seconds, or the new file is not rho, the server says so on stderr. Rolling back to an older version works the same way, except that the server closes its address while it switches and the older version opens it again, so a host that connects in that moment is refused and calls again; on Windows every switch works this way. A server started over stdio keeps running its version until its host starts it again. If you install with mise or Homebrew, the new version lands at a different path, and the server can't see it; restart the service.
-
-The server sends every call through this machine's daemon, and the daemon [switches later](/daemon#upgrading-in-place): only once nothing runs on it. When you update from a Rho older than 3.18, calls fail until it has switched, with "the rho daemon predates this server". While it waits, `rho daemon status` shows `upgrade pending`. Calls work again by themselves once it switches. `rho daemon restart` switches it right away, but interrupts running turns. With mise or Homebrew, the daemon doesn't switch by itself, so restart it once your work is done.
+The server updates with the daemon, which [switches](/daemon#upgrading-in-place) once nothing runs on it, and listens on the same address again. The hosts' MCP sessions end with the switch, so each host starts a new one, as MCP hosts do for a session the server no longer knows. A host that doesn't, and keeps calling without its session, fails every call with `400 Bad Request: Session ID is required`: reconnect it, which starts a new session. The server logs those requests ([Refused requests](#http-refusals)). Watches carry over, and news that came during the switch is sent; a webhook POST under way at that moment may be sent twice, as after a crash. A server started over stdio keeps running its version until its host starts it again.
 
 ### Tokens
 
@@ -252,23 +246,23 @@ Like the [limits](#limits), this is not a sandbox. A write token can also prompt
 The server accepts requests whose `Host` is `localhost`, `127.0.0.1`, or `::1`. Behind a tunnel that keeps the public hostname, allow that name:
 
 ```bash
-rho mcp serve --http 127.0.0.1:8765 --allow-host mcp.example.com
+rho mcp setup --http 127.0.0.1:8765 --allow-host mcp.example.com
 ```
 
 Requests with an `Origin` header get `403 Forbidden` unless `--allow-origin` names the origin, so a web page cannot drive the server. Non-browser MCP hosts send no `Origin`. Both flags can be repeated.
 
 ### Refused requests {#http-refusals}
 
-The server says the requests it refuses on stderr, which a service's journal keeps (`journalctl --user -u rho-mcp`): a missing or unknown bearer token, a `Host` or `Origin` it doesn't allow, a request without a session ID, and a session ID it doesn't know. The line names the method, the path, the status and its reason, and, once the token is known, the token's name and the MCP client that used it last:
+The [daemon's log](/daemon#logs) has the requests the server refuses: a missing or unknown bearer token, a `Host` or `Origin` it doesn't allow, a request without a session ID, and a session ID it doesn't know. The line names the method, the path, the status and its reason, and, once the token is known, the token's name and the MCP client that used it last:
 
 ```text
-rho mcp serve: refused POST /mcp: 400 Bad Request: Session ID is required (token grok, last used by mcp-remote 0.18.1)
+refused POST /mcp: 400 Bad Request: Session ID is required (token grok, last used by mcp-remote 0.18.1)
 ```
 
-It never names a token's secret, the session ID, or a request's body. A host that is stuck repeats the same refusal with every call, so the first of each token and status is said at once, and the rest within a minute are counted in one line as the minute ends; a count still open when the server stops or updates is lost:
+It never names a token's secret, the session ID, or a request's body. A host that is stuck repeats the same refusal with every call, so the first of each token and status is said at once, and the rest within a minute are counted in one line as the minute ends; a count still open when the daemon stops or updates is lost:
 
 ```text
-rho mcp serve: refused 49 more requests with 400 in the last 60 s (token grok)
+refused 49 more requests with 400 in the last 60 s (token grok)
 ```
 
 A host that still sends its old session ID gets `404 Not Found: Session not found` instead. A JSON-RPC error, such as an unknown tool, is an answer the host reads, and is not said here, nor is the `GET` without a session ID that `mcp-remote` sends before it initializes.

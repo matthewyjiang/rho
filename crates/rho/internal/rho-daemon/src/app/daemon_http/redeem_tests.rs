@@ -12,9 +12,8 @@ use crate::app::{
         test_store::CodesStore,
         tokens::{unix_now, DaemonTokenSet},
     },
-    http_upgrade::{Drain, InFlight},
+    http_drain::{Drain, InFlight},
     mcp_server::token_store::Accounts,
-    server_log::ServerLog,
 };
 
 /// Where every test's device redeems from.
@@ -55,12 +54,7 @@ async fn answer(redeemer: &Redeemer, code: &str) -> (StatusCode, String) {
 #[tokio::test]
 async fn a_code_that_does_not_parse_never_reaches_the_store() {
     let (store, accounts, _locks) = CodesStore::accounts();
-    let redeemer = Redeemer::new(
-        ServerLog::Stderr("test"),
-        accounts,
-        InFlight::default(),
-        std::path::PathBuf::new(),
-    );
+    let redeemer = Redeemer::new(accounts, InFlight::default(), std::path::PathBuf::new());
     let refused = [
         "",
         "rho_code_",
@@ -85,12 +79,7 @@ async fn a_code_that_does_not_parse_never_reaches_the_store() {
 async fn a_code_that_matches_nothing_is_not_saved() {
     let (store, accounts, _locks) = CodesStore::accounts();
     let code = mint(&accounts);
-    let redeemer = Redeemer::new(
-        ServerLog::Stderr("test"),
-        accounts,
-        InFlight::default(),
-        std::path::PathBuf::new(),
-    );
+    let redeemer = Redeemer::new(accounts, InFlight::default(), std::path::PathBuf::new());
     let before = store.reads_and_writes();
     let unknown = answer(&redeemer, "rho_code_00000000000000000000000000000000")
         .await
@@ -116,12 +105,7 @@ async fn a_code_that_matches_nothing_is_not_saved() {
 async fn redeems_past_the_limit_are_refused_naming_it() {
     let (store, accounts, _locks) = CodesStore::accounts();
     let codes: Vec<String> = (0..MAX_REDEEMS).map(|_| mint(&accounts)).collect();
-    let redeemer = Redeemer::new(
-        ServerLog::Stderr("test"),
-        accounts,
-        InFlight::default(),
-        std::path::PathBuf::new(),
-    );
+    let redeemer = Redeemer::new(accounts, InFlight::default(), std::path::PathBuf::new());
     let held = store.hold();
     // One poll takes a redeem as far as the store, its permit held.
     let mut under_way: Vec<_> = codes
@@ -167,12 +151,7 @@ async fn a_dropped_redeem_holds_off_a_drain_until_it_is_saved() {
     let (store, accounts, _locks) = CodesStore::accounts();
     let code = mint(&accounts);
     let drain = Drain::new();
-    let redeemer = Redeemer::new(
-        ServerLog::Stderr("test"),
-        accounts.clone(),
-        drain.calls(),
-        std::path::PathBuf::new(),
-    );
+    let redeemer = Redeemer::new(accounts.clone(), drain.calls(), std::path::PathBuf::new());
     let held = store.hold();
     let mut request = Box::pin(answer(&redeemer, &code));
     assert!(futures_util::poll!(&mut request).is_pending());

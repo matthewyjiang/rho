@@ -1,6 +1,6 @@
 //! `rho machines`, through the real binary, between machines in sandboxed
 //! homes, each with its own daemon, credential store and, unless a test
-//! has it set one up, a real `rho daemon serve --http` on loopback.
+//! has it set one up, its daemon's bridge on loopback.
 //! Linking by a printed link string and over ssh, what each side lists,
 //! shows and allows, unlinking, pairing a device, and `rho/mesh/listen`
 //! setting a bridge up on its own.
@@ -34,8 +34,9 @@ use tokio::{
 use tokio_tungstenite::tungstenite::Message;
 
 use super::{
-    devices::{install_bridge_record, record_bridge, serve_bridge_at, serve_restartable_bridge},
+    devices::{install_bridge_record, record_bridge, serve_bridge},
     mesh::{at_rest, online},
+    network,
     serve_http::HeldAddress,
     sessions::{Sandbox, DEADLINE},
 };
@@ -60,7 +61,6 @@ const STAND_INS: [(&str, &str); 6] = [
         r#"case "$*" in
   "--user enable --now rho-daemon-http.service")
     exec_start=$(sed -n 's/^ExecStart=//p' "$HOME/.config/systemd/user/rho-daemon-http.service")
-    case "$exec_start" in *'"start"'* | *' start') [ ! -f "$here/refuse" ] || exit 1 ;; esac
     eval "set -- $exec_start"
     "$@" >"$here/bridge.log" 2>&1 </dev/null &
     echo $! >"$here/bridge.pid"
@@ -93,10 +93,8 @@ shift 2
 /// A machine: its sandbox, its daemon and a person's connection to it, its
 /// stand-ins, and its bridge, unless a test sets one up.
 pub(super) struct Machine {
-    /// Its bridge, killed as it drops, before its sandbox stops its daemon:
-    /// a bridge serving a linked machine's dial while no daemon runs starts
-    /// one, which would hold the lock the sandbox waits for.
-    bridge: Option<tokio::process::Child>,
+    /// Its bridge, while it has one.
+    bridge: Option<network::Bridge>,
     pub(super) sandbox: Sandbox,
     pub(super) client: Client,
     pub(super) bin: PathBuf,
@@ -113,7 +111,7 @@ impl Machine {
     /// [`Self::listening`], its daemon run with `env` too.
     async fn listening_with(name: &str, env: &[(&str, &str)]) -> Self {
         let mut machine = Self::start(name, env).await;
-        let (bridge, address) = serve_restartable_bridge(&machine.sandbox).await;
+        let (bridge, address) = serve_bridge(&machine.sandbox).await;
         machine.address = Some(address);
         machine.bridge = Some(bridge);
         machine
@@ -166,17 +164,17 @@ impl Machine {
         assert!(stopped.success(), "rho daemon stop");
     }
 
-    /// Stops its bridge, once it has one, and waits until it exited; its
+    /// Stops its bridge, once it has one, and waits until it ended; its
     /// daemon stays up.
     pub(super) async fn stop_bridge(&mut self) {
-        let mut bridge = self.bridge.take().expect("a bridge");
-        bridge.kill().await.unwrap();
+        let bridge = self.bridge.take().expect("a bridge");
+        bridge.stop().await;
     }
 
     /// Starts its bridge again where it listened, once it stopped.
     pub(super) async fn start_bridge(&mut self) {
         let address = self.address.as_deref().expect("a bridge's address");
-        self.bridge = Some(serve_bridge_at(&self.sandbox, address).await.0);
+        self.bridge = Some(network::Bridge::serve(&self.sandbox, address).await);
     }
 
     /// Starts its daemon again, as [`Self::start`] did.
@@ -566,9 +564,7 @@ async fn machines_that_dial_each_other_keep_one_link() {
     mac.said(&["link", "lab.example"]).await;
     // A peer's dial through a live bridge can start a replacement daemon
     // while `daemon stop` is still waiting for the lock to clear.
-    tokio::join!(lab.stop_bridge(), mac.stop_bridge());
     tokio::join!(lab.stop_daemon(), mac.stop_daemon());
-    tokio::join!(lab.start_bridge(), mac.start_bridge());
     tokio::join!(lab.start_daemon(), mac.start_daemon());
 
     lab.sandbox
@@ -891,20 +887,18 @@ mod listening {
         assert!(!lab.calls().iter().any(asked), "{:?}", lab.calls());
     }
 
-    // Covers: turning the service on moves the bridge an earlier rho runs as a
-    // service of its own to the daemon, on the same address, where a device
-    // paired before signs in as it did, and the service keeps the daemon
-    // running from then on. A setup that fails, on a port another program has
-    // or as systemd refuses the new service, leaves the earlier bridge
-    // serving. Remove closes the address and deletes the service. The
-    // daemon's status names the service's state at each step.
-    // Owner: bridge setup, against a stand-in systemd.
+    // Covers: the service an earlier rho wrote, which runs the bridge as a
+    // process of its own, moves it to the daemon by itself once it starts the
+    // updated rho: on the same address, where a device paired before signs in,
+    // and the service keeps the daemon running from then on. Remove closes the
+    // address and deletes the service. The daemon's status names the service's
+    // state at each step.
+    // Owner: the removed `rho daemon serve`, against a stand-in systemd.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn the_service_moves_an_earlier_bridge_and_keeps_its_devices() {
+    async fn an_earlier_bridges_service_moves_it_to_the_daemon() {
         let lab = Machine::start("lab", &[]).await;
         let _bridge = StartedBridge(&lab.bin);
-        let (address, taken) = (HeldAddress::claim(), HeldAddress::claim());
-        let _taken = std::net::TcpListener::bind(&*taken).unwrap();
+        let address = HeldAddress::claim();
         install_bridge_record(&lab.sandbox, &format!("ws://{address}/ws"), &address);
         let unit = lab
             .sandbox
@@ -917,58 +911,35 @@ mod listening {
             env!("CARGO_BIN_EXE_rho"),
         );
         std::fs::write(&unit, &earlier).unwrap();
-        let started = tokio::process::Command::new(lab.bin.join("systemctl"))
-            .args(["--user", "enable", "--now", "rho-daemon-http.service"])
-            .env_clear()
-            .envs(lab.sandbox.isolated.command_env())
-            .status()
-            .await
-            .unwrap();
-        assert!(started.success());
         let phone = token(&lab.sandbox, "phone").await;
-        let serves = async || {
-            lab.sandbox
-                .poll_until("the bridge to serve", async || {
-                    TcpStream::connect(&*address).await.ok()
-                })
-                .await;
-            let mut device = Raw::open(&address, &phone).await;
-            let hello = request("rho/hello", hello(&json!({})));
-            device.ask(hello).await.get("result").is_some()
-        };
-        let bridge = async |args: &[&str]| {
-            let args = [&["daemon", "bridge"], args].concat();
-            let ran = lab.sandbox_command(&args).output().await.unwrap();
-            ran.status.success()
-        };
         let state = async || {
             let client = lab.sandbox.connect().await;
             let status = client.request::<StatusAnswered>(&StatusParams {}).await;
             status.unwrap().service
         };
-        assert!(serves().await);
         let before = state().await;
 
-        let refuse = lab.bin.join("refuse");
-        let record = lab.sandbox.isolated.rho_home().join("daemon/network.json");
-        let mut kept = Vec::new();
-        for at in [&taken, &address] {
-            let failed = !bridge(&["setup", "--http", at]).await;
-            let text = std::fs::read_to_string(&unit).unwrap();
-            kept.push((failed, text == earlier, record.exists(), serves().await));
-            std::fs::write(&refuse, "").unwrap();
-        }
-        std::fs::remove_file(refuse).unwrap();
-        let moving = lab.sandbox_command(&["daemon", "service", "on"]).output();
-        let moving = moving.await.unwrap();
-        assert!(moving.status.success(), "{moving:?}");
+        let started = tokio::process::Command::new(lab.bin.join("systemctl"))
+            .args(["--user", "enable", "--now", "rho-daemon-http.service"])
+            .env_clear()
+            .envs(lab.sandbox.isolated.command_env())
+            .env("PATH", super::path_with(&lab.bin))
+            .status()
+            .await
+            .unwrap();
+        assert!(started.success());
+        let on = lab
+            .sandbox
+            .poll_until("the service to keep the daemon running", async || {
+                state().await.filter(|state| *state == ServiceState::On)
+            })
+            .await;
         let by_daemon = listening(&lab.sandbox, 0).await == *address;
-        let after = (
-            std::fs::read_to_string(&unit).unwrap().contains("serve"),
-            serves().await,
-        );
-        let on = state().await;
-        let removed = bridge(&["remove"]).await;
+        let mut device = Raw::open(&address, &phone).await;
+        let hello = request("rho/hello", hello(&json!({})));
+        let signed_in = device.ask(hello).await.get("result").is_some();
+        let removed = lab.sandbox_command(&["daemon", "bridge", "remove"]);
+        let removed = { removed }.status().await.unwrap().success();
         lab.sandbox
             .poll_until("the address to close", async || {
                 TcpStream::connect(&*address).await.is_err().then_some(())
@@ -976,17 +947,11 @@ mod listening {
             .await;
 
         assert_eq!(
-            (kept, by_daemon, after, removed, unit.exists()),
-            (
-                vec![(true, true, false, true); 2],
-                true,
-                (false, true),
-                true,
-                false
-            )
+            (by_daemon, signed_in, removed, unit.exists()),
+            (true, true, true, false)
         );
         assert_eq!(
-            [before, on, state().await],
+            [before, Some(on), state().await],
             [
                 Some(ServiceState::EarlierBridge),
                 Some(ServiceState::On),

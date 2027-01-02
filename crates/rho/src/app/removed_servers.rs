@@ -1,14 +1,17 @@
-//! What a person runs in place of the bridge and the MCP server as processes
-//! of their own, now that the daemon serves both itself: said as one starts,
-//! and by `rho update` of a service that runs one (#3537).
-// NEXT_MAJOR(cli): remove `rho daemon serve --http` and `rho mcp serve --http`; the daemon's own listeners replace them.
+//! What is left of `rho daemon serve --http` and `rho mcp serve --http`, the
+//! bridge and the MCP server as processes of their own, which the daemon
+//! replaced in 4.0. An old server restarts into these once `rho update`
+//! replaced it, and an old service runs them until it is moved. They move the
+//! service rho wrote, and say what to run in place of any other.
+// NEXT_MAJOR(cli): remove this module but for `mcp_service_note`, with the two commands' hidden arguments.
 
 use std::path::PathBuf;
 
+use anyhow::Context as _;
 use rho_daemon::{
-    app::{
-        daemon_http::{setup::bridge_service, setup_service::Installed},
-        http_upgrade::own_args,
+    app::daemon_http::{
+        setup::{bridge_service, installed_rho},
+        setup_service::Installed,
     },
     update::shell_quote,
 };
@@ -17,11 +20,9 @@ use rho_daemon_link::daemon::{
     TASK_FOLDER,
 };
 
-const MORE: &str = "https://matthewyjiang.github.io/rho/daemon#from-separate-services";
-
-/// A server that runs as a process of its own.
+/// A server that ran as a process of its own.
 #[derive(Clone, Copy)]
-pub(super) enum Server {
+enum Server {
     Bridge,
     Mcp,
 }
@@ -55,52 +56,88 @@ fn quoted<S: AsRef<str>>(args: impl IntoIterator<Item = S>) -> String {
     quoted.collect::<Vec<_>>().join(" ")
 }
 
-/// Says that this process, which is `server`, is deprecated, and what to run.
-pub(super) fn note_deprecated(server: Server) {
-    let (command, what, this) = match server {
-        Server::Bridge => ("rho daemon serve --http", "the bridge", "bridge"),
-        Server::Mcp => ("rho mcp serve --http", "MCP", "server"),
-    };
-    if !has_service_manager() {
-        eprintln!("`{command}` is deprecated and will be removed in Rho 4.0. Keep using it on this machine for now: its replacement requires a service manager until Rho 4.0. See {MORE}");
-        return;
+/// `rho daemon serve`: has the daemon serve the bridge where the service an
+/// earlier setup wrote runs this, as `rho daemon service on` does.
+pub(super) async fn daemon_serve() -> anyhow::Result<()> {
+    let service = bridge_service().ok().map(|(service, _home)| service);
+    let installed = service.as_ref().map(Installed::of).transpose()?;
+    match (service, installed) {
+        (Some(_), Some(Installed::Bridge(_))) => move_the_bridge().await,
+        (Some(service), Some(Installed::ByHand)) => {
+            anyhow::bail!("{}", saved_by_hand(&service, Server::Bridge))
+        }
+        _ => Err(removed("rho daemon serve --http", Server::Bridge)),
     }
-    let instead = match server {
-        Server::Bridge if rho_runs_the_bridge().is_some() => {
-            "Run `rho daemon service on` to switch".to_owned()
-        }
-        Server::Bridge | Server::Mcp => {
-            let setup = server.setup_for(&quoted(own_args()));
-            let setup = setup.unwrap_or_else(|| server.setup().to_owned());
-            format!("Stop this {this}, then run `{setup}`")
-        }
+}
+
+/// `rho mcp serve --http`.
+pub(super) fn mcp_serve_http() -> anyhow::Error {
+    match mcp_service_note() {
+        Some(note) => anyhow::anyhow!(note),
+        None => removed("rho mcp serve --http", Server::Mcp),
+    }
+}
+
+fn removed(command: &str, server: Server) -> anyhow::Error {
+    let setup = server.setup_for(&quoted(own_args()));
+    let setup = setup.unwrap_or_else(|| server.setup().to_owned());
+    let what = match server {
+        Server::Bridge => "the bridge",
+        Server::Mcp => "MCP",
     };
-    eprintln!("`{command}` is deprecated and will be removed in Rho 4.0; the daemon now serves {what} directly. {instead}. See {MORE}");
+    anyhow::anyhow!("`{command}` was removed in Rho 4.0 because the daemon serves {what} directly; run `{setup}`")
 }
 
-/// Whether a setup can install its service here, which a container can't.
-fn has_service_manager() -> bool {
-    // As sd_booted(3) tells.
-    let systemd = || std::path::Path::new("/run/systemd/system").exists();
-    bridge_service().is_ok() && (cfg!(not(target_os = "linux")) || systemd())
+/// The arguments a person gave this process, without the ones an earlier rho
+/// restarting in place added.
+fn own_args() -> Vec<String> {
+    let mut args = std::env::args().skip(1);
+    let mut own = Vec::new();
+    while let Some(arg) = args.next() {
+        if ["--listener-fd", "--predecessor", "--copy-of"].contains(&arg.as_str()) {
+            args.next();
+        } else {
+            own.push(arg);
+        }
+    }
+    own
 }
 
-/// The service an earlier setup installed, which runs the bridge alone.
-fn rho_runs_the_bridge() -> Option<&'static str> {
-    let (service, _home) = bridge_service().ok()?;
-    matches!(Installed::of(&service), Ok(Installed::Bridge(_))).then_some(service.unit)
+/// Runs `rho daemon service on` in a process of its own: it stops the service
+/// this process is of. A failed move is tried again as the service restarts
+/// this.
+async fn move_the_bridge() -> anyhow::Result<()> {
+    let rho = installed_rho()?;
+    let mut moving = std::process::Command::new(rho);
+    moving.args(["daemon", "service", "on"]);
+    #[cfg(unix)]
+    {
+        close_handed_socket()?;
+        rho_tools::process_session::start_in_own_session(&mut moving);
+    }
+    // Without the task's console, which ends with it.
+    #[cfg(windows)]
+    {
+        use std::{os::windows::process::CommandExt as _, process::Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        moving.creation_flags(CREATE_NO_WINDOW);
+        moving.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+    let moved = tokio::process::Command::from(moving).status().await;
+    let moved = moved.context("could not run `rho daemon service on`")?;
+    anyhow::ensure!(moved.success(), "`rho daemon service on` failed ({moved})");
+    Ok(())
 }
 
-/// What to say of each service that runs a server of its own.
-pub(super) fn service_notes() -> impl Iterator<Item = String> {
-    let bridge = match rho_runs_the_bridge() {
-        Some(unit) => Some(format!("{unit} runs the bridge as a separate process, which stops working in Rho 4.0. Run `rho daemon service on` to let the daemon serve it instead; your devices will reconnect automatically.")),
-        None => bridge_service()
-            .ok()
-            .filter(|(service, _home)| matches!(Installed::of(service), Ok(Installed::ByHand)))
-            .map(|(service, _home)| saved_by_hand(&service, Server::Bridge)),
-    };
-    bridge.into_iter().chain(mcp_service_note())
+/// Closes the listening socket an earlier rho handed this process
+/// (`--listener-fd`), so that the daemon can listen there.
+#[cfg(unix)]
+fn close_handed_socket() -> anyhow::Result<()> {
+    let mut handed = std::env::args().skip_while(|arg| arg != "--listener-fd");
+    if let Some(fd) = handed.nth(1) {
+        drop(rho_daemon_link::daemon::adopt(fd.parse()?)?);
+    }
+    Ok(())
 }
 
 /// What to say of an MCP server that runs as a service of its own, which a
@@ -140,7 +177,7 @@ fn saved_by_hand(service: &ServiceFiles, server: Server) -> String {
         Some(command) => format!("Remove it with {remove}, then run `{command}`."),
         None => format!("Note the options in {file}, remove {what_runs} with {remove}, then run `{setup}` with those options."),
     };
-    format!("{unit} runs {what} as a separate process, which stops working in Rho 4.0. {then}")
+    format!("{unit} runs {what} as a separate process, which Rho 4.0 removed. {then}")
 }
 
 /// The setup that replaces what `text`, a service a person saved, runs;
@@ -158,7 +195,7 @@ fn setup_in(manager: ServiceManager, server: Server, text: &str) -> Option<Strin
             if args.contains(['%', '$']) {
                 return None;
             }
-            (program.to_owned(), args.to_owned())
+            (program.trim_matches('"').to_owned(), args.to_owned())
         }
         ServiceManager::Launchd => {
             let (_, arguments) = text.split_once("<key>ProgramArguments</key>")?;
@@ -176,5 +213,5 @@ fn setup_in(manager: ServiceManager, server: Server, text: &str) -> Option<Strin
 }
 
 #[cfg(test)]
-#[path = "separate_servers_tests.rs"]
+#[path = "removed_servers_tests.rs"]
 mod tests;

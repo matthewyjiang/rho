@@ -19,19 +19,20 @@ use serde_json::{json, Value};
 use super::{ask, job_of, native, started};
 use crate::{
     acp_sessions::{fake_claude_playing, new_claude_session, next_input, prompt},
-    devices::{serve_bridge_at, serve_restartable_bridge},
+    devices::serve_bridge,
     gate::Gate,
     mcp::{
         bash, call, http_client, http_server, rotate, stdio_server, McpClient, Sandbox, BLOCKED,
     },
     mesh::online,
+    network,
     queue::queue_of,
     serve_http::HeldAddress,
     sessions::Follower,
 };
 
 /// Two linked machines, `a` and `b`, named so; `a`'s agent session, or an
-/// outside agent's MCP client of `a`'s `rho mcp serve --http`, drives
+/// outside agent's MCP client of the MCP server of `a`'s daemon, drives
 /// `b`'s sessions within the grant `b` gives `a`.
 struct Linked {
     a: Sandbox,
@@ -45,7 +46,7 @@ struct Linked {
     b_client: Client,
     b_id: DaemonIdentity,
     /// `b`'s bridge, which `a` dials, and where it listens.
-    bridge: tokio::process::Child,
+    bridge: network::Bridge,
     bridge_address: HeldAddress,
 }
 
@@ -54,16 +55,16 @@ struct Linked {
 enum Caller {
     /// `a`'s agent, through its `sessions` tool, as every agent does.
     Session,
-    /// An outside agent, through `a`'s `rho mcp serve --http`, with the
+    /// An outside agent, through the MCP server of `a`'s daemon, with the
     /// write token of this name, which reaches `a`'s every folder and `b`'s
     /// (`--machine b`).
     Token(&'static str),
 }
 
-/// An outside agent's way in on `a`: its `rho mcp serve --http`, stopped
-/// when dropped.
+/// An outside agent's way in on `a`: the MCP server its daemon serves
+/// over HTTP.
 struct Outside {
-    _server: tokio::process::Child,
+    _server: HeldAddress,
     url: String,
     client: McpClient,
 }
@@ -78,7 +79,7 @@ impl Outside {
             token,
             &["--scope", "write", "--workspace", "/", "--machine", "b"],
         );
-        let (server, url) = http_server(a, &["--name", "a"], &[]).await;
+        let (server, url) = http_server(a, &["--name", "a"]).await;
         let client = http_client(&url, &secret).await;
         Self {
             _server: server,
@@ -113,7 +114,7 @@ impl Linked {
         let b = Sandbox::new();
         b.set_config("bypass", b_config);
         let b_client = b.start_titling_daemon("tool-call").await;
-        let served = serve_restartable_bridge(&b).await;
+        let served = serve_bridge(&b).await;
         Self::link(b, b_client, served, grant, caller).await
     }
 
@@ -124,9 +125,9 @@ impl Linked {
         let b = Sandbox::new();
         b.set_permission_mode("bypass");
         let b_client = b.start_titling_daemon("tool-call").await;
-        let served = serve_restartable_bridge(&b).await;
-        let gate = Gate::before_hiding(&b, &served.1, hides).await;
+        let (bridge, address, gate) = Gate::serve_bridge(&b, hides).await;
         gate.open();
+        let served = (bridge, address);
         let linked = Self::link(b, b_client, served, LinkGrant::default(), Caller::Session).await;
         (linked, gate)
     }
@@ -136,7 +137,7 @@ impl Linked {
     async fn link(
         b: Sandbox,
         b_client: Client,
-        (bridge, bridge_address): (tokio::process::Child, HeldAddress),
+        (bridge, bridge_address): (network::Bridge, HeldAddress),
         grant: LinkGrant,
         caller: Caller,
     ) -> Self {
@@ -284,9 +285,9 @@ fn on_b(qualified: &SessionId) -> SessionId {
     }
 }
 
-/// Kills `b`'s bridge, which drops the link, and waits until `a` sees so.
+/// Stops `b`'s bridge, which drops the link, and waits until `a` sees so.
 async fn cut(linked: &mut Linked) {
-    linked.bridge.kill().await.unwrap();
+    linked.bridge.stop().await;
     linked
         .wait_for_b("b not online", |machine| !online(machine))
         .await;
@@ -295,8 +296,7 @@ async fn cut(linked: &mut Linked) {
 /// Serves `b`'s bridge again where it listened, and waits until `a` dialed
 /// it.
 async fn restore(linked: &mut Linked) {
-    let (bridge, _) = serve_bridge_at(&linked.b, &linked.bridge_address).await;
-    linked.bridge = bridge;
+    linked.bridge = network::Bridge::serve(&linked.b, &linked.bridge_address).await;
     linked.wait_for_b("b online again", online).await;
 }
 
@@ -493,8 +493,6 @@ async fn a_list_of_every_machine_names_one_it_cannot_reach() {
         .await
         .unwrap();
 
-    // `b`'s bridge starts its daemon again for the next dial, so none may
-    // reach it.
     gate.shut();
     let stopped = tokio::process::Command::from(linked.b.rho("tool-call"))
         .args(["daemon", "stop"])
@@ -642,7 +640,7 @@ async fn a_prompt_to_a_busy_session_that_takes_no_steer_there_is_queued() {
     let environment = fake_claude_playing(&b, "session_asks.json");
     b.set_permission_mode("supervised");
     let b_client = b.start_titling_daemon("tool-call").await;
-    let served = serve_restartable_bridge(&b).await;
+    let served = serve_bridge(&b).await;
     let linked = Linked::link(b, b_client, served, LinkGrant::default(), Caller::Session).await;
     let session = new_claude_session(&linked.b, &linked.b_client, environment.clone()).await;
     let (mut live, _) = Follower::attach(&linked.b, &session, Vec::new(), /*after*/ None).await;

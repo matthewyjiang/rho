@@ -171,7 +171,7 @@ fn http_rho_server(url: &str) -> String {
 // Covers: sessions an outside agent starts over HTTP, which start sessions
 // through the same HTTP server, stop at its `--max-depth`: each call counts
 // from the calling session's depth, not the listener's (#1765).
-// Owner: caller context, HTTP MCP client to rho mcp serve --http.
+// Owner: caller context, HTTP MCP client to the daemon's MCP server.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delegation_over_http_stops_at_max_depth() {
     rho_providers::ensure_rustls_ring_provider();
@@ -183,12 +183,10 @@ async fn delegation_over_http_stops_at_max_depth() {
         &["--scope", "write", "--workspace", &allowed],
     );
     let authorization = format!("Bearer {secret}");
-    let (_server, url) = http_server(
-        &sandbox,
-        &["--max-depth", "2"],
-        &[("RHO_MCP_AUTHORIZATION", &authorization)],
-    )
-    .await;
+    let mut daemon = sandbox.rho("tool-call");
+    daemon.env("RHO_MCP_AUTHORIZATION", &authorization);
+    let _daemon = sandbox.spawn_daemon(daemon, &[]).await;
+    let (_server, url) = http_server(&sandbox, &["--max-depth", "2"]).await;
     // Sessions read their config when they open, after the port is known.
     sandbox.set_config("bypass", &http_rho_server(&url));
     let agent = http_client(&url, &secret).await;
@@ -236,7 +234,7 @@ async fn a_restricted_token_gains_nothing_through_the_sessions_it_starts() {
         "writer",
         &["--scope", "write", "--workspace", &allowed],
     );
-    let (_server, url) = http_server(&sandbox, &[], &[]).await;
+    let (_server, url) = http_server(&sandbox, &[]).await;
     let outside = elsewhere(&sandbox);
     let write = http_client(&url, &writer).await;
     let local = stdio_server(&sandbox, "tool-call", &[], &[]).await;

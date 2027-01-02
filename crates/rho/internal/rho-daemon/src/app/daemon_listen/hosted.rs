@@ -1,5 +1,4 @@
-//! What the addresses serve: one bridge and one MCP server between them,
-//! by the code of `rho daemon serve --http` and `rho mcp serve --http`.
+//! What the addresses serve: one bridge and one MCP server between them.
 
 use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
 
@@ -14,12 +13,11 @@ use super::{
 };
 use crate::app::{
     daemon_http::hosted::{HostedAddress, HostedBridge, RECHECK_INTERVAL},
-    http_connection::{self, Body, HalfSent},
+    http_connection::{self, Body},
+    http_drain::Drain,
     http_guard::{is_private, AllowedHost, AllowedOrigin},
     http_newcomers::{Newcomers, Progress},
-    http_upgrade::Drain,
     mcp_server::{HttpMcp, HttpMcpAddress, Registration, ENDPOINT},
-    server_log::ServerLog,
 };
 use rho_other_agents::client_variables::same_name;
 use rho_sessions::{caller_context::SESSION_NAMES, workspace::ProjectTrusts};
@@ -47,7 +45,7 @@ impl Hosted {
             bridge,
             mcp,
             drain,
-            newcomers: Newcomers::new(ServerLog::Daemon),
+            newcomers: Newcomers::new(),
         }
     }
 
@@ -208,8 +206,6 @@ impl HostedOn {
             listener,
             &self.newcomers,
             &self.drain,
-            HalfSent::Dropped,
-            ServerLog::Daemon,
             move |request, peer, progress| answer(behind.clone(), request, peer, progress),
             until,
         )

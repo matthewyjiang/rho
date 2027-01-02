@@ -1,6 +1,6 @@
 //! Joining once through `rho machines`, the real binary, on three
-//! machines in sandboxed homes, each with its own daemon and a real
-//! `rho daemon serve --http` bridge on loopback (`docs/mesh.md`): linking
+//! machines in sandboxed homes, each with its own daemon and its
+//! bridge on loopback (`docs/mesh.md`): linking
 //! a machine with every machine one is linked with (`link --all`),
 //! pairing a device with all of them (`pair --all`), the vouch setting,
 //! and revoking a device or removing a machine everywhere, each with one
@@ -212,9 +212,7 @@ fn stopped(machine: &LinkedMachine) -> bool {
 /// Stops rho on `machine`, its bridge and then its daemon, once each of
 /// `peers` keeps a connection `machine` dialed, which doesn't cross its
 /// bridge, so its goodbye reaches them; and waits until they show it
-/// stopped. Its bridge goes first because, serving a peer's dial while no
-/// daemon runs, it starts one: so `machine` stays stopped until
-/// [`start_rho`].
+/// stopped.
 async fn stop_rho(machine: &mut Machine, name: &str, peers: &[&Machine]) {
     machine.stop_bridge().await;
     for peer in peers {
@@ -452,7 +450,7 @@ waiting for a device… (Ctrl+C stops waiting; the string stays good until HH:MM
 adding Phone to the machines workstation is linked with: lab, mac
 waiting for lab (rho stopped there since HH:MM) to come online; Phone gets its string then (Ctrl+C stops waiting)
 mac: give Phone this string; it works once, until HH:MM
-waiting for a bridge to add Phone to lab: lab: no bridge that records which credential store it reads its tokens from runs on this rho home, so a device could not redeem a pairing code here; start the bridge, or restart it if it runs an earlier rho, or set one up with `rho daemon bridge setup`; Phone gets its string once a bridge can hand one out (Ctrl+C stops waiting, as when you pair by hand instead)
+waiting for a bridge to add Phone to lab: lab: no bridge is installed; set one up with `rho daemon bridge setup`; Phone gets its string once a bridge can hand one out (Ctrl+C stops waiting, as when you pair by hand instead)
 lab: give Phone this string; it works once, until HH:MM
 "
             .to_owned(),

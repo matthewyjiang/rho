@@ -1,6 +1,6 @@
 //! Vouching for a device across a link (`rho/device/vouch`,
 //! `rho/mesh/device/mint`), through two real daemons in sandboxed homes,
-//! each with a real `rho daemon serve --http` on loopback: a client paired
+//! each with its daemon's bridge on loopback: a client paired
 //! with one machine pairs with the other through it, redeeming the other's
 //! code at the other's bridge itself, and each rule a vouch is held to
 //! refuses it with its typed reason.
@@ -22,6 +22,8 @@ use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use super::{
     auth::rpc_error,
     devices::{connect_over_bridge, serve_bridge},
+    network,
+    serve_http::HeldAddress,
     sessions::Sandbox,
 };
 
@@ -31,8 +33,8 @@ struct Machine {
     sandbox: Sandbox,
     client: Client,
     /// Where its bridge listens.
-    address: String,
-    bridge: tokio::process::Child,
+    address: HeldAddress,
+    bridge: network::Bridge,
 }
 
 impl Machine {
@@ -241,8 +243,8 @@ async fn a_client_paired_with_one_machine_pairs_with_a_linked_one_through_it() {
 // Owner: daemon mesh vouching, before the linked machine mints.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_socket_vouch_requires_a_running_local_bridge_before_minting() {
-    let (mut a, b) = linked().await;
-    a.bridge.kill().await.unwrap();
+    let (a, b) = linked().await;
+    a.bridge.stop().await;
     let app = App::new("laptop-ui");
     let error = a
         .client

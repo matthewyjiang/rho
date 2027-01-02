@@ -1,5 +1,5 @@
 //! Conservative local uninstall. Unknown installations require manual removal.
-//! The running daemon is stopped, and a saved `rho mcp serve --http` service
+//! The running daemon is stopped, and a saved MCP service
 //! is stopped and its files removed, before anything they run from goes.
 
 use anyhow::{bail, Context, Result};

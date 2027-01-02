@@ -2,7 +2,7 @@
 //! the real daemon in a sandboxed home: the one-time code it mints, kept
 //! hashed in the sandbox's credential store, the version-2 pairing string
 //! it answers for the bridge setup recorded, and the new device redeeming
-//! it on a real `rho daemon serve --http` (`POST /pair`).
+//! it at the daemon's bridge (`POST /pair`).
 
 use std::process::Stdio;
 
@@ -26,7 +26,8 @@ use tokio_tungstenite::tungstenite::{
 
 use super::{
     auth::rpc_error,
-    serve_http::{spawn_bridge, HeldAddress},
+    network,
+    serve_http::HeldAddress,
     sessions::{Sandbox, DEADLINE},
 };
 
@@ -56,7 +57,7 @@ pub(super) fn install_bridge_record(sandbox: &Sandbox, url: &str, listen: &str) 
     std::fs::write(path, text).unwrap();
 }
 
-/// Records, as `rho daemon serve` does once it listens on `listening`,
+/// Records, as the daemon does once its bridge listens on `listening`,
 /// that the bridge reads its tokens from the sandbox's `credential_store`
 /// (`file` or `os`), with this test standing for the running bridge.
 pub(super) fn record_bridge(sandbox: &Sandbox, credential_store: &str, listening: &str) {
@@ -287,7 +288,7 @@ pub(super) async fn connect_over_bridge(
 }
 
 // Covers: through the real binaries, a new device redeems its code on
-// `rho daemon serve --http` for a token of its own, answered `no-store`,
+// the daemon's bridge for a token of its own, answered `no-store`,
 // which the bridge authenticates; the same code is refused the second
 // time.
 // Owner: daemon device pairing.
@@ -465,43 +466,21 @@ async fn a_revoked_device_is_cut_off_after_the_answer() {
     assert_eq!(after.devices, []);
 }
 
-/// A daemon and a real `rho daemon serve --http` in a sandbox whose bridge
-/// setup recorded where devices reach it, with a frontend connected to the
+/// A daemon that serves a bridge in a sandbox, with a frontend connected to the
 /// daemon directly, as over ssh.
 struct Bridge {
     sandbox: Sandbox,
     client: Client,
-    address: String,
+    address: HeldAddress,
     http: reqwest::Client,
-    _bridge: tokio::process::Child,
+    _bridge: network::Bridge,
 }
 
-/// Starts `rho daemon serve --http` in `sandbox` and records it as setup
-/// would; the bridge and its address. It binds port 0, a free port it
-/// picks itself and then says, so nothing can take it between choosing
-/// and binding.
-pub(super) async fn serve_bridge(sandbox: &Sandbox) -> (tokio::process::Child, String) {
-    serve_bridge_at(sandbox, "127.0.0.1:0").await
-}
-
-/// [`serve_bridge`] for a test that stops the bridge and starts it again
-/// ([`serve_bridge_at`]): its address stays the test's in between.
-pub(super) async fn serve_restartable_bridge(
-    sandbox: &Sandbox,
-) -> (tokio::process::Child, HeldAddress) {
+/// Has `sandbox`'s running daemon serve a bridge: the bridge and its address,
+/// which stays the test's while the bridge or the daemon is stopped.
+pub(super) async fn serve_bridge(sandbox: &Sandbox) -> (network::Bridge, HeldAddress) {
     let address = HeldAddress::claim();
-    let (bridge, _) = serve_bridge_at(sandbox, &address).await;
-    (bridge, address)
-}
-
-/// [`serve_bridge`] on `address`, as to start a stopped bridge again where
-/// it listened.
-pub(super) async fn serve_bridge_at(
-    sandbox: &Sandbox,
-    address: &str,
-) -> (tokio::process::Child, String) {
-    let (bridge, address) = spawn_bridge(sandbox, address).await;
-    install_bridge_record(sandbox, &format!("ws://{address}/ws"), &address);
+    let bridge = network::Bridge::serve(sandbox, &address).await;
     (bridge, address)
 }
 
@@ -797,23 +776,24 @@ async fn daemon_pid(client: &Client) -> u32 {
         .pid
 }
 
-// Covers: the bridge reads its tokens from the store its own
-// RHO_CREDENTIAL_STORE picks, which the daemon it auto-starts does not
-// inherit (#1779), so the daemon's own store is another. Pairing, listing
+// Covers: the bridge reads its tokens from the store it was set up with,
+// which may not be the daemon's own (#1779). Pairing, listing
 // and revoking act on the bridge's store anyway: a code the daemon mints
 // redeems on the bridge, the new device registers for push as paired, and
 // once it is revoked the bridge closes its WebSocket and refuses its token
-// on the next upgrade, even after a second bridge on another store failed
-// to start.
+// on the next upgrade.
 // Owner: daemon device pairing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn devices_act_on_the_store_of_the_bridge_that_started_the_daemon() {
+async fn devices_act_on_the_store_the_bridge_was_set_up_with() {
     let sandbox = Sandbox::new();
-    // The sandbox runs every rho with RHO_CREDENTIAL_STORE=file, as setup
-    // writes it into the bridge's service.
+    // The sandbox runs every other rho with RHO_CREDENTIAL_STORE=file, whose
+    // store the bridge is set to read.
+    let mut daemon = sandbox.rho("fixed");
+    daemon.env_remove("RHO_CREDENTIAL_STORE");
+    let _daemon = sandbox.spawn_daemon(daemon, &[]).await;
     let (_bridge, address) = serve_bridge(&sandbox).await;
     // A device paired on the bridge's machine, as `rho machines pair`
-    // does, whose connection starts the daemon.
+    // does.
     let mut rotate = sandbox.rho("fixed");
     rotate
         .args(["daemon", "token", "rotate", "desk"])
@@ -853,16 +833,6 @@ async fn devices_act_on_the_store_of_the_bridge_that_started_the_daemon() {
         .await
         .unwrap();
     assert_eq!(registered, DevicePushRegisterResponse::registered("phone"));
-
-    // A second bridge, on the OS store, that cannot listen where the first
-    // does: it must leave the first one's record.
-    let second = sandbox
-        .rho("fixed")
-        .env("RHO_CREDENTIAL_STORE", "os")
-        .args(["daemon", "serve", "--http", &address])
-        .status()
-        .unwrap();
-    assert!(!second.success());
 
     let revoked = desk
         .request::<DeviceRevoke>(&DeviceRevokeParams::new("phone"))

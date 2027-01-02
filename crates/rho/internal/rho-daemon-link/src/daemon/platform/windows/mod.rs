@@ -31,7 +31,6 @@ pub use open_files::raise_open_file_limit;
 pub use process::{end_process, process_image, stderr_is_journal_stream, StopRequests};
 pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};
 pub(crate) use process::{login_session, session_of_new_daemon};
-pub use restart::wait_for_exit;
 pub(in crate::daemon) use restart::{relaunch, take_handoff};
 pub use rho_local_ipc::current_user_sid;
 pub use service::keep_user_services_running;

@@ -4,7 +4,7 @@
 //! Rho 4.0 moves folders as its daemon starts, with the daemon's own lock and
 //! this one held alone. So a process that writes them without the daemon, or
 //! outlives one, holds a share of this lock: `rho run`, a workflow run from
-//! the terminal, and the servers `rho daemon serve` and `rho mcp serve`.
+//! the terminal, and `rho mcp serve`.
 
 use std::{
     fs::{File, OpenOptions},

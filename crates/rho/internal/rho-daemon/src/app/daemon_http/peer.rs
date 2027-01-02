@@ -45,7 +45,6 @@ use crate::app::{
         dial_budget::{DialBudget, DialStop, Stalled},
         identity,
     },
-    server_log::ServerLog,
 };
 use rho_daemon_link::daemon::Opener;
 
@@ -74,11 +73,7 @@ pub(crate) struct MachineAnswer {
 /// only on loopback or a private network. It proves nothing: it keeps a
 /// link's token from an address another machine took since, not from one
 /// that lies.
-pub(super) async fn serve_machine(
-    log: ServerLog,
-    state_dir: PathBuf,
-    method: &Method,
-) -> Response<Body> {
+pub(super) async fn serve_machine(state_dir: PathBuf, method: &Method) -> Response<Body> {
     if method != Method::GET {
         let mut response = refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
         response
@@ -97,18 +92,18 @@ pub(super) async fn serve_machine(
             "the daemon has not made its identity on this rho home yet",
         ),
         Ok(Err(error)) => {
-            log.warn(format_args!(
+            tracing::warn!(target: "rho_coding_agent::app::daemon_http::peer",
                 "could not read the daemon's identity: {error:#}"
-            ));
+            );
             refusal(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "could not read the daemon's identity",
             )
         }
         Err(error) => {
-            log.warn(format_args!(
+            tracing::warn!(target: "rho_coding_agent::app::daemon_http::peer",
                 "reading the daemon's identity failed: {error}"
-            ));
+            );
             refusal(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "could not read the daemon's identity",
@@ -182,7 +177,6 @@ pub(crate) async fn carry_client<L>(
 {
     let opener = Opener::Machine(peer.clone());
     let relayed = Relayed {
-        log: ServerLog::Daemon,
         host_env: &Map::new(),
         opener: &opener,
         flow: Flow::Answers,
@@ -205,7 +199,6 @@ pub(crate) async fn serve_reverse<D>(
 {
     let opener = Opener::Machine(peer.clone());
     let relayed = Relayed {
-        log: ServerLog::Daemon,
         host_env,
         opener: &opener,
         flow: Flow::Asks,

@@ -61,9 +61,6 @@ pub struct DaemonPaths {
     /// written after the socket is bound. It names the socket, so a daemon
     /// refused the lock can say where the running one listens.
     pub info_file: PathBuf,
-    /// `<state dir>/reverse.key`: the key the running daemon takes reverse
-    /// channels with (`super::reverse::ReverseKey`), which the bridge reads.
-    pub reverse_key: PathBuf,
     pub log_file: PathBuf,
 }
 
@@ -91,7 +88,6 @@ impl DaemonPaths {
         Ok(Self {
             lock: state_dir.join("daemon.lock"),
             info_file: state_dir.join("daemon.json"),
-            reverse_key: state_dir.join("reverse.key"),
             log_file: rho_other_agents::paths::state_path(rho_home, "logs").join("daemon.log"),
             state_dir,
             socket: endpoint.socket,
@@ -118,10 +114,8 @@ impl DaemonPaths {
         self.state_dir.join("bin")
     }
 
-    /// `<state dir>/bridge-bin`: the copies of rho the bridge
-    /// (`rho daemon serve --http`) runs instead of the installed file, as
-    /// it does for a Scoop install. Apart from the daemon's, so staging one
-    /// never removes a copy the other is about to run.
+    /// `<state dir>/bridge-bin`: the copies of rho the bridge of a rho
+    /// before 4.0 ran instead of the installed file.
     pub fn bridge_copies_dir(&self) -> PathBuf {
         self.state_dir.join("bridge-bin")
     }

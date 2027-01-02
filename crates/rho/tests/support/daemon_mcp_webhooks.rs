@@ -75,7 +75,7 @@ pub(super) fn add_webhook(sandbox: &Sandbox, name: &str, url: &str, token: &str,
 // Covers: `new` with `notify` watches the session it starts, and once the
 // session settles the server POSTs the news, as `wait` would return it plus
 // the server's `--name`, to the webhook's URL with its bearer secret.
-// Owner: rho mcp serve --http webhook watches, through the actual binary.
+// Owner: the daemon's MCP webhook watches, through the actual binary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_notify_posts_the_settled_session_to_its_webhook() {
     rho_providers::ensure_rustls_ring_provider();
@@ -89,7 +89,7 @@ async fn a_notify_posts_the_settled_session_to_its_webhook() {
     );
     let (hook, mut received) = receiver().await;
     add_webhook(&sandbox, "hook", &hook, "bot", "hook-secret\n");
-    let (_server, url) = http_server(&sandbox, &["--name", "lab-box"], &[]).await;
+    let (_server, url) = http_server(&sandbox, &["--name", "lab-box"]).await;
     let host = http_client(&url, &token).await;
 
     let started = call(
