@@ -337,6 +337,20 @@ impl App {
         self.continue_provider_login(next, terminal).await
     }
 
+    pub(super) fn retry_provider_read(
+        &mut self,
+        title: &str,
+        next: StoreChoiceNext,
+    ) -> anyhow::Result<()> {
+        let choice = InlineChoice::new(
+            title,
+            "",
+            vec![InlineChoiceOption::without_shortcut("retry", "Try again")],
+        )?;
+        self.show_login_choice(choice, InlineChoicePending::RefreshSetupSettings(next));
+        Ok(())
+    }
+
     /// A failed read holds the pending login, not the store write. A login
     /// started after Esc also comes through here, without the old key.
     pub(super) async fn continue_provider_login(
@@ -346,13 +360,10 @@ impl App {
     ) -> anyhow::Result<()> {
         if let Err(error) = self.refresh_setup_settings().await {
             tracing::warn!(%error, "could not refresh settings after choosing a credential store");
-            let choice = InlineChoice::new(
+            return self.retry_provider_read(
                 "Saved your choice, but couldn't read settings. Sign-in isn't saved yet.",
-                "",
-                vec![InlineChoiceOption::without_shortcut("retry", "Try again")],
-            )?;
-            self.show_login_choice(choice, InlineChoicePending::RefreshSetupSettings(next));
-            return Ok(());
+                next,
+            );
         }
 
         match next {

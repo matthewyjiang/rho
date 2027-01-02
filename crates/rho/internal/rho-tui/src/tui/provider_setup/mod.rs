@@ -53,7 +53,7 @@ impl App {
                 "could not load providers: Rho did not return the list; try again",
             ),
         };
-        self.note_in_setup(super::setup_screen::NoticeTone::Error, notice.into());
+        self.note_in_setup(super::setup_screen::NoticeTone::Error, notice);
         self.insert_entry(&super::Entry::Error(transcript.into()));
         self.set_status("login failed");
     }
@@ -261,8 +261,8 @@ impl App {
             self.select_setup_method(offer.methods[0].clone(), terminal)
                 .await?;
         } else {
-            let picker =
-                UiPicker::login_provider(format!("Select {} login method", entry.name), items);
+            let name = &entry.name;
+            let picker = UiPicker::login_provider(format!("Select {name} login method"), items);
             if matches!(self.input_ui.composer(), ComposerMode::Picker(_)) {
                 self.open_child_picker(picker);
             } else {

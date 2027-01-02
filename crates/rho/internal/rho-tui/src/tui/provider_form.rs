@@ -11,7 +11,9 @@ pub(super) struct ProviderForm {
 /// Resolve once when opening a form. The host binds controls, keyboard order
 /// and pointer targets to this same arrangement, even after a resize.
 pub(super) fn provider_form<'a>(fields: impl Iterator<Item = (&'a str, &'a str)>) -> ProviderForm {
-    let mut label_width = 0;
+    // The approved form aligns values at column 14: two marker cells, ten
+    // label cells and a two-cell gap. Longer labels expand the column.
+    let mut label_width = 10;
     let fields = fields
         .map(|(id, label)| {
             label_width = label_width.max(display_width(label));
@@ -20,6 +22,6 @@ pub(super) fn provider_form<'a>(fields: impl Iterator<Item = (&'a str, &'a str)>
         .collect();
     ProviderForm {
         fields,
-        label_width: label_width.max(display_width("API format")) + 2,
+        label_width: label_width + 2,
     }
 }

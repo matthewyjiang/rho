@@ -107,7 +107,7 @@ impl App {
             Ok(entries) => entries,
             Err(failure) => {
                 self.report_setup_failure(failure);
-                self.open_provider_form(form);
+                self.retry_provider_read("Select provider to login", StoreChoiceNext::Form(form))?;
                 return Ok(());
             }
         };

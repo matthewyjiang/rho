@@ -157,7 +157,8 @@ impl Catalog<'_> {
         let name = descriptor.name;
         let label = catalog::named_login_method_prompt(mode.id)
             .unwrap_or(super::offer(mode.auth_kind).label);
-        let mut target = SetupTarget::new(format!("{name}:{}", mode.id));
+        let auth = mode.id;
+        let mut target = SetupTarget::new(format!("{name}:{auth}"));
         let mut fields = Vec::new();
         let mut kind = SetupKind::Login;
         let mut label = label.to_owned();
