@@ -1500,15 +1500,19 @@ fn what_an_adapter_leaves_out_is_sent_as_not_said() {
         "additions": 3, "deletions": 0, "changed_files": 1, "rollup": "none", "review": "none",
     });
     let (unknown, none) = (PullRequestReview::Unknown, PullRequestReview::None);
-    for (more, rollup, review, counts, incomplete) in [
+    for (more, rollup, review, counts) in [
         (
             json!({ "changed_files": 1 }),
             PullRequestRollup::Unknown,
             unknown,
-            (0, 0, 1),
-            true,
+            (None, None, Some(1)),
         ),
-        (all, PullRequestRollup::None, none, (3, 0, 1), false),
+        (
+            all,
+            PullRequestRollup::None,
+            none,
+            (Some(3), Some(0), Some(1)),
+        ),
     ] {
         let read = read_detail(answer(1, more).to_string().as_bytes()).unwrap();
         let detail = detail(&pr(1), read, &offers(true, &[])).unwrap();
@@ -1518,9 +1522,8 @@ fn what_an_adapter_leaves_out_is_sent_as_not_said() {
                 sent.summary.rollup,
                 sent.review,
                 (sent.additions, sent.deletions, sent.changed_files),
-                sent.counts_incomplete,
             ),
-            (rollup, review, counts, incomplete)
+            (rollup, review, counts)
         );
     }
 }
