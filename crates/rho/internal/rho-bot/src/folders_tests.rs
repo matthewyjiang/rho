@@ -55,6 +55,18 @@ fn only_individual_leads_and_projects_are_readable_inside_rho_home() {
         let read = readable(&user.join(path), &home).ok();
         assert_eq!(read, real.map(|real| user.join(real)), "{path}");
     }
+    // Rho 4.0 moves the projects and leaves a link.
+    #[cfg(unix)]
+    {
+        std::fs::create_dir(home.join("work")).unwrap();
+        std::fs::rename(home.join("projects"), home.join("work/projects")).unwrap();
+        std::os::unix::fs::symlink("work/projects", home.join("projects")).unwrap();
+        let clone = home.join("work/projects/rho-ui");
+        for path in [&home.join("projects/rho-ui"), &clone] {
+            assert_eq!(readable(path, &home).as_ref(), Ok(&clone));
+        }
+        assert!(readable(&home.join("work"), &home).is_err());
+    }
     assert!(readable(Path::new("code/shop"), &home).is_err());
     let whole = rho_other_agents::paths::home_dir().unwrap();
     let root = whole.ancestors().last().unwrap();

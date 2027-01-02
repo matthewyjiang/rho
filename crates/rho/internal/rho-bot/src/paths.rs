@@ -87,3 +87,7 @@ pub fn bot_channel(cwd: &Path, rho_home: &Path) -> Option<u64> {
         BotPlace::Chat => None,
     }
 }
+
+#[cfg(test)]
+#[path = "paths_tests.rs"]
+mod tests;
