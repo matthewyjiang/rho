@@ -3,75 +3,38 @@ use crate::{model::ReasoningLevelSet, reasoning::ReasoningLevel};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
+// Covers: a session starts without the list that says what the person's plan
+// allows or with what an older Rho read from it, or reads it again every time
+// Owner: provider model lists
 #[test]
-fn old_kimi_cache_rows_are_incomplete_and_need_refresh() {
-    let cache_dir = unique_test_cache_dir("reasoning-old-row");
-    fs::create_dir_all(&cache_dir).unwrap();
-    let connection = Connection::open(cache_dir.join("provider-models.sqlite3")).unwrap();
-    connection
-        .execute_batch(
-            "create table provider_models (
-                provider text not null,
-                model text not null,
-                display_name text not null,
-                raw_json text,
-                updated_at integer not null,
-                primary key(provider, model)
-            );
-            create table provider_model_refresh (
-                provider text primary key,
-                updated_at integer not null,
-                error text
-            );
-            insert into provider_models values ('kimi-code', 'k3', 'Kimi K3', null, 1);
-            insert into provider_model_refresh values ('kimi-code', strftime('%s', 'now'), null);",
+fn a_plans_list_is_read_when_it_is_missing_or_outdated() {
+    let cache_dir = unique_test_cache_dir("plan-list");
+    with_provider_models_cache_dir_for_tests(cache_dir.clone(), || {
+        let needed = || provider_model_capabilities_need_refresh("kimi-code", "k3");
+        assert!(needed(), "never read");
+        replace_cached_provider_models(
+            "kimi-code",
+            &[ProviderModel {
+                provider: "kimi-code".into(),
+                model: "k3".into(),
+                display_name: "K3".into(),
+                context_window: None,
+                max_output_tokens: None,
+                reasoning_capabilities: ReasoningCapabilities::Unknown,
+            }],
         )
         .unwrap();
-    drop(connection);
-
-    with_provider_models_cache_dir_for_tests(cache_dir.clone(), || {
-        assert!(provider_model_capabilities_need_refresh("kimi-code", "k3"));
-        assert_eq!(
-            cached_provider_model("kimi-code", "k3")
+        assert!(!needed(), "just read");
+        let change = |sql| {
+            with_provider_models_cache(|connection| connection.execute(sql, []))
                 .unwrap()
-                .reasoning_capabilities,
-            ReasoningCapabilities::Unknown
-        );
-    });
-    let _ = fs::remove_dir_all(cache_dir);
-}
-
-#[test]
-fn provider_snapshot_expiration_applies_to_every_model_in_the_snapshot() {
-    let cache_dir = unique_test_cache_dir("reasoning-expired-snapshot");
-    with_provider_models_cache_dir_for_tests(cache_dir.clone(), || {
-        let capabilities = ReasoningCapabilities::Levels(ReasoningLevelSet::new(vec![
-            ReasoningLevel::Off,
-            ReasoningLevel::Low,
-        ]));
-        let models = ["k3", "k3-preview"].map(|model| ProviderModel {
-            provider: "kimi-code".into(),
-            model: model.into(),
-            display_name: model.into(),
-            context_window: None,
-            max_output_tokens: None,
-            reasoning_capabilities: capabilities.clone(),
-        });
-        replace_cached_provider_models("kimi-code", &models).unwrap();
-        with_provider_models_cache(|connection| {
-            connection.execute(
-                "update provider_model_refresh set updated_at = 0 where provider = 'kimi-code'",
-                [],
-            )
-        })
-        .unwrap()
-        .unwrap();
-
-        assert!(provider_model_capabilities_need_refresh("kimi-code", "k3"));
-        assert!(provider_model_capabilities_need_refresh(
-            "kimi-code",
-            "k3-preview"
-        ));
+                .unwrap()
+        };
+        change("update provider_models set cache_version = cache_version - 1");
+        assert!(needed(), "read by an older Rho");
+        change("update provider_models set cache_version = cache_version + 1");
+        change("update provider_model_refresh set updated_at = 0");
+        assert!(needed(), "old");
     });
     let _ = fs::remove_dir_all(cache_dir);
 }

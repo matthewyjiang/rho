@@ -94,7 +94,6 @@ impl GitHubCopilotProvider {
             prompt_cache_key: request.prompt_cache_key.map(str::to_owned),
             reasoning: None,
             reasoning_effort: None,
-            thinking: None,
             declared: None,
         })
     }

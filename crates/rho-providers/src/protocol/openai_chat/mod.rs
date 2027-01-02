@@ -12,6 +12,6 @@ pub(crate) use super::openai_shared::{
 pub(crate) use line_decode_error as invalid_stream_utf8;
 pub(crate) use types::{
     ChatMessage, ChatReasoning, ChatReasoningField, ChatReasoningReplay, ChatRequest, ChatResponse,
-    ChatStreamOptions, OpenAiFunctionCall, OpenAiMessage, OpenAiReasoning, OpenAiThinking,
-    OpenAiTool, OpenAiToolCall, OpenAiToolFunction,
+    ChatStreamOptions, OpenAiFunctionCall, OpenAiMessage, OpenAiReasoning, OpenAiTool,
+    OpenAiToolCall, OpenAiToolFunction,
 };

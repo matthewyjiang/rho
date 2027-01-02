@@ -21,7 +21,6 @@ pub enum OpenAiCompatibleDialect {
         /// Replaces the catalog's levels and `reasoning_effort`.
         thinking: Option<DeclaredThinking>,
     },
-    KimiCode,
     /// Mistral La Plateforme. It rejects undeclared request fields and carries
     /// reasoning as `thinking` content chunks instead of `reasoning_content`.
     Mistral,
@@ -36,9 +35,7 @@ impl OpenAiCompatibleDialect {
                 lenient_tool_calls: true,
                 ..
             } => ChatToolCallPolicy::Lenient,
-            Self::Standard | Self::Declared { .. } | Self::KimiCode | Self::Mistral => {
-                ChatToolCallPolicy::Strict
-            }
+            Self::Standard | Self::Declared { .. } | Self::Mistral => ChatToolCallPolicy::Strict,
         }
     }
 
@@ -51,7 +48,7 @@ impl OpenAiCompatibleDialect {
     pub(crate) fn sends_prompt_cache_key(self) -> bool {
         match self {
             Self::Custom => false,
-            Self::Standard | Self::Declared { .. } | Self::KimiCode | Self::Mistral => true,
+            Self::Standard | Self::Declared { .. } | Self::Mistral => true,
         }
     }
 
@@ -63,7 +60,7 @@ impl OpenAiCompatibleDialect {
     pub(crate) fn reasoning_replay(self) -> ChatReasoningReplay {
         match self {
             Self::Custom => ChatReasoningReplay::AsStreamed,
-            Self::Standard | Self::Declared { .. } | Self::KimiCode | Self::Mistral => {
+            Self::Standard | Self::Declared { .. } | Self::Mistral => {
                 ChatReasoningReplay::ReasoningContent
             }
         }
@@ -73,7 +70,7 @@ impl OpenAiCompatibleDialect {
     pub(crate) fn normalize_messages(self, messages: &mut [OpenAiMessage]) {
         match self {
             Self::Mistral => mistral_history::normalize(messages),
-            Self::Standard | Self::Custom | Self::Declared { .. } | Self::KimiCode => {}
+            Self::Standard | Self::Custom | Self::Declared { .. } => {}
         }
     }
 }

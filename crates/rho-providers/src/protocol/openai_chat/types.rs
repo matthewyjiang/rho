@@ -35,8 +35,6 @@ pub(crate) struct ChatRequest<'a> {
     pub(crate) reasoning: Option<OpenAiReasoning>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reasoning_effort: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) thinking: Option<OpenAiThinking>,
     /// Fields a provider file adds.
     #[serde(flatten)]
     pub(crate) declared: Option<&'a serde_json::Map<String, serde_json::Value>>,
@@ -47,14 +45,6 @@ pub(crate) struct ChatRequest<'a> {
 pub(crate) enum OpenAiReasoning {
     Effort { effort: String },
     Enabled { enabled: bool },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct OpenAiThinking {
-    #[serde(rename = "type")]
-    pub(crate) kind: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) effort: Option<String>,
 }
 
 #[derive(Serialize)]

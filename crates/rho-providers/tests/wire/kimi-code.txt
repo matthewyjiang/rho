@@ -2,10 +2,10 @@
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 225
+content-length: 205
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"thinking":{"type":"enabled","effort":"medium"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"reasoning_effort":"medium"}
 => Model(OutputDelta("hello"))
 Model(GenerationOutputTokens(Unavailable))
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
@@ -15,60 +15,60 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 258
+content-length: 238
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"medium"}}
-=> {"kind":"Authentication","message":"missing Kimi OAuth credentials; run /login kimi-code or set KIMI_ACCESS_TOKEN as a CI/dev override","detail":null,"retryable":false,"retry_after":null,"status":null}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> {"kind":"Authentication","message":"missing Kimi Code OAuth credentials; run /login kimi-oauth in the TUI or set KIMI_ACCESS_TOKEN as a CI/dev override","detail":null,"retryable":false,"retry_after":null,"status":null}
 
 == kimi-code/kimi-oauth k3 Busy ==
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 258
+content-length: 238
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"medium"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
 => {"kind":"RateLimit","message":"HTTP 429; retry in 7s; run /limits for usage windows","detail":"{\"error\":{\"code\":\"rate_limit_error\",\"type\":\"rate_limit_error\",\"message\":\"Too many requests\"}}","retryable":true,"retry_after":{"secs":7,"nanos":0},"status":429}
 
 == kimi-code/kimi-oauth k3 Quota ==
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 258
+content-length: 238
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"medium"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
 => {"kind":"RateLimit","message":"provider quota exhausted; check your plan or billing","detail":"{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\"}}","retryable":false,"retry_after":null,"status":429}
 
 == kimi-code/kimi-oauth k3 Overflow ==
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 258
+content-length: 238
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"medium"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
 => {"kind":"ContextOverflow","message":"request exceeds the model context window","detail":"{\"error\":{\"code\":\"context_length_exceeded\",\"type\":\"context_length_exceeded\",\"message\":\"This model's maximum context length is 100 tokens\"}}","retryable":false,"retry_after":null,"status":null}
 
 == kimi-code/kimi-oauth k3 Unavailable ==
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 258
+content-length: 238
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"medium"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
 => {"kind":"Unavailable","message":"HTTP 503","detail":"{\"error\":{\"code\":\"server_error\",\"type\":\"server_error\",\"message\":\"Unavailable\"}}","retryable":true,"retry_after":null,"status":503}
 
 == kimi-code/kimi-oauth k3 Long ==
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 733
+content-length: 713
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"assistant","content":"answer 1"},{"role":"user","content":[{"type":"text","text":"question 1"}]},{"role":"assistant","content":"answer 2"},{"role":"user","content":[{"type":"text","text":"question 2"}]}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"medium"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"assistant","content":"answer 1"},{"role":"user","content":[{"type":"text","text":"question 1"}]},{"role":"assistant","content":"answer 2"},{"role":"user","content":[{"type":"text","text":"question 2"}]}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
 => Model(OutputDelta("hello"))
 Model(GenerationOutputTokens(Unavailable))
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
@@ -78,10 +78,10 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 699
+content-length: 679
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"assistant","tool_calls":[{"id":"call_0","type":"function","function":{"name":"read","arguments":"{\"n\":1}"}}]},{"role":"tool","content":"line","tool_call_id":"call_0"}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"medium"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"assistant","tool_calls":[{"id":"call_0","type":"function","function":{"name":"read","arguments":"{\"n\":1}"}}]},{"role":"tool","content":"line","tool_call_id":"call_0"}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
 => Model(OutputDelta("hello"))
 Model(GenerationOutputTokens(Unavailable))
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
@@ -91,10 +91,10 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 394
+content-length: 374
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"user","content":[{"type":"text","text":"Look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"medium"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]},{"role":"user","content":[{"type":"text","text":"Look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
 => Model(OutputDelta("hello"))
 Model(GenerationOutputTokens(Unavailable))
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
@@ -104,10 +104,10 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 521
+content-length: 501
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"medium"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"tools":[{"type":"function","function":{"name":"read","description":"Read a line","parameters":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
 => Model(OutputDelta("hello"))
 Model(ToolCallDelta { index: 0, id: Some("call_0"), name: Some("read"), arguments: "{\"n\":0}" })
 Model(ToolCallDelta { index: 1, id: Some("call_1"), name: Some("read"), arguments: "{\"n\":1}" })
@@ -119,10 +119,10 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 258
+content-length: 238
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"medium"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
 => Model(OutputDelta("hello"))
 {"kind":"InvalidResponse","message":"the provider connection ended before the answer was complete","detail":"stream ended before finish_reason or [DONE]","retryable":true,"retry_after":null,"status":null}
 
@@ -130,10 +130,10 @@ host: api.kimi.com
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 708
+content-length: 688
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"tools":[{"type":"function","function":{"name":"edit","description":"Edit a file","parameters":{"type":"object","properties":{"path":{"type":"string"},"at":{"type":"object","anyOf":[{"type":"object","required":["line"]},{"required":["text"]}]},"by":{"type":"string","anyOf":[{"type":"integer"},{"enum":["word"]}]}},"anyOf":[{"type":"object","required":["path"]},{"required":["at"]}]},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"medium"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"tools":[{"type":"function","function":{"name":"edit","description":"Edit a file","parameters":{"type":"object","properties":{"path":{"type":"string"},"at":{"type":"object","anyOf":[{"type":"object","required":["line"]},{"required":["text"]}]},"by":{"type":"string","anyOf":[{"type":"integer"},{"enum":["word"]}]}},"anyOf":[{"type":"object","required":["path"]},{"required":["at"]}]},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
 => Model(OutputDelta("hello"))
 Model(GenerationOutputTokens(Unavailable))
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
@@ -143,10 +143,10 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 241
+content-length: 210
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"disabled"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
 => Model(OutputDelta("hello"))
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
 {"assistant":[{"Text":"hello"}]}
@@ -155,10 +155,10 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 259
+content-length: 239
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"minimal"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"minimal"}
 => Model(OutputDelta("hello"))
 Model(GenerationOutputTokens(Unavailable))
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
@@ -168,10 +168,10 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 255
+content-length: 235
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"low"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"low"}
 => Model(OutputDelta("hello"))
 Model(GenerationOutputTokens(Unavailable))
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
@@ -181,10 +181,10 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 258
+content-length: 238
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"medium"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
 => Model(OutputDelta("hello"))
 Model(GenerationOutputTokens(Unavailable))
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
@@ -194,10 +194,10 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 256
+content-length: 236
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"high"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
 => Model(OutputDelta("hello"))
 Model(GenerationOutputTokens(Unavailable))
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
@@ -207,10 +207,10 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 257
+content-length: 237
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"xhigh"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"xhigh"}
 => Model(OutputDelta("hello"))
 Model(GenerationOutputTokens(Unavailable))
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
@@ -220,10 +220,101 @@ Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_
 POST https://api.kimi.com/coding/v1/chat/completions
 accept: */*
 authorization: Bearer <kimi-oauth>
-content-length: 255
+content-length: 235
 content-type: application/json
 host: api.kimi.com
-{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","thinking":{"type":"enabled","effort":"max"}}
+{"model":"k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"max"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== kimi-code/kimi-oauth k3.1-pro Thinking(Off) ==
+POST https://api.kimi.com/coding/v1/chat/completions
+accept: */*
+authorization: Bearer <kimi-oauth>
+content-length: 241
+content-type: application/json
+host: api.kimi.com
+{"model":"k3.1-pro","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"low"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== kimi-code/kimi-oauth k3.1-pro Thinking(Minimal) ==
+POST https://api.kimi.com/coding/v1/chat/completions
+accept: */*
+authorization: Bearer <kimi-oauth>
+content-length: 241
+content-type: application/json
+host: api.kimi.com
+{"model":"k3.1-pro","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"low"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== kimi-code/kimi-oauth k3.1-pro Thinking(Low) ==
+POST https://api.kimi.com/coding/v1/chat/completions
+accept: */*
+authorization: Bearer <kimi-oauth>
+content-length: 241
+content-type: application/json
+host: api.kimi.com
+{"model":"k3.1-pro","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"low"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== kimi-code/kimi-oauth k3.1-pro Thinking(Medium) ==
+POST https://api.kimi.com/coding/v1/chat/completions
+accept: */*
+authorization: Bearer <kimi-oauth>
+content-length: 242
+content-type: application/json
+host: api.kimi.com
+{"model":"k3.1-pro","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== kimi-code/kimi-oauth k3.1-pro Thinking(High) ==
+POST https://api.kimi.com/coding/v1/chat/completions
+accept: */*
+authorization: Bearer <kimi-oauth>
+content-length: 242
+content-type: application/json
+host: api.kimi.com
+{"model":"k3.1-pro","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== kimi-code/kimi-oauth k3.1-pro Thinking(Xhigh) ==
+POST https://api.kimi.com/coding/v1/chat/completions
+accept: */*
+authorization: Bearer <kimi-oauth>
+content-length: 242
+content-type: application/json
+host: api.kimi.com
+{"model":"k3.1-pro","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== kimi-code/kimi-oauth k3.1-pro Thinking(Max) ==
+POST https://api.kimi.com/coding/v1/chat/completions
+accept: */*
+authorization: Bearer <kimi-oauth>
+content-length: 242
+content-type: application/json
+host: api.kimi.com
+{"model":"k3.1-pro","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
 => Model(OutputDelta("hello"))
 Model(GenerationOutputTokens(Unavailable))
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))

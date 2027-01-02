@@ -663,6 +663,8 @@ fn provider_context_length_overrides_generic_effective_context() {
             },
         );
         assert_eq!(fallback.effective_context_window, Some(262_144));
+        let nothing_read = apply_overrides("kimi-code", "k3", ModelMetadata::default());
+        assert_eq!(nothing_read.effective_context_window, Some(262_144));
 
         replace_cached_provider_models_for_tests(
             "kimi-code",
@@ -690,6 +692,29 @@ fn provider_context_length_overrides_generic_effective_context() {
         assert_eq!(metadata.advertised_context_window, Some(1_048_576));
         assert_eq!(metadata.effective_context_window, Some(262_144));
         assert_eq!(metadata.display_context_window(), Some(262_144));
+    });
+}
+
+// Covers: a plan's model shows the plan's $0, or another model's price, where
+// it should count as the API's model, or a model without a price counts as free
+// Owner: models.dev catalog policy
+#[test]
+fn a_plan_takes_its_prices_from_the_provider_its_file_names() {
+    let model = |cost: Value| json!({"reasoning": false, "cost": cost});
+    let free = || model(json!({"input": 0, "output": 0}));
+    let api = json!({
+        "kimi-code-plan-cn": {"models": {"k3": free(), "kimi-for-coding": free()}},
+        "moonshotai": {"models": {"kimi-k3": model(json!({"input": 3, "output": 15}))}}
+    });
+    let cache = tempfile::tempdir().unwrap();
+    with_models_dev_cache_dir(cache.path().to_path_buf(), || {
+        hydrate_catalog_from_api(&api);
+        let price = |model| {
+            let metadata = cached_model_metadata("kimi-code", model).unwrap();
+            metadata.cost_default.map(|cost| cost.input_micros_per_m)
+        };
+        assert_eq!(price("k3"), Some(Some(3_000_000)));
+        assert_eq!(price("kimi-for-coding"), None);
     });
 }
 
@@ -1152,18 +1177,6 @@ fn hydrate_writes_complete_rows_for_every_registered_provider() {
                     }]
                 }
             }
-        },
-        "moonshotai": {
-            "models": {
-                "kimi-k3": {
-                    "name": "Kimi K3",
-                    "reasoning": true,
-                    "reasoning_options": [{
-                        "type": "effort",
-                        "values": ["low", "high", "max"]
-                    }]
-                }
-            }
         }
     });
 
@@ -1192,13 +1205,6 @@ fn hydrate_writes_complete_rows_for_every_registered_provider() {
                 .and_then(|metadata| metadata.display_name)
                 .as_deref(),
             Some("Copilot Hydrate")
-        );
-        // Provider-facing Kimi alias beside the upstream catalog id.
-        assert_eq!(
-            cached_model_metadata("kimi-code", "k3")
-                .and_then(|metadata| metadata.display_name)
-                .as_deref(),
-            Some("Kimi K3")
         );
     });
 }

@@ -1,12 +1,7 @@
 use super::*;
-use crate::model::{
-    provider_models::{
-        replace_cached_provider_models_for_tests, with_provider_models_cache_dir_for_tests,
-        ProviderModel,
-    },
-    ContentBlock, Message, ReasoningCapabilities, ReasoningLevelSet,
-};
+use crate::model::{ContentBlock, Message};
 use crate::openai_compatible_dialect::builtin_dialect;
+use crate::provider::DeclaredThinking;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use tokio::{
@@ -126,73 +121,6 @@ async fn openrouter_posts_reasoning_to_chat_completions() {
         .await
         .unwrap();
     server.await.unwrap();
-}
-
-// Pin Unknown capabilities: `request_body` would read the machine's models.dev
-// cache, whose k3 row may narrow these levels.
-#[test]
-fn kimi_code_k3_serializes_each_reasoning_mode_as_a_whole_request() {
-    let mut provider = OpenAiCompatibleProvider::new(
-        crate::reqwest_client(),
-        "kimi-code",
-        "k3".into(),
-        OpenAiCompatibleDialect::KimiCode,
-        CompatibleAuth::ApiKey("secret".into()),
-        "https://example.com".into(),
-    );
-    provider.reasoning = reasoning::DialectReasoning::KimiCode(
-        reasoning::KimiReasoningProfile::new(ReasoningCapabilities::Unknown),
-    );
-    let messages = [Message::user_text("hello")];
-    for (reasoning_level, thinking) in [
-        (
-            crate::reasoning::ReasoningLevel::Off,
-            json!({"type": "disabled"}),
-        ),
-        (
-            crate::reasoning::ReasoningLevel::Low,
-            json!({"type": "enabled", "effort": "low"}),
-        ),
-        // Unknown capabilities serialize an unnormalized effort as-is.
-        (
-            crate::reasoning::ReasoningLevel::Medium,
-            json!({"type": "enabled", "effort": "medium"}),
-        ),
-        (
-            crate::reasoning::ReasoningLevel::High,
-            json!({"type": "enabled", "effort": "high"}),
-        ),
-        (
-            crate::reasoning::ReasoningLevel::Max,
-            json!({"type": "enabled", "effort": "max"}),
-        ),
-    ] {
-        let request = provider
-            .request_body(
-                ModelRequest {
-                    messages: &messages,
-                    tools: &[],
-                    cancellation: Default::default(),
-                    reasoning_level,
-                    prompt_cache_key: None,
-                },
-                /*stream*/ false,
-            )
-            .unwrap()
-            .body;
-        assert_eq!(
-            serde_json::to_value(request).unwrap(),
-            json!({
-                "model": "k3",
-                "messages": [{
-                    "role": "user",
-                    "content": [{"type": "text", "text": "hello"}]
-                }],
-                "stream": false,
-                "thinking": thinking
-            })
-        );
-    }
 }
 
 // Covers: prompt_cache_key reaches dialects that declare it only when the
@@ -344,54 +272,25 @@ fn chat_reasoning_replay_field_follows_dialect() {
     }
 }
 
+// Covers: turning thinking off leaves it on, because the catalog lists `none`
+// for the model and the request doesn't say it, or a model that can't turn it
+// off is told to
+// Owner: openai compatible request body
 #[test]
-fn authenticated_capabilities_normalize_before_kimi_request_serialization() {
-    let cache_dir = std::env::temp_dir().join(format!(
-        "rho-kimi-request-capabilities-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    with_provider_models_cache_dir_for_tests(cache_dir.clone(), || {
-        replace_cached_provider_models_for_tests(
-            "kimi-code",
-            &[ProviderModel {
-                provider: "kimi-code".into(),
-                model: "k3".into(),
-                display_name: "Kimi K3".into(),
-                context_window: None,
-                max_output_tokens: None,
-                reasoning_capabilities: ReasoningCapabilities::Levels(ReasoningLevelSet::new(
-                    vec![
-                        crate::reasoning::ReasoningLevel::Off,
-                        crate::reasoning::ReasoningLevel::Low,
-                        crate::reasoning::ReasoningLevel::High,
-                        crate::reasoning::ReasoningLevel::Max,
-                    ],
-                )),
-            }],
-        )
-        .unwrap();
-        assert_eq!(
-            request_body(
-                OpenAiCompatibleDialect::KimiCode,
-                "k3",
-                crate::reasoning::ReasoningLevel::Medium,
-            ),
-            json!({
-                "model": "k3",
-                "messages": [{
-                    "role": "user",
-                    "content": [{"type": "text", "text": "hello"}]
-                }],
-                "stream": false,
-                "thinking": {"type": "enabled", "effort": "high"}
-            })
-        );
-    });
-    let _ = std::fs::remove_dir_all(cache_dir);
+fn off_is_sent_as_none_only_to_models_that_list_it() {
+    use crate::reasoning::ReasoningLevel::{High, Low, Off};
+    let OpenAiCompatibleDialect::Declared {
+        thinking: Some(DeclaredThinking::Effort(config)),
+        ..
+    } = builtin_dialect("kimi-code")
+    else {
+        panic!("kimi-code declares an effort")
+    };
+    for (levels, sent) in [(vec![Off, Low, High], "none"), (vec![Low, High], "low")] {
+        let profile = reasoning::EffortProfile::levels(levels);
+        let decision = reasoning::DialectReasoning::Effort { profile, config }.resolve(Off);
+        assert_eq!(decision.reasoning_effort.as_deref(), Some(sent));
+    }
 }
 
 // Covers: a model that the catalog doesn't know gets a thinking level that its
@@ -416,7 +315,7 @@ fn only_models_a_file_names_get_a_level_the_catalog_does_not_know() {
 #[test]
 fn openrouter_omits_reasoning_for_non_configurable_models() {
     let profile = reasoning::DialectReasoning::Object(reasoning::EffortProfile::not_configurable());
-    let decision = profile.resolve("fixed-model", crate::reasoning::ReasoningLevel::High);
+    let decision = profile.resolve(crate::reasoning::ReasoningLevel::High);
 
     assert!(decision.reasoning.is_none());
 }
@@ -599,7 +498,6 @@ fn request_body(
         OpenAiCompatibleDialect::Standard => "standard",
         OpenAiCompatibleDialect::Custom => "composer",
         OpenAiCompatibleDialect::Declared { .. } => "declared",
-        OpenAiCompatibleDialect::KimiCode => "kimi-code",
         OpenAiCompatibleDialect::Mistral => "mistral",
     };
     // Reasoning profiles read the models.dev cache at construction. Pin an

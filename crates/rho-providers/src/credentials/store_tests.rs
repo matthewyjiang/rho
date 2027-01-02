@@ -1,4 +1,5 @@
 use super::*;
+use crate::auth::account_token::AccountSignIn;
 use crate::provider::{CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT, XAI_TOKENS_ACCOUNT};
 
 #[test]
@@ -89,6 +90,10 @@ fn malformed_oauth_tokens_are_not_available_auth() {
     assert!(provider_has_credentials(&store, "xai-oauth").is_err());
 }
 
+fn kimi_code() -> &'static AccountSignIn {
+    AccountSignIn::find("kimi-oauth").unwrap()
+}
+
 // Covers: the error of a damaged sign-in says which one and where, and holds
 // nothing that was stored.
 // Owner: `load_sign_in`.
@@ -106,9 +111,9 @@ fn a_damaged_sign_in_is_said_without_quoting_it() {
             "\n\"sEcret\"",
         ),
         (
-            "kimi-code",
-            provider::KIMI_TOKENS_ACCOUNT,
-            |store| load_kimi_tokens(store).err(),
+            "kimi-oauth",
+            "provider:kimi-code:tokens",
+            |store| kimi_code().saved_tokens(store).err(),
             "access_token",
             "{\n\"expires_at_unix\": \"sEcret\"}",
         ),
@@ -343,7 +348,7 @@ fn a_refresh_saves_over_another_sessions_cache_of_the_same_sign_in() {
 #[test]
 fn late_quota_rotations_only_replace_the_original_login() {
     let store = MemoryCredentialStore::default();
-    let kimi = |name: &str| KimiTokens {
+    let kimi = |name: &str| AccountTokens {
         access_token: name.into(),
         refresh_token: Some(format!("refresh-{name}")),
         expires_at_unix: None,
@@ -357,18 +362,23 @@ fn late_quota_rotations_only_replace_the_original_login() {
         expires_at_unix: None,
         id_token: None,
     };
-    save_kimi_tokens(&store, &kimi("old")).unwrap();
+    kimi_code().save(&store, &kimi("old")).unwrap();
     save_xai_tokens(&store, &xai("old")).unwrap();
-    save_refreshed_kimi_tokens(&store, &kimi("old"), &kimi("next")).unwrap();
-    save_refreshed_xai_tokens(&store, &xai("old"), &xai("next")).unwrap();
-    assert_eq!(load_kimi_tokens(&store).unwrap(), Some(kimi("next")));
-    assert_eq!(load_xai_tokens(&store).unwrap(), Some(xai("next")));
-    store
-        .delete_secret(crate::provider::KIMI_TOKENS_ACCOUNT)
+    kimi_code()
+        .save_renewed(&store, &kimi("old"), &kimi("next"))
         .unwrap();
+    save_refreshed_xai_tokens(&store, &xai("old"), &xai("next")).unwrap();
+    assert_eq!(
+        kimi_code().saved_tokens(&store).unwrap(),
+        Some(kimi("next"))
+    );
+    assert_eq!(load_xai_tokens(&store).unwrap(), Some(xai("next")));
+    store.delete_secret(kimi_code().account()).unwrap();
     save_xai_tokens(&store, &xai("other")).unwrap();
-    save_refreshed_kimi_tokens(&store, &kimi("next"), &kimi("late")).unwrap();
+    kimi_code()
+        .save_renewed(&store, &kimi("next"), &kimi("late"))
+        .unwrap();
     save_refreshed_xai_tokens(&store, &xai("next"), &xai("late")).unwrap();
-    assert_eq!(load_kimi_tokens(&store).unwrap(), None);
+    assert_eq!(kimi_code().saved_tokens(&store).unwrap(), None);
     assert_eq!(load_xai_tokens(&store).unwrap(), Some(xai("other")));
 }

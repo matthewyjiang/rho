@@ -40,8 +40,6 @@ mod google;
 pub(crate) use google::{thinking_policy, ThinkingPolicy};
 #[path = "provider_models/aliases.rs"]
 mod aliases;
-#[path = "provider_models/kimi_capabilities.rs"]
-mod kimi_capabilities;
 #[path = "provider_models/ollama.rs"]
 pub(super) mod ollama;
 #[path = "provider_models/openai_compatible.rs"]
@@ -265,13 +263,19 @@ pub fn cached_provider_models(provider: &str) -> Vec<ProviderModel> {
     .unwrap_or_default()
 }
 
-const PROVIDER_MODEL_CACHE_VERSION: i64 = 3;
+/// v4: `kimi-code` lists no levels of its own. Older rows say that each model
+/// can turn thinking off, and would win over models.dev.
+const PROVIDER_MODEL_CACHE_VERSION: i64 = 4;
 const PROVIDER_MODEL_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// Whether to read the provider's model list before a session on `model`: it
+/// says something that models.dev can't, and was never read or is a day old.
 pub fn provider_model_capabilities_need_refresh(provider: &str, model: &str) -> bool {
+    if provider::provider_descriptor(provider).is_some_and(|d| d.list_depends_on_plan()) {
+        return !provider_models_are_fresh(provider);
+    }
     let capabilities_are_known = match provider {
-        "kimi-code" => reasoning_capabilities_are_known as fn(&CachedCapabilityRow) -> bool,
-        "ollama" => ollama_capabilities_are_known,
+        "ollama" => ollama_capabilities_are_known as fn(&CachedCapabilityRow) -> bool,
         "anthropic" => anthropic_capabilities_are_known,
         _ => return false,
     };
@@ -303,30 +307,28 @@ fn fallback_capability_model<'a>(provider: &str, model: &'a str) -> Option<&'a s
 
 struct CachedCapabilityRow {
     cache_version: i64,
-    reasoning_capabilities_json: Option<String>,
     raw_json: Option<String>,
     updated_at: Option<i64>,
 }
 
 fn cached_capability_row(provider: &str, model: &str) -> Option<CachedCapabilityRow> {
     with_provider_models_cache(|connection| {
-    connection
-        .query_row(
-            "select models.cache_version, models.reasoning_capabilities_json, models.raw_json, refresh.updated_at
+        connection
+            .query_row(
+                "select models.cache_version, models.raw_json, refresh.updated_at
              from provider_models models
              left join provider_model_refresh refresh on refresh.provider = models.provider
              where models.provider = ?1 and models.model = ?2",
-            params![cache_key(provider), model],
-            |row| {
-                Ok(CachedCapabilityRow {
-                    cache_version: row.get(0)?,
-                    reasoning_capabilities_json: row.get(1)?,
-                    raw_json: row.get(2)?,
-                    updated_at: row.get(3)?,
-                })
-            },
-        )
-        .ok()
+                params![cache_key(provider), model],
+                |row| {
+                    Ok(CachedCapabilityRow {
+                        cache_version: row.get(0)?,
+                        raw_json: row.get(1)?,
+                        updated_at: row.get(2)?,
+                    })
+                },
+            )
+            .ok()
     })
     .ok()
     .flatten()
@@ -339,24 +341,19 @@ fn ollama_capabilities_are_known(_row: &CachedCapabilityRow) -> bool {
     true
 }
 
-fn reasoning_capabilities_are_known(row: &CachedCapabilityRow) -> bool {
-    row.reasoning_capabilities_json
-        .as_deref()
-        .and_then(|value| serde_json::from_str::<ReasoningCapabilities>(value).ok())
-        .unwrap_or_default()
-        .is_known()
-}
-
 fn anthropic_capabilities_are_known(row: &CachedCapabilityRow) -> bool {
     anthropic::capabilities_json_is_known(row.raw_json.as_deref())
 }
 
-/// Whether the provider's refresh snapshot is within the 24h freshness window.
+/// Whether the provider's refresh snapshot is within the 24h freshness window,
+/// and none of it was written by a version that read lists differently.
 pub fn provider_models_are_fresh(provider: &str) -> bool {
     with_provider_models_cache(|connection| {
         let Ok(updated_at) = connection.query_row(
-            "select updated_at from provider_model_refresh where provider = ?1",
-            params![cache_key(provider)],
+            "select updated_at from provider_model_refresh where provider = ?1
+             and not exists (select 1 from provider_models
+                             where provider = ?1 and cache_version < ?2)",
+            params![cache_key(provider), PROVIDER_MODEL_CACHE_VERSION],
             |row| row.get::<_, i64>(0),
         ) else {
             return false;
@@ -809,8 +806,6 @@ struct OpenAiModel {
     /// other gateways does not fail the whole listing.
     #[serde(default)]
     aliases: Option<Vec<String>>,
-    #[serde(flatten)]
-    kimi_reasoning: kimi_capabilities::KimiReasoningMetadata,
 }
 
 impl OpenAiModel {

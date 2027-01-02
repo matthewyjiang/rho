@@ -6,15 +6,19 @@ use serde_json::{Map, Value};
 
 use super::{
     provider_table::IN_RUST, AuthMode, BrowserKeyLogin, CatalogConstruction, CatalogLookupMode,
-    CatalogReasoningPolicy, ModelIdCodec, OpenAiCompatibleApi, ProviderAuthKind,
+    CatalogReasoningPolicy, ModelIdCodec, OpenAiCompatibleApi, PriceSource, ProviderAuthKind,
     ProviderDescriptor, ProviderModelRefreshKind, ProviderModelSource, ProviderRuntime,
 };
 use crate::{
-    openai_compatible_dialect::OpenAiCompatibleDialect, reasoning::ReasoningLevel,
-    system_one::SystemOneLimits,
+    auth::account_token::AccountSignIn, openai_compatible_dialect::OpenAiCompatibleDialect,
+    reasoning::ReasoningLevel, system_one::SystemOneLimits,
 };
 
 const FILES: &[(&str, &str)] = &[
+    (
+        "kimi-code.star",
+        include_str!("../providers/kimi-code.star"),
+    ),
     ("minimax.star", include_str!("../providers/minimax.star")),
     ("moonshot.star", include_str!("../providers/moonshot.star")),
     (
@@ -57,7 +61,7 @@ pub fn key_page(provider: &str) -> Option<KeyPage> {
             url: page.as_deref()?,
             hint: hint.as_deref(),
         }),
-        Login::BrowserKey { .. } => None,
+        Login::BrowserKey { .. } | Login::Account { .. } => None,
     })
 }
 
@@ -146,6 +150,7 @@ struct Declared {
     url: String,
     /// Its name on models.dev.
     catalog: String,
+    prices: Option<Prices>,
     /// Starts every model id in a request, and is left out everywhere else.
     model_prefix: Option<String>,
     /// Model ids are `maker/model`, each part as models.dev names it.
@@ -153,6 +158,8 @@ struct Declared {
     models_by_maker: bool,
     default_model: Option<String>,
     logins: Vec<Login>,
+    /// The provider whose entry in `/login` also offers these.
+    login_entry: Option<String>,
     /// Without it, models.dev says which levels each model has.
     thinking: Option<ThinkingLevels>,
     effort: Option<Effort>,
@@ -163,6 +170,15 @@ struct Declared {
     /// Paths under `url` that read gzip request bodies.
     #[serde(default)]
     gzip: Vec<String>,
+}
+
+/// Where a subscription's prices come from, as [`PriceSource`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Prices {
+    catalog: String,
+    #[serde(default)]
+    prefix: String,
 }
 
 #[derive(Deserialize)]
@@ -199,6 +215,16 @@ enum Login {
         env: String,
         authorize: String,
         exchange: String,
+    },
+    /// An account to sign in to with a device code.
+    Account {
+        id: String,
+        env: String,
+        client_id: String,
+        /// Gives out the code.
+        device: String,
+        /// Gives out the tokens, and renews them.
+        token: String,
     },
 }
 
@@ -245,6 +271,29 @@ impl Declared {
                             exchange_url: exchange,
                         })),
                     },
+                }
+            }
+            Login::Account {
+                id: login_id,
+                env,
+                client_id,
+                device,
+                token,
+            } => {
+                let label = format!("{name} OAuth").leak();
+                AuthMode {
+                    id: login_id,
+                    login_label: label,
+                    auth_kind: ProviderAuthKind::Account(Box::leak(Box::new(AccountSignIn {
+                        name,
+                        id: login_id,
+                        env_var: env,
+                        account: format!("provider:{id}:tokens").leak(),
+                        missing_message: missing(&format!("{label} credentials"), login_id, env),
+                        client_id,
+                        device_url: device,
+                        token_url: token,
+                    }))),
                 }
             }
         });
@@ -295,6 +344,11 @@ impl Declared {
                 None => ModelIdCodec::Plain,
             },
             metadata_upstream: &self.catalog,
+            login_entry: self.login_entry.as_deref(),
+            prices: self.prices.as_ref().map(|prices| PriceSource {
+                catalog: &prices.catalog,
+                prefix: &prices.prefix,
+            }),
             catalog_lookup: CatalogLookupMode::Slug,
             bound_endpoint: None,
             openai_compatible_api,

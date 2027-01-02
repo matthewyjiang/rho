@@ -11,7 +11,6 @@ use crate::{
 
 use super::{
     aliases::{self, ListedModel},
-    kimi_capabilities,
     request_auth::ModelRequestAuth,
     OpenAiModel, OpenAiModelsResponse, ProviderModel, ProviderModelHealth, ProviderModelRecord,
 };
@@ -143,11 +142,6 @@ async fn fetch_with_mint(
         .into_iter()
         .filter(OpenAiModel::serves_tool_chat)
         .map(|model| {
-            let reasoning_capabilities = if descriptor.name == "kimi-code" {
-                kimi_capabilities::reasoning_capabilities(&model.kimi_reasoning)
-            } else {
-                ReasoningCapabilities::Unknown
-            };
             let model_id = descriptor.canonicalize_model_id(&model.id);
             ListedModel {
                 model: ProviderModel {
@@ -156,7 +150,7 @@ async fn fetch_with_mint(
                     display_name: model.display_name.unwrap_or_else(|| model_id.clone()),
                     model: model_id,
                     max_output_tokens: None,
-                    reasoning_capabilities,
+                    reasoning_capabilities: ReasoningCapabilities::Unknown,
                 },
                 aliases: model
                     .aliases

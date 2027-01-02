@@ -153,8 +153,7 @@ pub async fn prefetch_model_metadata(targets: impl IntoIterator<Item = (String, 
 /// Writes every complete models.dev row for every registered Rho provider.
 ///
 /// Cache keys stay provider-facing (`openai-codex` / model), not upstream. OpenRouter
-/// rows use the aggregator model ids (`anthropic/claude-…`). Kimi Code's `k3`
-/// alias is written beside the upstream `kimi-k3` id.
+/// rows use the aggregator model ids (`anthropic/claude-…`).
 ///
 /// models.dev slugs that interned custom hosts actually borrow (`catalog =
 /// "llmgateway"` or `catalog = "openrouter"`) are also written so those hosts
@@ -182,13 +181,6 @@ pub(super) fn hydrate_catalog_from_api(
             if let Some(row) = extract_complete_upstream_row(api, descriptor, &model_id) {
                 touched_providers.insert(descriptor.name.to_string());
                 entries.push((descriptor.name.to_string(), model_id, row));
-            }
-        }
-        // Provider-facing ids that are not catalog keys still need a cache row.
-        if descriptor.name == "kimi-code" {
-            if let Some(row) = extract_complete_upstream_row(api, descriptor, "k3") {
-                touched_providers.insert(descriptor.name.to_string());
-                entries.push((descriptor.name.to_string(), "k3".to_string(), row));
             }
         }
     }

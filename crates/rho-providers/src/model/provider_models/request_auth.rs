@@ -8,7 +8,7 @@ use crate::{
         meta_token::{ensure_fresh, env_api_key},
         ollama_device::OllamaDeviceKey,
     },
-    credentials::{load_kimi_tokens, load_meta_tokens, CredentialStore, KimiTokens},
+    credentials::{load_meta_tokens, CredentialStore},
     model::ModelError,
     provider::{self, ProviderAuthKind},
 };
@@ -45,30 +45,11 @@ pub(super) async fn load(
                 store,
             )?,
         )),
-        ProviderAuthKind::KimiOAuth { .. } => {
-            let env_var = mode
-                .auth_kind
-                .env_var()
-                .expect("Kimi OAuth must declare an environment variable");
-            let missing = || crate::model::registry::missing_credentials_error("kimi-code");
-            let mut tokens = match store.environment_variable(env_var) {
-                Some(access_token) if !access_token.trim().is_empty() => KimiTokens {
-                    access_token,
-                    refresh_token: None,
-                    expires_at_unix: None,
-                    scope: String::new(),
-                    token_type: "Bearer".into(),
-                    expires_in: None,
-                },
-                _ => load_kimi_tokens(store)?.ok_or_else(missing)?,
-            };
-            crate::auth::kimi_token::ensure_fresh(
-                client,
-                store,
-                &mut tokens,
-                crate::auth::kimi_oauth::TOKEN_URL,
-            )
-            .await?;
+        ProviderAuthKind::Account(sign_in) => {
+            let (_, mut tokens) = sign_in
+                .tokens(store)?
+                .ok_or(ModelError::MissingCredentials(sign_in.missing_message))?;
+            crate::auth::account_token::ensure_fresh(client, store, sign_in, &mut tokens).await?;
             Ok(ModelRequestAuth::Bearer(tokens.access_token))
         }
         ProviderAuthKind::MetaOAuth { .. } => {

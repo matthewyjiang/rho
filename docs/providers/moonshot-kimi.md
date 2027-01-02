@@ -26,14 +26,9 @@ Rho supports Moonshot's OpenAI-compatible Chat Completions API through two expli
 | API base | `https://api.kimi.com/coding/v1` |
 | Model list | Refreshable after authentication |
 
-Both providers send turns to `/chat/completions` and fetch models from `/models`. Their model lists can be updated through `/refresh-models` after authentication. Rho preserves account-specific context limits returned by the model-list API. For Kimi Code, account-specific reasoning choices replace general models.dev reasoning metadata when available.
+Both providers send requests to `/chat/completions` and fetch models from `/models`. Run `/refresh-models` after signing in to update the model list. Rho uses the context limits the `/models` API returns for your account.
 
-Although Moonshot and Kimi Code share an OpenAI-compatible transport, they use separate reasoning contracts:
-
-- Moonshot Kimi K3 requests use the top-level `reasoning_effort` field.
-- Kimi Code K3 requests use `thinking: { "type": "enabled", "effort": "<level>" }`. Turning reasoning off sends `thinking: { "type": "disabled" }` without an effort.
-
-Rho does not send Anthropic-style adaptive thinking or `output_config.effort` to either provider.
+Both send the reasoning level in the top-level `reasoning_effort` field. Available levels come from [models.dev](https://models.dev).
 
 ## Moonshot API key
 
@@ -72,7 +67,13 @@ Select a model after login:
 /model kimi-code/<model-id>
 ```
 
-For Kimi K3, Rho uses the authenticated `context_length` returned for the current account. If that field is unavailable, Rho uses a conservative 256K effective window while retaining the model's advertised 1M maximum. K3 reasoning choices come from the authenticated model list when available. Enabled requests carry the selected effort in Kimi Code's native `thinking` object. Turning reasoning off sends the native disabled mode, which Kimi documents as routing the request to K2.6.
+A model's context limit depends on your plan, so Rho fetches your model list before starting a session if its cached list is missing or older than a day. Until a list is fetched, Rho caps context at 256K.
+
+Reasoning can only be turned off for models that list that option, such as K3. According to [Kimi's documentation](https://www.kimi.com/code/docs/en/kimi-code/models.html), K2.8 Preview answers in its place when reasoning is off.
+
+Because Kimi Code is a subscription, `/spend` estimates usage using the matching model's price on Moonshot's API rather than what you are billed. Models not offered on Moonshot's API show no price.
+
+Sending `reasoning_effort` follows Kimi's documentation and has not yet been tested against a live Kimi Code account.
 
 For automation after a prior login or with `KIMI_ACCESS_TOKEN`:
 

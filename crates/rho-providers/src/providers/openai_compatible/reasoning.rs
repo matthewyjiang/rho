@@ -3,7 +3,7 @@ use crate::{
         models_dev::ReasoningControl, ModelMetadata, ReasoningCapabilities, ReasoningLevelSet,
         ReasoningRequestSource,
     },
-    protocol::openai_chat::{HiddenReasoningRisk, OpenAiReasoning, OpenAiThinking},
+    protocol::openai_chat::{HiddenReasoningRisk, OpenAiReasoning},
     provider::{DeclaredThinking, Effort, EffortField, ThinkingLevels, UnknownEffortPolicy},
     reasoning::ReasoningLevel,
 };
@@ -19,7 +19,6 @@ mod catalog_tests;
 pub(super) struct ReasoningDecision {
     pub(super) reasoning: Option<OpenAiReasoning>,
     pub(super) reasoning_effort: Option<String>,
-    pub(super) thinking: Option<OpenAiThinking>,
     /// What a provider file adds for the level.
     pub(super) declared: Option<&'static Map<String, Value>>,
     pub(super) hidden_reasoning_risk: HiddenReasoningRisk,
@@ -30,7 +29,6 @@ impl Default for ReasoningDecision {
         Self {
             reasoning: None,
             reasoning_effort: None,
-            thinking: None,
             declared: None,
             hidden_reasoning_risk: HiddenReasoningRisk::Unlikely,
         }
@@ -55,7 +53,6 @@ pub(super) enum DialectReasoning {
         profile: EffortProfile,
         config: &'static Effort,
     },
-    KimiCode(KimiReasoningProfile),
 }
 
 impl DialectReasoning {
@@ -93,13 +90,10 @@ impl DialectReasoning {
             | OpenAiCompatibleDialect::Mistral => {
                 Self::Standard(standard_effort_profile(provider, metadata()))
             }
-            OpenAiCompatibleDialect::KimiCode => Self::KimiCode(KimiReasoningProfile::new(
-                crate::model::models_dev::current_reasoning_capabilities(provider, model),
-            )),
         }
     }
 
-    pub(super) fn resolve(&self, model: &str, reasoning: ReasoningLevel) -> ReasoningDecision {
+    pub(super) fn resolve(&self, reasoning: ReasoningLevel) -> ReasoningDecision {
         match self {
             Self::Standard(profile) => {
                 let resolved = profile.resolve(reasoning);
@@ -137,9 +131,10 @@ impl DialectReasoning {
                 }
             }
             Self::Effort { profile, config } => {
+                let off_as_none = config.off_as_none || profile.lists_none();
                 let level = profile
                     .effective(reasoning)
-                    .filter(|level| *level != ReasoningLevel::Off || config.off_as_none);
+                    .filter(|level| *level != ReasoningLevel::Off || off_as_none);
                 ReasoningDecision {
                     reasoning_effort: level.map(|level| effort_or_none(level).to_string()),
                     hidden_reasoning_risk: match level {
@@ -149,7 +144,6 @@ impl DialectReasoning {
                     ..Default::default()
                 }
             }
-            Self::KimiCode(profile) => kimi_code_reasoning_decision(profile, model, reasoning),
         }
     }
 }
@@ -277,6 +271,13 @@ impl EffortProfile {
         }
     }
 
+    /// Whether models.dev lists `none` among the model's levels.
+    fn lists_none(&self) -> bool {
+        self.control == ReasoningControl::Effort
+            && matches!(&self.capabilities, ReasoningCapabilities::Levels(levels)
+                if levels.levels().contains(&ReasoningLevel::Off))
+    }
+
     fn effective(&self, requested: ReasoningLevel) -> Option<ReasoningLevel> {
         match &self.capabilities {
             ReasoningCapabilities::NotConfigurable => None,
@@ -292,67 +293,6 @@ impl EffortProfile {
     }
 }
 
-pub(super) struct KimiReasoningProfile {
-    capabilities: ReasoningCapabilities,
-}
-
-impl KimiReasoningProfile {
-    pub(super) fn new(capabilities: ReasoningCapabilities) -> Self {
-        Self { capabilities }
-    }
-
-    fn effective(&self, requested: ReasoningLevel) -> Option<ReasoningLevel> {
-        match &self.capabilities {
-            ReasoningCapabilities::NotConfigurable => None,
-            ReasoningCapabilities::Unknown => Some(requested),
-            ReasoningCapabilities::Levels(_) => self
-                .capabilities
-                .resolve(requested, ReasoningRequestSource::PersistedOrDefault)
-                .effective(),
-        }
-    }
-}
-
-fn kimi_code_reasoning_decision(
-    profile: &KimiReasoningProfile,
-    model: &str,
-    reasoning: ReasoningLevel,
-) -> ReasoningDecision {
-    if model != "k3" {
-        return Default::default();
-    }
-    let Some(reasoning) = profile.effective(reasoning) else {
-        return Default::default();
-    };
-    ReasoningDecision {
-        hidden_reasoning_risk: if reasoning == ReasoningLevel::Off {
-            HiddenReasoningRisk::Unlikely
-        } else {
-            HiddenReasoningRisk::Possible
-        },
-        thinking: Some(match reasoning {
-            ReasoningLevel::Off => OpenAiThinking {
-                kind: "disabled",
-                effort: None,
-            },
-            ReasoningLevel::Minimal => enabled_thinking("minimal"),
-            ReasoningLevel::Low => enabled_thinking("low"),
-            ReasoningLevel::Medium => enabled_thinking("medium"),
-            ReasoningLevel::High => enabled_thinking("high"),
-            ReasoningLevel::Xhigh => enabled_thinking("xhigh"),
-            ReasoningLevel::Max => enabled_thinking("max"),
-        }),
-        ..Default::default()
-    }
-}
-
 fn effort_or_none(reasoning: ReasoningLevel) -> &'static str {
     reasoning.effort().unwrap_or("none")
-}
-
-fn enabled_thinking(effort: &str) -> OpenAiThinking {
-    OpenAiThinking {
-        kind: "enabled",
-        effort: Some(effort.to_string()),
-    }
 }

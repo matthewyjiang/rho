@@ -16,15 +16,15 @@ use rho_sessions::credential_store::renewals::usage_renewal;
 
 use {
     rho_providers::auth::{
-        kimi_oauth::{refresh_kimi_tokens, KimiOAuthError},
+        account_login::AccountError,
+        account_token::{AccountSignIn, AccountTokenSource},
         xai_token::refresh_xai_tokens,
     },
     rho_providers::credentials::{
-        load_codex_tokens, load_kimi_tokens, load_provider_api_key, load_xai_tokens,
-        save_refreshed_kimi_tokens, save_refreshed_xai_tokens, CodexTokens, CredentialStore,
-        KimiTokens, XaiTokens,
+        load_codex_tokens, load_provider_api_key, load_xai_tokens, save_refreshed_xai_tokens,
+        AccountTokens, CodexTokens, CredentialStore, XaiTokens,
     },
-    rho_providers::provider::{KIMI_TOKENS_ACCOUNT, XAI_TOKENS_ACCOUNT},
+    rho_providers::provider::XAI_TOKENS_ACCOUNT,
     rho_providers::providers::openai::auth::{refresh_codex_token, CodexAuthSource},
 };
 
@@ -415,29 +415,13 @@ impl UsageProvider for CodexUsage {
 struct KimiUsage;
 
 impl KimiUsage {
-    fn configured_tokens_from(
-        store: &dyn CredentialStore,
-        env_access_token: Option<String>,
-    ) -> ConfiguredTokens<KimiTokens, TokenAuthSource> {
-        if let Some(access_token) = env_access_token.filter(|token| !token.trim().is_empty()) {
-            return Ok(Some((
-                KimiTokens {
-                    access_token,
-                    refresh_token: None,
-                    expires_at_unix: None,
-                    scope: String::new(),
-                    token_type: "Bearer".into(),
-                    expires_in: None,
-                },
-                TokenAuthSource::Env,
-            )));
-        }
-        Ok(load_kimi_tokens(store)?.map(|tokens| (tokens, TokenAuthSource::Store)))
+    fn sign_in() -> &'static AccountSignIn {
+        AccountSignIn::find("kimi-oauth").expect("Kimi Code is built in")
     }
 }
 
 impl UsageProvider for KimiUsage {
-    type Tokens = KimiTokens;
+    type Tokens = AccountTokens;
     type Payload = KimiUsagePayload;
 
     const PROVIDER: &'static str = "Kimi Code";
@@ -446,11 +430,20 @@ impl UsageProvider for KimiUsage {
 
     fn configured_tokens(
         store: &dyn CredentialStore,
-    ) -> ConfiguredTokens<KimiTokens, TokenAuthSource> {
-        Self::configured_tokens_from(store, store.environment_variable("KIMI_ACCESS_TOKEN"))
+    ) -> ConfiguredTokens<AccountTokens, TokenAuthSource> {
+        Ok(Self::sign_in().tokens(store)?.map(|(source, tokens)| {
+            let source = match source {
+                AccountTokenSource::Env => TokenAuthSource::Env,
+                AccountTokenSource::Store => TokenAuthSource::Store,
+            };
+            (tokens, source)
+        }))
     }
 
-    fn authorize(request: reqwest::RequestBuilder, tokens: &KimiTokens) -> reqwest::RequestBuilder {
+    fn authorize(
+        request: reqwest::RequestBuilder,
+        tokens: &AccountTokens,
+    ) -> reqwest::RequestBuilder {
         request
             .bearer_auth(&tokens.access_token)
             .header(reqwest::header::ACCEPT, "application/json")
@@ -459,17 +452,18 @@ impl UsageProvider for KimiUsage {
     fn refresh<'a>(
         client: &'a reqwest::Client,
         store: &'a dyn CredentialStore,
-        tokens: &'a KimiTokens,
+        tokens: &'a AccountTokens,
         source: TokenAuthSource,
-    ) -> RefreshFuture<'a, KimiTokens> {
+    ) -> RefreshFuture<'a, AccountTokens> {
         Box::pin(async move {
             if source != TokenAuthSource::Store {
                 return Ok(None);
             }
-            let (gate, pinned) = store.renewal_gate(KIMI_TOKENS_ACCOUNT)?;
+            let (gate, pinned) = store.renewal_gate(Self::sign_in().account())?;
             let _guard = usage_renewal(gate).await?;
             let store = pinned.as_deref().unwrap_or(store);
-            let Some(current) = fresh_tokens::<KimiTokens>(store, KIMI_TOKENS_ACCOUNT)? else {
+            let Some(current) = fresh_tokens::<AccountTokens>(store, Self::sign_in().account())?
+            else {
                 return Ok(None);
             };
             if &current != tokens
@@ -482,21 +476,18 @@ impl UsageProvider for KimiUsage {
             let Some(refresh_token) = current.refresh_token.as_deref() else {
                 return Ok(None);
             };
-            let refreshed = refresh_kimi_tokens(client, refresh_token)
-                .await
-                .map_err(|error| UsageLimitsError::Refresh {
-                    provider: Self::PROVIDER,
-                    detail: match error {
-                        KimiOAuthError::Timeout => {
-                            "timed out renewing Kimi credentials; try again".into()
-                        }
-                        KimiOAuthError::Request(_)
-                        | KimiOAuthError::Unauthorized(_)
-                        | KimiOAuthError::Device(_)
-                        | KimiOAuthError::InvalidToken(_) => error.to_string(),
-                    },
-                })?;
-            save_refreshed_kimi_tokens(store, &current, &refreshed)?;
+            let refreshed =
+                Self::sign_in()
+                    .renew(client, refresh_token)
+                    .await
+                    .map_err(|error| UsageLimitsError::Refresh {
+                        provider: Self::PROVIDER,
+                        detail: match error {
+                            AccountError::Timeout => "timed out; try again".into(),
+                            error => error.to_string(),
+                        },
+                    })?;
+            Self::sign_in().save_renewed(store, &current, &refreshed)?;
             Ok(Some(refreshed))
         })
     }

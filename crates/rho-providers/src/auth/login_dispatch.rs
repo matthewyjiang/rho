@@ -2,11 +2,13 @@ use std::{future::Future, pin::Pin};
 
 use crate::{
     auth::{
-        browser, browser_key, codex_oauth, github_copilot_device, kimi_oauth, meta_oauth,
-        ollama_device, xai_oauth,
+        account_login::{self, AccountError},
+        account_token::AccountSignIn,
+        browser, browser_key, codex_oauth, github_copilot_device, meta_oauth, ollama_device,
+        xai_oauth,
     },
     credentials::{
-        self, CodexTokens, CredentialResult, CredentialStore, GitHubCopilotTokens, KimiTokens,
+        self, AccountTokens, CodexTokens, CredentialResult, CredentialStore, GitHubCopilotTokens,
         MetaTokens, XaiTokens,
     },
     provider::{self, AuthMode, BrowserKeyLogin, ProviderAuthKind, ResolvedProviderProfile},
@@ -128,7 +130,7 @@ impl CompletedAuthentication {
             LoginCredentials::GithubCopilot(tokens) => {
                 credentials::save_github_copilot_tokens(store, &tokens)
             }
-            LoginCredentials::Kimi(tokens) => credentials::save_kimi_tokens(store, &tokens),
+            LoginCredentials::Account(sign_in, tokens) => sign_in.save(store, &tokens),
             LoginCredentials::Meta(tokens) => credentials::save_meta_tokens(store, &tokens),
             LoginCredentials::BrowserKey { account, key } => store.set_secret(account, &key),
             LoginCredentials::Xai(tokens) => credentials::save_xai_tokens(store, &tokens),
@@ -145,7 +147,7 @@ impl std::fmt::Debug for CompletedAuthentication {
 enum LoginCredentials {
     Codex(CodexTokens),
     GithubCopilot(GitHubCopilotTokens),
-    Kimi(KimiTokens),
+    Account(&'static AccountSignIn, AccountTokens),
     Meta(MetaTokens),
     BrowserKey { account: &'static str, key: String },
     Xai(XaiTokens),
@@ -169,8 +171,8 @@ impl ProviderAuthentication {
             ProviderAuthKind::GithubCopilotDevice { .. } => AuthenticationMethod::Interactive {
                 provider_label: "GitHub Copilot",
             },
-            ProviderAuthKind::KimiOAuth { .. } => AuthenticationMethod::Interactive {
-                provider_label: "Kimi",
+            ProviderAuthKind::Account(sign_in) => AuthenticationMethod::Interactive {
+                provider_label: sign_in.name,
             },
             ProviderAuthKind::MetaOAuth { .. } => AuthenticationMethod::Interactive {
                 provider_label: "Meta",
@@ -196,7 +198,7 @@ impl ProviderAuthentication {
                 profile.auth_kind(),
                 ProviderAuthKind::CodexOAuth { .. }
                     | ProviderAuthKind::GithubCopilotDevice { .. }
-                    | ProviderAuthKind::KimiOAuth { .. }
+                    | ProviderAuthKind::Account(_)
                     | ProviderAuthKind::MetaOAuth { .. }
                     | ProviderAuthKind::XaiOAuth { .. }
                     | ProviderAuthKind::OllamaDeviceKey { .. }
@@ -205,7 +207,8 @@ impl ProviderAuthentication {
     }
 
     /// Headless sessions prefer device-code when the provider actually has both
-    /// grants. GitHub, Kimi, and Ollama are always their device/URL flow;
+    /// grants. GitHub, Ollama and [`ProviderAuthKind::Account`] are always their
+    /// device/URL flow;
     /// a [`ProviderAuthKind::BrowserKey`] is always the browser grant.
     pub fn preferred_mode(
         provider_or_auth: &str,
@@ -246,7 +249,7 @@ impl ProviderAuthentication {
             }
             ProviderAuthKind::CodexOAuth { .. } => start_codex(mode).await?,
             ProviderAuthKind::GithubCopilotDevice { .. } => start_github_copilot().await?,
-            ProviderAuthKind::KimiOAuth { .. } => start_kimi().await?,
+            ProviderAuthKind::Account(sign_in) => start_account(sign_in).await?,
             ProviderAuthKind::MetaOAuth { .. } => start_meta().await?,
             ProviderAuthKind::XaiOAuth { .. } => start_xai(mode).await?,
             ProviderAuthKind::OllamaDeviceKey { .. } => start_ollama_device(store).await?,
@@ -491,24 +494,26 @@ async fn start_github_copilot() -> Result<StartedLogin, AuthenticationError> {
     })
 }
 
-async fn start_kimi() -> Result<StartedLogin, AuthenticationError> {
-    let login = kimi_oauth::start_kimi_device_login()
-        .await
-        .map_err(flow_error)?;
+async fn start_account(
+    sign_in: &'static AccountSignIn,
+) -> Result<StartedLogin, AuthenticationError> {
+    let failed =
+        |error: AccountError| AuthenticationError::Flow(format!("{} {error}", sign_in.name));
+    let login = account_login::start(sign_in).await.map_err(failed)?;
     Ok(StartedLogin {
-        provider_label: "Kimi",
+        provider_label: sign_in.name,
         prompt: device_prompt(
             login.verification_uri.clone(),
             login.user_code.clone(),
             login.verification_uri_complete.clone(),
         ),
         completion: InteractiveLoginCompletion::Confirm(Box::pin(async move {
-            kimi_oauth::complete_kimi_device_login(login)
+            let tokens = account_login::complete(sign_in, login)
                 .await
-                .map(|tokens| CompletedAuthentication {
-                    credentials: LoginCredentials::Kimi(tokens),
-                })
-                .map_err(flow_error)
+                .map_err(failed)?;
+            Ok(CompletedAuthentication {
+                credentials: LoginCredentials::Account(sign_in, tokens),
+            })
         })),
     })
 }

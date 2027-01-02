@@ -94,8 +94,9 @@ pub struct GitHubCopilotTokens {
     pub copilot_models_endpoint: Option<String>,
 }
 
+/// The tokens of a [`ProviderAuthKind::Account`].
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
-pub struct KimiTokens {
+pub struct AccountTokens {
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub expires_at_unix: Option<i64>,
@@ -151,7 +152,7 @@ redacted_token_debug!(
     copilot_chat_endpoint,
     copilot_models_endpoint,
 );
-redacted_token_debug!(KimiTokens, expires_at_unix);
+redacted_token_debug!(AccountTokens, expires_at_unix);
 redacted_token_debug!(MetaTokens, api_key_expires_at_unix);
 redacted_token_debug!(XaiTokens, expires_at_unix);
 
@@ -424,7 +425,7 @@ impl RefreshableTokens for GitHubCopilotTokens {
     }
 }
 
-impl RefreshableTokens for KimiTokens {
+impl RefreshableTokens for AccountTokens {
     fn sign_in(&self) -> &str {
         self.refresh_token.as_deref().unwrap_or(&self.access_token)
     }
@@ -475,7 +476,7 @@ pub(crate) fn save_refreshed_tokens<T: RefreshableTokens>(
 ///
 /// The error reaches screens and logs, so it names the place of the damage
 /// instead of the parser's message and holds nothing that was stored.
-fn load_sign_in<T: serde::de::DeserializeOwned>(
+pub(crate) fn load_sign_in<T: serde::de::DeserializeOwned>(
     store: &dyn CredentialStore,
     account: &str,
     name: &str,
@@ -507,35 +508,15 @@ pub fn save_codex_tokens(
     store.set_secret(CODEX_TOKENS_ACCOUNT, &secret)
 }
 
-pub fn load_kimi_tokens(store: &dyn CredentialStore) -> CredentialResult<Option<KimiTokens>> {
-    load_sign_in(
-        store,
-        crate::provider::KIMI_TOKENS_ACCOUNT,
-        "Kimi",
-        "kimi-code",
-    )
-}
-
-/// Persist an OAuth rotation only if the sign-in it refreshed is still current.
-/// A logout or a replacement login wins over a late refresh.
-pub fn save_refreshed_kimi_tokens(
+pub(crate) fn save_sign_in<T: Serialize>(
     store: &dyn CredentialStore,
-    previous: &KimiTokens,
-    refreshed: &KimiTokens,
+    account: &str,
+    tokens: &T,
 ) -> CredentialResult<()> {
-    save_refreshed_tokens(
-        store,
-        crate::provider::KIMI_TOKENS_ACCOUNT,
-        previous,
-        refreshed,
-    )
-}
-
-pub fn save_kimi_tokens(store: &dyn CredentialStore, tokens: &KimiTokens) -> CredentialResult<()> {
     let secret = serde_json::to_string(tokens)
         .map_err(|err| CredentialError::InvalidData(format!("could not encode tokens: {err}")))?;
     let _fence = refresh_fence();
-    store.set_secret(crate::provider::KIMI_TOKENS_ACCOUNT, &secret)
+    store.set_secret(account, &secret)
 }
 
 pub fn load_meta_tokens(store: &dyn CredentialStore) -> CredentialResult<Option<MetaTokens>> {
@@ -744,13 +725,15 @@ fn auth_mode_has_credentials(
                     .as_deref()
                     .is_some_and(credential_value_is_usable)
         })),
-        ProviderAuthKind::KimiOAuth { .. } => Ok(load_kimi_tokens(store)?.is_some_and(|tokens| {
-            credential_value_is_usable(&tokens.access_token)
-                || tokens
-                    .refresh_token
-                    .as_deref()
-                    .is_some_and(credential_value_is_usable)
-        })),
+        ProviderAuthKind::Account(sign_in) => {
+            Ok(sign_in.saved_tokens(store)?.is_some_and(|tokens| {
+                credential_value_is_usable(&tokens.access_token)
+                    || tokens
+                        .refresh_token
+                        .as_deref()
+                        .is_some_and(credential_value_is_usable)
+            }))
+        }
         ProviderAuthKind::MetaOAuth { .. } => Ok(load_meta_tokens(store)?.is_some_and(|tokens| {
             credential_value_is_usable(&tokens.api_key)
                 || credential_value_is_usable(&tokens.identity_token)
