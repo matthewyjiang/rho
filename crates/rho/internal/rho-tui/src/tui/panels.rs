@@ -48,6 +48,8 @@ impl<A: Copy> Row<A> {
 
     fn label(&self) -> String {
         let names = self.keys.iter().map(|(code, _)| match code {
+            // crossterm says "Return" on macOS; every other hint says "Enter".
+            KeyCode::Enter => "Enter".into(),
             KeyCode::Up => "↑".into(),
             KeyCode::Down => "↓".into(),
             KeyCode::Left => "←".into(),
