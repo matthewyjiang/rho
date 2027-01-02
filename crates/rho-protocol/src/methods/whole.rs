@@ -4,18 +4,6 @@
 
 use super::*;
 
-/// [`CONFIG_SCHEMA`] as the daemon answers it, which
-/// [`crate::Client::request`] decodes whole: [`ConfigSchemaAnswer`], where
-/// [`ConfigSchemaMethod`] reads its [`ConfigSchema`] alone. The schema
-/// publishes the method once, under [`ConfigSchemaMethod`].
-pub struct ConfigSchemaAnswered;
-
-impl Method for ConfigSchemaAnswered {
-    const NAME: &'static str = CONFIG_SCHEMA;
-    type Params = ConfigSchemaParams;
-    type Result = ConfigSchemaAnswer;
-}
-
 /// [`SESSION_PROMPT`] as the daemon reads it, which
 /// [`crate::Client::request`] sends whole: [`SessionPromptQuery`], where
 /// [`SessionPrompt`] sends its [`SessionPromptParams`] alone. The schema

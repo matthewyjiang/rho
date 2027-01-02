@@ -77,6 +77,12 @@ pub struct SettingSpec {
     /// daemon that predates it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// Whether rho chooses the value while the setting is unset, which a
+    /// client shows as automatic. While that value is not one number, such
+    /// as one that follows the model's context window, the setting has no
+    /// [`SettingEntry::value`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
 }
 
 /// The values a setting takes.
@@ -97,6 +103,11 @@ pub enum SettingKind {
         max: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unit: Option<IntegerUnit>,
+        /// Whether it caps something and also takes
+        /// [`SettingValue::UNLIMITED`], as [`SettingValue::Text`], for no
+        /// cap.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unlimited: bool,
     },
     Text,
     /// A model on one of `runtimes`.
@@ -169,8 +180,8 @@ pub enum Applies {
 }
 
 /// A setting's value; which variant a setting takes follows its
-/// [`SettingKind`]: a choice is [`Self::Text`]. A setting
-/// [`ConfigSchemaAnswer::unlimited`] names takes a whole number, or
+/// [`SettingKind`]: a choice is [`Self::Text`]. An
+/// `unlimited` [`SettingKind::Integer`] takes a whole number, or
 /// [`Self::UNLIMITED`] as [`Self::Text`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
@@ -183,7 +194,7 @@ pub enum SettingValue {
 
 impl SettingValue {
     /// The text that turns off the cap a [`SettingKind::Integer`] setting
-    /// sets, in the settings [`ConfigSchemaAnswer::unlimited`] names.
+    /// sets, when it is `unlimited`.
     pub const UNLIMITED: &'static str = "unlimited";
 }
 
@@ -350,50 +361,6 @@ pub struct ConfigSchema {
     /// as provider profiles. A hand edit changes them, and
     /// [`super::CONFIG_TABLE_SET`] those it names in [`super::ConfigTable`].
     pub file_only: Vec<FileOnlyTable>,
-}
-
-/// What a [`CONFIG_SCHEMA`] answer carries: [`ConfigSchema`], flat, and
-/// what that struct cannot take in a protocol minor. A client that reads
-/// only [`ConfigSchema`] ignores the rest; one that reads this type asks
-/// with [`super::ConfigSchemaAnswered`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and automatic: bool to SettingSpec, and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
-///
-/// `SettingKind::Integer`, `SettingSpec` and `ConfigSchema` have only
-/// public fields and none is `#[non_exhaustive]`, so a field is a major
-/// change, and a client shows no control for a kind it does not know. Until
-/// then the schema publishes [`CONFIG_SCHEMA`]'s result as this type.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct ConfigSchemaAnswer {
-    #[serde(flatten)]
-    pub schema: ConfigSchema,
-    /// The [`SettingKind::Integer`] settings that cap something and also
-    /// take [`SettingValue::UNLIMITED`], as [`SettingValue::Text`], for no
-    /// cap. A daemon that predates it names none, and its settings take
-    /// only numbers.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unlimited: Vec<SettingKey>,
-    /// The settings rho chooses a value for while they are unset, which a
-    /// client shows as automatic. While that value is not one number, such as
-    /// one that follows the model's context window, the setting has no
-    /// [`SettingEntry::value`]. A daemon that predates it names none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub automatic: Vec<SettingKey>,
-}
-
-impl ConfigSchemaAnswer {
-    /// `schema`, whose settings `unlimited` also take no cap, and none of
-    /// whose settings is [`Self::automatic`].
-    pub fn new(schema: ConfigSchema, unlimited: Vec<SettingKey>) -> Self {
-        Self {
-            schema,
-            unlimited,
-            automatic: Vec::new(),
-        }
-    }
 }
 
 /// A settings page; [`SettingSpec::category`] names its `id`.

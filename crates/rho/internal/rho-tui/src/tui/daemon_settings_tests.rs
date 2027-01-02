@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     Applies, ClaudeCliModel, ConfigCategory, ConfigChangedParams, ConfigError, ConfigNamespace,
-    ConfigRevision, ConfigSchema, ConfigSchemaAnswer, IntegerUnit, ModelChoice, ModelList,
-    ModelRef, ModelRuntime, ModelSelection, SettingChoice, SettingEntry, SettingKey, SettingKind,
-    SettingSpec, SettingValue, ValueSource,
+    ConfigRevision, ConfigSchema, IntegerUnit, ModelChoice, ModelList, ModelRef, ModelRuntime,
+    ModelSelection, SettingChoice, SettingEntry, SettingKey, SettingKind, SettingSpec,
+    SettingValue, ValueSource,
 };
 
 use super::{Applied, DaemonSettings, ListedModels, NamespaceValues, SettingsNamespace};
@@ -25,6 +25,7 @@ fn spec(key: &str, label: &str, kind: SettingKind, applies: Applies) -> SettingS
         overridable_per_project: false,
         per_machine: false,
         read_only: false,
+        automatic: false,
     }
 }
 
@@ -116,6 +117,7 @@ pub(in crate::tui) fn settings() -> DaemonSettings {
                 min: 1,
                 max: Some(100),
                 unit: Some(IntegerUnit::Percent),
+                unlimited: false,
             },
             Applies::NextTurn,
         )
@@ -217,7 +219,7 @@ pub(in crate::tui) fn settings() -> DaemonSettings {
         Vec::new(),
     );
     DaemonSettings::new(
-        ConfigSchemaAnswer::new(schema, Vec::new()),
+        schema,
         vec![zen],
         agent,
         tui,
@@ -379,7 +381,7 @@ fn empty_help_omits_leading_separators_and_blank_detail() {
         }],
     );
     let settings = DaemonSettings::new(
-        ConfigSchemaAnswer::new(schema, Vec::new()),
+        schema,
         Vec::new(),
         agent,
         values("t1", Vec::new(), Vec::new()),

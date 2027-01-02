@@ -41,8 +41,8 @@ use std::{
 
 use rho_protocol::{
     ConfigError as WireError, ConfigGetParams, ConfigGetResponse, ConfigLayer, ConfigNamespace,
-    ConfigRegisterParams, ConfigRegisterResponse, ConfigRevision, ConfigSchemaAnswer,
-    ConfigSetParams, ConfigSetResponse, ConfigWatch, ErrorCode, RpcError, SettingKey,
+    ConfigRegisterParams, ConfigRegisterResponse, ConfigRevision, ConfigSchema, ConfigSetParams,
+    ConfigSetResponse, ConfigWatch, ErrorCode, RpcError, SettingKey,
 };
 use tokio::sync::watch;
 
@@ -62,7 +62,7 @@ use rho_sessions::{
 /// The daemon's settings, shared by its requests and its sessions.
 pub(super) struct ConfigStore {
     agent_path: PathBuf,
-    schema: ConfigSchemaAnswer,
+    schema: ConfigSchema,
     /// Serializes reads and writes of `config.toml`.
     agent: tokio::sync::Mutex<AgentFile>,
     /// What `config.toml` held at the last read, once that is published;
@@ -199,7 +199,7 @@ impl ConfigStore {
         &self.agent_path
     }
 
-    pub(super) fn schema(&self) -> ConfigSchemaAnswer {
+    pub(super) fn schema(&self) -> ConfigSchema {
         self.schema.clone()
     }
 

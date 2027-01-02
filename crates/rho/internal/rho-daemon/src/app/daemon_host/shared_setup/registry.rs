@@ -189,7 +189,7 @@ pub(super) async fn read(
     let mut values = BTreeMap::<SettingKey, SharedValue>::new();
     let mut excluded = BTreeSet::new();
     let mut unresolved = BTreeSet::new();
-    for spec in store.schema().schema.settings {
+    for spec in store.schema().settings {
         if spec.per_machine || spec.read_only {
             excluded.insert(spec.key);
             continue;
@@ -284,7 +284,7 @@ impl Snapshot {
             RpcError::new(ErrorCode::InvalidParams, "invalid shared settings group")
                 .with_data(serde_json::json!(invalid(reason)))
         };
-        let schema = agent_schema().schema;
+        let schema = agent_schema();
         let keys: BTreeSet<_> = schema
             .settings
             .into_iter()

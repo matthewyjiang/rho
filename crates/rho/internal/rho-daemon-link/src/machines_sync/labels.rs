@@ -3,7 +3,7 @@
 
 use rho_protocol::{
     methods::{SharedClassifier, SharedEffect, SharedValue},
-    ConfigSchemaAnswer, ModelSelection, SettingChange, SettingKey, SettingSpec, SettingValue,
+    ConfigSchema, ModelSelection, SettingChange, SettingKey, SettingSpec, SettingValue,
 };
 
 use rho_other_agents::control_chars::{escape_controls, LineBreaks};
@@ -34,15 +34,12 @@ pub(super) fn plain(text: &str) -> String {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Labels {
     settings: Vec<SettingSpec>,
-    /// [`ConfigSchemaAnswer::automatic`].
-    automatic: Vec<SettingKey>,
 }
 
 impl Labels {
-    pub(super) fn new(answer: ConfigSchemaAnswer) -> Self {
+    pub(super) fn new(schema: ConfigSchema) -> Self {
         Self {
-            settings: answer.schema.settings,
-            automatic: answer.automatic,
+            settings: schema.settings,
         }
     }
 
@@ -79,7 +76,9 @@ impl Labels {
     ) -> Option<SettingValue> {
         match change {
             SettingChange::Set { value, .. } => Some(value.clone()),
-            SettingChange::Reset { key } if self.automatic.contains(key) => unset_value(key, value),
+            SettingChange::Reset { key } if self.spec(key).is_some_and(|spec| spec.automatic) => {
+                unset_value(key, value)
+            }
             SettingChange::Reset { key } => self.spec(key)?.default.clone(),
         }
     }
@@ -202,7 +201,6 @@ impl Labels {
             (Some(spec), _) => plain(&setting_value_text(
                 spec,
                 self.effect(value, change).as_ref(),
-                &self.automatic,
                 /*models*/ &[],
             )),
             (None, SettingChange::Reset { .. }) => "not set".to_owned(),

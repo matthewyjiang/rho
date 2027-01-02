@@ -28,8 +28,7 @@ pub(crate) struct SettingsFilter<'a> {
 /// returns its sanitized load errors instead.
 pub(crate) fn render_file(path: &Path, filter: SettingsFilter<'_>) -> Result<String, String> {
     let SettingsFilter { category, query } = filter;
-    let answer = agent_schema();
-    let schema = &answer.schema;
+    let schema = agent_schema();
 
     let category_id = match category {
         Some(raw) => Some(resolve_category(&schema.categories, raw)?),
@@ -87,13 +86,12 @@ pub(crate) fn render_file(path: &Path, filter: SettingsFilter<'_>) -> Result<Str
                     .iter()
                     .filter(|spec| spec.category == cat.id)
                     .map(|spec| {
-                        let is_automatic = answer.automatic.contains(&spec.key);
                         let entry = values.get(&spec.key);
                         if entry.is_some_and(|entry| entry.source == ValueSource::Global) {
                             set_in_file.push(spec.key.as_str());
                         }
                         let value = entry.and_then(|entry| entry.value.as_ref());
-                        (spec.key.as_str(), display_value(value, is_automatic))
+                        (spec.key.as_str(), display_value(value, spec.automatic))
                     })
                     .collect();
                 OverviewCategory {
@@ -129,8 +127,6 @@ pub(crate) fn render_file(path: &Path, filter: SettingsFilter<'_>) -> Result<Str
         .filter(|spec| category_id.is_none_or(|id| spec.category == id))
         .filter(|spec| query_lower.as_deref().is_none_or(|q| matches_spec(spec, q)))
         .map(|spec| {
-            let is_unlimited = answer.unlimited.contains(&spec.key);
-            let is_automatic = answer.automatic.contains(&spec.key);
             let entry = values.get(&spec.key);
             let value = entry.and_then(|entry| entry.value.as_ref());
             let source = entry.map_or(ValueSource::Default, |entry| entry.source);
@@ -140,9 +136,9 @@ pub(crate) fn render_file(path: &Path, filter: SettingsFilter<'_>) -> Result<Str
                 section: spec.section.as_deref(),
                 label: &spec.label,
                 help: &spec.help,
-                allowed: AllowedValues::from_kind(&spec.kind, is_unlimited),
-                default: display_value(spec.default.as_ref(), is_automatic),
-                value: display_value(value, is_automatic),
+                allowed: AllowedValues::from_kind(&spec.kind),
+                default: display_value(spec.default.as_ref(), spec.automatic),
+                value: display_value(value, spec.automatic),
                 source,
                 applies: spec.applies,
                 read_only: spec.read_only,
@@ -340,19 +336,24 @@ enum AllowedValues<'a> {
 }
 
 impl<'a> AllowedValues<'a> {
-    fn from_kind(kind: &'a SettingKind, unlimited: bool) -> Self {
+    fn from_kind(kind: &'a SettingKind) -> Self {
         match kind {
             SettingKind::Bool => Self::Primitive("bool"),
             SettingKind::Text => Self::Primitive("text"),
             SettingKind::Choice { choices } => {
                 Self::Choices(choices.iter().map(ChoiceEntry::from).collect())
             }
-            SettingKind::Integer { min, max, unit } => Self::Integer {
+            SettingKind::Integer {
+                min,
+                max,
+                unit,
+                unlimited,
+            } => Self::Integer {
                 kind: "integer",
                 min: *min,
                 max: *max,
                 unit: *unit,
-                unlimited,
+                unlimited: *unlimited,
             },
             SettingKind::Model { runtimes } => Self::Model {
                 kind: "model",

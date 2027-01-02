@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use rho_protocol::{
     methods::{
-        ConfigSchemaAnswered, MeshList, SharedFollow, SharedGet, SharedGetParams, SharedMoved,
+        ConfigSchemaMethod, MeshList, SharedFollow, SharedGet, SharedGetParams, SharedMoved,
         SharedOnlyHere, SharedSet, SharedStart, SharedStartParams, SharedStatus,
     },
     Client, ClientError, ConfigSchemaParams, ErrorCode, LinkState, MeshListParams,
@@ -109,7 +109,7 @@ impl View {
         );
         let (setup, schema, mesh) = tokio::join!(
             client.request::<SharedGet>(&get),
-            client.request::<ConfigSchemaAnswered>(&schema),
+            client.request::<ConfigSchemaMethod>(&schema),
             client.request::<MeshList>(&mesh),
         );
         let setup = setup?;

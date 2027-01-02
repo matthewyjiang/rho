@@ -468,6 +468,7 @@ fn spec(key: &str, kind: SettingKind, default: Option<SettingValue>) -> SettingS
         overridable_per_project: false,
         per_machine: false,
         read_only: false,
+        automatic: false,
     }
 }
 

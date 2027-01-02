@@ -826,9 +826,7 @@ impl ServiceCall {
             Self::ChooseStore(params) => {
                 answer::<AuthChooseStore, _>(|| service.choose_store(params))
             }
-            Self::ConfigSchema => {
-                answer::<ConfigSchemaAnswered, _>(|| service.answer_config_schema())
-            }
+            Self::ConfigSchema => answer::<ConfigSchemaMethod, _>(|| service.config_schema()),
             Self::RegisterConfig(params) => {
                 answer::<ConfigRegister, _>(|| service.register_config(params))
             }

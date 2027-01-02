@@ -92,6 +92,7 @@ async fn register_tui(client: &Client) {
                 overridable_per_project: false,
                 per_machine: false,
                 read_only: false,
+                automatic: false,
             }],
         })
         .await
