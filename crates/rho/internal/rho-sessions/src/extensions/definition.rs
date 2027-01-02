@@ -23,6 +23,8 @@ pub struct Definition {
     pub writes: Vec<String>,
     /// The Git hosts it connects. Such a file handles no commands.
     pub git_hosts: Vec<String>,
+    /// The variables their programs get from the login environment.
+    pub env: Vec<String>,
     pub(super) settings: Vec<rho_protocol::ExtensionSetting>,
 }
 
@@ -32,6 +34,7 @@ impl Definition {
             guard: functions(ast).any(|name| name == "guard_command"),
             ..Self::default()
         };
+        let mut names_variables = false;
         for (key, value) in fields(ast)? {
             match key {
                 "api" => definition.api = literal(value)?.into(),
@@ -39,7 +42,8 @@ impl Definition {
                 "version" => definition.version = literal(value)?.into(),
                 "description" => definition.description = literal(value)?.into(),
                 "settings" => definition.settings = super::settings::declarations(value)?,
-                "git_hosts" => definition.git_hosts = declared_hosts(ast)?,
+                "git_hosts" => (definition.git_hosts, definition.env) = declared_hosts(ast)?,
+                "env" => names_variables = true,
                 "runs" | "writes" => {
                     let Expr::List(items) = &value.node else {
                         bail!("{key} must be a list of strings")
@@ -96,6 +100,10 @@ impl Definition {
         ensure!(
             escape_controls(&definition.name, LineBreaks::Escape) == definition.name,
             "name can't contain control or invisible characters"
+        );
+        ensure!(
+            !names_variables || !definition.git_hosts.is_empty(),
+            "env only works with git_hosts; command extension programs already get the command's environment"
         );
         if !definition.git_hosts.is_empty() {
             ensure!(

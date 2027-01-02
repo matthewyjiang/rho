@@ -25,8 +25,11 @@ fn setup(home: &IsolatedHome) -> Result<()> {
     let dir = home.rho_home().join("extensions");
     fs::create_dir_all(&dir)?;
     fs::write(
-        dir.join("rtk.star"),
-        r#"extension(api="experimental-1",name="RTK",version="0.1.0",runs=["rtk"])"#,
+        dir.join("work.star"),
+        r#"extension(api="experimental-1",name="Work forge",version="0.1.0",runs=["forge"],env=["WORK_TOKEN"],git_hosts={"git.example":{"name":"Work"}})
+def branch(ask): return None
+def summary(ask): return None
+"#,
     )?;
     Ok(())
 }
@@ -65,7 +68,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "cargo",
             timeout: SETTLE,
         },
-        Step::AssertText("RTK"),
+        Step::AssertText("Work forge"),
         Step::AssertText("Enter turn on"),
         Step::Phase("list-narrow"),
         Step::Resize { rows: 36, cols: 44 },
@@ -165,6 +168,24 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             timeout: SETTLE,
         },
         Step::AssertTextGone("(was: cargo)"),
+        Step::Phase("variables"),
+        Step::Key(Key::Down),
+        Step::WaitText {
+            text: "git.example",
+            timeout: SETTLE,
+        },
+        Step::AssertText("WORK_TOKEN"),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "Turn on Work forge?",
+            timeout: SETTLE,
+        },
+        Step::AssertText("Passes to programs: WORK_TOKEN"),
+        Step::Key(Key::Esc),
+        Step::WaitTextGone {
+            text: "Turn on Work forge?",
+            timeout: SETTLE,
+        },
         Step::Key(Key::Esc),
         Step::WaitTextGone {
             text: "Can run",

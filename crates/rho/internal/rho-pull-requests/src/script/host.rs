@@ -11,7 +11,7 @@ use rho_protocol::{
 };
 use rho_script::{
     declaration::{data, fields, functions},
-    Argument, AstModule, End, Question, Script, Unanswered,
+    Argument, AstModule, End, Question, Run, Script, Unanswered,
 };
 use serde::Serialize;
 use serde_json::{json, Value as Json};
@@ -60,12 +60,18 @@ const CLI_VARIABLES: [&str; 15] = [
     "SSL_CERT_DIR",
 ];
 
+/// The shortest value that is masked in what a program prints. A shorter one,
+/// such as `true`, also stands in ordinary answers.
+const MASKED_FROM_CHARS: usize = 8;
+
 /// One host of a script.
 pub struct HostScript {
     pub host: String,
     /// The programs it may run.
     runs: Vec<String>,
-    /// The first of them, which it can't do without.
+    /// The login environment's variables they get, by name.
+    env: Vec<String>,
+    /// The first program, which it can't do without.
     pub(super) program: ForgeProgram,
     /// What an adapter's `describe` prints.
     description: Json,
@@ -105,17 +111,19 @@ pub(crate) fn built_in() -> Vec<ScriptFile> {
     BUILT_IN.map(file).into()
 }
 
-/// The hosts `ast` connects, if its declaration is right. Runs nothing.
-pub fn declared_hosts(ast: &AstModule) -> anyhow::Result<Vec<String>> {
-    let (_, hosts) = declared(ast)?;
-    Ok(hosts.into_iter().map(|declared| declared.host).collect())
+/// The hosts `ast` connects and the variables its programs get, if its
+/// declaration is right. Runs nothing.
+pub fn declared_hosts(ast: &AstModule) -> anyhow::Result<(Vec<String>, Vec<String>)> {
+    let (programs, hosts) = declared(ast)?;
+    let hosts = hosts.into_iter().map(|declared| declared.host).collect();
+    Ok((hosts, programs.env))
 }
 
 impl HostScript {
     /// Every host `source` connects, in the file called `name`.
     pub fn read(name: &str, source: &str) -> anyhow::Result<Vec<Arc<Self>>> {
         let ast = rho_script::parse(name, source.to_owned())?;
-        let (runs, hosts) = declared(&ast)?;
+        let (Programs { runs, env }, hosts) = declared(&ast)?;
         let program = ForgeProgram::try_from(runs[0].clone()).map_err(anyhow::Error::msg)?;
         let script = Script::load(ast)
             .map(Arc::new)
@@ -126,6 +134,7 @@ impl HostScript {
                 Arc::new(Self {
                     host: declared.host,
                     runs: runs.clone(),
+                    env: env.clone(),
                     program: program.clone(),
                     description: declared.description,
                     offers: declared.offers,
@@ -134,6 +143,21 @@ impl HostScript {
                 })
             })
             .collect())
+    }
+
+    /// The variables its programs get, with their values.
+    pub(super) fn variables(
+        &self,
+        environment: &Ambient,
+    ) -> Result<Vec<(String, String)>, CallFailed> {
+        let value_of = |name: &String| {
+            let value = environment.read(name).ok_or_else(|| {
+                let why = format!("{name} isn't set in your login environment, which this extension needs. Set it in a file your login shell reads.");
+                CallFailed::new(FailedAs::NoVariable, why)
+            })?;
+            Ok((name.clone(), value))
+        };
+        self.env.iter().map(value_of).collect()
     }
 
     /// The URL of `pr`'s page, when the script says how it looks.
@@ -165,13 +189,14 @@ impl HostScript {
             serde_json::to_value(request).map_err(|error| CallFailed::bad_answer(verb, error))?;
         let cli = Arc::new(Cli {
             runs: self.runs.clone(),
+            variables: self.variables(&ready.environment)?,
             home: ready.home.clone(),
             environment: ready.environment.clone(),
         });
         let mut question = Question::new(
             verb.word(),
             [Argument::Data(input)],
-            Arc::new(move |run| Arc::clone(&cli).run(run.argv).boxed()),
+            Arc::new(move |run| Arc::clone(&cli).run(run).boxed()),
         );
         question.limits.max_heap_bytes = HEAP_MAX_BYTES;
         match Arc::clone(script).ask(question, CALL_DEADLINE).await {
@@ -192,13 +217,20 @@ impl HostScript {
     }
 }
 
-/// The programs a file names, the first its host's own, and its hosts.
-fn declared(ast: &AstModule) -> anyhow::Result<(Vec<String>, Vec<Declared>)> {
-    let (mut hosts, mut runs) = (Json::Null, Json::Null);
+/// What a file says of its programs: their names, the first its host's own,
+/// and the variables they get.
+struct Programs {
+    runs: Vec<String>,
+    env: Vec<String>,
+}
+
+fn declared(ast: &AstModule) -> anyhow::Result<(Programs, Vec<Declared>)> {
+    let (mut hosts, mut runs, mut env) = (Json::Null, Json::Null, json!([]));
     for (field, value) in fields(ast)? {
         match field {
             "git_hosts" => hosts = data(value)?,
             "runs" => runs = data(value)?,
+            "env" => env = data(value)?,
             _ => {}
         }
     }
@@ -209,6 +241,10 @@ fn declared(ast: &AstModule) -> anyhow::Result<(Vec<String>, Vec<Declared>)> {
     let runs: Vec<String> = serde_json::from_value(runs).context("runs")?;
     let program = runs.first().context("runs must name the host's program")?;
     ForgeProgram::try_from(program.clone()).map_err(anyhow::Error::msg)?;
+    let env = serde_json::from_value(env)
+        .ok()
+        .filter(|names: &Vec<String>| names.iter().all(|name| is_variable_name(name)))
+        .context(r#"env must be a list of variable names, such as ["GITLAB_TOKEN"]"#)?;
     let defined: Vec<&str> = functions(ast).collect();
     let has = |verb: Verb| defined.contains(&verb.word());
     for verb in [Verb::Branch, Verb::Summary] {
@@ -250,19 +286,43 @@ fn declared(ast: &AstModule) -> anyhow::Result<(Vec<String>, Vec<Declared>)> {
             })
         })
         .collect::<anyhow::Result<_>>()?;
-    Ok((runs, hosts))
+    Ok((Programs { runs, env }, hosts))
+}
+
+fn is_variable_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|first: char| first.is_ascii_digit())
+        && name
+            .chars()
+            .all(|char| char.is_ascii_alphanumeric() || char == '_')
 }
 
 /// Runs the programs a script names.
 struct Cli {
     runs: Vec<String>,
+    /// What they get besides [`CLI_VARIABLES`]. The script never sees them.
+    variables: Vec<(String, String)>,
     home: PathBuf,
     environment: Ambient,
 }
 
 impl Cli {
-    async fn run(self: Arc<Self>, argv: Vec<String>) -> anyhow::Result<rho_script::Ran> {
-        let (program, args) = argv.split_first().context("run() needs a program")?;
+    /// `text` with each variable's value shown as `[secret NAME]`.
+    fn masked(&self, text: String) -> String {
+        let mut long: Vec<_> = self
+            .variables
+            .iter()
+            .filter(|(_, value)| value.chars().count() >= MASKED_FROM_CHARS)
+            .collect();
+        // One value can be part of another.
+        long.sort_by_key(|(_, value)| std::cmp::Reverse(value.len()));
+        long.into_iter().fold(text, |text, (name, value)| {
+            text.replace(value, &format!("[secret {name}]"))
+        })
+    }
+
+    async fn run(self: Arc<Self>, run: Run) -> anyhow::Result<rho_script::Ran> {
+        let (program, args) = run.argv.split_first().context("run() needs a program")?;
         ensure!(self.runs.contains(program), "{program} is not in runs");
         let failed = |message| CallFailed::new(FailedAs::Failed, message);
         let path = find_on(program, self.environment.path().as_deref()).ok_or_else(|| {
@@ -281,6 +341,8 @@ impl Cli {
         command
             .env("NO_COLOR", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
+            // Last: what the person approved by name is passed as it is.
+            .envs(self.variables.iter().map(|(name, value)| (name, value)))
             .args(args)
             .current_dir(&self.home)
             .kill_on_drop(true);
@@ -288,7 +350,8 @@ impl Cli {
             stdout: ANSWER_MAX_BYTES,
             stderr_tail: ANSWER_MAX_BYTES,
         };
-        let output = supervised_output_capped(&mut command, Vec::new(), caps)
+        let input = run.stdin.unwrap_or_default().into_bytes();
+        let output = supervised_output_capped(&mut command, input, caps)
             .await
             .map_err(|error| {
                 failed(match error {
@@ -302,8 +365,9 @@ impl Cli {
             // A signal gives no code.
             code: output.status.code().unwrap_or(-1),
             out: String::from_utf8(output.stdout)
+                .map(|out| self.masked(out))
                 .map_err(|_| failed(format!("{program} didn't print UTF-8.")))?,
-            err: Some(String::from_utf8_lossy(&output.stderr).into_owned()),
+            err: Some(self.masked(String::from_utf8_lossy(&output.stderr).into_owned())),
         })
     }
 }

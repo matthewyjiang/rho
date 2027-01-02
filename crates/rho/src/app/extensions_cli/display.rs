@@ -76,6 +76,13 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
             writeln!(out, "  Connects to: {}", permission_list(&script.git_hosts))?;
         }
         writeln!(out, "  Can run: {}", permission_list(&script.runs))?;
+        if !script.env.is_empty() {
+            writeln!(
+                out,
+                "  Passes to programs: {}",
+                permission_list(&script.env)
+            )?;
+        }
         writeln!(out, "  Can write to: {}", permission_list(&script.writes))?;
         if script.guard {
             writeln!(out, "  Checks commands: {GUARD_ACTION}")?;
@@ -139,6 +146,14 @@ fn provenance(out: &mut impl Write, install: &rho_protocol::ExtensionInstall) ->
     Ok(())
 }
 
+/// Whether a review names a permission the extension has none of, now or
+/// before.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WhenEmpty {
+    Show,
+    Hide,
+}
+
 pub(super) fn review(
     out: &mut impl Write,
     preview: &ExtensionReview,
@@ -159,19 +174,45 @@ pub(super) fn review(
     if old.is_some_and(|old| {
         old.guard == current.guard
             && old.git_hosts == current.git_hosts
+            && old.env == current.env
             && old.runs == current.runs
             && old.writes == current.writes
     }) {
         writeln!(out, "  Permissions unchanged")?;
     }
-    let old_hosts = old.map(|d| &d.git_hosts);
-    let connects = !current.git_hosts.is_empty() || old_hosts.is_some_and(|old| !old.is_empty());
-    let hosts = connects.then_some(("Connects to", &current.git_hosts, old_hosts));
     let permissions = [
-        ("Can run", &current.runs, old.map(|d| &d.runs)),
-        ("Can write to", &current.writes, old.map(|d| &d.writes)),
+        (
+            "Connects to",
+            WhenEmpty::Hide,
+            &current.git_hosts,
+            old.map(|d| &d.git_hosts),
+        ),
+        (
+            "Can run",
+            WhenEmpty::Show,
+            &current.runs,
+            old.map(|d| &d.runs),
+        ),
+        (
+            "Passes to programs",
+            WhenEmpty::Hide,
+            &current.env,
+            old.map(|d| &d.env),
+        ),
+        (
+            "Can write to",
+            WhenEmpty::Show,
+            &current.writes,
+            old.map(|d| &d.writes),
+        ),
     ];
-    for (label, values, previous) in hosts.into_iter().chain(permissions) {
+    for (label, when_empty, values, previous) in permissions {
+        if when_empty == WhenEmpty::Hide
+            && values.is_empty()
+            && previous.is_none_or(|old| old.is_empty())
+        {
+            continue;
+        }
         write!(out, "  {label}: {}", permission_list(values))?;
         if let Some(before) = previous.filter(|p| *p != values) {
             write!(out, " (was: {})", permission_list(before))?;

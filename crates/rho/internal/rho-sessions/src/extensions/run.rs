@@ -6,11 +6,15 @@ use anyhow::{ensure, Context, Result};
 use rho_host_process::supervised_command::{ProcessTree, SupervisedTree};
 use rho_sdk::ProcessEnvironment;
 use rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
-use tokio::{io::AsyncReadExt, process::Command};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt as _},
+    process::Command,
+};
 
 /// Dropping the future stops the helper and everything it started.
 pub(super) async fn run(
     argv: Vec<String>,
+    stdin: Option<String>,
     cwd: &Path,
     environment: &ProcessEnvironment,
 ) -> Result<(i32, String)> {
@@ -66,7 +70,7 @@ pub(super) async fn run(
         .env("PATH", path)
         .args(args)
         .current_dir(cwd)
-        .stdin(Stdio::null())
+        .stdin(stdin.as_ref().map_or_else(Stdio::null, |_| Stdio::piped()))
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
@@ -84,6 +88,14 @@ pub(super) async fn run(
     let stdout = child.stdout.take().context("missing helper stdout")?;
     // Dropping this future kills the tree on cancellation, timeout or overflow.
     // Also end descendants holding the pipe as soon as the helper itself exits.
+    let pipe = child.stdin.take().zip(stdin);
+    let write = async {
+        if let Some((mut pipe, text)) = pipe {
+            // A helper may end without reading all of it.
+            let _ = pipe.write_all(text.as_bytes()).await;
+        }
+        Ok(())
+    };
     let wait = async {
         let status = child.wait().await?;
         tree.kill();
@@ -101,7 +113,8 @@ pub(super) async fn run(
         );
         String::from_utf8(bytes).context("helper stdout is not UTF-8")
     };
-    tokio::try_join!(wait, read)
+    let (code, out, ()) = tokio::try_join!(wait, read, write)?;
+    Ok((code, out))
 }
 
 #[cfg(all(test, unix))]

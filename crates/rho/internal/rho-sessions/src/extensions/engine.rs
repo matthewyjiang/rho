@@ -116,7 +116,7 @@ impl Loaded {
             bail!("sample stopped before running a helper");
         }
         let command = &input.command;
-        let (code, out) = run::run(run.argv, &command.cwd, &command.environment).await?;
+        let (code, out) = run::run(run.argv, run.stdin, &command.cwd, &command.environment).await?;
         Ok(rho_script::Ran {
             code,
             out: input.secrets.filter_str(&out).into_owned(),

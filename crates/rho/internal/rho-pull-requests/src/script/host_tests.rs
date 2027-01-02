@@ -168,6 +168,61 @@ fn page(state: &str, page: u32) -> String {
     format!("/repos/team/project/pulls?state={state}&head=a%2Fb%26c&limit=50&page={page}")
 }
 
+// Covers: a program lacks the input or variable its file names, gets one it
+// doesn't name, or hands a value to the script, whose words people and logs
+// see. And a variable that isn't set must be named, not skipped.
+// Owner: host scripts' programs
+#[tokio::test]
+async fn a_program_gets_the_named_variables_and_the_script_never_their_values() {
+    const SOURCE: &str = r#"
+extension(name = "Demo", version = "1", api = "experimental-1", runs = ["demo"],
+    env = ["DEMO_TOKEN", "DEMO_LONGER", "NO_COLOR"], git_hosts = {"git.example": {"name": "Demo"}})
+def branch(ask): return None
+def summary(ask):
+    ran = run(["demo"], stdin = ask["text"])
+    failed(ran.out + "|" + ran.err)
+"#;
+    let home = tempfile::tempdir().unwrap();
+    rho_tui_pty::write_program(
+        &home.path().join("demo"),
+        "#!/bin/sh\n[ \"$DEMO_TOKEN\" = s3cret-value ] || exit 1\n\
+         printf '%s' \"$(cat) $DEMO_TOKEN $NO_COLOR ${DEMO_OTHER-unset}\"\n\
+         printf '%s' \"bad $DEMO_LONGER\" >&2\n",
+    );
+    let path = home.path().to_str().unwrap();
+    let ask = async |more: &[(&str, &str)]| {
+        let given = [
+            ("HOME", path),
+            ("PATH", &format!("{path}:/usr/bin:/bin")),
+            ("DEMO_TOKEN", "s3cret-value"),
+            ("NO_COLOR", "fast"),
+            ("DEMO_OTHER", "unnamed"),
+        ];
+        let environment = given
+            .iter()
+            .chain(more)
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
+        let login = Arc::new(UserLogin::given(environment.collect()));
+        let script = HostScript::read("demo", SOURCE).unwrap().remove(0);
+        let source = crate::script::call::Source::script(script, login);
+        let ready = source.ready().await?;
+        ready
+            .answer(Verb::Summary, &json!({"text": "a comment"}))
+            .await
+    };
+    let said = ask(&[("DEMO_LONGER", "s3cret-value-2")]).await.unwrap_err();
+    assert_eq!(
+        (said.kind, said.message.as_str()),
+        (
+            FailedAs::Failed,
+            "a comment [secret DEMO_TOKEN] fast unset|bad [secret DEMO_LONGER]"
+        )
+    );
+    let missing = ask(&[]).await.unwrap_err();
+    assert_eq!(missing.kind, FailedAs::NoVariable);
+    assert!(missing.message.contains("DEMO_LONGER"), "{missing}");
+}
+
 // Covers: the selected login reaches tea even when another account is the
 // default, without the login environment's token or host, and a login list
 // that fails can be tried again.

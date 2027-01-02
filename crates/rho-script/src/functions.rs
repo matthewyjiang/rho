@@ -95,6 +95,7 @@ pub(crate) fn shared(builder: &mut GlobalsBuilder) {
     fn run<'v>(
         argv: UnpackList<&'v str>,
         #[starlark(default = NoneOr::None)] timeout: NoneOr<i32>,
+        #[starlark(default = NoneOr::None)] stdin: NoneOr<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
         let call = call(eval)?;
@@ -110,7 +111,13 @@ pub(crate) fn shared(builder: &mut GlobalsBuilder) {
             timeout.is_none_or(|timeout| timeout > 0),
             "timeout must be positive"
         );
+        // Starlark's own error for a wrong type shows the value.
+        let stdin = stdin.into_option().map(|stdin| {
+            let text = stdin.unpack_str().context("stdin must be a string")?;
+            anyhow::Ok(text.to_owned())
+        });
         let run = Run {
+            stdin: stdin.transpose()?,
             argv: argv.items.into_iter().map(str::to_owned).collect(),
             timeout: timeout.map(|seconds| Duration::from_secs(seconds.unsigned_abs().into())),
         };

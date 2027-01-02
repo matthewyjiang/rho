@@ -8085,6 +8085,13 @@
         "description": {
           "type": "string"
         },
+        "env": {
+          "description": "Variables of the user's login environment that its programs get.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "git_hosts": {
           "description": "Git hosts whose pull requests Rho reads through the extension.",
           "items": {
