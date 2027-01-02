@@ -14,9 +14,9 @@ use rustls_platform_verifier::Verifier;
 /// a provider is already installed. Codex WebSockets already compile rustls
 /// with ring; installing it here keeps a single provider in the binary.
 ///
-/// Rho installs this at process start and through the crate-private
-/// `reqwest_client` / `reqwest_client_builder` helpers. Embedders that
-/// construct their own `reqwest::Client` must call this first. Direct
+/// Rho installs this at process start and through [`reqwest_client`] and
+/// [`reqwest_client_builder`]. Embedders that construct their own
+/// `reqwest::Client` another way must call this first. Direct
 /// `reqwest::Client::new`, `Client::builder`, `Client::default`,
 /// `ClientBuilder::new`, and `reqwest::get` in this crate and `rho` are
 /// forbidden outside those helpers (`scripts/architecture.json`).
@@ -34,7 +34,7 @@ pub fn ensure_rustls_ring_provider() {
 }
 
 /// A client with the default configuration, from [`reqwest_client_builder`].
-pub(crate) fn reqwest_client() -> reqwest::Client {
+pub fn reqwest_client() -> reqwest::Client {
     reqwest_client_builder()
         .build()
         .expect("the default HTTP client configuration is valid")
@@ -43,12 +43,10 @@ pub(crate) fn reqwest_client() -> reqwest::Client {
 #[cfg(test)]
 pub(crate) static TEST_PROXY: OnceLock<(reqwest::Proxy, reqwest::Certificate)> = OnceLock::new();
 
-/// `crates/rho/src/tls.rs` keeps a copy of what follows; change both.
-///
 /// A client builder that also builds on a machine without CA certificates,
 /// where reqwest's own fails. There, a client still speaks plain HTTP, and
-/// each HTTPS connection fails with [`NO_CA_CERTIFICATES`].
-pub(crate) fn reqwest_client_builder() -> reqwest::ClientBuilder {
+/// each HTTPS connection fails and says that they are missing.
+pub fn reqwest_client_builder() -> reqwest::ClientBuilder {
     ensure_rustls_ring_provider();
     let builder = reqwest::Client::builder();
     #[cfg(test)]

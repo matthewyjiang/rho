@@ -504,7 +504,7 @@ async fn status_of(request: reqwest::RequestBuilder) -> (StatusCode, Option<Stri
 async fn an_unlisted_host_or_origin_is_refused() {
     let harness = TestHarness::start().await;
     let ws = || {
-        rho_sessions::tls::reqwest_client()
+        rho_providers::reqwest_client()
             .get(format!("http://{}/ws", harness.addr))
             .bearer_auth(&harness.secret)
     };
@@ -525,7 +525,7 @@ async fn an_unlisted_host_or_origin_is_refused() {
 #[tokio::test]
 async fn a_websocket_needs_a_bearer_token_the_server_holds() {
     let harness = TestHarness::start().await;
-    let ws = || rho_sessions::tls::reqwest_client().get(format!("http://{}/ws", harness.addr));
+    let ws = || rho_providers::reqwest_client().get(format!("http://{}/ws", harness.addr));
     let refused = (StatusCode::UNAUTHORIZED, Some("Bearer".to_owned()));
     assert_eq!(
         [
@@ -550,7 +550,7 @@ async fn a_websocket_needs_a_bearer_token_the_server_holds() {
 #[tokio::test]
 async fn only_a_websocket_upgrade_on_ws_is_served() {
     let harness = TestHarness::start().await;
-    let client = rho_sessions::tls::reqwest_client();
+    let client = rho_providers::reqwest_client();
     let base = format!("http://{}", harness.addr);
     assert_eq!(
         [
@@ -944,7 +944,7 @@ async fn post_pair(
     body: &serde_json::Value,
     host: Option<&str>,
 ) -> (StatusCode, Option<String>, String) {
-    let mut request = rho_sessions::tls::reqwest_client()
+    let mut request = rho_providers::reqwest_client()
         .post(format!("http://{}/pair", harness.addr))
         .json(body);
     if let Some(host) = host {
@@ -1096,7 +1096,7 @@ async fn a_chosen_name_replaces_its_old_device_once_redeemed() {
 #[tokio::test]
 async fn a_request_that_is_not_a_pairing_is_refused() {
     let harness = TestHarness::start().await;
-    let client = rho_sessions::tls::reqwest_client();
+    let client = rho_providers::reqwest_client();
     let url = format!("http://{}/pair", harness.addr);
     let code = mint(&harness, DeviceName::FromDevice, unix_now());
     let form = client

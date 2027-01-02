@@ -25,7 +25,7 @@ const DOWNLOAD_STALL: Duration = Duration::from_secs(60);
 
 /// The client that downloads chrome-headless-shell.
 pub fn download_client() -> reqwest::Result<reqwest::Client> {
-    crate::reqwest_client_builder()
+    rho_providers::reqwest_client_builder()
         .connect_timeout(DOWNLOAD_STALL)
         .read_timeout(DOWNLOAD_STALL)
         .build()

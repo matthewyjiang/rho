@@ -85,7 +85,7 @@ pub(crate) async fn load(plans: SourcePlans, options: LoadOptions) -> OpenApiLoa
         };
     }
     let clients = SourceClient::http_client().and_then(|calls| {
-        let specs = crate::reqwest_client_builder()
+        let specs = rho_providers::reqwest_client_builder()
             .user_agent(super::tool::USER_AGENT)
             .build()?;
         Ok((calls, specs))

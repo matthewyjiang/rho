@@ -14,7 +14,7 @@ use rustls_platform_verifier::BuilderVerifierExt;
 /// Building it loads the system trust store, which costs a few milliseconds,
 /// and a content fetch needs its own client to pin the connection. Sharing the
 /// config keeps that client build in the microseconds. `None` leaves the TLS
-/// configuration of [`crate::reqwest_client_builder`], which refuses HTTPS on
+/// configuration of [`rho_providers::reqwest_client_builder`], which refuses HTTPS on
 /// a machine without CA certificates.
 static TLS_CONFIG: LazyLock<Option<rustls::ClientConfig>> = LazyLock::new(rustls_client_config);
 
@@ -49,7 +49,8 @@ pub fn upgrade_builder() -> reqwest::ClientBuilder {
 }
 
 fn with_tls(tls: Option<rustls::ClientConfig>) -> reqwest::ClientBuilder {
-    let builder = crate::reqwest_client_builder().redirect(reqwest::redirect::Policy::none());
+    let builder =
+        rho_providers::reqwest_client_builder().redirect(reqwest::redirect::Policy::none());
     match tls {
         Some(tls) => builder.tls_backend_preconfigured(tls),
         None => builder,

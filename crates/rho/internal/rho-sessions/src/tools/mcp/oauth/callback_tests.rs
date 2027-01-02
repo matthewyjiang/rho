@@ -46,6 +46,11 @@ fn only_the_callback_path_with_matching_state_is_accepted() {
         // Another path on the same port must not finish the login.
         ("GET /?code=abc&state=xyz HTTP/1.1\r\n\r\n", None),
         ("GET /favicon.ico HTTP/1.1\r\n\r\n", None),
+        // A target that would make another host of the redirect.
+        (
+            "GET @evil.example/oauth/callback?code=abc&state=xyz HTTP/1.1\r\n\r\n",
+            None,
+        ),
         // Only the browser redirect is a GET.
         (
             "POST /oauth/callback?code=a&state=xyz HTTP/1.1\r\n\r\n",
@@ -56,7 +61,7 @@ fn only_the_callback_path_with_matching_state_is_accepted() {
 
     let accepted = cases
         .iter()
-        .map(|(request, _)| callback_target(request, expected).ok())
+        .map(|(request, _)| callback_target(request, expected))
         .collect::<Vec<_>>();
     let expected_targets = cases
         .iter()
@@ -78,16 +83,14 @@ fn callback_state_matches_rmcp_query_pair_rules() {
         callback_target(
             "GET /oauth/callback?code=abc&state=token%20with%20spaces%2F%2B HTTP/1.1\r\n\r\n",
             expected,
-        )
-        .ok(),
+        ),
         Some("/oauth/callback?code=abc&state=token%20with%20spaces%2F%2B")
     );
     assert_eq!(
         callback_target(
             "GET /oauth/callback?code=abc&state=token+with+spaces%2F%2B HTTP/1.1\r\n\r\n",
             expected,
-        )
-        .ok(),
+        ),
         Some("/oauth/callback?code=abc&state=token+with+spaces%2F%2B")
     );
 
@@ -96,17 +99,16 @@ fn callback_state_matches_rmcp_query_pair_rules() {
         callback_target(
             "GET /oauth/callback?state=first&code=abc&state=second HTTP/1.1\r\n\r\n",
             "second",
-        )
-        .ok(),
+        ),
         Some("/oauth/callback?state=first&code=abc&state=second")
     );
-    assert!(matches!(
+    assert_eq!(
         callback_target(
             "GET /oauth/callback?state=first&code=abc&state=second HTTP/1.1\r\n\r\n",
             "first",
         ),
-        Err(CallbackReject::WrongState)
-    ));
+        None
+    );
 }
 
 // Failure mode: the authorization URL does not expose the CSRF state Rho needs
@@ -130,7 +132,7 @@ fn state_is_read_from_the_authorization_url() {
 #[tokio::test]
 async fn the_redirect_uri_names_the_bound_loopback_socket() {
     let redirect = LoopbackRedirect::bind().await.unwrap();
-    let address = redirect.listener.local_addr().unwrap();
+    let address = redirect.0.listener.local_addr().unwrap();
 
     assert_eq!(
         redirect.redirect_uri(),
@@ -149,7 +151,7 @@ async fn the_listener_waits_past_noise_and_wrong_state() {
     use tokio::io::AsyncWriteExt;
 
     let redirect = LoopbackRedirect::bind().await.unwrap();
-    let address = redirect.listener.local_addr().unwrap();
+    let address = redirect.0.listener.local_addr().unwrap();
     let expected_state = "nonce";
     let requests = tokio::spawn(async move {
         for line in [
