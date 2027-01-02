@@ -190,7 +190,7 @@ fn render_inner(source: &str, inner_width: usize) -> MathRender {
 /// whitespace-only rows are dropped to keep output tight around real glyphs.
 fn visible_rows(math: &Math) -> Vec<String> {
     let size = math.size();
-    let area = Rect::new(0, 0, size.width, size.height);
+    let area = Rect::from(size);
     let mut buffer = Buffer::empty(area);
     Widget::render(math, area, &mut buffer);
 

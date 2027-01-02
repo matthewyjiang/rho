@@ -325,7 +325,7 @@ impl App {
         let Ok(size) = terminal.size() else {
             return;
         };
-        let area = Rect::new(0, 0, size.width, size.height);
+        let area = Rect::from(size);
         let Some(side) = self.side_chat.as_mut() else {
             return;
         };

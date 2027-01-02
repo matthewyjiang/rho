@@ -16,10 +16,8 @@ impl App {
         if !picker.has_scrollable_detail() {
             return;
         }
-        let layout = picker_overlay_layout(
-            ratatui::layout::Rect::new(0, 0, size.width, size.height),
-            picker.overlay_sizing(),
-        );
+        let layout =
+            picker_overlay_layout(ratatui::layout::Rect::from(size), picker.overlay_sizing());
         if let Some(viewport) = layout.detail_viewport() {
             picker.clamp_detail_scroll(viewport);
         }

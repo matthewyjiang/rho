@@ -624,19 +624,21 @@ def check_forbidden_source_patterns(
                     sources.append(path)
         for source_path in sources:
             relative = relative_path(source_path, root)
-            if relative in allow:
-                continue
-            if pattern.production_only and is_dedicated_test_file(
+            if relative not in allow and pattern.production_only and is_dedicated_test_file(
                 relative, names=test_file_names, suffixes=test_file_suffixes
             ):
                 continue
             tokens = rust_tokens(source_path.read_text(encoding="utf-8"), strings=strings)
-            for sequence in pattern.sequences:
-                if contains_token_sequence(tokens, sequence):
-                    message = f"{relative}: must not use {format_token_sequence(sequence)}"
-                    if pattern.reason:
-                        message += f"; {pattern.reason}"
-                    errors.append(message)
+            found = [sequence for sequence in pattern.sequences if contains_token_sequence(tokens, sequence)]
+            if relative in allow:
+                if not found:
+                    errors.append(f"{relative}: uses nothing forbidden; remove it from the source-pattern allowlist")
+                continue
+            for sequence in found:
+                message = f"{relative}: must not use {format_token_sequence(sequence)}"
+                if pattern.reason:
+                    message += f"; {pattern.reason}"
+                errors.append(message)
         for allowed in sorted(allow):
             if not (root / allowed).is_file():
                 errors.append(f"source-pattern allowlist entry does not exist: {allowed}")
@@ -922,6 +924,23 @@ class ArchitectureCheckTests(unittest.TestCase):
                 [
                     "src/bad.rs: must not use reqwest::Client::builder; install ring first",
                 ],
+            )
+
+            # Nothing forbidden is left in it, so its entry has to go.
+            errors = check_forbidden_source_patterns(
+                root,
+                [
+                    ForbiddenSourcePattern(
+                        roots=("src",),
+                        sequences=(("reqwest", "::", "Client", "::", "builder"),),
+                        allow=("src/bad.rs", "src/comment.rs"),
+                        reason="",
+                    )
+                ],
+            )
+            self.assertEqual(
+                errors,
+                ["src/comment.rs: uses nothing forbidden; remove it from the source-pattern allowlist"],
             )
 
             (source / "bad_tests.rs").write_text(
