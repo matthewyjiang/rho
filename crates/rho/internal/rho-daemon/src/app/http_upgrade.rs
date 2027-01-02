@@ -58,14 +58,13 @@ const COPY_OF_FLAG: &str = "--copy-of";
 /// The flags a person never gives.
 const HIDDEN_FLAGS: &[&str] = &[LISTENER_FD_FLAG, PREDECESSOR_FLAG, COPY_OF_FLAG];
 
-/// The options a person gave this process after `serve`, for a shell.
-pub fn serve_options() -> String {
-    let options = without(std::env::args_os(), HIDDEN_FLAGS).into_iter();
-    let options = options.skip_while(|arg| arg != "serve").skip(1);
-    let options: Vec<_> = options
-        .map(|option| crate::update::shell_quote(&option.to_string_lossy()))
-        .collect();
-    options.join(" ")
+/// The arguments a person gave this process.
+pub fn own_args() -> Vec<String> {
+    without(std::env::args_os(), HIDDEN_FLAGS)
+        .into_iter()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
 }
 
 /// How often the server checks whether its executable was replaced.
