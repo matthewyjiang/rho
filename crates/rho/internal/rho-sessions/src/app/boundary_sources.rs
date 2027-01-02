@@ -89,13 +89,11 @@ impl BoundarySource {
     pub(crate) fn outstanding(&self, wait: BackgroundWait, started: Instant) -> bool {
         let holds = match wait {
             BackgroundWait::HoldPrompt => true,
-            BackgroundWait::HostWakes | BackgroundWait::HostTurns => false,
+            BackgroundWait::HostTurns => false,
         };
         match self {
             Self::Subagents { manager, session } => match wait {
-                BackgroundWait::HoldPrompt | BackgroundWait::HostWakes => {
-                    manager.has_active_or_pending_notification(session)
-                }
+                BackgroundWait::HoldPrompt => manager.has_active_or_pending_notification(session),
                 BackgroundWait::HostTurns => false,
             },
             Self::Workflows { tracker, session } => {

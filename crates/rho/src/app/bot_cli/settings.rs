@@ -12,10 +12,11 @@ use rho_sessions::agent::LEAD_AGENT_ID;
 use std::{collections::BTreeSet, path::PathBuf};
 
 use super::{
-    add_discord, added, apply, bot, can_read, choose_access, face, shown_folder, typed,
-    BotChannelCommand, BotCommand, BotFaceName, BotLooks, BotServiceName, Selected, RESTART,
+    add_discord, added,
+    approval::{self, Approval},
+    bot, can_read, choices, choose_access, face, mode, remove_channel, remove_discord, set_looks,
+    set_up_channel, shell, shown_folder, typed, web, BotFaceName, Selected, RESTART,
 };
-use crate::cli::{BotApprovalName, BotModeName};
 
 fn back(error: anyhow::Error) -> anyhow::Result<()> {
     error.downcast::<Back>().map(drop)
@@ -77,19 +78,14 @@ pub(super) async fn run(
             }
             rows.push((channel_row("+ Add channel".into()), Setting::AddChannel));
         }
-        let command = match pick(&title, rows, &mut current).await? {
+        let edited = match pick(&title, rows, &mut current).await? {
             None => return Ok(()),
             Some(Setting::Name) => {
                 let name = typed("Name: ").await?;
                 if name.is_empty() {
                     continue;
                 }
-                BotCommand::Set {
-                    looks: BotLooks {
-                        name: Some(name),
-                        face: None,
-                    },
-                }
+                set_looks(client, Some(name), /*look*/ None).await
             }
             Some(Setting::Face) => {
                 let faces = BotFaceName::value_variants();
@@ -101,52 +97,45 @@ pub(super) async fn run(
                 let Some(face) = pick("Face", choices, &mut on).await? else {
                     continue;
                 };
-                BotCommand::Set {
-                    looks: BotLooks {
-                        name: None,
-                        face: Some(face),
-                    },
-                }
+                set_looks(client, /*name*/ None, Some(face)).await
             }
             Some(Setting::Discord) => {
-                let connected = bot.discord.is_some();
-                let action = if connected {
-                    "Disconnect Discord"
-                } else {
-                    "Connect Discord"
+                let choices = match bot.discord {
+                    Some(_) => vec![
+                        (row("Replace token"), Discord::Connect),
+                        (row("Disconnect Discord"), Discord::Disconnect),
+                    ],
+                    None => vec![(row("Connect Discord"), Discord::Connect)],
                 };
-                if pick("Discord", vec![(row(action), ())], &mut 0)
-                    .await?
-                    .is_none()
-                {
-                    continue;
-                }
-                if !connected {
-                    add_discord(client.rpc, Some(client.clone()), notifications)
-                        .await
-                        .or_else(back)?;
-                    continue;
-                }
-                BotCommand::Rm {
-                    service: Some(BotServiceName::Discord),
-                    yes: false,
+                match pick("Discord", choices, &mut 0).await? {
+                    Some(Discord::Connect) => add_discord(client, notifications).await,
+                    Some(Discord::Disconnect) => remove_discord(client).await,
+                    None => continue,
                 }
             }
-            Some(Setting::AddChannel) => BotCommand::Channel {
-                command: Some(BotChannelCommand::Add { channel: None }),
+            Some(Setting::AddChannel) => match choices(client).await {
+                Ok(channels) => set_up_channel(client, channels).await,
+                Err(error) => Err(error),
             },
             Some(Setting::Channel(id)) => {
                 channel_settings(client, &id).await?;
                 continue;
             }
         };
-        apply(client, command).await.or_else(back)?;
+        edited.or_else(back)?;
     }
+}
+
+#[derive(Clone, Copy)]
+enum Discord {
+    /// Signs in with a token, in place of any it has.
+    Connect,
+    Disconnect,
 }
 
 enum ChannelSetting {
     People,
-    Approval(BotApprovalName, bool),
+    Approval(Approval, bool),
     Mode,
     Shell(bool),
     Web(bool),
@@ -170,16 +159,15 @@ async fn channel_settings(client: &Selected<'_>, id: &str) -> anyhow::Result<()>
     loop {
         let ch = added(client, id).await?;
         let title = format!("#{} · {}", ch.name, ch.server.name);
-        let channel = ch.id;
-        let work = ch.work_approval.is_none_or(|s| s.required);
-        let posts = ch.post_approval.is_none_or(|s| s.required);
-        let mode = ch.default_mode.unwrap_or(Wire::Auto);
-        let shell = ch.shell_access.unwrap_or_default();
-        let web = ch.web_access.unwrap_or_default();
+        let work = ch.work_approval.as_ref().is_none_or(|s| s.required);
+        let posts = ch.post_approval.as_ref().is_none_or(|s| s.required);
+        let default_mode = ch.default_mode.unwrap_or(Wire::Auto);
+        let has_shell = ch.shell_access.unwrap_or_default();
+        let has_web = ch.web_access.unwrap_or_default();
         let bot_id = client.id.clone().context(RESTART)?;
         let status = BotChannelLeadParams::Status {
             bot_id,
-            channel: channel.clone(),
+            channel: ch.id.clone(),
         };
         let lead = client
             .rpc
@@ -197,15 +185,15 @@ async fn channel_settings(client: &Selected<'_>, id: &str) -> anyhow::Result<()>
             (value("People", ch.accounts.len().to_string()), Edit::People),
             (
                 toggle("Ask before work starts", work),
-                Edit::Approval(BotApprovalName::Work, !work),
+                Edit::Approval(Approval::Work, !work),
             ),
             (
                 toggle("Ask before posting", posts),
-                Edit::Approval(BotApprovalName::Posts, !posts),
+                Edit::Approval(Approval::Posts, !posts),
             ),
-            (value("Default mode", mode_label(mode)), Edit::Mode),
-            (toggle("Shell access", shell), Edit::Shell(!shell)),
-            (toggle("Web access", web), Edit::Web(!web)),
+            (value("Default mode", mode_label(default_mode)), Edit::Mode),
+            (toggle("Shell access", has_shell), Edit::Shell(!has_shell)),
+            (toggle("Web access", has_web), Edit::Web(!has_web)),
             (value("Lead", lead_title), Edit::Lead),
             (
                 value("Folders", ch.can_read.len().to_string()),
@@ -213,43 +201,34 @@ async fn channel_settings(client: &Selected<'_>, id: &str) -> anyhow::Result<()>
             ),
             (row("Remove channel"), Edit::Remove),
         ];
-        let command = match pick(&title, rows, &mut current).await? {
+        match pick(&title, rows, &mut current).await? {
             None => return Ok(()),
             Some(Edit::People) => {
                 choose_access(client, id).await.or_else(back)?;
-                continue;
             }
-            Some(Edit::Approval(what, required)) => BotCommand::Approval {
-                channel,
-                what: Some(what),
-                required: Some(required),
-            },
+            Some(Edit::Approval(what, required)) => {
+                println!("{}", approval::set(client, &ch, what, required).await?);
+            }
             Some(Edit::Mode) => {
-                let modes = BotModeName::value_variants();
-                let mut on = modes
+                let mut on = mode::MODES
                     .iter()
-                    .position(|m| Wire::from(*m) == mode)
+                    .position(|mode| *mode == default_mode)
                     .unwrap_or_default();
-                let choices = modes
+                let choices = mode::MODES
                     .iter()
-                    .map(|m| (row(mode_label((*m).into())), *m))
+                    .map(|mode| (row(mode_label(*mode)), *mode))
                     .collect();
-                let Some(mode) = pick("Default mode", choices, &mut on).await? else {
+                let Some(chosen) = pick("Default mode", choices, &mut on).await? else {
                     continue;
                 };
-                BotCommand::Mode {
-                    channel,
-                    mode: Some(mode),
-                }
+                println!("{}", mode::set(client, &ch, chosen).await?);
             }
-            Some(Edit::Shell(allowed)) => BotCommand::Shell {
-                channel,
-                allowed: Some(allowed),
-            },
-            Some(Edit::Web(allowed)) => BotCommand::Web {
-                channel,
-                allowed: Some(allowed),
-            },
+            Some(Edit::Shell(allowed)) => {
+                println!("{}", shell::set(client, &ch, allowed).await?);
+            }
+            Some(Edit::Web(allowed)) => {
+                println!("{}", web::set(client, &ch, allowed).await?);
+            }
             Some(Edit::Lead) => {
                 let mut choices = vec![(row("No lead"), None)];
                 choices.extend(
@@ -268,31 +247,41 @@ async fn channel_settings(client: &Selected<'_>, id: &str) -> anyhow::Result<()>
                 if next == lead {
                     continue;
                 }
-                BotCommand::Lead {
-                    channel,
-                    rm: next.is_none(),
-                    session: next.map(|id| id.as_str().to_owned()),
-                }
+                set_lead(client, ch.id, next).await?;
             }
             Some(Edit::Folders) => {
                 catalog.folders(client, id).await?;
-                continue;
             }
-            Some(Edit::Remove) => {
-                return apply(
-                    client,
-                    BotCommand::Channel {
-                        command: Some(BotChannelCommand::Rm {
-                            channel,
-                            yes: false,
-                        }),
-                    },
-                )
-                .await
-            }
-        };
-        apply(client, command).await?;
+            Some(Edit::Remove) => return remove_channel(client, &ch).await,
+        }
     }
+}
+
+/// Designates `lead` as the one that approved requests from `channel` go to,
+/// or nobody.
+async fn set_lead(
+    client: &Selected<'_>,
+    channel: String,
+    lead: Option<SessionId>,
+) -> anyhow::Result<()> {
+    let bot_id = client.id.clone().context(RESTART)?;
+    let params = match lead {
+        Some(session) => BotChannelLeadParams::Set {
+            bot_id,
+            channel,
+            session,
+        },
+        None => BotChannelLeadParams::Remove { bot_id, channel },
+    };
+    let lead = client
+        .rpc
+        .request::<methods::BotChannelLead>(&params)
+        .await?;
+    match lead.session {
+        Some(session) => println!("{}", session.as_str()),
+        None => println!("No lead designated"),
+    }
+    Ok(())
 }
 
 #[derive(Default)]

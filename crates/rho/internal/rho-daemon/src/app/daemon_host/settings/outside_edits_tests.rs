@@ -205,3 +205,23 @@ async fn only_an_edited_file_waits_for_the_lock() {
     let opened = store.config_to_open().await.unwrap();
     assert_eq!(limits(&opened), (20000, 80));
 }
+
+// Covers: a session the daemon opens on a file rho 2.x saved, as `rho run
+// --detach` asks for, fails naming the rho that converts it rather than keys
+// it does not know.
+// Owner: settings store
+#[tokio::test]
+async fn a_session_on_a_2x_file_says_which_rho_converts_it() {
+    let home = home();
+    std::fs::write(&home.path, "[display]\nzen_mode = true\n").unwrap();
+
+    let refused = home.store.config_to_open().await.unwrap_err();
+
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "{} is from Rho 2.x; install and run Rho 3.46 once to convert it, then update to 4.0",
+            home.store.shown_path()
+        )
+    );
+}

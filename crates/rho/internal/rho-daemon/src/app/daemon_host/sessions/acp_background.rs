@@ -32,22 +32,18 @@ use super::background::{SessionBackground, Sources};
 /// Whether the daemon wakes the idle session a client opens so that a Rho
 /// session opened alike would wait as `rho_wait` ([`BackgroundWait::of`]),
 /// for its results: only where the daemon starts a Rho session's turns for
-/// them. A host that runs a session's children as its own threads wakes a
-/// Rho session through itself (`t3_wake`), which no session an agent of
-/// another runtime runs has.
+/// them.
 pub(super) fn idle_delivery(rho_wait: BackgroundWait) -> IdleDelivery {
     match rho_wait {
         BackgroundWait::HostTurns => IdleDelivery::WakeTurn,
-        // T3 Code's own wake is no daemon wake.
-        BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => IdleDelivery::NextPrompt,
+        BackgroundWait::HoldPrompt => IdleDelivery::NextPrompt,
     }
 }
 
 /// How the background work of a session woken as `idle` says waits: for a
 /// turn the daemon starts (see `awaited`), or for the next prompt, which no
 /// daemon waker wakes. Rho's boundaries never run the session's turns, so
-/// neither holds a prompt open. Not the Rho session's wait it came from: a
-/// T3 Code client's `HostWakes` names a waker no such session has.
+/// neither holds a prompt open.
 fn wait(idle: IdleDelivery) -> BackgroundWait {
     match idle {
         IdleDelivery::WakeTurn => BackgroundWait::HostTurns,

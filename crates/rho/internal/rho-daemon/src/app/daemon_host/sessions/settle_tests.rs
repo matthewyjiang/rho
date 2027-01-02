@@ -287,11 +287,11 @@ enum Left {
     Subagent,
 }
 
-// Covers: a session settles once its turn ends unless the daemon or its host
+// Covers: a session settles once its turn ends unless the daemon
 // will start a turn for work it waits on: a session whose prompts hold for
 // their work is never woken, so a cancelled turn that left a task running
 // still settles; a service never keeps a session from settling; a task or
-// subagent the daemon or host delivers keeps it active. A wrong level hangs
+// subagent the daemon delivers keeps it active. A wrong level hangs
 // `wait` or returns it before the result. Owner: daemon session settle.
 #[tokio::test]
 async fn a_session_settles_unless_its_waker_will_start_a_turn() {
@@ -302,8 +302,6 @@ async fn a_session_settles_unless_its_waker_will_start_a_turn() {
         (BackgroundWait::HostTurns, Left::Service, Settled),
         (BackgroundWait::HostTurns, Left::Task, Active),
         (BackgroundWait::HostTurns, Left::Subagent, Active),
-        (BackgroundWait::HostWakes, Left::Service, Settled),
-        (BackgroundWait::HostWakes, Left::Task, Active),
     ];
     for (wait, left, expected) in cases {
         let fixture = Fixture::new(wait).await;

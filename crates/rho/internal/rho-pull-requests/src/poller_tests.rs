@@ -11,7 +11,6 @@ use tempfile::TempDir;
 
 use super::{BUDGET_FLOOR, LINKED_POLL, WATCHES_PER_SESSION};
 use crate::{
-    adapter::run::{AdapterFailed, FailedAs},
     checkout::{ByCommit, Checkout, CutShort, HeldRepo, Looked, Worktree},
     due::QUIET_REREAD,
     gh::ReadError,
@@ -26,6 +25,7 @@ use crate::{
         Rollup,
     },
     record::LinkOrigin,
+    script::call::{CallFailed, FailedAs},
     service::{Detailed, PullRequests, ShowRead, ShowTarget, Standing},
     state::{Change, CheckRef, CheckTally, End, Failure, Gate, News},
     test_forge::{ScriptedForge, DEFAULT_BRANCH},
@@ -2031,7 +2031,7 @@ async fn a_link_looks_up_each_clone_of_its_repository_again() {
 #[tokio::test]
 async fn a_lookup_without_an_answer_is_told_from_one_nobody_could_answer() {
     let adapter = |kind| {
-        ReadError::Adapter(AdapterFailed {
+        ReadError::Script(CallFailed {
             kind,
             message: "why".into(),
         })

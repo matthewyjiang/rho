@@ -21,21 +21,18 @@ mod mcp;
 #[path = "cli_triggers.rs"]
 mod triggers;
 
-pub(crate) use bot::{in_terminal as bot_terminal, BotLooks, Target as BotTarget};
-pub use bot::{
-    BotApprovalName, BotArgs, BotChannelCommand, BotCommand, BotFaceName, BotLevelName,
-    BotModeName, BotServiceName,
-};
+pub(crate) use bot::{in_terminal as bot_terminal, Target as BotTarget};
+pub use bot::{BotArgs, BotCommand, BotFaceName};
 pub use daemon::{
-    BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
-    DaemonServiceCommand, DaemonTokenCommand, ProxyMonitorCommand,
+    BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServiceCommand,
+    DaemonTokenCommand, ProxyMonitorCommand,
 };
 pub use extensions::ExtensionsCommand;
 pub use forge::ForgeCommand;
 pub use machines::{MachinesCommand, SyncCommand, VouchSetting};
 pub use mcp::{
-    McpCommand, McpRemoteCommand, McpSecretCommand, McpServeArgs, McpTokenCommand, McpTokenScope,
-    McpWebhookCommand,
+    McpCommand, McpLimits, McpSecretCommand, McpServeArgs, McpSetupArgs, McpTokenCommand,
+    McpTokenScope, McpWebhookCommand,
 };
 pub use triggers::TriggersCommand;
 
@@ -499,11 +496,9 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
 /// Options for `rho acp`.
 #[derive(clap::Args, Clone, Debug, Default)]
 pub struct AcpArgs {
-    /// Mark the host as T3 Code: subagents run as T3 child threads through
-    /// its `t3-code` MCP server, and a background process or workflow that
-    /// finishes after a prompt ended wakes the idle thread with its result.
-    // NEXT_MAJOR(cli): remove `rho acp --t3code` and everything only it uses; plain `rho acp` stays (#3526).
-    #[arg(long)]
+    /// Removed in 4.0. T3 Code's settings may still name it, so it fails with
+    /// what to change there.
+    #[arg(long, hide = true)]
     pub t3code: bool,
     /// Run terminal authentication for an auth profile instead of serving ACP.
     /// Hosts append this option to the configured agent invocation.

@@ -45,7 +45,6 @@ use rho_sessions::{
     config::Config,
     session::tree::MessageKey,
 };
-use wake::WakePrompt;
 
 /// How a prompt's turn began, as the request that sent the prompt, and one
 /// that sends it again with its key, learn it. A turn that completed
@@ -285,19 +284,9 @@ impl TurnTask {
                     } => Some((input.person.clone(), user_key.clone())),
                     TurnInput::Daemon(_) => None,
                 };
-                let (fresh, wake_prompt) = match &input {
-                    TurnInput::Prompt {
-                        admitted, input, ..
-                    } => {
-                        let wake = wake::prompt_started(&session, &input.person).await;
-                        let fresh = matches!(
-                            wake,
-                            WakePrompt::Prompt(super::t3_wake::PromptOrigin::Other)
-                        )
-                        .then(|| admitted.clone());
-                        (fresh, Some(wake))
-                    }
-                    TurnInput::Daemon(_) => (None, None),
+                let fresh = match &input {
+                    TurnInput::Prompt { admitted, .. } => Some(admitted.clone()),
+                    TurnInput::Daemon(_) => None,
                 };
                 let reasoning = runtime.reasoning_turn(fresh);
                 let blocked = reasoning.is_err();
@@ -345,8 +334,6 @@ impl TurnTask {
                                     ..
                                 } => {
                                     let prompt = PromptTurn {
-                                        wake_prompt: wake_prompt
-                                            .expect("a client prompt classified before admission"),
                                         reasoning,
                                         input,
                                         author: message.author,
@@ -393,8 +380,6 @@ impl TurnTask {
                     session.turn().rejected = true;
                     session.background.set_held(true);
                     session.mark_wake_given_up();
-                } else if !session.wake_held() {
-                    wake::prompt_ended(&session, runtime, &stopping).await;
                 }
                 (
                     ended.map_err(|error| failure(&session, runtime, &error)),
@@ -617,7 +602,6 @@ async fn within_reasoning_deadline(
 
 /// A client's prompt, as its turn runs it.
 struct PromptTurn {
-    wake_prompt: WakePrompt,
     reasoning: Option<PersistentReasoningTurn>,
     input: Prompt,
     author: wire::PromptAuthor,
@@ -631,8 +615,7 @@ struct PromptTurn {
     user_key: Option<MessageKey>,
 }
 
-/// Begins a prompt on `runtime` and runs it: the T3 wake watcher's wait
-/// when it is one, its slash command when the person's message starts with
+/// Begins a prompt on `runtime` and runs it: its slash command when the person's message starts with
 /// one the daemon runs, else a model turn on it. The prompt's context goes
 /// to the model of a model turn or an agent's, never into the shown
 /// message; a prompt that runs neither holds it for the next one. A
@@ -645,7 +628,6 @@ async fn run_turn(
     runtime: &mut SessionRuntime,
     view: &mut DaemonView,
     PromptTurn {
-        wake_prompt,
         reasoning,
         input: prompt,
         author,
@@ -695,14 +677,6 @@ async fn run_turn(
     if is_over() {
         return Ok(Ran::Cancelled);
     }
-    let origin = match wake_prompt {
-        WakePrompt::Prompt(origin) => origin,
-        // The wait shows its prompt as the person's message.
-        WakePrompt::Watch(_) if author != wire::PromptAuthor::Person => {
-            anyhow::bail!(client_rejected())
-        }
-        WakePrompt::Watch(signal) => return wake::watch(view, &scope, &input, signal?).await,
-    };
     let home = rho_other_agents::paths::home_dir();
     let command = if let Some(about) = about.as_deref() {
         let model = PromptContext::about(about, &input).map_err(anyhow::Error::msg)?;
@@ -729,16 +703,14 @@ async fn run_turn(
     if author != wire::PromptAuthor::Person && !matches!(command, PromptCommand::StartWorkflow(_)) {
         anyhow::bail!(client_rejected());
     }
-    let private = owner
-        && matches!(origin, super::t3_wake::PromptOrigin::Other)
-        && matches!(command, PromptCommand::Turn { .. });
+    let private = owner && matches!(command, PromptCommand::Turn { .. });
     let turn = match command {
         PromptCommand::Turn {
             input: model,
             calls,
         } => Turn {
             display: input,
-            model: wake::model_input(&origin, model),
+            model,
             calls,
             origin: written_by,
             about,
@@ -899,9 +871,6 @@ pub(super) use limit::TurnLimit;
 #[path = "turn_view.rs"]
 mod view;
 pub(super) use view::{DaemonView, NotAccepted};
-
-#[path = "turn_wake.rs"]
-mod wake;
 
 #[cfg(test)]
 #[path = "turn_accepted_tests.rs"]

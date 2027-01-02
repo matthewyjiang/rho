@@ -18,9 +18,10 @@ use super::{
     on_b, Outside,
 };
 use crate::{
-    devices::serve_bridge,
     gate::Gate,
     mcp::{bash, Sandbox, BLOCKED},
+    network,
+    serve_http::HeldAddress,
 };
 
 const LOWER: &str = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
@@ -31,7 +32,9 @@ struct Machine {
     sandbox: Sandbox,
     client: Client,
     gate: Gate,
-    _bridge: tokio::process::Child,
+    _bridge: network::Bridge,
+    /// Where the bridge listens; given up last.
+    _address: HeldAddress,
 }
 
 impl Machine {
@@ -41,13 +44,13 @@ impl Machine {
         sandbox.set_permission_mode("bypass");
         write_identity(&sandbox.isolated.rho_home(), name, id);
         let client = sandbox.start_titling_daemon("tool-call").await;
-        let (bridge, listening) = serve_bridge(&sandbox).await;
-        let gate = Gate::before(&sandbox, &listening).await;
+        let (bridge, address, gate) = Gate::serve_bridge(&sandbox, /*hides*/ None).await;
         Self {
             sandbox,
             client,
             gate,
             _bridge: bridge,
+            _address: address,
         }
     }
 
@@ -156,6 +159,8 @@ async fn asks_across_a_switch(first: First) -> Answers {
         .request::<MeshLink>(&MeshLinkParams::new(code))
         .await
         .unwrap();
+    // Before any connection, as it has `a` open its addresses anew.
+    let outside = Outside::serve(&a.sandbox, TOKEN).await;
     let (a, b) = if matches!(first, First::RestartedB) {
         a.gate.open();
         b.gate.open();
@@ -178,7 +183,6 @@ async fn asks_across_a_switch(first: First) -> Answers {
     dials_second.gate.open();
     a.wait_for_link(first_on_a).await;
 
-    let outside = Outside::serve(&a.sandbox, TOKEN).await;
     let worktree = HeldWorktree::of(&b.sandbox);
     let running = started(
         &crate::mcp::call(

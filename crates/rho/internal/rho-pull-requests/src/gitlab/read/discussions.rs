@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use serde::Deserialize;
 
-use super::super::super::adapter::run::ANSWER_MAX_BYTES;
 use super::super::super::model::{Post, Thread, ThreadSide, ThreadState};
+use super::super::super::script::call::ANSWER_MAX_BYTES;
 use super::{seconds, GitLab, MergeRequest, ReadError, User, PAGE};
 
 #[derive(Default)]

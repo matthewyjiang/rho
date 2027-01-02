@@ -3,7 +3,7 @@ use std::time::Duration;
 use pretty_assertions::assert_eq;
 
 use super::{
-    super::{CompactionLevels, CompactionPercents, Config, ConfigDocument, ConfigWarning},
+    super::{from_2x, CompactionLevels, CompactionPercents, Config, ConfigDocument, ConfigWarning},
     has_valid_entries,
 };
 use rho_providers::reasoning::ReasoningLevel;
@@ -175,15 +175,47 @@ fn a_slip_or_a_wrong_value_is_an_error() {
             "unknown key `model.provder`; did you mean `model.provider`? (line 2, column 1)",
         ),
         (
-            "model = \"gpt-5.5\"\n",
-            "`model`: must be a table with provider and model keys (line 1, column 9)",
-        ),
-        (
-            "[behavior]\nedit_tool = \"hashline\"\n",
+            "[behavior]\nedit_tool = \"sed\"\n",
             "`behavior.edit_tool`: must be one of auto, str_replace, apply_patch (line 2, column 13)",
         ),
     ] {
         assert_eq!(load_error(text), expected, "{text}");
+    }
+}
+
+// Covers: a file rho 2.x saved is refused naming the rho that converts it,
+// rather than loaded without the settings it kept under other keys, while a mistake in a later file is still named as such.
+// Owner: config load
+#[test]
+fn a_2x_file_says_which_rho_converts_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let shown = path.display();
+    let converts = format!(
+        "{shown} is from Rho 2.x; install and run Rho 3.46 once to convert it, then update to 4.0"
+    );
+    for (text, expected) in [
+        ("model = \"gpt-5.5\"\n", converts.clone()),
+        ("[model]\nprovider = \"openai\"\n\n[display]\nzen_mode = true\n", converts.clone()),
+        ("[behavior]\nedit_tool = \"hashline\"\n", converts.clone()),
+        ("[providers.custom.mock]\nedit_tool = \"hashline\"\n", converts),
+        (
+            "[behavior]\nenable_subagent = true\n",
+            format!("invalid config file {shown}: unknown key `behavior.enable_subagent`; did you mean `behavior.enable_subagents`? (line 2, column 1)"),
+        ),
+    ] {
+        std::fs::write(&path, text).unwrap();
+        let error = Config::load(Some(path.clone())).unwrap_err();
+        assert_eq!(format!("{error:#}"), expected, "{text}");
+    }
+    // What 3.46 leaves as it is, so sending someone back to it would not help.
+    for left in [
+        "# Colors\n[display]\n",
+        "[display]\nfrom_newer = 1\n",
+        "[internal_agents.advisor]\nedit_tool = \"hashline\"\n",
+    ] {
+        let doc = ConfigDocument::parse(left).unwrap();
+        assert_eq!(from_2x("config.toml", &doc), None, "{left}");
     }
 }
 

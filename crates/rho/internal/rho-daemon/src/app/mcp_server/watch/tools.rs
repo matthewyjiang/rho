@@ -31,34 +31,28 @@ pub(super) struct UnwatchParams {
     pub(super) session: SessionId,
 }
 
-/// `watch` and `unwatch`, each with the tool it is.
-pub(crate) fn tools() -> [(ServedTool, Tool); 2] {
+/// `watch` and `unwatch`.
+pub(crate) fn tools() -> [Tool; 2] {
     let (watch, unwatch) = (ServedTool::Watch.name(), ServedTool::Unwatch.name());
     [
-        (
-            ServedTool::Watch,
-            Tool::new(
-                watch,
-                "Have this server POST a rho session's news to a webhook: each time it stops to \
+        Tool::new(
+            watch,
+            "Have this server POST a rho session's news to a webhook: each time it stops to \
              wait for a person, and once when it settles, which ends the watch. Returns where \
              the session is now, as `wait` does; when it settled already, that is the news \
              and this call adds no watch; `watching` says whether one is left, such as one a \
              concurrent `prompt` with `notify` set. `notify` on the next `prompt` watches \
              again. Calling it again replaces the session's watch. `watch_error`, when present, \
              says the server could not save the change, so a restart of the server loses it.",
-                schema_of::<WatchParams>(),
-            )
-            .with_annotations(ToolAnnotations::with_title(watch)),
-        ),
-        (
-            ServedTool::Unwatch,
-            Tool::new(
-                unwatch,
-                "Stop watching a rho session; nothing more is POSTed for it.",
-                schema_of::<UnwatchParams>(),
-            )
-            .with_annotations(ToolAnnotations::with_title(unwatch).idempotent(true)),
-        ),
+            schema_of::<WatchParams>(),
+        )
+        .with_annotations(ToolAnnotations::with_title(watch)),
+        Tool::new(
+            unwatch,
+            "Stop watching a rho session; nothing more is POSTed for it.",
+            schema_of::<UnwatchParams>(),
+        )
+        .with_annotations(ToolAnnotations::with_title(unwatch).idempotent(true)),
     ]
 }
 

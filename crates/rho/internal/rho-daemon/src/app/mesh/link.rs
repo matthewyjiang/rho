@@ -17,11 +17,10 @@
 //!    the redeemer ([`LinkFinishRequest`]). The bridge records them on the
 //!    link.
 //!
-//! Each side names the daemon features it links with ([`link_features`]):
-//! each refuses a machine that does not name [`DaemonFeature::Mesh`], whose
-//! rho is from before machines told each other how their sessions' turns
-//! ended, so a person updates it first. A bridge from before linking answers
-//! `POST /link` with `404`, which reads the same.
+//! Each side names the protocol it speaks, and refuses a machine whose
+//! hello it would refuse, so a person updates the older one first
+//! ([`older_of`]). A rho before 4.0 names none, and a bridge from before
+//! linking answers `POST /link` with `404`, which read as older.
 //!
 //! Each answer that is not `200` is a short reason as text, as `POST /pair`
 //! answers. A grant one side reports that the other's rho cannot read is
@@ -35,8 +34,8 @@ use std::fmt;
 use anyhow::Context as _;
 use reqwest::StatusCode;
 use rho_protocol::{
-    BridgeToken, BridgeUrl, CodePairing, DaemonFeature, DaemonId, DaemonIdentity, LinkGrant,
-    PairingIntent,
+    BridgeToken, BridgeUrl, CodePairing, DaemonId, DaemonIdentity, LinkGrant, PairingIntent,
+    ProtocolVersion, PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -72,10 +71,9 @@ pub(crate) struct LinkRequest {
     pub(crate) code: String,
     /// The machine that redeems it.
     pub(crate) machine: DaemonIdentity,
-    /// The daemon features it links with ([`link_features`]); none from a
-    /// rho before them.
+    /// The protocol it speaks; none from a rho before 4.0.
     #[serde(default)]
-    pub(crate) features: Vec<DaemonFeature>,
+    pub(crate) protocol: Option<ProtocolVersion>,
 }
 
 impl fmt::Debug for LinkRequest {
@@ -84,7 +82,7 @@ impl fmt::Debug for LinkRequest {
             .debug_struct("LinkRequest")
             .field("code", &"..")
             .field("machine", &self.machine)
-            .field("features", &self.features)
+            .field("protocol", &self.protocol)
             .finish()
     }
 }
@@ -101,10 +99,9 @@ pub(crate) struct LinkResponse {
     /// [`reported_grant`] reads it.
     #[serde(default)]
     pub(crate) grant: Value,
-    /// The daemon features that bridge's machine links with
-    /// ([`link_features`]); none from a rho before them.
+    /// The protocol that machine speaks; none from a rho before 4.0.
     #[serde(default)]
-    pub(crate) features: Vec<DaemonFeature>,
+    pub(crate) protocol: Option<ProtocolVersion>,
 }
 
 /// The body of `POST /link/finish`, sent with the token `POST /link`
@@ -132,16 +129,18 @@ impl fmt::Debug for LinkFinishRequest {
     }
 }
 
-/// The daemon features this machine links with, which each side of a link
-/// names to the other.
-pub(crate) fn link_features() -> Vec<DaemonFeature> {
-    vec![DaemonFeature::Mesh]
-}
-
-/// Whether a machine that named `features` can be linked with: it tells
-/// this one how its sessions' turns end.
-pub(crate) fn keeps_links(features: &[DaemonFeature]) -> bool {
-    features.contains(&DaemonFeature::Mesh)
+/// Which of this machine, named `this`, and `other`, which speaks
+/// `protocol`, has the older rho, when the two can't keep a link.
+pub(crate) fn older_of<'a>(
+    this: &'a str,
+    other: &'a str,
+    protocol: Option<ProtocolVersion>,
+) -> Option<&'a str> {
+    match protocol {
+        Some(protocol) if protocol.is_compatible_with(PROTOCOL_VERSION) => None,
+        Some(protocol) if protocol > PROTOCOL_VERSION => Some(this),
+        _ => Some(other),
+    }
 }
 
 /// A grant the other machine reported, as this rho reads it: `None` for
@@ -182,9 +181,9 @@ pub(crate) enum LinkFailed {
     /// The far side could not be reached, refused, or answered wrongly.
     #[error("{0}")]
     FarSide(String),
-    /// The far side's rho, of the machine named so, can't link with this
-    /// one: it does not name [`DaemonFeature::Mesh`].
-    #[error("{0} runs a rho from before linked machines told each other how their sessions' turns end; update rho on {0}, then link again with a new string")]
+    /// The two machines' rhos speak different protocols: which to update
+    /// ([`Self::outdated`]), as either side found.
+    #[error("{0}")]
     Outdated(String),
     /// This machine could not do its part.
     #[error(transparent)]
@@ -218,6 +217,16 @@ pub(crate) fn link_target(pairing: &str) -> Result<(CodePairing, DaemonId), Link
     }
 }
 
+impl LinkFailed {
+    /// The machine named `older` has the older rho of the two.
+    pub(crate) fn outdated(older: &str) -> Self {
+        let older = plain(older);
+        Self::Outdated(format!(
+            "{older}'s rho is too old to link with the other machine; update rho on {older}, then link again with a new string"
+        ))
+    }
+}
+
 /// Redeems `pairing`'s link code, which links with the daemon `expected`,
 /// at its bridge, as `redeeming` says: the link as this machine keeps it.
 /// Nothing of this machine's is sent before the far side answered as
@@ -238,12 +247,13 @@ pub(crate) async fn redeem(
         &LinkRequest {
             code: pairing.code.secret().to_owned(),
             machine: redeeming.this.clone(),
-            features: link_features(),
+            protocol: Some(PROTOCOL_VERSION),
         },
     )
     .await
     .map_err(|failed| match failed {
-        PostFailed::NotFound => LinkFailed::Outdated(plain(name)),
+        PostFailed::NotFound => LinkFailed::outdated(name),
+        PostFailed::Outdated(why) => LinkFailed::Outdated(why),
         PostFailed::Unreachable => far(format!("can't reach Rho on {name}; check that it's online and run `rho machines link` there again")),
         failed @ (PostFailed::Stalled(_) | PostFailed::Why(_)) => far(failed.to_string()),
     })?;
@@ -261,8 +271,8 @@ pub(crate) async fn redeem(
             answer.machine.id
         )));
     }
-    if !keeps_links(&answer.features) {
-        return Err(LinkFailed::Outdated(plain(name)));
+    if let Some(older) = older_of(&redeeming.this.name, name, answer.protocol) {
+        return Err(LinkFailed::outdated(older));
     }
     let dial_token: BridgeToken = answer.token.parse().map_err(|_| {
         far(format!(
@@ -305,6 +315,9 @@ enum PostFailed {
     /// It has no such endpoint: its rho is from before linking.
     #[error("it does not link machines (404)")]
     NotFound,
+    /// It speaks another protocol (`426`): which machine to update.
+    #[error("{0}")]
+    Outdated(String),
     /// A step of reaching it ran out of its part of the budget.
     #[error(transparent)]
     Stalled(Stalled),
@@ -351,11 +364,13 @@ async fn post(
     } else {
         let reason = plain(String::from_utf8_lossy(&body).trim());
         tracing::warn!(target: "rho_coding_agent::app::mesh::link", %status, "link request refused");
-        Err(why(if reason.is_empty() {
-            "the other machine refused the link".to_owned()
+        Err(if reason.is_empty() {
+            why("the other machine refused the link".to_owned())
+        } else if status == StatusCode::UPGRADE_REQUIRED {
+            PostFailed::Outdated(reason)
         } else {
-            reason
-        }))
+            why(reason)
+        })
     }
 }
 
@@ -374,3 +389,7 @@ fn plain(text: &str) -> String {
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "link_tests.rs"]
+mod tests;

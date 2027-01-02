@@ -6,7 +6,7 @@ use futures_util::{SinkExt, StreamExt};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{StatusAnswered, DAEMON_STOPPING},
-    NetworkAddress, StatusParams, PROTOCOL_VERSION,
+    NetworkAddress, NetworkService, StatusParams, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 use tokio::net::TcpStream;
@@ -50,6 +50,85 @@ pub(super) async fn listen_as(sandbox: &Sandbox, mcp: Value, addresses: &[(&str,
         json!({"version": 1, "mcp": mcp, "addresses": addresses}).to_string(),
     )
     .unwrap();
+}
+
+/// The bridge a sandbox's running daemon serves until it is stopped.
+pub(super) struct Bridge {
+    network: std::path::PathBuf,
+    address: String,
+}
+
+fn network_file(sandbox: &Sandbox) -> std::path::PathBuf {
+    sandbox.isolated.rho_home().join("daemon/network.json")
+}
+
+/// Changes what the daemon was set to listen on, which it follows. The bridge
+/// reads its tokens from the sandbox's store, whatever the daemon's own.
+fn edit_record(network: &std::path::Path, edit: impl FnOnce(&mut Vec<Value>)) {
+    let mut record = match std::fs::read(network) {
+        Ok(text) => serde_json::from_slice(&text).unwrap(),
+        Err(_) => json!({"version": 1, "credential_store": "file", "addresses": []}),
+    };
+    edit(record["addresses"].as_array_mut().unwrap());
+    let written = network.with_extension("new");
+    std::fs::write(&written, record.to_string()).unwrap();
+    std::fs::rename(&written, network).unwrap();
+}
+
+impl Bridge {
+    /// Has `sandbox`'s running daemon serve the bridge on `address` too, and
+    /// waits until it does.
+    pub(super) async fn serve(sandbox: &Sandbox, address: &str) -> Self {
+        Self::serve_behind(sandbox, address, address).await
+    }
+
+    /// [`Self::serve`], recording, as setup does for a proxy, that clients
+    /// reach it at `reached`. In one write, as the daemon drops its
+    /// connections to follow each.
+    pub(super) async fn serve_behind(sandbox: &Sandbox, address: &str, reached: &str) -> Self {
+        let bridge = Self {
+            network: network_file(sandbox),
+            address: address.to_owned(),
+        };
+        let url = format!("ws://{reached}/ws");
+        bridge.record(Some(
+            json!({"address": address, "serves": "bridge", "url": url}),
+        ));
+        sandbox
+            .poll_until("the daemon to serve the bridge", async || {
+                let client = sandbox.connect().await;
+                let status = client.request::<StatusAnswered>(&StatusParams {}).await;
+                let network = status.unwrap().network?;
+                let mut addresses = network.addresses.into_iter();
+                let on = addresses.find(|on| on.serves.contains(&NetworkService::Bridge))?;
+                on.listening.then_some(())
+            })
+            .await;
+        bridge
+    }
+
+    /// Has the daemon serve no bridge, and waits until it let the port go.
+    pub(super) async fn stop(&self) {
+        self.record(None);
+        let closed = async {
+            while TcpStream::connect(&self.address).await.is_ok() {
+                // timing-ok: retry interval of a poll behind the DEADLINE tripwire
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(DEADLINE, closed)
+            .await
+            .expect("the bridge lets its port go");
+    }
+
+    /// Records `bridge` as the bridge, or none, beside what else the
+    /// daemon was set to serve.
+    fn record(&self, bridge: Option<Value>) {
+        edit_record(&self.network, |addresses| {
+            addresses.retain(|on| on["serves"] != "bridge");
+            addresses.extend(bridge);
+        });
+    }
 }
 
 /// Where the daemon says it was set to listen.
@@ -174,9 +253,9 @@ pub(super) fn hello(claims: &Value) -> Value {
 }
 
 // Covers: whatever a device sends the daemon that listens itself, it stays
-// the device whose token it signed in with. A reverse channel's opening
-// line, with the daemon's real key, is a line the daemon cannot read, not a
-// channel. A hello the relay cannot read, and so not stamp, the daemon
+// the device whose token it signed in with. A line
+// naming a linked machine, as a channel once opened with, is one the daemon
+// cannot read. A hello the relay cannot read, and so not stamp, the daemon
 // cannot either, and nothing is served after it. A hello that names another
 // device or a linked machine, or neither, is stamped, and so is a second
 // one, which is refused. The caller never gets a method for local clients.
@@ -188,19 +267,11 @@ async fn a_device_cannot_pass_for_anyone_else() {
     let _client = sandbox.start_daemon("fixed").await;
     let address = listening(&sandbox, 0).await;
     let token = token(&sandbox, "phone").await;
-    let key = std::fs::read_dir(sandbox.isolated.rho_home().join("daemon"))
-        .unwrap()
-        .filter_map(|entry| Some(entry.ok()?.path()))
-        .find(|path| path.file_name().is_some_and(|name| name == REVERSE_KEY))
-        .map(|path| std::fs::read_to_string(path).unwrap())
-        .expect("the daemon keeps its reverse channel key");
     let another = json!({"id": "67e55044-10b1-426f-9247-bb680e5fe0c8", "name": "mac"});
 
     // Before any hello, and then a hello whose JSON holds half a character.
     let mut raw = Raw::open(&address, &token).await;
-    let opening = raw
-        .ask(format!("rho-reverse-channel {} {another}\n", key.trim()))
-        .await;
+    let opening = raw.ask(format!("rho-reverse-channel {another}\n")).await;
     let local = request("rho/hello", hello(&json!({"bridge_device": null})));
     let unread = local.replacen('{', r#"{"x":"\ud800","#, 1);
     let unreadable = raw.ask(unread.clone()).await;
@@ -383,9 +454,6 @@ async fn a_running_daemon_follows_its_record() {
         .await;
 }
 
-/// The file of the daemon's state directory that holds its reverse channel
-/// key.
-const REVERSE_KEY: &str = "reverse.key";
 const HANDSHAKE_REQUIRED: i64 = rho_protocol::ErrorCode::HandshakeRequired.code();
 const LOCAL_ONLY: i64 = rho_protocol::ErrorCode::LocalOnly.code();
 

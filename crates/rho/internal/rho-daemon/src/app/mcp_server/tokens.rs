@@ -1,4 +1,4 @@
-//! The bearer tokens `rho mcp serve --http` accepts, kept in rho's
+//! The bearer tokens the MCP server accepts over HTTP, kept in rho's
 //! credential store: one entry holds every token's name, access, allowed
 //! workspaces, the linked machines it reaches with its folders on each,
 //! and the SHA-256 of its secret. The secret itself is shown once, by

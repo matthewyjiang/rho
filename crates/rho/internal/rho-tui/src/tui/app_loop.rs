@@ -83,11 +83,6 @@ impl App {
     async fn run_inner(&mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<ExitReport> {
         self.show_taken_daemon_views(terminal).await?;
         self.restore_draft();
-        // After the replay the attach already delivered, so the note follows
-        // a resumed conversation rather than opening it.
-        if let Some(note) = self.info.services.config_upgrade_note.take() {
-            self.insert_entry(&super::Entry::Notice(note));
-        }
         if let Some(problem) = super::Theme::problem(&self.info.services.settings.theme) {
             self.insert_entry(&super::Entry::Error(problem));
         }

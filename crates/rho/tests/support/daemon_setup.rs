@@ -1,18 +1,18 @@
 //! What a client chooses for a session the daemon opens for it, through the
 //! real binary and its socket: the agent it runs as and its setup, the
-//! directories, MCP servers, parts left out, and host child threads that
-//! `rho acp` takes per session and `rho` takes as flags, and which runtimes
-//! the runtime list offers a client to run one on.
+//! directories, MCP servers and parts left out that `rho acp` takes per
+//! session and `rho` takes as flags, and which runtimes the runtime list
+//! offers a client to run one on.
 
 use std::{collections::BTreeSet, path::PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{JobList, SessionAttach, SessionDetach, SessionList, SessionNew},
-    Ask, ChildThreads, Client, ClientError, DaemonNotification, ErrorCode, IdleWake, JobKind,
-    JobListParams, JobState, Operation, PathScope, SessionAttachParams, SessionDetachParams,
-    SessionEvent, SessionEventParams, SessionId, SessionListParams, SessionNewParams, SessionPart,
-    SessionSetup, SystemPrompt, SystemPromptMode, ToolCallId, ToolStatus, TurnOutcome,
+    Ask, Client, ClientError, DaemonNotification, ErrorCode, IdleWake, JobListParams, JobState,
+    Operation, PathScope, SessionAttachParams, SessionDetachParams, SessionEvent,
+    SessionEventParams, SessionId, SessionListParams, SessionNewParams, SessionPart, SessionSetup,
+    SystemPrompt, SystemPromptMode, TurnOutcome,
 };
 use serde_json::Value;
 
@@ -746,68 +746,11 @@ async fn a_setups_mcp_server_replaces_the_config_server_of_its_name() {
     );
 }
 
-// Covers: who runs a session's children follows the client that opened it,
-// as its MCP servers do: a setup whose host runs them never falls back to a
-// daemon subagent (without the host's `t3-code` task tools the `agent` call
-// fails), and once the daemon unloaded it, a reopen that brings no setup
-// runs them in the daemon instead of keeping a host it no longer has.
-// Owner: daemon session setup.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn child_threads_follow_the_client_that_opened_the_session() {
-    let sandbox = Sandbox::new();
-    // No approval stands between the call and its result.
-    sandbox.set_permission_mode("bypass");
-    // The fixture makes the call the prompt spells out as JSON.
-    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
-    let setup = SessionSetup {
-        child_threads: ChildThreads::Host,
-        ..SessionSetup::default()
-    };
-    let session = new_session(&sandbox, &client, None, setup).await.unwrap();
-    let mut outcomes = Vec::new();
-    for (unloads, id) in [(0, "spawn-new"), (1, "spawn-reopened")] {
-        if unloads > 0 {
-            settled_job(&sandbox, &client, &session).await;
-            sandbox.wait_unloaded(&session, unloads).await;
-        }
-        let call = serde_json::json!({
-            "id": id,
-            "name": "agent",
-            "arguments": {"agent_id": "worker", "prompt": "inspect the workspace"},
-        });
-        let (_, events) = turn(&sandbox, &client, &session, &call.to_string()).await;
-        let id = ToolCallId::new(id);
-        let status = events.iter().rev().find_map(|event| match event {
-            SessionEvent::ToolCall(update) if update.id == id => update.status,
-            _ => None,
-        });
-        let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
-        let subagents = jobs
-            .jobs
-            .iter()
-            .filter(|job| job.kind == JobKind::Subagent)
-            .count();
-        outcomes.push((status, subagents));
-    }
-
-    // The tool's status and the daemon subagent jobs after each turn.
-    assert_eq!(
-        outcomes,
-        [
-            (Some(ToolStatus::Failed), 0),
-            (Some(ToolStatus::Completed), 1)
-        ],
-        "log:\n{}",
-        sandbox.isolated.daemon_log()
-    );
-}
-
 // Covers: only a session the daemon starts idle turns on offers the two
 // watch tools, directly, since news could wake no other; one whose client
 // takes no daemon turns (`idle_wake: never`, as `rho run --detach` and ACP
 // ask) still links and reads pull requests and ends an earlier watch,
-// through `codemode`, whose tools the system prompt names; and one whose
-// host runs its children, as T3 Code does, has none, since T3 has its own.
+// through `codemode`, whose tools the system prompt names.
 // No tool runs, so no `gh` does.
 // Owner: daemon session setup.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -822,11 +765,6 @@ async fn a_session_the_daemon_does_not_wake_only_lacks_the_pull_request_watch() 
         },
         SessionSetup {
             idle_wake: IdleWake::Never,
-            ..SessionSetup::default()
-        },
-        SessionSetup {
-            child_threads: ChildThreads::Host,
-            idle_wake: IdleWake::Turn,
             ..SessionSetup::default()
         },
     ];
@@ -859,7 +797,6 @@ async fn a_session_the_daemon_does_not_wake_only_lacks_the_pull_request_watch() 
                 [true, true, false]
             ),
             (Vec::new(), [true, true, true]),
-            (Vec::new(), [false, false, false]),
         ],
         "log:\n{}",
         sandbox.isolated.daemon_log()

@@ -21,7 +21,7 @@ use rho_sessions::{
             delivery::TurnDelivery,
             fixture::{manager, sources, workflow},
         },
-        session_runtime::{BackgroundWait, ChildAgents, IdleTurns},
+        session_runtime::{BackgroundWait, IdleTurns},
     },
     tools::workflow_tracker::WorkflowRunTracker,
 };
@@ -130,27 +130,21 @@ async fn a_turn_is_sent_nothing_while_the_served_tools_are_busy() {
 
 // Covers: a session an agent of another runtime runs is woken for its
 // background results where a Rho session opened the same way would be
-// woken by the daemon, and not where a T3 Code client's own threads would
-// wake that Rho session (`HostWakes`), a waker no agent of another
-// runtime's session has: only a woken session gets an idle watcher, and
-// waits on a finished result, which keeps it active until a turn takes it.
-// Kills: the T3 arm mapped to a daemon wake (a watcher starts turns the
-// client never asked for), and a woken session's background waiting as
+// woken by the daemon, and not where its client takes no daemon turns: only
+// a woken session gets an idle watcher, and waits on a finished result,
+// which keeps it active until a turn takes it.
+// Kills: a watcher that starts turns the client never asked for, and a woken session's background waiting as
 // `HoldPrompt` (no watcher, so a result waits for a prompt).
 // Owner: daemon ACP background delivery (idle wake gate).
 #[test]
 fn only_a_session_whose_client_takes_daemon_turns_is_woken_for_a_result() {
-    let cases = [
-        (ChildAgents::InProcess, IdleTurns::Host),
-        (ChildAgents::HostThreads, IdleTurns::Host),
-    ];
     let mut seen = Vec::new();
-    for (children, idle_turns) in cases {
+    for idle_turns in [IdleTurns::Host, IdleTurns::Never] {
         let root = tempfile::tempdir().unwrap();
         let manager = manager(root.path());
         let workflows = WorkflowRunTracker::new();
         workflow(&workflows, SESSION_ID, "wf-1", /*finished*/ true);
-        let idle = idle_delivery(BackgroundWait::of(children, idle_turns));
+        let idle = idle_delivery(BackgroundWait::of(idle_turns));
         let background = of_sources(SESSION_ID.to_owned(), idle, sources(&manager, &workflows));
 
         seen.push((

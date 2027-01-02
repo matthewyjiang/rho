@@ -1,6 +1,11 @@
 use super::*;
-use crate::tui::theme_terminal::{parse_palette_response, windows_console_palette};
+use crate::tui::{
+    panels::HostClick,
+    theme_terminal::{parse_palette_response, windows_console_palette},
+};
 use pretty_assertions::assert_eq;
+use ratatui::{backend::TestBackend, text::Span, Terminal};
+use rho_tui_parts::{List, Scroll};
 use std::collections::HashMap;
 
 fn palette(background: Rgb, bright_black: Option<Rgb>) -> TerminalPalette {
@@ -207,10 +212,6 @@ fn activity_rail_dim_stays_readable_on_terminal_wash() {
     assert_eq!(dim.bg, None);
     assert_ne!(dim.fg, rail.bg);
     assert_eq!(dim.fg, Some(palette.panel_dim));
-    assert_eq!(
-        palette.panel_dim, palette.dim,
-        "built-in schemes keep muted rail ink when it still contrasts"
-    );
 
     Theme::apply_committed("terminal");
 }
@@ -234,13 +235,15 @@ fn panel_dim_keeps_muted_ink_instead_of_body_fallback() {
     assert_eq!(unnamed.neutral_tool_background.color, Color::DarkGray);
     assert_eq!(unnamed.panel_dim, Color::Gray);
 
-    let tight = dim_on_background(Rgb::new(20, 20, 20), [Rgb::new(30, 30, 30)], white);
+    let tight = dim_on_background(Rgb::new(20, 20, 20), [Rgb::new(30, 30, 30)], white).color();
     assert_eq!(tight, Color::Rgb(149, 149, 149));
 
-    let light_tight = dim_on_background(Rgb::new(240, 240, 240), [Rgb::new(220, 220, 220)], black);
+    let light_tight =
+        dim_on_background(Rgb::new(240, 240, 240), [Rgb::new(220, 220, 220)], black).color();
     assert_eq!(light_tight, Color::Rgb(108, 108, 108));
 
-    let light_ok = dim_on_background(Rgb::new(240, 240, 240), [Rgb::new(80, 80, 80)], black);
+    let light_ok =
+        dim_on_background(Rgb::new(240, 240, 240), [Rgb::new(80, 80, 80)], black).color();
     assert_eq!(light_ok, Color::Rgb(80, 80, 80));
 
     let no_sample = Palette::from_terminal(Some(&palette(dark_bg, None)));
@@ -526,4 +529,54 @@ fn reapplying_the_active_theme_keeps_the_generation() {
     let generation = Theme::generation();
     Theme::apply_committed("terminal");
     assert_eq!(Theme::generation(), generation);
+}
+
+// Covers: a selected or hovered row's dim text, such as a session's age and
+// folder, in the color of the row or close to it.
+// Owner: theme and shared list (unit): a picture of one theme says nothing of
+// the others.
+#[test]
+fn dim_text_reads_on_a_filled_row_in_every_theme() {
+    for theme in super::theme_scheme::list_themes_in(/*custom_dir*/ None) {
+        Theme::apply_committed(theme.id());
+        for fill in [Theme::list_selection(), Theme::list_hover()] {
+            let mut terminal = Terminal::new(TestBackend::new(4, 1)).unwrap();
+            let drawn = terminal.draw(|frame| {
+                let mut list = List::default();
+                list.measure(/*above*/ 0, /*rows*/ 1);
+                let viewport = list.viewport(
+                    frame.area(),
+                    &mut Scroll::default(),
+                    /*selected*/ None,
+                    /*extra*/ 0,
+                );
+                let line = Line::from(Span::styled("1h", Theme::dim()));
+                viewport.paint::<HostClick>(
+                    frame,
+                    /*start*/ 0,
+                    vec![line],
+                    fill,
+                    /*target*/ None,
+                );
+            });
+            let cell = &drawn.unwrap().buffer[(0, 0)];
+            let theme = theme.id();
+            match (cell.fg, cell.bg) {
+                (Color::Rgb(r, g, b), Color::Rgb(br, bg, bb)) => {
+                    let contrast = Rgb::new(r, g, b).contrast(Rgb::new(br, bg, bb));
+                    assert!(contrast >= 4.5, "{theme}: {contrast}");
+                }
+                // The terminal's own colors, unknown here.
+                (ink, ground) => assert_eq!(
+                    (
+                        ink,
+                        [Color::DarkGray, Color::Indexed(236)].contains(&ground)
+                    ),
+                    (Color::Gray, true),
+                    "{theme}"
+                ),
+            }
+        }
+    }
+    Theme::apply_committed("terminal");
 }

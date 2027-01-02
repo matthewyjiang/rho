@@ -271,8 +271,7 @@ impl Connection {
 
     /// Answers a hello: accepts it, leaving the connection ready, or
     /// refuses it, leaving the connection awaiting another, or refused when
-    /// the daemon is the older side and a person's frontend declaring
-    /// `answer` sent it.
+    /// a person's frontend declaring `answer` sent it.
     fn hello(
         &mut self,
         params: Option<Value>,
@@ -287,16 +286,12 @@ impl Connection {
         // daemon cannot read.
         let client = hello_protocol(params.as_ref())?;
         if let Some(mismatch) = VersionMismatch::between(PROTOCOL_VERSION, client) {
-            // Only restarting or updating the daemon helps a client newer
-            // than it.
-            let (restart, refused) = match mismatch.fix {
-                VersionFix::RestartDaemon => (
-                    Some(service.refused_newer(client)),
-                    refused_frontend(params.as_ref()),
-                ),
-                VersionFix::UpdateClient => (None, None),
+            // Restarting the daemon helps only a client newer than it.
+            let restart = match mismatch.fix {
+                VersionFix::RestartDaemon => Some(service.refused_newer(client)),
+                VersionFix::UpdateClient => None,
             };
-            let connection = refused.map(|client| {
+            let connection = refused_frontend(params.as_ref()).map(|client| {
                 let caller = Caller::with_streams(self.this, client, self.streams.clone());
                 self.state = Handshake::Refused(caller);
                 let features = service.features();

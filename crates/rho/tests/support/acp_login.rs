@@ -37,7 +37,7 @@ fn login_is_discoverable_and_history_deletes_without_credentials() {
         ids
     };
     let mut command = workspace.home.command(env!("CARGO_BIN_EXE_rho"));
-    command.args(["acp", "--t3code"]);
+    command.arg("acp");
     let mut server = AcpServer::from_command(&mut command);
     let initialize =
         json!({"protocolVersion": 1, "clientCapabilities": {"auth": {"terminal": true}}});
@@ -62,7 +62,7 @@ fn login_is_discoverable_and_history_deletes_without_credentials() {
 }
 
 // Covers: terminal methods must append to the configured
-// ACP invocation (including --t3code), and save secrets without terminal echo.
+// ACP invocation, and save secrets without terminal echo.
 // Cancellation/invalid input must not return success or replace credentials.
 // Owner: ACP host login boundary, real stdio handshake and terminal subprocess.
 #[test]
@@ -117,8 +117,7 @@ fn advertised_terminal_login_saves_or_cancels_without_echoing_keys() {
                 cols: 100,
             },
         )
-        .with_arg("acp")
-        .with_arg("--t3code");
+        .with_arg("acp");
         plan.args.extend(args.clone());
         let mut terminal = PtyHarness::spawn_named(&plan, format!("acp_login_{name}")).unwrap();
         terminal

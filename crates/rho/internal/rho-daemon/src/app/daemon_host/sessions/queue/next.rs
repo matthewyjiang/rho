@@ -102,7 +102,6 @@ impl Sessions {
                 Tried::Entered(Entered::SentAgain(_) | Entered::Queued { .. }) => {
                     session.change_queue(|queue| queue.left(&message.turn));
                 }
-                Tried::Entered(Entered::BehindWakeWait) => drop(session.engine.lock().await),
                 Tried::Changed => {}
                 Tried::Waits => return,
                 Tried::Refused(error) => self.refuse(session, &message, &error),

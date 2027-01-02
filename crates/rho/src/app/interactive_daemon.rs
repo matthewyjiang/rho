@@ -32,9 +32,7 @@ pub(super) async fn open(
     added_dirs: &AddedDirs,
     screen: rho_tui::TerminalScreen,
 ) -> anyhow::Result<rho_tui::DaemonSession> {
-    use rho_protocol::{
-        ChildThreads, IdleWake, ModelRef, SessionChange, SessionPart, SessionSetup, SignIn,
-    };
+    use rho_protocol::{IdleWake, ModelRef, SessionChange, SessionPart, SessionSetup, SignIn};
 
     use rho_sessions::{
         app::{session_options::reasoning_to_wire, LaunchFlag, SettingOrigins},
@@ -64,7 +62,7 @@ pub(super) async fn open(
         prompt: _,
         // Where the TUI draws; the session never sees it.
         minimal: _,
-        // `None`, or `rho bot chat`, whose session `startup` names.
+        // `None`, or `rho bot open`, whose session `startup` names.
         command: _,
     } = cli;
     if config_path.is_some() {
@@ -127,7 +125,6 @@ pub(super) async fn open(
             additional_directories: added_dirs.as_slice().to_vec(),
             mcp_servers: Vec::new(),
             without,
-            child_threads: ChildThreads::Daemon,
             // The TUI follows the session, so it shows the turn the daemon
             // starts when a workflow or background process finishes.
             idle_wake: IdleWake::Turn,

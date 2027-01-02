@@ -7,12 +7,12 @@ use agent_client_protocol::v1::schema::{
 };
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    ChildThreads, ContentBlock, DetailedSessionSummary, McpServer, SessionId,
-    SessionListDetailedResponse, SessionListResponse, SessionPart, SessionSetup, SessionSummary,
+    ContentBlock, DetailedSessionSummary, McpServer, SessionId, SessionListDetailedResponse,
+    SessionListResponse, SessionPart, SessionSetup, SessionSummary,
 };
 use serde_json::json;
 
-use super::{prompt_content, root_session_list, session_list, Launch, LaunchHost};
+use super::{prompt_content, root_session_list, session_list, Launch};
 use crate::host_features::{FormDialect, Forms, HostFeatures};
 use rho_other_agents::context_fence::fence_context;
 
@@ -83,9 +83,8 @@ fn prompt_blocks_become_wire_content() {
     }
 }
 
-// Covers: every session gets the launch flags' directories, parts, and
-// `--t3code` host child threads, the host's directories after them without
-// repeats, its MCP servers but those Rho cannot speak, and no questionnaire
+// Covers: every session gets the launch flags' directories and parts, the
+// host's directories after them without repeats, its MCP servers but those Rho cannot speak, and no questionnaire
 // when the host draws no forms
 // Owner: ACP request mapping
 #[test]
@@ -94,7 +93,6 @@ fn launch_flags_and_host_request_make_the_session_setup() {
         agent: Some("reviewer".into()),
         added_dirs: vec![PathBuf::from("/shared")],
         without: BTreeSet::from([SessionPart::Tools]),
-        host: LaunchHost::T3Code,
     };
     let servers = [
         AcpMcpServer::Stdio(
@@ -145,7 +143,6 @@ fn launch_flags_and_host_request_make_the_session_setup() {
                 },
             ],
             without: BTreeSet::from([SessionPart::Tools]),
-            child_threads: ChildThreads::Host,
             idle_wake: rho_protocol::IdleWake::Never,
             sign_in: rho_protocol::SignIn::Required,
             surfaces: rho_protocol::Surfaces::Unsupported,
@@ -156,11 +153,8 @@ fn launch_flags_and_host_request_make_the_session_setup() {
         }
     );
     assert_eq!(
-        (without_forms.without, without_forms.child_threads),
-        (
-            BTreeSet::from([SessionPart::Tools, SessionPart::Questions]),
-            ChildThreads::Host,
-        )
+        without_forms.without,
+        BTreeSet::from([SessionPart::Tools, SessionPart::Questions])
     );
 }
 

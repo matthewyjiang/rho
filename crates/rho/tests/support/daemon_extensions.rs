@@ -150,7 +150,8 @@ async fn approvals_are_scoped_to_the_review_and_leave_config_alone() {
         .request::<ExtensionsList>(&ExtensionsListParams::new(/*workspace*/ None))
         .await
         .unwrap();
-    assert_eq!(home.entries.len(), 1);
+    let own = home.entries.iter().filter(|entry| entry.path.is_some());
+    assert_eq!(own.count(), 1);
     assert_eq!(home.entries[0].id, "user/demo");
     assert_eq!(home.entries[0].display_name, "demo");
     let workspace = Some(sandbox.workspace.clone());
@@ -235,6 +236,67 @@ async fn approvals_are_scoped_to_the_review_and_leave_config_alone() {
             "extension key in config.toml: {key}"
         );
     }
+}
+
+// Covers: turning a built-in Git host extension off or on counts for the
+// daemon's next answer, without a restart and without touching config.toml,
+// and Rho's own copy can't be updated or removed.
+// Owner: extension inventory on the wire.
+#[tokio::test]
+async fn a_built_in_host_goes_off_and_on_at_once() {
+    use rho_protocol::{
+        methods::{ExtensionsList, ExtensionsSetEnabled, ForgeList},
+        ExtensionOrigin, ExtensionsListParams, ExtensionsSetEnabledParams as Set,
+    };
+    let sandbox = Sandbox::new();
+    let config = fs::read(&sandbox.isolated.config_path).unwrap();
+    let client = sandbox.start_daemon("fixed").await;
+    let codeberg = async || {
+        let list = client
+            .request::<ForgeList>(&Default::default())
+            .await
+            .unwrap();
+        list.forges.iter().any(|forge| forge.host == "codeberg.org")
+    };
+    assert!(codeberg().await);
+
+    let id = "built-in/gitea".to_owned();
+    let off = client
+        .request::<ExtensionsSetEnabled>(&Set::disable(/*workspace*/ None, id.clone()))
+        .await
+        .unwrap();
+    let entry = off.entries.iter().find(|entry| entry.id == id).unwrap();
+    assert_eq!(entry.origin, ExtensionOrigin::BuiltIn);
+    assert_eq!(
+        entry.definition.as_ref().unwrap().git_hosts,
+        ["codeberg.org", "gitea.com"]
+    );
+    assert!(!codeberg().await);
+
+    for action in ["update", "remove"] {
+        let output = sandbox
+            .rho("fixed")
+            .args(["extensions", action, "gitea", "--yes"])
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains("comes with Rho"), "{error}");
+    }
+
+    let listed = client
+        .request::<ExtensionsList>(&ExtensionsListParams::new(/*workspace*/ None))
+        .await
+        .unwrap();
+    let entry = listed.entries.iter().find(|entry| entry.id == id).unwrap();
+    let revision = entry.revision.clone().unwrap();
+    client
+        .request::<ExtensionsSetEnabled>(&Set::enable(/*workspace*/ None, id, revision))
+        .await
+        .unwrap();
+    assert!(codeberg().await);
+    assert_eq!(fs::read(&sandbox.isolated.config_path).unwrap(), config);
 }
 
 // Covers: losing a project directory must not hide user approvals.

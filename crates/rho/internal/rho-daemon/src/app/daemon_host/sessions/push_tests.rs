@@ -62,7 +62,7 @@ fn pushes_go_to_the_devices_registered_in_the_bridges_store() {
     .unwrap();
     let before = pushed_to(&sessions);
 
-    // What `rho daemon serve` records as it starts on the file store, with
+    // What the bridge records as it starts on the file store, with
     // this test standing for the running bridge.
     let state_dir = rho_other_agents::paths::daemon_state_dir(home.path());
     std::fs::create_dir_all(&state_dir).unwrap();

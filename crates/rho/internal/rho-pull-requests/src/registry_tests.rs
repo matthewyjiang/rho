@@ -16,6 +16,7 @@ use crate::{
     forges::ForgesConfig,
     model::{BranchId, Head, PrState, RepoId},
     record::LinkOrigin,
+    script::host::{built_in, ScriptFile},
     service::PullRequests,
     test_forge::ScriptedForge,
 };
@@ -198,6 +199,45 @@ async fn an_entry_then_github_then_a_sign_in_serves_a_host() {
     }
     *entries.lock().unwrap() = ForgesConfig::default();
     assert_eq!(served(REGISTERED, false).await, None);
+}
+
+// Covers: which of two files answers for a host, the person's own before a
+// built-in one and `[forges]` before both, and a script turned off or on
+// counting at once.
+// Owner: forge registry
+#[tokio::test]
+async fn the_scripts_that_are_on_serve_their_hosts() {
+    let own = ScriptFile {
+        name: "user/mine".into(),
+        source: "extension(runs=['tool'], git_hosts={'codeberg.org': {'name': 'Mine'}})\ndef branch(ask):\n    return None\ndef summary(ask):\n    return None\n".into(),
+        from: ForgeSource::Extension,
+    };
+    let entries = Arc::new(Mutex::new(ForgesConfig::default()));
+    let on = Arc::new(Mutex::new(built_in()));
+    let reads = Arc::clone(&on);
+    let forges = ForgeRegistry::from(ScriptedForge::new())
+        .following(following(&entries))
+        .with_scripts(Box::new(move || {
+            Box::pin(future::ready(reads.lock().unwrap().clone()))
+        }));
+    let source = async |host: &str| {
+        let trusted = forges.trusted().await;
+        let served = trusted.into_iter().find(|served| served.host == host)?;
+        Some(served.source)
+    };
+    assert_eq!(source("codeberg.org").await, Some(ForgeSource::BuiltIn));
+
+    on.lock().unwrap().insert(0, own);
+    assert_eq!(source("codeberg.org").await, Some(ForgeSource::Extension));
+    assert_eq!(source("gitea.com").await, Some(ForgeSource::BuiltIn));
+
+    *entries.lock().unwrap() = config("\"codeberg.org\".gh = \"gh-work\"\n");
+    assert_eq!(source("codeberg.org").await, Some(ForgeSource::Config));
+
+    *entries.lock().unwrap() = ForgesConfig::default();
+    on.lock().unwrap().clear();
+    assert_eq!(source("codeberg.org").await, None);
+    assert_eq!(source("gitlab.com").await, Some(ForgeSource::BuiltIn));
 }
 
 // Covers: a pull request linked on an origin host that gh holds no sign-in

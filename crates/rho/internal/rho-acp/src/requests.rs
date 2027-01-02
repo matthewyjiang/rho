@@ -14,18 +14,15 @@ use agent_client_protocol::{
     Error as AcpError,
 };
 use rho_protocol::{
-    ChildThreads, ContentBlock, McpServer, SecretMap, SessionListDetailedResponse,
-    SessionListResponse, SessionPart, SessionSetup, SessionSummary,
+    ContentBlock, McpServer, SecretMap, SessionListDetailedResponse, SessionListResponse,
+    SessionPart, SessionSetup, SessionSummary,
 };
 
-use super::{
-    host_features::{Forms, HostFeatures, Turns},
-    t3_prompt,
-};
+use super::host_features::{Forms, HostFeatures, Turns};
 use rho_other_agents::context_fence::fence_context;
 
 /// What `rho acp`'s own flags put in every session it opens or reopens:
-/// `--agent`, `--add-dir`, the `--no-*` flags, and `--t3code`.
+/// `--agent`, `--add-dir`, and the `--no-*` flags.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Launch {
     pub agent: Option<String>,
@@ -33,46 +30,9 @@ pub struct Launch {
     pub added_dirs: Vec<PathBuf>,
     /// What the `--no-*` flags leave out.
     pub without: BTreeSet<SessionPart>,
-    pub host: LaunchHost,
-}
-
-/// The host `rho acp` was launched for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum LaunchHost {
-    // NEXT_MAJOR(cli): remove LaunchHost with `--t3code`; every host gets what Other gets (#3526).
-    /// `--t3code`: child agents run as T3 threads, and T3's wrapping of
-    /// each prompt reaches the model as context, not the user message.
-    T3Code,
-    #[default]
-    Other,
-}
-
-/// Which build the daemon behind this adapter is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DaemonBuild {
-    /// This one, which reads every block this adapter sends.
-    Same,
-    /// Another, which may read a block newer than it as unknown.
-    Other,
 }
 
 impl Launch {
-    /// Prompt `prompt` as the daemon takes it from this launch's host. A
-    /// daemon of another build gets T3's wrapping as text, as before
-    /// context blocks, so an older one that does not know them still hands
-    /// it to the model.
-    pub(super) fn prompt_content(
-        &self,
-        prompt: &[AcpContentBlock],
-        daemon: DaemonBuild,
-    ) -> Vec<ContentBlock> {
-        let content = prompt_content(prompt);
-        match (self.host, daemon) {
-            (LaunchHost::T3Code, DaemonBuild::Same) => t3_prompt::split_context(content),
-            (LaunchHost::T3Code, DaemonBuild::Other) | (LaunchHost::Other, _) => content,
-        }
-    }
-
     /// The setup of a session the host opens with `directories` and
     /// `servers`, as far as the host's `features` allow. A host that draws
     /// no forms gets no questionnaire, since it could not answer one.
@@ -100,10 +60,6 @@ impl Launch {
             additional_directories,
             mcp_servers: protocol_servers(servers),
             without,
-            child_threads: match self.host {
-                LaunchHost::T3Code => ChildThreads::Host,
-                LaunchHost::Other => ChildThreads::Daemon,
-            },
             idle_wake: match features.turns {
                 // The client is told of a turn only as its own prompt's, so
                 // a prompt waits for the background work it started.
@@ -142,7 +98,7 @@ pub(super) fn session_cwd(cwd: &Path) -> Result<PathBuf, AcpError> {
 /// ACP prompt blocks as the daemon's prompt content. Blocks the wire has no
 /// kind for (audio, a binary resource, an ACP block this build does not
 /// know) become fenced text, so the model still sees them.
-fn prompt_content(prompt: &[AcpContentBlock]) -> Vec<ContentBlock> {
+pub(super) fn prompt_content(prompt: &[AcpContentBlock]) -> Vec<ContentBlock> {
     prompt.iter().map(wire_block).collect()
 }
 

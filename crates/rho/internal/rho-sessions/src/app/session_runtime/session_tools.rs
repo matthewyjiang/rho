@@ -73,11 +73,6 @@ impl<'a> SessionTools<'a> {
         self.0.contains(name)
     }
 
-    /// The tool the session offers as `name`, to call outside a model turn.
-    pub fn tool_named(self, name: &str) -> Option<Arc<dyn Tool>> {
-        self.0.tool_named(name)
-    }
-
     pub(crate) fn mcp_catalog(self) -> &'a McpCatalog {
         self.0.mcp_catalog()
     }
@@ -107,8 +102,7 @@ impl<'a> SessionTools<'a> {
         self.0.todo_state()
     }
 
-    /// The session's background processes, when it may run any. Only the
-    /// daemon's T3 wake watchers read them.
+    /// The session's background processes, when it may run any.
     pub fn processes(self) -> Option<&'a ProcessManager> {
         self.0.processes()
     }

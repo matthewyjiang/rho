@@ -30,7 +30,7 @@ async fn checked_against(reference: &str, body: &str) -> Report {
         .collect();
     let config = AdapterConfig::new(vec!["~/adapter".to_owned()], BTreeMap::new()).unwrap();
     let login = Arc::new(UserLogin::given(login));
-    let adapter = Adapter::new("git.example.com".to_owned(), config, login);
+    let adapter = Source::program("git.example.com".to_owned(), config, login);
     check(&adapter, reference, &["ghe.example.com".to_owned()]).await
 }
 

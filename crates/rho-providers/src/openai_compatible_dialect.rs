@@ -1,7 +1,8 @@
 use serde_json::Value;
 
-use crate::protocol::openai_chat::{
-    ChatReasoningReplay, ChatToolCallPolicy, OpenAiMessage, OpenAiTool,
+use crate::{
+    protocol::openai_chat::{ChatReasoningReplay, ChatToolCallPolicy, OpenAiMessage, OpenAiTool},
+    provider::ThinkingLevels,
 };
 
 #[path = "mistral_history.rs"]
@@ -16,9 +17,12 @@ pub enum OpenAiCompatibleDialect {
     /// skip `{}` for zero-argument tools. Those quirks must not rewrite
     /// first-party dialects.
     Custom,
-    /// Qwen Token Plan and similar hosts with lenient chat tool-call wire quirks.
-    QwenTokenPlan,
-    Poolside,
+    /// What a provider file says its host does differently from [`Self::Standard`].
+    Declared {
+        lenient_tool_calls: bool,
+        /// Replaces the catalog's levels and `reasoning_effort`.
+        thinking: Option<&'static ThinkingLevels>,
+    },
     OpenRouter,
     Moonshot,
     KimiCode,
@@ -31,9 +35,13 @@ impl OpenAiCompatibleDialect {
     /// How aggressively to normalize incomplete chat tool-call payloads.
     pub(crate) fn chat_tool_call_policy(self) -> ChatToolCallPolicy {
         match self {
-            Self::Custom | Self::QwenTokenPlan => ChatToolCallPolicy::Lenient,
+            Self::Custom
+            | Self::Declared {
+                lenient_tool_calls: true,
+                ..
+            } => ChatToolCallPolicy::Lenient,
             Self::Standard
-            | Self::Poolside
+            | Self::Declared { .. }
             | Self::OpenRouter
             | Self::Moonshot
             | Self::KimiCode
@@ -51,8 +59,7 @@ impl OpenAiCompatibleDialect {
         match self {
             Self::Custom => false,
             Self::Standard
-            | Self::QwenTokenPlan
-            | Self::Poolside
+            | Self::Declared { .. }
             | Self::OpenRouter
             | Self::Moonshot
             | Self::KimiCode
@@ -69,8 +76,7 @@ impl OpenAiCompatibleDialect {
         match self {
             Self::Custom => ChatReasoningReplay::AsStreamed,
             Self::Standard
-            | Self::QwenTokenPlan
-            | Self::Poolside
+            | Self::Declared { .. }
             | Self::OpenRouter
             | Self::Moonshot
             | Self::KimiCode
@@ -84,8 +90,7 @@ impl OpenAiCompatibleDialect {
             Self::Mistral => mistral_history::normalize(messages),
             Self::Standard
             | Self::Custom
-            | Self::QwenTokenPlan
-            | Self::Poolside
+            | Self::Declared { .. }
             | Self::OpenRouter
             | Self::Moonshot
             | Self::KimiCode => {}
@@ -96,8 +101,7 @@ impl OpenAiCompatibleDialect {
         match self {
             Self::Standard
             | Self::Custom
-            | Self::QwenTokenPlan
-            | Self::Poolside
+            | Self::Declared { .. }
             | Self::OpenRouter
             | Self::Mistral => tool,
             Self::Moonshot | Self::KimiCode => {
@@ -163,6 +167,18 @@ fn normalize_moonshot_schema(schema: &mut Value) {
             Value::Object(_) => normalize_moonshot_schema(value),
             _ => {}
         }
+    }
+}
+
+/// The dialect a built-in provider is registered with.
+#[cfg(test)]
+pub(crate) fn builtin_dialect(provider: &str) -> OpenAiCompatibleDialect {
+    match crate::provider::provider_descriptor(provider)
+        .unwrap()
+        .runtime
+    {
+        crate::provider::ProviderRuntime::OpenAiCompatible { dialect, .. } => dialect,
+        runtime => panic!("{provider} has no dialect: {runtime:?}"),
     }
 }
 

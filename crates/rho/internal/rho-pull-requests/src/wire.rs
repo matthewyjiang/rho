@@ -7,7 +7,6 @@ use rho_protocol as wire;
 use rho_sdk::SessionId;
 
 use super::{
-    adapter::run::{AdapterFailed, FailedAs},
     checkout::Checkout,
     gh::ReadError,
     model::{
@@ -16,6 +15,7 @@ use super::{
     },
     poller::BUDGET_FLOOR,
     record::{Link, LinkOrigin},
+    script::call::{CallFailed, FailedAs},
     service::{Detailed, State, Trouble},
 };
 
@@ -204,14 +204,14 @@ fn trouble(
         Trouble::Failed(ReadError::NoForge(_)) => wire::PullRequestTrouble::NoForge {
             host: host.to_owned(),
         },
-        Trouble::Failed(ReadError::Adapter(AdapterFailed {
+        Trouble::Failed(ReadError::Script(CallFailed {
             kind: FailedAs::NotFound,
             message,
         })) => wire::PullRequestTrouble::NotFound {
             message: message.clone(),
         },
         Trouble::Failed(
-            ReadError::Failed(message) | ReadError::Adapter(AdapterFailed { message, .. }),
+            ReadError::Failed(message) | ReadError::Script(CallFailed { message, .. }),
         ) => wire::PullRequestTrouble::Failed {
             message: message.clone(),
         },

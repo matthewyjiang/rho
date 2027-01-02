@@ -1,4 +1,5 @@
 use super::*;
+use crate::openai_compatible_dialect::builtin_dialect;
 use crate::{
     model::{models_dev, Message, ModelRequest},
     providers::openai_compatible::{CompatibleAuth, OpenAiCompatibleProvider},
@@ -16,7 +17,7 @@ fn catalog_toggle_and_explicit_effort_shape_chat_requests() {
     models_dev::with_models_dev_cache_dir_for_tests(cache.path().to_path_buf(), || {
         for (provider, dialect) in [
             ("opencode-go", OpenAiCompatibleDialect::Standard),
-            ("qwen-token-plan", OpenAiCompatibleDialect::QwenTokenPlan),
+            ("qwen-token-plan", builtin_dialect("qwen-token-plan")),
             ("openrouter", OpenAiCompatibleDialect::OpenRouter),
         ] {
             let slug = if provider == "qwen-token-plan" {

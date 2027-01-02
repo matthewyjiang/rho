@@ -74,13 +74,14 @@ pub enum DaemonCommand {
     /// attaches to its session again. Starts the daemon when none is
     /// running.
     Restart,
-    /// Deprecated (use `rho daemon bridge setup`): expose the local daemon
-    /// over HTTP WebSockets in a separate process.
-    ///
-    /// Binds a loopback or private/overlay network address; every upgrade
-    /// requires a bearer token from `rho daemon token rotate`.
-    Serve(DaemonServeArgs),
-    /// Manage the bearer tokens `rho daemon serve --http` accepts.
+    // NEXT_MAJOR(cli): remove this, which moves the service of a rho before 4.0 to the daemon.
+    /// Removed in 4.0.
+    #[command(hide = true)]
+    Serve {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        options: Vec<String>,
+    },
+    /// Manage bearer tokens accepted by the bridge.
     Token {
         #[command(subcommand)]
         command: DaemonTokenCommand,
@@ -171,21 +172,6 @@ pub enum DaemonBridgeCommand {
     /// unless --http or --url says otherwise. Running it again rotates the
     /// token and prints a new pairing string; the old one stops working.
     Setup(BridgeSetupArgs),
-    // NEXT_MAJOR(cli): remove rho daemon bridge pair; rho machines pair replaces it.
-    /// Deprecated, replaced by `rho machines pair`: pair another device with
-    /// the bridge setup turned on, giving it token NAME, and print a pairing
-    /// string for it, once. Leaves the service as it is.
-    ///
-    /// Use one name per device. Pairing a name again rotates its token, so
-    /// the device it paired before stops reaching the bridge. `rho machines
-    /// pair --name NAME` pairs with a one-time code instead of a long-lived
-    /// token; a script adds --json.
-    Pair {
-        /// The device's token name, which `rho daemon token list` shows and
-        /// `rho daemon token revoke` unpairs.
-        #[arg(value_name = "NAME")]
-        name: String,
-    },
     /// Turn the bridge off, and revoke its token. Deletes the service too once
     /// Rho listens for nothing else.
     Remove {
@@ -220,39 +206,10 @@ pub struct BridgeSetupArgs {
     /// shows. Pair more devices with `rho machines pair`.
     #[arg(long, value_name = "NAME", default_value = BRIDGE_TOKEN)]
     pub token: String,
-}
-
-#[derive(clap::Args, Clone, Debug, PartialEq, Eq)]
-pub struct DaemonServeArgs {
-    /// Serve `rho-protocol` over HTTP WebSocket (`GET /ws`) on this address:
-    /// a loopback address, such as 127.0.0.1:8766, or this machine's address
-    /// on a private network, such as a NetBird or Tailscale peer's
-    /// 100.x.y.z:8766, where traffic travels as plain HTTP/WS.
-    #[arg(long, value_name = "ADDR")]
-    pub http: SocketAddr,
-    /// Also accept this `Host` header, such as a tunnel's public hostname,
-    /// on any port unless it names one (rho.example.com:443). May be
-    /// repeated.
-    #[arg(long, value_name = "HOST")]
-    pub allow_host: Vec<String>,
-    /// Accept WebSocket upgrades from this browser origin, such as
-    /// https://app.example.com. Any other `Origin` is refused. Browsers
-    /// cannot send the bearer token themselves, so they need a proxy that
-    /// adds `Authorization`. May be repeated.
-    #[arg(long, value_name = "ORIGIN")]
-    pub allow_origin: Vec<String>,
-    /// Internal: the listening socket a server that upgraded in place
-    /// handed this one.
-    #[arg(long, value_name = "FD", hide = true)]
-    pub listener_fd: Option<i32>,
-    /// Internal: on Windows, the server that upgraded in place to this one,
-    /// whose exit this one waits for before it listens.
-    #[arg(long, value_name = "PID", hide = true)]
-    pub predecessor: Option<u32>,
-    /// Internal: this server runs a copy of the rho at this path, as a
-    /// Scoop install's does, and watches that path for upgrades.
-    #[arg(long, value_name = "PATH", hide = true)]
-    pub copy_of: Option<std::path::PathBuf>,
+    /// Skip installing a system service (for containers or manual setups);
+    /// keep `rho daemon run` running yourself.
+    #[arg(long)]
+    pub no_service: bool,
 }
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]

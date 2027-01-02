@@ -1,5 +1,5 @@
-//! Shared HTTP server security primitives used by `rho mcp serve --http` and
-//! `rho daemon serve --http`: private-network bind checks, `Host` and `Origin`
+//! Shared HTTP server security primitives used by the MCP server and the
+//! bridge: private-network bind checks, `Host` and `Origin`
 //! validation, bearer token extraction, and token secret/hash helpers.
 
 use std::net::{IpAddr, Ipv6Addr};

@@ -16,11 +16,8 @@
 //! turn's id, which the turn's states and end carry, and may name a key
 //! that makes sending it again safe; see [`start`].
 //!
-//! A session whose host runs its children as its own threads (T3 Code) is
-//! woken through that host once background work that outlived its turn
-//! finishes; see [`t3_wake`]. Its clients hear whether it is settled, with
-//! no turn under way and none the daemon or its host will start for work it
-//! waits on; see [`settle`].
+//! A session's clients hear whether it is settled, with no turn under way
+//! and none the daemon will start for work it waits on; see [`settle`].
 //!
 //! Clients attach to a loaded session ([`feed`]) or read without loading
 //! ([`observe`], [`child_feeds`]). Settings apply between turns ([`configure`])
@@ -185,7 +182,6 @@ mod stop;
 mod store;
 mod suggestion;
 mod surfaces;
-mod t3_wake;
 #[cfg(test)]
 mod test_connection;
 #[cfg(test)]
@@ -233,6 +229,8 @@ use open::OpenedSession;
 pub(super) use open::{session_environment, Workspace};
 use open_failed::open_failed;
 pub(super) use prompt_keys::KeyDigest;
+#[cfg(test)]
+pub(super) use pull_requests::read_scripts;
 pub(super) use queue::Asker;
 use queued::Queued;
 use reopen::FirstTurn;
@@ -243,9 +241,8 @@ pub(super) use runtime_modes::new_session_modes;
 use self_questions::OwnQuestions;
 use start::Entered;
 pub(super) use stop::drain_timeout;
-use t3_wake::{T3Wake, WakeDir};
 use turn::{DaemonTurn, PromptStart, TurnLimit, TurnTask};
-use turn_slot::{TurnKind, TurnSlot};
+use turn_slot::TurnSlot;
 pub(super) use unattended::{OpenedFor, SavedOpening};
 pub use unload::UNLOAD_IDLE_AFTER;
 pub(super) use worktree::{worktree_stale, Pass, Prune};
@@ -289,9 +286,6 @@ pub(super) struct Sessions {
     rho_home: PathBuf,
     /// The folders the daemon made for sessions (see [`dropped_folder`]).
     made_folders: Arc<super::machine_fs::MadeFolders>,
-    /// Where the sessions' T3 wake watchers keep their files (see
-    /// [`t3_wake`]).
-    wakes: WakeDir,
     /// The folder the daemon adds the worktrees sessions ask for in.
     worktrees: worktree::Folders,
     /// This, for the tasks that start a turn on their own (see
@@ -422,15 +416,11 @@ struct LoadedSession {
     /// The input requests the turn under way and the session's subagents
     /// have open (#1660).
     inputs: Mutex<Inputs>,
-    /// The watchers that wake the idle session through its host, present
-    /// exactly when its host wakes it (see [`t3_wake`]). Only turns, which
-    /// take the runtime one at a time, lock it.
-    wake: Option<tokio::sync::Mutex<T3Wake>>,
     /// The session's side of the watcher that starts a turn when its
     /// background work finishes idle, when its client asked for that (see
     /// [`idle_wake`]).
     idle_wake: Option<IdleWatch>,
-    /// Set once the daemon or the session's host will not wake the session
+    /// Set once the daemon will not wake the session
     /// for the work it waits on, though that work holds a result, so the
     /// session settles; cleared as a turn starts. Only [`settle`]'s methods
     /// (`give_up_waking`, `mark_wake_given_up`, `rearm_wake`) touch it.
@@ -492,14 +482,12 @@ enum Freshness {
 impl LoadedSession {
     /// A session opened as `opened`, whose turns are recorded on `job` in
     /// `jobs`: a new job for a new session, the last one for a reopened one.
-    /// Its feed is its [`opening_feed`]. Its T3 wake watchers, when its host wakes it, keep their files in
-    /// `wakes`.
+    /// Its feed is its [`opening_feed`].
     fn new(
         job: &JobRecord,
         jobs: Arc<JobRegistry>,
         opened: OpenedSession,
         auths: &[String],
-        wakes: &WakeDir,
         settings: &Arc<ConfigStore>,
     ) -> Self {
         let OpenedSession {
@@ -517,7 +505,7 @@ impl LoadedSession {
             model_slot,
         } = opened;
         let parts = match engine {
-            Engine::Rho(runtime) => EngineParts::rho(runtime, job, &config, auths, wakes),
+            Engine::Rho(runtime) => EngineParts::rho(runtime, job, &config, auths),
             Engine::Acp(turns) => EngineParts::acp(turns, job, settings.agent_path()),
         };
         // A reopened session's ids go on from where its last load's left off.
@@ -528,7 +516,6 @@ impl LoadedSession {
         let steer_keys = steer_keys::SteerKeys::loaded(job);
         let job = job.id.clone();
         let EngineParts {
-            wake,
             idle_wake,
             cache_warm,
             peer_wake,
@@ -560,7 +547,6 @@ impl LoadedSession {
             runtime,
             acp_steers: acp_steer::AcpSteers::default(),
             steer_keys,
-            wake,
             idle_wake,
             wake_gave_up: AtomicBool::new(false),
             wake_held: AtomicBool::new(false),
@@ -752,8 +738,8 @@ impl LoadedSession {
 
 impl Sessions {
     /// No sessions yet; their turns are recorded in `jobs`, they keep
-    /// their T3 wake watchers' files under `rho_home`, the daemon's Rho
-    /// home, and their pull requests are read through `forges`.
+    /// what outlives them under `rho_home`, the daemon's Rho home, and their
+    /// pull requests are read through `forges`.
     /// `bot` is the machine's.
     fn with_bot(
         jobs: Arc<JobRegistry>,
@@ -768,7 +754,8 @@ impl Sessions {
         let browsers = browser::service(rho_home, &settings);
         let forges = forges
             .into()
-            .following(pull_requests::read_forges(&settings));
+            .following(pull_requests::read_forges(&settings))
+            .with_scripts(pull_requests::read_scripts(rho_home));
         let login = Arc::clone(forges.login());
         Arc::new_cyclic(|myself| Self {
             triggers: triggers::open(rho_home, myself, &jobs, &settings, &login),
@@ -795,7 +782,6 @@ impl Sessions {
             unloading: tokio::sync::RwLock::new(()),
             rho_home: rho_home.to_path_buf(),
             made_folders: Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
-            wakes: WakeDir::in_home(rho_home),
             worktrees: worktree::Folders::new(rho_home),
             restart_resumes: RestartResumes::default(),
             moving: Default::default(),
@@ -887,7 +873,6 @@ impl Sessions {
             Arc::clone(&self.jobs),
             opened,
             &auths,
-            &self.wakes,
             &self.settings,
         );
         entry.queue = Arc::clone(&queue);

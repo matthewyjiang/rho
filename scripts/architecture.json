@@ -37,12 +37,12 @@
     },
     {
       "manifest": "crates/rho/internal/rho-tui-parts/Cargo.toml",
-      "packages": ["rho-acp", "rho-herdr", "rho-tui", "rho-daemon", "rho-daemon-link", "rho-coding-agent", "rho-atomic-file", "rho-bot", "rho-daemon-records", "rho-gateways", "rho-git", "rho-host-process", "rho-local-ipc", "rho-other-agents", "rho-pull-requests", "rho-sessions", "rho-workflow", "rho-sdk", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-browser", "rho-tui-pty"],
+      "packages": ["rho-acp", "rho-herdr", "rho-tui", "rho-daemon", "rho-daemon-link", "rho-coding-agent", "rho-atomic-file", "rho-bot", "rho-daemon-records", "rho-gateways", "rho-git", "rho-host-process", "rho-local-ipc", "rho-other-agents", "rho-pull-requests", "rho-script", "rho-sessions", "rho-workflow", "rho-sdk", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-browser", "rho-tui-pty"],
       "reason": "terminal parts take data, never the application, daemon or other Rho crates"
     },
     {
       "manifest": "crates/rho/internal/rho-herdr/Cargo.toml",
-      "packages": ["rho-acp", "rho-tui", "rho-daemon", "rho-daemon-link", "rho-coding-agent", "rho-atomic-file", "rho-bot", "rho-daemon-records", "rho-gateways", "rho-git", "rho-host-process", "rho-local-ipc", "rho-other-agents", "rho-pull-requests", "rho-sessions", "rho-workflow", "rho-sdk", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-browser", "rho-tui-pty"],
+      "packages": ["rho-acp", "rho-tui", "rho-daemon", "rho-daemon-link", "rho-coding-agent", "rho-atomic-file", "rho-bot", "rho-daemon-records", "rho-gateways", "rho-git", "rho-host-process", "rho-local-ipc", "rho-other-agents", "rho-pull-requests", "rho-script", "rho-sessions", "rho-workflow", "rho-sdk", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-browser", "rho-tui-pty"],
       "reason": "reporting to Herdr needs no other part of rho"
     },
     {
@@ -89,6 +89,11 @@
       "manifest": "crates/rho/internal/rho-pull-requests/Cargo.toml",
       "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link"],
       "reason": "lower layers do not connect to the application daemon"
+    },
+    {
+      "manifest": "crates/rho-script/Cargo.toml",
+      "packages": ["rho-acp", "rho-daemon", "rho-tui", "rho-daemon-link", "rho-sessions", "rho-pull-requests", "rho-providers", "rho-coding-agent", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-browser"],
+      "reason": "evaluates scripts for every part of rho and knows none of them; it is published, so of these crates it may depend only on rho-sdk"
     },
     {
       "manifest": "crates/rho/internal/rho-sessions/Cargo.toml",
@@ -197,7 +202,7 @@
     },
     { "roots": ["crates/rho/internal/rho-sessions/src/config*", "crates/rho/internal/rho-pull-requests/src/forges*", "crates/rho/internal/rho-sessions/src/credential_*", "crates/rho/internal/rho-sessions/src/provider_config*", "crates/rho/internal/rho-sessions/src/sdk_config*"], "sequences": [["session_environment"]], "reason": "settings and credentials exist before any session; read the variables they are given" },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src", "crates/rho-providers/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho-script/src", "crates/rho/internal/rho-workflow/src", "crates/rho-providers/src"],
       "sequences": [
         ["reqwest", "::", "Client", "::", "new"],
         ["reqwest", "::", "Client", "::", "builder"],
@@ -224,7 +229,7 @@
       "reason": "the daemon is generic transport; reaching the crate root through super would bypass the forbidden-module rule above"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho-script/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [
         ["ratatui", "::", "init"],
         ["ratatui", "::", "try_init"],
@@ -246,7 +251,7 @@
       "reason": "a daemon client's error names the protocol method and error code; ask with ask_on, ask, reach and reach_running in daemon_failure, whose DaemonFailure a person can read"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho-script/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["Command", "::", "new", "\"git\""]],
       "allow": [
         "crates/rho/internal/rho-git/src/git/reading.rs",
@@ -260,7 +265,7 @@
       "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho-script/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["as_the_persons"]],
       "allow": [
         "crates/rho/internal/rho-git/src/checkout.rs",
@@ -275,7 +280,7 @@
       "reason": "only worktree handling and checkout discovery construct git commands with the person's programs"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho-script/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["host_command"]],
       "allow": [
         "crates/rho/internal/rho-git/src/git.rs",
@@ -286,7 +291,7 @@
       "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho-script/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["stdin", "is_terminal"]],
       "allow": ["crates/rho/internal/rho-sessions/src/stdio.rs"],
       "reason": "on Windows a stdin probe waits behind the ACP transport's pending stdin read and hangs session startup; use crate::stdio::stdin_is_terminal"
@@ -365,7 +370,7 @@
       "reason": "the session runtime is UI- and protocol-free; ACP adapts it from rho-acp, never the reverse"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-acp/src", "crates/rho/internal/rho-tui/src", "crates/rho/internal/rho-herdr/src", "crates/rho/internal/rho-daemon/src", "crates/rho/internal/rho-daemon-link/src", "crates/rho/internal/rho-sessions/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-bot/src", "crates/rho/internal/rho-daemon-records/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-host-process/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-pull-requests/src", "crates/rho-script/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [
         ["toml", "::", "from_str"],
         ["toml", "::", "de"],
@@ -377,8 +382,7 @@
         ["parse", "::", "toml"]
       ],
       "allow": [
-        "crates/rho/internal/rho-sessions/src/toml_text.rs",
-        "crates/rho/internal/rho-sessions/src/config_upgrade_2x.rs"
+        "crates/rho/internal/rho-sessions/src/toml_text.rs"
       ],
       "production_only": true,
       "reason": "a TOML error quotes the file, which may hold a secret, and ends up in logs and transcripts; use crate::toml_text"
@@ -475,12 +479,12 @@
       "reason": "the session host supplies tool names, appends bot turn text, turns chat news into prompt context and builds reminder transcript rows"
     },
     {
-      "roots": ["crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-sessions/src/app/pull_request_news*"],
+      "roots": ["crates/rho/internal/rho-pull-requests/src", "crates/rho-script/src", "crates/rho/internal/rho-sessions/src/app/pull_request_news*"],
       "sequences": [["bot", "::"], ["::", "bot"], ["bot", "as"], ["ChannelSession"], ["rho_bot"]],
       "reason": "the pull request tools supply the projects shared for each call; the inbox does not know the bot"
     },
     {
-      "roots": ["crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-sessions/src/app/pull_request_news*"],
+      "roots": ["crates/rho/internal/rho-pull-requests/src", "crates/rho-script/src", "crates/rho/internal/rho-sessions/src/app/pull_request_news*"],
       "sequences": [
         ["daemon", "::"], ["::", "daemon"], ["daemon", "as"],
         ["daemon_host"]
@@ -488,7 +492,7 @@
       "reason": "forge providers take login facts from callers; keep machine and RPC handling outside pull requests"
     },
     {
-      "roots": ["crates/rho/internal/rho-pull-requests/src", "crates/rho/internal/rho-sessions/src/app/pull_request_news*"],
+      "roots": ["crates/rho/internal/rho-pull-requests/src", "crates/rho-script/src", "crates/rho/internal/rho-sessions/src/app/pull_request_news*"],
       "sequences": [
         ["tools", "::"], ["::", "tools"], ["tools", "as"],
         ["display_transcript"], ["NotificationRow"], ["notification_info"], ["NotificationUrgency"]
@@ -507,6 +511,16 @@
       ],
       "reason": "reading the terminal is shared by the TUI and by prompts printed outside it; both build on it, never the reverse"
     },
-    { "roots": ["crates/rho/internal/rho-git/src", "crates/rho/internal/rho-sessions/src/workspace*", "crates/rho/internal/rho-sessions/src/worktree*"], "sequences": [["config", "::"], ["::", "config"], ["config", "as"]], "reason": "git, workspaces and worktrees take the settings they need as values from their callers, never the settings themselves" }
+    { "roots": ["crates/rho/internal/rho-git/src", "crates/rho/internal/rho-sessions/src/workspace*", "crates/rho/internal/rho-sessions/src/worktree*"], "sequences": [["config", "::"], ["::", "config"], ["config", "as"]], "reason": "git, workspaces and worktrees take the settings they need as values from their callers, never the settings themselves" },
+    {
+      "roots": ["crates/rho/src", "crates/rho/internal", "crates/rho-providers/src"],
+      "production_only": true,
+      "sequences": [["\"minimax\""], ["\"poolside\""], ["\"qwen-token-plan\""]],
+      "allow": [
+        "crates/rho/internal/rho-sessions/src/usage/history.rs",
+        "crates/rho/internal/rho-tui/src/tui/smoke_injection.rs"
+      ],
+      "reason": "these providers are declared in crates/rho-providers/providers/*.star; say what differs there. Add each provider that moves into a file, and never add to the allowed files"
+    }
   ]
 }

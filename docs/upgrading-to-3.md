@@ -15,7 +15,7 @@ You don't need to change your config first. Rho 3 backs it up and converts it on
 
 ## Install
 
-Install Rho 3 as [Installation](/installation) describes, then run `rho` as usual.
+Install Rho 3.46 as [Installation](/installation) describes, then run `rho` as usual. Rho 4.0 can't read settings from Rho 2.
 
 Rho 3 runs sessions in a background process, the [daemon](/daemon). Rho starts it for you the first time it needs it. You don't need to set up a service. These commands manage it:
 
@@ -56,7 +56,7 @@ Tools now run on the machine where Rho runs. Rho no longer asks the editor to re
 
 ### Configuration
 
-The first time Rho 3 starts, it converts your `config.toml`. Display and keybinding settings move to their own files, and web-search API keys move to your credential store. Rho prints what it moved and saves your original file as `~/.rho/config.toml.2x.bak`. The TUI shows the same summary once. [Upgrading from Rho 2.x](/configuration#upgrading-from-rho-2-x) lists every key.
+The first time Rho 3 starts, it converts your `config.toml`. Display and keybinding settings move to their own files, and web-search API keys move to your credential store. Rho prints what it moved and saves your original file as `~/.rho/config.toml.2x.bak`. The TUI shows the same summary once.
 
 A few settings need your attention:
 

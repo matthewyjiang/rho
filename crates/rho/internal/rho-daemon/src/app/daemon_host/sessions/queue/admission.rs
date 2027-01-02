@@ -17,7 +17,7 @@ use crate::app::daemon_host::jobs::{JobId, JobRecord, Keeping, SessionJob};
 use crate::app::daemon_host::sessions::{
     reopen::{not_found, parse_session, saved_workspace},
     start::queued,
-    Entered, FirstTurn, OpenWith, Sessions, TurnKind,
+    Entered, FirstTurn, OpenWith, Sessions,
 };
 use rho_sessions::{app::session_commands::may_be_command, session::SessionPersistence};
 
@@ -48,14 +48,14 @@ impl Sessions {
                             self.go_on_interrupted(&session);
                             turn
                         }
-                        Entered::Started(_) | Entered::BehindWakeWait => unreachable!(),
+                        Entered::Started(_) => unreachable!(),
                     };
                     return Ok(queued(turn, /*sent_again*/ true));
                 }
                 if self.work_waits_to_begin(&session) {
                     return Err(busy());
                 }
-                let running = turn.active.is_some() && turn.kind == TurnKind::Prompt;
+                let running = turn.active.is_some();
                 let from = message.prompter().and_then(|sender| sender.local());
                 if running && (command || from == Some(&id)) {
                     return Err(busy());

@@ -74,7 +74,6 @@ fn started(generation: u64, reported: Option<NewsKey>) -> Result<Watched, OverBu
         watching: Watching {
             session: session("s1"),
             webhook: "hook".into(),
-            server: None,
             reported,
         },
     }))
@@ -120,9 +119,15 @@ fn the_budget_counts_watches_and_held_slots_but_not_renewals() {
 // Covers: a restart resumes every saved watch with its stalled error, and
 // why it waited for its session's machine, cleared, each as its own
 // generation, and records the server's limit for `rho mcp webhook list`.
+// A watch a 3.x hub kept of a remote's session stays as saved, not followed,
+// also once its token unwatches that session.
 // Owner: webhook watch resume.
 #[test]
 fn resuming_clears_stalled_errors_and_starts_every_watch() {
+    let of_a_remote = || WatchRecord {
+        server: Some("lab-box".to_owned()),
+        ..row("bot", "s3", Some("could not reach lab-box"))
+    };
     let (mut book, starts) = book(
         50,
         vec![
@@ -131,6 +136,7 @@ fn resuming_clears_stalled_errors_and_starts_every_watch() {
                 waiting: Some("b is asleep".to_owned()),
                 ..row("bot", "s2", None)
             },
+            of_a_remote(),
         ],
     );
     let generations: Vec<(Key, u64)> = starts
@@ -138,11 +144,18 @@ fn resuming_clears_stalled_errors_and_starts_every_watch() {
         .map(|start| (start.key, start.generation))
         .collect();
 
+    let forgot_remote = book.remove(&key("bot", "s3"));
+
     assert_eq!(
-        (book.snapshot().file, generations),
+        (forgot_remote, book.snapshot().file, generations),
         (
+            false,
             WatchFile {
-                watches: vec![row("bot", "s1", None), row("bot", "s2", None)],
+                watches: vec![
+                    row("bot", "s1", None),
+                    row("bot", "s2", None),
+                    of_a_remote()
+                ],
                 max_watches: Some(50),
                 ..WatchFile::default()
             },
@@ -159,7 +172,7 @@ fn resuming_clears_stalled_errors_and_starts_every_watch() {
 fn a_replaced_task_changes_nothing() {
     let (mut book, _) = book(50, vec![row("bot", "s1", None)]);
     let slot = book.reserve("bot", Some(&session("s1"))).unwrap();
-    let renewed = book.notify(slot, session("s1"), "hook".into(), None);
+    let renewed = book.notify(slot, session("s1"), "hook".into());
     let settled = NewsKey {
         state: JobState::Completed,
         turn: Some(TurnId::new("t1")),
@@ -272,7 +285,7 @@ fn a_watch_starts_from_the_news_its_call_answered() {
     for (name, watched_session, now, expected, watches) in cases {
         let (mut book, _) = book(1, vec![row("bot", watched_session, None)]);
         let read = book.revision(&key("bot", "s1"));
-        let result = book.watch("bot", "hook".into(), None, &now, read);
+        let result = book.watch("bot", "hook".into(), &now, read);
         let after = book.snapshot().file.watches.len();
         assert_eq!((result, after), (expected, watches), "{name}");
     }
@@ -288,14 +301,8 @@ fn a_watch_leaves_a_watch_a_later_call_set() {
     let (mut book, _) = book(50, Vec::new());
     let read = book.revision(&key("bot", "s1"));
     let slot = book.reserve("bot", Some(&session("s1"))).unwrap();
-    book.notify(slot, session("s1"), "hook".into(), None);
-    let watched = book.watch(
-        "bot",
-        "hook".into(),
-        None,
-        &now(JobState::Completed, true),
-        read,
-    );
+    book.notify(slot, session("s1"), "hook".into());
+    let watched = book.watch("bot", "hook".into(), &now(JobState::Completed, true), read);
 
     assert_eq!(
         (watched, book.snapshot().file.watches),
@@ -314,13 +321,7 @@ fn a_watch_leaves_a_resumed_watch_that_ended_meanwhile() {
     let (mut book, starts) = book(50, vec![row("bot", "s1", None)]);
     let read = book.revision(&key("bot", "s1"));
     book.apply_end(&key("bot", "s1"), starts[0].generation, &End::Delivered);
-    let watched = book.watch(
-        "bot",
-        "hook".into(),
-        None,
-        &now(JobState::Running, false),
-        read,
-    );
+    let watched = book.watch("bot", "hook".into(), &now(JobState::Running, false), read);
 
     assert_eq!(
         (watched, book.snapshot().file.watches),

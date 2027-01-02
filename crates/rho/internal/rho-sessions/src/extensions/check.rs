@@ -1,6 +1,6 @@
 //! Evaluate a single file with a synthetic result and no ambient authority.
 use super::{bounded, engine::Guard, inventory, Invocation, Loaded};
-use anyhow::Result;
+use anyhow::{ensure, Result};
 use rho_sdk::ProcessEnvironment;
 use rho_tools::{CommandInput, CommandResult};
 use serde::Serialize;
@@ -43,6 +43,10 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
     bounded(move |deadline| {
         let source = inventory::source(&path)?;
         let (ast, definition) = inventory::parse(&path, source)?;
+        ensure!(
+            definition.git_hosts.is_empty(),
+            "this extension connects a Git host; check it with `rho forge check <pull request URL> -- <file>`"
+        );
         let script = Arc::new(Loaded::load(ast, definition)?).configure(/*path*/ None)?;
         let mut sample = Sample {
             command,

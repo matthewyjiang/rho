@@ -11,7 +11,7 @@ use rho_sdk::SessionId;
 use super::{Message, Owner, Queue, ReadUpTo};
 use crate::app::daemon_host::{
     jobs::{JobRecord, JobRegistry, TurnEnd},
-    sessions::{LoadedSession, TurnKind, TurnSlot},
+    sessions::{LoadedSession, TurnSlot},
 };
 use rho_sessions::app::session_address::Addressed;
 
@@ -159,10 +159,8 @@ impl LoadedSession {
                     return;
                 }
                 // A stop held what waited then, and a person's message since
-                // may have set it going again. A prompt ends a wake wait to
-                // run after it.
-                let made_way = slot.kind == TurnKind::WakeWait && *end == TurnEnd::Cancelled;
-                let goes_on = slot.stopped || made_way;
+                // may have set it going again.
+                let goes_on = slot.stopped;
                 let put_back = self.change_queue(|queue| {
                     if !goes_on {
                         queue.hold(/*problem*/ None);

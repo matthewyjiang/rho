@@ -1,6 +1,6 @@
 //! The tools over rmcp's streamable HTTP service, for hosts that reach MCP
-//! servers by URL through a tunnel: `rho mcp serve --http`, and the server
-//! the daemon runs on the addresses it listens on (`app::daemon_listen`).
+//! servers by URL, on the addresses the daemon listens on
+//! (`app::daemon_listen`).
 //!
 //! What this layer guards, in order:
 //! - it binds a loopback address, which the network reaches only through a
@@ -19,27 +19,19 @@
 //!
 //! The requests it refuses, it says in its log (`http_refusals.rs`).
 //!
-//! Once bound, it records itself for its daemon (`status/`), takes the rho
-//! home's webhook watches (`watch/`) and resumes them. Once `rho update`
-//! replaced its executable, it upgrades in place (`app::http_upgrade`).
-//!
-//! The watches carry over an upgrade: they are on disk, and the new binary
+//! The watches carry over a restart: they are on disk, and the next daemon
 //! resumes them, delivering any news that came meanwhile. A delivery under
-//! way as the server re-executes may be sent again, as after a crash. A
-//! host's MCP session does not carry over: the new binary knows none, so the
-//! host starts a new one, as the protocol has it do for a session the server
-//! no longer knows.
+//! way may be sent again, as after a crash. A host's MCP session does not
+//! carry over: the next daemon knows none, so the host starts a new one, as
+//! the protocol has it do for a session the server no longer knows.
 
 use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
-    time::Duration,
 };
 
-use anyhow::Context;
 use bytes::Bytes;
-use futures_util::FutureExt as _;
 use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, header, Request, Response, StatusCode};
 use rho_protocol::ClientEnvironment;
@@ -49,7 +41,6 @@ use rmcp::transport::{
 };
 
 use super::{
-    remotes::{Servers, CALL_TIMEOUT},
     server_id,
     settings::Terms,
     shared_reads::SharedReads,
@@ -60,22 +51,12 @@ use super::{
     DaemonControl, SessionTools, Transport,
 };
 use crate::app::{
-    http_connection::{self, Body, HalfSent},
-    http_guard::{bearer_token, is_private, own_hosts, LOOPBACK_HOSTS},
-    http_newcomers::{Newcomers, Progress},
+    http_connection::Body,
+    http_guard::{bearer_token, own_hosts, LOOPBACK_HOSTS},
+    http_newcomers::Progress,
     http_refusal_log::RefusalLog,
-    http_upgrade::{adopted_listener, Drain, Upgrade},
-    server_log::ServerLog,
 };
 use rho_sessions::app::session_policy::Limits;
-
-/// The log of `rho mcp serve --http`.
-const LOG: ServerLog = ServerLog::Stderr("rho mcp serve");
-
-/// The longest the MCP HTTP server waits for calls under way before
-/// re-executing in place: one forwarded call (`CALL_TIMEOUT`) plus 20 s to
-/// flush its answer.
-const DRAIN_TIMEOUT: Duration = CALL_TIMEOUT.saturating_add(Duration::from_secs(20));
 
 #[path = "http_sessions.rs"]
 mod sessions;
@@ -89,28 +70,6 @@ use sessions::{Owner, Sessions};
 /// The path the MCP endpoint answers on.
 pub const ENDPOINT: &str = "/mcp";
 
-/// How `rho mcp serve --http` listens.
-pub struct HttpOptions {
-    pub address: SocketAddr,
-    /// `Host` values to accept besides loopback names, such as a tunnel's
-    /// public hostname.
-    pub allowed_hosts: Vec<String>,
-    /// Browser origins to accept; requests with any other `Origin` are
-    /// refused, and requests without one pass.
-    pub allowed_origins: Vec<String>,
-    /// Its name and limits.
-    pub terms: Terms,
-    /// Where the watches and the server's record for its daemon are kept:
-    /// `<rho home>/mcp-serve`.
-    pub dir: PathBuf,
-    /// The listening socket a re-executing server handed this one
-    /// (`app::http_upgrade`), on `address`, to serve on in place of binding it.
-    pub inherited_listener: Option<std::net::TcpListener>,
-    /// How the server upgrades in place once its executable is replaced;
-    /// without one it keeps its binary.
-    pub upgrade: Option<Upgrade>,
-}
-
 type Service = StreamableHttpService<SessionTools, Sessions>;
 
 /// An HTTP MCP server, on however many addresses ([`Self::on`]): one name,
@@ -118,7 +77,6 @@ type Service = StreamableHttpService<SessionTools, Sessions>;
 pub(crate) struct HttpMcp {
     control: DaemonControl,
     tokens: Arc<SharedReads<TokenSet>>,
-    servers: Servers,
     limits: Limits,
     watches: WatchMode,
     uses: UseRecorder,
@@ -132,54 +90,27 @@ pub(crate) struct HttpMcp {
 }
 
 impl HttpMcp {
-    /// A server that logs to `log`, on `terms`, with its tokens, webhook
-    /// targets and remotes in `accounts` and its files in `dir`, `<rho
-    /// home>/mcp-serve`, reaching the daemon through `control`. Fails where
-    /// the watches in `dir` cannot be read. Blocking, within a runtime.
-    pub(crate) fn new(
-        log: ServerLog,
-        control: DaemonControl,
-        accounts: Accounts,
-        terms: Terms,
-        dir: PathBuf,
-    ) -> anyhow::Result<Self> {
-        let watches = Watches::open(control.clone(), accounts.clone(), &terms, dir.clone())?;
-        Ok(Self::with_watches(
-            log, control, accounts, terms, dir, watches,
-        ))
-    }
-
-    /// The server the daemon runs: it reaches only the daemon it runs in,
-    /// and where the watches cannot be read it serves on without them, as
+    /// A server on `terms`, with its tokens and webhook targets in `accounts`
+    /// and its files in `dir`, `<rho home>/mcp-serve`. It reaches only the
+    /// daemon it runs in, and where the watches cannot be read it serves on
+    /// without them, as
     /// the daemon must not stop for them.
-    pub(crate) fn in_daemon(accounts: Accounts, terms: Terms, dir: PathBuf) -> Self {
+    pub(crate) fn new(accounts: Accounts, terms: Terms, dir: PathBuf) -> Self {
         let control = DaemonControl::within_daemon();
         let watches = Watches::open(control.clone(), accounts.clone(), &terms, dir.clone())
             .unwrap_or_else(|error| {
                 tracing::error!(target: "rho_coding_agent::app::mcp_server::http_server", "keeping no webhook watches: {error:#}");
                 WatchMode::Off(WhyOff::Unread)
             });
-        Self::with_watches(ServerLog::Daemon, control, accounts, terms, dir, watches)
-    }
-
-    fn with_watches(
-        log: ServerLog,
-        control: DaemonControl,
-        accounts: Accounts,
-        terms: Terms,
-        dir: PathBuf,
-        watches: WatchMode,
-    ) -> Self {
         Self {
             control,
-            servers: Servers::new(terms.name, accounts.clone()),
             limits: terms.limits,
             watches,
             uses: UseRecorder::start(dir.clone(), accounts.clone()),
             sessions: Arc::default(),
-            refusals: Refusals::new(log, dir.clone()),
-            unread: RefusalLog::new(log, "MCP requests without the saved tokens"),
-            tokens: Arc::new(SharedReads::new(log, accounts)),
+            refusals: Refusals::new(dir.clone()),
+            unread: RefusalLog::new("MCP requests without the saved tokens"),
+            tokens: Arc::new(SharedReads::new(accounts)),
             dir,
         }
     }
@@ -213,7 +144,6 @@ impl HttpMcp {
                 watches: self.watches.clone(),
                 uses: self.uses.clone(),
             },
-            servers: self.servers.clone(),
             environment,
             limits: self.limits,
         };
@@ -251,75 +181,6 @@ fn url_on(address: SocketAddr) -> String {
 pub(crate) struct HttpMcpAddress {
     server: Arc<HttpMcp>,
     service: Service,
-}
-
-/// Serves the tools on `options.address` until the process is stopped,
-/// the sessions they start running with `environment`.
-pub async fn serve_http(
-    control: DaemonControl,
-    options: HttpOptions,
-    environment: ClientEnvironment,
-) -> anyhow::Result<()> {
-    let ip = options.address.ip();
-    if !is_private(ip) {
-        anyhow::bail!(
-            "rho mcp serve --http binds a loopback address, such as 127.0.0.1:8765, or this machine's address on a private network, such as 192.168.1.20:8765 or a NetBird or Tailscale peer's 100.x.y.z:8765, not {}; reach it from elsewhere through a tunnel",
-            options.address
-        );
-    }
-    rho_daemon_link::daemon::raise_open_file_limit();
-    let listener = match options.inherited_listener {
-        Some(socket) => adopted_listener(socket, options.address)?,
-        None => tokio::net::TcpListener::bind(options.address)
-            .await
-            .with_context(|| format!("could not listen on {}", options.address))?,
-    };
-    let local = listener.local_addr()?;
-    let server = Arc::new(HttpMcp::new(
-        LOG,
-        control,
-        Accounts::rho(),
-        options.terms,
-        options.dir,
-    )?);
-    let served = server.on(
-        ip,
-        options.allowed_hosts,
-        options.allowed_origins,
-        environment,
-    );
-    let _registration = served.register(local);
-    eprintln!("rho mcp serve listening on {}", url_on(local));
-    if !own_hosts(ip).is_empty() {
-        eprintln!(
-            "rho mcp serve: plain HTTP on a network address: anyone who can read traffic on that network can read requests, bearer tokens included"
-        );
-    }
-    let drain = Drain::new();
-    let newcomers = Newcomers::new(LOG);
-    let handle = move |request, _peer, progress| {
-        let served = served.clone();
-        async move { served.handle(request, &progress).await }
-    };
-    let accept_until = |until| {
-        http_connection::accept_until(
-            &listener,
-            &newcomers,
-            &drain,
-            HalfSent::Awaited,
-            LOG,
-            handle,
-            until,
-        )
-    };
-    let Some(upgrade) = options.upgrade else {
-        accept_until(std::future::pending::<String>().boxed()).await?;
-        return Ok(());
-    };
-    let version = accept_until(upgrade.replaced().boxed()).await?;
-    Err(drain
-        .finish(upgrade, &version, listener, DRAIN_TIMEOUT)
-        .await)
 }
 
 impl HttpMcpAddress {

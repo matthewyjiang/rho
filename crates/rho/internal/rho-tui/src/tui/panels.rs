@@ -48,6 +48,8 @@ impl<A: Copy> Row<A> {
 
     fn label(&self) -> String {
         let names = self.keys.iter().map(|(code, _)| match code {
+            // crossterm says "Return" on macOS; every other hint says "Enter".
+            KeyCode::Enter => "Enter".into(),
             KeyCode::Up => "↑".into(),
             KeyCode::Down => "↓".into(),
             KeyCode::Left => "←".into(),
@@ -453,7 +455,7 @@ impl<P: Panel> AnyPanel for Docked<P> {
                     .iter()
                     .map(|(id, name)| {
                         let style = if *id == dock.active {
-                            Theme::list_selection().patch(Theme::text_strong())
+                            Theme::list_selection().style.patch(Theme::text_strong())
                         } else {
                             Theme::dim()
                         };

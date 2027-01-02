@@ -343,7 +343,7 @@ async fn a_channel_reads_the_rho_chat_of_its_own_bot_alone() {
 // Owner: application tool registry (the text for models).
 #[test]
 fn text_for_models_leaves_out_kiro_which_still_works() {
-    use rho_sessions::session::command::Action;
+    use rho_sessions::session::command::{params::NewParams, parse_arguments, Action};
     use rho_sessions::tools::sdk_registry::inventory_fixture::every_tool;
 
     let root = tempfile::tempdir().unwrap();
@@ -367,7 +367,7 @@ fn text_for_models_leaves_out_kiro_which_still_works() {
     }));
     let new = |runtime: &str| {
         let call = json!({"workspace": "/w", "prompt": "go", "runtime": runtime});
-        Action::New.check_arguments(call.as_object().unwrap())
+        parse_arguments::<NewParams>("new", call.as_object().unwrap().clone())
     };
     told.push(new("nonsense").unwrap_err().to_string());
     told.push(

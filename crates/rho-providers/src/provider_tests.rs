@@ -23,7 +23,7 @@ fn poolside_model_id_codec_canonicalizes_and_expands_wire_ids() {
     use super::ModelIdCodec;
 
     let poolside = super::provider_descriptor("poolside").unwrap();
-    assert_eq!(poolside.model_id_codec, ModelIdCodec::ProviderPrefixed);
+    assert_eq!(poolside.model_id_codec, ModelIdCodec::Prefixed("poolside/"));
     assert_eq!(poolside.canonicalize_model_id("laguna-m.1"), "laguna-m.1");
     assert_eq!(
         poolside.canonicalize_model_id("poolside/laguna-m.1"),

@@ -44,6 +44,29 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             rows: 36,
             cols: 100,
         },
+        // Enter on a built-in one opens its page and turns nothing off.
+        Step::Phase("built-in"),
+        Step::Key(Key::End),
+        Step::WaitText {
+            text: "Enter open",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "ACTIONS",
+            timeout: SETTLE,
+        },
+        Step::AssertText("Turn off"),
+        Step::Key(Key::Esc),
+        Step::WaitText {
+            text: "EXTENSIONS",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::Home),
+        Step::WaitText {
+            text: "Enter add",
+            timeout: SETTLE,
+        },
         Step::Key(Key::Enter),
         Step::WaitText {
             text: "Add: rtk",

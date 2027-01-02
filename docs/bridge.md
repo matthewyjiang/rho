@@ -13,7 +13,7 @@ It turns the bridge on, with a service that keeps Rho running after a reboot, an
 ```text
 $ rho daemon bridge setup
 rho_pair_1_eyJ1cmwiOiJ3czovLzEwMC4xMDEuMTAyLjEwMzo4NzY2L3dzIiwidG9rZW4iOiJyaG9fZGFlbW9uXz…
-the daemon serves ws://100.101.102.103:8766/ws, and rho-daemon-http.service keeps it running; paste the line above in Rho UI. …
+the daemon serves ws://100.101.102.103:8766/ws; rho-daemon-http.service keeps it running. Paste the line above into Rho UI. …
 ```
 
 The pairing string is the only thing on stdout, so a script can capture it.
@@ -35,7 +35,7 @@ You don't need setup to [link machines](/mesh) or pair a phone: `rho machines li
 
 ### A bridge set up by an earlier Rho {#earlier}
 
-Before 3.38, setup installed a service that ran the bridge as a process of its own, `rho daemon serve --http`. It still works. Run `rho daemon service on` to have the daemon serve it instead, on the same address. Linked machines and paired devices keep working: they reconnect after a few seconds. Running `rho daemon bridge setup` again does the same, but it also rotates the `rho-ui` token. If the daemon can't serve the address, setup starts the earlier bridge again.
+Before 3.38, setup installed a service that ran the bridge as a process of its own, `rho daemon serve --http`, which Rho 4.0 removed. Once you update, that service moves the bridge to the daemon by itself, on the same address, as `rho daemon service on` does. Linked machines and paired devices keep working: they reconnect after a few seconds. What kept it from moving is in the service's log.
 
 ## Choosing the address
 
@@ -47,7 +47,7 @@ Before 3.38, setup installed a service that ran the bridge as a process of its o
 
 - **Port in use.** If the port is taken, setup stops before installing anything, and a bridge it set up earlier keeps running as it was. Pass `--http` with another port, such as `--http 100.101.102.103:8767`. Overlay names are still allowed on the overlay's own address.
 - **Access policies.** If your Tailscale or NetBird network limits which ports its peers can reach, allow TCP to the bridge's port from the machine that runs Rho UI. Otherwise the overlay drops the connection without a word: the bridge never sees it, and Rho UI gives up after 15 seconds of no answer.
-- **Extra `Host` names.** `--allow-host <name>` allows another `Host` header, as with `rho daemon serve`. You can repeat it. `--allow-origin <origin>` allows a browser origin; a request with any other is refused.
+- **Extra `Host` names.** `--allow-host <name>` allows another `Host` header. You can repeat it. `--allow-origin <origin>` allows a browser origin; a request with any other is refused.
 - **Through a proxy.** With `--url`, the URL's host name is allowed as `Host`. Put a TLS-terminating proxy at that address that forwards WebSocket upgrades, `Authorization` header included, to the loopback address.
 
 ### What it refuses
@@ -62,12 +62,12 @@ Rho UI has rules of its own for `ws://`: loopback and Tailscale are fine as they
 
 Some overlays don't route a machine's own address back to it. NetBird's userspace client on macOS sends traffic for the Mac's own NetBird IP into its tunnel instead of to loopback, so a connection from the Mac to that IP never completes, and even `ssh` to it hangs. Other machines still reach the bridge there.
 
-Rho doesn't need that connection. Setup, `rho machines pair`, `rho machines link` and `rho daemon bridge pair` learn from the bridge's own record that it serves, then try to connect from this machine for at most 5 seconds. Unless the connection is refused or nothing holds the port, either of which means nothing listens there, a failure doesn't stop them: they still print the pairing or link string and warn on stderr:
+Rho doesn't need that connection. Setup, `rho machines pair` and `rho machines link` learn from the bridge's own record that it serves, then try to connect from this machine for at most 5 seconds. Unless the connection is refused or nothing holds the port, either of which means nothing listens there, a failure doesn't stop them: they still print the pairing or link string and warn on stderr:
 
 ```console
 $ rho daemon bridge setup
 rho_pair_1_…
-the daemon serves ws://100.75.181.167:8766/ws, and dev.rho.daemon-http keeps it running; paste the line above in Rho UI. …
+the daemon serves ws://100.75.181.167:8766/ws; dev.rho.daemon-http keeps it running. Paste the line above into Rho UI. …
 this machine could not reach its bridge on 100.75.181.167:8766: it did not answer within REACH_TIMEOUT (5s). The bridge serves there, so other machines may still reach it: …
 ```
 
@@ -144,18 +144,12 @@ rho machines pair
 
 It turns the bridge on if it isn't on yet, prints a pairing string with a [one-time code](#pairing-from-a-connected-client), and a QR code of it in a terminal, and waits for the device to take it ([Machines](/mesh#devices)). The device names itself, or `--name laptop` names it. The string is version 2, which Rho UI reads from 0.10 on; an earlier Rho UI asks to be updated. `rho machines` lists the paired devices, and `rho machines unpair <name>` unpairs one.
 
-### `rho daemon bridge pair` (deprecated) {#bridge-pair}
-
-`rho daemon bridge pair <name>` still works, but it goes away in the next major release, and it says so on stderr. Its stdout is unchanged, so a script reading the pairing string keeps working until then. Move to `rho machines pair --name <name>`, which pairs with a code good once for 10 minutes instead of putting a long-lived token in the string. A script uses `rho machines pair --name <name> --json`, which prints the string and when it expires as one JSON document and doesn't wait for the device.
-
-It gives token `<name>` a new secret and prints a version-1 pairing string for the bridge setup installed, once, leaving the service as it is. Before it rotates anything, it checks the bridge as setup does. Without a bridge installed, it refuses and points you to setup. If the bridge isn't serving, it refuses before rotating anything and says how to turn it on. Pairing a name again rotates its token: the device it paired before stops reaching the bridge within 5 seconds. With a bridge set up by a rho from before pair existed, it asks you to run setup again first.
-
 ### Pairing from a connected client
 
 A client already connected to the machine, over ssh or the bridge, can pair a new device without a terminal on the machine. It asks the daemon for a one-time code with `rho/device/pair` ([protocol](/protocol#pairing-a-device)) and shows the answer as a pairing string and a QR code. The new device [redeems the code](#redeeming-a-code) on the bridge for a token of its own.
 
 - **One-time and short-lived.** The code is 128 random bits, good once and for 10 minutes. The daemon keeps only its hash, in the bridge's credential store, and drops expired codes.
-- **Names.** The device names itself when it redeems the code, and a name another device already holds gets a suffix rather than replacing it. A client or script can choose the name when it asks for the code instead; a device already paired under that name is then replaced, but only once the code is redeemed.
+- **Names.** The device names itself when it redeems the code, and a name another device already holds gets a suffix rather than replacing it. A client or script (`rho machines pair --name <name> --json`) can choose the name when it asks for the code instead; a device already paired under that name is then replaced, but only once the code is redeemed.
 - **Needs a bridge set up here.** The pairing string carries the address setup recorded, so the daemon refuses to pair until `rho daemon bridge setup` has run with this rho.
 
 The code is a secret until it is used: show it only to the person pairing the device.
@@ -209,7 +203,7 @@ A pairing string is `rho_pair_<version>_` and the base64url of a JSON object:
 
 | Version | Object | Printed by |
 | --- | --- | --- |
-| 1 | `{"url", "token", "name"}`: the bridge's address, a long-lived token, the machine's name | `rho daemon bridge setup`, the deprecated `rho daemon bridge pair` |
+| 1 | `{"url", "token", "name"}`: the bridge's address, a long-lived token, the machine's name | `rho daemon bridge setup` |
 | 2 | `{"url", "code", "name"}`: the bridge's address, a [one-time code](#pairing-from-a-connected-client) to [redeem](#redeeming-a-code), the machine's name; a link string adds `"kind": "link"` and `daemon_id` | `rho/device/pair`, as `rho machines pair` asks it; `rho/mesh/link_code` for a link string |
 
 A client that reads only version 1 refuses a version-2 string as one from a newer rho and asks to be updated. A version-2 string with `"kind": "link"` links another machine ([Machines](/mesh)) and names the daemon that minted it, which must answer as that `daemon_id`. A client that does not know `kind` reads it as a device's string, and the bridge refuses its code at `POST /pair`; a `kind` the client does not know otherwise is refused.
@@ -222,10 +216,10 @@ Another machine redeems a link code beside the WebSocket too, in two requests to
 POST /link HTTP/1.1
 Content-Type: application/json
 
-{"code": "rho_code_…", "machine": {"id": "6f1c2a9e-…", "name": "mac"}, "features": ["mesh"]}
+{"code": "rho_code_…", "machine": {"id": "6f1c2a9e-…", "name": "mac"}, "protocol": {"major": 0, "minor": 2}}
 ```
 
-A `200` answers `{"machine": {"id", "name"}, "token": "rho_daemon_…", "grant": {…}, "features": ["mesh"]}`: this machine's daemon, the token the other machine reaches it with, what the other may do here, and the features this machine links with. A request naming no `mesh` feature, as from a rho that can't be told how this machine's sessions' turns end, gets `426` before the code is spent. The code is spent on its first use, as a device's is; a device's code gets `403`, and so does a code minted for another machine a linked machine vouched for ([Machines](/mesh#linking-a-new-machine-with-all-of-them)), an expired one `410`, a machine naming this machine's own id `400`, and one this machine is linked with already `409`, as a link is replaced only once a person unlinks it. The other machine then sends, with that token as `Authorization: Bearer`:
+A `200` answers `{"machine": {"id", "name"}, "token": "rho_daemon_…", "grant": {…}, "protocol": {"major": 0, "minor": 2}}`: this machine's daemon, the token the other machine reaches it with, what the other may do here, and the protocol this machine speaks. A request naming another `protocol`, or none, as from a rho before 4.0, gets `426` before the code is spent, with a text that names the machine to update. The code is spent on its first use, as a device's is; a device's code gets `403`, and so does a code minted for another machine a linked machine vouched for ([Machines](/mesh#linking-a-new-machine-with-all-of-them)), an expired one `410`, a machine naming this machine's own id `400`, and one this machine is linked with already `409`, as a link is replaced only once a person unlinks it. The other machine then sends, with that token as `Authorization: Bearer`:
 
 ```http
 POST /link/finish HTTP/1.1
@@ -269,10 +263,11 @@ This has the daemon stop listening for the bridge, then revokes the `rho-ui` tok
 
 ## By hand {#by-hand}
 
-Where setup has no service manager to install into, an OS with none of systemd, launchd and Task Scheduler, run the bridge yourself on the machine's Tailscale or NetBird address, and keep it running with what that OS has:
+On a machine without systemd, launchd or Task Scheduler (or inside a container), pass `--no-service` and supervise `rho daemon run` yourself:
 
 ```bash
-rho daemon serve --http <its Tailscale or NetBird address>:8766
+rho daemon bridge setup --no-service
+rho daemon run
 ```
 
-A bridge you start this way counts as listening. `rho machines link`, `rho machines pair` and Rho UI's link flow find it from the record it keeps in your rho home, and the pairing strings they print send devices and other machines to it. A bridge on `127.0.0.1` serves only this machine, so linking and pairing refuse it and say what to run. To add the machine in Rho UI without a pairing string, `rho daemon token rotate <name>` prints a token to paste with the bridge's address ([Over HTTP](/daemon#over-http)).
+The daemon serves the bridge whenever it runs. Setup starts a daemon if none is running; run `rho daemon stop` first if you want your own supervisor to start it instead. A bridge on `127.0.0.1` serves only this machine, so linking and pairing refuse it and say what to run. To add the machine in Rho UI without a pairing string, `rho daemon token rotate <name>` prints a token to paste with the bridge's address ([Over HTTP](/daemon#over-http)).

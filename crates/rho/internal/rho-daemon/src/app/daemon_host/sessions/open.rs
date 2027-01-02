@@ -13,7 +13,7 @@
 //! the choice resolved by `new.rs`. Reopened sessions keep their saved
 //! agent and settings. Both take the client's setup (`setup.rs`).
 //! Approvals and questions reach the daemon as turn events. Children
-//! share the daemon budget unless the host runs them as its own threads.
+//! share the daemon budget.
 //! An MCP browser login is refused rather than wait for a terminal.
 //! A session whose model has no usable credentials opens only when its
 //! setup's `sign_in` is `later`, signed out as the TUI starts; otherwise
@@ -67,9 +67,8 @@ use rho_sessions::{
         session_address::Addressed,
         session_assembly::SignIn,
         session_runtime::{
-            ApprovalPolicy, BackgroundWait, CacheWarming, ChildAgents, HostCapabilities, IdleTurns,
-            RunShape, SessionBuild, SessionLaunch, SessionOpening, SessionRole, SessionRuntime,
-            SessionUse,
+            ApprovalPolicy, BackgroundWait, CacheWarming, HostCapabilities, IdleTurns, RunShape,
+            SessionBuild, SessionLaunch, SessionOpening, SessionRole, SessionRuntime, SessionUse,
         },
         starter_report::StarterReport,
         subagent_pool::SubagentPool,
@@ -533,7 +532,6 @@ async fn open_runtime(
         questions,
         surfaces,
         session_secret_asks,
-        children,
         idle_turns,
         added_dirs,
         host_mcp,
@@ -602,7 +600,7 @@ async fn open_runtime(
     // whatever runs its turns: it gates what news the session takes and
     // the tools that need a wake, for Rho's loop and an agent of another
     // runtime alike.
-    let background_wait = BackgroundWait::of(children, idle_turns);
+    let background_wait = BackgroundWait::of(idle_turns);
     // Bound before the tools are built, so the session's pull request inbox
     // is keyed by the id it opens with, and its processes' temp dir named
     // by it.
@@ -752,8 +750,7 @@ async fn open_runtime(
     // Only a session whose idle turns the daemon starts watches pull
     // requests, since news could wake no other: one that waits as
     // `HostTurns`. One whose client takes no daemon turns (`rho run
-    // --detach`, ACP, `idle_wake: never`) links and reads them. A T3 Code
-    // session (`HostWakes`) has T3's own. A session an agent of another
+    // --detach`, ACP, `idle_wake: never`) links and reads them. A session an agent of another
     // runtime runs is gated by the same wait, above
     // (`acp_background::idle_delivery`). Likewise, only a session the daemon
     // wakes hears of the turns it starts in other sessions through session
@@ -775,7 +772,6 @@ async fn open_runtime(
             Some(peer_inbox),
         ),
         BackgroundWait::HoldPrompt => (inbox.map(|inbox| inbox.without_wakes()), None, None),
-        BackgroundWait::HostWakes => (None, None, None),
     };
     // Every session the daemon runs may browse, whoever starts its turns:
     // the browser needs nothing to wake it.
@@ -805,7 +801,6 @@ async fn open_runtime(
             browser: browser.clone(),
             peer_sessions,
             starter_report,
-            children,
             idle_turns,
             subagent_pool,
             environment: environment.clone(),
@@ -818,12 +813,8 @@ async fn open_runtime(
             parent_notices: None,
             session_use,
             // Opening never waits for a slow MCP server, as the in-process
-            // TUI's first frame does not. A host's threads bind its task
-            // tools when the session is built, so they need its MCP first.
-            tool_sources: match children {
-                ChildAgents::InProcess => ToolSourceLoad::Deferred,
-                ChildAgents::HostThreads => ToolSourceLoad::Inline,
-            },
+            // TUI's first frame does not.
+            tool_sources: ToolSourceLoad::Deferred,
             cache_warming,
             model_requests: Some(Arc::clone(&model_slot) as Arc<dyn rho_sdk::ModelRequestGate>),
             bot,

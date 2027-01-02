@@ -5205,7 +5205,7 @@ dependencies = [
 
 [[package]]
 name = "rho-agent-tools"
-version = "2.41.0"
+version = "2.42.0"
 dependencies = [
  "base64 0.23.1",
  "calamine",
@@ -5305,7 +5305,7 @@ dependencies = [
 
 [[package]]
 name = "rho-coding-agent"
-version = "3.45.0"
+version = "3.46.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -5622,7 +5622,7 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.44.0"
+version = "1.45.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5647,7 +5647,7 @@ dependencies = [
 
 [[package]]
 name = "rho-providers"
-version = "3.24.2"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "async-io",
@@ -5667,6 +5667,7 @@ dependencies = [
  "rand 0.10.5",
  "rcgen",
  "reqwest",
+ "rho-script",
  "rho-sdk",
  "rusqlite",
  "rustls",
@@ -5694,6 +5695,7 @@ dependencies = [
 name = "rho-pull-requests"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "chrono",
  "futures-util",
  "hex",
@@ -5706,6 +5708,7 @@ dependencies = [
  "rho-host-process",
  "rho-other-agents",
  "rho-protocol",
+ "rho-script",
  "rho-sdk",
  "rho-tui-pty",
  "serde",
@@ -5717,6 +5720,20 @@ dependencies = [
  "toml_edit",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "rho-script"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "percent-encoding",
+ "pretty_assertions",
+ "rho-sdk",
+ "serde_json",
+ "starlark",
+ "tokio",
 ]
 
 [[package]]
@@ -5776,6 +5793,7 @@ dependencies = [
  "rho-protocol",
  "rho-providers",
  "rho-pull-requests",
+ "rho-script",
  "rho-sdk",
  "rho-tui-pty",
  "rho-workflow",

@@ -37,13 +37,9 @@ pub(crate) struct ChatRequest<'a> {
     pub(crate) reasoning_effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) thinking: Option<OpenAiThinking>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) chat_template_kwargs: Option<ChatTemplateKwargs>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct ChatTemplateKwargs {
-    pub(crate) enable_thinking: bool,
+    /// Fields a provider file adds.
+    #[serde(flatten)]
+    pub(crate) declared: Option<&'a serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Serialize)]

@@ -46,8 +46,6 @@ const MAX_REOPENS_WITHOUT_PROGRESS: u32 = 3;
 pub(super) struct Watching {
     pub(super) session: SessionId,
     pub(super) webhook: String,
-    /// The remote the session is on, by name; none for this server's own.
-    pub(super) server: Option<String>,
     /// The news last reported, which is not delivered again.
     pub(super) reported: Option<NewsKey>,
 }
@@ -92,7 +90,7 @@ pub(super) enum Denied {
     /// For good, as once the session's machine is no longer linked with
     /// this one: tell the webhook why, then drop the watch.
     Detach(String),
-    /// For now, as with the daemon down or a remote unreachable past its
+    /// For now, as with the daemon down past a linked follow's
     /// retries: stall.
     Stall(String),
 }

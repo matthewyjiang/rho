@@ -1,6 +1,6 @@
 //! Revoking a device everywhere (`rho/device/revoke_everywhere`,
 //! `rho/device/revokes`, `rho/mesh/device/revoke`), through two real
-//! daemons in sandboxed homes, each with a real `rho daemon serve --http`
+//! daemons in sandboxed homes, each with its daemon's bridge
 //! on loopback: a client paired with both is revoked on the machine asked
 //! at once, and on the other once it is back, which the first lists as
 //! pending until then; one unlinked before it answered stays listed until
@@ -22,19 +22,15 @@ use rho_protocol::{
 };
 
 use super::{
-    devices::{connect_over_bridge, serve_bridge_at, serve_restartable_bridge},
-    gate::Gate,
-    serve_http::HeldAddress,
-    sessions::Sandbox,
+    devices::connect_over_bridge, gate::Gate, network, serve_http::HeldAddress, sessions::Sandbox,
 };
 
 /// One machine: a daemon with a frontend connected directly, as over ssh,
-/// and a bridge on loopback, which outlives a stop of the daemon, behind a
-/// [`Gate`], where the other machine dials it.
+/// and a bridge on loopback, behind a [`Gate`], where the other machine dials it.
 struct Machine {
     sandbox: Sandbox,
     client: Client,
-    bridge: tokio::process::Child,
+    bridge: network::Bridge,
     /// Open while its daemon runs.
     gate: Gate,
     /// Where its bridge listens; given up last.
@@ -45,8 +41,7 @@ impl Machine {
     async fn start() -> Self {
         let sandbox = Sandbox::new();
         let client = Self::start_daemon(&sandbox).await;
-        let (bridge, address) = serve_restartable_bridge(&sandbox).await;
-        let gate = Gate::before(&sandbox, &address).await;
+        let (bridge, address, gate) = Gate::serve_bridge(&sandbox, /*hides*/ None).await;
         gate.open();
         Self {
             sandbox,
@@ -66,8 +61,7 @@ impl Machine {
     }
 
     /// Stops its daemon, as `rho daemon stop` does, for as long as the test
-    /// wants: its bridge stays up, for the goodbye to go through, but no
-    /// machine's dial reaches it, which would start the daemon again.
+    /// wants.
     async fn stop(&self) {
         self.gate.shut();
         let stopped = tokio::process::Command::from(self.sandbox.rho("fixed"))
@@ -86,12 +80,13 @@ impl Machine {
 
     /// Stops its bridge; its daemon stays up.
     async fn stop_bridge(&mut self) {
-        self.bridge.kill().await.unwrap();
+        self.bridge.stop().await;
     }
 
     /// Starts its bridge again where it listened, once it stopped.
     async fn start_bridge(&mut self) {
-        self.bridge = serve_bridge_at(&self.sandbox, &self.address).await.0;
+        let reached = &self.gate.address;
+        self.bridge = network::Bridge::serve_behind(&self.sandbox, &self.address, reached).await;
     }
 
     fn identity(&self) -> DaemonIdentity {

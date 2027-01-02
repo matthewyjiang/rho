@@ -55,7 +55,7 @@ use rho_sessions::{
     app::agent_concurrency::AgentConcurrency,
     config::{
         agent_revision, agent_schema, agent_values, apply_agent_changes, apply_config_edit,
-        check_loads, resolve_document, ChangeError, Config, ConfigDocument, ConfigError,
+        check_loads, from_2x, resolve_document, ChangeError, Config, ConfigDocument, ConfigError,
     },
 };
 
@@ -94,6 +94,9 @@ struct AgentFile {
 pub(super) enum ConfigUnloaded {
     #[error("invalid config file {path}:\n{errors}")]
     Invalid { path: String, errors: String },
+    /// Rho 2.x wrote it, as the message says.
+    #[error("{0}")]
+    From2x(String),
     /// Someone else is still saving it.
     #[error("{}", file::still_saving(path))]
     Saving { path: String },
@@ -179,6 +182,10 @@ impl ConfigStore {
     }
 
     fn unloaded(&self, errors: &[WireError]) -> ConfigUnloaded {
+        let doc = self.seen().as_ref().and_then(|seen| seen.document().ok());
+        if let Some(message) = doc.and_then(|doc| from_2x(self.shown_path(), &doc)) {
+            return ConfigUnloaded::From2x(message);
+        }
         ConfigUnloaded::Invalid {
             path: self.shown_path(),
             errors: listed(errors),

@@ -644,7 +644,7 @@ impl WaitParams {
     }
 }
 
-/// Result of `wait`. A hub reads it back from a remote's `wait`.
+/// Result of `wait`. A webhook watch reads it back from the daemon's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WaitResult {
     pub session: SessionId,

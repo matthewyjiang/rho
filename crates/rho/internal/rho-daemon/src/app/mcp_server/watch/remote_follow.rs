@@ -1,24 +1,18 @@
-//! A watch's follow of a session on a remote, or on a machine linked with
-//! this one: the remote's `wait`, or the daemon's `wait` of the linked
-//! machine's session ([`MeshWaits`]), called again and again from the
-//! cursor it returns, which reports each new reason the session is done,
-//! as a follow of this server's daemon does.
+//! A watch's follow of a session on a machine linked with this one: this
+//! machine's daemon's `wait` of it ([`MeshWaits`]), called again and again
+//! from the cursor it returns, which reports each new reason the session is
+//! done, as a follow of this server's daemon does.
 //!
-//! Each `wait` reads the remote as it is configured then, so a `rho mcp
-//! remote add` that rotated its secret or moved it applies to the watches
-//! already running. A remote it cannot reach, or that refuses the secret,
-//! as for a moment while `rho mcp remote add` rotates it, is tried again on
-//! [`REACH_RETRY`], so one that reboots is followed again once it is back.
-//! A remote that answers the call with an error, as for a session it does
-//! not know, or that was removed, ends the watch, as the same answers from
-//! this server's daemon do.
+//! A `wait` that fails, as with this machine's daemon down, is tried again
+//! on [`REACH_RETRY`]. One refused, or of a session that machine does not
+//! know, ends the watch.
 //!
 //! Some answers come back with nothing new: a session waiting for a person
 //! repeats the news it was done with at once, and a `wait` that ends with
-//! `done: false` from the same cursor, as when the remote's daemon dropped
+//! `done: false` from the same cursor, as when that machine's daemon dropped
 //! its follow or the turn was quiet throughout, has nothing to resume from.
 //! Both are asked again only after [`IDLE_POLL`]. Everything outside the loop is a
-//! [`RemoteWaits`] method, so tests run it against a scripted remote.
+//! [`RemoteWaits`] method, so tests run it against a scripted one.
 //!
 //! A linked machine that is asleep or unreachable is asked again for as
 //! long as it stays so, at gaps that grow to the schedule's longest: it
@@ -28,23 +22,17 @@
 
 use std::{future::Future, time::Duration};
 
-use rho_protocol::{ClientEnvironment, ControlFailureKind, SessionId};
+use rho_protocol::{ClientEnvironment, ControlFailureKind};
 
 use super::{book::Key, delivery::RetrySchedule, lock, watcher::Denied, Watches};
 use crate::app::{
-    mcp_server::{
-        control::ActError,
-        lasts::Lasts,
-        remotes::{self, Asked, RemoteError, RemoteSet},
-        token_store::Accounts,
-        tokens::TokenSet,
-    },
+    mcp_server::{control::ActError, tokens::TokenSet},
     session_control::{NewsKey, OutsideCaller},
 };
 use rho_sessions::app::session_policy::Limits;
 use rho_sessions::caller_context::CallerContext;
 use rho_sessions::session::command::{
-    params::{wait_arguments, WaitResult, MAX_WAIT_SECS},
+    params::{wait_arguments, WaitResult},
     Action,
 };
 
@@ -54,18 +42,17 @@ use rho_sessions::session::command::{
 // A person answering takes seconds at least, and the next `wait` follows
 // the turn they start from the cursor, so its news is not missed, only
 // reported up to this late when the session settles within it. At ten
-// seconds a waiting watch costs the remote one connection that often.
+// seconds a waiting watch costs the link one request that often.
 const IDLE_POLL: Duration = Duration::from_secs(10);
 
-/// When a follow asks an unreachable remote again: gaps doubling from two
+/// When a follow asks again after a `wait` failed: gaps doubling from two
 /// seconds to a minute, for an hour of gaps. Past it the watch stalls,
 /// with the error `rho mcp webhook list` shows, until the server restarts
 /// or the session is watched again.
 //
-// A reboot or a network change takes minutes; an hour also outlasts a
-// slow update. Capping the gap at a minute finds a remote back within one,
-// at about sixty connection attempts an hour; each one that hangs adds at
-// most the call's own timeout, 70 s, to the hour.
+// A daemon's restart takes seconds to minutes; an hour also outlasts a slow
+// update. Capping the gap at a minute finds it back within one, at about
+// sixty attempts an hour.
 pub(super) const REACH_RETRY: RetrySchedule = RetrySchedule {
     first_gap: Duration::from_secs(2),
     max_gap: Duration::from_secs(60),
@@ -82,7 +69,7 @@ pub(super) const REACH_RETRY: RetrySchedule = RetrySchedule {
 // does not settle, and the cursor it returns resumes the next.
 const MESH_WAIT_SECS: u64 = 5;
 
-/// Why one `wait` on the remote failed.
+/// Why one `wait` failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum WaitFailed {
     /// Asking again may work: why.
@@ -100,31 +87,8 @@ pub(super) enum WaitFailed {
     Detached(String),
 }
 
-impl From<RemoteError> for WaitFailed {
-    /// A refused secret may answer later: `rho mcp remote add` rotates the
-    /// remote's token before it saves the new secret here, and a `wait`
-    /// between the two is refused. So may an error the remote answers with,
-    /// as with its daemon down, unless it says the error lasts, as when
-    /// the session is one it does not know: that ends the follow, as the
-    /// same answer from this server's daemon does.
-    fn from(error: RemoteError) -> Self {
-        match error {
-            RemoteError::Unreachable { .. }
-            | RemoteError::Refused { .. }
-            | RemoteError::Failed {
-                lasts: Lasts::ForNow,
-                ..
-            } => Self::Again(error.to_string()),
-            RemoteError::Failed {
-                lasts: Lasts::ForGood,
-                ..
-            } => Self::Ended(error.to_string()),
-        }
-    }
-}
-
-/// The remote as a follow sees it. The server's reads the remote's
-/// configuration and calls its `wait`; tests script both.
+/// A session's linked machine as a follow sees it: [`MeshWaits`], or a
+/// test's script.
 pub(super) trait RemoteWaits: Send + Sync {
     /// One `wait` on the session, as long as one may, from `cursor`.
     fn wait(
@@ -139,7 +103,7 @@ pub(super) trait RemoteWaits: Send + Sync {
     fn waiting(&self, why: Option<&str>) -> impl Future<Output = ()> + Send;
 }
 
-/// A follow of one session on a remote.
+/// A follow of one session on a linked machine.
 pub(super) struct RemoteFollow<W> {
     waits: W,
     schedule: RetrySchedule,
@@ -224,45 +188,7 @@ impl<W: RemoteWaits> RemoteFollow<W> {
     }
 }
 
-/// The server's [`RemoteWaits`]: remote `server`'s `wait` on `session`.
-pub(super) struct ServerWaits {
-    /// Where the remotes are.
-    pub(super) accounts: Accounts,
-    pub(super) server: String,
-    pub(super) session: SessionId,
-}
-
-impl RemoteWaits for ServerWaits {
-    async fn wait(&self, cursor: Option<&str>) -> Result<WaitResult, WaitFailed> {
-        let remotes = self
-            .accounts
-            .load_fresh::<RemoteSet>()
-            .await
-            .map_err(|error| WaitFailed::Again(format!("{error:#}")))?;
-        let remote = remotes.require(&self.server).map_err(WaitFailed::Ended)?;
-        // A read on nobody's turn: the remote's token for the hub decides.
-        remotes::wait(
-            remote,
-            &self.session,
-            MAX_WAIT_SECS,
-            cursor,
-            &CallerContext::ROOT,
-            Asked::ByWatch,
-        )
-        .await
-        .map_err(WaitFailed::from)
-    }
-
-    async fn sleep(&self, gap: Duration) {
-        tokio::time::sleep(gap).await;
-    }
-
-    /// A remote that cannot be reached is retried on its schedule, and
-    /// shows nothing meanwhile.
-    async fn waiting(&self, _why: Option<&str>) {}
-}
-
-/// The server's [`RemoteWaits`] of a session of a machine linked with this
+/// The server's [`RemoteWaits`], of a session of a machine linked with this
 /// one: this machine's daemon's `wait` of it, as the watch's token, which
 /// holds every `wait` to the token's reach on that machine and that
 /// machine's grant to this one. It never starts a daemon a person stopped.

@@ -66,7 +66,7 @@ async fn list_titles_a_session_the_daemon_unloaded() {
 // workspaces reach it, which steers and cancels its turn and prompts its
 // next one; a token whose workspaces do not reach it is shown nothing and
 // refused, naming what it may reach.
-// Owner: rho mcp serve --http token reach, over the session-control core.
+// Owner: the daemon's MCP server token reach, over the session-control core.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_token_drives_a_session_a_person_opened_within_its_workspaces() {
     rho_providers::ensure_rustls_ring_provider();
@@ -81,7 +81,7 @@ async fn a_token_drives_a_session_a_person_opened_within_its_workspaces() {
         "narrow",
         &["--scope", "write", "--workspace", &outside],
     );
-    let (_server, url) = http_server(&sandbox, &[], &[]).await;
+    let (_server, url) = http_server(&sandbox, &[]).await;
     let bot = http_client(&url, &everywhere).await;
     let outsider = http_client(&url, &narrow).await;
     let steer = json!({"session": session, "prompt": "hurry"});

@@ -1,4 +1,4 @@
-//! WebSocket ↔ local daemon NDJSON relay for `rho daemon serve --http`.
+//! WebSocket ↔ local daemon NDJSON relay for the bridge.
 //!
 //! Wire contract over WebSocket:
 //! - Every WebSocket **text frame** carries one complete JSON-RPC 2.0 object
@@ -70,7 +70,6 @@ use tokio_tungstenite::{
     WebSocketStream,
 };
 
-use crate::app::server_log::ServerLog;
 use rho_daemon_link::daemon::Opener;
 use rho_other_agents::client_variables;
 use rho_sessions::{caller_context::SESSION_ID_ENV, workspace::TRUST_PROJECT_HOOKS_ENV};
@@ -257,10 +256,10 @@ pub(super) async fn relay_frames<S, D>(
                     .await
                     .is_err()
                 {
-                    relayed.log.warn(format_args!(
+                    tracing::warn!(target: "rho_coding_agent::app::daemon_http::bridge",
                         "closing the cut-off WebSocket of {} though the daemon was still answering it after CUT_OFF_DRAIN ({CUT_OFF_DRAIN:?})",
                         relayed.opener
-                    ));
+                    );
                 }
                 Some(close)
             }
@@ -746,8 +745,6 @@ fn too_large(what: &str) -> CloseFrame {
 
 /// What the bridge adds to what a WebSocket's client sends the daemon.
 pub(super) struct Relayed<'a> {
-    /// Where the server that relays says what went wrong.
-    pub(super) log: ServerLog,
     /// The server's environment, the base of the client's.
     pub(super) host_env: &'a Map<String, Value>,
     /// Whose token authenticated the WebSocket, which every `rho/hello`

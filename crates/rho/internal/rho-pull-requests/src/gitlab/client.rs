@@ -1,5 +1,5 @@
 //! Transport for glab API calls. Never follow a URL supplied by a response.
-use super::super::adapter::run::ANSWER_MAX_BYTES;
+use super::super::script::call::ANSWER_MAX_BYTES;
 use super::{ReadError, GITLAB};
 use rho_host_process::supervised_command::{supervised_output_capped, CappedError, OutputCaps};
 use rho_other_agents::executable::find_on;

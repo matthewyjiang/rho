@@ -263,7 +263,11 @@ impl Machine {
     pub(super) fn with_forges(self, config: rho_pull_requests::ReadForges) -> Self {
         let forges = ForgeRegistry::for_daemon(std::sync::Arc::clone(&self.login));
         Self {
-            forges: std::sync::Arc::new(forges.following(config)),
+            forges: std::sync::Arc::new(
+                forges
+                    .following(config)
+                    .with_scripts(super::sessions::read_scripts(&self.rho_home)),
+            ),
             ..self
         }
     }

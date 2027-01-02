@@ -22,6 +22,7 @@ on:
           - rho-protocol
           - rho-a2ui
           - rho-browser
+          - rho-script
       candidate-sha:
         description: Exact full commit SHA to publish
         required: true
@@ -107,6 +108,7 @@ jobs:
             rho-protocol) args+=(--protocol) ;;
             rho-a2ui) args+=(--a2ui) ;;
             rho-browser) args+=(--browser) ;;
+            rho-script) args+=(--script) ;;
             *) echo "Unsupported package: $PACKAGE" >&2; exit 1 ;;
           esac
           ./scripts/publish_workspace_crates.sh "${args[@]}"

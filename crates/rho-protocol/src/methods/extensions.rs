@@ -130,7 +130,7 @@ impl ExtensionsListResponse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ExtensionEntry {
-    /// Scoped identifier, e.g. `user/rtk` or `project/rtk`.
+    /// Scoped identifier, e.g. `user/rtk`, `project/rtk` or `built-in/gitea`.
     pub id: String,
     /// Shortest name that identifies this entry in the inventory. Use `id` for requests.
     pub display_name: String,
@@ -183,6 +183,9 @@ impl ExtensionEntry {
 pub enum ExtensionOrigin {
     User,
     Project,
+    /// It ships with Rho, which alone updates it. It can only be turned off
+    /// and on, and a user extension of the same name takes its place.
+    BuiltIn,
     /// An origin from a newer daemon.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -233,6 +236,9 @@ pub struct ExtensionDefinition {
     /// Checks the final command and can stop it or require human approval.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub guard: bool,
+    /// Git hosts whose pull requests Rho reads through the extension.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub git_hosts: Vec<String>,
 }
 
 impl ExtensionDefinition {
@@ -252,6 +258,7 @@ impl ExtensionDefinition {
             runs,
             writes,
             guard: false,
+            git_hosts: Vec::new(),
         }
     }
 }

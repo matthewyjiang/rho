@@ -2,9 +2,8 @@ use std::collections::HashSet;
 
 use anyhow::{bail, ensure, Result};
 use rho_protocol::{ExtensionSetting, ExtensionSettingValue as Value};
+use rho_script::declaration::{literal, named_call};
 use starlark::syntax::ast::{AstExpr, AstLiteral, Expr};
-
-use super::super::definition::{literal, named_call};
 
 fn scalar(expr: &AstExpr) -> Result<Value> {
     match &expr.node {

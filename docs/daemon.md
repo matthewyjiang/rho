@@ -16,10 +16,8 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 | `rho daemon service on` | Keep Rho running: start the daemon after a reboot or a crash ([The service](#service)). `rho daemon service off` undoes it. |
 | `rho daemon restart` | Restart the daemon, for example after an update. Running turns stop, then continue once the TUI reattaches ([Updates](#upgrading-in-place)). |
 | `rho daemon` | Run the daemon in the foreground. Same as `rho daemon run`. |
-| `rho daemon serve --http <addr>` | Deprecated, use [`rho daemon bridge setup`](/bridge). Exposes `rho-protocol` over HTTP WebSockets (`GET /ws`) from a separate process ([Over HTTP](#over-http)). |
-| `rho daemon token` | Create, list, or revoke bearer tokens for `rho daemon serve --http`. |
+| `rho daemon token` | Create, list, or revoke bearer tokens for the [bridge](/bridge). |
 | `rho daemon bridge setup` | Have the daemon listen for Rho UI, keep it running, and print a pairing string once ([Bridge setup](/bridge)). `rho daemon bridge remove` undoes it. Pair more devices with [`rho machines pair`](/mesh#devices). |
-| `rho daemon bridge pair <name>` | Deprecated, and removed in the next major release: use [`rho machines pair`](/mesh#devices). Rotates token `<name>` and prints its long-lived pairing string once ([`rho daemon bridge pair`](/bridge#bridge-pair)). |
 | `rho daemon push setup` | Save your APNs key so the daemon notifies registered devices when a session needs you; `push test` sends a test notification and `push remove` undoes it, all without restarting the daemon ([Push notifications](/push)). |
 | `rho attach <id>` | Follow a session's turn from the terminal ([Attaching](/automation-cli#attaching-to-a-daemon-session)). |
 | `rho worktrees prune [--dry-run]` | Remove worktrees that are clean and merged ([Sessions in worktrees](#sessions-in-worktrees)). |
@@ -262,7 +260,7 @@ If the daemon stops during a run, the run shows as `interrupted`. The daemon doe
 
 ### Pull requests {#pull-requests}
 
-A session's agent can watch pull requests with the [pull request tools](/tools-workspace#pull-requests), on GitHub and on any forge you set up in [`[forges]`](/configuration#source-control-forges), and the daemon starts a turn in the session when one changes. Only a session whose client takes daemon turns (`idle_wake: turn`), as Rho's terminal UI does, has `watch_pull_request`, since nothing could wake any other, and so does a session another session started as an agent with `starter_hears: reports` ([above](#sessions-other-sessions-start)). A `rho run --detach`, ACP, or `idle_wake: never` session has the tools that link, list and read pull requests; news of a pull request it watched earlier comes with its next prompt, and `unwatch_pull_request` ends that watch. A session a T3 Code thread opened (`child_threads: host`) has none of them, but T3's own. A [Claude Code session](#external-agent-sessions) has the tools that link and list pull requests and `unwatch_pull_request`, however it is opened. One that runs an [agent of Rho's](/subagents/claude-cli#leads-and-workers) doesn't if the agent's `tools:` leave out `pull_requests`.
+A session's agent can watch pull requests with the [pull request tools](/tools-workspace#pull-requests), on GitHub and on any forge you set up in [`[forges]`](/configuration#source-control-forges), and the daemon starts a turn in the session when one changes. Only a session whose client takes daemon turns (`idle_wake: turn`), as Rho's terminal UI does, has `watch_pull_request`, since nothing could wake any other, and so does a session another session started as an agent with `starter_hears: reports` ([above](#sessions-other-sessions-start)). A `rho run --detach`, ACP, or `idle_wake: never` session has the tools that link, list and read pull requests; news of a pull request it watched earlier comes with its next prompt, and `unwatch_pull_request` ends that watch. A [Claude Code session](#external-agent-sessions) has the tools that link and list pull requests and `unwatch_pull_request`, however it is opened. One that runs an [agent of Rho's](/subagents/claude-cli#leads-and-workers) doesn't if the agent's `tools:` leave out `pull_requests`.
 
 The daemon reads the watched pull requests with `gh` on its own machine every 60 seconds: a short summary of each, batched per host, then a full read of each one that changed or went 10 minutes without one. On a host with a [forge adapter](/integrations/forge-adapters) it reads through that instead.
 
@@ -475,8 +473,6 @@ If you install with mise or Homebrew, the new version lands at a different path,
 
 When the daemon stops, restarts, switches to a new version, or makes way for another daemon, as `rho update` and `rho daemon restart` sometimes have it do, it tells every connected client which, and the new version, before it disconnects them, also clients that follow no session ([protocol](/protocol#when-the-daemon-stops-or-restarts)). So a client can reconnect by itself after a restart or an update, and leave a daemon you stopped stopped.
 
-A [`rho mcp serve --http`](/mcp-server#http-updates) or [`rho daemon serve --http`](#over-http) service switches to the new version by itself too: `rho mcp serve --http` once calls under way finish, and `rho daemon serve --http` once each open WebSocket has received the daemon's answers to the requests it already sent and closed with `1001` (`Away`), so clients reconnect to the replacement on the same address, on Windows after a moment in which nothing listens, while the daemon's turns keep running.
-
 ## Versions
 
 If your `rho` and the daemon are different versions, here is what happens:
@@ -515,19 +511,13 @@ On Windows, the daemon listens on a named pipe that only your user can open. `Ct
 
 ## Over HTTP {#over-http}
 
-To reach the daemon from a host that cannot use SSH, run the HTTP WebSocket bridge beside it. For Rho UI, [`rho daemon bridge setup`](/bridge) does all of this in one command: the daemon then serves the bridge itself, and a service keeps it running. Running it by hand is deprecated and will be removed in Rho 4.0 ([From separate services](#from-separate-services)):
-
-```bash
-rho daemon token rotate laptop
-rho daemon serve --http 127.0.0.1:8766
-```
+To reach the daemon from a host that cannot use SSH, have it serve its HTTP WebSocket bridge. [`rho daemon bridge setup`](/bridge) does all of this in one command, and a service keeps the daemon running.
 
 `rho daemon token rotate <name>` prints a `rho_daemon_` bearer secret once on stdout and keeps only its SHA-256 hash in your credential store (separate from `rho mcp token`). Manage tokens with `rho daemon token list [--json]` and `rho daemon token revoke <name>`; rotations and revocations apply without restarting the bridge: the next connection with the old secret is refused, and the bridge closes that token's open WebSockets with `1008` (`Policy`) within 7 seconds: it stops taking their requests within 5, then delivers what the daemon already has for them. While the credential store cannot be read, the bridge refuses new connections and closes open WebSockets with `1011` (`Internal Error`), logging why for each one: an open connection does not outlive the store that authenticated it.
 
 - **Access level**: a daemon HTTP token grants full user-level `rho-protocol` access (opening sessions in any workspace, answering approvals, editing config, and stopping or restarting the daemon). Treat it like SSH login for that user.
-- **Binding and tunnels**: `--http` accepts only loopback (`127.0.0.1`, `::1`) or a private/overlay network address (`10.x`, `172.16–31.x`, `192.168.x`, `100.64.0.0/10` such as Tailscale or NetBird, or IPv6 ULA). On a non-loopback address traffic travels as plain HTTP/WS, so use an encrypted overlay network or put TLS in front of a loopback bind (`--allow-host <hostname>` for the public `Host` header, matching any port unless it names one, as in `--allow-host rho.example.com:443`). Browsers cannot set `Authorization` on a WebSocket, so a browser client (`--allow-origin <origin>`) needs a proxy in front of the bridge that adds the header. A `--allow-host` or `--allow-origin` value that could never match a request stops the bridge at startup.
-- **Lifecycle and updates**: the bridge starts the local daemon on demand and relays each authenticated WebSocket connection (`GET /ws`) to `daemon.sock` (or the Windows named pipe). Stopping or restarting `rho daemon serve` (SIGINT or SIGTERM, or Ctrl+C on Windows) closes each open WebSocket with `1001` (`Away`) once the daemon has answered the requests it already sent, and leaves the daemon and its running turns untouched; `rho daemon stop` stops only the daemon. Once `rho update` replaces the `rho` binary in place, `rho daemon serve --http` drains active WebSockets and moves onto the new binary. On macOS and Linux it re-executes on the same listening socket, so reconnecting clients wait in the backlog instead of being refused. On Windows it starts the new `rho.exe` with the same arguments, in the same console, and exits; the new one listens on the same address once the old one is gone, so a client that connects in that moment is refused and connects again. In a terminal, the shell then gets its prompt back while the server keeps running in that window until Ctrl+C there or the window closes. A service wrapper that watches the process, such as NSSM or WinSW, sees it exit and loses track of the new one, so restart such a service after updating instead. A `rho daemon serve --http` started on an address a bridge of the same rho home and credential store already serves says so and exits with success, so a service manager that starts one again records no failure. To serve devices after a reboot too, use [`rho daemon bridge setup`](/bridge) instead. See [Protocol over HTTP](/protocol#over-http-websocket) for the WebSocket framing contract.
-- **Scoop installs**: the bridge runs from a copy under `~/.rho/daemon/bridge-bin`, as the daemon runs from one under `~/.rho/daemon/bin`, so `scoop update` can replace Rho while both run. `rho daemon serve --http` starts that copy with the same arguments, in the same console, and exits. It does so when it starts, and again when an update replaces Scoop's `rho.exe`, which moves the bridge onto a copy of the new one. A service wrapper such as NSSM or WinSW loses track of it at once, so don't run a Scoop install's bridge under one; use [`rho daemon bridge setup`](/bridge) instead.
+- **Binding and tunnels**: setup's `--http` accepts only loopback (`127.0.0.1`, `::1`) or a private/overlay network address (`10.x`, `172.16–31.x`, `192.168.x`, `100.64.0.0/10` such as Tailscale or NetBird, or IPv6 ULA). On a non-loopback address traffic travels as plain HTTP/WS, so use an encrypted overlay network or put TLS in front of a loopback bind (`--allow-host <hostname>` for the public `Host` header, matching any port unless it names one, as in `--allow-host rho.example.com:443`). Browsers cannot set `Authorization` on a WebSocket, so a browser client (`--allow-origin <origin>`) needs a proxy in front of the bridge that adds the header. A `--allow-host` or `--allow-origin` value that could never match a request is refused.
+- **Lifecycle and updates**: the bridge runs in the daemon, so it stops, restarts and [updates](#upgrading-in-place) with it, on the same address. Each open WebSocket closes with `1001` (`Away`) once the daemon has answered the requests it already sent, and clients connect again. See [Protocol over HTTP](/protocol#over-http-websocket) for the WebSocket framing contract.
 
 ## Logs
 
@@ -569,16 +559,17 @@ Sessions a client starts without sending its environment, as MCP clients do, loo
 
 ### From separate services {#from-separate-services}
 
-Earlier versions of Rho ran the bridge and the MCP server as services of their own. Both still work, but they are deprecated and will be removed in Rho 4.0. Each says so as it starts, with the command that replaces it, and `rho update` warns about a service that still runs one. To move to the one service:
+Earlier versions of Rho ran the bridge and the MCP server as services of their own, `rho daemon serve --http` and `rho mcp serve --http`, which Rho 4.0 removed. The bridge's service, if Rho set it up, moves to the daemon by itself once you update. The MCP server's stops, so set the daemon up in its place:
 
 ```bash
-rho daemon service on                                # moves the bridge Rho set up
 rho mcp setup --http 127.0.0.1:8765 --name hub       # the options your MCP server had
 ```
 
-The first keeps the bridge's address, its tokens and your paired devices, which reconnect after a few seconds.
+The bridge keeps its address, its tokens and your paired devices, which reconnect after a few seconds.
 
-Rho leaves a service you saved by hand alone, so remove it before you set up what replaces it. First note the options its `rho mcp serve` line has, such as `--allow-host`, and give `rho mcp setup` the same. Tokens and webhooks stay. For the MCP server, on Linux:
+Where no service manager is available (such as in a container), pass `--no-service` to `rho mcp setup` or `rho daemon bridge setup` and keep `rho daemon run` running yourself.
+
+Rho leaves a service you saved by hand alone, so remove it before you set up what replaces it. First note the options its `rho mcp serve` line has, such as `--allow-host`, and give `rho mcp setup` the same. Tokens and webhooks stay. Sessions now run with the daemon's environment: a variable only the old service set, such as an API key or a proxy, no longer reaches them. For the MCP server, on Linux:
 
 ```bash
 systemctl --user disable --now rho-mcp.service; rm ~/.config/systemd/user/rho-mcp.service
@@ -591,5 +582,3 @@ launchctl bootout gui/$(id -u)/dev.rho.mcp; rm ~/Library/LaunchAgents/dev.rho.mc
 ```
 
 For a bridge service saved by hand, the names are `rho-daemon-http.service` and `dev.rho.daemon-http`; then run `rho daemon bridge setup --http` with its address. Setup gives the token `rho-ui` a new secret; if a device uses that token, pass `--token` with another name.
-
-Both setups need systemd, launchd or Task Scheduler. In a container, or on a system with none of them, keep the separate process until Rho 4.0, whose setups can do without.

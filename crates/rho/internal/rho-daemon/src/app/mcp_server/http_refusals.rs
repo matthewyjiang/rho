@@ -1,7 +1,6 @@
-//! The requests an HTTP MCP server refuses, said in its log, which for `rho
-//! mcp serve --http` is stderr, which a service's journal keeps. Without them, a host stuck on an MCP session
-//! the server no longer knows fails every call, and nothing on the server
-//! says why.
+//! The requests an HTTP MCP server refuses, said in the daemon's log.
+//! Without them, a host stuck on an MCP session the server no longer knows
+//! fails every call, and nothing on the server says why.
 //!
 //! A refusal is a 4xx answer on the endpoint that is not a JSON-RPC error:
 //! the server's own (a missing or unknown bearer token, a session the token
@@ -35,7 +34,6 @@ use super::{sessions::Owner, Body, ENDPOINT};
 use crate::app::{
     http_guard::bearer_token,
     mcp_server::status::{self, UsedBy},
-    server_log::ServerLog,
 };
 
 /// How long refusals like one just said are only counted.
@@ -226,11 +224,13 @@ pub(super) struct Refusals {
 }
 
 impl Refusals {
-    pub(super) fn new(log: ServerLog, dir: PathBuf) -> Self {
+    pub(super) fn new(dir: PathBuf) -> Self {
         Self {
             dir,
             windows: Arc::default(),
-            say: Arc::new(move |line| log.warn(format_args!("{line}"))),
+            say: Arc::new(
+                move |line| tracing::warn!(target: "rho_coding_agent::app::mcp_server::http_refusals", "{line}"),
+            ),
         }
     }
 

@@ -109,6 +109,11 @@ fn resolve(
             let scope = match prefix {
                 "user" => Scope::User,
                 "project" => Scope::Project,
+                "built-in" => {
+                    bail!(
+                        "{name} comes with Rho and updates with it; you can only turn it on or off"
+                    )
+                }
                 _ => bail!("unsupported extension location"),
             };
             (scope, name.to_owned(), None)

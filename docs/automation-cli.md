@@ -509,8 +509,8 @@ All targets are revalidated after confirmation and before any deletion. If the
 data purge fails, the executable remains available to retry.
 
 Uninstall also stops this Rho home's running [daemon](/daemon), which
-interrupts any turns in progress. It also stops and disables any saved services for
-[`rho mcp serve --http` or `rho daemon serve --http`](/daemon#running-as-a-service), then deletes their files
+interrupts any turns in progress. It also stops and disables the saved
+[services](/daemon#running-as-a-service), those of an earlier Rho too, then deletes their files
 (`rho-mcp.service`, `rho-daemon-http.service`, `dev.rho.mcp.plist`,
 `dev.rho.daemon-http.plist`, or on Windows the scheduled task
 `\rho\rho-daemon-http` and its `rho-daemon-http.xml`, whose bridge it ends
@@ -558,7 +558,7 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho` | Start an interactive TUI session in the current working directory. Add `--prompt` to send the first message as the session opens. |
 | `rho run [OPTIONS] [PROMPT]...` | Send one prompt, optionally append stdin, print the final answer, and exit. With `--detach`, start it in the daemon and exit at once; see [Running in the daemon](#running-in-the-daemon). |
 | `rho attach [OPTIONS] <ID>` | Follow a daemon session's turn until it ends, and exit as it ended. See [Attaching to a daemon session](#attaching-to-a-daemon-session). |
-| `rho acp [--t3code]` | Serve Agent Client Protocol over stdio for an editor host, running its sessions in the [daemon](/daemon). `--t3code` runs subagents as T3 Code child threads. See [ACP](/integrations/acp). |
+| `rho acp` | Serve Agent Client Protocol over stdio for an editor host, running its sessions in the [daemon](/daemon). See [ACP](/integrations/acp). |
 | `rho workflow <COMMAND>` | Use `list`, `validate`, `plan`, `run`, `status`, `cancel`, or `resume <RUN_ID>` for a [durable workflow](/workflows). |
 | `rho sessions list [--all-projects] [--search TEXT] [--limit N] [--json]` | List saved sessions for the current workspace, or every workspace with cwd context. |
 | `rho sessions export <ID> [--output PATH] [--format html\|markdown\|json] [--force]` | Export a saved session transcript. Default path is under `$RHO_HOME/exports/` when `RHO_HOME` is set, otherwise `~/.rho/exports/`. |
@@ -596,21 +596,8 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho bot [NAME]` or `rho bot open [NAME]` | Open a [bot's chat](/bot#choose-a-bot) in the terminal. Use a name, a unique prefix or an ID. If a name matches a command, use `open NAME`. With several matches, pick one. Without a terminal, bare `rho bot` lists the bots. |
 | `rho bot new [NAME] [--face FACE]` | Create a bot. If you omit the name, Rho asks in the terminal. |
 | `rho bot settings [NAME]` | Edit the bot, its Discord connection and its channels in the terminal. |
-| `rho bot list [--json]` or `rho bot --json` | List bots, IDs, channels and access. For scripts with several bots, use `rho bot --id ID` before the individual commands below. |
+| `rho bot list [--json]` or `rho bot --json` | List bots, IDs, channels and access. |
 | `rho bot remove [NAME] [--yes]` | Delete a bot. Asks first unless you pass `--yes`. |
-| `rho bot add --name <NAME> [--face FACE]` | Create a bot without Discord. Repeat to add another. |
-| `rho bot [--id ID] add discord` | Put the bot on Discord: sign in as it, then choose a channel and who has access there. Without a terminal, reads the token from stdin and only signs in; exits with `75` when the bot is added but could not connect yet, which Rho keeps trying. |
-| `rho bot [--id ID] chat` | Open your Rho chat with the bot in the terminal. |
-| `rho bot [--id ID] set [--name NAME] [--face FACE]` | Change the bot's name or face. `--face` replaces any custom look. |
-| `rho bot [--id ID] channel [add [CHANNEL]\|rm <CHANNEL> [--yes]]` | List the channels the bot can see, add one, or remove one with its conversations, after asking. |
-| `rho bot [--id ID] access <CHANNEL> [<ACCOUNT> none\|ask\|work]` | Show who has access in a channel, or change it. |
-| `rho bot [--id ID] lead <CHANNEL> [<SESSION>\|--rm]` | Show the designated local lead, set it by session ID or clear it. [Handoffs](/bot#message-an-existing-lead) need your approval by default. |
-| `rho bot [--id ID] approval <CHANNEL> [work\|posts on\|off]` | Show what needs your approval in a channel, or change it: [work requests](/bot#work) or [posts from your Rho chat](/bot#your-rho-chat). |
-| `rho bot [--id ID] mode <CHANNEL> [supervised\|allow_edits\|auto\|bypass]` | Show the [default mode](/bot#default-mode) of work from a channel, or change it. Bypass holds only for work you ask for. |
-| `rho bot [--id ID] shell <CHANNEL> [on\|off]` | Show whether the bot may run commands in a channel, or change it. Off by default. See [Commands](/bot#commands). |
-| `rho bot [--id ID] web <CHANNEL> [on\|off]` | Show whether the bot may use the web in a channel, or change it. Off by default. See [Web access](/bot#web-access) for the risks. |
-| `rho bot [--id ID] can-read <CHANNEL> <FOLDER> [--rm]` | Let the bot read a folder for a channel, or no longer. `machine:folder` is one on a linked machine. |
-| `rho bot [--id ID] rm [discord] [--yes]` | Delete the bot with everything Rho holds of it, or only take it off Discord, after asking. See [Delete it](/bot#delete-it). |
 | `rho forge check [--host HOST] [--env NAME[=SOURCE]]... <PULL REQUEST> -- <COMMAND>...` | Check a [forge adapter](/integrations/forge-adapters#checking-an-adapter) against a pull request and name every field that doesn't match the format. Never changes the pull request. Exits 1 when anything is wrong. |
 | `rho browser install` | Download the pinned chrome-headless-shell into `~/.rho/browser/`, verify it, and start it once to check that it runs here; with `[browser] executable` set, check that browser instead. When it cannot start, the error names the cause and the fix. See [Browser](/configuration#browser). |
 | `rho doctor [--json]` | Run the same setup diagnostics as the interactive `/doctor` overlay and print a text report (or one JSON document). Root `--provider`, `--model`, `--auth`, and `--reasoning` apply to this invocation the same way they do for `rho run`. It also checks the [daemon](/daemon#checking-the-daemon) without starting one. Exits with status 1 when any check fails; warnings exit 0. |

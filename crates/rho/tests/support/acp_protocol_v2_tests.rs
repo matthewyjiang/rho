@@ -151,16 +151,18 @@ fn kinds(updates: &[Value]) -> Vec<&str> {
 // a Git patch where the path allows one.
 // Owner: ACP v2 boundary, over the real stdio server
 #[test]
-fn t3code_v2_prompt_reports_its_lifecycle_through_state_updates() {
+fn v2_prompt_reports_its_lifecycle_through_state_updates() {
     let workspace = Workspace::new();
     let config = workspace.home.config_path.clone();
     let settings = std::fs::read_to_string(&config)
         .unwrap()
         .replace("permission_mode = \"plan\"", "permission_mode = \"bypass\"");
     std::fs::write(config, settings).unwrap();
-    let mut server = AcpServer::from_command(
-        AcpServer::command(&workspace.home, "tool-call", &workspace.project).arg("--t3code"),
-    );
+    let mut server = AcpServer::from_command(&mut AcpServer::command(
+        &workspace.home,
+        "tool-call",
+        &workspace.project,
+    ));
     let initialized = server
         .request("initialize", negotiating_initialize())
         .0
@@ -345,14 +347,13 @@ fn bypass(workspace: &Workspace) {
     std::fs::write(config, settings).unwrap();
 }
 
-/// `rho acp --t3code` with one v2 session whose prompts start `command` as
-/// a background process, which T3 Code's turns do not wait for.
-fn t3code_process_session(workspace: &Workspace, command: &str) -> (AcpServer, String) {
+/// `rho acp` with one v2 session whose prompts start `command` as a
+/// background process, which v2 turns do not wait for.
+fn process_session(workspace: &Workspace, command: &str) -> (AcpServer, String) {
     bypass(workspace);
     let mut server = AcpServer::from_command(
         AcpServer::command(&workspace.home, "process-then-reply", &workspace.project)
-            .env("RHO_AUTOMATION_TEST_COMMAND", command)
-            .arg("--t3code"),
+            .env("RHO_AUTOMATION_TEST_COMMAND", command),
     );
     server
         .request("initialize", negotiating_initialize())
@@ -366,25 +367,10 @@ fn t3code_process_session(workspace: &Workspace, command: &str) -> (AcpServer, S
     (server, session_id)
 }
 
-/// Which `rho acp` a test drives.
-#[derive(Clone, Copy, Debug)]
-enum Host {
-    Plain,
-    /// `rho acp --t3code`, whose children run as T3 threads.
-    T3Code,
-}
-
-/// `rho acp` as `host` in bypass mode on fixture `mode`, with one v2
-/// session.
-fn v2_session(workspace: &Workspace, mode: &str, host: Host) -> (AcpServer, String) {
+/// `rho acp` in bypass mode on fixture `mode`, with one v2 session.
+fn v2_session(workspace: &Workspace, mode: &str) -> (AcpServer, String) {
     bypass(workspace);
     let mut command = AcpServer::command(&workspace.home, mode, &workspace.project);
-    match host {
-        Host::Plain => {}
-        Host::T3Code => {
-            command.arg("--t3code");
-        }
-    }
     let mut server = AcpServer::from_command(&mut command);
     server
         .request("initialize", negotiating_initialize())
@@ -506,8 +492,8 @@ fn until_state(server: &AcpServer, kinds: &[&str], what: &str) -> Vec<Value> {
     }
 }
 
-// Covers: a v2 host must see the background process a turn leaves running
-// (T3 Code's turns do not wait for one): announced as a cancellable
+// Covers: a v2 host must see the background process a turn leaves running:
+// announced as a cancellable
 // terminal before the idle state lists it, again on resume before its
 // snapshot, then, once it exits, its exit status before the repeated idle
 // state that drops it, with no new stop reason.
@@ -522,7 +508,7 @@ fn v2_lists_a_background_process_until_it_exits() {
         "while [ ! -e '{}' ]; do sleep 0.05; done; exit 3",
         release.display()
     );
-    let (mut server, session_id) = t3code_process_session(&workspace, &command);
+    let (mut server, session_id) = process_session(&workspace, &command);
 
     let (reply, updates) = server.prompt_v2(&session_id, "start the server");
     reply.unwrap();
@@ -601,7 +587,7 @@ fn v2_lists_a_background_process_until_it_exits() {
 #[test]
 fn v2_cancels_a_background_terminal() {
     let workspace = Workspace::new();
-    let (mut server, session_id) = t3code_process_session(&workspace, "sleep 600");
+    let (mut server, session_id) = process_session(&workspace, "sleep 600");
     let (reply, updates) = server.prompt_v2(&session_id, "start the server");
     reply.unwrap();
     let terminal = updates.last().unwrap()["background"][0]["terminalId"].clone();
@@ -637,7 +623,7 @@ fn v2_cancels_a_background_terminal() {
     );
 }
 
-// Covers: a v2 host, plain or T3 Code, must see a workflow run
+// Covers: a v2 host must see a workflow run
 // `/workflow:` starts (whose prompt ends at once): announced as a
 // cancellable tool call before the idle state lists it, then, once the run
 // ends, `completed` before the state that drops it.
@@ -645,10 +631,10 @@ fn v2_cancels_a_background_terminal() {
 // stdio server
 #[test]
 fn v2_lists_a_running_workflow_until_it_ends() {
-    for host in [Host::Plain, Host::T3Code] {
+    {
         let workspace = Workspace::new();
         let release = waiting_workflow(&workspace);
-        let (mut server, session_id) = v2_session(&workspace, "tool-call", host);
+        let (mut server, session_id) = v2_session(&workspace, "tool-call");
         let call = start_waiting_workflow(&mut server, &session_id);
 
         std::fs::write(&release, "").unwrap();
@@ -660,8 +646,7 @@ fn v2_lists_a_running_workflow_until_it_ends() {
                     "status": "completed", "capabilities": null,
                 }),
                 json!({"sessionUpdate": "state_update", "state": "idle", "background": []}),
-            ],
-            "{host:?}"
+            ]
         );
     }
 }
@@ -675,7 +660,7 @@ fn v2_lists_a_running_workflow_until_it_ends() {
 fn v2_cancels_a_background_workflow() {
     let workspace = Workspace::new();
     waiting_workflow(&workspace);
-    let (mut server, session_id) = v2_session(&workspace, "tool-call", Host::Plain);
+    let (mut server, session_id) = v2_session(&workspace, "tool-call");
     let call = start_waiting_workflow(&mut server, &session_id);
     let cancel = json!({"sessionId": session_id, "toolCallId": call});
 
@@ -825,7 +810,7 @@ fn child_end(
 #[test]
 fn v2_cancels_a_background_subagent() {
     let workspace = Workspace::new();
-    let (mut server, session_id) = v2_session(&workspace, "tool-call", Host::Plain);
+    let (mut server, session_id) = v2_session(&workspace, "tool-call");
     let (child, _release) = start_waiting_subagent(&workspace, &mut server, &session_id);
 
     server.send(
@@ -857,7 +842,7 @@ fn v2_cancels_a_background_subagent() {
 #[test]
 fn v2_lists_a_running_subagent_until_it_ends() {
     let workspace = Workspace::new();
-    let (mut server, session_id) = v2_session(&workspace, "tool-call", Host::Plain);
+    let (mut server, session_id) = v2_session(&workspace, "tool-call");
     let (child, release) = start_waiting_subagent(&workspace, &mut server, &session_id);
 
     std::fs::write(&release, "").unwrap();

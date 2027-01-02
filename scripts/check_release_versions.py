@@ -24,6 +24,7 @@ PACKAGES = {
     "crates/rho-browser": ROOT / "crates" / "rho-browser" / "Cargo.toml",
     "crates/rho-protocol": ROOT / "crates" / "rho-protocol" / "Cargo.toml",
     "crates/rho-providers": ROOT / "crates" / "rho-providers" / "Cargo.toml",
+    "crates/rho-script": ROOT / "crates" / "rho-script" / "Cargo.toml",
     "crates/rho-sdk": ROOT / "crates" / "rho-sdk" / "Cargo.toml",
     "crates/rho-tools": ROOT / "crates" / "rho-tools" / "Cargo.toml",
 }

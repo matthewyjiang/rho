@@ -6,9 +6,9 @@ use futures_util::{future::BoxFuture, stream::FuturesUnordered, FutureExt, Strea
 use tokio::time::{timeout_at, Instant};
 
 use super::super::super::{
-    adapter::SLOW_FAILURE,
     checkout::RESOLVES_AT_ONCE,
     model::{Batch, BranchId, FetchPlan, RepoId, Viewer},
+    script::SLOW_FAILURE,
 };
 use super::super::{encode, project, timed_out, User, DEADLINE};
 use super::{

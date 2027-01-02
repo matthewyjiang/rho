@@ -47,9 +47,3 @@ Changes to mode, backend, endpoint, and connection, from `/config` or a hand edi
 API keys come from the environment: `OPENAI_API_KEY`, `EXA_API_KEY`, `BRAVE_SEARCH_API_KEY` (or `BRAVE_API_KEY`), and `FIRECRAWL_API_KEY`. Keys saved by earlier versions stay in the credential store and keep working. Entering a key from the TUI is coming with daemon credentials ([#1662](https://github.com/matthewyjiang/rho/issues/1662)).
 
 Firecrawl uses the [v2 search API](https://docs.firecrawl.dev/api-reference/endpoint/search). Self-hosted support depends on the deployed version and its search infrastructure. This integration does not enable Firecrawl scraping. `includeContent` keeps Rho's existing page-fetch behavior.
-
-## Older settings
-
-Rho 3.0 no longer reads the 2.x `hosted`, `provider`, and top-level `web_search_provider` keys. The [2.x upgrade](/configuration#upgrading-from-rho-2-x) rewrites them whenever Rho 3.0 starts and finds them: `provider = "disabled"` becomes `mode = "off"`, and a concrete `provider` becomes `backend` with `mode = "auto"`, or `mode = "backend"` when `hosted` was `false`.
-
-The upgrade also moves flat `web_search_openai_api_key`, `web_search_exa_api_key`, and `web_search_brave_api_key` values to the credential store. Empty strings are ignored.

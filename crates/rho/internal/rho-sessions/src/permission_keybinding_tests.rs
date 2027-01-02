@@ -93,11 +93,6 @@ fn right_panel_key_never_shadows_another_binding() {
             "toggle_right_panel = \"alt+m\"",
             both(/*cycle*/ None, Some("alt+m")),
         ),
-        // The name it had before.
-        (
-            "open_background = \"alt+m\"",
-            both(/*cycle*/ None, Some("alt+m")),
-        ),
         ("toggle_right_panel = \"ctrl+o\"", Err(())),
         ("toggle_right_panel = \"ctrl+z\"", Err(())),
         ("toggle_right_panel = \"tab\"", Err(())),
@@ -176,8 +171,6 @@ fn left_panel_key_yields_to_configs_that_use_it() {
             both(Some("ctrl+t"), None),
         ),
         ("toggle_left_panel = \"alt+m\"", both(None, Some("alt+m"))),
-        // The name it had before.
-        ("open_sessions = \"alt+m\"", both(None, Some("alt+m"))),
         (
             "open_editor = \"ctrl+t\"\ntoggle_left_panel = \"alt+t\"",
             both(Some("alt+m"), Some("alt+t")),

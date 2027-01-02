@@ -8,35 +8,19 @@ Change day-to-day settings from the TUI with `/config`, `/model`, `/login`, and 
 
 Secrets are never stored in config. See [authentication and models](/authentication-and-models).
 
-Rho ignores unknown keys, such as those from a newer version, leaves them in the file, and warns you on startup. Three things are still errors: an invalid value for a known key, a key that looks like a typo of a known one, and an unknown key inside a hand-written table such as `[providers]`, `[openapi]` or `[internal_agents]`. Rho reports every error in a file at once, with its place and the limit. Rho 2.x clamped some values. Rho 3 does not.
+Rho ignores unknown keys, such as those from a newer version, leaves them in the file, and warns you on startup. Three things are still errors: an invalid value for a known key, a key that looks like a typo of a known one, and an unknown key inside a hand-written table such as `[providers]`, `[openapi]` or `[internal_agents]`. Rho reports every error in a file at once, with its place and the limit.
 
 ## Upgrading from Rho 2.x
 
-Rho 2.x kept every setting in `config.toml`. Rho 3 splits them across three [files](#file-layout). When Rho 3 starts and finds 2.x keys, it moves them and prints what it moved. The next TUI you open shows that summary once.
+Rho 4.0 doesn't read a `config.toml` from Rho 2.x. [Install Rho 3.46](/installation), run it once, then update to 4.0. Rho 3.46 converts the file, backs up the original as `config.toml.2x.bak`, and prints what it moved.
 
-If `config.toml` links to a file in a read-only folder, such as the Nix store, Rho cannot move the keys there. It then uses the file's settings without saving them, and says so at every start. To stop that, change the keys below in the source of that file yourself. If you edit the file but leave 2.x keys in it, run `rho daemon stop` afterwards: a running daemon only knows the 2.x file it started with.
+Until then, Rho 4.0 exits without changing anything and prints:
 
-| 2.x key | Rho 3 location |
-| --- | --- |
-| Every `[display]` key except `theme` and `cache_miss_notices` | Top level of `clients/tui.toml` |
-| Top-level `zen_mode`, `show_reasoning_output`, `max_tool_output_lines`, `check_for_updates` | Top level of `clients/tui.toml` |
-| `behavior.check_for_updates`, `keybindings.editing_mode` | Top level of `clients/tui.toml` |
-| `display.theme`, `[keybindings]` chords | `tui.toml` |
-| `provider`, `model`, `auth`, `reasoning` or `reasoning_effort`, `fast_mode`, `favorite_models` | `[model]` |
-| `permission_mode`, `enable_subagents`, `inline_shell` | `[behavior]` |
-| `auto_compact`, `compact_threshold_percent`, `compact_target_percent` | `[compaction]` |
-| `max_output_bytes` | `[output]` |
-| `[title]`, `title_provider`, `title_model`, `title_auth` | `[internal_agents.session-title]` |
-| `web_search_*_api_key`, `web_search.*_api_key` | The [credential store](/authentication-and-models#where-credentials-live) |
-| `web_search.hosted`, `web_search.provider`, `web_search_provider` | `web_search.mode` and `web_search.backend` |
-| `edit_tool = "hashline"`, in `[behavior]` or a custom provider | `edit_tool = "str_replace"` |
-| `behavior.experimental_workspace_rewind`, `display.cache_miss_notices` | Removed |
+```text
+/home/me/.rho/config.toml is from Rho 2.x; install and run Rho 3.46 once to convert it, then update to 4.0
+```
 
-- Rho first backs up each file it rewrites as `<name>.2x.bak`, or `<name>.2x.bak.1` and so on if a backup exists. A backup keeps any plaintext web-search keys, so delete it once the upgrade looks right. While Rho cannot write `config.toml`, a backup you deleted comes back at the next start.
-- `hosted = true` with `provider = "disabled"` becomes `mode = "off"`.
-- A value already set in `tui.toml` or `clients/tui.toml` wins.
-- Comments and key order stay for keys that do not move.
-- A key neither version knows stays put, and Rho warns you about it, or stops if it looks like a typo of a known one.
+If `config.toml` points to a read-only file, such as one in the Nix store, Rho 3.46 can't modify it and instead prints what it would move on each start. Apply those changes in the file's source before updating.
 
 ## File layout
 
@@ -506,7 +490,7 @@ For GitCafe, Gitea and Forgejo on Codeberg, install the CLI on the daemon machin
 
 On Windows, rho looks for `cafe.exe` on the daemon’s `PATH`. Check that `cafe --version` prints a version. The standalone Windows 0.14.1 executable returned no output in testing, so GitCafe support on Windows is unverified.
 
-Rho uses the saved `tea` login whose URL matches the host, not the default login. Use `tea login list` to check that there is one matching login. Other Gitea and Forgejo servers still use [forge adapters](/integrations/forge-adapters).
+Rho uses the saved `tea` login whose URL matches the host, not the default login. Use `tea login list` to check that there is one matching login. For another Gitea or Forgejo server, copy Rho's script and change the host (see [Git host scripts](/integrations/forge-adapters#git-host-scripts)), or use a [forge adapter](/integrations/forge-adapters).
 
 These three providers read PR state, description, branches and change counts. They don't fetch checks, comments or diffs, or make changes. For a fork, link the pull request by URL (`/pull/42` on GitCafe and `/pulls/42` on Gitea and Codeberg). Branch discovery on Gitea and Codeberg checks up to 100 open and then 100 closed PRs. If the search is incomplete, link the PR by URL.
 

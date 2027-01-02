@@ -41,7 +41,7 @@ enum Step {
     Read(Followed),
     /// The follow reads a live event that is no news, and reads on.
     Live,
-    /// The follow's next read is refused, as a remote's can be.
+    /// The follow's next read is refused, as a linked machine's can be.
     Refused(Denied),
 }
 
@@ -197,10 +197,10 @@ struct Case {
 // reposting what it reported, stalls a follow the daemon keeps dropping
 // before it reads anything past its replay but reopens one that read on
 // each time, drops a watch whose session or token is gone without
-// POSTing, as it drops one whose remote refuses the session for good,
+// POSTing, as it drops one whose machine refuses the session for good,
 // tells the webhook why before it drops one whose machine is no longer
 // linked,
-// stalls when the daemon stops, a remote stays unreachable, or the
+// stalls when the daemon stops, its machine stays unreachable, or the
 // receiver refuses, and
 // retries a receiver that may recover until it takes it or the schedule
 // runs out.
@@ -376,7 +376,7 @@ async fn a_watcher_delivers_each_piece_of_news_once() {
             ),
         },
         Case {
-            name: "a remote refuses the session for good",
+            name: "its machine refuses the session for good",
             reported: None,
             follows: vec![vec![Step::Refused(Denied::Drop("unknown session s".into()))]],
             denials: Vec::new(),
@@ -413,7 +413,7 @@ async fn a_watcher_delivers_each_piece_of_news_once() {
             ),
         },
         Case {
-            name: "a remote stays unreachable",
+            name: "its machine stays unreachable",
             reported: None,
             follows: vec![vec![Step::Refused(Denied::Stall("could not reach server".into()))]],
             denials: Vec::new(),
@@ -496,7 +496,6 @@ async fn a_watcher_delivers_each_piece_of_news_once() {
         let watching = Watching {
             session: SessionId::new("s"),
             webhook: "hook".into(),
-            server: None,
             reported: case.reported,
         };
         let end = run(&fake, schedule, "lab-box", watching).await;

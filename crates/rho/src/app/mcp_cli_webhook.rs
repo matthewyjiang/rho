@@ -1,4 +1,4 @@
-//! `rho mcp webhook`: the targets `rho mcp serve --http` POSTs watched
+//! `rho mcp webhook`: the targets the MCP server POSTs watched
 //! sessions' news to. The secret is read from stdin only, never from argv,
 //! where shell history and process lists would keep it, and never printed.
 //! `list` shows each target's last delivery and the watches stalled on it,
@@ -141,7 +141,7 @@ struct Waiting<'a> {
 
 fn list<'a>(webhooks: &'a WebhookSet, watches: &'a WatchFile) -> Listing<'a> {
     let mut counts: BTreeMap<&str, TokenWatches<'a>> = BTreeMap::new();
-    for watch in &watches.watches {
+    for watch in watches.watches.iter().filter(|watch| watch.is_own()) {
         let count = counts.entry(&watch.token).or_insert_with(|| TokenWatches {
             token: &watch.token,
             ..TokenWatches::default()
@@ -167,7 +167,7 @@ fn entries<'a>(webhooks: &'a WebhookSet, watches: &'a WatchFile) -> Vec<Entry<'a
                 watches
                     .watches
                     .iter()
-                    .filter(|watch| watch.webhook == target.name)
+                    .filter(|watch| watch.is_own() && watch.webhook == target.name)
             };
             Entry {
                 name: &target.name,

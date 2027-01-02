@@ -15,12 +15,13 @@ use super::{
     status::{find, state_of, Accounts},
 };
 use crate::{
-    adapter::{
-        run::{AdapterFailed, FailedAs},
-        ExternalForge, Look,
-    },
     forges::{ForgeHost, ForgeProgram},
-    holds_sign_in, ForgeListing, Served, GH_ACTIONS, GITHUB,
+    holds_sign_in,
+    script::{
+        call::{CallFailed, FailedAs},
+        Look, ScriptForge,
+    },
+    ForgeListing, Served, GH_ACTIONS, GITHUB,
 };
 
 /// What a `gh` said of itself.
@@ -59,13 +60,13 @@ impl ForgeListing<'_> {
     }
 
     /// The entry of `host`, which `adapter` serves, as it says now.
-    pub(super) async fn adapter(
+    pub(super) async fn script(
         &self,
         host: &str,
         source: ForgeSource,
-        adapter: &ExternalForge,
+        adapter: &ScriptForge,
     ) -> ListedForge {
-        let looked = timeout_at(self.deadline, adapter.look()).await;
+        let looked = timeout_at(self.deadline, adapter.look(self)).await;
         let Look {
             program,
             offers,
@@ -73,7 +74,7 @@ impl ForgeListing<'_> {
         } = looked.unwrap_or_else(|_| Look {
             program: None,
             offers: None,
-            status: Err(AdapterFailed {
+            status: Err(CallFailed {
                 kind: FailedAs::TimedOut,
                 message: out_of_time().message,
             }),
@@ -103,15 +104,15 @@ impl ForgeListing<'_> {
                 };
                 (ForgeState::Ready { version }, accounts)
             }
-            Err(AdapterFailed {
+            Err(CallFailed {
                 kind: FailedAs::SignedOut,
                 message,
             }) => (ForgeState::Ready { version: None }, signed_out(message)),
-            Err(AdapterFailed {
+            Err(CallFailed {
                 kind: FailedAs::NoProgram,
                 ..
             }) => (ForgeState::Missing, Vec::new()),
-            Err(AdapterFailed { message, .. }) => (ForgeState::Broken { why: message }, Vec::new()),
+            Err(CallFailed { message, .. }) => (ForgeState::Broken { why: message }, Vec::new()),
         };
         let (label, actions) = offers.map_or_else(
             || ("Forge adapter".to_owned(), Vec::new()),

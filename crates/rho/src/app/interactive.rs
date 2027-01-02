@@ -43,7 +43,7 @@ enum StartupSession<'a> {
     List,
     /// `--resume <ID>`: local-then-global id prefix resolution.
     ById(&'a str),
-    /// `rho bot chat`: the private chat of the machine's bot.
+    /// `rho bot open`: the private chat of the machine's bot.
     BotChat(crate::cli::BotTarget<'a>),
     /// `--continue`: the newest session in the current workspace.
     Latest(SessionTarget),
@@ -137,12 +137,6 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
     // Background credential reads must stop writing to stderr before the TUI
     // takes ownership of the terminal.
     drop(keyring_notice);
-    // Taken after this process's own upgrade and `daemon::open`, so an
-    // upgrade this or any earlier rho process did (a daemon, `rho acp`)
-    // shows here. An unknown home only means no note.
-    let config_upgrade_note = rho_other_agents::paths::rho_dir()
-        .ok()
-        .and_then(|rho_dir| rho_sessions::config::take_upgrade_note(&rho_dir));
     // The TUI names no model, with empty strings, until its setup or the
     // daemon's session names one.
     let (provider, model, auth) = config
@@ -196,7 +190,6 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
             first_run,
             auth_unavailable: missing_auth_error,
             update_notice: None,
-            config_upgrade_note,
             pending_update_notice,
             pending_custom_models,
             pending_syntax_warmup: Some(rho_tui::spawn_syntax_warmup(&[])),

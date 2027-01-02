@@ -25,7 +25,7 @@ pub use files::{
 };
 pub(in crate::daemon) use files::{open_lock_file, open_log_file, running_identity};
 pub(crate) use gui_login::{login_session, session_of_new_daemon};
-pub use handoff::{adopt, reap_exited_children, set_close_on_exec};
+pub use handoff::adopt;
 pub(in crate::daemon) use handoff::{relaunch, take_handoff};
 pub use memory::{limit_memory_arenas, release_freed_memory};
 pub use open_files::raise_open_file_limit;

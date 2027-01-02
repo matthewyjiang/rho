@@ -43,7 +43,7 @@ async fn a_server_reaches_linked_machines_only_without_a_token() {
     .await;
 
     let secret = rotate(&linked.a, "hub", &["--scope", "write", "--workspace", "/"]);
-    let (_server, url) = http_server(&linked.a, &[], &[]).await;
+    let (_server, url) = http_server(&linked.a, &[]).await;
     let token = http_client(&url, &secret).await;
     let refused = call(&token, "list", json!({"machine": "b"})).await;
     let every = call(&token, "list", json!({"machine": "*"})).await.unwrap();

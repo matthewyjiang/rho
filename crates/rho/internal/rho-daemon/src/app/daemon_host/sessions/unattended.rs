@@ -46,8 +46,8 @@
 use std::{path::Path, sync::Arc};
 
 use rho_protocol::{
-    ChildThreads, ClientEnvironment, ErrorCode, IdleWake, RpcError, SecretAsks, SessionOptions,
-    SessionPart, SessionSetup, Surfaces,
+    ClientEnvironment, ErrorCode, IdleWake, RpcError, SecretAsks, SessionOptions, SessionPart,
+    SessionSetup, Surfaces,
 };
 use rho_sdk::SessionId;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -89,6 +89,16 @@ pub(in crate::app::daemon_host) struct SavedOpening {
     project_trust: ProjectTrusts,
     /// The mode the session was last in: the most permissive it opens in.
     permission_mode: ModeCap,
+}
+
+/// Who runs the session's child agents: always the daemon. Saved because
+/// Rho 3.46 reads no opening without it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ChildThreads {
+    /// Rho 3 also saved `host`, for a host that ran them itself.
+    #[serde(alias = "host")]
+    Daemon,
 }
 
 /// What a session is opened for with no client.
@@ -184,7 +194,6 @@ impl SavedOpening {
             mcp_servers: _,
             // Its file keeps the parts left out but questions.
             without,
-            child_threads,
             idle_wake,
             // With no client, nobody could sign in.
             sign_in: _,
@@ -197,7 +206,7 @@ impl SavedOpening {
         } = setup;
         Self {
             idle_wake: *idle_wake,
-            child_threads: *child_threads,
+            child_threads: ChildThreads::Daemon,
             questions: !without.contains(&SessionPart::Questions),
             surfaces: *surfaces,
             session_secret_asks: *session_secret_asks,
@@ -221,21 +230,17 @@ impl SavedOpening {
 
     /// The opening of `job`'s session, if the daemon may open it with no
     /// client: one that takes the turns the daemon starts, as its client
-    /// asked or because it reports to its starter. A host that runs a
-    /// session's children wakes it itself. Whether its project's hooks may
-    /// run is [`Self::of_job_under`]'s to say.
+    /// asked or because it reports to its starter. Whether its
+    /// project's hooks may run is [`Self::of_job_under`]'s to say.
     pub(in crate::app::daemon_host) fn of_job(
         job: &JobRecord,
         opened_for: OpenedFor,
     ) -> Result<&Self, NotUnattended> {
         let saved = job.opening.as_ref().ok_or(NotUnattended::NothingSaved)?;
-        let takes_turns = saved.child_threads == ChildThreads::Daemon
-            && match opened_for {
-                OpenedFor::DaemonTurn => {
-                    saved.idle_wake == IdleWake::Turn || job.reports_to.is_some()
-                }
-                OpenedFor::Queue => true,
-            };
+        let takes_turns = match opened_for {
+            OpenedFor::DaemonTurn => saved.idle_wake == IdleWake::Turn || job.reports_to.is_some(),
+            OpenedFor::Queue => true,
+        };
         takes_turns
             .then_some(saved)
             .ok_or(NotUnattended::TakesNoTurns)
@@ -319,7 +324,6 @@ impl SavedOpening {
         };
         SessionSetup {
             without,
-            child_threads: self.child_threads,
             idle_wake: self.idle_wake,
             surfaces: self.surfaces,
             session_secret_asks: self.session_secret_asks,
@@ -491,15 +495,14 @@ impl Sessions {
     /// The setup a prompt from session control reopens session `id` with:
     /// what its job saved of its last opening, and its client's MCP servers
     /// while the daemon still holds them. The default one for a session with
-    /// nothing saved, or whose children its client's host ran: that host is
-    /// not there to run any.
+    /// nothing saved.
     pub(super) fn last_setup(&self, id: &SessionId) -> SessionSetup {
         match self.last_opening(id) {
-            Some(saved) if saved.child_threads == ChildThreads::Daemon => SessionSetup {
+            Some(saved) => SessionSetup {
                 mcp_servers: self.pull_requests.kept_mcp_servers(id),
                 ..saved.setup()
             },
-            Some(_) | None => SessionSetup::default(),
+            None => SessionSetup::default(),
         }
     }
 

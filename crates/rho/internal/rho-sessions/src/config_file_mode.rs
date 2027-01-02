@@ -23,11 +23,7 @@ pub(crate) fn permission_mode_in(text: &[u8]) -> FileMode {
     let Some(Ok(doc)) = doc else {
         return FileMode::Unknown;
     };
-    // Where rho 2.x also kept it, for a file not upgraded yet.
-    let mode = doc
-        .get("behavior.permission_mode")
-        .or_else(|| doc.get("permission_mode"));
-    match mode {
+    match doc.get("behavior.permission_mode") {
         None if !has_valid_entries(&doc) => FileMode::Unknown,
         None => FileMode::Unset,
         Some(mode) if mode.as_str() == Some(PermissionMode::default().as_str()) => {

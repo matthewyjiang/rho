@@ -1,4 +1,4 @@
-//! Bearer tokens accepted by `rho daemon serve --http`, kept in rho's
+//! Bearer tokens accepted by the bridge, kept in rho's
 //! credential store under a dedicated account separate from MCP server tokens.
 //!
 //! Because raw `rho-protocol` gives full user-level control over the daemon
@@ -22,7 +22,7 @@ pub(crate) const ACCOUNT: &str = "daemon-http-tokens";
 /// Cross-process lock file for daemon HTTP token updates.
 const LOCK_FILE: &str = ".rho-daemon-tokens.lock";
 
-/// Every bearer token `rho daemon serve --http` accepts.
+/// Every bearer token the bridge accepts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DaemonTokenSet {
     pub tokens: Vec<DaemonTokenRecord>,

@@ -95,7 +95,7 @@ pub(in crate::daemon) fn take_handoff(paths: &DaemonPaths, token: &str) -> io::R
 
 /// Blocks until process `pid` has exited, which closes every handle it had,
 /// at most [`PREDECESSOR_EXIT_TIMEOUT`].
-pub fn wait_for_exit(pid: u32) -> io::Result<()> {
+fn wait_for_exit(pid: u32) -> io::Result<()> {
     // SAFETY: the call takes no pointers.
     let process = unsafe {
         OpenProcess(PROCESS_SYNCHRONIZE, /*bInheritHandle*/ 0, pid)

@@ -38,13 +38,10 @@ use super::{
     reopen::parse_session,
     sent_by::speaker,
     stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, SessionLimit,
-    Sessions, TurnKind, TurnLimit, TurnSlot, TurnTask,
+    Sessions, TurnLimit, TurnSlot, TurnTask,
 };
 use rho_sessions::{
-    app::{
-        peer_sessions::PeerInbox, prompt_content::Prompt, session_address::Addressed,
-        session_runtime::CancelCause, unix_ms,
-    },
+    app::{peer_sessions::PeerInbox, prompt_content::Prompt, session_address::Addressed, unix_ms},
     caller_context::SESSION_ID_ENV,
     session::tree::MessageKey,
     session_environment::TrustMismatch,
@@ -140,16 +137,12 @@ pub(super) enum Entered {
     /// It waits in the session's queue, as `turn`, already did if it was
     /// `sent_again`.
     Queued { turn: TurnId, sent_again: bool },
-    /// It cancelled the wake wait under way (see [`TurnKind::WakeWait`]),
-    /// and starts once that wait ended.
-    BehindWakeWait,
 }
 
 impl Sessions {
     /// Starts a turn of the prompt's content on a session and returns once
     /// the turn began. The turn runs in a daemon task from then on. A
-    /// session busy with a T3 wake wait gives way (see
-    /// [`TurnKind::WakeWait`]). A prompt sent again with its key starts
+    /// prompt sent again with its key starts
     /// nothing and returns once the turn it started the first time began.
     pub(in crate::app::daemon_host) async fn prompt(
         &self,
@@ -300,85 +293,80 @@ impl Sessions {
             return Ok(answer);
         }
         let message = Arc::new(message);
-        let (sent, sent_again) = loop {
-            let (session, entered) = self
-                .enter_session(
-                    &params.session,
-                    &with,
-                    FirstTurn::Prompt,
-                    |session, turn| {
-                        if is_for_bot {
-                            if let Some(limit) = limit {
-                                if !self.jobs.started_from(&session.job, &limit.peer) {
-                                    return Err(limit.refused("it did not start this session"));
-                                }
-                            }
-                            if turn.keys.sent_before(&message.key).is_none()
-                                && self.has_begun(&session.id)
-                            {
-                                return Err(RpcError::new(
-                                    ErrorCode::InvalidParams,
-                                    format!("session {} was told something else first", session.id),
-                                ));
+        let (session, entered) = self
+            .enter_session(
+                &params.session,
+                &with,
+                FirstTurn::Prompt,
+                |session, turn| {
+                    if is_for_bot {
+                        if let Some(limit) = limit {
+                            if !self.jobs.started_from(&session.job, &limit.peer) {
+                                return Err(limit.refused("it did not start this session"));
                             }
                         }
-                        let entered = self.take_prompt(session, turn, &message, limit)?;
-                        // As it is first sent, also when it has to wait: how
-                        // what runs now ends is no more for the bot's asker.
-                        // One that waited may run, and a client may send one
-                        // again, after a crash with nobody there.
-                        let new = matches!(
-                            entered,
-                            Entered::Started(_)
-                                | Entered::Queued {
-                                    sent_again: false,
-                                    ..
-                                }
-                        );
-                        let by_owner =
-                            limit.is_some() && message.prompter().is_none() && !is_for_bot;
-                        if new && (by_owner || prompted_by == PromptedBy::Person) {
-                            self.person_wrote_in(session);
+                        if turn.keys.sent_before(&message.key).is_none()
+                            && self.has_begun(&session.id)
+                        {
+                            return Err(RpcError::new(
+                                ErrorCode::InvalidParams,
+                                format!("session {} was told something else first", session.id),
+                            ));
                         }
-                        Ok(entered)
-                    },
-                )
-                .await?;
-            match entered {
-                Entered::Started(turn) => {
-                    let sent = turn.receipt();
-                    // Spawned before anything awaits, so the turn runs and
-                    // records its end apart from this request: the
-                    // transport joins every request it read, but this one
-                    // stops waiting once the daemon stops.
-                    let asker = message.asker(&session, limit);
-                    TurnTask {
-                        session,
-                        turn,
-                        stopping: self.stopping.clone(),
-                        pull_requests: self.pull_requests.at_turn_end(),
                     }
-                    .spawn(prompt, message.clone(), asker);
-                    break (sent, /*sent_again*/ false);
-                }
-                Entered::SentAgain(sent) => {
-                    // No turn of its own takes the results it held for one.
-                    session.release_wake_for_prompt();
-                    break (sent, /*sent_again*/ true);
-                }
-                Entered::Queued { turn, sent_again } => {
-                    session.release_wake_for_prompt();
-                    if message.steers {
-                        // The job keeps that it is for the turn under way.
-                        self.jobs.wait_saved(&session.job);
+                    let entered = self.take_prompt(session, turn, &message, limit)?;
+                    // As it is first sent, also when it has to wait: how
+                    // what runs now ends is no more for the bot's asker.
+                    // One that waited may run, and a client may send one
+                    // again, after a crash with nobody there.
+                    let new = matches!(
+                        entered,
+                        Entered::Started(_)
+                            | Entered::Queued {
+                                sent_again: false,
+                                ..
+                            }
+                    );
+                    let by_owner = limit.is_some() && message.prompter().is_none() && !is_for_bot;
+                    if new && (by_owner || prompted_by == PromptedBy::Person) {
+                        self.person_wrote_in(session);
                     }
-                    // Whatever kept it from starting may be over by now.
-                    session.look_at_queue();
-                    super::line::took_place(&params.session);
-                    return Ok(queued(turn, sent_again));
+                    Ok(entered)
+                },
+            )
+            .await?;
+        let (sent, sent_again) = match entered {
+            Entered::Started(turn) => {
+                let sent = turn.receipt();
+                // Spawned before anything awaits, so the turn runs and
+                // records its end apart from this request: the
+                // transport joins every request it read, but this one
+                // stops waiting once the daemon stops.
+                let asker = message.asker(&session, limit);
+                TurnTask {
+                    session,
+                    turn,
+                    stopping: self.stopping.clone(),
+                    pull_requests: self.pull_requests.at_turn_end(),
                 }
-                // Free once the cancelled wait recorded its end.
-                Entered::BehindWakeWait => drop(session.engine.lock().await),
+                .spawn(prompt, message.clone(), asker);
+                (sent, /*sent_again*/ false)
+            }
+            Entered::SentAgain(sent) => {
+                // No turn of its own takes the results it held for one.
+                session.release_wake_for_prompt();
+                (sent, /*sent_again*/ true)
+            }
+            Entered::Queued { turn, sent_again } => {
+                session.release_wake_for_prompt();
+                if message.steers {
+                    // The job keeps that it is for the turn under way.
+                    self.jobs.wait_saved(&session.job);
+                }
+                // Whatever kept it from starting may be over by now.
+                session.look_at_queue();
+                super::line::took_place(&params.session);
+                return Ok(queued(turn, sent_again));
             }
         };
         super::line::took_place(&params.session);
@@ -608,15 +596,7 @@ impl Sessions {
                 session.peer_wake.links.turn_began();
                 (budget, grant)
             }
-            Err(StartTurnError::Busy) => match turn.kind {
-                TurnKind::Prompt => {
-                    return Err(busy());
-                }
-                TurnKind::WakeWait => {
-                    session.cancel_turn_for(turn, CancelCause::Stopped);
-                    return Ok(Entered::BehindWakeWait);
-                }
-            },
+            Err(StartTurnError::Busy) => return Err(busy()),
             // An upgrade found the daemon idle a moment before.
             Err(StartTurnError::Closed) => return Err(stopping()),
             Err(StartTurnError::Unknown(_)) => {
@@ -640,7 +620,6 @@ impl Sessions {
         turn.active = Some(id.clone());
         turn.cancel = CancellationToken::new();
         turn.stopped = false;
-        turn.kind = TurnKind::Prompt;
         turn.prompts += 1;
         let (start, started) = watch::channel(PromptStart::Pending);
         let digest = message.map(|message| message.key.clone());

@@ -41,7 +41,7 @@ pub(super) fn validate(cli: &Cli) -> anyhow::Result<()> {
         anyhow::bail!("--continue is only supported for interactive sessions");
     }
     if cli.agent.is_some() && cli.opens_bot_chat() {
-        anyhow::bail!("--agent is not supported with rho bot chat: the bot is its own agent");
+        anyhow::bail!("--agent is not supported with rho bot open: the bot is its own agent");
     }
     if let Some(prompt) = &cli.prompt {
         if cli.command.is_some() {
@@ -57,6 +57,9 @@ pub(super) fn validate(cli: &Cli) -> anyhow::Result<()> {
         anyhow::bail!(
             "rho login does not take --config: the rho daemon saves the credential under its own config"
         );
+    }
+    if let Some(Command::Acp(crate::cli::AcpArgs { t3code: true, .. })) = &cli.command {
+        anyhow::bail!("--t3code was removed in Rho 4.0; set T3 Code's Rho arguments to acp");
     }
     // `rho acp` sessions run in the rho daemon under its config (#1670);
     // the host picks the model and mode per session.

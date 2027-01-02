@@ -126,7 +126,6 @@ pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
 /// This machine's name, as every pairing string names it and a push's
 /// clear alert shows it: the one a person gave it (`rho machines rename`),
 /// as its daemon's identity keeps it, or else its [`host_name`].
-/// `rho daemon bridge pair` takes it from here too.
 pub fn machine_name() -> String {
     rho_daemon_link::daemon::DaemonPaths::of_this_process()
         .ok()

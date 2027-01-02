@@ -2,9 +2,9 @@
 //! items at paint time. A detail can expand below one item without reindexing.
 use std::ops::Range;
 
-use ratatui::{layout::Rect, style::Style, text::Line, widgets::Paragraph, Frame};
+use ratatui::{layout::Rect, text::Line, widgets::Paragraph, Frame};
 
-use crate::{Action, Hits};
+use crate::{Action, Hits, RowFill};
 
 #[derive(Default, Debug)]
 pub struct Scroll {
@@ -118,8 +118,8 @@ impl Viewport {
         &self,
         frame: &mut Frame<'_>,
         start: usize,
-        lines: Vec<Line<'_>>,
-        style: Style,
+        mut lines: Vec<Line<'_>>,
+        fill: RowFill,
         target: Option<(&mut Hits<T>, T)>,
     ) {
         let first = start.max(self.visible.start);
@@ -133,9 +133,10 @@ impl Viewport {
             self.area.width,
             (end - first) as u16,
         );
+        lines.iter_mut().for_each(|line| fill.recolor(line));
         frame.render_widget(
             Paragraph::new(lines)
-                .style(style)
+                .style(fill.style)
                 .scroll(((first - start) as u16, 0)),
             rect,
         );

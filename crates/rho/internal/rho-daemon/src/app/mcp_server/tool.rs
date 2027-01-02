@@ -1,6 +1,6 @@
 //! The tools `rho mcp serve` answers, parsed once from their names: the
 //! session-control core's actions, and over HTTP the webhook watch tools.
-//! Routing (`remotes/`) and the watches (`watch/`) both decide by it.
+//! The watches (`watch/`) decide by it.
 
 use rho_sessions::session::command::Action;
 

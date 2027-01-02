@@ -159,8 +159,6 @@ enum Told {
     ByTheDaemon,
     /// The next the person prompts: the daemon starts none.
     AtTheNextPrompt,
-    /// One its host starts, as T3 Code does, which nothing here plays.
-    ByItsHost,
     /// The next the person prompts, its client taking no turns from the
     /// daemon.
     NeverIdle,
@@ -272,12 +270,9 @@ impl Fixture {
         );
         let opened = opened(&sessions, &root, load, provider, /*parent*/ None).await;
         let session = match told {
-            Told::ByItsHost | Told::NeverIdle => {
+            Told::NeverIdle => {
                 let (id, processes) = (opened.id.as_str(), opened.background.processes());
-                let wait = match told {
-                    Told::NeverIdle => BackgroundWait::HoldPrompt,
-                    _ => BackgroundWait::HostWakes,
-                };
+                let wait = BackgroundWait::HoldPrompt;
                 let background = SessionBackground::for_tests(id, wait, processes, None);
                 LoadedSession {
                     background,
@@ -292,7 +287,7 @@ impl Fixture {
         session.report_activity();
         match told {
             Told::ByTheDaemon => sessions.watch_idle_results(&session),
-            Told::AtTheNextPrompt | Told::ByItsHost | Told::NeverIdle => {}
+            Told::AtTheNextPrompt | Told::NeverIdle => {}
         }
         let fixture = Self {
             root,
@@ -527,8 +522,6 @@ enum Then {
     Answered,
     /// A client holds the session's results, and the task exits.
     Held,
-    /// Its host wakes the session, not the daemon, and the task exits.
-    HostWakes,
     /// Nothing wakes the session, whose client takes no turns from the
     /// daemon, and the task exits.
     NeverWoken,
@@ -568,7 +561,6 @@ macro_rules! merged_with_a_task {
 merged_with_a_task! {
     answered: Answered => true,
     held: Held => true,
-    host_wakes: HostWakes => true,
     never_woken: NeverWoken => true,
     cancelled_before: CancelledBefore => true,
     fails: Fails => false,
@@ -585,7 +577,6 @@ merged_with_a_task! {
 async fn merged_with_a_task(then: Then, done: bool) {
     let case = format!("{then:?}");
     let told = match then {
-        Then::HostWakes => Told::ByItsHost,
         Then::NeverWoken => Told::NeverIdle,
         _ => Told::ByTheDaemon,
     };
@@ -611,7 +602,7 @@ async fn merged_with_a_task(then: Then, done: bool) {
     fixture.sessions.watch_background(&fixture.session, history);
     let task = fixture.starts(TASK).await;
     match then {
-        Then::HostWakes | Then::NeverWoken => fixture.merge().await,
+        Then::NeverWoken => fixture.merge().await,
         _ => fixture.merge_and_deliver().await,
     }
     assert!(!fixture.is_done(), "{case}: its task runs");
@@ -631,7 +622,7 @@ async fn merged_with_a_task(then: Then, done: bool) {
             fixture.session.hold_wake();
             fixture.exit(&task).await;
         }
-        Then::HostWakes | Then::NeverWoken => fixture.exit(&task).await,
+        Then::NeverWoken => fixture.exit(&task).await,
         Then::CancelledBefore => {
             let runtime = fixture.session.engine.lock().await;
             fixture.exit(&task).await;
@@ -1008,6 +999,15 @@ async fn a_finished_worker_stays_so_unless_its_branch_has_more() {
         }
         fixture.comes_to(done, &case).await;
         if let Branch::Retasked = branch {
+            // It isn't done before the answer links the new one either, and
+            // a tick reads only what is linked.
+            let linked = async {
+                while !service.standing(&fixture.session.id).unmerged {
+                    tokio::task::yield_now().await;
+                }
+            };
+            let linked = timeout(TEST_BUDGET, linked).await;
+            linked.expect("the lookup links the new pull request");
             fixture.forge.set_merged(NEW_PULL_REQUEST);
             service.tick(unix_ms() + 10 * 60_000).await;
             assert!(fixture.is_done(), "{case}: the new one merged");

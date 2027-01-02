@@ -23,10 +23,10 @@ use rho_protocol::{
 use tokio::process::Command;
 
 use super::{
-    adapter::run::{AdapterFailed, FailedAs},
     forge::Forge,
     gh_query,
     model::{Batch, FetchPlan},
+    script::call::{CallFailed, FailedAs},
 };
 use crate::forges::ForgeProgram;
 use rho_host_process::supervised_command::{supervised_output, supervised_status};
@@ -49,7 +49,7 @@ pub(crate) enum ReadError {
     NoForge(String),
     /// The host's adapter gave no answer.
     #[error(transparent)]
-    Adapter(AdapterFailed),
+    Script(CallFailed),
     /// Anything else: the network, the deadline, GitHub refusing the query.
     #[error("{0}")]
     Failed(String),
@@ -61,7 +61,7 @@ impl ReadError {
     pub(crate) fn definite(&self) -> Option<&str> {
         match self {
             Self::NotInstalled(why) | Self::SignedOut(why) | Self::NoForge(why) => Some(why),
-            Self::Adapter(AdapterFailed {
+            Self::Script(CallFailed {
                 kind:
                     FailedAs::NoProgram
                     | FailedAs::NoVariable
@@ -70,7 +70,7 @@ impl ReadError {
                 message,
             }) => Some(message),
             Self::Failed(_)
-            | Self::Adapter(AdapterFailed {
+            | Self::Script(CallFailed {
                 kind:
                     FailedAs::NotStarted | FailedAs::TimedOut | FailedAs::BadAnswer | FailedAs::Failed,
                 ..

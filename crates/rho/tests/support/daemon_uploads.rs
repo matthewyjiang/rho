@@ -49,10 +49,10 @@ async fn a_paired_frontend_sends_only_session_links() {
     let sandbox = Sandbox::new();
     let token = token(&sandbox);
     let _local = sandbox.start_titling_daemon("tool-call").await;
-    let (mut bridge, address) = serve_bridge(&sandbox).await;
+    let (bridge, address) = serve_bridge(&sandbox).await;
     let (client, _) = connect_over_bridge(&address, &token, "").await;
     deliver(&sandbox, &client).await;
-    bridge.kill().await.unwrap();
+    bridge.stop().await;
 }
 
 // The pairing fixture is Unix-only. Exercise native paths over the daemon pipe.

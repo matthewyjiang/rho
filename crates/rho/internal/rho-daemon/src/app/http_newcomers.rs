@@ -9,7 +9,7 @@
 //! At the limit a new connection is taken and an older one closed. Refusing
 //! the new one instead would let whoever holds that many connections keep every device out. Which one closes is [`crowded_out`]'s choice.
 //!
-//! `rho daemon serve --http` and `rho mcp serve --http` share this. It knows
+//! The bridge and the MCP server share this. It knows
 //! nothing of the process it runs in, and servers that share one
 //! [`Newcomers`] share its limit.
 
@@ -35,7 +35,7 @@ use tokio::{
     time::{sleep_until, Instant},
 };
 
-use super::{http_refusal_log::RefusalLog, server_log::ServerLog};
+use super::http_refusal_log::RefusalLog;
 use rho_other_agents::accept::open_file_limit;
 
 /// The most connections open at once that have not signed in, where the
@@ -115,18 +115,18 @@ impl Newcomers {
     /// Newcomers of the server that logs to `log`, as many
     /// as this process's limit on open files leaves room for now: raise that
     /// first.
-    pub(crate) fn new(log: ServerLog) -> Self {
-        Self::with_limit(log, limit_within(open_file_limit()))
+    pub(crate) fn new() -> Self {
+        Self::with_limit(limit_within(open_file_limit()))
     }
 
     /// Newcomers of which at most `limit` are open at once.
-    pub(crate) fn with_limit(log: ServerLog, limit: usize) -> Self {
+    pub(crate) fn with_limit(limit: usize) -> Self {
         Self(Arc::new(Shared {
             limit,
             places: Arc::new(Semaphore::new(limit)),
             open: Mutex::default(),
-            crowded: RefusalLog::new(log, "connections closed at the sign-in limit"),
-            late: RefusalLog::new(log, "requests that took too long to arrive"),
+            crowded: RefusalLog::new("connections closed at the sign-in limit"),
+            late: RefusalLog::new("requests that took too long to arrive"),
         }))
     }
 

@@ -5,9 +5,9 @@
 //! Scoop skips an app while any process runs from the app's folder
 //! (`test_running_process` in Scoop's `lib/install.ps1`, matching
 //! `apps\<app>\*`), and still exits successfully. The daemon runs from its
-//! own copy, but an open `rho` session, the bridge (`rho daemon serve`), or
-//! a daemon run from Scoop's folder by hand each hold it, so the daemon
-//! looks before it runs anything, and names what holds the folder.
+//! own copy, but an open `rho` session, or a daemon run from Scoop's folder
+//! by hand, holds it, so the daemon looks before it runs anything, and names
+//! what holds the folder.
 
 use rho_daemon_link::scoop::ScoopInstallScope;
 use std::path::{Path, PathBuf};

@@ -147,7 +147,10 @@ async fn gitcafe_shorthand_stays_on_the_origin_host() {
         },
     );
     let forges =
-        ForgeRegistry::for_daemon(std::sync::Arc::new(UserLogin::given(Default::default())));
+        ForgeRegistry::for_daemon(std::sync::Arc::new(UserLogin::given(Default::default())))
+            .with_scripts(Box::new(|| {
+                Box::pin(std::future::ready(crate::script::host::built_in()))
+            }));
     let named = super::super::target::resolve(&forges, "other/lib#12", dir.path(), &[])
         .await
         .unwrap();
@@ -364,16 +367,18 @@ async fn a_checkout_is_looked_up_by_commit_when_the_adapter_goes_by_commit() {
             &format!("#!/bin/sh\necho '{{\"protocol\":1,\"name\":\"Fake\"{described}}}'\n"),
         );
         let config = config.clone();
-        let forges = ForgeRegistry::for_daemon(Arc::new(UserLogin::given(login.clone())))
-            .following(Box::new(move || {
-                Box::pin(std::future::ready(config.clone()))
-            }));
-        let look = forges
-            .adapter("git.example.com")
-            .await
-            .unwrap()
-            .look()
-            .await;
+        let user = Arc::new(UserLogin::given(login.clone()));
+        let forges = ForgeRegistry::for_daemon(Arc::clone(&user)).following(Box::new(move || {
+            Box::pin(std::future::ready(config.clone()))
+        }));
+        let (environment, origin) = user.environment_and_origin().await;
+        let listing = crate::forge::ForgeListing {
+            environment: &environment,
+            origin,
+            deadline: tokio::time::Instant::now() + crate::script::call::CALL_DEADLINE,
+        };
+        let forge = forges.script("git.example.com").await.unwrap();
+        let look = forge.look(&listing).await;
         assert!(look.offers.is_some(), "{name}: it describes");
         let workspace = TempDir::new().unwrap();
         let workspace = workspace.path();
