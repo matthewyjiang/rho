@@ -120,3 +120,94 @@ host: token-plan.ap-southeast-1.maas.aliyuncs.com
 {"model":"qwen3-coder-plus","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
 => Model(OutputDelta("hello"))
 {"kind":"InvalidResponse","message":"the provider connection ended before the answer was complete","detail":"stream ended before finish_reason or [DONE]","retryable":true,"retry_after":null,"status":null}
+
+== qwen-token-plan/qwen-token-plan-api-key qwen3-max Thinking(Off) ==
+POST https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions
+accept: */*
+authorization: Bearer <qwen-token-plan-api-key>
+content-length: 242
+content-type: application/json
+host: token-plan.ap-southeast-1.maas.aliyuncs.com
+{"model":"qwen3-max","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"low"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== qwen-token-plan/qwen-token-plan-api-key qwen3-max Thinking(Minimal) ==
+POST https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions
+accept: */*
+authorization: Bearer <qwen-token-plan-api-key>
+content-length: 242
+content-type: application/json
+host: token-plan.ap-southeast-1.maas.aliyuncs.com
+{"model":"qwen3-max","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"low"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== qwen-token-plan/qwen-token-plan-api-key qwen3-max Thinking(Low) ==
+POST https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions
+accept: */*
+authorization: Bearer <qwen-token-plan-api-key>
+content-length: 242
+content-type: application/json
+host: token-plan.ap-southeast-1.maas.aliyuncs.com
+{"model":"qwen3-max","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"low"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== qwen-token-plan/qwen-token-plan-api-key qwen3-max Thinking(Medium) ==
+POST https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions
+accept: */*
+authorization: Bearer <qwen-token-plan-api-key>
+content-length: 243
+content-type: application/json
+host: token-plan.ap-southeast-1.maas.aliyuncs.com
+{"model":"qwen3-max","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== qwen-token-plan/qwen-token-plan-api-key qwen3-max Thinking(High) ==
+POST https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions
+accept: */*
+authorization: Bearer <qwen-token-plan-api-key>
+content-length: 243
+content-type: application/json
+host: token-plan.ap-southeast-1.maas.aliyuncs.com
+{"model":"qwen3-max","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== qwen-token-plan/qwen-token-plan-api-key qwen3-max Thinking(Xhigh) ==
+POST https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions
+accept: */*
+authorization: Bearer <qwen-token-plan-api-key>
+content-length: 243
+content-type: application/json
+host: token-plan.ap-southeast-1.maas.aliyuncs.com
+{"model":"qwen3-max","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== qwen-token-plan/qwen-token-plan-api-key qwen3-max Thinking(Max) ==
+POST https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions
+accept: */*
+authorization: Bearer <qwen-token-plan-api-key>
+content-length: 243
+content-type: application/json
+host: token-plan.ap-southeast-1.maas.aliyuncs.com
+{"model":"qwen3-max","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}

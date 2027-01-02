@@ -125,3 +125,93 @@ host: inference.poolside.ai
 {"model":"poolside/laguna-m.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
 => Model(OutputDelta("hello"))
 {"kind":"InvalidResponse","message":"the provider connection ended before the answer was complete","detail":"stream ended before finish_reason or [DONE]","retryable":true,"retry_after":null,"status":null}
+
+== poolside/poolside-api-key laguna-m.1 Thinking(Off) ==
+POST https://inference.poolside.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <poolside-api-key>
+content-length: 276
+content-type: application/json
+host: inference.poolside.ai
+{"model":"poolside/laguna-m.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","chat_template_kwargs":{"enable_thinking":false}}
+=> Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== poolside/poolside-api-key laguna-m.1 Thinking(Minimal) ==
+POST https://inference.poolside.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <poolside-api-key>
+content-length: 227
+content-type: application/json
+host: inference.poolside.ai
+{"model":"poolside/laguna-m.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== poolside/poolside-api-key laguna-m.1 Thinking(Low) ==
+POST https://inference.poolside.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <poolside-api-key>
+content-length: 227
+content-type: application/json
+host: inference.poolside.ai
+{"model":"poolside/laguna-m.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== poolside/poolside-api-key laguna-m.1 Thinking(Medium) ==
+POST https://inference.poolside.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <poolside-api-key>
+content-length: 227
+content-type: application/json
+host: inference.poolside.ai
+{"model":"poolside/laguna-m.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== poolside/poolside-api-key laguna-m.1 Thinking(High) ==
+POST https://inference.poolside.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <poolside-api-key>
+content-length: 227
+content-type: application/json
+host: inference.poolside.ai
+{"model":"poolside/laguna-m.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== poolside/poolside-api-key laguna-m.1 Thinking(Xhigh) ==
+POST https://inference.poolside.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <poolside-api-key>
+content-length: 227
+content-type: application/json
+host: inference.poolside.ai
+{"model":"poolside/laguna-m.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== poolside/poolside-api-key laguna-m.1 Thinking(Max) ==
+POST https://inference.poolside.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <poolside-api-key>
+content-length: 227
+content-type: application/json
+host: inference.poolside.ai
+{"model":"poolside/laguna-m.1","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
