@@ -89,15 +89,6 @@ pub(super) fn supports_gzip(url: &url::Url) -> bool {
             url.path(),
             "/v1/responses" | "/v1/responses/compact" | "/v1/chat/completions"
         ),
-        Some("generativelanguage.googleapis.com") => url
-            .path()
-            .strip_prefix("/v1beta/models/")
-            .and_then(|path| path.rsplit_once(':'))
-            .is_some_and(|(model, method)| {
-                !model.is_empty()
-                    && !model.contains('/')
-                    && matches!(method, "generateContent" | "streamGenerateContent")
-            }),
         _ => crate::provider::accepts_gzip(url),
     }
 }

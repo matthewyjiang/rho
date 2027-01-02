@@ -1,6 +1,5 @@
 use std::{sync::Arc, time::Duration};
 
-use rho_sdk::SecretString;
 use url::Url;
 
 use super::{ProviderBuildOptions, ProviderBuilder, ProviderCredential};
@@ -58,9 +57,9 @@ fn options_reject_invalid_states_and_accept_typed_overrides() {
 #[test]
 fn credentials_are_redacted_and_mismatches_fail_before_execution() {
     let secret = "sk-provider-secret";
-    let credential = ProviderCredential::GoogleApiKey(SecretString::new(secret));
+    let credential = ProviderCredential::OpenAiCompatible(CompatibleAuth::ApiKey(secret.into()));
     let debug = format!("{credential:?}");
-    assert!(debug.contains("google-api-key"));
+    assert!(debug.contains("openai-compatible"));
     assert!(debug.contains("[REDACTED]"));
     assert!(!debug.contains(secret));
 

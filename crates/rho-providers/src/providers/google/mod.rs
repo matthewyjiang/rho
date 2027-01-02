@@ -11,8 +11,6 @@ use crate::{
     reasoning::ReasoningLevel,
 };
 
-pub const API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
-
 pub struct GoogleProvider {
     client: reqwest::Client,
     api_key: String,
@@ -24,17 +22,7 @@ pub struct GoogleProvider {
 }
 
 impl GoogleProvider {
-    /// First-party Gemini API.
-    pub(crate) fn new_with_transport(
-        model: String,
-        api_key: String,
-        client: reqwest::Client,
-        api_base: String,
-    ) -> Self {
-        Self::new_with_identity(model, api_key, client, api_base, "google")
-    }
-
-    /// Hosted Gemini `generateContent` adapter registered under `identity_provider`.
+    /// Gemini `generateContent` adapter registered under `identity_provider`.
     pub(crate) fn new_with_identity(
         model: String,
         api_key: String,

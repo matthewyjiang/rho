@@ -174,7 +174,7 @@
         {
           "name": "gzip",
           "kind": "list of text",
-          "doc": "URL paths under `url` that accept gzip-compressed request bodies.",
+          "doc": "URL paths under `url` that accept gzip-compressed request bodies; each path may include one `*` matching a single path segment without `/` (such as a model name).",
           "required": false,
           "default": []
         },
@@ -435,6 +435,10 @@
         {
           "name": "Format.ANTHROPIC",
           "doc": "Anthropic Messages API."
+        },
+        {
+          "name": "Format.GEMINI",
+          "doc": "Google Gemini `generateContent` API."
         },
         {
           "name": "Format.SYSTEM_ONE",

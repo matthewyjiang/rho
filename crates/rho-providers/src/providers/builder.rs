@@ -15,7 +15,7 @@ use crate::{
         anthropic::AnthropicProvider,
         bedrock::{BedrockAuth, BedrockTransport},
         github_copilot::GitHubCopilotProvider,
-        google::{GoogleProvider, API_BASE as GOOGLE_API_BASE},
+        google::GoogleProvider,
         openai::{auth::Auth, OpenAiProvider},
         openai_compatible::{CompatibleAuth, OpenAiCompatibleProvider},
         request_body::{EndpointCompression, RequestCompression},
@@ -219,7 +219,6 @@ pub enum ProviderCredential {
     OpenAi {
         auth: Auth,
     },
-    GoogleApiKey(SecretString),
     GitHubCopilot(GitHubCopilotAuthManager),
     Xai(XaiAuthManager),
     OpenAiCompatible(CompatibleAuth),
@@ -258,7 +257,6 @@ impl fmt::Debug for ProviderCredential {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let kind = match self {
             Self::OpenAi { .. } => "openai",
-            Self::GoogleApiKey(_) => "google-api-key",
             Self::GitHubCopilot(_) => "github-copilot",
             Self::Xai(_) => "xai",
             Self::OpenAiCompatible(_) => "openai-compatible",
@@ -349,14 +347,6 @@ impl ProviderBuilder {
                     client,
                     transport,
                     provider_name,
-                )))
-            }
-            (ProviderRuntime::Google, ProviderCredential::GoogleApiKey(api_key)) => {
-                Ok(Arc::new(GoogleProvider::new_with_transport(
-                    self.options.model,
-                    api_key.into_secret(),
-                    client,
-                    endpoint.unwrap_or_else(|| GOOGLE_API_BASE.into()),
                 )))
             }
             (ProviderRuntime::GithubCopilot, ProviderCredential::GitHubCopilot(auth)) => {
@@ -495,6 +485,7 @@ fn build_openai_compatible_provider(
     let adapter = match openai_compatible_api {
         OpenAiCompatibleApi::Responses => CatalogSdkAdapter::OpenAiResponses,
         OpenAiCompatibleApi::AnthropicMessages => CatalogSdkAdapter::AnthropicMessages,
+        OpenAiCompatibleApi::GeminiGenerateContent => CatalogSdkAdapter::GeminiGenerateContent,
         OpenAiCompatibleApi::ChatCompletions => match catalog_construction {
             CatalogConstruction::Runtime => CatalogSdkAdapter::OpenAiCompatible,
             CatalogConstruction::PreferModelsDevNpm => CatalogSdkAdapter::from_sdk_package(
