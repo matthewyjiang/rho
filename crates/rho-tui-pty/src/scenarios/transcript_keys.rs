@@ -175,12 +175,12 @@ pub(super) const SELECT_CARDS_SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Alt('j')),
         Step::WaitText {
-            text: "Background ─",
+            text: "Nothing in the background",
             timeout: SETTLE,
         },
-        Step::Key(Key::Esc),
+        Step::Key(Key::Char('q')),
         Step::WaitTextGone {
-            text: "Background ─",
+            text: "Nothing in the background",
             timeout: SETTLE,
         },
         Step::AssertText("> kept draft"),

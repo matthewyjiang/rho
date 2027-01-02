@@ -82,15 +82,14 @@ const FIRST_REPLY_CHAR_COPY: &[u8] = b"\x1b]52;c;Zg==\x1b\\";
 // Owner: interactive UX (PTY).
 fn assert_drag_copy_skips_gutters(harness: &mut PtyHarness) -> Result<()> {
     // Top-down, the prompt row is the first row showing the needle.
-    let (prompt_row, _) = screen_cell(harness, "drag select target")?;
-    let (reply_row, _) = screen_cell(harness, "fixture response: drag select target")?;
+    let (prompt_row, prompt_col) = screen_cell(harness, "drag select target")?;
+    let (reply_row, reply_col) = screen_cell(harness, "fixture response: drag select target")?;
     let before = harness.raw_sequence_occurrences(PROMPT_AND_REPLY_COPY);
-    // SGR mouse coordinates are 1-based: column 1 is the left gutter cell and
-    // `cols` inside the dock, beyond the chat’s right gutter.
-    let right_gutter = harness.screen().cols();
-    harness.mouse(MouseButton::Left, 1, prompt_row + 1, true)?;
-    harness.mouse_drag(right_gutter, reply_row + 1)?;
-    harness.mouse(MouseButton::Left, right_gutter, reply_row + 1, false)?;
+    // In one-based SGR coordinates the zero-based text column is its left gutter.
+    let inside_dock = harness.screen().cols();
+    harness.mouse(MouseButton::Left, prompt_col, prompt_row + 1, true)?;
+    harness.mouse_drag(inside_dock, reply_row + 1)?;
+    harness.mouse(MouseButton::Left, inside_dock, reply_row + 1, false)?;
     harness.wait_for_raw_sequence_occurrences(
         PROMPT_AND_REPLY_COPY,
         before + 1,
@@ -98,9 +97,9 @@ fn assert_drag_copy_skips_gutters(harness: &mut PtyHarness) -> Result<()> {
     )?;
 
     let before = harness.raw_sequence_occurrences(FIRST_REPLY_CHAR_COPY);
-    harness.mouse(MouseButton::Left, 1, reply_row + 1, true)?;
-    harness.mouse_drag(2, reply_row + 1)?;
-    harness.mouse(MouseButton::Left, 2, reply_row + 1, false)?;
+    harness.mouse(MouseButton::Left, reply_col, reply_row + 1, true)?;
+    harness.mouse_drag(reply_col + 1, reply_row + 1)?;
+    harness.mouse(MouseButton::Left, reply_col + 1, reply_row + 1, false)?;
     harness.wait_for_raw_sequence_occurrences(
         FIRST_REPLY_CHAR_COPY,
         before + 1,

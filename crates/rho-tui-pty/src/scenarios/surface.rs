@@ -537,7 +537,7 @@ const BOARD_STEPS: &[Step] = &[
     Step::Phase("the_first_item_goes"),
     Step::Custom(|harness| release_fixture(harness, BOARD_RELEASE)),
     Step::WaitText {
-        text: r#""removed":["q1"]"#,
+        text: "tools calls complete: 3",
         timeout: STREAM,
     },
     Step::WaitTextGone {
