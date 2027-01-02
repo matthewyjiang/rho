@@ -6,8 +6,8 @@ use std::{future::Future, sync::Arc};
 pub(crate) use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
 use crate::{
+    auth::account_token::AccountAuthManager,
     auth::credential_command::{CommandAuth, IssuedCredential},
-    auth::kimi_token::KimiAuthManager,
     auth::meta_token::MetaAuthManager,
     auth::ollama_device::OllamaDeviceKey,
     auth::renewal,
@@ -26,7 +26,7 @@ use crate::{
 pub enum CompatibleAuth {
     None,
     ApiKey(String),
-    KimiOAuth(KimiAuthManager),
+    Account(AccountAuthManager),
     MetaOAuth(MetaAuthManager),
     OllamaDevice(OllamaDeviceKey),
     /// The token a custom host's credential command prints.
@@ -157,7 +157,7 @@ impl OpenAiCompatibleProvider {
         }
         let tools = request.tools.iter().map(to_openai_tool).collect::<Vec<_>>();
         let has_tools = !tools.is_empty();
-        let decision = self.reasoning.resolve(&self.model, request.reasoning_level);
+        let decision = self.reasoning.resolve(request.reasoning_level);
         let wire_model = crate::provider::provider_descriptor(self.provider)
             .map(|descriptor| descriptor.wire_model_id(&self.model))
             .unwrap_or_else(|| self.model.clone());
@@ -177,7 +177,6 @@ impl OpenAiCompatibleProvider {
                 .map(str::to_owned),
             reasoning: decision.reasoning,
             reasoning_effort: decision.reasoning_effort,
-            thinking: decision.thinking,
             declared: decision.declared,
         };
         Ok(PreparedChatRequest {
@@ -197,7 +196,7 @@ impl OpenAiCompatibleProvider {
         match &self.auth {
             CompatibleAuth::None => self.send_request(body, RequestAuth::None).await,
             CompatibleAuth::ApiKey(key) => self.send_request(body, RequestAuth::Bearer(key)).await,
-            CompatibleAuth::KimiOAuth(auth) => {
+            CompatibleAuth::Account(auth) => {
                 let token = renewal::wait_for_turn(auth.access_token()).await?;
                 self.send_refreshing(body, on_request_event, &token, || {
                     renewal::wait_for_turn(auth.force_refresh(&token))

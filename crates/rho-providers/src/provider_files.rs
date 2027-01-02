@@ -6,15 +6,19 @@ use serde_json::{Map, Value};
 
 use super::{
     provider_table::IN_RUST, AuthMode, BrowserKeyLogin, CatalogConstruction, CatalogLookupMode,
-    CatalogReasoningPolicy, ModelIdCodec, OpenAiCompatibleApi, ProviderAuthKind,
+    CatalogReasoningPolicy, ModelIdCodec, OpenAiCompatibleApi, PriceSource, ProviderAuthKind,
     ProviderDescriptor, ProviderModelRefreshKind, ProviderModelSource, ProviderRuntime,
 };
 use crate::{
-    openai_compatible_dialect::OpenAiCompatibleDialect, reasoning::ReasoningLevel,
-    system_one::SystemOneLimits,
+    auth::account_token::AccountSignIn, openai_compatible_dialect::OpenAiCompatibleDialect,
+    reasoning::ReasoningLevel, system_one::SystemOneLimits,
 };
 
 const FILES: &[(&str, &str)] = &[
+    (
+        "kimi-code.star",
+        include_str!("../providers/kimi-code.star"),
+    ),
     ("minimax.star", include_str!("../providers/minimax.star")),
     ("moonshot.star", include_str!("../providers/moonshot.star")),
     (
@@ -146,6 +150,7 @@ struct Declared {
     url: String,
     /// Its name on models.dev.
     catalog: String,
+    prices: Option<Prices>,
     /// Starts every model id in a request, and is left out everywhere else.
     model_prefix: Option<String>,
     /// Model ids are `maker/model`, each part as models.dev names it.
@@ -163,6 +168,15 @@ struct Declared {
     /// Paths under `url` that read gzip request bodies.
     #[serde(default)]
     gzip: Vec<String>,
+}
+
+/// Where a subscription's prices come from, as [`PriceSource`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Prices {
+    catalog: String,
+    #[serde(default)]
+    prefix: String,
 }
 
 #[derive(Deserialize)]
@@ -199,6 +213,16 @@ enum Login {
         env: String,
         authorize: String,
         exchange: String,
+    },
+    /// An account to sign in to with a device code.
+    Account {
+        id: String,
+        env: String,
+        client_id: String,
+        /// Gives out the code.
+        device: String,
+        /// Gives out the tokens, and renews them.
+        token: String,
     },
 }
 
@@ -245,6 +269,29 @@ impl Declared {
                             exchange_url: exchange,
                         })),
                     },
+                }
+            }
+            Login::Account {
+                id: login_id,
+                env,
+                client_id,
+                device,
+                token,
+            } => {
+                let label = format!("{name} OAuth").leak();
+                AuthMode {
+                    id: login_id,
+                    login_label: label,
+                    auth_kind: ProviderAuthKind::Account(Box::leak(Box::new(AccountSignIn {
+                        name,
+                        id: login_id,
+                        env_var: env,
+                        account: format!("provider:{id}:tokens").leak(),
+                        missing_message: missing(&format!("{label} credentials"), login_id, env),
+                        client_id,
+                        device_url: device,
+                        token_url: token,
+                    }))),
                 }
             }
         });
@@ -295,6 +342,10 @@ impl Declared {
                 None => ModelIdCodec::Plain,
             },
             metadata_upstream: &self.catalog,
+            prices: self.prices.as_ref().map(|prices| PriceSource {
+                catalog: &prices.catalog,
+                prefix: &prices.prefix,
+            }),
             catalog_lookup: CatalogLookupMode::Slug,
             bound_endpoint: None,
             openai_compatible_api,

@@ -7,9 +7,7 @@ use tokio::{
 };
 
 use super::*;
-use rho_providers::credentials::{
-    save_kimi_tokens, save_provider_api_key, save_xai_tokens, CredentialResult,
-};
+use rho_providers::credentials::{save_provider_api_key, save_xai_tokens, CredentialResult};
 
 #[derive(Default)]
 pub(super) struct TestStore {
@@ -212,25 +210,6 @@ fn parses_kimi_weekly_and_rolling_windows() {
     );
 }
 
-#[test]
-fn blank_kimi_env_token_falls_back_to_stored_oauth_tokens() {
-    let store = TestStore::default();
-    let tokens = KimiTokens {
-        access_token: "stored-access".into(),
-        refresh_token: Some("refresh".into()),
-        expires_at_unix: None,
-        scope: "kimi:code".into(),
-        token_type: "Bearer".into(),
-        expires_in: None,
-    };
-    save_kimi_tokens(&store, &tokens).unwrap();
-
-    assert_eq!(
-        KimiUsage::configured_tokens_from(&store, Some("  ".into())).unwrap(),
-        Some((tokens, TokenAuthSource::Store))
-    );
-}
-
 #[tokio::test]
 async fn kimi_source_sends_oauth_header() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -259,7 +238,7 @@ async fn kimi_source_sends_oauth_header() {
     let limits = source
         .fetch_with_tokens(
             Arc::new(TestStore::default()),
-            &mut KimiTokens {
+            &mut AccountTokens {
                 access_token: "access-token".into(),
                 refresh_token: None,
                 expires_at_unix: None,

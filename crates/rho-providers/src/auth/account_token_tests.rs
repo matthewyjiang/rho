@@ -5,8 +5,8 @@ use tokio::{
     net::TcpListener,
 };
 
-fn tokens(expires_in: Option<u64>, expires_at_unix: Option<i64>) -> KimiTokens {
-    KimiTokens {
+fn tokens(expires_in: Option<u64>, expires_at_unix: Option<i64>) -> AccountTokens {
+    AccountTokens {
         access_token: "access".into(),
         refresh_token: Some("refresh".into()),
         expires_at_unix,
@@ -48,9 +48,9 @@ impl CredentialStore for Unsavable {
     }
 }
 
-// Covers: an early renewal that Kimi can't do for now stops a turn whose
+// Covers: an early renewal that the provider can't do for now stops a turn whose
 // token still works, or a failure that needs the person stays hidden.
-// Owner: Kimi token refresh
+// Owner: account token renewal
 #[tokio::test]
 async fn only_a_passing_failure_of_an_early_renewal_keeps_the_token() {
     const DOWN: (&str, &str) = ("400 Bad Request", r#"{"error":"server_error"}"#);
@@ -69,6 +69,16 @@ async fn only_a_passing_failure_of_an_early_renewal_keeps_the_token() {
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/token", listener.local_addr().unwrap());
+        let sign_in: &AccountSignIn = Box::leak(Box::new(AccountSignIn {
+            name: "Example",
+            id: "kimi-oauth",
+            env_var: "EXAMPLE_ACCESS_TOKEN",
+            account: "provider:example:tokens",
+            missing_message: "missing example",
+            client_id: "example-client",
+            device_url: "",
+            token_url: url.leak(),
+        }));
         // None of these replies is retried, so the test waits for no clock.
         let server = tokio::spawn(async move {
             loop {
@@ -84,10 +94,39 @@ async fn only_a_passing_failure_of_an_early_renewal_keeps_the_token() {
         let store = Unsavable(MemoryCredentialStore::default());
         let mut tokens = tokens(Some(3_600), Some(expires_at));
         if signed_in {
-            crate::credentials::save_kimi_tokens(&store.0, &tokens).unwrap();
+            sign_in.save(&store.0, &tokens).unwrap();
         }
-        let renewed = ensure_fresh(&crate::reqwest_client(), &store, &mut tokens, &url).await;
+        let renewed = ensure_fresh(&crate::reqwest_client(), &store, sign_in, &mut tokens).await;
         assert_eq!(renewed.is_ok(), works, "{case}: {renewed:?}");
         server.abort();
     }
+}
+
+// Covers: an empty variable hides the saved sign-in
+// Owner: account tokens
+#[test]
+fn a_blank_variable_leaves_the_saved_sign_in() {
+    struct Blank(MemoryCredentialStore);
+    impl CredentialStore for Blank {
+        fn environment_variable(&self, _: &str) -> Option<String> {
+            Some("  ".into())
+        }
+        fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
+            self.0.get_secret(account)
+        }
+        fn set_secret(&self, account: &str, secret: &str) -> CredentialResult<()> {
+            self.0.set_secret(account, secret)
+        }
+        fn delete_secret(&self, account: &str) -> CredentialResult<bool> {
+            self.0.delete_secret(account)
+        }
+    }
+    let store = Blank(MemoryCredentialStore::default());
+    let sign_in = AccountSignIn::find("kimi-oauth").unwrap();
+    let saved = tokens(None, None);
+    sign_in.save(&store, &saved).unwrap();
+    assert_eq!(
+        sign_in.tokens(&store).unwrap(),
+        Some((AccountTokenSource::Store, saved))
+    );
 }

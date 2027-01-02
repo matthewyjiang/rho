@@ -167,7 +167,7 @@ fn credentials(auth: AuthMode) -> Arc<MemoryCredentialStore> {
         Kind::MetaOAuth { .. } => Some(json!({
             "identity_token": "<identity>", "api_key": token, "api_key_expires_at_unix": i64::MAX
         }).to_string()),
-        Kind::KimiOAuth { .. } | Kind::XaiOAuth { .. } => Some(json!({"access_token": token}).to_string()),
+        Kind::Account(_) | Kind::XaiOAuth { .. } => Some(json!({"access_token": token}).to_string()),
         Kind::OllamaDeviceKey { .. } => {
             OllamaDeviceKey::load_or_create_default(store.as_ref()).unwrap();
             credentials::sign_in_ollama_device(store.as_ref()).unwrap();
@@ -270,6 +270,7 @@ fn cases(name: &str, index: usize) -> Vec<(&'static str, Format, Case)> {
     if let Some(id) = match name {
         "qwen-token-plan" => Some("qwen3-max"),
         "moonshot" => Some("kimi-k2.7"),
+        "kimi-code" => Some("k3.1-pro"),
         "openrouter" => Some("openai/gpt-5.5"),
         _ => None,
     } {

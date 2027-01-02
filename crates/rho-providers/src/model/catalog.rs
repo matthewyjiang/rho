@@ -236,7 +236,7 @@ fn login_method_prompt(auth_kind: ProviderAuthKind) -> &'static str {
         | ProviderAuthKind::GithubCopilotDevice { .. }
         | ProviderAuthKind::XaiOAuth { .. }
         | ProviderAuthKind::BrowserKey { .. }
-        | ProviderAuthKind::KimiOAuth { .. } => "OAuth",
+        | ProviderAuthKind::Account(_) => "OAuth",
         ProviderAuthKind::MetaOAuth { .. } => "Subscription",
     }
 }

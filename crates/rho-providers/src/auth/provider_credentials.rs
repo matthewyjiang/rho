@@ -4,15 +4,15 @@ use rho_sdk::SecretString;
 
 use crate::{
     auth::{
+        account_token::AccountAuthManager,
         github_copilot_token::GitHubCopilotAuthManager,
-        kimi_token::{KimiAuthManager, KimiAuthSource},
         meta_token::MetaAuthManager,
         ollama_device::OllamaDeviceKey,
         xai_token::{XaiAuthManager, XaiAuthSource},
     },
     credentials::{
-        load_codex_tokens, load_kimi_tokens, load_meta_tokens, load_xai_tokens, CodexTokens,
-        CredentialStore, KimiTokens, XaiTokens,
+        load_codex_tokens, load_meta_tokens, load_xai_tokens, CodexTokens, CredentialStore,
+        XaiTokens,
     },
     model::{
         registry::{missing_credential_error, missing_credentials_error},
@@ -115,28 +115,12 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
                         missing_message,
                         self.store.as_ref(),
                     )?),
-                    ProviderAuthKind::KimiOAuth { .. } => {
-                        let env_var = selected
-                            .auth_kind
-                            .env_var()
-                            .expect("Kimi OAuth must declare an environment variable");
-                        let missing = missing_credentials_error("kimi-code");
-                        let (source, tokens) = env_or_stored(
-                            self.store.environment_variable(env_var),
-                            |access_token| KimiTokens {
-                                access_token,
-                                refresh_token: None,
-                                expires_at_unix: None,
-                                scope: String::new(),
-                                token_type: "Bearer".into(),
-                                expires_in: None,
-                            },
-                            || Ok(load_kimi_tokens(self.store.as_ref())?),
-                            missing,
-                            KimiAuthSource::Env,
-                            KimiAuthSource::Store,
-                        )?;
-                        CompatibleAuth::KimiOAuth(KimiAuthManager::from_tokens(
+                    ProviderAuthKind::Account(sign_in) => {
+                        let (source, tokens) = sign_in
+                            .tokens(self.store.as_ref())?
+                            .ok_or_else(|| missing_credential_error(sign_in.missing_message))?;
+                        CompatibleAuth::Account(AccountAuthManager::from_tokens(
+                            sign_in,
                             self.store.clone(),
                             source,
                             tokens,

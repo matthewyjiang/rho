@@ -1,0 +1,280 @@
+//! The tokens of an account someone signed in to, and their renewal.
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use tokio::sync::Mutex;
+
+use crate::{
+    auth::account_login::{self, AccountError},
+    credentials::{
+        load_sign_in, save_refreshed_tokens, save_sign_in, AccountTokens, CredentialResult,
+        CredentialStore,
+    },
+    model::ModelError,
+    provider::{self, ProviderAuthKind},
+};
+
+/// An account that a provider's file describes: where to sign in with a
+/// device code, and where the tokens are renewed and kept.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AccountSignIn {
+    pub(crate) name: &'static str,
+    /// Its auth profile, for `/login`.
+    pub(crate) id: &'static str,
+    pub(crate) env_var: &'static str,
+    /// Where the credential store keeps the tokens.
+    pub(crate) account: &'static str,
+    pub(crate) missing_message: &'static str,
+    pub(crate) client_id: &'static str,
+    pub(crate) device_url: &'static str,
+    pub(crate) token_url: &'static str,
+}
+
+impl AccountSignIn {
+    pub fn find(auth: &str) -> Option<&'static Self> {
+        match provider::resolve_auth_mode(auth)?.1.auth_kind {
+            ProviderAuthKind::Account(sign_in) => Some(sign_in),
+            _ => None,
+        }
+    }
+
+    pub fn account(&self) -> &'static str {
+        self.account
+    }
+
+    /// The token in the environment, else the saved ones.
+    pub fn tokens(
+        &self,
+        store: &dyn CredentialStore,
+    ) -> CredentialResult<Option<(AccountTokenSource, AccountTokens)>> {
+        let env = store.environment_variable(self.env_var);
+        if let Some(access_token) = env.filter(|token| !token.trim().is_empty()) {
+            let tokens = AccountTokens {
+                access_token,
+                refresh_token: None,
+                expires_at_unix: None,
+                scope: String::new(),
+                token_type: "Bearer".into(),
+                expires_in: None,
+            };
+            return Ok(Some((AccountTokenSource::Env, tokens)));
+        }
+        Ok(self
+            .saved_tokens(store)?
+            .map(|tokens| (AccountTokenSource::Store, tokens)))
+    }
+
+    pub(crate) fn saved_tokens(
+        &self,
+        store: &dyn CredentialStore,
+    ) -> CredentialResult<Option<AccountTokens>> {
+        load_sign_in(store, self.account, self.name, self.id)
+    }
+
+    pub fn save(
+        &self,
+        store: &dyn CredentialStore,
+        tokens: &AccountTokens,
+    ) -> CredentialResult<()> {
+        save_sign_in(store, self.account, tokens)
+    }
+
+    /// Saves renewed tokens only if the sign-in they renew is still current.
+    /// A logout or a replacement login wins over a late renewal.
+    pub fn save_renewed(
+        &self,
+        store: &dyn CredentialStore,
+        previous: &AccountTokens,
+        renewed: &AccountTokens,
+    ) -> CredentialResult<()> {
+        save_refreshed_tokens(store, self.account, previous, renewed)
+    }
+
+    /// Trades `refresh_token` for new tokens, and saves nothing.
+    pub async fn renew(
+        &self,
+        client: &reqwest::Client,
+        refresh_token: &str,
+    ) -> Result<AccountTokens, AccountError> {
+        account_login::renew(client, self, refresh_token).await
+    }
+
+    fn missing(&self) -> ModelError {
+        ModelError::MissingCredentials(self.missing_message)
+    }
+}
+
+const MIN_REFRESH_THRESHOLD_SECONDS: i64 = 300;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountTokenSource {
+    Env,
+    Store,
+}
+
+pub struct AccountAuthManager {
+    client: reqwest::Client,
+    sign_in: &'static AccountSignIn,
+    store: Arc<dyn CredentialStore>,
+    source: AccountTokenSource,
+    tokens: Mutex<AccountTokens>,
+}
+
+impl AccountAuthManager {
+    pub(crate) fn from_tokens(
+        sign_in: &'static AccountSignIn,
+        store: Arc<dyn CredentialStore>,
+        source: AccountTokenSource,
+        tokens: AccountTokens,
+    ) -> Self {
+        Self {
+            client: crate::reqwest_client(),
+            sign_in,
+            store,
+            source,
+            tokens: Mutex::new(tokens),
+        }
+    }
+
+    pub(crate) async fn access_token(&self) -> Result<String, ModelError> {
+        let mut tokens = self.tokens.lock().await;
+        if self.source == AccountTokenSource::Store && token_is_expiring(&tokens) {
+            *tokens = self.renew(tokens.clone(), Renew::WhenDue).await?;
+        }
+        Ok(tokens.access_token.clone())
+    }
+
+    async fn renew(
+        &self,
+        mut tokens: AccountTokens,
+        when: Renew,
+    ) -> Result<AccountTokens, ModelError> {
+        let client = self.client.clone();
+        let store = self.store.clone();
+        let sign_in = self.sign_in;
+        super::renewal::run(async move {
+            match when {
+                Renew::WhenDue => {
+                    ensure_fresh(&client, store.as_ref(), sign_in, &mut tokens).await?
+                }
+                Renew::Now => refresh_locked(&client, store.as_ref(), sign_in, &mut tokens).await?,
+            }
+            Ok(tokens)
+        })
+        .await
+    }
+
+    pub(crate) async fn force_refresh(
+        &self,
+        rejected_token: &str,
+    ) -> Result<Option<String>, ModelError> {
+        if self.source == AccountTokenSource::Env {
+            return Ok(None);
+        }
+        let mut tokens = self.tokens.lock().await;
+        if tokens.access_token != rejected_token {
+            return Ok(Some(tokens.access_token.clone()));
+        }
+        *tokens = self.renew(tokens.clone(), Renew::Now).await?;
+        Ok(Some(tokens.access_token.clone()))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Renew {
+    WhenDue,
+    /// The provider refused the token.
+    Now,
+}
+
+/// Renews a token that is past half its life. If the provider
+/// can't for now, the
+/// token stays in use until it expires. Every other failure counts: a sign-in
+/// that is refused or gone, or a renewed one that could not be saved.
+pub(crate) async fn ensure_fresh(
+    client: &reqwest::Client,
+    store: &dyn CredentialStore,
+    sign_in: &'static AccountSignIn,
+    tokens: &mut AccountTokens,
+) -> Result<(), ModelError> {
+    if !token_is_expiring(tokens) {
+        return Ok(());
+    }
+    match refresh_locked(client, store, sign_in, tokens).await {
+        Err(ModelError::InvalidResponse(_) | ModelError::ProviderReported { .. })
+            if tokens
+                .expires_at_unix
+                .is_some_and(|expires| expires > now_unix()) =>
+        {
+            Ok(())
+        }
+        renewed => renewed,
+    }
+}
+
+async fn refresh_locked(
+    client: &reqwest::Client,
+    store: &dyn CredentialStore,
+    sign_in: &'static AccountSignIn,
+    tokens: &mut AccountTokens,
+) -> Result<(), ModelError> {
+    let renewal = super::renewal::Renewal::begin(store, sign_in.account).await?;
+    if let Some(current) = renewal.newer(tokens, sign_in.id)? {
+        *tokens = current;
+        if !token_is_expiring(tokens) {
+            return Ok(());
+        }
+    }
+    let client = client.clone();
+    let previous = tokens.clone();
+    let refreshed = renewal
+        .finish(move |store| {
+            Box::pin(async move {
+                let refresh_token = previous
+                    .refresh_token
+                    .as_deref()
+                    .ok_or_else(|| sign_in.missing())?;
+                let refreshed = sign_in
+                    .renew(&client, refresh_token)
+                    .await
+                    .map_err(|error| match error {
+                        AccountError::Timeout => super::renewal::timed_out(),
+                        AccountError::Unauthorized(_) => sign_in.missing(),
+                        AccountError::Request(_)
+                        | AccountError::Device(_)
+                        | AccountError::InvalidToken(_) => {
+                            ModelError::InvalidResponse(format!("{} {error}", sign_in.name))
+                        }
+                    })?;
+                sign_in.save_renewed(store, &previous, &refreshed)?;
+                Ok(refreshed)
+            })
+        })
+        .await?;
+    *tokens = refreshed;
+    Ok(())
+}
+
+fn token_is_expiring(tokens: &AccountTokens) -> bool {
+    let threshold = tokens
+        .expires_in
+        .and_then(|seconds| i64::try_from(seconds / 2).ok())
+        .unwrap_or_default()
+        .max(MIN_REFRESH_THRESHOLD_SECONDS);
+    tokens
+        .expires_at_unix
+        .is_some_and(|expires| expires <= now_unix() + threshold)
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+#[cfg(test)]
+#[path = "account_token_tests.rs"]
+mod tests;

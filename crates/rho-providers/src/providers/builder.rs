@@ -442,10 +442,7 @@ fn compatible_auth_matches_kind(auth: &CompatibleAuth, kind: ProviderAuthKind) -
                 CompatibleAuth::ApiKey(_),
                 ProviderAuthKind::BrowserKey { .. }
             )
-            | (
-                CompatibleAuth::KimiOAuth(_),
-                ProviderAuthKind::KimiOAuth { .. }
-            )
+            | (CompatibleAuth::Account(_), ProviderAuthKind::Account(_))
             | (
                 CompatibleAuth::MetaOAuth(_),
                 ProviderAuthKind::MetaOAuth { .. }
@@ -591,7 +588,7 @@ fn build_openai_compatible_provider(
         // Chat Completions is the descriptor's declared runtime, so it is also
         // the fallback when the catalog has no row yet (cold cache before the
         // first hydrate) or names an unrecognized package. OpenAiResponses
-        // plus Kimi/Ollama device auth also falls through; custom Responses
+        // plus account and Ollama device auth also falls through; custom Responses
         // hosts only construct on ApiKey or None.
         (_, auth) => Ok(Arc::new(
             OpenAiCompatibleProvider::new(

@@ -500,12 +500,25 @@ fn upstream_row_from_api(
     model: &str,
 ) -> Option<ModelMetadata> {
     let descriptor = crate::provider::provider_descriptor(provider)?;
-    document::cached_row_from_catalog(
+    let mut row = document::cached_row_from_catalog(
         api,
         descriptor.metadata_upstream_for_model(model),
         descriptor.metadata_model(model),
         descriptor.catalog_reasoning,
-    )
+    )?;
+    if let Some(crate::provider::PriceSource { catalog, prefix }) = descriptor.prices {
+        let priced = document::cached_row_from_catalog(
+            api,
+            catalog,
+            &format!("{prefix}{model}"),
+            descriptor.catalog_reasoning,
+        )
+        .unwrap_or_default();
+        row.cost_default = priced.cost_default;
+        row.cost_long_context = priced.cost_long_context;
+        row.long_context_threshold = priced.long_context_threshold;
+    }
+    Some(row)
 }
 
 fn apply_overrides(provider: &str, model: &str, metadata: ModelMetadata) -> ModelMetadata {
@@ -513,6 +526,10 @@ fn apply_overrides(provider: &str, model: &str, metadata: ModelMetadata) -> Mode
     let metadata = apply_provider_capabilities(provider, model, metadata);
     overrides::apply_local_overrides(provider, model, metadata)
 }
+
+/// The most context a model gets while the list that says what the person's
+/// plan allows hasn't been read: 256K, the smallest window any plan gives.
+const UNREAD_PLAN_CONTEXT_WINDOW: u64 = 262_144;
 
 /// Provider-advertised context and reasoning levels take precedence over the
 /// catalog, including its toggle semantics.
@@ -522,15 +539,17 @@ fn apply_provider_capabilities(
     mut metadata: ModelMetadata,
 ) -> ModelMetadata {
     let provider_model = provider_models::cached_provider_model(provider, model);
-    let context_window = provider_model
+    if let Some(listed) = provider_model
         .as_ref()
         .and_then(|model| model.context_window)
-        .or_else(|| {
-            crate::provider::provider_descriptor(provider)
-                .and_then(|descriptor| descriptor.effective_context_fallback(model))
-        });
-    if let Some(context_window) = context_window {
-        metadata.effective_context_window = Some(context_window);
+    {
+        metadata.effective_context_window = Some(listed);
+    } else if crate::provider::provider_descriptor(provider)
+        .is_some_and(|descriptor| descriptor.list_depends_on_plan())
+    {
+        metadata.effective_context_window = metadata
+            .effective_context_window
+            .map(|window| window.min(UNREAD_PLAN_CONTEXT_WINDOW));
     }
     if let Some(provider_model) = provider_model
         .filter(|_| !provider_models::provider_model_capabilities_need_refresh(provider, model))
@@ -664,7 +683,10 @@ async fn fetch_models_dev_document<T: serde::de::DeserializeOwned>(url: &str) ->
 /// v17: custom hosts parse borrowed `catalog` slugs with `ExactAdvertised`
 /// instead of `OffAsNone`. Older rows add Off to models that do not advertise
 /// `none`, so Groq's gpt-oss would keep sending an effort it rejects.
-pub(super) const MODEL_METADATA_CACHE_VERSION: i64 = 17;
+///
+/// v18: `kimi-code` reads its plan's own rows, with prices from `moonshotai`.
+/// Older rows are under the API's ids, so its models would have no levels.
+pub(super) const MODEL_METADATA_CACHE_VERSION: i64 = 18;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CacheFreshness {

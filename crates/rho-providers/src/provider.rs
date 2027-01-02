@@ -15,7 +15,6 @@ pub(crate) const XAI_API_KEY_ACCOUNT: &str = "provider:xai:api-key";
 pub const XAI_TOKENS_ACCOUNT: &str = "provider:xai:tokens";
 pub(crate) const OLLAMA_API_KEY_ACCOUNT: &str = "provider:ollama:api-key";
 pub(crate) const OLLAMA_CLOUD_API_KEY_ACCOUNT: &str = "provider:ollama-cloud:api-key";
-pub const KIMI_TOKENS_ACCOUNT: &str = "provider:kimi-code:tokens";
 pub(crate) const META_API_KEY_ACCOUNT: &str = "provider:meta:api-key";
 pub(crate) const META_MUSE_TOKENS_ACCOUNT: &str = "provider:meta:muse";
 pub(crate) const OPENCODE_GO_API_KEY_ACCOUNT: &str = "provider:opencode-go:api-key";
@@ -28,7 +27,6 @@ pub const KEYLESS_AUTH: &str = "none";
 
 pub(crate) const OLLAMA_API_BASE: &str = "http://127.0.0.1:11434/v1";
 pub(crate) const OLLAMA_CLOUD_API_BASE: &str = "https://ollama.com/v1";
-pub(crate) const KIMI_CODE_API_BASE: &str = "https://api.kimi.com/coding/v1";
 /// Meta Model API OpenAI-compatible base (Chat Completions and `/models`).
 pub(crate) const META_API_BASE: &str = "https://api.meta.ai/v1";
 /// OpenCode Go base (Chat Completions, Responses, Messages, Gemini
@@ -384,12 +382,8 @@ impl ProviderDescriptor {
     /// Provider model discovery remains authoritative. This only bridges model
     /// names when the provider API and metadata catalog use different IDs.
     pub fn metadata_model<'a>(&self, model: &'a str) -> &'a str {
-        match (self.name, model) {
-            ("kimi-code", "k3") => "kimi-k3",
-            _ => self
-                .maker_and_model(model)
-                .map_or(model, |(_, model)| model),
-        }
+        self.maker_and_model(model)
+            .map_or(model, |(_, model)| model)
     }
 
     /// Resolves an aggregator model ID to its models.dev provider.
@@ -404,12 +398,12 @@ impl ProviderDescriptor {
             .flatten()
     }
 
-    /// Returns a safe effective context when account-scoped model metadata is unavailable.
-    pub fn effective_context_fallback(&self, model: &str) -> Option<u64> {
-        match (self.name, model) {
-            ("kimi-code", "k3") => Some(262_144),
-            _ => None,
-        }
+    /// Whether the plan behind a sign-in decides what its models can do, such
+    /// as how much context they take. Only the provider's own list says so.
+    pub(crate) fn list_depends_on_plan(&self) -> bool {
+        self.auth_modes
+            .iter()
+            .any(|mode| matches!(mode.auth_kind, ProviderAuthKind::Account(_)))
     }
 }
 
@@ -419,6 +413,15 @@ pub struct AuthMode {
     pub id: &'static str,
     pub login_label: &'static str,
     pub auth_kind: ProviderAuthKind,
+}
+
+/// Another provider on models.dev whose prices count for a subscription.
+/// A model it doesn't list has no price.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PriceSource {
+    pub(crate) catalog: &'static str,
+    /// Starts each model's id there.
+    pub(crate) prefix: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,6 +438,8 @@ pub struct ProviderDescriptor {
     pub(crate) model_refresh: Option<ProviderModelRefreshKind>,
     pub(crate) model_id_codec: ModelIdCodec,
     pub metadata_upstream: &'static str,
+    /// Where its prices come from, when not from `metadata_upstream`.
+    pub(crate) prices: Option<PriceSource>,
     /// How this host rematches models.dev rows. Built-ins are always [`CatalogLookupMode::Slug`].
     ///
     /// `pub(crate)` so adding the field stays minor-compatible; external

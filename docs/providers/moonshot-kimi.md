@@ -26,14 +26,9 @@ Rho supports Moonshot's OpenAI-compatible Chat Completions API through two expli
 | API base | `https://api.kimi.com/coding/v1` |
 | Model list | Refreshable after authentication |
 
-Both providers send turns to `/chat/completions` and fetch models from `/models`. Their model lists can be updated through `/refresh-models` after authentication. Rho preserves account-specific context limits returned by the model-list API. For Kimi Code, account-specific reasoning choices replace general models.dev reasoning metadata when available.
+Both providers send turns to `/chat/completions` and fetch models from `/models`. Their model lists can be updated through `/refresh-models` after authentication. Rho keeps the context limits that the model-list API returns for your account.
 
-Although Moonshot and Kimi Code share an OpenAI-compatible transport, they use separate reasoning contracts:
-
-- Moonshot Kimi K3 requests use the top-level `reasoning_effort` field.
-- Kimi Code K3 requests use `thinking: { "type": "enabled", "effort": "<level>" }`. Turning reasoning off sends `thinking: { "type": "disabled" }` without an effort.
-
-Rho does not send Anthropic-style adaptive thinking or `output_config.effort` to either provider.
+Both send the reasoning level in the top-level `reasoning_effort` field. The levels you can pick come from [models.dev](https://models.dev).
 
 ## Moonshot API key
 
@@ -72,7 +67,11 @@ Select a model after login:
 /model kimi-code/<model-id>
 ```
 
-For Kimi K3, Rho uses the authenticated `context_length` returned for the current account. If that field is unavailable, Rho uses a conservative 256K effective window while retaining the model's advertised 1M maximum. K3 reasoning choices come from the authenticated model list when available. Enabled requests carry the selected effort in Kimi Code's native `thinking` object. Turning reasoning off sends the native disabled mode, which Kimi documents as routing the request to K2.6.
+How much context a model takes depends on your plan, so Rho reads your model list before a session starts when it has no list from the last day. While it has none, it uses at most 256K.
+
+Reasoning can be turned off only for models that list it, such as K3. By [Kimi's documentation](https://www.kimi.com/code/docs/en/kimi-code/models.html), K2.8 Preview then answers in its place.
+
+Usage counts at the price of the same model on Moonshot's API. A model that isn't sold there has no price.
 
 For automation after a prior login or with `KIMI_ACCESS_TOKEN`:
 

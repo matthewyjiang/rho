@@ -40,8 +40,6 @@ mod google;
 pub(crate) use google::{thinking_policy, ThinkingPolicy};
 #[path = "provider_models/aliases.rs"]
 mod aliases;
-#[path = "provider_models/kimi_capabilities.rs"]
-mod kimi_capabilities;
 #[path = "provider_models/ollama.rs"]
 pub(super) mod ollama;
 #[path = "provider_models/openai_compatible.rs"]
@@ -268,10 +266,14 @@ pub fn cached_provider_models(provider: &str) -> Vec<ProviderModel> {
 const PROVIDER_MODEL_CACHE_VERSION: i64 = 3;
 const PROVIDER_MODEL_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// Whether to read the provider's model list before a session on `model`: it
+/// says something that models.dev can't, and was never read or is a day old.
 pub fn provider_model_capabilities_need_refresh(provider: &str, model: &str) -> bool {
+    if provider::provider_descriptor(provider).is_some_and(|d| d.list_depends_on_plan()) {
+        return !provider_models_are_fresh(provider);
+    }
     let capabilities_are_known = match provider {
-        "kimi-code" => reasoning_capabilities_are_known as fn(&CachedCapabilityRow) -> bool,
-        "ollama" => ollama_capabilities_are_known,
+        "ollama" => ollama_capabilities_are_known as fn(&CachedCapabilityRow) -> bool,
         "anthropic" => anthropic_capabilities_are_known,
         _ => return false,
     };
@@ -337,14 +339,6 @@ fn cached_capability_row(provider: &str, model: &str) -> Option<CachedCapability
 // not refetch forever.
 fn ollama_capabilities_are_known(_row: &CachedCapabilityRow) -> bool {
     true
-}
-
-fn reasoning_capabilities_are_known(row: &CachedCapabilityRow) -> bool {
-    row.reasoning_capabilities_json
-        .as_deref()
-        .and_then(|value| serde_json::from_str::<ReasoningCapabilities>(value).ok())
-        .unwrap_or_default()
-        .is_known()
 }
 
 fn anthropic_capabilities_are_known(row: &CachedCapabilityRow) -> bool {
@@ -809,8 +803,6 @@ struct OpenAiModel {
     /// other gateways does not fail the whole listing.
     #[serde(default)]
     aliases: Option<Vec<String>>,
-    #[serde(flatten)]
-    kimi_reasoning: kimi_capabilities::KimiReasoningMetadata,
 }
 
 impl OpenAiModel {

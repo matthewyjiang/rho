@@ -1,4 +1,19 @@
 use super::*;
+
+fn sign_in(url: &str) -> AccountSignIn {
+    let url = url.to_owned().leak();
+    AccountSignIn {
+        name: "Example",
+        id: "example-account",
+        env_var: "EXAMPLE_ACCESS_TOKEN",
+        account: "provider:example:tokens",
+        missing_message: "missing example",
+        client_id: "example-client",
+        device_url: url,
+        token_url: url,
+    }
+}
+
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -18,7 +33,7 @@ async fn device_authorization_posts_form_client_id_and_parses_response() {
         let request = String::from_utf8_lossy(&request[..read]);
         assert!(request.starts_with("POST /api/oauth/device_authorization HTTP/1.1"));
         assert!(request.contains("application/x-www-form-urlencoded"));
-        assert!(request.contains(&format!("client_id={CLIENT_ID}")));
+        assert!(request.contains("client_id=example-client"));
         let body = r#"{"device_code":"device-secret","user_code":"ABCD-EFGH","verification_uri":"https://auth.kimi.com/device","verification_uri_complete":"https://auth.kimi.com/device?code=secret","expires_in":300,"interval":5}"#;
         let response = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -27,7 +42,7 @@ async fn device_authorization_posts_form_client_id_and_parses_response() {
         stream.write_all(response.as_bytes()).await.unwrap();
     });
 
-    let login = start_with_endpoint(&crate::reqwest_client(), &endpoint)
+    let login = start_with(&crate::reqwest_client(), &sign_in(&endpoint))
         .await
         .unwrap();
     assert_eq!(login.user_code, "ABCD-EFGH");
@@ -47,7 +62,7 @@ async fn refresh_posts_form_and_returns_rotated_tokens() {
         assert!(request.starts_with("POST /api/oauth/token HTTP/1.1"));
         assert!(request.contains("grant_type=refresh_token"));
         assert!(request.contains("refresh_token=old-refresh"));
-        assert!(request.contains(&format!("client_id={CLIENT_ID}")));
+        assert!(request.contains("client_id=example-client"));
         let body = r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600,"scope":"kimi:code","token_type":"Bearer"}"#;
         let response = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -56,10 +71,9 @@ async fn refresh_posts_form_and_returns_rotated_tokens() {
         stream.write_all(response.as_bytes()).await.unwrap();
     });
 
-    let tokens =
-        refresh_kimi_tokens_with_endpoint(&crate::reqwest_client(), "old-refresh", &endpoint)
-            .await
-            .unwrap();
+    let tokens = request_renewal(&crate::reqwest_client(), &sign_in(&endpoint), "old-refresh")
+        .await
+        .unwrap();
     assert_eq!(tokens.access_token, "new-access");
     assert_eq!(tokens.refresh_token.as_deref(), Some("new-refresh"));
     assert_eq!(tokens.scope, "kimi:code");
@@ -98,10 +112,9 @@ async fn refresh_retries_rate_limits_and_accepts_rotated_tokens() {
         }
     });
 
-    let tokens =
-        refresh_kimi_tokens_with_endpoint(&crate::reqwest_client(), "old-refresh", &endpoint)
-            .await
-            .unwrap();
+    let tokens = request_renewal(&crate::reqwest_client(), &sign_in(&endpoint), "old-refresh")
+        .await
+        .unwrap();
 
     assert_eq!(tokens.access_token, "new-access");
     server.await.unwrap();
@@ -109,7 +122,7 @@ async fn refresh_retries_rate_limits_and_accepts_rotated_tokens() {
 
 #[test]
 fn debug_redacts_device_codes_and_complete_uri() {
-    let login = KimiDeviceLogin {
+    let login = DeviceLogin {
         user_code: "user-secret".into(),
         verification_uri: "https://auth.kimi.com/device".into(),
         verification_uri_complete: Some("https://auth.kimi.com/device?secret".into()),

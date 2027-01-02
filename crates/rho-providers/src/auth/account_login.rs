@@ -1,36 +1,37 @@
+//! Signs in to an account with a device code (RFC 8628).
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::{header::ACCEPT, StatusCode};
 use serde::Deserialize;
 use tokio::time::sleep;
 
-use crate::{credentials::KimiTokens, model::TransportError};
+use crate::{credentials::AccountTokens, model::TransportError};
 
-use super::device_code::{
-    poll_device_token, standard_device_poll_step, DeviceCodeResponse, DevicePollHttp,
-    DevicePollOutcome, DevicePollRequest, DevicePollStep, FirstPoll,
+use super::{
+    account_token::AccountSignIn,
+    device_code::{
+        poll_device_token, standard_device_poll_step, DeviceCodeResponse, DevicePollHttp,
+        DevicePollOutcome, DevicePollRequest, DevicePollStep, FirstPoll,
+    },
 };
 
-pub(crate) const CLIENT_ID: &str = "17e5f671-d194-4dfb-9706-5516cb48c098";
-pub(crate) const TOKEN_URL: &str = "https://auth.kimi.com/api/oauth/token";
-const DEVICE_URL: &str = "https://auth.kimi.com/api/oauth/device_authorization";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REFRESH_ATTEMPTS: u32 = 3;
 
 #[derive(Clone)]
-pub struct KimiDeviceLogin {
-    pub user_code: String,
-    pub verification_uri: String,
-    pub verification_uri_complete: Option<String>,
+pub(super) struct DeviceLogin {
+    pub(super) user_code: String,
+    pub(super) verification_uri: String,
+    pub(super) verification_uri_complete: Option<String>,
     device_code: String,
     expires_in: Duration,
     interval: Duration,
 }
 
-impl std::fmt::Debug for KimiDeviceLogin {
+impl std::fmt::Debug for DeviceLogin {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("KimiDeviceLogin")
+        f.debug_struct("DeviceLogin")
             .field("user_code", &"[REDACTED]")
             .field("verification_uri", &self.verification_uri)
             .field("verification_uri_complete", &"[REDACTED]")
@@ -41,21 +42,22 @@ impl std::fmt::Debug for KimiDeviceLogin {
     }
 }
 
+/// Says what went wrong, to go after the account's name.
 #[derive(Debug, thiserror::Error)]
-pub enum KimiOAuthError {
-    #[error("Kimi OAuth request failed: {0}")]
+pub enum AccountError {
+    #[error("OAuth request failed: {0}")]
     Request(#[source] TransportError),
-    #[error("Kimi OAuth credentials were rejected: {0}")]
+    #[error("OAuth credentials were rejected: {0}")]
     Unauthorized(String),
-    #[error("Kimi device login failed: {0}")]
+    #[error("device login failed: {0}")]
     Device(String),
-    #[error("timed out waiting for Kimi device login")]
+    #[error("device login timed out")]
     Timeout,
-    #[error("Kimi OAuth token response was missing or invalid: {0}")]
+    #[error("OAuth token response was missing or invalid: {0}")]
     InvalidToken(&'static str),
 }
 
-impl From<reqwest::Error> for KimiOAuthError {
+impl From<reqwest::Error> for AccountError {
     fn from(error: reqwest::Error) -> Self {
         Self::Request(TransportError::from_reqwest(error))
     }
@@ -72,47 +74,42 @@ struct TokenResponse {
     error_description: Option<String>,
 }
 
-pub async fn start_kimi_device_login() -> Result<KimiDeviceLogin, KimiOAuthError> {
-    start_with_endpoint(&client()?, DEVICE_URL).await
+pub(super) async fn start(sign_in: &AccountSignIn) -> Result<DeviceLogin, AccountError> {
+    start_with(&client()?, sign_in).await
 }
 
-pub async fn complete_kimi_device_login(
-    login: KimiDeviceLogin,
-) -> Result<KimiTokens, KimiOAuthError> {
-    complete_with_endpoint(&client()?, login, TOKEN_URL).await
+pub(super) async fn complete(
+    sign_in: &AccountSignIn,
+    login: DeviceLogin,
+) -> Result<AccountTokens, AccountError> {
+    complete_with(&client()?, sign_in, login).await
 }
 
-pub async fn refresh_kimi_tokens(
+/// Trades `refresh_token` for new tokens, and saves nothing.
+pub(super) async fn renew(
     client: &reqwest::Client,
+    sign_in: &AccountSignIn,
     refresh_token: &str,
-) -> Result<KimiTokens, KimiOAuthError> {
-    refresh_kimi_tokens_at(client, refresh_token, TOKEN_URL).await
-}
-
-pub(super) async fn refresh_kimi_tokens_at(
-    client: &reqwest::Client,
-    refresh_token: &str,
-    endpoint: &str,
-) -> Result<KimiTokens, KimiOAuthError> {
+) -> Result<AccountTokens, AccountError> {
     tokio::time::timeout(
         super::RENEWAL_TIMEOUT,
-        refresh_kimi_tokens_with_endpoint(client, refresh_token, endpoint),
+        request_renewal(client, sign_in, refresh_token),
     )
     .await
-    .map_err(|_| KimiOAuthError::Timeout)?
+    .map_err(|_| AccountError::Timeout)?
 }
 
-async fn refresh_kimi_tokens_with_endpoint(
+async fn request_renewal(
     client: &reqwest::Client,
+    sign_in: &AccountSignIn,
     refresh_token: &str,
-    endpoint: &str,
-) -> Result<KimiTokens, KimiOAuthError> {
+) -> Result<AccountTokens, AccountError> {
     for attempt in 0..MAX_REFRESH_ATTEMPTS {
         let response = client
-            .post(endpoint)
+            .post(sign_in.token_url)
             .header(ACCEPT, "application/json")
             .form(&[
-                ("client_id", CLIENT_ID),
+                ("client_id", sign_in.client_id),
                 ("grant_type", "refresh_token"),
                 ("refresh_token", refresh_token),
             ])
@@ -129,7 +126,7 @@ async fn refresh_kimi_tokens_with_endpoint(
             Err(_) if attempt + 1 < MAX_REFRESH_ATTEMPTS => {
                 sleep(refresh_backoff(attempt)).await;
             }
-            Err(error) => return Err(KimiOAuthError::from(error)),
+            Err(error) => return Err(AccountError::from(error)),
         }
     }
     unreachable!("refresh loop always returns on its final attempt")
@@ -143,34 +140,34 @@ fn refresh_backoff(attempt: u32) -> Duration {
     Duration::from_secs(1_u64 << attempt)
 }
 
-fn client() -> Result<reqwest::Client, KimiOAuthError> {
+fn client() -> Result<reqwest::Client, AccountError> {
     Ok(crate::reqwest_client_builder()
         .timeout(REQUEST_TIMEOUT)
         .user_agent(crate::rho_user_agent())
         .build()?)
 }
 
-async fn start_with_endpoint(
+async fn start_with(
     client: &reqwest::Client,
-    endpoint: &str,
-) -> Result<KimiDeviceLogin, KimiOAuthError> {
+    sign_in: &AccountSignIn,
+) -> Result<DeviceLogin, AccountError> {
     let response = client
-        .post(endpoint)
+        .post(sign_in.device_url)
         .header(ACCEPT, "application/json")
-        .form(&[("client_id", CLIENT_ID)])
+        .form(&[("client_id", sign_in.client_id)])
         .send()
         .await?;
     let status = response.status();
     let body: DeviceCodeResponse = response.json().await?;
     if !status.is_success() {
-        return Err(KimiOAuthError::Device(oauth_error(
+        return Err(AccountError::Device(oauth_error(
             body.error,
             body.error_description,
         )));
     }
     let verification_uri_complete =
         required(body.verification_uri_complete, "verification_uri_complete")?;
-    Ok(KimiDeviceLogin {
+    Ok(DeviceLogin {
         device_code: required(body.device_code, "device_code")?,
         user_code: required(body.user_code, "user_code")?,
         verification_uri: body
@@ -183,13 +180,13 @@ async fn start_with_endpoint(
     })
 }
 
-async fn complete_with_endpoint(
+async fn complete_with(
     client: &reqwest::Client,
-    login: KimiDeviceLogin,
-    endpoint: &str,
-) -> Result<KimiTokens, KimiOAuthError> {
+    sign_in: &AccountSignIn,
+    login: DeviceLogin,
+) -> Result<AccountTokens, AccountError> {
     let form = [
-        ("client_id", CLIENT_ID),
+        ("client_id", sign_in.client_id),
         ("device_code", login.device_code.as_str()),
         ("grant_type", DEVICE_GRANT),
     ];
@@ -197,7 +194,7 @@ async fn complete_with_endpoint(
     match poll_device_token(
         DevicePollRequest {
             client,
-            endpoint,
+            endpoint: sign_in.token_url,
             form: &form,
             extra_headers: &extra_headers,
             expires_in: login.expires_in,
@@ -220,30 +217,33 @@ async fn complete_with_endpoint(
     .await?
     {
         DevicePollOutcome::Tokens(body) => tokens_from_body(StatusCode::OK, body),
-        DevicePollOutcome::Denied { description } => Err(KimiOAuthError::Device(description)),
-        DevicePollOutcome::Timeout => Err(KimiOAuthError::Timeout),
-        DevicePollOutcome::Fatal { error } => Err(KimiOAuthError::Device(error)),
+        DevicePollOutcome::Denied { description } => Err(AccountError::Device(description)),
+        DevicePollOutcome::Timeout => Err(AccountError::Timeout),
+        DevicePollOutcome::Fatal { error } => Err(AccountError::Device(error)),
     }
 }
 
-async fn parse_token(response: reqwest::Response) -> Result<KimiTokens, KimiOAuthError> {
+async fn parse_token(response: reqwest::Response) -> Result<AccountTokens, AccountError> {
     let status = response.status();
     let body: TokenResponse = response.json().await?;
     tokens_from_body(status, body)
 }
 
-fn tokens_from_body(status: StatusCode, body: TokenResponse) -> Result<KimiTokens, KimiOAuthError> {
+fn tokens_from_body(
+    status: StatusCode,
+    body: TokenResponse,
+) -> Result<AccountTokens, AccountError> {
     if status == StatusCode::UNAUTHORIZED
         || status == StatusCode::FORBIDDEN
         || body.error.as_deref() == Some("invalid_grant")
     {
-        return Err(KimiOAuthError::Unauthorized(oauth_error(
+        return Err(AccountError::Unauthorized(oauth_error(
             body.error,
             body.error_description,
         )));
     }
     if !status.is_success() {
-        return Err(KimiOAuthError::Device(oauth_error(
+        return Err(AccountError::Device(oauth_error(
             body.error,
             body.error_description,
         )));
@@ -251,8 +251,8 @@ fn tokens_from_body(status: StatusCode, body: TokenResponse) -> Result<KimiToken
     let expires_in = body
         .expires_in
         .filter(|value| *value > 0)
-        .ok_or(KimiOAuthError::InvalidToken("expires_in"))?;
-    Ok(KimiTokens {
+        .ok_or(AccountError::InvalidToken("expires_in"))?;
+    Ok(AccountTokens {
         access_token: required(body.access_token, "access_token")?,
         refresh_token: Some(required(body.refresh_token, "refresh_token")?),
         expires_at_unix: Some(now_unix() + expires_in as i64),
@@ -262,10 +262,10 @@ fn tokens_from_body(status: StatusCode, body: TokenResponse) -> Result<KimiToken
     })
 }
 
-fn required(value: Option<String>, field: &'static str) -> Result<String, KimiOAuthError> {
+fn required(value: Option<String>, field: &'static str) -> Result<String, AccountError> {
     value
         .filter(|value| !value.is_empty())
-        .ok_or(KimiOAuthError::InvalidToken(field))
+        .ok_or(AccountError::InvalidToken(field))
 }
 
 fn oauth_error(error: Option<String>, description: Option<String>) -> String {
@@ -282,5 +282,5 @@ fn now_unix() -> i64 {
 }
 
 #[cfg(test)]
-#[path = "kimi_oauth_tests.rs"]
+#[path = "account_login_tests.rs"]
 mod tests;
