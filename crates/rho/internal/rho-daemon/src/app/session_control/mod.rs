@@ -371,15 +371,6 @@ impl SessionControl {
             }
             CheckedCall::Done { at, by } => {
                 let reached = self.reached(&at.target)?;
-                if !reached
-                    .names(rho_protocol::DaemonFeature::AgentDone)
-                    .await?
-                {
-                    return Err(ControlError::Invalid(format!(
-                        "update Rho on the machine running {} to mark it done",
-                        at.shown()
-                    )));
-                }
                 let params = rho_protocol::SessionMarkParams::new(
                     at.session.clone(),
                     Some(rho_protocol::NewSessionMark::DoneBy { by }),

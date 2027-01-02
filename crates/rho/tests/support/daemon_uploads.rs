@@ -3,9 +3,9 @@ use super::sessions::{answer, blue, first_request, is_state, settled_job, Follow
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionDelete, SessionPrompt, SessionSteerQueried, UploadBegin},
-    Client, ContentBlock, DaemonFeature, DeleteWork, ErrorCode, JobState, PromptAuthor,
-    SessionDeleteParams, SessionEvent, SessionPromptParams, SessionSteerParams, SessionSteerQuery,
-    TurnId, UploadBeginParams, UploadFile, UploadSource,
+    Client, ContentBlock, DeleteWork, ErrorCode, JobState, PromptAuthor, SessionDeleteParams,
+    SessionEvent, SessionPromptParams, SessionSteerParams, SessionSteerQuery, TurnId,
+    UploadBeginParams, UploadFile, UploadSource,
 };
 use sha2::{Digest, Sha256};
 use std::{fs, future::pending, io::Cursor, path::Path};
@@ -65,9 +65,6 @@ async fn a_pipe_frontend_sends_only_session_links() {
 }
 
 async fn deliver(sandbox: &Sandbox, client: &Client) {
-    assert!(client
-        .daemon_features()
-        .contains(&DaemonFeature::SessionUploads));
     let session = sandbox.new_session(client).await;
     let (mut live, _) = Follower::attach(sandbox, &session, Vec::new(), None).await;
     let mut bytes = vec![0xa7; 16 * 1024 * 1024 + 1];
@@ -227,9 +224,6 @@ async fn unavailable_storage_refuses_even_a_direct_upload() {
     fs::write(sandbox.isolated.rho_home().join("uploads"), []).unwrap();
     let client = sandbox.start_daemon("fixed").await;
     let session = sandbox.new_session(&client).await;
-    assert!(!client
-        .daemon_features()
-        .contains(&DaemonFeature::SessionUploads));
     let error = client
         .request::<UploadBegin>(&UploadBeginParams {
             session,

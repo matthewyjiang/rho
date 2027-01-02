@@ -117,7 +117,6 @@ async fn a_connected_client_pairs_a_device_with_a_one_time_code() {
     let sandbox = Sandbox::new();
     let client = sandbox.start_daemon("fixed").await;
     let store = FileCredentialStore::with_rho_home(sandbox.isolated.rho_home()).unwrap();
-    assert!(client.daemon_features().contains(&DaemonFeature::Devices));
     let bridge_url = "wss://devbox.example.com/rho/ws";
     install_bridge_record(&sandbox, bridge_url, "127.0.0.1:8766");
     record_bridge(&sandbox, "file", "127.0.0.1:8766");

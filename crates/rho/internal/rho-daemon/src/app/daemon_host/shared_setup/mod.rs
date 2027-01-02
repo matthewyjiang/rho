@@ -25,7 +25,7 @@ mod undo_tests;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex as StdMutex},
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -57,9 +57,6 @@ pub(in crate::app) struct SharedStore {
     /// Orders every step below, and holds what each linked machine told of
     /// itself.
     lock: Mutex<BTreeMap<DaemonId, incoming::Told>>,
-    /// The machine of each connection to one whose rho can't share
-    /// ([`Self::outdated`]).
-    outdated: StdMutex<Vec<DaemonId>>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -170,14 +167,12 @@ impl State {
             .ok_or_else(conflict)
     }
 
-    /// What a person sees of this, with config.toml as it was `read`, what
-    /// each linked machine `told` of itself, and those connected whose rho
-    /// is `outdated`.
+    /// What a person sees of this, with config.toml as it was `read`, and
+    /// what each linked machine `told` of itself.
     fn view(
         &self,
         read: &Result<Snapshot, ReadError>,
         told: &BTreeMap<DaemonId, incoming::Told>,
-        mut outdated: BTreeSet<DaemonId>,
     ) -> SharedSetup {
         let mut view = SharedSetup::new(self.active.as_ref().map(|a| a.writer.clone()), Vec::new());
         view.settings = match read {
@@ -206,10 +201,6 @@ impl State {
             .filter(|(_, told)| told.said_no())
             .map(|(id, _)| id.clone())
             .collect();
-        // One that shared before it went back to an older rho still does, by
-        // its own state, and only as one that shares can it be stopped.
-        outdated.retain(|id| !self.peers.contains_key(id) && !view.not_syncing.contains(id));
-        view.needs_update = outdated.into_iter().collect();
         view
     }
 
@@ -258,7 +249,6 @@ impl SharedStore {
             config,
             incarnation: Uuid::new_v4(),
             lock: Mutex::default(),
-            outdated: StdMutex::default(),
             linked: incoming::linked,
             authorize: incoming::authorize,
             #[cfg(test)]
@@ -346,7 +336,7 @@ impl SharedStore {
                 break;
             }
         }
-        Ok(state.view(&read, &told, self.outdated_now()))
+        Ok(state.view(&read, &told))
     }
 
     pub(super) async fn start(&self) -> Result<SharedSetup, RpcError> {
@@ -363,7 +353,7 @@ impl SharedStore {
             });
             self.save(&state)?;
         }
-        Ok(state.view(&Ok(snapshot), &told, self.outdated_now()))
+        Ok(state.view(&Ok(snapshot), &told))
     }
 
     pub(super) async fn stop(

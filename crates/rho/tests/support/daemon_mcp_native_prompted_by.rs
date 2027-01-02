@@ -5,7 +5,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionAnswerQuestionByAgent, SessionSteer},
-    Client, DaemonFeature, InputAnswer, InputRequestId, JobState, PromptedBy, QuestionAnswer,
+    Client, InputAnswer, InputRequestId, JobState, PromptedBy, QuestionAnswer,
     SessionAnswerQuestionByAgentParams, SessionId, SessionSteerParams,
 };
 use serde_json::{json, Value};
@@ -96,9 +96,6 @@ async fn a_job_says_who_prompted_its_turn_across_a_restart() {
     let (person, agent) = (Some(PromptedBy::Person), Some(PromptedBy::Agent));
     assert_eq!(
         (
-            client
-                .daemon_features()
-                .contains(&DaemonFeature::PromptedBy),
             before_any,
             (lead_prompted, lead_woken),
             (child_running, child_by_person, child_by_outsider),
@@ -107,7 +104,6 @@ async fn a_job_says_who_prompted_its_turn_across_a_restart() {
             (continued.state, continued.prompted_by),
         ),
         (
-            true,
             None,
             (person, agent),
             (agent, person, agent),

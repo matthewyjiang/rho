@@ -26,8 +26,8 @@ use std::{future::Future, path::Path, time::Duration};
 
 use rho_protocol::{
     methods::{JobList, Method},
-    ClientEnvironment, ClientError, DaemonFeature, DaemonId, DaemonIdentity, FrameError,
-    JobListParams, JobState, JobSummary, SessionAddress, SessionId,
+    ClientEnvironment, ClientError, DaemonId, DaemonIdentity, FrameError, JobListParams, JobState,
+    JobSummary, SessionAddress, SessionId,
 };
 
 use super::{
@@ -161,14 +161,6 @@ impl Reached<'_> {
             machine: machine.clone(),
             link,
             reach,
-        })
-    }
-
-    /// Whether the daemon reached names `feature`.
-    pub(super) async fn names(&self, feature: DaemonFeature) -> Result<bool, ControlError> {
-        Ok(match self {
-            Self::Local(daemon) => daemon.link().await?.names(feature),
-            Self::Peer { link, .. } => link.client.daemon_features().contains(&feature),
         })
     }
 

@@ -19,7 +19,7 @@ use std::{sync::Arc, time::Duration};
 
 use rho_protocol::{
     methods::{MeshSharedExchange, SharedExchange, SharedWriter, MESH_SHARED_EXCHANGE},
-    Caller, Client, ClientError, DaemonFeature, DaemonIdentity, ErrorCode, RpcError,
+    Caller, Client, ClientError, DaemonIdentity, ErrorCode, RpcError,
 };
 
 use tokio::time::Instant;
@@ -51,24 +51,13 @@ const MAX_RETRY: Duration = Duration::from_secs(60);
 // own shutdown ends: the next brings the rest.
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Exchanges what `shared` holds with each connected machine whose rho
-/// shares settings, and lists the others while they are connected.
+/// Exchanges what `shared` holds with each connected machine.
 pub(super) fn exchange(shared: Arc<SharedStore>) -> Exchange {
     Arc::new(move |over| {
         let shared = Arc::clone(&shared);
         Box::pin(async move {
             shared.connected(&over.machine.id).await;
-            if over
-                .client
-                .daemon_features()
-                .contains(&DaemonFeature::SharedSetup)
-            {
-                keep_exchanging(&shared, over).await;
-            } else {
-                let _listed = shared.outdated(&over.machine.id);
-                // Dropped with the connection.
-                std::future::pending::<()>().await;
-            }
+            keep_exchanging(&shared, over).await;
         })
     })
 }

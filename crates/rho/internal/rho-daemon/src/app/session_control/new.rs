@@ -9,17 +9,13 @@
 //! this machine's session list folds it under its starter while that
 //! machine sleeps. A caller with no session, an outside agent holding an
 //! MCP server token, starts it as this machine, via the token
-//! ([`SessionNewParams::started_by_machine`]), once that machine's rho takes
-//! such a starter, and this machine records it as a remote child of the
-//! token's holder. Its machine resolves its workspace and holds it to what
+//! ([`SessionNewParams::started_by_machine`]), and this machine records it
+//! as a remote child of the token's holder. Its machine resolves its workspace and holds it to what
 //! this machine may do there.
 
-use std::collections::BTreeSet;
-
 use rho_protocol::{
-    methods::{ModelListMethod, SessionConfigure, SessionNew},
-    ClientError, DaemonFeature, DaemonId, DaemonIdentity, ErrorCode, MachineStarter,
-    ModelListParams, ModelRef, SessionAddress, SessionChange, SessionConfigureParams,
+    methods::{ModelListMethod, SessionNew},
+    ClientError, DaemonId, ErrorCode, MachineStarter, ModelListParams, ModelRef, SessionAddress,
     SessionNewParams, SessionSetup, SetupModel,
 };
 
@@ -37,7 +33,6 @@ use crate::app::mesh::{
 use rho_other_agents::{
     agent_runtime::AgentRuntime, grant_limits::ModeCap, permission::PermissionMode,
 };
-use rho_sessions::agent::session_agent_runtime;
 use rho_sessions::app::{session_options::OfferedModels, unix_ms};
 use rho_sessions::caller_context::Scope;
 
@@ -93,22 +88,11 @@ impl SessionControl {
         }
         let admitted = self.admit(caller, &target, None).await?;
         let reached = self.reached(&target)?;
-        for (feature, opens) in needed(&params) {
-            requires(&reached, feature, &opens).await?;
-        }
         let started_by = self.started_by(caller, &reached)?;
         let environment = reached.environment_for(caller);
-        // A daemon that opens a session on its setup's model opens it on
-        // the one named, so it opens even on a machine with no
-        // conversation model set up; an earlier daemon's session switches
-        // to it once open. A linked machine's daemon is later than that.
-        let setup_models = match &reached {
-            Reached::Local(daemon) => daemon.link().await?.applies_setup_models(),
-            Reached::Peer { .. } => true,
-        };
-        let (model, switch_to) = match (&params.model, setup_models) {
-            (None, _) => (None, None),
-            (Some(wanted), true) => {
+        let model = match &params.model {
+            None => None,
+            Some(wanted) => {
                 let listed = reached
                     .read::<ModelListMethod>(&ModelListParams {
                         environment: environment.clone(),
@@ -127,9 +111,8 @@ impl SessionControl {
                             .ok_or(refused)
                     },
                 )?;
-                (Some(SetupModel::new(model)), None)
+                Some(SetupModel::new(model))
             }
-            (Some(wanted), false) => (None, Some(wanted)),
         };
         let folder = workspace.ready().await?;
         let workspace = folder.path().to_path_buf();
@@ -199,19 +182,6 @@ impl SessionControl {
         // asked to keep out of.
         rho_sessions::worktree::require(params.worktree.wanted(), opened.worktree.as_ref())
             .map_err(|error| ControlError::Invalid(error.to_string()))?;
-        if let Some(wanted) = switch_to {
-            let model = choose_model(&OfferedModels::new(&opened.options.model), wanted)?;
-            reached
-                .request::<SessionConfigure>(&SessionConfigureParams {
-                    session: opened.session.clone(),
-                    change: SessionChange::Model {
-                        model,
-                        auth: None,
-                        setup: true,
-                    },
-                })
-                .await?;
-        }
         let at = Routed {
             target: reached.target(),
             session: opened.session,
@@ -240,15 +210,7 @@ impl SessionControl {
     ) -> Result<Option<PeerStarter>, ControlError> {
         match (reached.sender(caller), reached) {
             (Sender::There(address), _) => Ok(Some(PeerStarter::Session(address))),
-            (
-                Sender::Machine { holder },
-                Reached::Peer {
-                    machine,
-                    link,
-                    reach,
-                },
-            ) => {
-                takes_machine_starters(machine, link.client.daemon_features())?;
+            (Sender::Machine { holder }, Reached::Peer { reach, .. }) => {
                 Ok(Some(PeerStarter::Machine {
                     this: reach.this.identity().id,
                     holder,
@@ -328,81 +290,6 @@ fn name_choice(error: &mut ControlError, mode: PermissionMode) {
             mode.as_str()
         );
     }
-}
-
-/// The agent `params` name to run on Claude Code, when it is no runtime's
-/// own: one of rho's, or one the daemon refuses by its definition.
-/// The other runtimes run only their own agent, however new the daemon,
-/// which refuses any other itself.
-fn rhos_agent_on_claude_code(params: &NewParams) -> Option<&str> {
-    match params.runtime? {
-        AgentRuntime::ClaudeCli => params
-            .agent
-            .as_deref()
-            .filter(|agent| session_agent_runtime(agent).is_none()),
-        AgentRuntime::Rho
-        | AgentRuntime::Antigravity
-        | AgentRuntime::Devin
-        | AgentRuntime::Kiro => None,
-    }
-}
-
-/// What a daemon must name to open the session `params` asks for, each with
-/// what it does for it: an earlier one would ignore or misread the choice.
-fn needed(params: &NewParams) -> Vec<(DaemonFeature, String)> {
-    let mut needed = Vec::new();
-    if !params.options.is_empty() {
-        let opens = "open a session with runtime options";
-        needed.push((DaemonFeature::RuntimeOptions, opens.to_owned()));
-    }
-    if !params.worktree.repos().is_empty() {
-        let opens = "add a worktree of the repositories a folder holds";
-        needed.push((DaemonFeature::RepoWorktrees, opens.to_owned()));
-    }
-    if let Some(agent) = rhos_agent_on_claude_code(params) {
-        let opens = format!("run agent {agent:?} on Claude Code");
-        needed.push((DaemonFeature::AgentRuntimes, opens));
-    }
-    needed
-}
-
-/// Refuses what `opens` says unless `reached`'s daemon names `feature`: an
-/// earlier one would refuse it in other words, or open the session without
-/// it.
-pub(super) async fn requires(
-    reached: &Reached<'_>,
-    feature: DaemonFeature,
-    opens: &str,
-) -> Result<(), ControlError> {
-    if reached.names(feature).await? {
-        return Ok(());
-    }
-    let machine = match reached {
-        Reached::Local(_) => "this machine",
-        Reached::Peer { machine, .. } => machine.name.as_str(),
-    };
-    Err(update_first(machine, opens))
-}
-
-/// The refusal of what `opens` says, which the rho on `machine` predates.
-pub(super) fn update_first(machine: &str, opens: &str) -> ControlError {
-    ControlError::Invalid(format!("update rho on {machine} to {opens}"))
-}
-
-/// Refuses a session this machine itself starts on `machine`, whose daemon
-/// named `features` in its hello, unless its rho takes such a starter: an
-/// earlier one would open the session as started by nobody.
-fn takes_machine_starters(
-    machine: &DaemonIdentity,
-    features: &BTreeSet<DaemonFeature>,
-) -> Result<(), ControlError> {
-    if features.contains(&DaemonFeature::MachineStarter) {
-        return Ok(());
-    }
-    Err(update_first(
-        &machine.name,
-        "start sessions there from outside a session",
-    ))
 }
 
 /// The model `wanted` names among `offered`, the models the session's

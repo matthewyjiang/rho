@@ -318,9 +318,9 @@ pub struct SharedSetup {
     pub machines: Vec<SharedMachine>,
     /// Peers that said they do not share since connecting.
     pub not_syncing: Vec<DaemonId>,
-    /// Peers connected now whose rho can't share. One in `machines` stays
-    /// only there, so no peer is in two of the lists; one in none of them is
-    /// unknown.
+    /// Always empty, as every peer can share.
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove this field.
     pub needs_update: Vec<DaemonId>,
     pub can_undo: bool,
     /// What [`SharedStopParams::undo`] would do now. Present, with nothing

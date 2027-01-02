@@ -4,8 +4,7 @@ use flate2::{write::GzEncoder, Compression};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{GuestCreate, GuestInstall, GuestRevoke, GuestStatus},
-    DaemonFeature, ErrorCode, GuestAccess, GuestCreateParams, GuestInstallParams,
-    GuestRevokeParams,
+    ErrorCode, GuestAccess, GuestCreateParams, GuestInstallParams, GuestRevokeParams,
 };
 use serde_json::{json, Value};
 use std::{fs, io::Write, net::TcpListener, path::Path};
@@ -114,9 +113,6 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
     )
     .unwrap();
     let owner = sandbox.spawn_daemon(rho(), &UNLOAD_SOON).await.1;
-    for feature in [DaemonFeature::GuestHost, DaemonFeature::GuestPackInstall] {
-        assert!(owner.daemon_features().contains(&feature), "{feature:?}");
-    }
     let status = owner
         .request::<GuestStatus>(&Default::default())
         .await
