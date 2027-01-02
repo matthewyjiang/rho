@@ -204,7 +204,6 @@ fn login_method_prompt(auth_kind: ProviderAuthKind) -> &'static str {
         | ProviderAuthKind::XaiOAuth { .. }
         | ProviderAuthKind::BrowserKey { .. }
         | ProviderAuthKind::Account(_) => "OAuth",
-        ProviderAuthKind::MetaOAuth { .. } => "Subscription",
     }
 }
 

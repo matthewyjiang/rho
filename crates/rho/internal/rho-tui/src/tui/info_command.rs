@@ -3,6 +3,7 @@ use std::{borrow::Cow, path::PathBuf};
 use ratatui::text::Line;
 use rho_protocol::{SessionCapability, TokenUsage};
 use rho_providers::model::{ContextUsage, ContextUsageSource, ModelMetadata};
+use rho_providers::provider::resolve_auth_mode;
 
 use super::{
     command_block::CommandBlock,
@@ -48,11 +49,9 @@ impl BillingInfo {
     }
 
     fn from_provider_auth(provider: &str, auth: &str) -> Self {
-        if provider == "openai-codex"
-            || auth == "codex"
-            || auth == "xai-oauth"
-            || auth == "meta-muse"
-        {
+        let on_plan =
+            resolve_auth_mode(auth).is_some_and(|(_, mode)| mode.auth_kind.is_subscription());
+        if on_plan || provider == "openai-codex" {
             Self::Subscription
         } else {
             Self::Metered

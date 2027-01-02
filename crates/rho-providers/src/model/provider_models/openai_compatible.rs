@@ -1,10 +1,9 @@
 use reqwest::{StatusCode, Url};
 
 use crate::{
-    auth::meta_oauth::API_KEY_MINT_URL,
-    auth::meta_token::{ensure_fresh, env_api_key, refresh_locked},
-    credentials::{load_meta_tokens, CredentialStore},
-    model::{models_dev, registry::missing_credentials_error, ModelError, ReasoningCapabilities},
+    auth::account_token::renew_refused,
+    credentials::CredentialStore,
+    model::{models_dev, ModelError, ReasoningCapabilities},
     provider::{self, ProviderAuthKind, ProviderModelRefreshKind},
     provider_backend::http_error,
 };
@@ -62,51 +61,6 @@ pub(super) async fn fetch(
     api_base: &Url,
     store: &dyn CredentialStore,
 ) -> Result<Vec<ProviderModelRecord>, ModelError> {
-    let muse_env_key = match auth.auth_kind {
-        ProviderAuthKind::MetaOAuth { env_var, .. } => env_api_key(store, env_var),
-        _ => None,
-    };
-    fetch_with_mint(
-        descriptor,
-        auth,
-        api_base,
-        store,
-        API_KEY_MINT_URL,
-        muse_env_key,
-    )
-    .await
-}
-
-/// [`fetch`] minus models that models.dev prices at $0 for input and output.
-///
-/// See [`ProviderModelRefreshKind::OpenAiCompatiblePaid`]. A model without a
-/// catalog row (cold cache, offline, or newer than models.dev) stays listed.
-pub(super) async fn fetch_paid(
-    descriptor: &provider::ProviderDescriptor,
-    auth: provider::AuthMode,
-    api_base: &Url,
-    store: &dyn CredentialStore,
-) -> Result<Vec<ProviderModelRecord>, ModelError> {
-    let mut models = fetch(descriptor, auth, api_base, store).await?;
-    models_dev::ensure_models_dev_catalog().await;
-    models.retain(|ProviderModelRecord { model, .. }| {
-        !models_dev::cached_model_metadata(descriptor.name, &model.model)
-            .and_then(|metadata| metadata.cost_default)
-            .is_some_and(|cost| {
-                cost.input_micros_per_m == Some(0) && cost.output_micros_per_m == Some(0)
-            })
-    });
-    Ok(models)
-}
-
-async fn fetch_with_mint(
-    descriptor: &provider::ProviderDescriptor,
-    auth: provider::AuthMode,
-    api_base: &Url,
-    store: &dyn CredentialStore,
-    mint_url: &str,
-    muse_env_key: Option<String>,
-) -> Result<Vec<ProviderModelRecord>, ModelError> {
     let client = descriptor
         .endpoint_client(super::provider_models_client_builder(), Some(api_base))?
         .build()?;
@@ -115,21 +69,28 @@ async fn fetch_with_mint(
         api_base.as_str().trim_end_matches('/')
     ))
     .map_err(|error| ModelError::InvalidResponse(format!("invalid models URL: {error}")))?;
-    let response = if matches!(auth.auth_kind, ProviderAuthKind::MetaOAuth { .. }) {
-        meta_models_response(&client, models_url, store, muse_env_key, mint_url).await?
-    } else {
-        let auth = super::request_auth::load(auth, store, &client).await?;
-        let request = super::request_auth::authorize_get(&client, models_url.clone(), &auth)?;
-        let mut response = request.send().await?;
-        if let (ModelRequestAuth::Command(command, issued), StatusCode::UNAUTHORIZED) =
-            (&auth, response.status())
-        {
-            let fresh = ModelRequestAuth::Command(command.clone(), command.refresh(issued).await?);
-            let request = super::request_auth::authorize_get(&client, models_url, &fresh)?;
+    let request_auth = super::request_auth::load(auth, store, &client).await?;
+    let request = super::request_auth::authorize_get(&client, models_url.clone(), &request_auth)?;
+    let mut response = request.send().await?;
+    if response.status() == StatusCode::UNAUTHORIZED {
+        let renewed = match (&request_auth, auth.auth_kind) {
+            (ModelRequestAuth::Command(command, issued), _) => Some(ModelRequestAuth::Command(
+                command.clone(),
+                command.refresh(issued).await?,
+            )),
+            (ModelRequestAuth::Bearer(token), ProviderAuthKind::Account(sign_in)) => {
+                renew_refused(&client, store, sign_in, token)
+                    .await?
+                    .map(ModelRequestAuth::Bearer)
+            }
+            _ => None,
+        };
+        if let Some(renewed) = renewed {
+            let request = super::request_auth::authorize_get(&client, models_url, &renewed)?;
             response = request.send().await?;
         }
-        http_error::error_for_status(response).await?
-    };
+    }
+    let response = http_error::error_for_status(response).await?;
     let response: OpenAiModelsResponse = response.json().await.map_err(|error| {
         ModelError::InvalidResponse(format!(
             "invalid OpenAI-compatible models response: {error}"
@@ -172,40 +133,26 @@ async fn fetch_with_mint(
     Ok(models)
 }
 
-/// GET `/models` for Muse.
+/// [`fetch`] minus models that models.dev prices at $0 for input and output.
 ///
-/// A static env key is sent once. A stored session remints when the key is near
-/// expiry, and once more after HTTP 401. The assumed 24 hour lifetime is not
-/// authoritative; the 401 is.
-async fn meta_models_response(
-    client: &reqwest::Client,
-    models_url: Url,
+/// See [`ProviderModelRefreshKind::OpenAiCompatiblePaid`]. A model without a
+/// catalog row (cold cache, offline, or newer than models.dev) stays listed.
+pub(super) async fn fetch_paid(
+    descriptor: &provider::ProviderDescriptor,
+    auth: provider::AuthMode,
+    api_base: &Url,
     store: &dyn CredentialStore,
-    env_key: Option<String>,
-    mint_url: &str,
-) -> Result<reqwest::Response, ModelError> {
-    if let Some(key) = env_key.filter(|key| !key.trim().is_empty()) {
-        let response = client.get(models_url).bearer_auth(key).send().await?;
-        return http_error::error_for_status(response).await;
-    }
-    let mut tokens =
-        load_meta_tokens(store)?.ok_or_else(|| missing_credentials_error("meta-muse"))?;
-    ensure_fresh(client, store, &mut tokens, mint_url).await?;
-    let response = client
-        .get(models_url.clone())
-        .bearer_auth(&tokens.api_key)
-        .send()
-        .await?;
-    if response.status() != StatusCode::UNAUTHORIZED {
-        return http_error::error_for_status(response).await;
-    }
-    refresh_locked(client, store, &mut tokens, mint_url).await?;
-    let response = client
-        .get(models_url)
-        .bearer_auth(&tokens.api_key)
-        .send()
-        .await?;
-    http_error::error_for_status(response).await
+) -> Result<Vec<ProviderModelRecord>, ModelError> {
+    let mut models = fetch(descriptor, auth, api_base, store).await?;
+    models_dev::ensure_models_dev_catalog().await;
+    models.retain(|ProviderModelRecord { model, .. }| {
+        !models_dev::cached_model_metadata(descriptor.name, &model.model)
+            .and_then(|metadata| metadata.cost_default)
+            .is_some_and(|cost| {
+                cost.input_micros_per_m == Some(0) && cost.output_micros_per_m == Some(0)
+            })
+    });
+    Ok(models)
 }
 
 #[cfg(test)]

@@ -70,9 +70,11 @@ async fn a_refused_sign_in_is_renewed_once_if_it_can_be() {
             env_var: "EXAMPLE_ACCESS_TOKEN",
             account: "provider:example:tokens",
             missing_message: "missing example",
+            expired_message: "expired example",
             client_id: "example-client",
             device_url: "",
             token_url: format!("{address}/token").leak(),
+            key: None,
         }));
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let log = seen.clone();

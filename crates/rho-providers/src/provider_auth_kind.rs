@@ -38,13 +38,6 @@ pub enum ProviderAuthKind {
     },
     /// An account that a provider's file describes.
     Account(&'static AccountSignIn),
-    /// Muse Code subscription. The device flow returns an identity token;
-    /// inference uses a short-lived Model API key minted from that token.
-    MetaOAuth {
-        env_var: &'static str,
-        account: &'static str,
-        missing_message: &'static str,
-    },
     OllamaDeviceKey {
         missing_message: &'static str,
     },
@@ -85,10 +78,25 @@ impl ProviderAuthKind {
             | Self::XaiOAuth { .. }
             | Self::BrowserKey { .. }
             | Self::Account(_)
-            | Self::MetaOAuth { .. }
             | Self::OllamaDeviceKey { .. } => AuthStanding::SignedIn,
             Self::ApiKey { .. } => AuthStanding::ApiKey,
             Self::None | Self::AwsCli { .. } | Self::Command { .. } => AuthStanding::Unproven,
+        }
+    }
+
+    /// Whether requests count against a plan instead of being billed each.
+    pub fn is_subscription(self) -> bool {
+        match self {
+            Self::CodexOAuth { .. }
+            | Self::GithubCopilotDevice { .. }
+            | Self::XaiOAuth { .. }
+            | Self::Account(_) => true,
+            Self::None
+            | Self::ApiKey { .. }
+            | Self::BrowserKey { .. }
+            | Self::OllamaDeviceKey { .. }
+            | Self::AwsCli { .. }
+            | Self::Command { .. } => false,
         }
     }
 
@@ -102,8 +110,7 @@ impl ProviderAuthKind {
             | Self::CodexOAuth { env_var, .. }
             | Self::GithubCopilotDevice { env_var, .. }
             | Self::XaiOAuth { env_var, .. }
-            | Self::BrowserKey { env_var, .. }
-            | Self::MetaOAuth { env_var, .. } => Some(env_var),
+            | Self::BrowserKey { env_var, .. } => Some(env_var),
             Self::Account(sign_in) => Some(sign_in.env_var),
         }
     }
@@ -118,8 +125,7 @@ impl ProviderAuthKind {
             | Self::CodexOAuth { account, .. }
             | Self::GithubCopilotDevice { account, .. }
             | Self::XaiOAuth { account, .. }
-            | Self::BrowserKey { account, .. }
-            | Self::MetaOAuth { account, .. } => Some(account),
+            | Self::BrowserKey { account, .. } => Some(account),
             Self::Account(sign_in) => Some(sign_in.account),
         }
     }
@@ -145,9 +151,6 @@ impl ProviderAuthKind {
                 missing_message, ..
             }
             | Self::BrowserKey {
-                missing_message, ..
-            }
-            | Self::MetaOAuth {
                 missing_message, ..
             }
             | Self::OllamaDeviceKey {

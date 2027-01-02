@@ -143,10 +143,23 @@ Account sign-in where the user enters a short device code on a web page.
 | Field | Takes | What it is |
 | --- | --- | --- |
 | `id` | text | Identifier used by `/login` and saved credentials; don't change it later. |
-| `env` | text | Environment variable Rho can read an access token from instead. |
+| `env` | text | Environment variable Rho can read an access token from instead (or an API key when `key` is set). |
 | `client_id` | text | OAuth client ID issued by the provider. |
 | `device` | text | URL that starts sign-in and issues the short code. |
 | `token` | text | URL that issues and refreshes access tokens. |
+| `label` | text, optional | Label shown for the account; defaults to the provider's name plus "OAuth". |
+| `method` | text, optional | Name of this sign-in method when a `/login` entry offers more than one; defaults to "OAuth". |
+| `key` | [`account_key()`](#account_key), optional | Exchanges the account's token for a temporary API key when the provider's models require one. |
+
+### `account_key()`
+
+Exchanges an account token for a temporary API key and renews it when it expires.
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `url` | text | URL that accepts a `POST` with the account token and returns `{"api_key": "..."}`. |
+| `lasts` | whole number | Lifetime of each exchanged API key, in seconds. |
+| `headers` | fields as JSON, optional | Extra request headers for `url`. |
 
 ### `level()`
 
