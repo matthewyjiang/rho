@@ -48,6 +48,7 @@ fn job(state: JobState) -> JobSummary {
 
 fn live(turn_ms: Option<u64>) -> JobLive {
     JobLive {
+        background: Vec::new(),
         title: Some("Bench the parser".into()),
         model: ModelRef {
             provider: "xai".into(),

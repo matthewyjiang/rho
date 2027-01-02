@@ -824,7 +824,9 @@ impl Sessions {
     /// its stream; `None` for a session the daemon has not loaded.
     pub(super) fn session_live(&self, session: &SessionId) -> Option<rho_protocol::JobLive> {
         let loaded = self.loaded().get(session).cloned()?;
-        Some(loaded.feed.live())
+        let mut live = loaded.feed.live();
+        loaded.background.describe(&mut live.background);
+        Some(live)
     }
 
     /// The sessions' subagents: the daemon-wide budget and its queue.

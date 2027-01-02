@@ -31,28 +31,13 @@ pub const SESSION_BACKGROUND_STOP: &str = "rho/session/background/stop";
 /// this method answers [`crate::ErrorCode::MethodNotFound`].
 pub const SESSION_BACKGROUND_HOLD: &str = "rho/session/background/hold";
 
-/// List the background work of every loaded session that has some, as each
-/// session's last [`super::SessionEvent::Background`] did, without
-/// attaching to any. Work runs on after the turn that started it ends, so
-/// a session whose job is no longer in progress may still list some; a
-/// client that shows sessions from [`super::JOB_LIST`] reads this to tell
-/// one that is done from one whose work still runs. Reissue to refresh. A
-/// daemon from before this method answers [`crate::ErrorCode::MethodNotFound`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): list each session's background work as a `background` field of `JobLive` and remove `rho/session/background/list`.
-///
-/// `JobLive` is not `#[non_exhaustive]`, so a field is a major change.
-pub const SESSION_BACKGROUND_LIST: &str = "rho/session/background/list";
-
 /// List the background work a session ran that has ended, loaded or not:
 /// how each piece ended, and when. The daemon keeps each session's ended
 /// work across its unloads and its restarts, so a client that was away
 /// while the work started and ended still learns of it. The newest
 /// [`SessionBackgroundEndedResponse::limit`] are kept; the answer counts
 /// the older ones dropped. What still runs is not listed here: an attach,
-/// [`super::SessionEvent::Background`] and [`SESSION_BACKGROUND_LIST`]
+/// [`super::SessionEvent::Background`] and [`super::JobLive::background`]
 /// tell it. A session the daemon never saw run background work, or does
 /// not know, lists none. Work only a session run outside the daemon
 /// started, as by a TUI without one, is not kept. A daemon that does not
@@ -132,31 +117,6 @@ impl EndedBackgroundWork {
     }
 }
 
-/// Params of [`SESSION_BACKGROUND_LIST`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionBackgroundListParams {}
-
-/// Result of [`SESSION_BACKGROUND_LIST`]: a point-in-time read, not a
-/// subscription.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionBackgroundListResponse {
-    /// Each loaded session with background work, by session id. A session
-    /// absent here has none, or is not loaded. A subagent's session lists
-    /// none while its run is under way; the run is a
-    /// [`BackgroundItem::Subagent`] of its parent's.
-    pub sessions: Vec<SessionBackground>,
-}
-
-/// One loaded session's background work.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionBackground {
-    pub session: SessionId,
-    /// What still runs, and what ended whose result the session's model has
-    /// not been given, as [`super::SessionEvent::Background`] lists it;
-    /// never empty. [`BackgroundStatus::is_running`] tells which runs.
-    pub work: Vec<BackgroundWork>,
-}
-
 /// Params of [`SESSION_BACKGROUND_STOP`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionBackgroundStopParams {
@@ -193,8 +153,8 @@ pub struct BackgroundWork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
     /// A process's short name from the agent, not its command
-    /// ([`Self::title`]). Only [`SESSION_BACKGROUND_LIST`] and
-    /// [`SESSION_BACKGROUND_ENDED`] tell it.
+    /// ([`Self::title`]). Only [`super::JobLive::background`]
+    /// and [`SESSION_BACKGROUND_ENDED`] tell it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process_title: Option<String>,
     /// Whether the session waits on it between turns: once it finishes,
@@ -208,7 +168,7 @@ pub struct BackgroundWork {
     /// between turns. Tasks and workflow runs are, and subagents the
     /// daemon's turns deliver. So a client that shows sessions from the
     /// job list tells one whose work it waits on from one that only keeps
-    /// a server running. Only [`SESSION_BACKGROUND_LIST`] tells it, and
+    /// a server running. Only [`super::JobLive::background`] tells it, and
     /// not when the daemon can't tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub awaited: Option<bool>,

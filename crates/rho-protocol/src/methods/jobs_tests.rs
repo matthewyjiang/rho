@@ -70,6 +70,7 @@ fn session_job(state: JobState, told: Option<Vec<bool>>) -> JobSummary {
         error: None,
         queue: None,
         live: told.map(|told| JobLive {
+            background: Vec::new(),
             title: None,
             model: ModelRef {
                 provider: "anthropic".into(),

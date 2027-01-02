@@ -89,7 +89,6 @@ pub(crate) enum ServiceCall {
     SessionMcpComplete(SessionMcpCompleteParams),
     SessionMcpReload(SessionMcpReloadParams),
     SessionProcesses(SessionProcessesParams),
-    ListSessionBackground,
     SessionBackgroundStop(SessionBackgroundStopParams),
     SessionBackgroundHold(SessionBackgroundHoldParams),
     SessionBackgroundEnded(SessionBackgroundEndedParams),
@@ -269,8 +268,6 @@ impl ServiceCall {
             SESSION_PROCESSES => {
                 decode_params::<SessionProcesses>(params).map(Self::SessionProcesses)
             }
-            SESSION_BACKGROUND_LIST => decode_params::<SessionBackgroundList>(params)
-                .map(|SessionBackgroundListParams {}| Self::ListSessionBackground),
             SESSION_BACKGROUND_STOP => {
                 decode_params::<SessionBackgroundStop>(params).map(Self::SessionBackgroundStop)
             }
@@ -466,7 +463,6 @@ impl ServiceCall {
             | Self::SearchSessions(_)
             | Self::SessionEvidence(_)
             | Self::DeleteSession(_)
-            | Self::ListSessionBackground
             | Self::ListSessionPullRequests(_)
             | Self::PruneWorktrees(_)
             | Self::ListWorktrees(_)
@@ -628,9 +624,6 @@ impl ServiceCall {
             }
             Self::SessionProcesses(params) => {
                 answer::<SessionProcesses, _>(|| service.session_processes(params))
-            }
-            Self::ListSessionBackground => {
-                answer::<SessionBackgroundList, _>(|| service.list_session_background())
             }
             Self::SessionBackgroundStop(params) => {
                 answer::<SessionBackgroundStop, _>(|| service.session_background_stop(params))

@@ -238,7 +238,6 @@ rho/session/answer_question_by_agent no: for agents
 rho/session/attach tui
 rho/session/background/ended tui
 rho/session/background/hold no: for ACP
-rho/session/background/list no: attaching and event/background tell it
 rho/session/background/stop tui
 rho/session/cancel tui
 rho/session/commands/refresh tui

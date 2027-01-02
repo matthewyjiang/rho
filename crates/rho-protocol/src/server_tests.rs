@@ -3501,6 +3501,7 @@ async fn followed_job_list_answers_then_forwards_changed_jobs() {
 async fn only_a_client_that_counts_the_turns_time_is_spared_it() {
     let running = |elapsed, title: Option<&str>| JobSummary {
         live: Some(crate::JobLive {
+            background: Vec::new(),
             title: title.map(str::to_owned),
             model: ModelRef {
                 provider: "xai".into(),

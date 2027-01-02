@@ -142,6 +142,7 @@ fn applied_changes_hold_what_a_fresh_list_answers() {
 fn built(at: u64, state: JobState, elapsed: Option<u64>) -> BuiltJobs {
     let running = JobSummary {
         live: Some(JobLive {
+            background: Vec::new(),
             title: None,
             model: ModelRef {
                 provider: "xai".into(),

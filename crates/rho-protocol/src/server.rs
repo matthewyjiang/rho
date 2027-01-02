@@ -372,13 +372,6 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_PROCESSES)
     }
 
-    /// Handles [`SESSION_BACKGROUND_LIST`].
-    fn list_session_background(
-        &self,
-    ) -> impl Future<Output = Result<SessionBackgroundListResponse, RpcError>> + Send {
-        unsupported(SESSION_BACKGROUND_LIST)
-    }
-
     /// Handles [`SESSION_BACKGROUND_STOP`].
     fn session_background_stop(
         &self,

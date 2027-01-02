@@ -45,7 +45,6 @@ impl ServiceCall {
             | Self::SessionMcp(_)
             | Self::SessionMcpCatalog(_)
             | Self::SessionProcesses(_)
-            | Self::ListSessionBackground
             | Self::SessionBackgroundEnded(_)
             | Self::InspectSession(_)
             | Self::ReportSession(_)

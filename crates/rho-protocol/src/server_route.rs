@@ -399,7 +399,6 @@ impl ServiceCall {
             | Self::SessionMcpComplete(_)
             | Self::SessionMcpReload(_)
             | Self::SessionProcesses(_)
-            | Self::ListSessionBackground
             | Self::SessionBackgroundStop(_)
             | Self::SessionBackgroundHold(_)
             | Self::SessionBackgroundEnded(_)

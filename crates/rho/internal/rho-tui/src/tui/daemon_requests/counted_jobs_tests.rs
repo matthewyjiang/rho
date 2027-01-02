@@ -31,6 +31,7 @@ pub(in crate::tui::daemon_requests) fn job(
         error: None,
         queue: None,
         live: Some(JobLive {
+            background: Vec::new(),
             title: None,
             model: ModelRef {
                 provider: "xai".into(),

@@ -4,8 +4,8 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionBackgroundList, SessionSteer},
-    Client, JobListParams, SessionBackgroundListParams, SessionId, SessionSteerParams,
+    methods::{JobList, SessionSteer},
+    Client, JobListParams, SessionId, SessionSteerParams,
 };
 use serde_json::json;
 
@@ -13,7 +13,10 @@ use super::{
     attach_taking_turns, job_of, native, report, restart, script, session_notifications,
     taking_turns, told, tool_call, workspace_named, write_agent,
 };
-use crate::{mcp::Sandbox, sessions::settled_job};
+use crate::{
+    mcp::Sandbox,
+    sessions::{background, settled_job},
+};
 
 /// What arrives while the reporting session writes its first report, which
 /// it goes on to act on.
@@ -47,16 +50,8 @@ fn shell(id: &str, command: &str) -> serde_json::Value {
 
 /// Whether the background work `session` started ended.
 async fn work_ended(client: &Client, session: &SessionId) -> bool {
-    let list = client
-        .request::<SessionBackgroundList>(&SessionBackgroundListParams {})
-        .await
-        .unwrap();
-    !list
-        .sessions
-        .into_iter()
-        .filter(|listed| listed.session == *session)
-        .flat_map(|listed| listed.work)
-        .any(|work| work.status.is_running())
+    let work = background(client, session).await;
+    !work.iter().any(|work| work.status.is_running())
 }
 
 // Covers: a session reports to a busy starter that it needs a decision,

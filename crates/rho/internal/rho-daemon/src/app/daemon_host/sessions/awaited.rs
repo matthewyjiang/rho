@@ -34,7 +34,7 @@ use rho_sessions::{
 };
 
 /// Whether a session that waits on `awaited` waits on `item` of its
-/// background work between turns, as `rho/session/background/list` says:
+/// background work between turns, as [`wire::JobLive::background`] says:
 /// one with nothing to wait on (see [`AwaitedWork::new`]), whose prompts
 /// hold until their work finishes, waits on none of it.
 pub(super) fn awaits(awaited: Option<&AwaitedWork>, item: &wire::BackgroundItem) -> Option<bool> {

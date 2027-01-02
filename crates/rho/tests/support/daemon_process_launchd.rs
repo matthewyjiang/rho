@@ -3,13 +3,13 @@
 use std::{fs, panic::AssertUnwindSafe};
 
 use futures_util::FutureExt;
-use rho_protocol::{methods::SessionBackgroundList, BackgroundStatus, SessionBackgroundListParams};
+use rho_protocol::BackgroundStatus;
 use tokio::{process::Command, time::timeout};
 
 use super::{
     ended_background::MODE,
     process_recovery::start,
-    sessions::{Sandbox, DEADLINE},
+    sessions::{background, Sandbox, DEADLINE},
     tools::running,
 };
 
@@ -104,14 +104,8 @@ async fn launchd_restart_preserves_service_until_daemon_stop() {
         sandbox
             .poll_until("the replacement to recover the service", async || {
                 assert!(running(pid), "launchd restart killed service {pid}");
-                let list = client
-                    .request::<SessionBackgroundList>(&SessionBackgroundListParams {})
+                background(&client, &session)
                     .await
-                    .unwrap();
-                list.sessions
-                    .iter()
-                    .find(|s| s.session == session)?
-                    .work
                     .iter()
                     .any(|item| item.status == BackgroundStatus::Running)
                     .then_some(())

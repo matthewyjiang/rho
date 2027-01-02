@@ -75,6 +75,7 @@ fn reopened_subagent(job: JobSummary) -> JobSummary {
 fn asking(id: &str, title: Option<&str>, requests: &[(u64, Option<&str>)]) -> JobSummary {
     JobSummary {
         live: Some(JobLive {
+            background: Vec::new(),
             title: title.map(str::to_owned),
             model: ModelRef {
                 provider: "xai".into(),

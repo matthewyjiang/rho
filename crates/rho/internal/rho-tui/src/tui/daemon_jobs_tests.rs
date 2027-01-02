@@ -62,6 +62,7 @@ fn run(id: &str, parent: &str, state: JobState, updated_at: u64) -> JobSummary {
 
 fn live(inputs: Vec<InputRequest>) -> JobLive {
     JobLive {
+        background: Vec::new(),
         title: None,
         model: ModelRef {
             provider: "xai".into(),

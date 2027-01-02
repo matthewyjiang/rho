@@ -36,6 +36,7 @@ pub(in crate::tui::sessions_view) fn job(
         error: None,
         queue: None,
         live: Some(JobLive {
+            background: Vec::new(),
             title: Some(id.to_owned()),
             model: ModelRef {
                 provider: "xai".into(),

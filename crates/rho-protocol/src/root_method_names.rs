@@ -123,7 +123,6 @@ pub use crate::methods::SESSION_ANSWER_QUESTION;
 pub use crate::methods::SESSION_ANSWER_QUESTION_BY_AGENT;
 pub use crate::methods::SESSION_BACKGROUND_ENDED;
 pub use crate::methods::SESSION_BACKGROUND_HOLD;
-pub use crate::methods::SESSION_BACKGROUND_LIST;
 pub use crate::methods::SESSION_BACKGROUND_STOP;
 pub use crate::methods::SESSION_COMMANDS_REFRESH;
 pub use crate::methods::SESSION_CONFIGURE;

@@ -515,6 +515,15 @@ pub struct JobLive {
     /// do not.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<InputRequest>,
+    /// The session's background work, as its last
+    /// [`super::SessionEvent::Background`] listed it: what still runs, and
+    /// what ended whose result its model has not been given
+    /// ([`super::BackgroundStatus::is_running`] tells which). It runs on
+    /// after the turn that started it ends, so a finished job may still list
+    /// some. Empty for a subagent run, which is a
+    /// [`super::BackgroundItem::Subagent`] of its parent's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<super::BackgroundWork>,
 }
 
 /// A session's context use and spend, as [`super::SessionEvent::Usage`]

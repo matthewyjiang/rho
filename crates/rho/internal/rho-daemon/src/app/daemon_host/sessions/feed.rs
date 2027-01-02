@@ -18,7 +18,7 @@
 //! The feed also keeps the session's options, as the last
 //! [`wire::SessionEvent::OptionsChanged`] left them, and its background
 //! work, as the last [`wire::SessionEvent::Background`] did, so an attach,
-//! and `rho/session/background/list`, report them without waiting for the
+//! and `rho/job/list`, report them without waiting for the
 //! runtime either. It keeps the agent the session runs as, as the last
 //! [`wire::SessionEvent::Agent`] said it, which every reset replays first:
 //! no saved row holds it. It keeps what the sessions this one starts open
@@ -519,12 +519,6 @@ impl Feed {
         }
     }
 
-    /// The session's background work, as the last background event sent
-    /// it.
-    pub(super) fn background(&self) -> Vec<wire::BackgroundWork> {
-        self.state().background.clone()
-    }
-
     /// The session's options now.
     pub(super) fn options(&self) -> wire::SessionOptions {
         self.state().options.clone()
@@ -735,6 +729,7 @@ impl Feed {
             usage: state.usage.context,
             activity: state.activity,
             inputs: state.inputs.values().cloned().collect(),
+            background: state.background.clone(),
         }
     }
 

@@ -15,16 +15,16 @@ use rho_protocol::{
         JobList, SessionAnswer, SessionAttach, SessionCancel, SessionDetach, SessionHold,
         SessionNew, SessionOwned, SessionPrompt,
     },
-    AgentRuntime, AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, ChildInfo,
-    ChildRole, Client, ClientEnvironment, ClientError, ClientHello, ClientInfo, CompactionStatus,
-    ContentBlock, Cursor, DaemonEnding, DaemonNotification, DaemonStoppingParams, DetachReason,
-    ErrorCode, IdempotencyKey, InputAnswer, InputRequest, InputRequestId, JobId, JobKind,
-    JobListParams, JobState, JobSummary, Notifications, Operation, OwnedAs, PastEnd, PathScope,
-    Replay, Resolution, RpcError, Seq, SessionActivity, SessionAnswerParams, SessionAttachParams,
-    SessionAttachResponse, SessionCancelParams, SessionDetachParams, SessionDetachedParams,
-    SessionEvent, SessionEventParams, SessionHoldParams, SessionId, SessionNewParams,
-    SessionOwnedParams, SessionPromptParams, SessionPromptResponse, SessionSetup, StreamId,
-    SubagentRef, ToolCallId, ToolContent, ToolStatus, TurnError, TurnErrorKind, TurnId,
+    AgentRuntime, AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, BackgroundWork,
+    ChildInfo, ChildRole, Client, ClientEnvironment, ClientError, ClientHello, ClientInfo,
+    CompactionStatus, ContentBlock, Cursor, DaemonEnding, DaemonNotification, DaemonStoppingParams,
+    DetachReason, ErrorCode, IdempotencyKey, InputAnswer, InputRequest, InputRequestId, JobId,
+    JobKind, JobListParams, JobState, JobSummary, Notifications, Operation, OwnedAs, PastEnd,
+    PathScope, Replay, Resolution, RpcError, Seq, SessionActivity, SessionAnswerParams,
+    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionDetachParams,
+    SessionDetachedParams, SessionEvent, SessionEventParams, SessionHoldParams, SessionId,
+    SessionNewParams, SessionOwnedParams, SessionPromptParams, SessionPromptResponse, SessionSetup,
+    StreamId, SubagentRef, ToolCallId, ToolContent, ToolStatus, TurnError, TurnErrorKind, TurnId,
     TurnOutcome,
 };
 use rho_tui_pty::IsolatedHome;
@@ -700,6 +700,17 @@ pub(super) async fn settled_job(
     session: &SessionId,
 ) -> JobSummary {
     settled(sandbox, client, |job| job.session.as_ref() == Some(session)).await
+}
+
+/// The background work of `session`, as `rho/job/list` lists it.
+pub(super) async fn background(client: &Client, session: &SessionId) -> Vec<BackgroundWork> {
+    let jobs = client
+        .request::<JobList>(&JobListParams::of_sessions(vec![session.clone()]))
+        .await
+        .unwrap()
+        .jobs;
+    let live = jobs.into_iter().filter_map(|job| job.live);
+    live.flat_map(|live| live.background).collect()
 }
 
 /// Polls `rho/job/list` until it lists the job `pick` picks, in a state
