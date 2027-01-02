@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::ConfigRevision;
+use super::{ConfigRevision, SessionId};
 
 /// Read the hooks of a hooks file, each as its `[[hook]]` table, with the
 /// revision a [`HOOKS_CONFIG_SET`] sends back. A file that is not TOML, whose
@@ -166,11 +166,23 @@ impl HooksConfigSetParams {
 pub struct HooksConfigSetResponse {
     /// The file's revision with the changes.
     pub revision: ConfigRevision,
+    /// The open sessions that keep the hooks they run until they are opened
+    /// again, as they started without this kind of hook (blocking or
+    /// observing). Every other one that loads the file takes what was saved
+    /// once its turn has ended, or at once between turns, and nothing else
+    /// the file holds by then, such as an edit an agent made.
+    /// Absent from a daemon that predates it, whose open sessions all keep
+    /// the hooks they run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_reopen: Option<Vec<SessionId>>,
 }
 
 impl HooksConfigSetResponse {
     /// Builds it from each of its fields.
-    pub fn new(revision: ConfigRevision) -> Self {
-        Self { revision }
+    pub fn new(revision: ConfigRevision, needs_reopen: Vec<SessionId>) -> Self {
+        Self {
+            revision,
+            needs_reopen: Some(needs_reopen),
+        }
     }
 }

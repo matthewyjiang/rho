@@ -582,6 +582,17 @@ fn inbox_for(idle: IdleDelivery, inbox: PullRequestInbox) -> PullRequestInbox {
 }
 
 impl ServedTools {
+    /// The hooks that gate and hear the tools, for what is saved of them
+    /// while the session is open.
+    pub fn open_hooks(&self) -> crate::hooks::OpenHooks {
+        crate::hooks::OpenHooks::new(
+            self.hooks.as_ref(),
+            crate::hooks::HookTakes::All,
+            &self.cwd,
+            &self.environment,
+        )
+    }
+
     /// Resolves once the session's MCP servers and OpenAPI sources finished
     /// loading; `None` once the tools hold them, or with none to load. It
     /// borrows nothing, so it can be waited for without the session.

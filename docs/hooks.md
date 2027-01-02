@@ -85,6 +85,10 @@ says so and reloads nothing. Clients of the
 [daemon protocol](/protocol) reload with `rho/session/hooks/reload`; reading
 the session's hooks report never does.
 
+A hook you save in Rho UI's settings also reaches the sessions that are open,
+each once its turn has ended. Only that hook does: an edit someone else, or an
+agent, made to the file waits for `/hooks`.
+
 ## Fields
 
 | Field | Rule |

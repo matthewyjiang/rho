@@ -6,7 +6,7 @@
 //! a bounded queue whose overflow is counted, not awaited.
 
 use std::{
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
     time::Duration,
 };
 
@@ -33,6 +33,7 @@ use super::{
     command::{run_hook, HookRunOutput},
     config::{ConfiguredHookEvent, HookDefinition, WorkflowHookEventKind},
     protocol::parse_decision,
+    saved::SavedHooks,
 };
 use crate::session_environment::SessionEnvironment;
 use workflow_event::{AppHookEnvelope, WorkflowPayload};
@@ -62,6 +63,10 @@ pub const OBSERVATIONAL_MAX_IN_FLIGHT: usize = 32;
 /// change the hook set halfway through a decision.
 pub struct HookEngine {
     catalog: RwLock<Arc<HookCatalog>>,
+    /// What was saved and it runs once its turn has ended, oldest first
+    /// ([`Self::save_for_later`]). Kept as what was saved, not as the hooks
+    /// that makes: a reload may come first, of files it read before the save.
+    saved: Mutex<Vec<SavedHooks>>,
     activity: HookActivityLog,
     bounds: HookPayloadBounds,
     observational_sender: RwLock<Option<mpsc::Sender<ObservationalEvent>>>,
@@ -83,6 +88,7 @@ impl HookEngine {
     ) -> Self {
         Self {
             catalog: RwLock::new(Arc::new(catalog)),
+            saved: Mutex::default(),
             activity: HookActivityLog::default(),
             bounds,
             observational_sender: RwLock::new(None),
@@ -90,7 +96,40 @@ impl HookEngine {
         }
     }
 
-    /// Replaces the hook set for dispatches that have not started yet.
+    /// Keeps `saved` for [`Self::run_saved`], unless the hooks it then runs
+    /// don't fit it, as `fits` says.
+    pub(super) fn save_for_later(
+        &self,
+        saved: &SavedHooks,
+        fits: impl FnOnce(&HookCatalog) -> bool,
+    ) -> bool {
+        let mut waiting = self.saved();
+        let next = self.catalog().with_all_saved(&waiting).with_saved(saved);
+        let fits = fits(&next);
+        if fits {
+            waiting.push(saved.clone());
+        }
+        fits
+    }
+
+    /// Runs what was kept for later, and returns the hooks it runs then, if
+    /// there was any.
+    pub(super) fn run_saved(&self) -> Option<Arc<HookCatalog>> {
+        let saved = std::mem::take(&mut *self.saved());
+        if saved.is_empty() {
+            return None;
+        }
+        self.reload(self.catalog().with_all_saved(&saved));
+        Some(self.catalog())
+    }
+
+    fn saved(&self) -> MutexGuard<'_, Vec<SavedHooks>> {
+        // A panic leaves it whole: it is only pushed to and taken.
+        self.saved.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Replaces the hook set for dispatches that have not started yet. What
+    /// was saved for later still goes over it.
     pub fn reload(&self, catalog: HookCatalog) {
         *self
             .catalog

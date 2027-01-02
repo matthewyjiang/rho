@@ -4,10 +4,10 @@
 
 use std::collections::BTreeSet;
 
-use rho_protocol::{HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse, RpcError};
+use rho_protocol::{HooksFileGetResponse, HooksFileSetParams, RpcError};
 
-use super::hooks_store::{HooksStore, Replacement};
-use rho_sessions::hooks::EditedHooks;
+use super::hooks_store::{HooksStore, Replacement, Saved};
+use rho_sessions::hooks::{EditedHooks, SavedPart};
 
 /// Answers `rho/hooks/file/get`.
 pub(super) fn get(store: &HooksStore) -> Result<HooksFileGetResponse, RpcError> {
@@ -22,10 +22,7 @@ pub(super) fn get(store: &HooksStore) -> Result<HooksFileGetResponse, RpcError> 
 
 /// Answers `rho/hooks/file/set`: writes the text, or deletes the file when
 /// there is none, while the file is still at the params' revision.
-pub(super) async fn set(
-    store: &HooksStore,
-    params: HooksFileSetParams,
-) -> Result<HooksFileSetResponse, RpcError> {
+pub(super) async fn set(store: &HooksStore, params: HooksFileSetParams) -> Result<Saved, RpcError> {
     let replacement = match params.text {
         // A whole file names no hook it is about, so any wrong one may stay.
         Some(text) => Replacement::Edited(EditedHooks {
@@ -34,8 +31,8 @@ pub(super) async fn set(
         }),
         None => Replacement::Delete,
     };
-    let revision = store
-        .edit(&store.user(), &params.revision, |_| Ok(replacement))
-        .await?;
-    Ok(HooksFileSetResponse::new(revision))
+    let edit = |_: &_| Ok(replacement);
+    store
+        .edit(&store.user(), &params.revision, SavedPart::Whole, edit)
+        .await
 }

@@ -230,7 +230,9 @@ impl SettingsService for DaemonHost {
         &self,
         params: HooksFileSetParams,
     ) -> Result<HooksFileSetResponse, RpcError> {
-        hooks_file::set(&self.hooks_store, params).await
+        let saved = hooks_file::set(&self.hooks_store, params).await?;
+        let reopen = self.sessions.run_saved_hooks(&saved);
+        Ok(HooksFileSetResponse::new(saved.revision, reopen))
     }
 
     async fn read_hooks_config(
@@ -244,7 +246,9 @@ impl SettingsService for DaemonHost {
         &self,
         params: HooksConfigSetParams,
     ) -> Result<HooksConfigSetResponse, RpcError> {
-        hooks_config::set(&self.hooks_store, params).await
+        let saved = hooks_config::set(&self.hooks_store, params).await?;
+        let reopen = self.sessions.run_saved_hooks(&saved);
+        Ok(HooksConfigSetResponse::new(saved.revision, reopen))
     }
 
     async fn set_hooks_trust(

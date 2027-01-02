@@ -130,6 +130,15 @@ impl Engine {
         }
     }
 
+    /// The session's hooks; `None` for an agent's that rho serves no tools,
+    /// whose calls meet none.
+    pub(super) fn open_hooks(&self) -> Option<rho_sessions::hooks::OpenHooks> {
+        match self {
+            Self::Rho(runtime) => Some(runtime.open_hooks()),
+            Self::Acp(turns) => Some(turns.served()?.open_hooks()),
+        }
+    }
+
     /// The manager of the background processes the session's tools start, if
     /// it has any.
     #[cfg(unix)]

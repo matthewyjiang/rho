@@ -57,6 +57,16 @@ impl SessionRuntime {
         crate::hooks::read_snapshot(self.built.hooks.as_ref(), self.cwd(), environment)
     }
 
+    /// The session's hooks, for what is saved of them while it is open.
+    pub fn open_hooks(&self) -> crate::hooks::OpenHooks {
+        let takes = match self.build.host.channel() {
+            Some(_) => crate::hooks::HookTakes::Blocking,
+            None => crate::hooks::HookTakes::All,
+        };
+        let environment = &self.build.host.environment;
+        crate::hooks::OpenHooks::new(self.built.hooks.as_ref(), takes, self.cwd(), environment)
+    }
+
     /// Reloads the session's hooks from their files, as `/hooks` asks (see
     /// [`crate::hooks::reload_for_session`]).
     pub fn reload_hooks(&self) -> Result<(), crate::hooks::HookReloadError> {
