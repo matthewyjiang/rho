@@ -151,7 +151,7 @@ async fn switching_store_during_refresh_invalidates_only_a_default_selection() {
                 result,
             )
             .await;
-            let cached = slot.last(key(pinned, store.as_ref(), source, &tokens));
+            let cached = slot.last(key(pinned, store.as_ref(), Some(source), &tokens));
             (published.is_some(), cached.is_some())
         };
         let switch = async {
@@ -176,7 +176,7 @@ async fn a_stored_key_cannot_join_an_environment_refresh() {
         let (tokens, source) = OpenCodeGoUsage::configured_tokens_from(&store, value)
             .unwrap()
             .unwrap();
-        key(/*pinned*/ false, &store, source, &tokens)
+        key(/*pinned*/ false, &store, Some(source), &tokens)
     };
     let slot = Slot::default();
     let (go, wait) = tokio::sync::oneshot::channel();

@@ -219,7 +219,7 @@ impl Limits {
             let used = key(
                 credentials.pinned,
                 store.as_ref(),
-                (),
+                /*source*/ None,
                 &login.identity().await,
             );
             if current != used {
@@ -246,7 +246,7 @@ impl Limits {
         else {
             return unavailable(row);
         };
-        let binding = key(credentials.pinned, store.as_ref(), source, &tokens);
+        let binding = key(credentials.pinned, store.as_ref(), Some(source), &tokens);
         row.refreshable = true;
         row.sample = slot.last(binding);
         if !live {
@@ -296,7 +296,12 @@ async fn signed_in(
         return Ok(None);
     };
     let identity = login.identity().await;
-    let binding = key(credentials.pinned, store.as_ref(), (), &identity);
+    let binding = key(
+        credentials.pinned,
+        store.as_ref(),
+        /*source*/ None,
+        &identity,
+    );
     Ok(Some((store, login, binding)))
 }
 
@@ -317,8 +322,14 @@ async fn settle<P: UsageProvider>(
         failed.sample = None;
         return unavailable(failed);
     };
-    let updated = key(credentials.pinned, store, source, tokens);
-    if key(credentials.pinned, selected.as_ref(), active, &current) != updated {
+    let updated = key(credentials.pinned, store, Some(source), tokens);
+    if key(
+        credentials.pinned,
+        selected.as_ref(),
+        Some(active),
+        &current,
+    ) != updated
+    {
         return None;
     }
     Some(finish(
@@ -345,7 +356,7 @@ async fn configured<P: UsageProvider>(
 fn key(
     pinned: bool,
     store: &dyn CredentialStore,
-    source: impl serde::Serialize,
+    source: Option<TokenAuthSource>,
     tokens: &impl serde::Serialize,
 ) -> Binding {
     let mut digest = Sha256::new();
