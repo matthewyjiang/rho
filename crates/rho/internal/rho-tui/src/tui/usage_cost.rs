@@ -145,8 +145,8 @@ pub(super) fn context_fill_percent(tokens: u64, window: u64) -> f64 {
     tokens as f64 * 100.0 / window as f64
 }
 
-/// Combine main-session cost with already-aggregated non-main cost (subagents,
-/// advisor, and any future extras folded at the call site).
+/// Combine main-session cost with already-aggregated non-main cost (subagents
+/// and cache-warming pings, folded at the call site).
 pub(super) fn session_total_cost_usd_micros(
     main_cost_micros: Option<u64>,
     extra_cost_usd_micros: u64,

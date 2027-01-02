@@ -433,7 +433,6 @@ fn cost_field_rows(
     }
     for (label, amount) in [
         ("Subagent cost", extra.subagent),
-        ("Advisor cost", extra.advisor),
         ("Cache warm cost", extra.cache_warm),
     ] {
         if amount > 0 {
@@ -504,39 +503,27 @@ mod tests {
         rows.iter().map(|(label, _)| *label).collect()
     }
 
-    fn extra(subagent: u64, advisor: u64, cache_warm: u64) -> ExtraCosts {
+    fn extra(subagent: u64, cache_warm: u64) -> ExtraCosts {
         ExtraCosts {
             subagent,
-            advisor,
             cache_warm,
         }
     }
 
     #[test]
     fn cost_rows_cover_single_and_multi_component_layouts() {
-        let cases: [(Option<u64>, ExtraCosts, &[&str]); 7] = [
-            (Some(1_000), extra(0, 0, 0), &["Cost"]),
-            (None, extra(2_000, 0, 0), &["Subagent cost"]),
-            (None, extra(0, 3_000, 0), &["Advisor cost"]),
+        let cases: [(Option<u64>, ExtraCosts, &[&str]); 4] = [
+            (Some(1_000), extra(0, 0), &["Cost"]),
+            (None, extra(2_000, 0), &["Subagent cost"]),
             (
                 Some(1_000),
-                extra(0, 3_000, 0),
-                &["Main cost", "Advisor cost", "Total cost"],
-            ),
-            (
-                Some(1_000),
-                extra(2_000, 3_000, 0),
-                &["Main cost", "Subagent cost", "Advisor cost", "Total cost"],
+                extra(0, 400),
+                &["Main cost", "Cache warm cost", "Total cost"],
             ),
             (
                 None,
-                extra(2_000, 3_000, 0),
-                &["Subagent cost", "Advisor cost", "Total cost"],
-            ),
-            (
-                Some(1_000),
-                extra(0, 0, 400),
-                &["Main cost", "Cache warm cost", "Total cost"],
+                extra(2_000, 400),
+                &["Subagent cost", "Cache warm cost", "Total cost"],
             ),
         ];
         for (main, extra, expected) in cases {
@@ -589,7 +576,7 @@ mod tests {
     fn cost_rows_preserve_main_qualifier_and_amounts() {
         let rows = cost_field_rows(
             Some(1_500_000),
-            extra(500_000, 0, 0),
+            extra(500_000, 0),
             2_000_000,
             " estimated",
             "",

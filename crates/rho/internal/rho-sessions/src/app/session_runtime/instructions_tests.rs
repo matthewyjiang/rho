@@ -215,8 +215,7 @@ async fn session(root: &Path, provider: &ScriptedProvider, shape: Shape) -> Sess
     ] {
         live.append_message(message).unwrap();
     }
-    tools.advisor().unwrap().bind_session(live.clone());
-    prompt.install(&diagnostics, tools.advisor());
+    prompt.install(&diagnostics);
     let mut build = test_build(&config, root);
     build.launch.agent = agent;
     build.run.role = SessionRole::Daemon;
@@ -263,7 +262,6 @@ fn instructions_in(system: &str) -> String {
 #[derive(Debug, PartialEq)]
 struct RunsOn {
     conversation: String,
-    advisor: String,
     agent: PromptPolicy,
     /// What its file reopens it, or a fork of it, with.
     reopened: PromptPolicy,
@@ -287,15 +285,6 @@ fn runs_on(runtime: &SessionRuntime) -> RunsOn {
     let sources = runtime.built.diagnostics.prompt_sources();
     RunsOn {
         conversation: instructions_in(&prompt),
-        advisor: instructions_in(
-            &runtime
-                .built
-                .tools
-                .advisor()
-                .unwrap()
-                .system_prompt()
-                .unwrap(),
-        ),
         agent: runtime.agent.prompt().clone(),
         reopened: reopened.prompt,
         accounted: sources.iter().map(|source| source.bytes).sum::<usize>() == prompt.len(),
@@ -307,7 +296,6 @@ fn all_on(text: &str) -> RunsOn {
     let policy = PromptPolicy::Extend(text.into());
     RunsOn {
         conversation: text.into(),
-        advisor: text.into(),
         agent: policy.clone(),
         reopened: policy,
         accounted: true,

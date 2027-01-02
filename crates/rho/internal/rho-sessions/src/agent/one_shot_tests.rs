@@ -146,16 +146,7 @@ async fn assembles_messages_extracts_text_and_records_usage_purpose() {
     .await
     .unwrap();
 
-    assert_eq!(result.texts, ["first", "second", "[image: image/jpeg 6 B]"]);
-    assert_eq!(
-        result.usage,
-        ModelUsage {
-            input_tokens: Some(11),
-            output_tokens: Some(7),
-            cost_usd_micros: Some(42),
-            ..ModelUsage::default()
-        }
-    );
+    assert_eq!(result, ["first", "second", "[image: image/jpeg 6 B]"]);
     let requests = provider.recorded_requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(
@@ -238,7 +229,7 @@ async fn streams_phase_and_text_without_reasoning_content() {
     .await
     .unwrap();
 
-    assert_eq!(result.texts, ["plan next"]);
+    assert_eq!(result, ["plan next"]);
     // Latest-wins: after a full stream the card holds final phase and text.
     let final_update = rx.borrow().clone();
     assert_eq!(final_update.phase, OneShotPhase::Responding);

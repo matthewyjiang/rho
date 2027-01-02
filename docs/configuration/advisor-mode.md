@@ -138,11 +138,9 @@ reasoning = "high"
 Differences worth knowing before you choose it:
 
 - Calls bill to your Claude subscription, not to a Rho provider, and they draw
-  on the same 5-hour and 7-day windows as your own Claude Code use. Reported
-  cost folds into the session total in the TUI. Claude Code reports no token
-  counts for these calls. The
-  [usage ledger](/usage-ledger) does not record them, matching delegated Claude
-  runs.
+  on the same 5-hour and 7-day windows as your own Claude Code use. The
+  [usage ledger](/usage-ledger) does not record them, and the session's cost
+  does not include them.
 - Each call spawns the adapter, so it starts slower than a provider request.
 - The run is one turn with no tools and no session persistence, so it leaves
   nothing in your Claude session list.
@@ -157,9 +155,11 @@ executor:
 - assistant messages, tool calls, and tool results
 - the live turn that issued the call
 
-Large single items are clipped. When the whole body is still too large, Rho
-keeps the start of the session and the most recent work and elides the middle.
-Images become short placeholders such as `[image: image/png]`.
+Large single items are clipped. Once the transcript passes about 120 KB, Rho
+keeps the first 24 KB and the most recent 48 KB and leaves out the middle. It
+then stays as it is until it reaches 120 KB again, so that the provider can
+reuse from its cache what an earlier advisor call already sent. Images become
+short placeholders such as `[image: image/png]`.
 
 ## When the executor should call it
 
@@ -195,7 +195,8 @@ advice stays on the same card as `advisor  completed`, collapsed past the
 - The [usage ledger](/usage-ledger) records provider calls under the `advisor`
   purpose. Claude Code calls are not ledger rows, the same as delegated Claude
   runs.
-- Provider-reported advisor cost folds into the parent session total in the TUI.
+- The session's cost in `/info` and the status line includes the calls in the
+  usage ledger.
 - [Automation runs](/automation-cli) honor `advisor_mode`, so `rho run` gets the
   same tool when a model is set.
 - Subagents and workflow runs do not. The advisor reviews the root session. A
