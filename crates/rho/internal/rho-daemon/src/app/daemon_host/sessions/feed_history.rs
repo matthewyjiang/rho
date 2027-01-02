@@ -12,6 +12,9 @@
 //! ([`WholeSurfaces`]). That counts toward the message, not the client's
 //! budget, so a large surface never leaves a page fewer entries than the
 //! client asked for unless the message is full.
+//!
+//! A page of [`wire::HistoryFilter::Messages`] reads what its budget holds of
+//! the conversation and sends only what was said in it ([`messages`]).
 
 use rho_protocol::{
     self as wire, EntryId, ErrorCode, HistoryEvent, RpcError, Seq, SessionHistoryResponse,
@@ -21,8 +24,11 @@ use super::{
     replay::{shifted, Stamped},
     Feed,
 };
-use rho_sessions::app::session_events::{
-    encoded_len, newest_fitting, Boundary, FeedEvent, SavedSurfaces, WholeSurfaces,
+use rho_sessions::{
+    app::session_events::{
+        encoded_len, newest_fitting, Boundary, FeedEvent, SavedSurfaces, WholeSurfaces,
+    },
+    tools::message_channel,
 };
 
 /// How many bytes a page's events may take in one message.
@@ -36,24 +42,26 @@ pub(in crate::app::daemon_host::sessions) struct HistoryPage {
     /// session defers any.
     deferral: Option<wire::ToolOutputDeferral>,
     stamps: Vec<Boundary>,
+    /// The entry it ends with.
+    through: EntryId,
     earlier: Option<EntryId>,
     surfaces: SavedSurfaces,
+    only: Option<wire::HistoryFilter>,
 }
 
 impl Feed {
-    /// The page of the saved transcript that ends with saved entry
-    /// `through`'s events: the newest entries that fit in `max_bytes`, and
-    /// at most one message, as sent with `deferral`'s tool output left out.
-    /// `ConversationMoved` when the transcript no longer holds `through`,
-    /// as after a rewind.
+    /// The page of the saved transcript `params` asks for, which ends with
+    /// saved entry `through`'s events: the newest entries that fit in
+    /// `max_bytes`, and at most one message, as sent with its tool output
+    /// deferred. `ConversationMoved` when the transcript no longer holds
+    /// `through`, as after a rewind.
     pub(in crate::app::daemon_host::sessions) fn history(
         &self,
-        through: &EntryId,
-        max_bytes: u64,
-        deferral: Option<wire::ToolOutputDeferral>,
+        params: &wire::SessionHistoryParams,
     ) -> Result<HistoryPage, RpcError> {
+        let through = &params.through;
         let state = self.state();
-        let deferral = state.deferral(deferral);
+        let deferral = state.deferral(params.defer_tool_output);
         let transcript = &state.transcript;
         let end = transcript.start_of(through).ok_or_else(|| {
             RpcError::new(
@@ -62,8 +70,12 @@ impl Feed {
             )
         })?;
         // An event takes at least its counted bytes in the answer, so what
-        // a message holds bounds what the page renders.
-        let budget = max_bytes.min(PAGE_LIMIT as u64);
+        // a message holds bounds what the page renders, unless the page
+        // leaves most of it out.
+        let budget = match params.only {
+            None => params.max_bytes.min(PAGE_LIMIT as u64),
+            Some(_) => params.max_bytes,
+        };
         let (start, earlier) = transcript.fitting_start(end, budget, deferral);
         // The boundary at `end` is on the event after the page.
         let stamps = shifted(transcript, start..end, 0);
@@ -71,8 +83,10 @@ impl Feed {
             events: Box::new(transcript.events_from(start).take(end - start)),
             deferral,
             stamps,
+            through: through.clone(),
             earlier,
             surfaces: transcript.surfaces(),
+            only: params.only,
         })
     }
 }
@@ -81,6 +95,10 @@ impl HistoryPage {
     /// The page's events as the answer sends them, each stamped as a reset
     /// stamps it, cut to one message.
     pub(in crate::app::daemon_host::sessions) fn render(self) -> SessionHistoryResponse {
+        if let Some(wire::HistoryFilter::Messages) = self.only {
+            let (page, cuts) = messages(self.events, &self.stamps, &self.through);
+            return fit_message(page, &cuts, self.earlier, &self.surfaces);
+        }
         let cuts = self.stamps.clone();
         let deferral = self.deferral;
         let page = Stamped::new(
@@ -95,6 +113,58 @@ impl HistoryPage {
         })
         .collect();
         fit_message(page, &cuts, self.earlier, &self.surfaces)
+    }
+}
+
+/// What was said in `events`, each with the entry that shows it and the
+/// bytes it takes, and where `stamps`, the boundaries between `events`, fall
+/// among those. The entry of the last is `through`.
+fn messages(
+    events: impl Iterator<Item = FeedEvent>,
+    stamps: &[Boundary],
+    through: &EntryId,
+) -> (Vec<(HistoryEvent, usize)>, Vec<Boundary>) {
+    let mut page = Vec::new();
+    let mut cuts: Vec<Boundary> = Vec::new();
+    for (index, event) in events.enumerate() {
+        while let Some(passed) = stamps.get(cuts.len()).filter(|cut| cut.index <= index) {
+            cuts.push(Boundary {
+                index: page.len(),
+                entry: passed.entry.clone(),
+            });
+        }
+        if let Some(event) = said(event) {
+            let mut event = HistoryEvent::from(event.into_stream(Seq(0)));
+            let shown_by = stamps.get(cuts.len()).map_or(through, |next| &next.entry);
+            event.entry = Some(shown_by.clone());
+            let bytes = encoded_len(&event).unwrap_or_default();
+            page.push((event, bytes));
+        }
+    }
+    (page, cuts)
+}
+
+/// `event` without its images if it says something to the person, or to the
+/// agent.
+fn said(mut event: FeedEvent) -> Option<FeedEvent> {
+    match &mut event.event {
+        wire::SessionEvent::UserMessage { content, .. } => {
+            for block in content {
+                if let wire::ContentBlock::Image { mime_type, .. } = block {
+                    *block = wire::ContentBlock::DeferredImage {
+                        mime_type: std::mem::take(mime_type),
+                    };
+                }
+            }
+            Some(event)
+        }
+        wire::SessionEvent::AgentMessageChunk { .. } => Some(event),
+        wire::SessionEvent::ToolCall(call) => {
+            let sent = call.title.as_deref() == Some(message_channel::TOOL_NAME)
+                && call.status == Some(wire::ToolStatus::Completed);
+            sent.then_some(event)
+        }
+        _ => None,
     }
 }
 

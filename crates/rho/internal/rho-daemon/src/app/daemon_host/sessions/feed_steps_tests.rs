@@ -15,6 +15,7 @@ use tokio::sync::Notify;
 
 use crate::app::daemon_host::{
     sessions::{
+        feed::tests::asked,
         handoff_test_support::{model, prompt, sessions_in},
         test_connection::connected,
         test_sessions::{load_on, Load, TEST_BUDGET},
@@ -144,7 +145,7 @@ async fn a_running_turn_pages_saved_steps_but_resumes_every_live_event() {
             .expect("older steps are pageable before the turn ends");
         let page = session
             .feed
-            .history(&earlier, u64::MAX, /*deferral*/ None)
+            .history(&asked(&earlier, u64::MAX))
             .unwrap()
             .render();
         let mut replies = Vec::new();

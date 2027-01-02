@@ -439,6 +439,25 @@ pub struct SessionHistoryParams {
     /// As [`SessionAttachQuery::defer_tool_output`], for the page's events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defer_tool_output: Option<super::ToolOutputDeferral>,
+    /// Which of the page's events to send; all of them when absent.
+    /// `max_bytes` still counts every event, so it bounds what the daemon
+    /// reads, and a page may come back empty with an
+    /// [`SessionHistoryResponse::earlier`] to go on from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<HistoryFilter>,
+}
+
+/// Which events a [`SESSION_HISTORY`] page sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum HistoryFilter {
+    /// What was said: [`SessionEvent::UserMessage`],
+    /// [`SessionEvent::AgentMessageChunk`], and the calls of a bot's
+    /// `message_channel` tool that sent their message. Each carries its
+    /// [`HistoryEvent::entry`] in place of an `after_entry`, and has its
+    /// images as [`super::ContentBlock::DeferredImage`].
+    Messages,
 }
 
 impl SessionHistoryParams {
@@ -449,7 +468,14 @@ impl SessionHistoryParams {
             through,
             max_bytes,
             defer_tool_output: None,
+            only: None,
         }
+    }
+
+    /// Asks only for the events `filter` names.
+    pub fn with_only(mut self, filter: HistoryFilter) -> Self {
+        self.only = Some(filter);
+        self
     }
 
     /// Leaves the tool output `deferral` names for
@@ -501,6 +527,11 @@ pub struct HistoryEvent {
     /// As [`super::SessionEventEnvelope::after_entry`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_entry: Option<EntryId>,
+    /// The saved entry that shows the event, on a page of
+    /// [`HistoryFilter::Messages`] alone: a page of one byte `through` it
+    /// has the message whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<EntryId>,
     /// As [`super::SessionEventEnvelope::origin`].
     ///
     /// # Next major
@@ -521,6 +552,7 @@ impl HistoryEvent {
             at: None,
             notification: None,
             after_entry: None,
+            entry: None,
             origin: None,
             about: None,
         }

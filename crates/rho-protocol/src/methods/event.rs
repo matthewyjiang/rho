@@ -813,6 +813,10 @@ pub enum ContentBlock {
         /// Base64.
         data: String,
     },
+    /// An image a [`super::HistoryFilter::Messages`] page left out.
+    DeferredImage {
+        mime_type: String,
+    },
     /// A text resource embedded whole, such as a file the user attached.
     Resource {
         uri: String,
