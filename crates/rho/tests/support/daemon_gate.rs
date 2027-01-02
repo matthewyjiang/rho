@@ -12,7 +12,8 @@ use tokio::{
 };
 
 use super::{
-    devices::install_bridge_record,
+    network::Bridge,
+    serve_http::HeldAddress,
     sessions::{Sandbox, DEADLINE},
 };
 
@@ -20,6 +21,8 @@ use super::{
 /// `GET`, while it is shut; linking, which `POST`s, always passes. Stops
 /// relaying when dropped.
 pub(super) struct Gate {
+    /// Where the other machines reach the bridge through it.
+    pub(super) address: String,
     open: watch::Sender<bool>,
     /// How many dials wait at it.
     held: watch::Sender<usize>,
@@ -27,22 +30,24 @@ pub(super) struct Gate {
 }
 
 impl Gate {
-    pub(super) async fn before(sandbox: &Sandbox, upstream: &str) -> Self {
-        Self::before_hiding(sandbox, upstream, /*hides*/ None).await
+    /// Has `sandbox`'s running daemon serve a bridge behind a shut gate,
+    /// which is recorded as where other machines reach it: the bridge, where
+    /// it listens, and the gate. One that `hides` a daemon feature has the
+    /// machine's hello not name it, as an earlier rho's doesn't.
+    pub(super) async fn serve_bridge(
+        sandbox: &Sandbox,
+        hides: Option<&'static str>,
+    ) -> (Bridge, HeldAddress, Self) {
+        let listening = HeldAddress::claim();
+        let gate = Self::before(&listening, hides).await;
+        let bridge = Bridge::serve_behind(sandbox, &listening, &gate.address).await;
+        (bridge, listening, gate)
     }
 
-    /// A shut gate before `sandbox`'s bridge, which listens on `upstream`,
-    /// recorded as where other machines reach that bridge. One that `hides`
-    /// a daemon feature has the machine's hello not name it, as an earlier
-    /// rho's doesn't.
-    pub(super) async fn before_hiding(
-        sandbox: &Sandbox,
-        upstream: &str,
-        hides: Option<&'static str>,
-    ) -> Self {
+    /// A shut gate before the bridge that listens on `upstream`.
+    async fn before(upstream: &str, hides: Option<&'static str>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        install_bridge_record(sandbox, &format!("ws://{address}/ws"), upstream);
+        let address = listener.local_addr().unwrap().to_string();
         let upstream = upstream.to_owned();
         let open = watch::Sender::new(false);
         let held = watch::Sender::new(0);
@@ -85,6 +90,7 @@ impl Gate {
             }
         });
         Self {
+            address,
             open,
             held,
             accepting,

@@ -47,7 +47,6 @@ pub use client::{
     DAEMON_RESTART_TIMEOUT,
 };
 pub use executable::{probe_version, Executable, ProbeError};
-pub use executable_copy::stage as stage_executable_copy;
 #[cfg(unix)]
 pub use lock::runs_for;
 pub use lock::{
@@ -59,9 +58,6 @@ pub use paths::{DaemonPaths, SocketFound};
 pub use pipe::{pipes, Opener, Pipes};
 pub use platform::Stream as RawStream;
 pub use served_here::ending_here;
-// For an HTTP server an upgrade started on Windows (`app::http_upgrade`).
-#[cfg(windows)]
-pub use platform::wait_for_exit;
 // For the bridge's service (`app::daemon_http::setup`).
 pub use platform::{current_user_sid, end_process, keep_user_services_running};
 // For Scoop's check of what runs from its folder (`update`).
@@ -69,6 +65,8 @@ pub use platform::{current_user_sid, end_process, keep_user_services_running};
 pub use platform::process_image;
 // Named outside this module only by the Unix tests of what `rho doctor`
 // reports.
+#[cfg(unix)]
+pub use platform::adopt;
 #[cfg(all(any(test, feature = "test-support"), unix))]
 pub use platform::DaemonPathError;
 pub use platform::{
@@ -76,8 +74,6 @@ pub use platform::{
     raise_open_file_limit, release_freed_memory, stderr_is_journal_stream, StopRequests,
     REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
 };
-#[cfg(unix)]
-pub use platform::{adopt, reap_exited_children, set_close_on_exec};
 pub use server::{bind, rebind, take_handoff, Handed, Served};
 pub use service::{
     find_services, xml_escape, xml_unescape, ServiceFiles, ServiceManager, TASK_FOLDER,

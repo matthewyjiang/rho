@@ -8,7 +8,7 @@ use rho_protocol::{
 use serde_json::{json, Value};
 
 use super::{Caller, Linked};
-use crate::{devices::serve_restartable_bridge, mcp::Sandbox, sessions::settled_job};
+use crate::{devices::serve_bridge, mcp::Sandbox, sessions::settled_job};
 
 // Covers: a linked machine's agent is shown the person's private chat among
 // that machine's sessions, or reaches it by its id, while the bot has it or once
@@ -19,7 +19,7 @@ async fn the_other_machines_private_chat_is_not_there() {
     let b = Sandbox::new();
     b.set_permission_mode("bypass");
     let b_client = b.start_daemon("fixed").await;
-    let served = serve_restartable_bridge(&b).await;
+    let served = serve_bridge(&b).await;
     let linked = Linked::link(b, b_client, served, LinkGrant::default(), Caller::Session).await;
     let add = BotAddParams::new("probe", BotFace::Cat);
     linked.b_client.request::<BotAdd>(&add).await.unwrap();

@@ -352,18 +352,6 @@ mod started;
 #[path = "support/daemon_upgrade.rs"]
 mod upgrade;
 
-// Windows: elsewhere a server re-executes in place, which `mcp`'s
-// `upgrade` covers.
-#[cfg(windows)]
-#[path = "support/daemon_serve_relaunch.rs"]
-mod serve_relaunch;
-
-#[path = "support/daemon_serve_copy.rs"]
-mod serve_copy;
-
-#[path = "support/daemon_serve_again.rs"]
-mod serve_again;
-
 #[path = "support/serve_http.rs"]
 mod serve_http;
 

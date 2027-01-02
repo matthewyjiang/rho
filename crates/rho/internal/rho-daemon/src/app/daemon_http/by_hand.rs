@@ -1,6 +1,6 @@
-//! A bridge a person started by hand (`docs/bridge.md`, By hand), the only
-//! bridge there is where `rho daemon bridge setup` has no service manager
-//! to set one up, as on the BSDs: where other machines reach it, as it
+//! A bridge without a service (`docs/bridge.md`, By hand), the only kind
+//! there is where `rho daemon bridge setup` has no service manager, as on
+//! the BSDs: where other machines reach it, as it
 //! recorded itself ([`super::bridge_store`]), and what a person runs to
 //! start one.
 
@@ -8,7 +8,7 @@
 /// where rho can't set a bridge up as a service.
 pub(crate) fn guidance(this: &str) -> String {
     format!(
-        "no bridge on {this} serves other machines, and rho can't set one up as a service on its OS; on {this}, run `rho daemon serve --http <its Tailscale or NetBird address>:8766` and keep it running, as https://matthewyjiang.github.io/rho/bridge#by-hand says (a bridge on loopback serves {this} alone)"
+        "no bridge on {this} is reachable from other machines (a loopback bridge serves {this} alone), and rho can't install a service on this OS; on {this}, run `rho daemon bridge setup --no-service` and keep `rho daemon run` running; see https://matthewyjiang.github.io/rho/bridge#by-hand"
     )
 }
 

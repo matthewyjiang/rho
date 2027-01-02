@@ -31,12 +31,11 @@ use super::{
 };
 use crate::app::{
     http_connection::Body,
+    http_drain::InFlight,
     http_guard::{sha256_hex, NAME_MAX},
     http_refusal_log::RefusalLog,
-    http_upgrade::InFlight,
     mcp_server::token_store::Accounts,
     mesh::{store::LinkSet, vouch as vouch_setting},
-    server_log::ServerLog,
 };
 
 /// The path a device redeems its code at, beside [`super::server::ENDPOINT`].
@@ -100,7 +99,6 @@ enum VouchNotTaken {
 /// `POST /link`, `POST /link/finish`): the accounts codes, tokens and links
 /// are kept in, the redeems under way, and the refusals logged.
 pub(super) struct Redeemer {
-    pub(super) log: ServerLog,
     pub(super) accounts: Accounts,
     /// The daemon's state directory, where its identity is, which a link
     /// answers.
@@ -293,20 +291,14 @@ fn platform(raw: Option<&str>) -> Option<String> {
 impl Redeemer {
     /// Redeems codes kept in `accounts`, counting each redeem in `calls`,
     /// for the daemon whose state is in `state_dir`.
-    pub(super) fn new(
-        log: ServerLog,
-        accounts: Accounts,
-        calls: InFlight,
-        state_dir: std::path::PathBuf,
-    ) -> Self {
+    pub(super) fn new(accounts: Accounts, calls: InFlight, state_dir: std::path::PathBuf) -> Self {
         Self {
-            log,
             accounts,
             state_dir,
             under_way: Arc::new(Semaphore::new(MAX_REDEEMS)),
             calls,
-            refusals: RefusalLog::new(log, "refused pairings"),
-            failures: RefusalLog::new(log, "pairings that failed"),
+            refusals: RefusalLog::new("refused pairings"),
+            failures: RefusalLog::new("pairings that failed"),
         }
     }
 
@@ -367,10 +359,10 @@ impl Redeemer {
         .unwrap_or_else(|error| Err(RedeemRefused::Failed(error.into())));
         match redeemed {
             Ok(paired) => {
-                self.log.info(format_args!(
+                tracing::info!(target: "rho_coding_agent::app::daemon_http::redeem",
                     "paired device {:?} ({device_name:?}, platform {platform:?}) from {peer}",
                     paired.name
-                ));
+                );
                 json_answer(&paired)
             }
             Err(RedeemRefused::Code(why)) => self.code_refused(peer, why),

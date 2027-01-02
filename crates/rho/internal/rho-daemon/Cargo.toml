@@ -29,7 +29,7 @@ rho-browser = { version = "0.8.0", path = "../../../rho-browser", optional = tru
 anyhow = "1"
 base64 = "0.23"
 blocking = "1.6"
-# `rho mcp serve --http` serves rmcp's streamable HTTP service with these.
+# The MCP server serves rmcp's streamable HTTP service with these.
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 digest-io = "0.1"
@@ -37,7 +37,7 @@ digest-io = "0.1"
 flate2 = "1"
 fs2 = "0.4.3"
 futures-util = { version = "0.3", features = ["io", "sink"] }
-# `rho mcp serve --http` names itself in webhook news by the host name by default.
+# The MCP server names itself in webhook news by the host name by default.
 gethostname = "1"
 hex = "0.4"
 # HPKE (RFC 9180) seals saved secrets copied between daemons (`rho/sync/*`).

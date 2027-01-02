@@ -23,7 +23,7 @@ use tokio::{
 };
 
 use super::token_store::{Accounts, StoredSet};
-use crate::app::{http_refusal_log::RefusalLog, server_log::ServerLog};
+use crate::app::http_refusal_log::RefusalLog;
 
 /// How long a read holds up the next one.
 //
@@ -94,14 +94,14 @@ pub(crate) struct SharedReads<S> {
 const UNANSWERED: &str = "the credential store is not answering";
 
 impl<S: StoredSet + Clone + Send + Sync + 'static> SharedReads<S> {
-    /// The reads a server that logs to `log` makes from `accounts`.
-    pub(crate) fn new(log: ServerLog, accounts: Accounts) -> Self {
+    /// The reads a server makes from `accounts`.
+    pub(crate) fn new(accounts: Accounts) -> Self {
         Self {
             accounts,
             next: Arc::default(),
             turn: Arc::default(),
             under_way: Arc::new(Semaphore::new(MAX_READS)),
-            overdue: Arc::new(RefusalLog::new(log, "slow reads of the credential store")),
+            overdue: Arc::new(RefusalLog::new("slow reads of the credential store")),
             problem: watch::Sender::new(None),
         }
     }

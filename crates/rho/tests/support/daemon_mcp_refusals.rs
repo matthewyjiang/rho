@@ -1,5 +1,5 @@
-//! `rho mcp serve --http` saying the requests it refuses on stderr, which a
-//! service's journal keeps, through the real binary.
+//! The MCP server saying the requests it refuses in the daemon's log, through
+//! the real binary.
 
 use pretty_assertions::assert_eq;
 use reqwest::Method;
@@ -12,15 +12,15 @@ use tokio::{
     net::TcpStream,
 };
 
-use super::{http_request, initialize, listening, next_line, rotate, Sandbox};
+use super::{http_request, http_server, initialize, rotate, Sandbox};
 
 // Covers: a request without a token, one without a session ID, and one
-// with a session the server does not know are each said on stderr with
+// with a session the server does not know are each said in the log with
 // their status and reason, naming the token but never its secret or the
 // session ID; a repeat of a refusal just said is counted, not said. Before
 // this, a host stuck without its session after an upgrade failed every
-// call for an hour, and the service's journal had nothing.
-// Owner: rho mcp serve --http refusal log, through the actual binary.
+// call for an hour, and nothing said so.
+// Owner: the MCP server's refusal log, through the actual binary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_says_the_requests_it_refuses() {
     rho_providers::ensure_rustls_ring_provider();
@@ -30,7 +30,7 @@ async fn http_says_the_requests_it_refuses() {
         "Bearer {}",
         rotate(&sandbox, "grok", &["--workspace", &allowed])
     );
-    let (_server, mut stderr, url) = listening(sandbox.rho("tool-call"), &[]).await;
+    let (_server, url) = http_server(&sandbox, &[]).await;
     let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).to_string();
     let token = [("Authorization", bearer.as_str())];
     let stale = [
@@ -45,20 +45,25 @@ async fn http_says_the_requests_it_refuses() {
         http_request(&url, Method::POST, &stale, &list).await,
     ]
     .map(|response| response.status().as_u16());
-    let lines = [
-        next_line(&mut stderr).await,
-        next_line(&mut stderr).await,
-        next_line(&mut stderr).await,
-    ];
+    let lines: Vec<_> = sandbox
+        .poll_until("three refusals in the log", async || {
+            let log = sandbox.isolated.daemon_log();
+            let refusals = log
+                .lines()
+                .filter_map(|line| line.split_once("refused POST "));
+            let refusals: Vec<_> = refusals.map(|(_, said)| said.to_owned()).collect();
+            (refusals.len() >= 3).then_some(refusals)
+        })
+        .await;
 
     assert_eq!(
         (statuses, lines),
         (
             [401, 400, 400, 404],
-            [
-                "rho mcp serve: refused POST /mcp: 401 missing bearer token".to_owned(),
-                "rho mcp serve: refused POST /mcp: 400 Bad Request: Session ID is required (token grok)".to_owned(),
-                "rho mcp serve: refused POST /mcp: 404 Not Found: Session not found (token grok)".to_owned(),
+            vec![
+                "/mcp: 401 missing bearer token".to_owned(),
+                "/mcp: 400 Bad Request: Session ID is required (token grok)".to_owned(),
+                "/mcp: 404 Not Found: Session not found (token grok)".to_owned(),
             ]
         )
     );
@@ -67,8 +72,7 @@ async fn http_says_the_requests_it_refuses() {
 // Covers: a host's connection, quiet between two calls, stays open while
 // connections without a token are more than the server takes, which a low
 // hard limit on open files makes fewer.
-// Owner: rho mcp serve --http, which tells the newcomers' limit who signed
-// in, through the actual binary.
+// Owner: the MCP server, which tells the newcomers' limit who signed in, through the actual binary.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_flood_without_a_token_leaves_a_hosts_connection_open() {
@@ -92,7 +96,8 @@ async fn a_flood_without_a_token_leaves_a_hosts_connection_open() {
             }
         });
     }
-    let (_server, _stderr, url) = listening(rho, &[]).await;
+    let _daemon = sandbox.spawn_daemon(rho, &[]).await;
+    let (_server, url) = http_server(&sandbox, &[]).await;
     let address = url
         .trim_start_matches("http://")
         .trim_end_matches("/mcp")

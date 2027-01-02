@@ -142,8 +142,7 @@ impl Redeemer {
         .unwrap_or_else(|error| Err(LinkRefused::Failed(error.into())));
         match redeemed {
             Ok(answer) => {
-                self.log
-                    .info(format_args!("linked machine {named} from {peer}"));
+                tracing::info!(target: "rho_coding_agent::app::daemon_http::link_redeem", "linked machine {named} from {peer}");
                 json_answer(&answer)
             }
             Err(LinkRefused::Code(CodeRefused::Expired)) => self.link_refused(
@@ -233,10 +232,7 @@ impl Redeemer {
         .unwrap_or_else(|error| Err(error.into()));
         match finished {
             Ok(Some(link)) => {
-                self.log.info(format_args!(
-                    "finished the link of machine {:?} ({}) from {peer}",
-                    link.name, link.peer.id
-                ));
+                tracing::info!(target: "rho_coding_agent::app::daemon_http::link_redeem", "finished the link of machine {:?} ({}) from {peer}", link.name, link.peer.id);
                 json_answer(&serde_json::json!({}))
             }
             Ok(None) => self.link_refused(

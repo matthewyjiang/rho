@@ -1,6 +1,6 @@
 //! Linking two machines (`rho/mesh/*`), through two real daemons in
-//! sandboxed homes, each with its own credential store: one with a real
-//! `rho daemon serve --http` on loopback, whose link code the other
+//! sandboxed homes, each with its own credential store: one with a
+//! bridge on loopback, whose link code the other
 //! redeems at that bridge (`POST /link`, then `POST /link/finish`), the
 //! linked machine then controlling sessions over that bridge, and the two
 //! keeping their link up.
@@ -34,6 +34,8 @@ use super::{
     auth::rpc_error,
     devices::{connect_over_bridge, serve_bridge},
     git_repo::{git, init_repo},
+    network,
+    serve_http::HeldAddress,
     sessions::Sandbox,
 };
 
@@ -70,9 +72,9 @@ struct Machines {
     here: Machine,
     there: Machine,
     /// Where `there`'s bridge listens.
-    address: String,
+    address: HeldAddress,
     http: reqwest::Client,
-    _bridge: tokio::process::Child,
+    _bridge: network::Bridge,
 }
 
 struct Machine {

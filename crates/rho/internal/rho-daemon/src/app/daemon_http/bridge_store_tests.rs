@@ -18,14 +18,9 @@ fn loopback() -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], 8766))
 }
 
-/// A bridge running as `pid` on `backend`'s store, started fresh rather
-/// than as an upgrade.
+/// A bridge running as `pid` on `backend`'s store.
 fn fresh(backend: CredentialStoreBackend, pid: u32) -> Recording {
-    Recording {
-        backend,
-        pid,
-        predecessor: None,
-    }
+    Recording { backend, pid }
 }
 
 /// The pid of a process that ran and exited.
@@ -48,8 +43,8 @@ fn write_record(dir: &std::path::Path, json: String) {
 // Covers: the daemon reads no store before a bridge recorded one, and
 // none once the bridges that recorded it stopped; a running bridge's
 // store is kept by a later bridge on the same store, which adds where it
-// listens, and a later bridge on another store is refused, leaving it,
-// unless it upgrades in place of that one; a damaged record is refused
+// listens, and a later bridge on another store is refused, leaving it;
+// a damaged record is refused
 // rather than read as some store.
 // Owner: daemon_http::bridge_store.
 #[test]
@@ -98,24 +93,6 @@ fn the_daemon_reads_the_store_only_a_running_bridge_recorded() {
         )
     );
     assert!(other_store.is_err());
-
-    // The upgrade of the running bridge, which has not exited yet.
-    let upgrade = Recording {
-        predecessor: Some(live),
-        ..fresh(Os, another)
-    };
-    record(dir, upgrade, &[overlay()]).unwrap();
-    assert_eq!(
-        recorded(dir).unwrap(),
-        Some(Recorded {
-            backend: Os,
-            earlier: None,
-            listening: vec![Listener {
-                pid: another,
-                address: overlay()
-            }],
-        })
-    );
 
     write_record(
         dir,

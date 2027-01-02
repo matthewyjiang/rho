@@ -89,7 +89,7 @@ pub struct HelloQuery {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hooks_setting: bool,
     /// The bridge device whose token opened the connection: the name of
-    /// the token `rho daemon serve --http` authenticated the WebSocket
+    /// the token the bridge authenticated the WebSocket
     /// with, which the bridge sets on every hello it relays, replacing any
     /// the client sent. A client sends none itself.
     ///

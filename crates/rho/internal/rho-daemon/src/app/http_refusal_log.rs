@@ -11,8 +11,6 @@ use std::{
 
 use tokio::time::Instant;
 
-use super::server_log::ServerLog;
-
 /// How many refused pairings each [`WINDOW`] logs one line for.
 //
 // A person's mistakes are a few a minute: each wrong, used or expired code
@@ -30,8 +28,6 @@ const WINDOW: Duration = Duration::from_secs(60);
 /// One kind of line, such as "refused pairings", logged at most
 /// [`REFUSALS_LOGGED`] times a [`WINDOW`].
 pub(crate) struct RefusalLog {
-    /// The server's log.
-    log: ServerLog,
     /// What the lines are, as the lines about the limit name them.
     what: &'static str,
     window: Mutex<Option<Window>>,
@@ -56,11 +52,10 @@ enum Logged {
 }
 
 impl RefusalLog {
-    /// Lines in `log` that are `what`, such as "refused
+    /// Lines that are `what`, such as "refused
     /// pairings".
-    pub(crate) const fn new(log: ServerLog, what: &'static str) -> Self {
+    pub(crate) const fn new(what: &'static str) -> Self {
         Self {
-            log,
             what,
             window: Mutex::new(None),
         }
@@ -69,19 +64,21 @@ impl RefusalLog {
     /// Logs `line`, unless this window already logged
     /// [`REFUSALS_LOGGED`].
     pub(crate) fn log(&self, line: fmt::Arguments<'_>) {
-        let Self { log, what, .. } = self;
+        let Self { what, .. } = self;
         match self.admit(Instant::now()) {
             Logged::Yes { left_out } => {
                 if left_out > 0 {
-                    log.warn(format_args!(
+                    tracing::warn!(target: "rho_coding_agent::app::http_refusal_log",
                         "left {left_out} more {what} out of the log, past {REFUSALS_LOGGED} per {WINDOW:?}"
-                    ));
+                    );
                 }
-                log.warn(line);
+                tracing::warn!(target: "rho_coding_agent::app::http_refusal_log", "{line}");
             }
-            Logged::LimitReached => log.warn(format_args!(
-                "logged {REFUSALS_LOGGED} {what} within {WINDOW:?}; leaving the rest of this window's out of the log, from this one on"
-            )),
+            Logged::LimitReached => {
+                tracing::warn!(target: "rho_coding_agent::app::http_refusal_log",
+                    "logged {REFUSALS_LOGGED} {what} within {WINDOW:?}; leaving the rest of this window's out of the log, from this one on"
+                )
+            }
             Logged::LeftOut => {}
         }
     }

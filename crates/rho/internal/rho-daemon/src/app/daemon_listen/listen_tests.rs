@@ -29,7 +29,7 @@ use super::{
 };
 use crate::app::{
     daemon_http::{hosted::HostedBridge, tokens::DaemonTokenSet},
-    http_upgrade::Drain,
+    http_drain::Drain,
     mcp_server::{
         token_store::{Accounts, StoredSet as _},
         tokens::{Rotation, TokenSet},
@@ -46,9 +46,8 @@ const DESK: &str = "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d";
 const DEADLINE: Duration = Duration::from_secs(30);
 
 // Covers: the machine a reverse channel is to is the one whose token opened
-// `/peer`, whatever that machine sends: a reverse channel's own opening
-// line, naming another linked machine with the daemon's real key, reaches
-// the daemon as the line of an answer, on the sender's own channel.
+// `/peer`, whatever that machine sends: a line naming another linked
+// machine reaches the daemon on the sender's own channel.
 // Owner: the daemon's pipes, from its own listener.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_linked_machine_cannot_open_a_channel_as_another() {
@@ -95,12 +94,7 @@ async fn a_linked_machine_cannot_open_a_channel_as_another() {
     });
 
     let mut socket = socket(address, "peer", &token).await.unwrap();
-    let key = std::fs::read_to_string(&paths.reverse_key).unwrap();
-    let forged = format!(
-        "rho-reverse-channel {} {}",
-        key.trim(),
-        serde_json::to_string(&desk).unwrap()
-    );
+    let forged = serde_json::to_string(&desk).unwrap();
     socket
         .send(WsMessage::Text(forged.clone().into()))
         .await
@@ -251,7 +245,7 @@ async fn an_unreadable_store_refuses_those_it_keeps_until_it_reads() {
         ..Settings::default()
     }
     .resolve(/*config*/ None);
-    let mcp = HttpMcp::in_daemon(accounts, terms, home.path().join("mcp-serve"));
+    let mcp = HttpMcp::new(accounts, terms, home.path().join("mcp-serve"));
     let hosted = Hosted::new(Some(bridge), Some(Arc::new(mcp)), drain);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -333,7 +327,7 @@ async fn an_allowed_origin_is_of_one_port_for_mcp_too() {
         ..Settings::default()
     }
     .resolve(/*config*/ None);
-    let mcp = HttpMcp::in_daemon(accounts, terms, home.path().join("mcp-serve"));
+    let mcp = HttpMcp::new(accounts, terms, home.path().join("mcp-serve"));
     let hosted = Hosted::new(
         /*bridge*/ None,
         Some(Arc::new(mcp)),

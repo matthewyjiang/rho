@@ -1,4 +1,4 @@
-//! HTTP/1.1 + WebSocket server for `rho daemon serve --http`: `GET /ws`;
+//! The bridge's HTTP/1.1 and WebSocket server: `GET /ws`;
 //! `POST /pair`, where a new device redeems a pairing code
 //! ([`super::redeem`]); `POST /link` and `POST /link/finish`, where
 //! another machine links with this one ([`super::link_redeem`]); and
@@ -8,13 +8,11 @@
 use std::{
     future::Future,
     net::{IpAddr, SocketAddr},
-    path::Path,
     pin::Pin,
     sync::Arc,
     time::Duration,
 };
 
-use anyhow::Context;
 use bytes::Bytes;
 use futures_util::FutureExt as _;
 use http_body_util::{BodyExt, Full};
@@ -22,10 +20,7 @@ use hyper::{body::Incoming, header, Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use rho_protocol::{BridgeUrl, ClientEnvironment, DaemonIdentity};
 use serde_json::{Map, Value};
-use tokio::{
-    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
-    net::TcpListener,
-};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::tungstenite::{
     handshake::derive_accept_key,
     protocol::{frame::coding::CloseCode, CloseFrame},
@@ -34,71 +29,33 @@ use tokio_tungstenite::tungstenite::{
 use super::{
     bridge::{close_frame, host_environment, relay_websocket},
     bridge::{Flow, Relayed},
-    bridge_store,
     peer::{serve_machine, MACHINE_ENDPOINT, PEER_ENDPOINT},
     redeem::{Redeemer, PAIR_ENDPOINT},
     tokens::DaemonTokenSet,
 };
 use crate::app::{
-    http_connection::{self, Body, HalfSent},
+    http_connection::Body,
+    http_drain::Drain,
     http_guard::{
-        bearer_token, check_host, check_origin, is_private, own_hosts, AllowedHost, AllowedOrigin,
-        Refusal, LOOPBACK_HOSTS,
+        bearer_token, check_host, check_origin, own_hosts, AllowedHost, AllowedOrigin, Refusal,
+        LOOPBACK_HOSTS,
     },
-    http_newcomers::{Newcomers, Progress},
+    http_newcomers::Progress,
     http_refusal_log::RefusalLog,
-    http_upgrade::{adopted_listener, Drain, Upgrade},
     mcp_server::{shared_reads::SharedReads, token_store::Accounts},
     mesh::{
         link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
         store::LinkSet,
     },
-    server_log::ServerLog,
 };
 use rho_daemon_link::daemon::Opener;
 
-/// The log of `rho daemon serve --http`.
-const LOG: ServerLog = ServerLog::Stderr("rho daemon serve");
-
-/// WebSocket endpoint path served by `rho daemon serve --http`.
+/// The bridge's WebSocket endpoint.
 pub(super) const ENDPOINT: &str = "/ws";
 
 /// Where clients reach a bridge that listens on `listen`.
 pub(super) fn ws_url(listen: SocketAddr) -> anyhow::Result<BridgeUrl> {
     Ok(format!("ws://{listen}{ENDPOINT}").parse()?)
-}
-
-/// The longest the server waits, on a stop signal or an in-place upgrade,
-/// for each WebSocket to receive the daemon's answers to requests it already
-/// sent and its closing frame, and for each other request under way to be
-/// answered.
-//
-// A tripwire for a stalled client or daemon: daemon requests answer once
-// started (a prompt or a login answers, then streams), and a closing daemon
-// connection gives each write `rho_protocol::CLOSE_GRACE` (1 s).
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Options for `rho daemon serve --http`.
-pub struct HttpOptions {
-    pub address: SocketAddr,
-    /// `Host` names to accept besides loopback and the bound private IP.
-    pub allowed_hosts: Vec<String>,
-    /// Browser `Origin` values to accept; requests with any other `Origin`
-    /// are refused, and requests without one pass.
-    pub allowed_origins: Vec<String>,
-    /// The listening socket a re-executing server handed this one
-    /// (`http_upgrade`), on `address`, to serve on in place of binding it.
-    pub inherited_listener: Option<std::net::TcpListener>,
-    /// How the server upgrades in place once its executable is replaced;
-    /// without one it keeps its binary.
-    pub upgrade: Option<Upgrade>,
-    /// The installed rho, which starts the daemon when none runs: the
-    /// server's own executable, or for a server running from a copy, the
-    /// file it copied, so the daemon runs from a copy of its own.
-    pub installed: std::path::PathBuf,
-    /// This server and the credential store it reads its tokens from,
-    /// which it records once it listens ([`super::bridge_store`]).
-    pub recording: bridge_store::Recording,
 }
 
 pub(super) type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -168,10 +125,10 @@ pub(super) struct StoreTokenLoader {
 }
 
 impl StoreTokenLoader {
-    pub(super) fn new(log: ServerLog, accounts: Accounts) -> Self {
+    pub(super) fn new(accounts: Accounts) -> Self {
         Self {
-            tokens: Arc::new(SharedReads::new(log, accounts.clone())),
-            links: Arc::new(SharedReads::new(log, accounts.clone())),
+            tokens: Arc::new(SharedReads::new(accounts.clone())),
+            links: Arc::new(SharedReads::new(accounts.clone())),
             accounts,
         }
     }
@@ -215,15 +172,10 @@ impl TokenLoader for StoreTokenLoader {
 /// and again whenever the set may have changed. A set that cannot be read
 /// closes the WebSocket too: a new connection could not authenticate
 /// without it, so an open one must not outlive it.
-async fn until_cut_off(
-    log: ServerLog,
-    tokens: &impl TokenLoader,
-    presented: &str,
-    opener: &Opener,
-) -> CloseFrame {
+async fn until_cut_off(tokens: &impl TokenLoader, presented: &str, opener: &Opener) -> CloseFrame {
     match opener {
-        Opener::Device(name, _) => until_revoked(log, tokens, presented, name).await,
-        Opener::Machine(peer) => until_unlinked(log, tokens, presented, peer).await,
+        Opener::Device(name, _) => until_revoked(tokens, presented, name).await,
+        Opener::Machine(peer) => until_unlinked(tokens, presented, peer).await,
     }
 }
 
@@ -234,12 +186,7 @@ async fn until_cut_off(
 /// which a `rho daemon token` command may hold, and a revocation must not
 /// wait behind it. One write runs at a time. A failed refresh is logged and
 /// tried again at the next re-check; it never closes the WebSocket.
-async fn until_revoked(
-    log: ServerLog,
-    tokens: &impl TokenLoader,
-    presented: &str,
-    token_name: &str,
-) -> CloseFrame {
+async fn until_revoked(tokens: &impl TokenLoader, presented: &str, token_name: &str) -> CloseFrame {
     let mut refreshed: Option<tokio::time::Instant> = None;
     let mut writing: Option<tokio::task::JoinHandle<anyhow::Result<()>>> = None;
     loop {
@@ -265,9 +212,9 @@ async fn until_revoked(
                 return close_frame(CloseCode::Policy, "the bearer token was revoked".to_owned())
             }
             Err(error) => {
-                log.warn(format_args!(
+                tracing::warn!(target: "rho_coding_agent::app::daemon_http::server",
                     "closing the WebSocket of daemon token {token_name:?}: could not read the daemon HTTP tokens to check it: {error:#}"
-                ));
+                );
                 return close_frame(
                     CloseCode::Error,
                     "the server could not read its bearer tokens".to_owned(),
@@ -282,7 +229,6 @@ async fn until_revoked(
 /// once no finished link holds `presented`, as after an unlink. A linked
 /// machine's token keeps no `last_seen`.
 async fn until_unlinked(
-    log: ServerLog,
     tokens: &impl TokenLoader,
     presented: &str,
     peer: &DaemonIdentity,
@@ -292,10 +238,10 @@ async fn until_unlinked(
             Ok(links) if links.authenticate(presented).is_some() => {}
             Ok(_) => return close_frame(CloseCode::Policy, "the link was removed".to_owned()),
             Err(error) => {
-                log.warn(format_args!(
+                tracing::warn!(target: "rho_coding_agent::app::daemon_http::server",
                     "closing the WebSocket of linked machine {:?} ({}): could not read the machine links to check it: {error:#}",
                     peer.name, peer.id
-                ));
+                );
                 return close_frame(
                     CloseCode::Error,
                     "the server could not read its machine links".to_owned(),
@@ -306,80 +252,8 @@ async fn until_unlinked(
     }
 }
 
-/// Production connector: connects raw to the local daemon, starting it first
-/// from the installed rho at `executable` if it is not yet running.
-struct LocalDaemonConnector {
-    executable: std::path::PathBuf,
-}
-
-impl DaemonConnector for LocalDaemonConnector {
-    type Stream = rho_daemon_link::daemon::RawStream;
-
-    // The daemon hears who `opener` is from the hello alone.
-    fn connect(&self, _opener: &Opener) -> BoxFuture<anyhow::Result<Self::Stream>> {
-        self.reach()
-    }
-
-    fn connect_reverse(&self, peer: DaemonIdentity) -> BoxFuture<anyhow::Result<Self::Stream>> {
-        let connected = self.reach();
-        Box::pin(async move {
-            let mut stream = connected.await?;
-            // Read once the daemon is reached, as it mints its key when it
-            // binds.
-            let key = tokio::task::spawn_blocking(|| {
-                let paths = rho_daemon_link::daemon::DaemonPaths::of_this_process()?;
-                rho_daemon_link::daemon::reverse::ReverseKey::read(&paths.reverse_key).with_context(
-                    || {
-                        format!(
-                            "could not read the daemon's reverse channel key at {}",
-                            paths.reverse_key.display()
-                        )
-                    },
-                )
-            })
-            .await??;
-            stream
-                .write_all(&rho_daemon_link::daemon::reverse::opening(&key, &peer))
-                .await
-                .context("could not hand the daemon a reverse channel")?;
-            Ok(stream)
-        })
-    }
-}
-
-impl LocalDaemonConnector {
-    fn reach(&self) -> BoxFuture<anyhow::Result<rho_daemon_link::daemon::RawStream>> {
-        Box::pin(rho_daemon_link::daemon_connect::connect_raw_or_start(
-            self.executable.clone(),
-        ))
-    }
-}
-
-/// Which process serves, and so where it logs and what ends its WebSockets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RunsIn {
-    /// `rho daemon serve --http`, which outlives a daemon's restart and
-    /// moves to a new rho by itself: its WebSockets close with `Away` as it
-    /// drains.
-    OwnProcess(ServerLog),
-    /// The daemon. Its WebSockets end as the daemon closes their
-    /// connections, once it told each client why, so they close as every
-    /// bridge's do when the daemon restarts.
-    Daemon,
-}
-
-impl RunsIn {
-    fn log(self) -> ServerLog {
-        match self {
-            Self::OwnProcess(log) => log,
-            Self::Daemon => ServerLog::Daemon,
-        }
-    }
-}
-
 /// What the server shares between every address it listens on.
 pub(super) struct Shared<C, T> {
-    runs_in: RunsIn,
     connector: C,
     tokens: T,
     /// Answers `POST /pair`, `POST /link` and `POST /link/finish`.
@@ -398,7 +272,6 @@ impl<C: DaemonConnector, T: TokenLoader> Shared<C, T> {
     /// into, for the daemon whose state is in `state_dir`, which ends as
     /// `drain` begins.
     pub(super) fn new(
-        runs_in: RunsIn,
         connector: C,
         tokens: T,
         accounts: Accounts,
@@ -406,11 +279,10 @@ impl<C: DaemonConnector, T: TokenLoader> Shared<C, T> {
         drain: Arc<Drain>,
     ) -> Arc<Self> {
         Arc::new(Self {
-            runs_in,
             connector,
             tokens,
-            unread: RefusalLog::new(runs_in.log(), "sign-ins without the saved tokens"),
-            redeemer: Redeemer::new(runs_in.log(), accounts, drain.calls(), state_dir),
+            unread: RefusalLog::new("sign-ins without the saved tokens"),
+            redeemer: Redeemer::new(accounts, drain.calls(), state_dir),
             drain,
         })
     }
@@ -418,13 +290,12 @@ impl<C: DaemonConnector, T: TokenLoader> Shared<C, T> {
     /// Resolves once a WebSocket on which `flow` says who asks is to close
     /// because the server goes away.
     fn draining(&self, flow: Flow) -> BoxFuture<()> {
-        match (self.runs_in, flow) {
+        match flow {
             // The daemon keeps no reverse channel among the connections it
             // closes, so the server ends those.
-            (RunsIn::OwnProcess(_), _) | (RunsIn::Daemon, Flow::Answers) => {
-                Box::pin(self.drain.began())
-            }
-            (RunsIn::Daemon, Flow::Asks) => Box::pin(std::future::pending()),
+            Flow::Answers => Box::pin(self.drain.began()),
+            // The daemon closes these, once it told each client why.
+            Flow::Asks => Box::pin(std::future::pending()),
         }
     }
 }
@@ -477,166 +348,6 @@ impl<C: DaemonConnector, T: TokenLoader> ServerState<C, T> {
     }
 }
 
-/// Listens on `address`, unless a bridge on this rho home, its record in
-/// `state_dir` says, already serves there reading its tokens from
-/// `backend`, as this one would: the bridge this one would be, as the
-/// bridge's scheduled task starts one every minute its last one stopped,
-/// or a person starts a second. `None` then, said on stderr. One on another
-/// store is not, and this one fails, as it would to record itself beside
-/// it.
-async fn bind_unless_served(
-    address: SocketAddr,
-    backend: rho_providers::credentials::CredentialStoreBackend,
-    state_dir: &Path,
-) -> anyhow::Result<Option<TcpListener>> {
-    let error = match TcpListener::bind(address).await {
-        Ok(listener) => return Ok(Some(listener)),
-        Err(error) => error,
-    };
-    if error.kind() == std::io::ErrorKind::AddrInUse {
-        if let Some(pid) = bridge_store::recorded(state_dir)?
-            .filter(|recorded| recorded.backend == backend)
-            .and_then(|recorded| recorded.listening_on(address))
-        {
-            eprintln!(
-                "rho daemon serve: a bridge on this rho home (pid {pid}) already serves {address}; exiting"
-            );
-            return Ok(None);
-        }
-    }
-    Err(error).with_context(|| format!("could not listen on {address}"))
-}
-
-/// Binds `options.address` (or adopts `options.inherited_listener`) and serves
-/// `rho-protocol` over WebSocket (`GET /ws`), and pairing codes' redeems
-/// (`POST /pair`), until `shutdown` resolves or the
-/// executable is replaced and upgraded in place. Returns at once, as
-/// success, when a bridge on this rho home that reads the same credential
-/// store already serves there.
-pub async fn serve_http(
-    options: HttpOptions,
-    environment: ClientEnvironment,
-    shutdown: impl Future<Output = ()>,
-) -> anyhow::Result<()> {
-    let ip = options.address.ip();
-    if !is_private(ip) {
-        anyhow::bail!(
-            "rho daemon serve --http binds a loopback address, such as 127.0.0.1:8766, or this machine's address on a private network, such as 192.168.1.20:8766 or a NetBird or Tailscale peer's 100.x.y.z:8766, not {}; reach it from elsewhere through a tunnel",
-            options.address
-        );
-    }
-    let allowed = Allowed::on(ip, &options.allowed_hosts, &options.allowed_origins)?;
-    let state_dir = rho_daemon_link::daemon::DaemonPaths::of_this_process()
-        .context("could not find the rho home's daemon state")?
-        .state_dir;
-    rho_daemon_link::daemon::raise_open_file_limit();
-    let listener = match options.inherited_listener {
-        Some(socket) => adopted_listener(socket, options.address)?,
-        None => {
-            let Some(listener) =
-                bind_unless_served(options.address, options.recording.backend, &state_dir).await?
-            else {
-                return Ok(());
-            };
-            listener
-        }
-    };
-    let local = listener.local_addr()?;
-    // Before the first connection, so the daemon never pairs or revokes a
-    // device in another store, and once listening, so the record says where
-    // a bridge that runs serves. A bridge that fails to listen records
-    // nothing. Before the line saying where it listens, too: whoever reads
-    // that line, a person or a test, may count the bridge as recorded.
-    bridge_store::record(&state_dir, options.recording, &[local])?;
-    eprintln!("rho daemon serve listening on ws://{local}{ENDPOINT}");
-    if !ip.is_loopback() {
-        eprintln!(
-            "rho daemon serve: plain HTTP/WS on a network address: anyone who can read traffic on that network can read requests, bearer tokens included"
-        );
-    }
-    let accounts = Accounts::rho();
-    let shared = Shared::new(
-        RunsIn::OwnProcess(LOG),
-        LocalDaemonConnector {
-            executable: options.installed,
-        },
-        StoreTokenLoader::new(LOG, accounts.clone()),
-        accounts,
-        state_dir,
-        Arc::new(Drain::new()),
-    );
-    let state = ServerState::new(allowed, environment, shared);
-    let newcomers = Newcomers::new(LOG);
-    let Some(upgrade) = options.upgrade else {
-        accept_until(&listener, &newcomers, &state, shutdown).await?;
-        stop(&state.shared.drain).await;
-        return Ok(());
-    };
-    let replaced = accept_until(&listener, &newcomers, &state, async {
-        tokio::select! {
-            () = shutdown => None,
-            version = upgrade.replaced() => Some(version),
-        }
-    })
-    .await?;
-    match replaced {
-        Some(version) => Err(state
-            .shared
-            .drain
-            .finish(upgrade, &version, listener, DRAIN_TIMEOUT)
-            .await),
-        None => {
-            stop(&state.shared.drain).await;
-            Ok(())
-        }
-    }
-}
-
-/// Closes every open WebSocket once the daemon has answered what it sent,
-/// and every other connection once it answered the request it serves, such
-/// as a pairing code's redeem, waiting at most [`DRAIN_TIMEOUT`].
-async fn stop(drain: &Drain) {
-    let left = drain.settle(DRAIN_TIMEOUT).await;
-    if left > 0 {
-        eprintln!(
-            "rho daemon serve: {left} connections, WebSockets or redeems still under way after DRAIN_TIMEOUT ({DRAIN_TIMEOUT:?}); ending them"
-        );
-    }
-}
-
-/// Serves each connection `listener` accepts until `until` resolves, and
-/// returns its output, for a bridge of its own process.
-///
-/// Counting a redeem in the drain only until its store work ends would let
-/// the server exit with the code spent and the token it bought not yet
-/// written to the client; the connection it came on is counted instead.
-pub(super) async fn accept_until<C, T, U>(
-    listener: &TcpListener,
-    newcomers: &Newcomers,
-    state: &Arc<ServerState<C, T>>,
-    until: impl Future<Output = U>,
-) -> std::io::Result<U>
-where
-    C: DaemonConnector,
-    T: TokenLoader,
-{
-    let shared = &state.shared;
-    let state = Arc::clone(state);
-    http_connection::accept_until(
-        listener,
-        newcomers,
-        &shared.drain,
-        HalfSent::Awaited,
-        shared.runs_in.log(),
-        move |request, peer, progress| {
-            let state = Arc::clone(&state);
-            async move { handle(state, request, peer, &progress).await }
-        },
-        until,
-    )
-    .await
-}
-
 /// What the bridge serves at a path.
 #[derive(Clone, Copy)]
 enum Route {
@@ -684,7 +395,6 @@ pub(super) async fn handle<C: DaemonConnector, T: TokenLoader>(
     progress: &Progress,
 ) -> Response<Body> {
     let shared = &state.shared;
-    let log = shared.runs_in.log();
     let Some(route) = Route::of(request.uri().path()) else {
         return refusal(StatusCode::NOT_FOUND, "not found");
     };
@@ -712,7 +422,7 @@ pub(super) async fn handle<C: DaemonConnector, T: TokenLoader>(
         }
         Route::Machine => {
             progress.arrived();
-            return serve_machine(log, shared.redeemer.state_dir.clone(), request.method()).await;
+            return serve_machine(shared.redeemer.state_dir.clone(), request.method()).await;
         }
         Route::WebSocket => Flow::Asks,
         Route::Peer => Flow::Answers,
@@ -795,7 +505,7 @@ pub(super) async fn handle<C: DaemonConnector, T: TokenLoader>(
     let daemon_stream = match connected {
         Ok(stream) => stream,
         Err(error) => {
-            log.warn(format_args!("could not reach the rho daemon: {error:#}"));
+            tracing::warn!(target: "rho_coding_agent::app::daemon_http::server", "could not reach the rho daemon: {error:#}");
             return refusal(
                 StatusCode::SERVICE_UNAVAILABLE,
                 &format!("could not reach the rho daemon: {error:#}"),
@@ -817,14 +527,13 @@ pub(super) async fn handle<C: DaemonConnector, T: TokenLoader>(
                 let shared = &state.shared;
                 let cut_off = async {
                     tokio::select! {
-                        close = until_cut_off(log, &shared.tokens, &presented, &opener) => close,
+                        close = until_cut_off(&shared.tokens, &presented, &opener) => close,
                         () = shared.drain.over.cancelled() => {
                             close_frame(CloseCode::Away, "server going away".to_owned())
                         }
                     }
                 };
                 let relayed = Relayed {
-                    log,
                     host_env: &state.host_env,
                     opener: &opener,
                     flow,

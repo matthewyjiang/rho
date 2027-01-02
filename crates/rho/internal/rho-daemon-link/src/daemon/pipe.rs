@@ -1,21 +1,19 @@
 //! Connections to this daemon from inside its own process: what the daemon
 //! serves on the network itself (`app::daemon_listen`) reaches the
-//! daemon over an in-memory pipe, where a bridge of its own process
-//! connects to the daemon's socket.
+//! daemon over an in-memory pipe.
 //!
 //! A pipe carries the same lines the socket would, and [`BoundDaemon::serve`]
 //! serves it the same way: it counts as a connection, hears the daemon's
-//! goodbye, and closes with the others. Two things differ.
+//! goodbye, and closes with the others.
 //!
-//! - The daemon takes whoever holds a client's pipe for a client on this
-//!   machine, as it does on its socket. Only the hello says otherwise, which
-//!   the relay between the pipe and a remote client stamps
-//!   (`daemon_http::bridge`), so a pipe goes to that relay and to nothing
-//!   else. [`Pipes::open`] asks for the [`Opener`] so that none is opened
-//!   before its client signed in, but does not enforce it.
-//! - No opening line is read from one ([`super::reverse::sort`]). A reverse
-//!   channel is asked for by [`Pipes::open_reverse`], so nothing a remote
-//!   client sends can turn its pipe into one.
+//! The daemon takes whoever holds a client's pipe for a client on this
+//! machine, as it does on its socket. Only the hello says otherwise, which
+//! the relay between the pipe and a remote client stamps
+//! (`daemon_http::bridge`), so a pipe goes to that relay and to nothing
+//! else. [`Pipes::open`] asks for the [`Opener`] so that none is opened
+//! before its client signed in, but does not enforce it.
+//! A reverse channel is asked for by [`Pipes::open_reverse`], so nothing a
+//! remote client sends can turn its pipe into one.
 //!
 //! [`BoundDaemon::serve`]: super::server::BoundDaemon::serve
 

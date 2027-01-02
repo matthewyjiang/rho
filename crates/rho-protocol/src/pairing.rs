@@ -1,5 +1,5 @@
 //! The pairing string: everything a client needs to reach a machine's
-//! WebSocket bridge (`rho daemon serve --http`), in one line to copy from
+//! WebSocket bridge, in one line to copy from
 //! that machine to the client.
 //!
 //! It is `rho_pair_<version>_` followed by the unpadded base64url of a JSON

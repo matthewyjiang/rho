@@ -105,7 +105,7 @@ impl Caller {
     }
 
     /// The name of the bridge token whose device opened the caller's
-    /// connection: what `rho daemon serve --http` set on the connection's
+    /// connection: what the bridge set on the connection's
     /// hello ([`crate::HelloQuery::bridge_device`]). `None` on a connection
     /// that did not come through the bridge, such as one over ssh or from
     /// this machine.
@@ -132,7 +132,7 @@ impl Caller {
 
     /// The linked machine whose token opened the caller's connection, by
     /// its daemon's id and the name this machine calls it: what
-    /// `rho daemon serve --http` set on the connection's hello
+    /// the bridge set on the connection's hello
     /// ([`crate::HelloQuery::bridge_peer`]). `None` on any other
     /// connection, a device's included.
     ///

@@ -66,7 +66,7 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
             .await
         }
         DaemonCommand::Restart => restart(&paths).await,
-        DaemonCommand::Serve(args) => http::serve(&args, cli).await,
+        DaemonCommand::Serve { .. } => super::removed_servers::daemon_serve().await,
         DaemonCommand::Token { command } => http::token(&command, cli),
         DaemonCommand::Bridge { command } => http::bridge(&command, cli).await,
         DaemonCommand::CliProxyApi { command } => {

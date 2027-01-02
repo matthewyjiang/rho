@@ -2,7 +2,7 @@
 //! (`rho/mesh/link_all`, `rho/mesh/vouch_link`, `rho/mesh/link/mint`), and
 //! removing a machine from every machine (`rho/mesh/remove_everywhere`,
 //! `rho/mesh/unlink_peer`), through four real daemons in sandboxed homes,
-//! each with a real `rho daemon serve --http` on loopback: the new machine
+//! each with its daemon's bridge on loopback: the new machine
 //! redeems each machine's link code at that machine's bridge itself.
 
 use pretty_assertions::assert_eq;
@@ -21,19 +21,15 @@ use rho_protocol::{
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 
 use super::{
-    auth::rpc_error,
-    devices::{serve_bridge_at, serve_restartable_bridge},
-    serve_http::HeldAddress,
-    sessions::Sandbox,
+    auth::rpc_error, devices::serve_bridge, network, serve_http::HeldAddress, sessions::Sandbox,
 };
 
 /// One machine: a daemon with a frontend connected directly, as over ssh,
-/// and, once it serves one, a bridge on loopback, which outlives a stop of
-/// the daemon.
+/// and, once it serves one, a bridge on loopback.
 pub(super) struct Machine {
     pub(super) sandbox: Sandbox,
     pub(super) client: Client,
-    bridge: Option<tokio::process::Child>,
+    bridge: Option<network::Bridge>,
     /// Where its bridge listens, once it served one; given up last.
     address: Option<HeldAddress>,
 }
@@ -69,7 +65,7 @@ impl Machine {
     /// Starts its bridge: machines it links with from now on learn where
     /// it is, and dial it.
     async fn serve(&mut self) {
-        let (bridge, address) = serve_restartable_bridge(&self.sandbox).await;
+        let (bridge, address) = serve_bridge(&self.sandbox).await;
         self.bridge = Some(bridge);
         self.address = Some(address);
     }
@@ -85,14 +81,14 @@ impl Machine {
     /// it, nor it them, as it dials none, learning no bridge of the
     /// machines it linked.
     pub(super) async fn sleep(&mut self) {
-        let mut bridge = self.bridge.take().expect("it serves a bridge");
-        bridge.kill().await.unwrap();
+        let bridge = self.bridge.take().expect("it serves a bridge");
+        bridge.stop().await;
     }
 
     /// Starts its bridge again where it listened, as when it wakes.
     pub(super) async fn wake(&mut self) {
         let address = self.address.as_deref().expect("it served a bridge");
-        self.bridge = Some(serve_bridge_at(&self.sandbox, address).await.0);
+        self.bridge = Some(network::Bridge::serve(&self.sandbox, address).await);
     }
 
     /// Where its bridge listens.
@@ -100,8 +96,7 @@ impl Machine {
         self.address.as_deref().expect("it served a bridge")
     }
 
-    /// Stops its daemon, as `rho daemon stop` does. A bridge it serves
-    /// starts it again once a machine dials.
+    /// Stops its daemon, as `rho daemon stop` does.
     pub(super) async fn stop(&self) {
         let stopped = tokio::process::Command::from(self.sandbox.rho("fixed"))
             .args(["daemon", "stop"])

@@ -1,23 +1,18 @@
 //! `rho mcp serve` and `rho mcp token`: the boundary that reads the process
 //! environment (the caller context it started in, the environment sessions
 //! run with, the host name the server goes by, the rho home its record for
-//! the daemon and an HTTP server's watches use, the executable and arguments it upgrades with,
-//! the socket a server it replaced handed it) and the credential store, then hands resolved
-//! values to `rho_daemon::app::mcp_server`.
+//! the daemon uses) and the credential store, then hands resolved values to
+//! `rho_daemon::app::mcp_server`.
 
 use rho_protocol::ClientEnvironment;
 
-use crate::app::separate_servers::{note_deprecated, Server};
-use crate::cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope};
-use rho_daemon::app::{
-    http_upgrade::{take_over, Upgrade},
-    mcp_server::{
-        self, token_store,
-        tokens::{MachineArgument, Rotation, TokenSet},
-        watch, DaemonControl, HttpOptions, Settings,
-    },
+use crate::app::removed_servers;
+use crate::cli::{Cli, McpLimits, McpServeArgs, McpTokenCommand, McpTokenScope};
+use rho_daemon::app::mcp_server::{
+    self, token_store,
+    tokens::{MachineArgument, Rotation, TokenSet},
+    watch, DaemonControl, Settings,
 };
-use rho_daemon_link::daemon::Executable;
 use rho_other_agents::grant_limits::Workspaces;
 use rho_sessions::{
     app::config_repository::ConfigRepository,
@@ -26,42 +21,27 @@ use rho_sessions::{
 };
 
 pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> {
-    // Taken first, before anything this process starts could inherit it.
-    let inherited_listener = take_over(args.listener_fd, args.predecessor).await?;
-    let control = DaemonControl::new();
-    let environment = ClientEnvironment::of_this_process();
-    let dir = rho_other_agents::paths::state_path(&rho_other_agents::paths::rho_dir()?, watch::DIR);
-    let terms = settings(args)?.resolve(cli.config.clone());
-    match args.http {
-        None => {
-            let context = CallerContext::from_env(|name| std::env::var_os(name))?;
-            let access = args.scope.map_or(Access::Write, access);
-            mcp_server::serve_stdio(control, access, context, environment, terms, &dir).await
-        }
-        Some(address) => {
-            note_deprecated(Server::Mcp);
-            // The tokens and webhooks live in the credential store.
-            open_credential_store(cli)?;
-            mcp_server::serve_http(
-                control,
-                HttpOptions {
-                    address,
-                    allowed_hosts: args.allow_host.clone(),
-                    allowed_origins: args.allow_origin.clone(),
-                    terms,
-                    dir,
-                    inherited_listener,
-                    upgrade: upgrade(),
-                },
-                environment,
-            )
-            .await
-        }
+    if !args.http.is_empty() {
+        return Err(removed_servers::mcp_serve_http());
     }
+    let dir = rho_other_agents::paths::state_path(&rho_other_agents::paths::rho_dir()?, watch::DIR);
+    let terms = settings(&args.limits)?.resolve(cli.config.clone());
+    let context = CallerContext::from_env(|name| std::env::var_os(name))?;
+    let access = args.scope.map_or(Access::Write, access);
+    let environment = ClientEnvironment::of_this_process();
+    mcp_server::serve_stdio(
+        DaemonControl::new(),
+        access,
+        context,
+        environment,
+        terms,
+        &dir,
+    )
+    .await
 }
 
-/// What `args` set a server to.
-pub(super) fn settings(args: &McpServeArgs) -> anyhow::Result<Settings> {
+/// What `args` set a server to, `max_watches` aside.
+pub(super) fn settings(args: &McpLimits) -> anyhow::Result<Settings> {
     let unnamed = args
         .name
         .as_ref()
@@ -71,23 +51,8 @@ pub(super) fn settings(args: &McpServeArgs) -> anyhow::Result<Settings> {
         name: args.name.clone(),
         max_sessions: args.max_sessions,
         max_depth: args.max_depth,
-        max_watches: args.max_watches,
+        max_watches: None,
     })
-}
-
-/// How this server upgrades in place: its executable, re-executed with the
-/// arguments it started with. None where it cannot.
-fn upgrade() -> Option<Upgrade> {
-    let executable = Executable::of_this_process()
-        .inspect_err(|error| {
-            tracing::warn!(%error, "could not find the server's executable; it will not upgrade in place");
-        })
-        .ok()?;
-    Some(Upgrade::new(
-        "rho mcp serve",
-        executable,
-        std::env::args_os().skip(1),
-    ))
 }
 
 pub(in crate::app) fn token(command: &McpTokenCommand, cli: &Cli) -> anyhow::Result<()> {

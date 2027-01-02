@@ -1,5 +1,4 @@
-//! Webhook watches for the HTTP MCP server, `rho mcp serve --http`'s and the
-//! daemon's own: a caller asks to hear of a
+//! Webhook watches for the HTTP MCP server: a caller asks to hear of a
 //! session at a webhook target the owner configured (`webhooks.rs`), with
 //! `watch` or with `notify` on `new` and `prompt`, and the server POSTs the
 //! session's news there: each time it stops to wait for a person, and once
@@ -128,7 +127,7 @@ pub(crate) enum WatchMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum WhyOff {
     /// Another server on the rho home does.
-    #[error("the rho daemon or another `rho mcp serve --http` on this rho home keeps them")]
+    #[error("another rho daemon on this rho home keeps them")]
     KeptElsewhere,
     /// A server that serves on without them could not read them.
     #[error("it could not read the saved ones")]
@@ -204,7 +203,7 @@ impl Watches {
         let Some(held) = store.lock()? else {
             tracing::warn!(target: "rho_coding_agent::app::mcp_server::watch",
                 lock = %store.lock_path().display(),
-                "the rho daemon or another rho mcp serve --http keeps this rho home's webhook watches; this one refuses watch and notify"
+                "another process keeps this rho home's webhook watches; this one refuses watch and notify"
             );
             return Ok(WatchMode::Off(WhyOff::KeptElsewhere));
         };

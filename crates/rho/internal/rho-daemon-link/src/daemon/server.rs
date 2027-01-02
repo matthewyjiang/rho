@@ -28,7 +28,7 @@ use super::{
     paths::DaemonPaths,
     pipe::{PipeListener, Piped},
     platform::{self, Accepted, Listener},
-    reverse::{self, Opened, ReverseChannels, ReverseKey},
+    reverse::ReverseChannels,
     served_here::ServedHere,
     shutdown::{Ending, Shutdown},
 };
@@ -39,8 +39,6 @@ pub struct BoundDaemon {
     listener: Listener,
     paths: DaemonPaths,
     started_at: u64,
-    /// What a reverse channel to this daemon opens with.
-    reverse_key: ReverseKey,
     // Handed to the caller in [`Served`] once serving ends.
     lock: DaemonLock,
 }
@@ -171,10 +169,8 @@ pub fn bind(paths: &DaemonPaths, lock: DaemonLock) -> io::Result<BoundDaemon> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    // Before the socket, so no bridge that reached it reads an older key.
-    let reverse_key = ReverseKey::mint(&paths.reverse_key)?;
     let listener = Listener::bind(paths)?;
-    publish(paths, listener, reverse_key, lock, "rho daemon listening")
+    publish(paths, listener, lock, "rho daemon listening")
 }
 
 /// Serves the listener the daemon this process restarted from handed it,
@@ -185,29 +181,13 @@ pub fn rebind(
     lock: DaemonLock,
     Inherited(listener): Inherited,
 ) -> io::Result<BoundDaemon> {
-    // The key the listener's daemon minted, which a bridge that reached
-    // the socket meanwhile, its connection waiting in the backlog, sent.
-    let reverse_key = match ReverseKey::read(&paths.reverse_key) {
-        Ok(key) => key,
-        Err(error) => {
-            tracing::warn!(target: "rho_coding_agent::daemon::server", %error, "could not read the reverse channel key; minting a new one");
-            ReverseKey::mint(&paths.reverse_key)?
-        }
-    };
-    publish(
-        paths,
-        listener,
-        reverse_key,
-        lock,
-        "rho daemon re-executed in place",
-    )
+    publish(paths, listener, lock, "rho daemon re-executed in place")
 }
 
 /// Writes the info file for the daemon `listener` serves.
 fn publish(
     paths: &DaemonPaths,
     listener: Listener,
-    reverse_key: ReverseKey,
     lock: DaemonLock,
     message: &'static str,
 ) -> io::Result<BoundDaemon> {
@@ -235,7 +215,6 @@ fn publish(
         listener,
         paths: paths.clone(),
         started_at,
-        reverse_key,
         lock,
     })
 }
@@ -258,10 +237,9 @@ impl BoundDaemon {
     /// Accepts connections and routes their requests to `service` until
     /// `shutdown` is requested, by the service (on `rho/daemon/stop` or
     /// `rho/daemon/restart`) or by the caller (for example on a signal).
-    /// A connection that opens as a reverse channel goes to `reverse`
-    /// instead ([`super::reverse`]), which owns it from then on. What `pipes`
-    /// opens is served as a connection is, until shutdown is requested, from
-    /// when opening one fails.
+    /// What `pipes` opens is served as a connection is, until shutdown is
+    /// requested, from when opening one fails; but a reverse channel goes to
+    /// `reverse` ([`super::reverse`]), which owns it from then on.
     ///
     /// Shutdown is graceful: stop accepting, await `before_closing` with how
     /// the daemon ends, which may still use the open connections, as linked
@@ -283,11 +261,9 @@ impl BoundDaemon {
             mut listener,
             paths,
             started_at: _,
-            reverse_key,
             lock,
         } = self;
         let here = ServedHere::new(&paths.socket, shutdown.token().clone());
-        let reverse_key = Arc::new(reverse_key);
         let info = Arc::new(DaemonInfo {
             version: env!("RHO_APP_VERSION").to_owned(),
             pid: std::process::id(),
@@ -323,33 +299,13 @@ impl BoundDaemon {
                 },
                 accepted = accepting.next(&mut listener) => match accepted {
                     Ok(stream) => {
-                        let service = Arc::clone(&service);
-                        let info = Arc::clone(&info);
-                        let closing = closing.clone();
-                        let reverse = Arc::clone(&reverse);
-                        let reverse_key = Arc::clone(&reverse_key);
-                        connections.spawn(async move {
-                            let opened = tokio::select! {
-                                opened = reverse::sort(stream, &reverse_key) => opened,
-                                () = closing.cancelled() => return,
-                            };
-                            let stream = match opened {
-                                Ok(Opened::Client(stream)) => stream,
-                                Ok(Opened::Reverse { peer, stream }) => {
-                                    reverse(peer, Box::new(stream));
-                                    return;
-                                }
-                                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                                    tracing::warn!(target: "rho_coding_agent::daemon::server", %error, "dropped a reverse channel");
-                                    return;
-                                }
-                                Err(error) => {
-                                    tracing::debug!(target: "rho_coding_agent::daemon::server", %error, "dropped a connection that opened wrongly");
-                                    return;
-                                }
-                            };
-                            serve_client(stream, info, service, closing).await;
-                        });
+                        let client = serve_client(
+                            stream,
+                            Arc::clone(&info),
+                            Arc::clone(&service),
+                            closing.clone(),
+                        );
+                        connections.spawn(client);
                     }
                     Err(error) => {
                         tracing::error!(target: "rho_coding_agent::daemon::server", %error, "accept failed; shutting down");

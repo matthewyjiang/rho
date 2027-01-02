@@ -13,7 +13,7 @@ It turns the bridge on, with a service that keeps Rho running after a reboot, an
 ```text
 $ rho daemon bridge setup
 rho_pair_1_eyJ1cmwiOiJ3czovLzEwMC4xMDEuMTAyLjEwMzo4NzY2L3dzIiwidG9rZW4iOiJyaG9fZGFlbW9uXz…
-the daemon serves ws://100.101.102.103:8766/ws, and rho-daemon-http.service keeps it running; paste the line above in Rho UI. …
+the daemon serves ws://100.101.102.103:8766/ws; rho-daemon-http.service keeps it running. Paste the line above into Rho UI. …
 ```
 
 The pairing string is the only thing on stdout, so a script can capture it.
@@ -35,7 +35,7 @@ You don't need setup to [link machines](/mesh) or pair a phone: `rho machines li
 
 ### A bridge set up by an earlier Rho {#earlier}
 
-Before 3.38, setup installed a service that ran the bridge as a process of its own, `rho daemon serve --http`. It still works. Run `rho daemon service on` to have the daemon serve it instead, on the same address. Linked machines and paired devices keep working: they reconnect after a few seconds. Running `rho daemon bridge setup` again does the same, but it also rotates the `rho-ui` token. If the daemon can't serve the address, setup starts the earlier bridge again.
+Before 3.38, setup installed a service that ran the bridge as a process of its own, `rho daemon serve --http`, which Rho 4.0 removed. Once you update, that service moves the bridge to the daemon by itself, on the same address, as `rho daemon service on` does. Linked machines and paired devices keep working: they reconnect after a few seconds. What kept it from moving is in the service's log.
 
 ## Choosing the address
 
@@ -47,7 +47,7 @@ Before 3.38, setup installed a service that ran the bridge as a process of its o
 
 - **Port in use.** If the port is taken, setup stops before installing anything, and a bridge it set up earlier keeps running as it was. Pass `--http` with another port, such as `--http 100.101.102.103:8767`. Overlay names are still allowed on the overlay's own address.
 - **Access policies.** If your Tailscale or NetBird network limits which ports its peers can reach, allow TCP to the bridge's port from the machine that runs Rho UI. Otherwise the overlay drops the connection without a word: the bridge never sees it, and Rho UI gives up after 15 seconds of no answer.
-- **Extra `Host` names.** `--allow-host <name>` allows another `Host` header, as with `rho daemon serve`. You can repeat it. `--allow-origin <origin>` allows a browser origin; a request with any other is refused.
+- **Extra `Host` names.** `--allow-host <name>` allows another `Host` header. You can repeat it. `--allow-origin <origin>` allows a browser origin; a request with any other is refused.
 - **Through a proxy.** With `--url`, the URL's host name is allowed as `Host`. Put a TLS-terminating proxy at that address that forwards WebSocket upgrades, `Authorization` header included, to the loopback address.
 
 ### What it refuses
@@ -67,7 +67,7 @@ Rho doesn't need that connection. Setup, `rho machines pair` and `rho machines l
 ```console
 $ rho daemon bridge setup
 rho_pair_1_…
-the daemon serves ws://100.75.181.167:8766/ws, and dev.rho.daemon-http keeps it running; paste the line above in Rho UI. …
+the daemon serves ws://100.75.181.167:8766/ws; dev.rho.daemon-http keeps it running. Paste the line above into Rho UI. …
 this machine could not reach its bridge on 100.75.181.167:8766: it did not answer within REACH_TIMEOUT (5s). The bridge serves there, so other machines may still reach it: …
 ```
 
@@ -263,10 +263,11 @@ This has the daemon stop listening for the bridge, then revokes the `rho-ui` tok
 
 ## By hand {#by-hand}
 
-Where setup has no service manager to install into, an OS with none of systemd, launchd and Task Scheduler, run the bridge yourself on the machine's Tailscale or NetBird address, and keep it running with what that OS has:
+On a machine without systemd, launchd or Task Scheduler (or inside a container), pass `--no-service` and supervise `rho daemon run` yourself:
 
 ```bash
-rho daemon serve --http <its Tailscale or NetBird address>:8766
+rho daemon bridge setup --no-service
+rho daemon run
 ```
 
-A bridge you start this way counts as listening. `rho machines link`, `rho machines pair` and Rho UI's link flow find it from the record it keeps in your rho home, and the pairing strings they print send devices and other machines to it. A bridge on `127.0.0.1` serves only this machine, so linking and pairing refuse it and say what to run. To add the machine in Rho UI without a pairing string, `rho daemon token rotate <name>` prints a token to paste with the bridge's address ([Over HTTP](/daemon#over-http)).
+The daemon serves the bridge whenever it runs. Setup starts a daemon if none is running; run `rho daemon stop` first if you want your own supervisor to start it instead. A bridge on `127.0.0.1` serves only this machine, so linking and pairing refuse it and say what to run. To add the machine in Rho UI without a pairing string, `rho daemon token rotate <name>` prints a token to paste with the bridge's address ([Over HTTP](/daemon#over-http)).

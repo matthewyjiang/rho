@@ -68,7 +68,7 @@ pub mod watch;
 pub mod webhooks;
 
 pub use control::DaemonControl;
-pub use http_server::{serve_http, HttpOptions, ENDPOINT};
+pub use http_server::ENDPOINT;
 pub(super) use http_server::{HttpMcp, HttpMcpAddress};
 pub use settings::Settings;
 pub(super) use settings::Terms;

@@ -138,7 +138,7 @@ pub async fn connect(paths: &DaemonPaths, hello: ClientHello) -> Result<Connecti
 
 /// Opens a raw stream to the running daemon without sending `rho/hello`.
 ///
-/// Used by protocol relays (such as `rho daemon serve --http`) so the remote
+/// Used by protocol relays (a linked machine's reverse channel), so the remote
 /// client completes the handshake directly with the daemon. Never starts a
 /// daemon.
 pub async fn connect_raw(paths: &DaemonPaths) -> Result<Stream, ConnectError> {

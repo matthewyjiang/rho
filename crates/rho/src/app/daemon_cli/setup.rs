@@ -14,14 +14,15 @@ use anyhow::Context as _;
 use rho_protocol::{BridgeUrl, Pairing};
 use rho_providers::credentials::CredentialStoreBackend;
 
-use crate::{app::separate_servers::mcp_service_note, cli::BridgeSetupArgs};
+use crate::{app::removed_servers::mcp_service_note, cli::BridgeSetupArgs};
 use rho_daemon::app::{
     daemon_http::{
         bridge_store, device_pair, self_check,
         server::RECHECK_INTERVAL,
         setup::{
             bridge_service, keep_running, keep_running_after_logout, keyring_warning, plan,
-            service_text, stop_bridge, store_to_name, turn_on, InstallFailed, Listen, Plan,
+            service_text, stop_bridge, store_to_name, turn_on, turn_on_without_service,
+            InstallFailed, Listen, Plan,
         },
         setup_overlay::find_overlay,
         setup_service::{self, Installed, PairWith},
@@ -34,6 +35,10 @@ use rho_daemon::app::{
 use rho_daemon_link::daemon::{DaemonPaths, ServiceFiles};
 use rho_sessions::app::config_repository::ConfigRepository;
 
+/// What a setup that installed no service says.
+pub(crate) const NO_SERVICE: &str =
+    "no service was installed, so keep `rho daemon run` running yourself";
+
 /// `rho daemon bridge setup`.
 pub(crate) async fn setup(args: &BridgeSetupArgs, config: Option<PathBuf>) -> anyhow::Result<()> {
     let BridgeSetupArgs {
@@ -42,8 +47,9 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, config: Option<PathBuf>) -> an
         allow_host,
         allow_origin,
         token,
+        no_service,
     } = args;
-    let (service, home) = bridge_service()?;
+    let service = (!no_service).then(bridge_service).transpose()?;
     validate_name("token", token)?;
     let listen = Listen::of(*http, url.as_deref())?;
     let overlay = if listen.wants_overlay() {
@@ -54,14 +60,23 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, config: Option<PathBuf>) -> an
     let mut plan = plan(listen, overlay, allow_host)?;
     plan.allow_origins.clone_from(allow_origin);
     let store = ConfigRepository::new(config).open_credential_store()?;
-    if let Some(warning) = keyring_warning(&service)? {
-        eprintln!("{warning}");
-    }
     let named = store_to_name(Some(store)).await?;
-    let serving = turn_on(&service, &home, &plan, named).await?;
-    if let Some(note) = keep_running_after_logout(&service).note() {
-        eprintln!("{note}");
-    }
+    let (serving, kept) = match &service {
+        Some((service, home)) => {
+            if let Some(warning) = keyring_warning(service)? {
+                eprintln!("{warning}");
+            }
+            let serving = turn_on(service, home, &plan, named).await?;
+            if let Some(note) = keep_running_after_logout(service).note() {
+                eprintln!("{note}");
+            }
+            (serving, format!("{} keeps it running", service.unit))
+        }
+        None => (
+            turn_on_without_service(&plan, named).await?,
+            NO_SERVICE.to_owned(),
+        ),
+    };
     #[cfg(target_os = "macos")]
     if let Some(warning) = rho_daemon::app::daemon_http::macos_firewall::bridge_warning(
         &rho_daemon::app::daemon_http::setup::installed_rho()?,
@@ -87,8 +102,8 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, config: Option<PathBuf>) -> an
     )?;
     issue_pairing(&bridge, &plan.url, token)?;
     eprintln!(
-        "the daemon serves {}, and {} keeps it running; paste the line above in Rho UI. It holds token {:?} and is shown only this once: running setup again replaces it. Pair more devices with `rho machines pair`.",
-        plan.url, service.unit, token
+        "the daemon serves {}; {kept}. Paste the line above into Rho UI. It contains token {:?} and is shown only once; running setup again replaces it. Pair more devices with `rho machines pair`.",
+        plan.url, token
     );
     // What to check, once the string is out.
     if let Some(warning) = bridge.unreached {
@@ -212,12 +227,15 @@ pub(crate) async fn service(desired: Service) -> anyhow::Result<()> {
 /// bridge's own service, or the one that keeps Rho running once Rho listens
 /// for nothing else, and revokes `token`. What is already gone is no error.
 pub(crate) fn remove(token: &str, config: Option<PathBuf>) -> anyhow::Result<()> {
-    let (service, _home) = bridge_service()?;
+    // None where the OS has no service manager.
+    let service = bridge_service().ok().map(|(service, _home)| service);
     ConfigRepository::new(config).open_credential_store()?;
     let state_dir = DaemonPaths::of_this_process()?.state_dir;
-    let installed = Installed::of(&service)?;
+    let installed = service
+        .as_ref()
+        .map_or(Ok(Installed::Absent), Installed::of)?;
     let mut removes = matches!(installed, Installed::Bridge(_));
-    if installed == Installed::ByHand {
+    if let (Installed::ByHand, Some(service)) = (&installed, &service) {
         eprintln!(
             "left {}: it was saved by hand, not by setup",
             service.definition.display()
@@ -231,8 +249,8 @@ pub(crate) fn remove(token: &str, config: Option<PathBuf>) -> anyhow::Result<()>
         println!("the daemon no longer serves the bridge");
         removes |= matches!(installed, Installed::Rho) && record.addresses.is_empty();
     }
-    if removes {
-        remove_service(&service, &installed)?;
+    if let (true, Some(service)) = (removes, &service) {
+        remove_service(service, &installed)?;
         println!("removed {}", service.unit);
     }
     let (revoked, left) = token_store::update(|tokens: &mut DaemonTokenSet| {
