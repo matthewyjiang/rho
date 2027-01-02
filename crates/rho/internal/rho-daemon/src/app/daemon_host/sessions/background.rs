@@ -513,7 +513,9 @@ impl Sessions {
     /// `rho/session/background/list`: each loaded session with background
     /// work, by session id, each item saying whether the session waits on
     /// it.
-    pub(in crate::app::daemon_host) fn background_list(&self) -> wire::SessionBackgroundListAnswer {
+    pub(in crate::app::daemon_host) fn background_list(
+        &self,
+    ) -> wire::SessionBackgroundListResponse {
         // Copied out first, so the daemon-wide map is not held while each
         // feed's list is cloned.
         let loaded: Vec<_> = self
@@ -526,22 +528,24 @@ impl Sessions {
             .map(|(session, loaded)| {
                 let awaited = loaded.background.awaited();
                 let processes = loaded.background.processes();
-                let work = loaded.feed.background().into_iter().map(|work| {
-                    let awaits = awaited::awaits(awaited.as_ref(), &work.item);
-                    let mut listed = wire::ListedBackgroundWork::new(work, awaits);
-                    if let wire::BackgroundItem::Process { id } = &listed.work.item {
-                        listed.process_title =
+                let work = loaded.feed.background().into_iter().map(|mut work| {
+                    work.awaited = awaited::awaits(awaited.as_ref(), &work.item);
+                    if let wire::BackgroundItem::Process { id } = &work.item {
+                        work.process_title =
                             processes.as_ref().and_then(|manager| manager.title(id));
                     }
-                    listed
+                    work
                 });
                 let session = wire::SessionId::new(session.to_string());
-                wire::ListedSessionBackground::new(session, work.collect())
+                wire::SessionBackground {
+                    session,
+                    work: work.collect(),
+                }
             })
             .filter(|listed| !listed.work.is_empty())
             .collect();
         sessions.sort_by(|a, b| a.session.cmp(&b.session));
-        wire::SessionBackgroundListAnswer::new(sessions)
+        wire::SessionBackgroundListResponse { sessions }
     }
 
     /// `rho/session/background/ended`: the session's ended work, loaded or
@@ -647,14 +651,14 @@ fn process_work(process: LiveProcessSummary) -> wire::BackgroundWork {
         State::Terminated => wire::BackgroundStatus::Cancelled,
         State::TimedOut | State::FailedToStart => wire::BackgroundStatus::Failed,
     };
-    wire::BackgroundWork {
-        item: wire::BackgroundItem::Process {
+    wire::BackgroundWork::new(
+        wire::BackgroundItem::Process {
             id: process.process_id,
         },
-        title: process.command,
+        process.command,
         status,
-        exit_code: process.exit_code,
-    }
+    )
+    .with_exit_code(process.exit_code)
 }
 
 fn workflow_work(run: WorkflowRailSummary) -> wire::BackgroundWork {
@@ -669,12 +673,11 @@ fn workflow_work(run: WorkflowRailSummary) -> wire::BackgroundWork {
     } else {
         wire::BackgroundStatus::Completed
     };
-    wire::BackgroundWork {
-        item: wire::BackgroundItem::Workflow { run: run.run_id },
-        title: run.workflow_name,
+    wire::BackgroundWork::new(
+        wire::BackgroundItem::Workflow { run: run.run_id },
+        run.workflow_name,
         status,
-        exit_code: None,
-    }
+    )
 }
 
 fn subagent_work(child: BackgroundChild) -> wire::BackgroundWork {
@@ -686,17 +689,16 @@ fn subagent_work(child: BackgroundChild) -> wire::BackgroundWork {
         RunState::Error => wire::BackgroundStatus::Failed,
         RunState::Stopped => wire::BackgroundStatus::Cancelled,
     };
-    wire::BackgroundWork {
-        item: wire::BackgroundItem::Subagent {
+    wire::BackgroundWork::new(
+        wire::BackgroundItem::Subagent {
             run: child.run,
             session: child
                 .session
                 .map(|session| wire::SessionId::new(session.to_string())),
         },
-        title: child.title,
+        child.title,
         status,
-        exit_code: None,
-    }
+    )
 }
 
 #[cfg(test)]

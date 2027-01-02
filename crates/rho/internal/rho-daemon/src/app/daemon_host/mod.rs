@@ -568,16 +568,16 @@ impl Service for DaemonHost {
         self.sessions.hold(params).await
     }
 
-    async fn answer_session_processes(
+    async fn session_processes(
         &self,
         params: rho_protocol::SessionProcessesParams,
-    ) -> Result<rho_protocol::SessionProcessesAnswer, RpcError> {
+    ) -> Result<rho_protocol::SessionProcessesResponse, RpcError> {
         self.sessions.processes(params).await
     }
 
-    async fn answer_session_background_list(
+    async fn list_session_background(
         &self,
-    ) -> Result<rho_protocol::SessionBackgroundListAnswer, RpcError> {
+    ) -> Result<rho_protocol::SessionBackgroundListResponse, RpcError> {
         Ok(self.sessions.background_list())
     }
 

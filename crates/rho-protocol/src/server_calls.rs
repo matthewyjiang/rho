@@ -638,11 +638,11 @@ impl ServiceCall {
                 answer::<SessionMcpReloadAnswered, _>(|| service.answer_session_mcp_reload(params))
             }
             Self::SessionProcesses(params) => {
-                answer::<SessionProcessesAnswered, _>(|| service.answer_session_processes(params))
+                answer::<SessionProcesses, _>(|| service.session_processes(params))
             }
-            Self::ListSessionBackground => answer::<SessionBackgroundListAnswered, _>(|| {
-                service.answer_session_background_list()
-            }),
+            Self::ListSessionBackground => {
+                answer::<SessionBackgroundList, _>(|| service.list_session_background())
+            }
             Self::SessionBackgroundStop(params) => {
                 answer::<SessionBackgroundStop, _>(|| service.session_background_stop(params))
             }

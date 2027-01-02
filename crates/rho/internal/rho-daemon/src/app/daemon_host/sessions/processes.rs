@@ -3,8 +3,8 @@
 //! view reads.
 
 use rho_protocol::{
-    ErrorCode, ListedProcess, ListedProcessOutput, ProcessChunk, ProcessState, ProcessStream,
-    RpcError, SessionProcess, SessionProcessesAnswer, SessionProcessesParams,
+    ErrorCode, ProcessChunk, ProcessOutput, ProcessState, ProcessStream, RpcError, SessionProcess,
+    SessionProcessesParams, SessionProcessesResponse,
 };
 
 use super::Sessions;
@@ -16,7 +16,7 @@ impl Sessions {
     pub(in crate::app::daemon_host) async fn processes(
         &self,
         params: SessionProcessesParams,
-    ) -> Result<SessionProcessesAnswer, RpcError> {
+    ) -> Result<SessionProcessesResponse, RpcError> {
         self.refuse_when_stopping()?;
         let not_loaded = || {
             RpcError::new(
@@ -35,44 +35,41 @@ impl Sessions {
         drop(turn);
         // A session without the `process` tool has none.
         let Some(manager) = manager else {
-            return Ok(SessionProcessesAnswer::default());
+            return Ok(SessionProcessesResponse::default());
         };
         let processes = manager
             .live_summaries()
             .into_iter()
-            .map(|summary| listed(&manager, process_to_wire(summary)))
+            .map(|summary| process_to_wire(&manager, summary))
             .collect();
         let output = params.output.and_then(|output| {
             let view = manager.host_view_from(&output.process, output.from).ok()?;
             Some(output_to_wire(&manager, view))
         });
-        Ok(SessionProcessesAnswer::new(processes, output))
+        Ok(SessionProcessesResponse::new(processes, output))
     }
 }
 
-fn listed(manager: &ProcessManager, process: SessionProcess) -> ListedProcess {
-    let title = manager.title(&process.id);
-    let preview = manager.preview(&process.id);
-    ListedProcess::new(process, title, preview)
+fn process_to_wire(manager: &ProcessManager, process: LiveProcessSummary) -> SessionProcess {
+    let mut wire = SessionProcess::new(
+        process.process_id,
+        process.command,
+        state_to_wire(process.state),
+        process.elapsed_seconds,
+    );
+    wire.quiet_seconds = process.quiet_seconds;
+    wire.exit_code = process.exit_code;
+    wire.title = manager.title(&wire.id);
+    wire.preview = manager.preview(&wire.id);
+    wire
 }
 
-fn process_to_wire(process: LiveProcessSummary) -> SessionProcess {
-    SessionProcess {
-        id: process.process_id,
-        command: process.command,
-        state: state_to_wire(process.state),
-        elapsed_seconds: process.elapsed_seconds,
-        quiet_seconds: process.quiet_seconds,
-        exit_code: process.exit_code,
-    }
-}
-
-fn output_to_wire(manager: &ProcessManager, view: HostProcessView) -> ListedProcessOutput {
+fn output_to_wire(manager: &ProcessManager, view: HostProcessView) -> ProcessOutput {
     let snapshot = view.snapshot;
-    let process = SessionProcess {
-        id: snapshot.process_id,
+    let process = LiveProcessSummary {
+        process_id: snapshot.process_id,
         command: snapshot.command,
-        state: state_to_wire(snapshot.state),
+        state: snapshot.state,
         elapsed_seconds: view.elapsed_seconds,
         quiet_seconds: view.quiet_seconds,
         exit_code: snapshot.exit_code,
@@ -89,12 +86,12 @@ fn output_to_wire(manager: &ProcessManager, view: HostProcessView) -> ListedProc
             text: chunk.text,
         })
         .collect();
-    ListedProcessOutput::new(
-        listed(manager, process),
-        snapshot.first_cursor,
-        snapshot.next_cursor,
+    ProcessOutput {
+        process: process_to_wire(manager, process),
+        first_cursor: snapshot.first_cursor,
+        next_cursor: snapshot.next_cursor,
         chunks,
-    )
+    }
 }
 
 fn state_to_wire(state: State) -> ProcessState {

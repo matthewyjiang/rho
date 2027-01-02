@@ -91,33 +91,6 @@ impl Method for SessionPromptQueried {
     type Result = SessionPromptAnswer;
 }
 
-/// [`SESSION_PROCESSES`] with the optional process titles and output previews
-/// that [`SessionProcessesResponse`] does not read. See [`SessionProcessesAnswer`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): remove SessionProcessesAnswered once SessionProcesses can return titles and previews without changing its result type.
-pub struct SessionProcessesAnswered;
-
-impl Method for SessionProcessesAnswered {
-    const NAME: &'static str = SESSION_PROCESSES;
-    type Params = SessionProcessesParams;
-    type Result = SessionProcessesAnswer;
-}
-
-/// [`SESSION_BACKGROUND_LIST`] as the daemon answers it, which
-/// [`crate::Client::request`] decodes whole:
-/// [`SessionBackgroundListAnswer`], where [`SessionBackgroundList`] reads
-/// its [`SessionBackgroundListResponse`] alone. The schema publishes the
-/// method once, under [`SessionBackgroundList`].
-pub struct SessionBackgroundListAnswered;
-
-impl Method for SessionBackgroundListAnswered {
-    const NAME: &'static str = SESSION_BACKGROUND_LIST;
-    type Params = SessionBackgroundListParams;
-    type Result = SessionBackgroundListAnswer;
-}
-
 /// [`SESSION_MCP`] as the daemon answers it, which
 /// [`crate::Client::request`] decodes whole: [`SessionMcpInventoryAnswer`],
 /// where [`SessionMcp`] reads its [`SessionMcpInventory`] alone. The schema

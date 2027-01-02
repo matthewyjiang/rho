@@ -165,10 +165,9 @@ impl Entry {
     }
 
     fn listed(&self) -> wire::EndedBackgroundWork {
-        let mut ended =
-            wire::EndedBackgroundWork::new(self.work.clone(), self.started_at, self.ended_at);
-        ended.process_title.clone_from(&self.process_title);
-        ended
+        let mut work = self.work.clone();
+        work.process_title.clone_from(&self.process_title);
+        wire::EndedBackgroundWork::new(work, self.started_at, self.ended_at)
     }
 
     /// The same work, ended out of the daemon's sight.

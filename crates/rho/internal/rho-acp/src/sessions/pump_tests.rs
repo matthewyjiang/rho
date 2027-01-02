@@ -670,12 +670,11 @@ async fn the_turn_running_at_attach_reports_its_end() {
                 Resumed(Box::new({
                     let mut resumed =
                         attach_response(Replay::Reset, 0, JobState::Completed, Some("t0"));
-                    resumed.background = vec![BackgroundWork {
-                        item: BackgroundItem::Process { id: "p".into() },
-                        title: "serve".into(),
-                        status: BackgroundStatus::Running,
-                        exit_code: None,
-                    }];
+                    resumed.background = vec![BackgroundWork::new(
+                        BackgroundItem::Process { id: "p".into() },
+                        "serve".into(),
+                        BackgroundStatus::Running,
+                    )];
                     resumed
                 })),
             ],
@@ -1040,12 +1039,11 @@ async fn ended_attachments_fail_the_prompt_and_release_job_waits() {
 #[tokio::test]
 async fn background_changes_repeat_the_state_the_host_was_told() {
     let work = |status| {
-        vec![BackgroundWork {
-            item: BackgroundItem::Process { id: "p".into() },
-            title: "serve".into(),
+        vec![BackgroundWork::new(
+            BackgroundItem::Process { id: "p".into() },
+            "serve".into(),
             status,
-            exit_code: None,
-        }]
+        )]
     };
     let background = |status| SessionEvent::Background { work: work(status) };
     let behind = {

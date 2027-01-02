@@ -26,24 +26,23 @@ fn started(n: u64) -> Instant {
 }
 
 fn process(id: &str, status: BackgroundStatus, exit_code: Option<i32>) -> BackgroundWork {
-    BackgroundWork {
-        item: BackgroundItem::Process { id: id.to_owned() },
-        title: format!("run {id}"),
+    BackgroundWork::new(
+        BackgroundItem::Process { id: id.to_owned() },
+        format!("run {id}"),
         status,
-        exit_code,
-    }
+    )
+    .with_exit_code(exit_code)
 }
 
 fn subagent(session: Option<&str>, title: &str, status: BackgroundStatus) -> BackgroundWork {
-    BackgroundWork {
-        item: BackgroundItem::Subagent {
+    BackgroundWork::new(
+        BackgroundItem::Subagent {
             run: "r1".to_owned(),
             session: session.map(SessionId::new),
         },
-        title: title.to_owned(),
+        title.to_owned(),
         status,
-        exit_code: None,
-    }
+    )
 }
 
 /// `work` in its first run.

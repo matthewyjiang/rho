@@ -480,7 +480,7 @@ pub trait Service: SettingsService + Send + Sync {
         async move { Ok(self.session_mcp_reload(params).await?.into()) }
     }
 
-    /// Default for [`Self::answer_session_processes`] without display metadata.
+    /// Handles [`SESSION_PROCESSES`].
     fn session_processes(
         &self,
         _params: SessionProcessesParams,
@@ -488,34 +488,11 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_PROCESSES)
     }
 
-    /// Handles [`SESSION_PROCESSES`]. Defaults to [`Self::session_processes`].
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): fold answer_session_processes into session_processes.
-    fn answer_session_processes(
-        &self,
-        params: SessionProcessesParams,
-    ) -> impl Future<Output = Result<SessionProcessesAnswer, RpcError>> + Send {
-        async move { Ok(self.session_processes(params).await?.into()) }
-    }
-
-    /// Default for [`Self::answer_session_background_list`] without display metadata or wait state.
+    /// Handles [`SESSION_BACKGROUND_LIST`].
     fn list_session_background(
         &self,
     ) -> impl Future<Output = Result<SessionBackgroundListResponse, RpcError>> + Send {
         unsupported(SESSION_BACKGROUND_LIST)
-    }
-
-    /// Handles [`SESSION_BACKGROUND_LIST`]. Defaults to [`Self::list_session_background`].
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): fold answer_session_background_list into list_session_background.
-    fn answer_session_background_list(
-        &self,
-    ) -> impl Future<Output = Result<SessionBackgroundListAnswer, RpcError>> + Send {
-        async move { Ok(self.list_session_background().await?.into()) }
     }
 
     /// Handles [`SESSION_BACKGROUND_STOP`].

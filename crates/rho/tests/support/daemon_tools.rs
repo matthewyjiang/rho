@@ -9,8 +9,8 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        McpSecretSet, SessionBackgroundHold, SessionBackgroundList, SessionBackgroundListAnswered,
-        SessionBackgroundStop, SessionCancel, SessionDelete, SessionMcpAnswered,
+        McpSecretSet, SessionBackgroundHold, SessionBackgroundList, SessionBackgroundStop,
+        SessionCancel, SessionDelete, SessionMcpAnswered,
     },
     BackgroundStatus, DeleteWork, ErrorCode, IdleWake, JobState, McpSecretKind, McpSecretSetParams,
     McpSecretSlot, SessionBackgroundHoldParams, SessionBackgroundListParams,
@@ -106,14 +106,14 @@ async fn the_background_list_shows_work_that_outlives_the_turn() {
     }
     let listed = async || {
         let list = client
-            .request::<SessionBackgroundListAnswered>(&SessionBackgroundListParams {})
+            .request::<SessionBackgroundList>(&SessionBackgroundListParams {})
             .await
             .unwrap();
         list.sessions
             .into_iter()
             .filter(|listed| listed.session == session)
             .flat_map(|listed| listed.work)
-            .map(|listed| (listed.work.title, listed.work.status, listed.awaited))
+            .map(|work| (work.title, work.status, work.awaited))
             .collect::<Vec<_>>()
     };
     let outlived = listed().await;

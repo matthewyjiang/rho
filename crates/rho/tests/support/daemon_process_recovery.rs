@@ -63,15 +63,15 @@ async fn restart_preserves_the_stream_and_stop_ends_the_group() {
         panic!("expected shell and child");
     };
     let listed = client
-        .request::<rho_protocol::methods::SessionBackgroundListAnswered>(
+        .request::<rho_protocol::methods::SessionBackgroundList>(
             &rho_protocol::SessionBackgroundListParams {},
         )
         .await
         .unwrap();
     let row = &listed.sessions[0].work[0];
     assert_eq!(row.process_title.as_deref(), Some("Run fixture"));
-    assert_eq!(row.work.title, command);
-    let rho_protocol::BackgroundItem::Process { id } = &row.work.item else {
+    assert_eq!(row.title, command);
+    let rho_protocol::BackgroundItem::Process { id } = &row.item else {
         panic!("expected a process");
     };
     let poll = |cursor: u64| {
@@ -115,20 +115,18 @@ if suffix == "A" and stream == "BA":
     settled_job(&sandbox, &client, &session).await;
     assert!(sandbox.workspace.join("matched").exists());
     let processes = client
-        .request::<rho_protocol::methods::SessionProcessesAnswered>(
-            &rho_protocol::SessionProcessesParams {
-                session: session.clone(),
-                output: Some(rho_protocol::ProcessOutputParams {
-                    process: id.clone(),
-                    from: cursor.trim().parse().unwrap(),
-                }),
-            },
-        )
+        .request::<rho_protocol::methods::SessionProcesses>(&rho_protocol::SessionProcessesParams {
+            session: session.clone(),
+            output: Some(rho_protocol::ProcessOutputParams {
+                process: id.clone(),
+                from: cursor.trim().parse().unwrap(),
+            }),
+        })
         .await
         .unwrap();
     let row = &processes.processes[0];
     assert_eq!(row.title.as_deref(), Some("Run fixture"));
-    assert_eq!(row.process.command, command);
+    assert_eq!(row.command, command);
     assert_eq!(row.preview.as_deref(), Some("BA"));
     let output = processes.output.unwrap();
     assert_eq!(output.process.preview, row.preview);

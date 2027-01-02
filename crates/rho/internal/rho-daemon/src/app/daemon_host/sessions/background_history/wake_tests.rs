@@ -24,15 +24,14 @@ async fn a_crash_leaves_the_parent_asleep_with_both_subagents_waiting() {
     let daemon = BackgroundHistory::open(dir.path());
     let load = daemon.load(&id);
     let child = |run: &str, status| {
-        let work = BackgroundWork {
-            item: BackgroundItem::Subagent {
+        let work = BackgroundWork::new(
+            BackgroundItem::Subagent {
                 run: run.into(),
                 session: None,
             },
-            title: "build".into(),
+            "build".into(),
             status,
-            exit_code: None,
-        };
+        );
         Sighting::new(work, std::time::Instant::now()).untold(LostKind::Task)
     };
     load.observe(&[
@@ -87,15 +86,14 @@ pub(in crate::app::daemon_host::sessions) fn hang_save(
 
 fn parent_with_child(daemon: &BackgroundHistory, id: &SessionId) -> super::LoadHistory {
     let load = daemon.load(id);
-    let child = BackgroundWork {
-        item: BackgroundItem::Subagent {
+    let child = BackgroundWork::new(
+        BackgroundItem::Subagent {
             run: "a1b2c3".into(),
             session: None,
         },
-        title: "build".into(),
-        status: BackgroundStatus::Running,
-        exit_code: None,
-    };
+        "build".into(),
+        BackgroundStatus::Running,
+    );
     load.observe(&[Sighting::new(child, std::time::Instant::now()).untold(LostKind::Task)]);
     load
 }
@@ -157,12 +155,7 @@ pub(in crate::app::daemon_host::sessions) async fn session_with_lost_task(dir: &
 async fn session_that_lost(dir: &Path, item: BackgroundItem) -> SessionId {
     let id = SessionId::new();
     let daemon = BackgroundHistory::open(dir);
-    let task = BackgroundWork {
-        item,
-        title: "build".into(),
-        status: BackgroundStatus::Running,
-        exit_code: None,
-    };
+    let task = BackgroundWork::new(item, "build".into(), BackgroundStatus::Running);
     let task = Sighting::new(task, std::time::Instant::now()).untold(LostKind::Task);
     let load = daemon.load(&id);
     load.observe(&[task]);
