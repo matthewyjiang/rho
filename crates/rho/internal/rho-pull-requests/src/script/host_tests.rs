@@ -14,6 +14,9 @@ use crate::{
     script::ScriptForge,
 };
 
+#[path = "gitlab_tests.rs"]
+mod gitlab;
+
 /// A home whose `PATH` holds one fake CLI, and the forge of a host there.
 struct Fixture {
     home: TempDir,
@@ -27,6 +30,12 @@ const LOGINS: &str = "login list --output json";
 
 impl Fixture {
     fn new(host: &'static str) -> Self {
+        Self::of("", host)
+    }
+
+    /// The forge of `host` in the first built-in script whose name starts
+    /// with `name`.
+    fn of(name: &str, host: &'static str) -> Self {
         let home = tempfile::tempdir().unwrap();
         let path = home.path().to_str().unwrap().to_owned();
         let environment = [
@@ -41,6 +50,7 @@ impl Fixture {
         let login = Arc::new(UserLogin::given(environment.into_iter().collect()));
         let script = BUILT_IN
             .iter()
+            .filter(|(script, _)| script.starts_with(name))
             .flat_map(|(name, source)| HostScript::read(name, source).unwrap())
             .find(|script| script.host == host)
             .unwrap();
@@ -61,10 +71,14 @@ impl Fixture {
         self.answers(LOGINS, 0, "", &logins)
     }
 
-    /// The CLI prints `body` and exits with `code` when run with `args`.
-    fn answers(mut self, args: &str, code: i32, stderr: &str, body: &Json) -> Self {
+    fn answers(self, args: &str, code: i32, stderr: &str, body: &Json) -> Self {
+        self.prints(args, code, stderr, &body.to_string())
+    }
+
+    /// The CLI prints `text` and exits with `code` when run with `args`.
+    fn prints(mut self, args: &str, code: i32, stderr: &str, text: &str) -> Self {
         let file = format!("answer-{}", self.cases.len());
-        std::fs::write(self.home.path().join(&file), body.to_string()).unwrap();
+        std::fs::write(self.home.path().join(&file), text).unwrap();
         self.cases.insert(
             0,
             format!("'{args}') echo '{stderr}' >&2; cat {file}; exit {code} ;;"),
@@ -165,8 +179,8 @@ fn page(state: &str, page: u32) -> String {
 }
 
 // Covers: a program lacks the input or variable its file names, gets one it
-// doesn't name, or hands a value to the script, whose words people and logs
-// see. And a variable that isn't set must be named, not skipped.
+// doesn't name, doesn't run because one isn't set, or hands a value to the script, whose words people and logs
+// see.
 // Owner: host scripts' programs
 #[tokio::test]
 async fn a_program_gets_the_named_variables_and_the_script_never_their_values() {
@@ -183,7 +197,7 @@ def summary(ask):
         &home.path().join("demo"),
         "#!/bin/sh\n[ \"$DEMO_TOKEN\" = s3cret-value ] || exit 1\n\
          printf '%s' \"$(cat) $DEMO_TOKEN $NO_COLOR ${DEMO_OTHER-unset}\"\n\
-         printf '%s' \"bad $DEMO_LONGER\" >&2\n",
+         printf '%s' \"bad ${DEMO_LONGER-unset}\" >&2\n",
     );
     let path = home.path().to_str().unwrap();
     let ask = async |more: &[(&str, &str)]| {
@@ -206,17 +220,12 @@ def summary(ask):
             .answer(Verb::Summary, &json!({"text": "a comment"}))
             .await
     };
-    let said = ask(&[("DEMO_LONGER", "s3cret-value-2")]).await.unwrap_err();
-    assert_eq!(
-        (said.kind, said.message.as_str()),
-        (
-            FailedAs::Failed,
-            "a comment [secret DEMO_TOKEN] fast unset|bad [secret DEMO_LONGER]"
-        )
-    );
-    let missing = ask(&[]).await.unwrap_err();
-    assert_eq!(missing.kind, FailedAs::NoVariable);
-    assert!(missing.message.contains("DEMO_LONGER"), "{missing}");
+    let set = [("DEMO_LONGER", "s3cret-value-2")];
+    for (more, longer) in [(&set[..], "[secret DEMO_LONGER]"), (&[], "unset")] {
+        let said = ask(more).await.unwrap_err();
+        let expected = format!("a comment [secret DEMO_TOKEN] fast unset|bad {longer}");
+        assert_eq!((said.kind, said.message), (FailedAs::Failed, expected));
+    }
 }
 
 // Covers: the selected login reaches tea even when another account is the

@@ -86,7 +86,7 @@ pub struct Detail {
     #[schemars(with = "Option<u32>")]
     pub older_threads: u32,
     /// The login the adapter read it as, whose own posts are not news to
-    /// it.
+    /// it. Empty when it couldn't tell this time: no post is news then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viewer: Option<String>,
     /// The login that merged it.
@@ -204,6 +204,11 @@ pub struct Post {
     /// Where it shows on the forge. Absent: the pull request's page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<WebUrl>,
+    /// Whether not everyone who sees the pull request sees it, as a note for
+    /// the project's members. rho then keeps it out of shared channels.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<bool>")]
+    pub internal: bool,
 }
 
 /// What a review decided.

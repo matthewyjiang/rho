@@ -158,9 +158,10 @@ impl Source {
         &self.script
     }
 
-    /// Finds the program and its variables in the login environment. When
-    /// that lacks one, the login shell is asked anew, as the user may have
-    /// just installed or set it. A shell that hung isn't.
+    /// Finds the program in the login environment. When that lacks it, the
+    /// login shell is asked anew, as the user may have just installed it. A
+    /// shell that hung isn't. A variable that isn't set asks no shell: most
+    /// are for the few who need them.
     pub async fn ready(&self) -> Result<Ready<'_>, CallFailed> {
         let (environment, origin) = self.login.environment_and_origin().await;
         let ready = self.ready_in(&environment);
@@ -220,7 +221,6 @@ impl Source {
             let why = format!("{name} isn't on the PATH your login shell sets.");
             CallFailed::new(FailedAs::NoProgram, why)
         })?;
-        self.script.variables(&environment)?;
         Ok(Ready {
             source: self,
             program,

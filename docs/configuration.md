@@ -487,17 +487,18 @@ Rho reads pull requests with each host's own CLI. Install it on the machine the 
 | git.cafe | `cafe` | `cafe auth login` |
 | gitea.com | `tea` | `tea login add` and select `https://gitea.com` |
 | codeberg.org | `tea` | `tea login add` and select `https://codeberg.org` |
+| Your own GitLab server | `glab` | `glab auth login --hostname HOST` |
 | Your own Gitea or Forgejo server | `tea` | `tea login add` and give its address |
 | GitHub Enterprise | `gh` | `gh auth login --hostname HOST` |
 | Any other | | [An extension](/integrations/forge-adapters) |
 
-**Your own servers.** Rho asks the CLI on your machine whether it is signed in to a server, and never sends anything to one it isn't signed in to. You can open, link and act on pull requests there from a folder whose `origin` is on that server. Rho doesn't look up the pull request of a branch there by itself. A new sign-in is picked up within a minute. A token in `GH_ENTERPRISE_TOKEN` names no host, so it doesn't count as a sign-in.
+**Your own servers.** Rho asks the CLI on your machine whether it is signed in to a server, and never sends anything to one it isn't signed in to. You can open, link and act on pull requests there from a folder whose `origin` is on that server. Rho doesn't look up the pull request of a branch there by itself. A new sign-in is picked up within a minute. A token in an environment variable, such as `GH_ENTERPRISE_TOKEN` or `GITLAB_TOKEN`, names no host, so it doesn't count as a sign-in to your own server.
 
 **Gitea, Forgejo and GitCafe.** Rho uses the saved `tea` login whose address is on the host, not the default one. Check with `tea login list` that there is only one. Rho reads state, description, branches and change counts. It doesn't fetch checks, comments or diffs, or make changes. For a fork, link the pull request by URL (`/pull/42` on GitCafe and `/pulls/42` on the others). For Gitea and Forgejo, branch lookup checks the 100 newest open pull requests and then the 100 newest closed ones. If that isn't enough, link the pull request by URL. GitCafe on Windows is unverified: the standalone `cafe.exe` 0.14.1 printed nothing in testing.
 
 **GitLab.** Link a merge request by URL, or use `!42` or `group/subgroup/project!42` in a GitLab checkout. Rho shows jobs from the current head pipeline, comments, review threads and the diff. It can post comments and mark a merge request as draft or ready. To prevent GitLab quick actions, quote lines starting with `/` in comments.
 
-Rho offers a plain merge commit only when it can confirm that the project and merge request allow it without squashing, auto-merge or source branch deletion. It checks the settings again before merging and sends GitLab the reviewed head SHA. Use GitLab directly for other merge methods. For self-managed GitLab, use an [extension](/integrations/forge-adapters).
+Rho offers a plain merge commit only when it can confirm that the project and merge request allow it without squashing, auto-merge or source branch deletion. It checks the settings again before merging and sends GitLab the reviewed head SHA. Use GitLab directly for other merge methods.
 
 ## Codemode
 

@@ -25,15 +25,17 @@ use super::{
 use crate::{
     forges::{ForgeHost, ForgeProgram},
     model::PrId,
+    target::in_path,
     GITHUB,
 };
 use rho_host_process::supervised_command::{supervised_output_capped, CappedError, OutputCaps};
 use rho_other_agents::{ambient::Ambient, executable::find_on};
 
 /// The scripts that ship with rho, by name.
-pub const BUILT_IN: [(&str, &str); 2] = [
+pub const BUILT_IN: [(&str, &str); 3] = [
     ("gitcafe", include_str!("../../scripts/gitcafe.star")),
     ("gitea", include_str!("../../scripts/gitea.star")),
+    ("gitlab", include_str!("../../scripts/gitlab.star")),
 ];
 
 /// Room for the longest answer as text and as values. Two real pages of 50
@@ -186,19 +188,10 @@ impl HostScript {
         &self.runs[0]
     }
 
-    /// The variables its programs get, with their values.
-    pub(super) fn variables(
-        &self,
-        environment: &Ambient,
-    ) -> Result<Vec<(String, String)>, CallFailed> {
-        let value_of = |name: &String| {
-            let value = environment.read(name).ok_or_else(|| {
-                let why = format!("{name} isn't set in your login environment, which this extension needs. Set it in a file your login shell reads.");
-                CallFailed::new(FailedAs::NoVariable, why)
-            })?;
-            Ok((name.clone(), value))
-        };
-        self.env.iter().map(value_of).collect()
+    /// The variables its programs get that are set, with their values.
+    fn variables(&self, environment: &Ambient) -> Vec<(String, String)> {
+        let value_of = |name: &String| Some((name.clone(), environment.read(name)?));
+        self.env.iter().filter_map(value_of).collect()
     }
 
     /// The URL of `pr`'s page, when the script says how it looks.
@@ -207,8 +200,8 @@ impl HostScript {
             .page
             .as_ref()?
             .replace("{number}", &pr.number.to_string())
-            .replace("{owner}", &pr.repo.owner)
-            .replace("{repo}", &pr.repo.name);
+            .replace("{owner}", &in_path(&pr.repo.owner))
+            .replace("{repo}", &in_path(&pr.repo.name));
         Some(format!("https://{}{path}", self.host))
     }
 
@@ -230,7 +223,7 @@ impl HostScript {
             serde_json::to_value(request).map_err(|error| CallFailed::bad_answer(verb, error))?;
         let cli = Arc::new(Cli {
             runs: self.runs.clone(),
-            variables: self.variables(&ready.environment)?,
+            variables: self.variables(&ready.environment),
             home: ready.home.clone(),
             environment: ready.environment.clone(),
         });
@@ -401,6 +394,7 @@ impl Cli {
         command
             .env("NO_COLOR", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GLAB_CHECK_UPDATE", "false")
             // Last: what the person approved by name is passed as it is.
             .envs(self.variables.iter().map(|(name, value)| (name, value)))
             .args(args)

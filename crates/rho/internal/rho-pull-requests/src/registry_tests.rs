@@ -249,7 +249,7 @@ async fn the_scripts_that_are_on_serve_their_hosts() {
     on.lock().unwrap().clear();
     let gone = forges.unserved("codeberg.org").await;
     assert!(!gone.contains("rho extensions enable"), "{gone}");
-    assert_eq!(source("gitlab.com").await, Some(ForgeSource::BuiltIn));
+    assert_eq!(source("github.com").await, Some(ForgeSource::BuiltIn));
 }
 
 // Covers: a server a program is signed in to is read for a pull request

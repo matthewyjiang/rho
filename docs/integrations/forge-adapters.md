@@ -4,7 +4,7 @@ title: Git hosts
 
 An extension can connect a Git host that Rho doesn't support out of the box, such as Bitbucket. It is a single `.star` file with a function for each verb Rho calls. It runs the host's own CLI, which holds your sign-in, and returns JSON that Rho shows as pull requests. "Pull request" here also means a GitLab merge request.
 
-Your own Gitea or Forgejo server needs no file: [sign `tea` in to it](/configuration#git-hosts). The same goes for GitHub Enterprise and `gh`.
+Your own GitLab, Gitea or Forgejo server and GitHub Enterprise need no file: [sign their CLI in](/configuration#git-hosts).
 
 The whole format is in one JSON Schema, [`forge-adapter.json`](https://github.com/matthewyjiang/rho/blob/main/crates/rho-protocol/schema/forge-adapter.json).
 
@@ -54,7 +54,7 @@ def branch(ask):
 - `git_hosts`: Hosts this script handles, each with the fields of `describe`. `page` is the path of a pull request's page, so `#12` links to the right place.
 - `"*"` in `git_hosts`: Matches any server the first program is signed in to that no other extension names. Requires `signed_in(host)`, which returns `True` or `False` from local CLI state without contacting the server (kept for one minute). Rho reads these servers only when you ask for a pull request there, never automatically.
 - `runs`: Programs the script may start. Rho requires the first one. They run from your home folder with only base environment variables, proxy settings, and CLI config variables.
-- `env`: Environment variable names to pass from your login environment to declared programs, such as `["GITLAB_TOKEN"]`. Every listed variable must be set. Rho shows the names before you enable the script. The script never receives the values directly, and Rho masks any value of 8 characters or more in program output as `[secret NAME]`.
+- `env`: Environment variable names to pass from your login environment to declared programs, such as `["GITLAB_TOKEN"]`. One that isn't set is left out. Restart Rho's daemon after you set one. Rho shows the names before you enable the script. The script never receives the values directly, and Rho masks any value of 8 characters or more in program output as `[secret NAME]`.
 - `run([...], stdin = text)`: Starts a declared program, passes `text` on standard input, and returns `code`, `out`, and `err`. Omit `stdin` for empty input. Prefer `stdin` for user-written text such as comments, since command-line arguments can be visible to other processes on the machine.
 - `json.decode`, `json.encode`, and `quote(text)`: Parse or format JSON, and escape one URL path part.
 - `signed_out(message)`, `not_found(message)`, and `failed(message)`: End the call and show `message` to the user.
@@ -69,7 +69,7 @@ rho forge check https://bitbucket.org/team/app/pull-requests/12 ./bitbucket.star
 
 This needs no approval, runs the script's programs for real, and never calls `act`.
 
-The built-in scripts for Codeberg, Gitea and GitCafe are good starting points ([on GitHub](https://github.com/matthewyjiang/rho/tree/main/crates/rho/internal/rho-pull-requests/scripts)).
+The built-in scripts for GitLab, Gitea and GitCafe are good starting points ([on GitHub](https://github.com/matthewyjiang/rho/tree/main/crates/rho/internal/rho-pull-requests/scripts)).
 
 ### Ask a program
 
@@ -241,7 +241,7 @@ It prints:
 | `checks_total` | How many checks it has, when `checks` leaves some out. |
 | `posts`, `older_posts` | Its newest comments and reviews, oldest first, and how many older ones you left out. |
 | `threads`, `older_threads` | Its newest threads on the code, oldest first, and how many older ones you left out. |
-| `viewer` | The login the script is signed in as. rho doesn't report that account's own posts as news. |
+| `viewer` | The login the script is signed in as. rho doesn't report that account's own posts as news. Empty when the script couldn't tell: rho then reports no posts until it can. |
 | `merged_by`, `merge_commit` | Who merged it, and the commit it merged as. |
 | `custom_actions`, `scheduled` | Which [custom actions](#custom-actions) the account can't do now, and what the forge will do on its own. |
 
@@ -297,7 +297,7 @@ It prints:
 ```
 
 - **Check.** `name` and `status` are required. `status` is `failed`, `running`, `pending`, `cancelled`, `passed`, `neutral` or `skipped`.
-- **Post.** `id` and `at` are required. An `id` stays the same on every read and differs from every other post's on the pull request. Some forges number comments and reviews apart, so add a prefix there. A review has a `verdict`: `approved`, `changes_requested`, `commented` or `dismissed`.
+- **Post.** `id` and `at` are required. An `id` stays the same on every read and differs from every other post's on the pull request. Some forges number comments and reviews apart, so add a prefix there. A review has a `verdict`: `approved`, `changes_requested`, `commented` or `dismissed`. Set `internal` to `true` on one that not everyone who sees the pull request can read, so that the bot leaves it out.
 - **Thread.** `id`, `path`, `state` and `comments` are required. `state` is `open`, `outdated` or `resolved`. Leave `line` out for a thread on a whole file. `side` says which version of the file `line` counts in: `old`, the one before the pull request, for a line it removes, or `new`. Without it, clients open the file and not the line, so leave it out only when the forge doesn't say. If there are too many comments, give the ones that start the thread and the newest, and count the rest in `more_comments`.
 
 ### `diff`
