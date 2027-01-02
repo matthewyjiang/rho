@@ -4,7 +4,7 @@
 use std::{path::Path, sync::LazyLock, time::Instant};
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ratatui::{text::Line, Frame};
+use ratatui::{layout::Position, text::Line, Frame};
 use rho_protocol::{Ask, InputAnswer, SessionId};
 use rho_tui_parts::{Pane, Scroll};
 
@@ -223,7 +223,7 @@ fn choices_here(offer: Offer, is_cut: bool) -> Vec<ApprovalChoice> {
 }
 
 impl View for SessionsView {
-    fn scroll(&mut self) -> &mut Scroll {
+    fn scroll(&mut self, _at: Position) -> &mut Scroll {
         &mut self.scroll.list
     }
 

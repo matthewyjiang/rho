@@ -55,7 +55,7 @@ impl App {
     pub(super) async fn reconcile_overlays(&mut self) -> anyhow::Result<bool> {
         self.cancel_orphaned_doctor_probes().await;
         self.cancel_orphaned_info_refresh().await;
-        self.drop_closed_diff_viewer();
+        self.read_diff();
         let reopened = self.keep_setup_usable();
         Ok(self.poll_side_chat() || reopened)
     }

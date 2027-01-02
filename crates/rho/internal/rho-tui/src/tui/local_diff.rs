@@ -1,9 +1,9 @@
-//! Git data behind the `/diff` popup.
+//! Git data behind the Diff panel.
 //!
-//! Loading happens in two phases so `/diff` opens quickly in large worktrees.
+//! Loading happens in two phases so the panel fills quickly in large worktrees.
 //! [`collect_status`] lists changed files with line counts: one `git status`
 //! plus two `git diff --numstat` runs, and no patch text. [`file_patch`] then
-//! loads one file's patch when the popup selects it.
+//! loads one file's patch when the panel selects it.
 
 use std::{
     collections::HashMap,
@@ -50,12 +50,17 @@ pub(super) struct ChangedFile {
     pub(super) stats: Option<(u64, u64)>,
 }
 
+impl ChangedFile {
+    /// What stays the same for a file while it is edited.
+    pub(super) fn id(&self) -> (DiffSection, String) {
+        (self.section, self.path.clone())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct WorktreeStatus {
     /// Absolute repo top-level; `file_patch` runs git here so porcelain paths resolve.
     pub(super) repo_root: PathBuf,
-    /// Current branch, `None` when HEAD is detached.
-    pub(super) branch: Option<String>,
     /// Ordered Staged, then Unstaged, then Untracked; git's path order within each.
     pub(super) files: Vec<ChangedFile>,
 }
@@ -63,7 +68,7 @@ pub(super) struct WorktreeStatus {
 /// Line counts per path, as parsed from `git diff --numstat -z`.
 type NumstatMap = HashMap<String, Option<(u64, u64)>>;
 
-/// Cheap listing run when `/diff` opens: status plus per-file line counts,
+/// The cheap listing: status plus per-file line counts,
 /// no patch text.
 ///
 /// `cwd` may be anywhere inside the worktree; the listing covers the whole repo.
@@ -80,11 +85,10 @@ pub(super) fn collect_status(cwd: &Path) -> anyhow::Result<WorktreeStatus> {
     let status = checked_stdout(run(literal(contents.status(reader)).args([
         "--porcelain=v2",
         "-z",
-        "--branch",
         "--untracked-files=all",
         "--renames",
     ]))?)?;
-    let (branch, mut files) = parse_status(&status)?;
+    let mut files = parse_status(&status)?;
 
     // `--cached` compares against the empty tree when HEAD is unborn, so this
     // also works before the first commit.
@@ -103,11 +107,7 @@ pub(super) fn collect_status(cwd: &Path) -> anyhow::Result<WorktreeStatus> {
         file.stats = counts.get(&file.path).copied().flatten();
     }
 
-    Ok(WorktreeStatus {
-        repo_root,
-        branch,
-        files,
-    })
+    Ok(WorktreeStatus { repo_root, files })
 }
 
 /// Unified patch text for one file. Blocking; the caller runs it off the event loop.
@@ -170,10 +170,9 @@ fn untracked_patch(mut command: Command, path: &str) -> anyhow::Result<String> {
     command_output(output)
 }
 
-/// Parses `git status --porcelain=v2 -z --branch` into the branch name and
-/// the changed files in display order, with `stats` left `None`.
-fn parse_status(bytes: &[u8]) -> anyhow::Result<(Option<String>, Vec<ChangedFile>)> {
-    let mut branch = None;
+/// Parses `git status --porcelain=v2 -z` into the changed files in display
+/// order, with `stats` left `None`.
+fn parse_status(bytes: &[u8]) -> anyhow::Result<Vec<ChangedFile>> {
     let mut staged = Vec::new();
     let mut unstaged = Vec::new();
     let mut untracked = Vec::new();
@@ -186,11 +185,8 @@ fn parse_status(bytes: &[u8]) -> anyhow::Result<(Option<String>, Vec<ChangedFile
             bail!("unexpected git status record: {record:?}");
         };
         match kind {
-            "#" => {
-                if let Some(head) = rest.strip_prefix("branch.head ") {
-                    branch = (head != "(detached)").then(|| head.to_string());
-                }
-            }
+            // A header, as `status.showStash` adds one.
+            "#" => {}
             // `1 XY sub mH mI mW hH hI path`
             "1" => {
                 let (xy, path) = xy_and_path(rest, 8, &record)?;
@@ -232,7 +228,7 @@ fn parse_status(bytes: &[u8]) -> anyhow::Result<(Option<String>, Vec<ChangedFile
     }
     staged.extend(unstaged);
     staged.extend(untracked);
-    Ok((branch, staged))
+    Ok(staged)
 }
 
 /// Splits the fields after a status entry's kind into its `XY` code and path.

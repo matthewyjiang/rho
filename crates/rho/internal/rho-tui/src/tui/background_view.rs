@@ -10,6 +10,7 @@ use std::{borrow::Cow, sync::LazyLock};
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
+    layout::Position,
     style::{Modifier, Style},
     text::{Line, Span},
 };
@@ -149,7 +150,7 @@ impl BackgroundView {
 }
 
 impl View for BackgroundView {
-    fn scroll(&mut self) -> &mut Scroll {
+    fn scroll(&mut self, _at: Position) -> &mut Scroll {
         &mut self.scroll
     }
 

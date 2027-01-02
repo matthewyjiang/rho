@@ -227,7 +227,7 @@ fn a_step_down_from_no_selection_is_the_first_row() {
     let mut picker = UiPicker::new("list", items, PickerAction::Config);
     picker.selected = picker.items.len();
     picker.select_by_offset(1);
-    assert_eq!(picker.selected_index(), Some(0));
+    assert_eq!(picker.selected, 0);
 }
 
 // Covers: after deleting a nearby row the reopened picker must land on the

@@ -179,7 +179,7 @@ fn path_from_diff_header_line_reads_git_headers() {
     assert_eq!(path_from_diff_header_line("+added line"), None);
 }
 
-// Covers: an exact per-file diff (the `/diff` popup) must keep highlighting
+// Covers: an exact per-file diff (the Diff panel) must keep highlighting
 // through context lines that look like diff headers, such as a Lua `--- doc`
 // comment, instead of treating them as a path switch and going plain.
 // Owner: pure unit (diff syntax path policy)

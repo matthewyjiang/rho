@@ -28,7 +28,7 @@ pub(in crate::tui) mod standalone;
 use action::PickerFilterMode;
 pub(in crate::tui) use action::{ConfigParentRow, DuringTurnSelect, PickerAction, PickerTurn};
 pub(in crate::tui) use detail::{
-    DetailBlock, DetailField, DetailSheet, DetailTone, DiffDetail, ExcerptAnchor, PickerDetail,
+    DetailBlock, DetailField, DetailSheet, DetailTone, ExcerptAnchor, PickerDetail,
 };
 pub(super) use filter::{fuzzy_match_score, fuzzy_picker_matching_indices};
 use filter::{literal_matching_indices, picker_matching_indices_with_regex};
@@ -43,7 +43,7 @@ pub(in crate::tui) use overlay_layout::{
 };
 pub(in crate::tui) use overlay_state::{OverlayFocus, OverlayScrollbarDrag};
 pub(in crate::tui) use rows::{
-    align_badges, label_column_width, picker_item_rows, LabelOverflow, RowLayout, RowWidthMode,
+    align_badges, label_column_width, picker_item_rows, RowLayout, RowWidthMode,
 };
 pub(in crate::tui) use scope::PickerScope;
 
@@ -75,7 +75,7 @@ pub(super) struct PickerKeyHints {
     pub(super) pin_toggle: Option<String>,
     /// Bound key that switches the model list between all and pinned.
     pub(super) scope_toggle: Option<String>,
-    /// What Tab does. Shift+Tab mirrors [`TabKey::CycleItems`].
+    /// What Tab does.
     pub(super) tab: TabKey,
     /// Whether the Delete key removes the selected row. Never a letter:
     /// letters type into the filter.
@@ -89,8 +89,6 @@ pub(in crate::tui) enum TabKey {
     None,
     /// Fill the filter from the selected row.
     CompleteFilter,
-    /// Tab / Shift+Tab step to the next / previous item from either pane.
-    CycleItems,
     /// Switch what the page applies to, as its [`PickerScope`] says.
     SwitchScope,
 }
@@ -163,7 +161,6 @@ pub(super) struct UiPicker {
     /// struct inline, so its size counts against clippy's variant budget.
     overlay_options: Option<Box<OverlayOptions>>,
     pub(super) overlay_shape: OverlayShape,
-    pub(super) label_overflow: LabelOverflow,
     /// Config page this picker shows. Returning to it from a child rebuilds
     /// its rows from saved config; see [`crate::tui::App::pop_picker_level`].
     config_page: Option<crate::tui::settings_screen::ConfigPage>,
@@ -355,7 +352,6 @@ impl UiPicker {
             space_confirms: false,
             overlay_options: None,
             overlay_shape: OverlayShape::Compact,
-            label_overflow: LabelOverflow::KeepStart,
             config_page: None,
             error: None,
             own_change: false,
@@ -384,7 +380,6 @@ impl UiPicker {
         edit_agent => EditAgent,
         workflow => Workflow,
         attach_agent => AttachAgent,
-        view_diff => ViewDiff,
         dismiss => Dismiss,
     }
 
@@ -396,7 +391,6 @@ impl UiPicker {
         is_conversation_model => SelectModel,
         is_internal_agent_model => SelectInternalAgentModel,
         is_workflow => Workflow,
-        is_view_diff => ViewDiff,
         is_confirm_rewind => ConfirmRewindCheckpoint,
     }
 
@@ -485,11 +479,6 @@ impl UiPicker {
 
     pub(super) fn with_overlay_shape(mut self, shape: OverlayShape) -> Self {
         self.overlay_shape = shape;
-        self
-    }
-
-    pub(super) fn with_label_overflow(mut self, overflow: LabelOverflow) -> Self {
-        self.label_overflow = overflow;
         self
     }
 
@@ -735,7 +724,6 @@ impl UiPicker {
         match self.key_hints.tab {
             TabKey::None => {}
             TabKey::CompleteFilter => parts.push("Tab complete".into()),
-            TabKey::CycleItems => parts.push("Tab next".into()),
             TabKey::SwitchScope => {
                 if let Some(PickerScope::Either { other, .. }) = self.scope() {
                     parts.push(format!("Tab {other}"));
@@ -948,11 +936,6 @@ impl UiPicker {
             };
         }
         PickerMatches(Ref::map(self.matches.borrow(), |cache| &cache.indices))
-    }
-
-    /// Index into `items` of the selected row, when it passes the filter.
-    pub(super) fn selected_index(&self) -> Option<usize> {
-        self.selected_item().map(|_| self.selected)
     }
 
     pub(super) fn selected_item(&self) -> Option<&PickerItem> {

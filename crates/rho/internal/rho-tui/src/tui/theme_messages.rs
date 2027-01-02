@@ -17,13 +17,14 @@ impl Theme {
             (Color::Rgb(r, g, b), Some(ground)) => {
                 (ink, Rgb::new(r, g, b).legible_on(ground).color())
             }
-            // The terminal's own colors, unknown here.
-            _ => (ink, ink),
+            // The terminal's own colors, unknown here: only its text color
+            // is sure to read on whatever they are.
+            _ => (ink, palette.text.unwrap_or(Color::Reset)),
         };
         RowFill {
             style: Style::default().bg(background.color),
             inks: [
-                (palette.dim, palette.panel_dim),
+                readable(palette.dim),
                 readable(palette.accent),
                 readable(palette.success),
                 readable(palette.warning),

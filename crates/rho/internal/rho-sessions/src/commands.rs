@@ -360,7 +360,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Diff,
         name: "diff",
         usage: "/diff",
-        description: "show Git status and worktree patches",
+        description: "show uncommitted changes",
         argument_choices: &[],
     },
     CommandSpec {

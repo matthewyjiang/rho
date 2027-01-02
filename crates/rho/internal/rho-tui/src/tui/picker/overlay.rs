@@ -80,7 +80,6 @@ struct OverlayContent<'a> {
     /// First visible nav row, owned by the picker's scroll/follow state.
     hits: &'a mut OverlayHits,
     hovered_nav_row: Option<usize>,
-    label_overflow: super::rows::LabelOverflow,
     footer: &'a str,
     empty_match_message: &'a str,
     chrome: OverlayChromeView<'a>,
@@ -136,7 +135,6 @@ pub(in crate::tui) fn render_picker_overlay(picker: &UiPicker, area: Rect) -> Ov
         detail_scroll: picker.detail_scroll,
         hits: &mut hits,
         hovered_nav_row: picker.hovered_nav_row(),
-        label_overflow: picker.label_overflow,
         footer: &footer,
         empty_match_message,
         chrome,
@@ -377,7 +375,6 @@ fn nav_item_rows(
             show_badges: content.show_nav_badges,
             show_preview: matches!(width_mode, RowWidthMode::AlignedColumn(_)),
             fill: LineFill::PadToWidth,
-            label_overflow: content.label_overflow,
         },
         content.hovered_nav_row,
     );

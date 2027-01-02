@@ -167,7 +167,7 @@ pub(super) const SELECT_CARDS_SCENARIO: Scenario = Scenario::new(
             text: "> kept draft",
             timeout: SETTLE,
         },
-        Step::Phase("background_list_opens"),
+        Step::Phase("side_panel_opens"),
         Step::Key(Key::Alt('o')),
         Step::WaitText {
             text: "Esc back",
@@ -175,12 +175,12 @@ pub(super) const SELECT_CARDS_SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Alt('j')),
         Step::WaitText {
-            text: "Nothing in the background",
+            text: "could not read changes",
             timeout: SETTLE,
         },
         Step::Key(Key::Char('q')),
         Step::WaitTextGone {
-            text: "Nothing in the background",
+            text: "could not read changes",
             timeout: SETTLE,
         },
         Step::AssertText("> kept draft"),

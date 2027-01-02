@@ -51,7 +51,7 @@ pub(super) const BACKGROUND_WORK_SCENARIO: Scenario = Scenario::new(
             text: "partial assistant before cancellation",
             timeout: STREAM,
         },
-        Step::Key(Key::Alt('j')),
+        Step::SubmitText("/background"),
         Step::Custom(|harness| wait_for_selected(harness, "running")),
         Step::Phase("read_output"),
         Step::Key(Key::Enter),

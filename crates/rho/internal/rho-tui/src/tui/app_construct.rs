@@ -99,7 +99,6 @@ impl App {
             info_tree_deferred: false,
             spend: Default::default(),
             pending_limits: None,
-            diff_viewer: None,
             usage: UsageUi::default(),
             model_metadata: None,
             prompt_history,
