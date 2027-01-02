@@ -56,7 +56,7 @@ async fn sent(
 ) -> Value {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let options = ProviderBuildOptions::new(provider, model, ReasoningLevel::Medium)
+    let options = ProviderBuildOptions::new(provider, model, ReasoningLevel::Off)
         .unwrap()
         .endpoint(endpoint.parse().unwrap())
         .unwrap();
@@ -66,7 +66,8 @@ async fn sent(
         OneShotAgentRequest {
             definition: internal_definition(super::ADVISOR_AGENT_ID),
             usage_purpose: super::USAGE_PURPOSE,
-            reasoning: None,
+            // Anthropic refuses other levels without a cached model list.
+            reasoning: Some(ReasoningLevel::Off),
             input: crate::conversation::pieces(history)
                 .into_iter()
                 .map(ContentBlock::Text)
@@ -78,9 +79,12 @@ async fn sent(
         ProviderRequestUsageRecording::default(),
         /*updates*/ None,
     );
-    let serve = async { take_body(listener.accept().await.unwrap().0).await };
-    let (answer, body) = tokio::join!(call, serve);
-    answer.expect_err("the request was refused");
+    tokio::pin!(call);
+    let body = tokio::select! {
+        body = async { take_body(listener.accept().await.unwrap().0).await } => body,
+        answer = &mut call => panic!("ended before its request was read: {answer:?}"),
+    };
+    call.await.expect_err("the request was refused");
     body
 }
 
