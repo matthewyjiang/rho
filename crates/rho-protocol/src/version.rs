@@ -256,6 +256,7 @@ impl fmt::Display for VersionMismatch {
             client,
             fix,
             restart,
+            connection: _,
         } = self;
         match fix {
             VersionFix::RestartDaemon => {

@@ -6,7 +6,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::HELLO, BuildId, BuildSkew, DaemonInfo, HelloResponse, Message, ProtocolVersion,
-    Response, RestartCost, VersionFix, VersionMismatch, PROTOCOL_VERSION,
+    Response, RestartCost, VersionMismatch, PROTOCOL_VERSION,
 };
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -170,7 +170,7 @@ async fn restart_replaces_a_daemon_of_another_build_with_its_own() {
     let daemon_build = BuildId::of_this_crate();
     let answer = hello(&sandbox, PROTOCOL_VERSION, &daemon_build)
         .await
-        .map(|hello| (hello.daemon.build, hello.skew));
+        .map(|(daemon, skew)| (daemon.build, skew));
 
     assert_eq!(
         (restarted.success(), answer),

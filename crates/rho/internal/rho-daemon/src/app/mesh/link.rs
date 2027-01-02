@@ -195,11 +195,11 @@ pub(crate) enum LinkFailed {
 pub(crate) fn link_target(pairing: &str) -> Result<(CodePairing, DaemonId), LinkFailed> {
     let not = |why: String| LinkFailed::NotALinkString(why);
     let parsed = pairing
-        .parse::<rho_protocol::AnyPairing>()
+        .parse::<rho_protocol::Pairing>()
         .map_err(|error| not(format!("{error}")))?;
     let code = match parsed {
-        rho_protocol::AnyPairing::Code(code) => code,
-        rho_protocol::AnyPairing::Token(token) => {
+        rho_protocol::Pairing::Code(code) => code,
+        rho_protocol::Pairing::Token(token) => {
             return Err(not(format!(
                 "that string connects an app to {}, not a machine; mint a link string on {}",
                 token.name, token.name

@@ -174,12 +174,12 @@ impl Service for FakeDaemon {
         _params: SessionAttachParams,
     ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
         let (publisher, subscription) = rho_protocol::subscription(16, Vec::new());
-        let _ = publisher.try_publish(
+        let _ = publisher.try_publish(rho_protocol::StreamEvent::new(
             Seq(1),
             SessionEvent::Notice {
                 text: "hello over ws".to_owned(),
             },
-        );
+        ));
         *self.events_tx.lock().unwrap() = Some(publisher);
         Ok((
             SessionAttachResponse::new(

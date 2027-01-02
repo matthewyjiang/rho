@@ -432,7 +432,7 @@ struct Accepted<Svc: Service>(Arc<Svc>, ConnectionId);
 impl<Svc: Service> Drop for Accepted<Svc> {
     fn drop(&mut self) {
         self.0.host().devices().left(self.1);
-        self.0.left_connection(self.1);
+        self.0.left(self.1);
     }
 }
 

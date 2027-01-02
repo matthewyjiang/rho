@@ -10,7 +10,7 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{HostStreamId, HOST_STREAM_FAILURE_MAX_BYTES},
+    methods::{HostStreamId, HOST_STREAM_END_WORDS_MAX_BYTES},
     Caller, ClientEnvironment, HostStreamClosed, HostStreamWriter, RpcError,
 };
 use tokio::{
@@ -236,7 +236,7 @@ async fn stream_git(git: Git, deleted: HashSet<Vec<u8>>, mut writer: HostStreamW
     for listing in Listing::BOTH {
         let started = Running::start(
             &mut git.command(listing.args()),
-            HOST_STREAM_FAILURE_MAX_BYTES,
+            HOST_STREAM_END_WORDS_MAX_BYTES,
         );
         let listed = match started {
             Ok(running) => read_listing(running, listing, &deleted, &mut paths, &mut writer).await,

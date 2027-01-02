@@ -6,7 +6,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::DaemonFeature;
-use crate::{BuildId, BuildSkew, CredentialStoreStatus, ProtocolVersion};
+use crate::{
+    compression_switch::Switch, BuildId, BuildSkew, CredentialStoreStatus, ProtocolVersion,
+};
 
 /// Handshake. Must be the first request on every connection.
 pub const HELLO: &str = "rho/hello";

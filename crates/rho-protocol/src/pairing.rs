@@ -9,7 +9,7 @@
 //! the object leave it as it is, and a reader ignores fields it does not
 //! know; only a shape an older reader cannot use raises it.
 //!
-//! - Version 1, a [`Pairing`], carries the bridge's long-lived bearer
+//! - Version 1, a [`TokenPairing`], carries the bridge's long-lived bearer
 //!   token. `rho daemon bridge setup` and `bridge pair` print it once.
 //! - Version 2, a [`CodePairing`], carries a one-time [`PairingCode`]
 //!   instead, which the new device exchanges for a token of its own on
@@ -20,8 +20,7 @@
 //!   ignores the fields that say so, reads every one as a device's; the
 //!   machine that minted the code refuses it for anything else.
 //!
-//! [`AnyPairing`] reads either. [`Pairing`]'s own `FromStr` reads only
-//! version 1, so a client that cannot redeem a code refuses version 2 as
+//! [`Pairing`] reads either, and refuses a later one as
 //! [`PairingError::Newer`].
 //!
 //! Either string carries a secret, so treat it as one.
@@ -36,11 +35,11 @@ use crate::DaemonId;
 /// What every pairing string starts with, before its version.
 const PREFIX: &str = "rho_pair_";
 
-/// The version of the object a [`Pairing`] writes.
+/// The version of the object a [`TokenPairing`] writes.
 const TOKEN_VERSION: u32 = 1;
 
 /// The version of the object a [`CodePairing`] writes, and the newest
-/// [`AnyPairing`] reads.
+/// [`Pairing`] reads.
 const CODE_VERSION: u32 = 2;
 
 const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -48,16 +47,9 @@ const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::
 /// Where a machine's bridge is, how to authenticate to it, and what the
 /// machine calls itself. `Display` writes the pairing string, secret
 /// included; `Debug` leaves the secret out.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): make Pairing the enum of every version a pairing string has (Token and Code), rename today's Pairing struct to TokenPairing, keeping its version-1-only FromStr that refuses version 2 as Newer, and remove AnyPairing.
-///
-/// A public struct cannot become an enum in a minor, so [`AnyPairing`]
-/// reads every version beside it until then.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Pairing {
+pub struct TokenPairing {
     /// The bridge's WebSocket endpoint.
     pub url: BridgeUrl,
     /// The bearer token every upgrade sends as `Authorization: Bearer`.
@@ -68,7 +60,7 @@ pub struct Pairing {
     pub name: String,
 }
 
-impl Pairing {
+impl TokenPairing {
     /// The pairing of the bridge at `url` that accepts `token`, on the
     /// machine called `name`.
     pub fn new(url: BridgeUrl, token: BridgeToken, name: impl Into<String>) -> Self {
@@ -97,7 +89,7 @@ struct PayloadV1 {
     name: String,
 }
 
-impl fmt::Display for Pairing {
+impl fmt::Display for TokenPairing {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let payload = PayloadV1 {
             url: self.url.0.clone(),
@@ -108,27 +100,11 @@ impl fmt::Display for Pairing {
     }
 }
 
-impl FromStr for Pairing {
-    type Err = PairingError;
-
-    /// Reads a version-1 pairing string, refusing a later version as
-    /// [`PairingError::Newer`]. Whitespace anywhere in `text` is ignored, as
-    /// a terminal or a mail client may wrap a long line where it is pasted.
-    fn from_str(text: &str) -> Result<Self, PairingError> {
-        let (version, json) = read_pairing(text, TOKEN_VERSION)?;
-        match version {
-            TOKEN_VERSION => Pairing::decode(&json),
-            // `read_pairing` refuses a later one; the version is never 0.
-            _ => Err(PairingError::Damaged),
-        }
-    }
-}
-
 /// Where a machine's bridge is, the one-time code a new device redeems
 /// there for a token of its own, or another machine redeems to link with
 /// it, and what the machine calls itself: a version-2 pairing string.
 /// `Display` writes it, code included; `Debug` leaves the code out.
-/// [`AnyPairing`] reads it.
+/// [`Pairing`] reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CodePairing {
@@ -136,7 +112,7 @@ pub struct CodePairing {
     pub url: BridgeUrl,
     /// The code, good once and for a few minutes.
     pub code: PairingCode,
-    /// The machine's host name, untrusted as [`Pairing::name`] is.
+    /// The machine's host name, untrusted as [`TokenPairing::name`] is.
     pub name: String,
     /// What the code is for, as the machine recorded when it minted it.
     pub intent: PairingIntent,
@@ -235,34 +211,26 @@ impl fmt::Display for CodePairing {
     }
 }
 
-/// A pairing string of any version this crate reads, for a client that
-/// pairs both ways.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): make Pairing the enum of every version a pairing string has (Token and Code), rename today's Pairing struct to TokenPairing, keeping its version-1-only FromStr that refuses version 2 as Newer, and remove AnyPairing.
-///
-/// [`Pairing`] is a public struct whose `FromStr` reads only version 1, and
-/// turning it into an enum is a major change, so the reader of every version
-/// is this type beside it until then.
+/// A pairing string of any version this crate reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum AnyPairing {
+pub enum Pairing {
     /// Version 1: the bridge's token itself.
-    Token(Pairing),
+    Token(TokenPairing),
     /// Version 2: a one-time code to redeem for a token.
     Code(CodePairing),
 }
 
-impl FromStr for AnyPairing {
+impl FromStr for Pairing {
     type Err = PairingError;
 
     /// Reads a pairing string of version 1 or 2, refusing a later one as
-    /// [`PairingError::Newer`]. Whitespace is ignored, as for [`Pairing`].
+    /// [`PairingError::Newer`]. Whitespace anywhere in `text` is ignored, as
+    /// a terminal or a mail client may wrap a long line where it is pasted.
     fn from_str(text: &str) -> Result<Self, PairingError> {
-        let (version, json) = read_pairing(text, CODE_VERSION)?;
+        let (version, json) = read_pairing(text)?;
         match version {
-            TOKEN_VERSION => Pairing::decode(&json).map(Self::Token),
+            TOKEN_VERSION => TokenPairing::decode(&json).map(Self::Token),
             CODE_VERSION => CodePairing::decode(&json).map(Self::Code),
             // `read_pairing` refuses a later one; the version is never 0.
             _ => Err(PairingError::Damaged),
@@ -281,10 +249,10 @@ fn write_pairing(
 }
 
 /// Reads a pairing string's version and its object's JSON, without the
-/// whitespace a paste may add. A version above `newest` is
+/// whitespace a paste may add. A version above [`CODE_VERSION`] is
 /// [`PairingError::Newer`] before its object is read, since its shape is
 /// unknown; one below 1 is damaged.
-fn read_pairing(text: &str, newest: u32) -> Result<(u32, Vec<u8>), PairingError> {
+fn read_pairing(text: &str) -> Result<(u32, Vec<u8>), PairingError> {
     let text: String = text.split_whitespace().collect();
     let rest = text.strip_prefix(PREFIX).ok_or(PairingError::NotPairing)?;
     let (version, payload) = rest.split_once('_').ok_or(PairingError::Damaged)?;
@@ -295,7 +263,7 @@ fn read_pairing(text: &str, newest: u32) -> Result<(u32, Vec<u8>), PairingError>
         .ok()
         .filter(|_| canonical)
         .ok_or(PairingError::Damaged)?;
-    if version > newest {
+    if version > CODE_VERSION {
         return Err(PairingError::Newer { version });
     }
     let json = BASE64.decode(payload).map_err(|_| PairingError::Damaged)?;

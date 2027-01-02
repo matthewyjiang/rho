@@ -13,7 +13,7 @@ use tokio::{
 
 use super::*;
 use crate::{
-    browser_frames,
+    browser_relay,
     display::{
         NotificationId, NotificationInfo, NotificationItem, NotificationOutcome,
         NotificationSubject, NotificationTone, NotificationUrgency,
@@ -22,7 +22,7 @@ use crate::{
     methods::ReleaseChannel,
     serve_connection,
     server_host::{Caller, HostService},
-    subscription, BrowserFrameSender, BrowserFrames, BuildSkew, Client, ClientEnvironment,
+    subscription, BrowserRelay, BrowserRelaySender, BuildSkew, Client, ClientEnvironment,
     ConfigWatch, DaemonNotification, ErrorCode, FrameError, FsService, JobWatch, LoginRelay,
     Message, MessageReader, ModelWatch, ProtocolVersion, Published, Publisher, RefusedConnection,
     RequestId, Response, ShellService, StreamEvent, VersionFix, VersionMismatch, CLOSE_GRACE,
@@ -2216,7 +2216,7 @@ impl Service for AttachService {
         let (publisher, subscription) = subscription(self.backlog, Vec::new());
         for seq in 1..=self.early {
             // A case with `early` over `backlog` lags here on purpose.
-            let _ = publisher.try_publish(Seq(seq), notice(seq));
+            let _ = publisher.try_publish(StreamEvent::new(Seq(seq), notice(seq)));
         }
         self.publishers.send(publisher).unwrap();
         let mut response = SessionAttachResponse::new(
@@ -2468,7 +2468,10 @@ async fn attach_answers_then_forwards_events_and_the_detach_reason() {
         peer.send(session_line(2, SESSION_ATTACH)).await;
         let publisher = publishers.recv().await.unwrap();
         match then {
-            Then::Publish(seq) => assert_eq!(publisher.try_publish(Seq(seq), notice(seq)), Ok(())),
+            Then::Publish(seq) => assert_eq!(
+                publisher.try_publish(StreamEvent::new(Seq(seq), notice(seq))),
+                Ok(())
+            ),
             Then::Drop => drop(publisher),
             Then::Close(reason) => publisher.close(reason),
         }
@@ -2497,13 +2500,16 @@ async fn reattach_replaces_and_detach_stops_the_forwarder() {
 
     // The replaced forwarder may not have dropped its subscription yet, so
     // this can succeed; it must still never be sent.
-    let _ = replaced.try_publish(Seq(1), notice(101));
-    assert_eq!(current.try_publish(Seq(1), notice(1)), Ok(()));
+    let _ = replaced.try_publish(StreamEvent::new(Seq(1), notice(101)));
+    assert_eq!(
+        current.try_publish(StreamEvent::new(Seq(1), notice(1))),
+        Ok(())
+    );
     assert_eq!(peer.take(1).await, vec![event(1)]);
 
     peer.send(session_line(4, SESSION_DETACH)).await;
     assert_eq!(peer.take(1).await, vec![answered(4)]);
-    let _ = current.try_publish(Seq(2), notice(2));
+    let _ = current.try_publish(StreamEvent::new(Seq(2), notice(2)));
     peer.close_input().await;
     assert_eq!(peer.remaining().await, Vec::new());
 }
@@ -2553,7 +2559,7 @@ async fn an_events_time_notification_and_entry_ride_beside_it() {
     peer.send(session_line(2, SESSION_ATTACH)).await;
     assert_eq!(peer.take(2).await, vec![answered(1), answered(2)]);
     let publisher = publishers.recv().await.unwrap();
-    assert_eq!(publisher.try_publish_event(timed_card()), Ok(()));
+    assert_eq!(publisher.try_publish(timed_card()), Ok(()));
 
     let Seen::Event(mut expected) = event(1) else {
         unreachable!("event() is an event")
@@ -2634,7 +2640,7 @@ async fn a_client_receives_an_events_time_and_notification() {
         .expect("the attach answers within RESPONSE_DEADLINE")
         .unwrap();
     let publisher = publishers.recv().await.unwrap();
-    assert_eq!(publisher.try_publish_event(timed_card()), Ok(()));
+    assert_eq!(publisher.try_publish(timed_card()), Ok(()));
 
     let received = tokio::time::timeout(RESPONSE_DEADLINE, notifications.recv())
         .await
@@ -2661,7 +2667,7 @@ async fn leaving_stops_forwarders_while_calls_in_flight_still_answer() {
         .await
         .expect("the connection drops the subscription within RESPONSE_DEADLINE");
     assert_eq!(
-        publisher.try_publish(Seq(1), notice(1)),
+        publisher.try_publish(StreamEvent::new(Seq(1), notice(1))),
         Err(Published::Gone)
     );
     service.release_status.notify_one();
@@ -2682,7 +2688,10 @@ async fn ending_sends_what_was_published_and_why_the_publisher_closed() {
     assert_eq!(peer.take(2).await, vec![answered(1), answered(2)]);
     let publisher = publishers.recv().await.unwrap();
 
-    assert_eq!(publisher.try_publish(Seq(1), notice(1)), Ok(()));
+    assert_eq!(
+        publisher.try_publish(StreamEvent::new(Seq(1), notice(1))),
+        Ok(())
+    );
     publisher.close(DetachReason::DaemonStopping);
     peer.close_input().await;
     assert_eq!(
@@ -2763,7 +2772,10 @@ async fn a_peer_that_stops_reading_cannot_hold_a_closing_connection_open() {
     .await;
     let publisher = publishers.recv().await.unwrap();
     for seq in 1..=events {
-        assert_eq!(publisher.try_publish(Seq(seq), notice(seq)), Ok(()));
+        assert_eq!(
+            publisher.try_publish(StreamEvent::new(Seq(seq), notice(seq))),
+            Ok(())
+        );
     }
     publisher.close(DetachReason::DaemonStopping);
 
@@ -2917,13 +2929,13 @@ async fn leaving_tells_a_login_its_client_is_gone() {
 /// Records the text of each `text` input as it starts; one whose text is
 /// `held` waits for the test to add a permit to `gate`.
 struct BrowserService {
-    senders: mpsc::UnboundedSender<BrowserFrameSender>,
+    senders: mpsc::UnboundedSender<BrowserRelaySender>,
     started: Mutex<Vec<String>>,
     gate: tokio::sync::Semaphore,
 }
 
 impl BrowserService {
-    fn new(senders: mpsc::UnboundedSender<BrowserFrameSender>) -> Self {
+    fn new(senders: mpsc::UnboundedSender<BrowserRelaySender>) -> Self {
         Self {
             senders,
             started: Mutex::default(),
@@ -2950,8 +2962,8 @@ impl Service for BrowserService {
     async fn watch_browser(
         &self,
         _: BrowserWatchParams,
-    ) -> Result<(BrowserWatchResponse, BrowserFrames), RpcError> {
-        let (sender, frames) = browser_frames();
+    ) -> Result<(BrowserWatchResponse, BrowserRelay), RpcError> {
+        let (sender, frames) = browser_relay();
         sender.send(frame(1)).unwrap();
         self.senders.send(sender).unwrap();
         let response =
@@ -3002,7 +3014,7 @@ fn watch_params() -> serde_json::Value {
 
 /// Connects to a [`BrowserService`] and starts a watch, returning its relay
 /// once the watch's response and first frame arrived.
-async fn watching() -> (Peer, BrowserFrameSender) {
+async fn watching() -> (Peer, BrowserRelaySender) {
     let (senders, mut started) = mpsc::unbounded_channel();
     let mut peer = Peer::connect(Arc::new(BrowserService::new(senders)));
     peer.send(hello_line(1, PROTOCOL_VERSION)).await;
@@ -3284,7 +3296,7 @@ impl Service for JobService {
     }
 
     async fn watch_jobs(&self) -> Option<JobWatch> {
-        Some(JobWatch::built(self.jobs.subscribe()))
+        Some(JobWatch::new(self.jobs.subscribe()))
     }
 
     fn host(&self) -> &impl HostService {
@@ -3491,7 +3503,7 @@ impl Service for ControlService {
 
     hosts_no_sessions!();
 
-    async fn control_browser_from(
+    async fn control_browser(
         &self,
         connection: crate::ConnectionId,
         _: crate::methods::BrowserControlParams,
@@ -3500,36 +3512,12 @@ impl Service for ControlService {
         Ok(crate::methods::BrowserControlResponse::default())
     }
 
-    fn left_connection(&self, connection: crate::ConnectionId) {
+    fn left(&self, connection: crate::ConnectionId) {
         self.heard.lock().unwrap().push(("left", connection));
     }
 }
 
 impl SettingsService for ControlService {}
-
-/// Counts the connections that left, overriding only [`Service::left`].
-#[derive(Default)]
-struct LeftService {
-    left: Mutex<usize>,
-}
-
-impl Service for LeftService {
-    nobody_uses_it!();
-
-    async fn status(&self) -> DaemonStatus {
-        test_status()
-    }
-
-    async fn stop(&self) {}
-
-    hosts_no_sessions!();
-
-    fn left(&self) {
-        *self.left.lock().unwrap() += 1;
-    }
-}
-
-impl SettingsService for LeftService {}
 
 fn take_over(id: i64) -> String {
     request_with_params(
@@ -3541,8 +3529,7 @@ fn take_over(id: i64) -> String {
 
 // Covers: a person's browser control reaches the service with the
 // connection that sent it, and that connection's leaving names the same
-// connection, each connection its own; a service that overrides only
-// `left` still hears every connection leave. Otherwise a browser a person
+// connection, each connection its own. Otherwise a browser a person
 // took over stays theirs after their client is gone, and the agent waits
 // on it for good.
 // Owner: protocol server connection identity.
@@ -3560,21 +3547,12 @@ async fn a_connection_that_took_a_browser_over_is_named_when_it_leaves() {
     first.remaining().await;
     second.close_input().await;
     second.remaining().await;
-    let counting = Arc::new(LeftService::default());
-    let mut counted = Peer::connect(Arc::clone(&counting));
-    counted.send(hello_line(1, PROTOCOL_VERSION)).await;
-    counted.take(1).await;
-    counted.close_input().await;
-    counted.remaining().await;
 
     let heard = service.heard.lock().unwrap().clone();
     let [("control", a), ("control", b), ("left", left_a), ("left", left_b)] = heard[..] else {
         panic!("heard {heard:?}");
     };
-    assert_eq!(
-        (a != b, left_a, left_b, *counting.left.lock().unwrap()),
-        (true, a, b, 1)
-    );
+    assert_eq!((a != b, left_a, left_b), (true, a, b));
 }
 
 /// Holds each browser takeover until `release` is notified, then records
@@ -3596,7 +3574,7 @@ impl Service for HeldControlService {
 
     hosts_no_sessions!();
 
-    async fn control_browser_from(
+    async fn control_browser(
         &self,
         _: crate::ConnectionId,
         _: crate::methods::BrowserControlParams,
@@ -3606,7 +3584,7 @@ impl Service for HeldControlService {
         Ok(crate::methods::BrowserControlResponse::default())
     }
 
-    fn left_connection(&self, _: crate::ConnectionId) {
+    fn left(&self, _: crate::ConnectionId) {
         self.heard.lock().unwrap().push("left");
     }
 }

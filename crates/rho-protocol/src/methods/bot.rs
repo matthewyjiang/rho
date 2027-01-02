@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    bot_look, BotLook, BotPicture, BotWorkApproval, DaemonId, DaemonIdentity, PermissionMode,
+    bot_look, BotApprovalSetting, BotLook, BotPicture, DaemonId, DaemonIdentity, PermissionMode,
     SecretValue, SessionId,
 };
 
@@ -313,11 +313,11 @@ pub struct BotChannel {
     pub folder: PathBuf,
     /// Absent on older daemons: approval is required and cannot be changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub work_approval: Option<BotWorkApproval>,
+    pub work_approval: Option<BotApprovalSetting>,
     /// Whether the owner confirms what the private chat posts here. Absent on
     /// older daemons: confirmation is required and cannot be changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub post_approval: Option<BotWorkApproval>,
+    pub post_approval: Option<BotApprovalSetting>,
     /// The mode that new work asked for here by the bot's owner runs in.
     /// Anyone else's runs in it or in `auto`, whichever is stricter. Absent
     /// on older daemons: it is `auto` and cannot be changed.

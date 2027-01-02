@@ -464,7 +464,9 @@ async fn a_session_goes_back_in_no_looser_mode() {
         .find_map(|record| record["id"].as_str().filter(|_| record["kind"] == "commit"))
         .map(str::to_owned)
         .expect("the file holds a node of Claude's");
-    let node = SessionChange::SelectNode { node: of_claude };
+    let node = SessionChange::SelectNode {
+        node: rho_protocol::TreeNodeId::new(of_claude),
+    };
     let rewound = configure(&client, &session, node).await.map(|_| ());
 
     assert_eq!(

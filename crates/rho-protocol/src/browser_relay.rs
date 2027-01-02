@@ -1,13 +1,13 @@
 //! The channel between one browser watch the daemon runs and the
 //! connection that started it.
 //!
-//! The daemon keeps the [`BrowserFrameSender`] with the watch's screencast
-//! and hands the matching [`BrowserFrames`] to [`crate::serve_connection`]
+//! The daemon keeps the [`BrowserRelaySender`] with the watch's screencast
+//! and hands the matching [`BrowserRelay`] to [`crate::serve_connection`]
 //! in its [`crate::Service::watch_browser`] answer. The connection forwards
 //! each frame as a [`crate::methods::BROWSER_FRAME`] notification and
 //! each change of the cursor as a [`crate::methods::BROWSER_CURSOR`] one,
 //! and drops the stream when it closes, which the sender sees as
-//! [`BrowserFrameSender::closed`]: nobody watches any more.
+//! [`BrowserRelaySender::closed`]: nobody watches any more.
 
 use tokio::sync::{mpsc, watch};
 
@@ -16,14 +16,12 @@ use crate::methods::{BrowserCursorParams, BrowserFrameParams, BrowserWatchParams
 /// Opens the relay of one watch. It holds at most
 /// [`BrowserWatchParams::FRAMES_IN_FLIGHT`] frames, the most the daemon
 /// sends ahead of the client's acks, and the newest cursor.
-///
-/// NEXT_MAJOR(rho-protocol): rename browser_frames, BrowserFrameSender and BrowserFrames to browser_relay, BrowserRelaySender and BrowserRelay, now they carry cursors too.
-pub fn browser_frames() -> (BrowserFrameSender, BrowserFrames) {
+pub fn browser_relay() -> (BrowserRelaySender, BrowserRelay) {
     let (frames, receiver) = mpsc::channel(BrowserWatchParams::FRAMES_IN_FLIGHT);
     let (cursor, cursor_receiver) = watch::channel(None);
     (
-        BrowserFrameSender { frames, cursor },
-        BrowserFrames {
+        BrowserRelaySender { frames, cursor },
+        BrowserRelay {
             frames: receiver,
             cursor: cursor_receiver,
         },
@@ -32,13 +30,13 @@ pub fn browser_frames() -> (BrowserFrameSender, BrowserFrames) {
 
 /// The daemon's end of one watch's relay.
 #[derive(Debug)]
-pub struct BrowserFrameSender {
+pub struct BrowserRelaySender {
     frames: mpsc::Sender<BrowserFrameParams>,
     /// The cursor last sent, which the connection writes once it changes.
     cursor: watch::Sender<Option<BrowserCursorParams>>,
 }
 
-/// Why [`BrowserFrameSender::send`] did not take a frame.
+/// Why [`BrowserRelaySender::send`] did not take a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FrameRefused {
     /// [`BrowserWatchParams::FRAMES_IN_FLIGHT`] frames wait to be written:
@@ -53,7 +51,7 @@ pub enum FrameRefused {
     Closed,
 }
 
-impl BrowserFrameSender {
+impl BrowserRelaySender {
     /// Queues `frame` for the watch's connection, without waiting.
     pub fn send(&self, frame: BrowserFrameParams) -> Result<(), FrameRefused> {
         self.frames.try_send(frame).map_err(|error| match error {
@@ -79,7 +77,7 @@ impl BrowserFrameSender {
 
 /// The connection's end of one watch's relay.
 #[derive(Debug)]
-pub struct BrowserFrames {
+pub struct BrowserRelay {
     frames: mpsc::Receiver<BrowserFrameParams>,
     /// The newest cursor, none before the first.
     cursor: watch::Receiver<Option<BrowserCursorParams>>,
@@ -92,7 +90,7 @@ pub(crate) enum Relayed {
     Cursor(BrowserCursorParams),
 }
 
-impl BrowserFrames {
+impl BrowserRelay {
     /// The next frame, or the cursor once it changed, or `None` once the
     /// sender is gone, as when the watch ended, and every frame it sent is
     /// out.

@@ -3,7 +3,7 @@
 
 use pretty_assertions::assert_eq;
 use rho_gateways::discord::ids::ChannelId;
-use rho_protocol::{BotChannel, BotChannelWorkApprovalParams, BotFace, BotLevel, BotWorkApproval};
+use rho_protocol::{BotApprovalSetting, BotChannel, BotChannelApprovalParams, BotFace, BotLevel};
 use serde_json::{json, Value};
 
 use super::super::{
@@ -30,14 +30,14 @@ impl Setting {
         }
     }
 
-    fn of(self, channel: &BotChannel) -> Option<BotWorkApproval> {
+    fn of(self, channel: &BotChannel) -> Option<BotApprovalSetting> {
         match self {
             Work => channel.work_approval.clone(),
             Posts => channel.post_approval.clone(),
         }
     }
 
-    fn shown(self, bot: &Bots) -> BotWorkApproval {
+    fn shown(self, bot: &Bots) -> BotApprovalSetting {
         self.of(&shown(bot, CHANNEL)).unwrap()
     }
 
@@ -45,7 +45,7 @@ impl Setting {
         self,
         bot: &Bots,
         channel: ChannelId,
-        seen: &BotWorkApproval,
+        seen: &BotApprovalSetting,
         required: bool,
     ) -> Result<(), Refused> {
         match self {
@@ -69,11 +69,11 @@ fn shown(bot: &Bots, id: ChannelId) -> BotChannel {
 #[test]
 fn an_incomplete_approval_change_is_refused() {
     let update = json!({"bot_id":"bot", "channel":"100", "revision":"seen", "required":false});
-    serde_json::from_value::<BotChannelWorkApprovalParams>(update.clone()).unwrap();
+    serde_json::from_value::<BotChannelApprovalParams>(update.clone()).unwrap();
     for key in ["bot_id", "channel", "revision", "required"] {
         let mut incomplete = update.clone();
         incomplete.as_object_mut().unwrap().remove(key);
-        assert!(serde_json::from_value::<BotChannelWorkApprovalParams>(incomplete).is_err());
+        assert!(serde_json::from_value::<BotChannelApprovalParams>(incomplete).is_err());
     }
 }
 
@@ -120,7 +120,7 @@ async fn approval_rejects_stale_revisions() {
     for (setting, other) in SETTINGS {
         let fake = Fake::start().await;
         let bot = fake.in_channel().await;
-        let set = |seen: &BotWorkApproval, required| setting.set(&bot, CHANNEL, seen, required);
+        let set = |seen: &BotApprovalSetting, required| setting.set(&bot, CHANNEL, seen, required);
         let initial = setting.shown(&bot);
         assert_eq!(
             set(&other.shown(&bot), /*required*/ false),

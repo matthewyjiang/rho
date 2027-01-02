@@ -10,7 +10,7 @@ use super::*;
 #[test]
 fn the_largest_stream_read_fits_one_message() {
     let data = "A".repeat(HOST_STREAM_READ_MAX_BYTES.div_ceil(3) as usize * 4);
-    let long = "fatal: é".repeat(HOST_STREAM_FAILURE_MAX_BYTES);
+    let long = "fatal: é".repeat(HOST_STREAM_END_WORDS_MAX_BYTES);
     for end in [
         HostStreamEnd::failed(long.clone()),
         HostStreamEnd::signaled(long.clone()),
@@ -20,7 +20,7 @@ fn the_largest_stream_read_fits_one_message() {
         else {
             unreachable!("both carry words");
         };
-        assert!(words.len() <= HOST_STREAM_FAILURE_MAX_BYTES);
+        assert!(words.len() <= HOST_STREAM_END_WORDS_MAX_BYTES);
         let message = json!({
             "jsonrpc": "2.0",
             "id": i64::MAX,

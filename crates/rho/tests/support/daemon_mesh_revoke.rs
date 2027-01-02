@@ -14,11 +14,11 @@ use rho_protocol::{
         DeviceList, DevicePair, DeviceRevokeEverywhere, DeviceRevokes, DeviceRevokesDismiss,
         DeviceVouch, MeshLink, MeshLinkCode, MeshList, MeshUnlink,
     },
-    AnyPairing, AwayReason, Client, CodePairing, DaemonId, DaemonIdentity, DeviceClientId,
-    DeviceListParams, DevicePairParams, DeviceRevokeEverywhereParams, DeviceRevokesDismissParams,
+    AwayReason, Client, CodePairing, DaemonId, DaemonIdentity, DeviceClientId, DeviceListParams,
+    DevicePairParams, DeviceRevokeEverywhereParams, DeviceRevokesDismissParams,
     DeviceRevokesParams, DeviceVouchParams, LinkState, LinkedMachine, MeshLinkCodeParams,
-    MeshLinkParams, MeshListParams, MeshUnlinkParams, PairRequest, PairResponse, PendingRevoke,
-    PendingRevokeState, VouchedPairing,
+    MeshLinkParams, MeshListParams, MeshUnlinkParams, PairRequest, PairResponse, Pairing,
+    PendingRevoke, PendingRevokeState, VouchedPairing,
 };
 
 use super::{
@@ -201,8 +201,8 @@ impl App {
 }
 
 fn code_pairing(pairing: &str) -> CodePairing {
-    match pairing.parse::<AnyPairing>() {
-        Ok(AnyPairing::Code(pairing)) => pairing,
+    match pairing.parse::<Pairing>() {
+        Ok(Pairing::Code(pairing)) => pairing,
         other => panic!("a v2 pairing string, not {other:?}"),
     }
 }

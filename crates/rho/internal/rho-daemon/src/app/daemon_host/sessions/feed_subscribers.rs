@@ -69,7 +69,7 @@ pub(super) fn send(
             },
             (None, None) => event.clone(),
         };
-        match subscriber.publisher.try_publish_event(sent) {
+        match subscriber.publisher.try_publish(sent) {
             Ok(()) => true,
             Err(Published::Lagged | Published::Gone) => false,
         }

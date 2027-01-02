@@ -30,30 +30,10 @@ use crate::{
 /// subscriber further than `backlog` live events behind is dropped with
 /// [`DetachReason::Lagged`] rather than buffered without end.
 ///
-/// The events carry no time or notification; [`subscription_of`] sends them.
-///
 /// # Panics
 ///
 /// When `backlog` is 0.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): replay StreamEvents in subscription() and publish them with Publisher::try_publish, removing subscription_of and Publisher::try_publish_event.
 pub fn subscription<R>(backlog: usize, replay: R) -> (Publisher, Subscription)
-where
-    R: IntoIterator<Item = (Seq, SessionEvent)>,
-    R::IntoIter: Send + Sync + 'static,
-{
-    subscription_of(
-        backlog,
-        replay
-            .into_iter()
-            .map(|(seq, event)| StreamEvent::new(seq, event)),
-    )
-}
-
-/// [`subscription`], replaying events with their time and notification.
-pub fn subscription_of<R>(backlog: usize, replay: R) -> (Publisher, Subscription)
 where
     R: IntoIterator<Item = StreamEvent>,
     R::IntoIter: Send + Sync + 'static,
@@ -171,15 +151,7 @@ impl Publisher {
     ///
     /// Once it has reported [`Published::Lagged`], it keeps doing so even
     /// after the backlog drains, so the client never sees a gap in `seq`.
-    ///
-    /// The event carries no time or notification; see
-    /// [`Self::try_publish_event`].
-    pub fn try_publish(&self, seq: Seq, event: SessionEvent) -> Result<(), Published> {
-        self.try_publish_event(StreamEvent::new(seq, event))
-    }
-
-    /// [`Self::try_publish`], for an event with its time and notification.
-    pub fn try_publish_event(&self, event: StreamEvent) -> Result<(), Published> {
+    pub fn try_publish(&self, event: StreamEvent) -> Result<(), Published> {
         if self.reason.get().is_some() {
             return Err(Published::Lagged);
         }

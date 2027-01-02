@@ -17,11 +17,10 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-use crate::compression_switch::Switch;
 use crate::methods::*;
 use crate::{
-    jsonrpc, BuildId, ErrorCode, FrameError, Message, MessageReader, MessageWriter, ParseError,
-    Request, RequestId, Response, RpcError, VersionMismatch, VersionMismatch, PROTOCOL_VERSION,
+    jsonrpc, ErrorCode, FrameError, Message, MessageReader, MessageWriter, ParseError, Request,
+    RequestId, Response, RpcError, VersionMismatch, PROTOCOL_VERSION,
 };
 
 pub use crate::client_refused::RefusedClient;
@@ -44,8 +43,6 @@ pub struct Client {
     next_id: AtomicI64,
     /// What the daemon's hello answer named it does.
     features: BTreeSet<DaemonFeature>,
-    /// The daemon's machine, as the hello's answer carried it.
-    host_info: Option<HostInfo>,
     /// Which daemon answered the hello, as its answer named it.
     identity: Option<DaemonIdentity>,
 }
@@ -171,7 +168,7 @@ impl ClientError {
 
 /// How a hello ended.
 enum Hello {
-    Accepted(Client, Notifications, HelloResponse),
+    Accepted(Client, Notifications, Box<HelloResponse>),
     /// The daemon refused this client's version, on a connection that may
     /// still serve something ([`VersionMismatch::connection`]).
     Refused(Client, VersionMismatch),
@@ -182,7 +179,7 @@ enum Hello {
 #[non_exhaustive]
 pub enum Handshaken {
     /// The daemon accepted the hello, as [`Client::handshake`] returns it.
-    Accepted(Client, Notifications, HelloResponse),
+    Accepted(Client, Notifications, Box<HelloResponse>),
     /// The daemon refused this client's version, but its connection still
     /// serves updating or restarting it, as the refusal's
     /// [`VersionMismatch::connection`] says.
@@ -272,7 +269,7 @@ impl Client {
         let handshake = async move {
             match this.hello(hello, receiver).await {
                 Hello::Accepted(client, notifications, response) => {
-                    Ok((client, notifications, response))
+                    Ok((client, notifications, *response))
                 }
                 Hello::Refused(_, refusal) => Err(ClientError::VersionMismatch(refusal)),
                 Hello::Failed(error) => Err(error),
@@ -331,7 +328,7 @@ impl Client {
         hello: ClientHello,
         receiver: mpsc::UnboundedReceiver<DaemonNotification>,
     ) -> Hello {
-        let hello = match self.request::<methods::Hello>(&hello.into()).await {
+        let hello = match self.request::<crate::methods::Hello>(&hello.into()).await {
             // The reader switched to the codec it names, if any.
             Ok(hello) => {
                 self.features = hello.features.clone();
@@ -359,7 +356,7 @@ impl Client {
             return Hello::Failed(ClientError::VersionMismatch(mismatch));
         }
         let notifications = Notifications { receiver };
-        Hello::Accepted(self, notifications, hello)
+        Hello::Accepted(self, notifications, Box::new(hello))
     }
 
     /// What the daemon said it does in its hello answer, which a daemon of

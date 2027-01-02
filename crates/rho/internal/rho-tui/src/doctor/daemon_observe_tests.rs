@@ -1,5 +1,5 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::{ProtocolVersion, VersionFix, VersionMismatch, PROTOCOL_VERSION};
+use rho_protocol::{ProtocolVersion, VersionMismatch, PROTOCOL_VERSION};
 use tempfile::TempDir;
 
 use super::*;

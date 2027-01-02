@@ -3,8 +3,8 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::{
-    AnyPairing, BridgeTokenError, BridgeUrlError, CodePairing, Pairing, PairingCodeError,
-    PairingError, PairingIntent,
+    BridgeTokenError, BridgeUrlError, CodePairing, Pairing, PairingCodeError, PairingError,
+    PairingIntent, TokenPairing,
 };
 use crate::{DaemonId, PairRequest, PairResponse};
 
@@ -12,8 +12,8 @@ const SECRET: &str = "rho_daemon_0123456789abcdef0123456789abcdef0123456789abcde
 
 const CODE: &str = "rho_code_0123456789abcdef0123456789abcdef";
 
-fn pairing(url: &str) -> Pairing {
-    Pairing::new(
+fn pairing(url: &str) -> TokenPairing {
+    TokenPairing::new(
         url.parse().expect("a bridge URL"),
         SECRET.parse().expect("a bridge token"),
         "devbox",
@@ -63,15 +63,19 @@ fn a_printed_pairing_string_reads_back_after_a_copy() {
         );
         let (head, tail) = printed.split_at(printed.len() / 2);
         let wrapped = format!("  {head}\n{tail}\r\n");
-        assert_eq!(wrapped.parse::<Pairing>(), Ok(pairing), "{url}");
+        assert_eq!(
+            wrapped.parse::<Pairing>(),
+            Ok(Pairing::Token(pairing)),
+            "{url}"
+        );
     }
 }
 
 // Covers: a later rho's added field does not stop an older client from
-// reading the string; only a newer version does, and it says so.
+// reading the string.
 // Owner: pairing string (pure).
 #[test]
-fn unknown_fields_are_ignored_and_a_newer_version_is_named() {
+fn unknown_fields_are_ignored() {
     let with_extra = encoded(json!({
         "url": "ws://100.101.102.103:8766/ws",
         "token": SECRET,
@@ -80,12 +84,7 @@ fn unknown_fields_are_ignored_and_a_newer_version_is_named() {
     }));
     assert_eq!(
         with_extra.parse::<Pairing>(),
-        Ok(pairing("ws://100.101.102.103:8766/ws"))
-    );
-    let newer = with_extra.replacen("rho_pair_1_", "rho_pair_2_", 1);
-    assert_eq!(
-        newer.parse::<Pairing>(),
-        Err(PairingError::Newer { version: 2 })
+        Ok(Pairing::Token(pairing("ws://100.101.102.103:8766/ws")))
     );
 }
 
@@ -172,10 +171,9 @@ fn a_bridge_url_without_a_path_gets_the_bridge_endpoint() {
     );
 }
 
-// Covers: a client that pairs both ways reads a v1 string as the token it
-// carries and a v2 string as the code it carries, each surviving a copy;
-// a v1-only reader refuses v2 as newer, as it did before v2 existed, and
-// both refuse a later version as newer before reading its object.
+// Covers: a v1 string reads as the token it carries and a v2 string as the
+// code it carries, each surviving a copy; a later version is refused as
+// newer before its object is read.
 // Owner: pairing string (pure).
 #[test]
 fn v1_and_v2_pairing_strings_both_parse() {
@@ -188,19 +186,15 @@ fn v1_and_v2_pairing_strings_both_parse() {
     let v3 = encoded_as(3, json!({"anything": "else"}));
     assert_eq!(
         [
-            v1.to_string().parse::<AnyPairing>(),
-            format!("{head}\n{tail}").parse::<AnyPairing>(),
-            v3.parse::<AnyPairing>(),
+            v1.to_string().parse::<Pairing>(),
+            format!("{head}\n{tail}").parse::<Pairing>(),
+            v3.parse::<Pairing>(),
         ],
         [
-            Ok(AnyPairing::Token(v1)),
-            Ok(AnyPairing::Code(v2)),
+            Ok(Pairing::Token(v1)),
+            Ok(Pairing::Code(v2)),
             Err(PairingError::Newer { version: 3 }),
         ]
-    );
-    assert_eq!(
-        printed_v2.parse::<Pairing>(),
-        Err(PairingError::Newer { version: 2 })
     );
 }
 
@@ -235,7 +229,7 @@ fn a_v2_pairing_string_with_a_bad_code_is_refused() {
         ),
     ];
     for (text, expected) in cases {
-        assert_eq!(text.parse::<AnyPairing>(), Err(expected), "{text:?}");
+        assert_eq!(text.parse::<Pairing>(), Err(expected), "{text:?}");
     }
 }
 
@@ -271,8 +265,8 @@ fn a_link_string_names_its_daemon_and_a_device_string_reads_as_before() {
         ),
     ];
     for (text, expected) in cases {
-        let read = text.parse::<AnyPairing>().map(|pairing| match pairing {
-            AnyPairing::Code(code) => code.intent,
+        let read = text.parse::<Pairing>().map(|pairing| match pairing {
+            Pairing::Code(code) => code.intent,
             other => panic!("a code pairing, not {other:?}"),
         });
         assert_eq!(read, expected, "{text:?}");

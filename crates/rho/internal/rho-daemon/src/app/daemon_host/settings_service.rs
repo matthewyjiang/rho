@@ -185,7 +185,7 @@ impl SettingsService for DaemonHost {
         limits::read(&self.limits, params, models, limits::Audience::Local).await
     }
 
-    async fn read_device_limits_query(
+    async fn read_device_limits(
         &self,
         params: LimitsReadParams,
     ) -> Result<LimitsReadResponse, RpcError> {

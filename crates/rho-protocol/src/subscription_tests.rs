@@ -2,10 +2,9 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 
-fn notice(seq: u64) -> SessionEvent {
-    SessionEvent::Notice {
-        text: format!("event {seq}"),
-    }
+fn event(seq: u64) -> StreamEvent {
+    let text = format!("event {seq}");
+    StreamEvent::new(Seq(seq), SessionEvent::Notice { text })
 }
 
 // Covers: a full backlog reports `Lagged` without waiting and keeps
@@ -15,29 +14,17 @@ fn notice(seq: u64) -> SessionEvent {
 #[tokio::test]
 async fn try_publish_reports_lag_and_departure_without_waiting() {
     let (publisher, mut events) = subscription(1, Vec::new());
-    assert_eq!(publisher.try_publish(Seq(1), notice(1)), Ok(()));
-    assert_eq!(
-        publisher.try_publish(Seq(2), notice(2)),
-        Err(Published::Lagged)
-    );
-    assert_eq!(
-        events.next().await,
-        Some(StreamEvent::new(Seq(1), notice(1)))
-    );
-    assert_eq!(
-        publisher.try_publish(Seq(3), notice(3)),
-        Err(Published::Lagged)
-    );
+    assert_eq!(publisher.try_publish(event(1)), Ok(()));
+    assert_eq!(publisher.try_publish(event(2)), Err(Published::Lagged));
+    assert_eq!(events.next().await, Some(event(1)));
+    assert_eq!(publisher.try_publish(event(3)), Err(Published::Lagged));
     drop(publisher);
     assert_eq!(events.next().await, None);
     assert_eq!(events.reason(), Some(DetachReason::Lagged));
 
     let (publisher, events) = subscription(1, Vec::new());
     drop(events);
-    assert_eq!(
-        publisher.try_publish(Seq(1), notice(1)),
-        Err(Published::Gone)
-    );
+    assert_eq!(publisher.try_publish(event(1)), Err(Published::Gone));
 }
 
 // Covers: a replay longer than the backlog arrives whole and before every
@@ -45,20 +32,17 @@ async fn try_publish_reports_lag_and_departure_without_waiting() {
 // Owner: protocol subscription.
 #[tokio::test]
 async fn the_replay_precedes_live_events_without_using_the_backlog() {
-    let replay: Vec<_> = (1..=3).map(|seq| (Seq(seq), notice(seq))).collect();
+    let replay: Vec<_> = (1..=3).map(event).collect();
     let (publisher, mut events) = subscription(1, replay.clone());
-    assert_eq!(publisher.try_publish(Seq(4), notice(4)), Ok(()));
+    assert_eq!(publisher.try_publish(event(4)), Ok(()));
     drop(publisher);
 
     let mut received = Vec::new();
     while let Some(event) = events.next().await {
         received.push(event);
     }
-    let mut expected: Vec<_> = replay
-        .into_iter()
-        .map(|(seq, event)| StreamEvent::new(seq, event))
-        .collect();
-    expected.push(StreamEvent::new(Seq(4), notice(4)));
+    let mut expected = replay;
+    expected.push(event(4));
     assert_eq!(received, expected);
 }
 
@@ -72,14 +56,14 @@ async fn a_drain_resumes_the_read_interrupted_by_a_flush() {
     let first = std::iter::once_with(move || {
         began.send(()).unwrap();
         resume.blocking_recv().unwrap();
-        (Seq(1), notice(1))
+        event(1)
     });
-    let (publisher, mut events) = subscription(1, first.chain([(Seq(2), notice(2))]));
+    let (publisher, mut events) = subscription(1, first.chain([event(2)]));
     tokio::select! {
         () = async { started.await.unwrap() } => {}
         _ = events.next() => panic!("replayed before the read finished"),
     }
-    publisher.try_publish(Seq(3), notice(3)).unwrap();
+    publisher.try_publish(event(3)).unwrap();
     publisher.close(DetachReason::DaemonStopping);
     release.send(()).unwrap();
     for seq in 1..=3 {
@@ -103,11 +87,11 @@ async fn disconnect_during_replay_releases_the_iterator_after_that_read() {
     let first = std::iter::once_with(move || {
         began.send(()).unwrap();
         resume.blocking_recv().unwrap();
-        (Seq(1), notice(1))
+        event(1)
     });
     let second = std::iter::once_with(move || {
         gone.send(()).unwrap();
-        (Seq(2), notice(2))
+        event(2)
     });
     let (publisher, mut events) = subscription(1, first.chain(second));
     tokio::select! {
@@ -133,16 +117,16 @@ fn a_slow_writer_releases_the_renderer_before_the_next_pull() {
         let (release, resume) = tokio::sync::oneshot::channel();
         let second = std::iter::once_with(move || {
             resume.blocking_recv().unwrap();
-            (Seq(2), notice(2))
+            event(2)
         });
         let (read, mut reached) = tokio::sync::oneshot::channel();
         let last = std::iter::once_with(move || {
             read.send(()).unwrap();
-            (Seq(4), notice(4))
+            event(4)
         });
-        let replay = std::iter::once((Seq(1), notice(1)))
+        let replay = std::iter::once(event(1))
             .chain(second)
-            .chain([(Seq(3), notice(3))])
+            .chain([event(3)])
             .chain(last);
         let (publisher, mut events) = subscription(1, replay);
         drop(publisher);

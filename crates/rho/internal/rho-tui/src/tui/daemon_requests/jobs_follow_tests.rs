@@ -8,7 +8,7 @@ use rho_protocol::{
     methods::{JobChangedNotification, Notification as _},
     BuildId, Client, ClientHello, ClientInfo, DaemonFeature, DaemonInfo, HelloResponse,
     JobChangedParams, JobListResponse, JobState, JobSummary, Message, MessageReader, MessageWriter,
-    Notification, Request, Response, PROTOCOL_VERSION,
+    Notification, Request, Response,
 };
 use serde_json::{json, Value};
 use tokio::{

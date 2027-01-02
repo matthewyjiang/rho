@@ -7,7 +7,6 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{

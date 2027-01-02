@@ -1,7 +1,6 @@
 //! How a daemon connection routes each request: the handshake and the
 //! protocol's own answers in place, the rest to the [`Service`].
 
-use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::methods::*;

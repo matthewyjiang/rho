@@ -155,7 +155,7 @@ mod zstd_codec;
 #[cfg(not(target_family = "wasm"))]
 mod zstd_encoder;
 
-pub use browser_relay::{browser_frames, BrowserFrameSender, BrowserFrames, FrameRefused};
+pub use browser_relay::{browser_relay, BrowserRelay, BrowserRelaySender, FrameRefused};
 pub use build_id::BuildId;
 #[cfg(not(target_family = "wasm"))]
 pub use client::upload::{UploadError, UploadProgress, UploadSource};
@@ -182,8 +182,8 @@ pub use methods::{
     GuestStatusResponse,
 };
 pub use pairing::{
-    AnyPairing, BridgeToken, BridgeTokenError, BridgeUrl, BridgeUrlError, CodePairing, Pairing,
-    PairingCode, PairingCodeError, PairingError, PairingIntent,
+    BridgeToken, BridgeTokenError, BridgeUrl, BridgeUrlError, CodePairing, Pairing, PairingCode,
+    PairingCodeError, PairingError, PairingIntent, TokenPairing,
 };
 pub use pairing_redeem::{PairRequest, PairResponse};
 pub use push_payload::{
@@ -220,9 +220,7 @@ pub use server_settings::SettingsService;
 pub use server_triggers::{TriggerService, TriggerWatch};
 pub use server_upload::UploadService;
 pub use server_worktrees::WorktreeService;
-pub use subscription::{
-    subscription, subscription_of, Published, Publisher, StreamEvent, Subscription,
-};
+pub use subscription::{subscription, Published, Publisher, StreamEvent, Subscription};
 pub use transport::CloseOnShutdown;
 pub use version::{
     BuildSkew, ProtocolVersion, RefusedConnection, RestartCost, VersionFix, VersionMismatch,

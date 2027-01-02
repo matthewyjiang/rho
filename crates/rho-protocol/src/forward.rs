@@ -43,7 +43,7 @@ use tokio::{
 };
 
 use crate::{
-    browser_relay::{BrowserFrames, Relayed},
+    browser_relay::{BrowserRelay, Relayed},
     jsonrpc,
     login_relay::{LoginEvent, LoginStream},
     methods::{
@@ -188,7 +188,7 @@ impl Forwarders {
     /// Outside a Tokio runtime.
     pub(crate) fn relay_frames(
         self: &Arc<Self>,
-        frames: BrowserFrames,
+        frames: BrowserRelay,
         outbox: Outbox,
         answer: impl FnOnce(),
     ) {
@@ -433,7 +433,7 @@ async fn relay(
 async fn relay_frames(
     forwarders: Arc<Forwarders>,
     outbox: Outbox,
-    mut frames: BrowserFrames,
+    mut frames: BrowserRelay,
     mut ending: watch::Receiver<bool>,
 ) {
     loop {

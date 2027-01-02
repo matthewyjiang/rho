@@ -1,5 +1,5 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::{ProtocolVersion, RestartCost, VersionFix, VersionMismatch, PROTOCOL_VERSION};
+use rho_protocol::{ProtocolVersion, RestartCost, VersionMismatch, PROTOCOL_VERSION};
 use serde_json::json;
 use tempfile::TempDir;
 

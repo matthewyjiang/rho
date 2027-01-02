@@ -365,16 +365,12 @@ impl Service for DaemonHost {
         self.upgrades.heard(client);
     }
 
-    fn left(&self) {
-        self.clients.fetch_sub(1, Ordering::Relaxed);
-    }
-
     fn host(&self) -> &impl rho_protocol::HostService {
         &self.machine
     }
 
-    fn left_connection(&self, connection: rho_protocol::ConnectionId) {
-        self.left();
+    fn left(&self, connection: rho_protocol::ConnectionId) {
+        self.clients.fetch_sub(1, Ordering::Relaxed);
         #[cfg(feature = "browser")]
         self.sessions.browser_connection_left(connection);
         self.monitor.discard(connection);
@@ -868,7 +864,7 @@ impl Service for DaemonHost {
     ) -> Result<
         (
             rho_protocol::BrowserWatchResponse,
-            rho_protocol::BrowserFrames,
+            rho_protocol::BrowserRelay,
         ),
         RpcError,
     > {
@@ -892,7 +888,7 @@ impl Service for DaemonHost {
     }
 
     #[cfg(feature = "browser")]
-    async fn control_browser_from(
+    async fn control_browser(
         &self,
         connection: rho_protocol::ConnectionId,
         params: rho_protocol::BrowserControlParams,

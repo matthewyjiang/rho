@@ -734,7 +734,7 @@ impl ServiceCall {
                         "only stored limits are available to devices",
                     ));
                 }
-                answer::<LimitsRead, _>(|| service.read_device_limits_query(params))
+                answer::<LimitsRead, _>(|| service.read_device_limits(params))
             }
             Self::ReadLimits(params, models) => {
                 answer::<LimitsRead, _>(|| service.read_limits(params, models))

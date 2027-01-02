@@ -10,7 +10,7 @@ use rho_protocol::{
         SharedGetParams, SharedItem, SharedSet, SharedSetParams, SharedSettings, SharedStart,
         SharedStartParams, SharedStatus, SharedUnavailable, SharedValue, SharedWriter,
     },
-    AnyPairing, CodePairing, DaemonId, MeshLinkCodeParams, MeshLinkParams, MeshRenameParams,
+    CodePairing, DaemonId, MeshLinkCodeParams, MeshLinkParams, MeshRenameParams, Pairing,
     SettingChange, SettingValue,
 };
 use rho_tui_pty::{PtyHarness, PtySize, WaitTimeout};
@@ -548,7 +548,7 @@ async fn a_machine_whose_rho_cannot_sync_is_listed_while_connected() {
         .request::<MeshLinkCode>(&MeshLinkCodeParams::default())
         .await
         .unwrap();
-    let Ok(AnyPairing::Code(code)) = code.pairing.parse() else {
+    let Ok(Pairing::Code(code)) = code.pairing.parse() else {
         panic!("a link code");
     };
     let url = format!("ws://{address}/ws").parse().unwrap();

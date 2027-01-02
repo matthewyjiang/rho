@@ -29,7 +29,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use tokio::{sync::watch, task::AbortHandle};
 
-use self::jobs::{job_changes, Published, TurnClocks};
+use self::jobs::{job_changes, TurnClocks};
 use super::{notification, Forwarders};
 use crate::{
     jsonrpc,
@@ -212,7 +212,7 @@ impl Forwarders {
     /// Outside a Tokio runtime.
     pub(crate) fn watch_jobs(
         self: &Arc<Self>,
-        JobWatch(published, remote): JobWatch,
+        JobWatch(receiver, remote): JobWatch,
         query: JobListParams,
         outbox: Outbox,
         visible: Option<impl Fn(&JobSummary) -> bool + Send + 'static>,
@@ -233,10 +233,10 @@ impl Forwarders {
                     .expect("job notifications hold only JSON data")
             })
         };
-        if let (true, Some(receiver)) = (local, remote) {
+        if let (true, Some(changes)) = (local, remote) {
             self.install_watch(
                 Watched::RemoteSessions,
-                receiver,
+                changes,
                 outbox.clone(),
                 |&()| (),
                 |_| (),
@@ -250,43 +250,29 @@ impl Forwarders {
                 },
             );
         }
-        match published {
-            Published::Undated(receiver) => {
-                self.install_watch(
-                    Watched::Jobs,
-                    receiver,
-                    outbox,
-                    move |list| project(list).map_or_else(|| Arc::clone(list), Arc::new),
-                    |list| answer(list),
-                    move |sent, next| notice(job_changes(finished, sent, next, PartialEq::eq)),
-                );
-            }
-            Published::Built(receiver) => {
-                // Of the first list `changes` compares with, the answer's.
-                let mut clocks = None;
-                self.install_watch(
-                    Watched::Jobs,
-                    receiver,
-                    outbox,
-                    move |built| {
-                        project(&built.list).map_or_else(
-                            || Arc::clone(built),
-                            |list| Arc::new(BuiltJobs::new(list, built.at)),
-                        )
-                    },
-                    |built| answer(&built.list),
-                    move |sent, next| {
-                        notice(if query.counts_turn_time {
-                            clocks
-                                .get_or_insert_with(|| TurnClocks::of(sent))
-                                .changes(finished, sent, next)
-                        } else {
-                            job_changes(finished, &sent.list, &next.list, PartialEq::eq)
-                        })
-                    },
-                );
-            }
-        }
+        // Of the first list `changes` compares with, the answer's.
+        let mut clocks = None;
+        self.install_watch(
+            Watched::Jobs,
+            receiver,
+            outbox,
+            move |built| {
+                project(&built.list).map_or_else(
+                    || Arc::clone(built),
+                    |list| Arc::new(BuiltJobs::new(list, built.at)),
+                )
+            },
+            |built| answer(&built.list),
+            move |sent, next| {
+                notice(if query.counts_turn_time {
+                    clocks
+                        .get_or_insert_with(|| TurnClocks::of(sent))
+                        .changes(finished, sent, next)
+                } else {
+                    job_changes(finished, &sent.list, &next.list, PartialEq::eq)
+                })
+            },
+        );
     }
 
     /// Answers with `receiver`'s current state, then forwards what

@@ -37,30 +37,14 @@ impl BuiltJobs {
 /// [`crate::Service::watch_jobs`] returns one; the connection answers with
 /// the jobs the query lists, then sends what changed of them as a
 /// `rho/job/changed` notification.
-pub struct JobWatch(pub(super) Published, pub(super) Option<watch::Receiver<()>>);
-
-pub(super) enum Published {
-    Undated(watch::Receiver<Arc<JobListResponse>>),
-    Built(watch::Receiver<Arc<BuiltJobs>>),
-}
+pub struct JobWatch(
+    pub(super) watch::Receiver<Arc<BuiltJobs>>,
+    pub(super) Option<watch::Receiver<()>>,
+);
 
 impl JobWatch {
-    /// A watch of lists that don't say when they were built, so a client
-    /// that counts the turns' time is still sent each job as its time
-    /// passes. Prefer [`Self::built`].
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): take BuiltJobs in JobWatch::new and remove JobWatch::built.
-    ///
-    /// A minor cannot change what this takes.
-    pub fn new(receiver: watch::Receiver<Arc<JobListResponse>>) -> Self {
-        Self(Published::Undated(receiver), None)
-    }
-
-    /// A watch of lists that say when they were built.
-    pub fn built(receiver: watch::Receiver<Arc<BuiltJobs>>) -> Self {
-        Self(Published::Built(receiver), None)
+    pub fn new(receiver: watch::Receiver<Arc<BuiltJobs>>) -> Self {
+        Self(receiver, None)
     }
 
     /// Notify local followers when the linked rows of the detailed session

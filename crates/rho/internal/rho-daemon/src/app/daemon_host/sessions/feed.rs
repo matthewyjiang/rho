@@ -652,7 +652,7 @@ impl Feed {
         let replay_events = u64::try_from(events.len).unwrap_or(u64::MAX);
         let deferral = from.deferral;
         let replay = events.events.map(move |event| deferred(event, deferral));
-        let (publisher, subscription) = rho_protocol::subscription_of(SUBSCRIBER_BACKLOG, replay);
+        let (publisher, subscription) = rho_protocol::subscription(SUBSCRIBER_BACKLOG, replay);
         // Clients that left an idle session would otherwise stay until the
         // next event.
         state.subscribers.retain(|subscriber| !subscriber.is_gone());

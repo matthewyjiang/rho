@@ -345,8 +345,7 @@ pub async fn store_to_name(
         "the running daemon is rho {running}; run `rho daemon restart`, which interrupts running turns and then continues them, and then this again"
     );
     let status = daemon.client.request::<Status>(&StatusParams {});
-    let own =
-        rho_sessions::credential_store::wire::backend(status.await?.status.credential_store.store);
+    let own = rho_sessions::credential_store::wire::backend(status.await?.credential_store.store);
     Ok(store.filter(|_| store != own))
 }
 

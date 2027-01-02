@@ -237,7 +237,7 @@ impl BotService for Machine {
 
     async fn set_work_approval(
         &self,
-        params: rho_protocol::BotChannelWorkApprovalParams,
+        params: rho_protocol::BotChannelApprovalParams,
     ) -> Result<BotChangeResponse, RpcError> {
         let sessions = self.sessions()?;
         let bot = target(sessions.bots(), Some(params.bot_id))?;
@@ -247,7 +247,7 @@ impl BotService for Machine {
 
     async fn set_post_approval(
         &self,
-        params: rho_protocol::BotChannelWorkApprovalParams,
+        params: rho_protocol::BotChannelApprovalParams,
     ) -> Result<BotChangeResponse, RpcError> {
         let sessions = self.sessions()?;
         let bot = target(sessions.bots(), Some(params.bot_id))?;

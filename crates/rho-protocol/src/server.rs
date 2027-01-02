@@ -13,7 +13,7 @@ use crate::{
     server_session_order::SessionOrder,
     server_settings::SettingsService,
     subscription::Subscription,
-    BrowserFrames, BuildId, CompressionHooks, ConnectionId, ProtocolVersion, RestartCost, RpcError,
+    BrowserRelay, BuildId, CompressionHooks, ConnectionId, ProtocolVersion, RestartCost, RpcError,
 };
 
 /// The daemon's answers to post-handshake requests, one method per protocol
@@ -53,23 +53,11 @@ pub trait Service: SettingsService + Send + Sync {
     /// Called once a connection whose `rho/hello` was accepted stops
     /// reading, as its client leaves or the daemon shuts down; with
     /// [`Self::hello`], it lets an implementor count its connected clients.
-    /// It must return without waiting. Does nothing unless overridden.
-    fn left(&self) {}
-
-    /// Called as [`Self::left`] is, with the connection that left, which
-    /// may have taken a session's browser over with
-    /// [`Self::control_browser_from`]. Calls [`Self::left`] unless
-    /// overridden; an override should call it too.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): pass the connection to `left` and remove `left_connection`.
-    ///
-    /// A new parameter on `left` would break every implementor, so this
-    /// method carries the connection until the next major.
-    fn left_connection(&self, connection: ConnectionId) {
+    /// `connection` may have taken a session's browser over with
+    /// [`Self::control_browser`]. It must return without waiting. Does
+    /// nothing unless overridden.
+    fn left(&self, connection: ConnectionId) {
         let _ = connection;
-        self.left();
     }
 
     /// Called when the handshake refuses a client newer than the daemon,
@@ -768,15 +756,15 @@ pub trait Service: SettingsService + Send + Sync {
 
     /// Handles `rho/browser/watch`: start a screencast of the tab, which
     /// sends its frames, as the client's `rho/browser/frame_ack`s allow,
-    /// and its cursors, unacked, through the [`crate::BrowserFrameSender`]
-    /// whose [`BrowserFrames`] this returns (see [`crate::browser_frames()`]).
+    /// and its cursors, unacked, through the [`crate::BrowserRelaySender`]
+    /// whose [`BrowserRelay`] this returns (see [`crate::browser_relay()`]).
     /// The connection sends the response, then forwards them until the
     /// sender is gone or the connection ends, when it drops the stream: the
     /// watch's client left, so the service should stop the screencast.
     fn watch_browser(
         &self,
         params: BrowserWatchParams,
-    ) -> impl Future<Output = Result<(BrowserWatchResponse, BrowserFrames), RpcError>> + Send {
+    ) -> impl Future<Output = Result<(BrowserWatchResponse, BrowserRelay), RpcError>> + Send {
         let _ = params;
         unsupported(BROWSER_WATCH)
     }
@@ -833,34 +821,15 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(BROWSER_TAB)
     }
 
-    /// Handles `rho/browser/control` as [`Self::control_browser`] does,
-    /// from `connection`: a browser a person took over goes back to the
-    /// agent once the connection that took it leaves
-    /// ([`Self::left_connection`]). Calls [`Self::control_browser`] unless
-    /// overridden. The connection calls this, not that.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): pass the connection to `control_browser` and remove `control_browser_from`.
-    ///
-    /// A new parameter on `control_browser` would break every implementor,
-    /// so this method carries the connection until the next major.
-    fn control_browser_from(
+    /// Handles `rho/browser/control`: hand the browser to a person or back
+    /// to the agent, asked from `connection`. A browser a person took over
+    /// goes back once the connection that took it leaves ([`Self::left`]).
+    fn control_browser(
         &self,
         connection: ConnectionId,
         params: BrowserControlParams,
     ) -> impl Future<Output = Result<BrowserControlResponse, RpcError>> + Send {
-        let _ = connection;
-        self.control_browser(params)
-    }
-
-    /// Handles `rho/browser/control`: hand the browser to a person or back
-    /// to the agent.
-    fn control_browser(
-        &self,
-        params: BrowserControlParams,
-    ) -> impl Future<Output = Result<BrowserControlResponse, RpcError>> + Send {
-        let _ = params;
+        let _ = (connection, params);
         unsupported(BROWSER_CONTROL)
     }
 

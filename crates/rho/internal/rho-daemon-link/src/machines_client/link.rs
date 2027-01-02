@@ -5,8 +5,8 @@ use super::{
     wait_for,
 };
 use rho_protocol::{
-    methods::MeshLink, AnyPairing, Client, CodePairing, DaemonId, LinkedMachine,
-    MeshLinkCodeResponse, MeshLinkParams, PairingIntent,
+    methods::MeshLink, Client, CodePairing, DaemonId, LinkedMachine, MeshLinkCodeResponse,
+    MeshLinkParams, Pairing, PairingIntent,
 };
 
 /// What every pairing string starts with, a link string's included.
@@ -52,10 +52,10 @@ pub enum NoLinkString {
 /// The link string `string` holds; why it is none, as a device's string.
 pub fn link_string(string: &str) -> Result<CodePairing, NoLinkString> {
     let for_device = |machine: String| Err(NoLinkString::ForDevice { machine });
-    let pairing = match string.parse::<AnyPairing>() {
-        Ok(AnyPairing::Code(pairing)) => pairing,
-        Ok(AnyPairing::Token(pairing)) => return for_device(pairing.name),
-        // `AnyPairing` is non-exhaustive: a newer string's.
+    let pairing = match string.parse::<Pairing>() {
+        Ok(Pairing::Code(pairing)) => pairing,
+        Ok(Pairing::Token(pairing)) => return for_device(pairing.name),
+        // `Pairing` is non-exhaustive: a newer string's.
         Ok(_) => return Err(NoLinkString::Newer),
         Err(error) => return Err(NoLinkString::Malformed(error.to_string())),
     };

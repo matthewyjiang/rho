@@ -1598,7 +1598,7 @@ and small buckets can reveal activity patterns.
 
 **Paired frontends:** Send `{"scope":"stored"}`. By default the daemon returns at most the anonymous [CLIProxyAPI monitor](providers/openai-compatible.md). This keeps clients that expect only a monitor working. A device must be allowed to list models and start and prompt sessions. It cannot use `models` scope or supply a client environment.
 
-When hello names `device_limits`, a frontend that can also open a host shell and answer approvals can set `include_direct: true` on both snapshots and refreshes. This adds the machine's direct providers, as on its own socket. A refresh can run a fixed installed CLI or rotate an OAuth token. Hosts using `rho-protocol` implement `SettingsService::read_device_limits_query` to support this feature; its default forwards to the proxy-only `read_device_limits`.
+When hello names `device_limits`, a frontend that can also open a host shell and answer approvals can set `include_direct: true` on both snapshots and refreshes. This adds the machine's direct providers, as on its own socket. A refresh can run a fixed installed CLI or rotate an OAuth token. Hosts using `rho-protocol` implement `SettingsService::read_device_limits` to support this feature; its default forwards to the proxy-only `read_device_limits`.
 
 The opt-in does not change monitor access. The monitor must be associated at setup with the current inference profile, with a selectable model for that profile. No prior call or separate login is needed. The daemon rechecks the association and model availability before returning a refresh. Revocation uses the same bridge cutoff as model requests; already forwarded calls can finish during close.
 

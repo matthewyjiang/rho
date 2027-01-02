@@ -13,9 +13,9 @@ use rho_protocol::{
     methods::{
         DeviceList, DevicePair, DevicePushRegister, DevicePushUnregister, DeviceRevoke, Status,
     },
-    AnyPairing, Client, ClientHello, ClientInfo, CodePairing, CredentialStoreKind, DaemonFeature,
+    Client, ClientHello, ClientInfo, CodePairing, CredentialStoreKind, DaemonFeature,
     DeviceListParams, DevicePairParams, DevicePushRegisterParams, DevicePushRegisterResponse,
-    DevicePushUnregisterParams, DeviceRevokeParams, ErrorCode, PairRequest, PairResponse,
+    DevicePushUnregisterParams, DeviceRevokeParams, ErrorCode, PairRequest, PairResponse, Pairing,
     PushEnvironment, StatusParams, PAIRING_CODE_TTL_SECS,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
@@ -134,7 +134,7 @@ async fn a_connected_client_pairs_a_device_with_a_one_time_code() {
                 .contains(&paired.expires_at),
             "{paired:?}"
         );
-        let Ok(AnyPairing::Code(pairing)) = paired.pairing.parse::<AnyPairing>() else {
+        let Ok(Pairing::Code(pairing)) = paired.pairing.parse::<Pairing>() else {
             panic!("a v2 pairing string, not {:?}", paired.pairing);
         };
         assert_eq!(pairing.url.as_str(), bridge_url);
@@ -499,7 +499,7 @@ impl Bridge {
             .request::<DevicePair>(&DevicePairParams::unnamed())
             .await
             .unwrap();
-        let Ok(AnyPairing::Code(pairing)) = paired.pairing.parse::<AnyPairing>() else {
+        let Ok(Pairing::Code(pairing)) = paired.pairing.parse::<Pairing>() else {
             panic!("a v2 pairing string, not {:?}", paired.pairing);
         };
         pairing
@@ -802,7 +802,7 @@ async fn devices_act_on_the_store_the_bridge_was_set_up_with() {
         .request::<DevicePair>(&DevicePairParams::named("phone"))
         .await
         .unwrap();
-    let Ok(AnyPairing::Code(pairing)) = paired.pairing.parse::<AnyPairing>() else {
+    let Ok(Pairing::Code(pairing)) = paired.pairing.parse::<Pairing>() else {
         panic!("a v2 pairing string, not {:?}", paired.pairing);
     };
     rho_providers::ensure_rustls_ring_provider();

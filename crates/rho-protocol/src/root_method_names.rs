@@ -61,7 +61,7 @@ pub use crate::methods::HOST_SHELL_LIST;
 pub use crate::methods::HOST_SHELL_OPEN;
 pub use crate::methods::HOST_SHELL_RESIZE;
 pub use crate::methods::HOST_STREAM_CLOSE;
-pub use crate::methods::HOST_STREAM_FAILURE_MAX_BYTES;
+pub use crate::methods::HOST_STREAM_END_WORDS_MAX_BYTES;
 pub use crate::methods::HOST_STREAM_LIMIT;
 pub use crate::methods::HOST_STREAM_READ;
 pub use crate::methods::HOST_STREAM_READ_MAX_BYTES;
