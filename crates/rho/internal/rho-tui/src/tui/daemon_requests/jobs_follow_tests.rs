@@ -6,9 +6,9 @@ use std::{
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{JobChangedNotification, Notification as _},
-    BuildId, Client, ClientHello, ClientInfo, DaemonFeature, DaemonInfo, HelloResponse,
-    JobChangedParams, JobListResponse, JobState, JobSummary, Message, MessageReader, MessageWriter,
-    Notification, Request, Response,
+    BuildId, Client, ClientHello, ClientInfo, DaemonInfo, HelloResponse, JobChangedParams,
+    JobListResponse, JobState, JobSummary, Message, MessageReader, MessageWriter, Notification,
+    Request, Response,
 };
 use serde_json::{json, Value};
 use tokio::{
@@ -59,7 +59,7 @@ impl Peer {
     }
 }
 
-/// A daemon that follows its jobs, and its end of the connection.
+/// A daemon, and its end of the connection.
 async fn connected() -> (Daemon, Peer) {
     let (client, server) = tokio::io::duplex(64 * 1024);
     let (reader, writer) = tokio::io::split(server);
@@ -73,12 +73,11 @@ async fn connected() -> (Daemon, Peer) {
     });
     let greet = async {
         let request = peer.request().await;
-        let mut answer = HelloResponse::new(DaemonInfo {
+        let answer = HelloResponse::new(DaemonInfo {
             version: "test".into(),
             pid: 1,
             build: BuildId::of_this_crate(),
         });
-        answer.features = [DaemonFeature::JobChanges].into();
         peer.answer(request, serde_json::to_value(answer).unwrap())
             .await;
     };

@@ -7,8 +7,7 @@ use rho_protocol::{
 };
 
 use super::{
-    steps::{daemon_checks, SyncError},
-    unchecked,
+    steps::SyncError,
     view::{Unreadable, View},
 };
 
@@ -44,9 +43,6 @@ impl View {
         if !self.setup.can_undo {
             return Err(NoRestore::Expired);
         }
-        if !self.checks {
-            return Ok(self.may_restore_bypass().into_iter().collect());
-        }
         if let Some(why) = self.unreadable() {
             return Err(NoRestore::Unreadable(why));
         }
@@ -78,15 +74,8 @@ pub async fn stop(client: &Client, view: &View, how: Stop) -> Result<Vec<String>
     let mut params = SharedStopParams::new(writer);
     params.undo = how.restore;
     if how.restore {
-        let said = view.restore()?;
-        // Another daemon by now, which was asked something else.
-        if view.checks != daemon_checks(client) {
-            return Err(SyncError::RestoreChanged);
-        }
+        view.restore()?;
         params.allows = view.setup.restore.as_ref().map(|r| r.allows.clone());
-        if !view.checks && said.is_empty() {
-            unchecked::still_restores_nothing(client).await?;
-        }
     }
     if how.everywhere {
         params.stop_others = (view.setup.machines.iter())

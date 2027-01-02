@@ -25,8 +25,8 @@ use std::{
 use futures_util::{stream::FuturesOrdered, StreamExt};
 use rho_protocol::{
     methods::{SessionConfigure, SessionPromptQueried, SessionRewind, SessionRewindPreview},
-    ClientEnvironment, ContentBlock, DaemonFeature, ErrorCode, IdempotencyKey, PromptAuthor,
-    SessionChange, SessionConfigureParams, SessionId, SessionPromptParams, SessionPromptQuery,
+    ClientEnvironment, ContentBlock, ErrorCode, IdempotencyKey, PromptAuthor, SessionChange,
+    SessionConfigureParams, SessionId, SessionPromptParams, SessionPromptQuery,
     SessionPromptResponse, SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse,
     TreeNodeId,
 };
@@ -158,10 +158,7 @@ impl InTurn {
     }
 
     async fn take(&mut self, request: Request) {
-        let keeps_order = match &*self.target.borrow() {
-            Target::Attached { link, .. } => link.names(DaemonFeature::PromptQueue),
-            Target::Unopened | Target::Reconnecting | Target::Ended => false,
-        };
+        let keeps_order = matches!(&*self.target.borrow(), Target::Attached { .. });
         if !(keeps_order && matches!(request, Request::InLine(_))) {
             self.settle_all().await;
         }

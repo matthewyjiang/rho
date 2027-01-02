@@ -20,7 +20,6 @@ mod keys;
 mod labels;
 mod restore;
 mod steps;
-mod unchecked;
 mod view;
 
 pub use decision::Decision;
@@ -36,7 +35,3 @@ pub use view::{
 #[cfg(test)]
 #[path = "machines_sync_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "unchecked_tests.rs"]
-mod unchecked_tests;

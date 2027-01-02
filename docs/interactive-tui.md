@@ -84,7 +84,7 @@ After a turn that completed, the next message starts by itself. After you stop a
 
 `alt-up` takes a message back into the message box to edit, above anything you typed there. `Alt+Q` moves to the list to pick another one or remove it. A message another session sent can only be removed. A long paste comes back in full. When Rho can't run the first message, the line above the list says why.
 
-A `!` command can't be queued; `enter` runs it during the turn. With a daemon from before 3.39, a steer runs after the turn like a queued message, and the status line says so. With a daemon from before the queue, a message stays in the message box and the status line says `Restart Rho to queue messages`; run `rho daemon restart`.
+A `!` command can't be queued; `enter` runs it during the turn.
 
 ### Keyboard shortcuts
 

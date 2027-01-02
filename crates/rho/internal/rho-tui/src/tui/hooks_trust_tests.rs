@@ -4,7 +4,10 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{ConfigRevision, SettingEntry, ValueSource};
 
 use super::*;
-use crate::tui::daemon_settings::{ListedModels, NamespaceValues};
+use crate::tui::{
+    daemon_settings::{ListedModels, NamespaceValues},
+    sync_state::SyncReading,
+};
 use rho_sessions::workspace::ProjectTrust;
 
 /// The daemon's own schema, with the setting at `value`.
@@ -31,6 +34,7 @@ fn settings(knows_it: bool, value: Option<bool>) -> DaemonSettings {
         values(BTreeMap::from([(SettingKey::new(KEY), entry)])),
         values(BTreeMap::new()),
         ListedModels::Unlisted(String::new()),
+        SyncReading::Failed(String::new()),
     )
 }
 
