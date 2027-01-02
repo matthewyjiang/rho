@@ -5,6 +5,7 @@ use super::{
     any_value, load_settings, save_settings, unknown_keys, AnySetting, Apply, ConfigDocument,
     ConfigError, IntegerSpec, ModelSetting, ModelSpec, Setting, SettingMeta,
 };
+use crate::config::ConfigWarning;
 use rho_other_agents::permission::PermissionMode;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -86,7 +87,7 @@ static SETTINGS: &[&dyn AnySetting<Store>] = &[&FLAG, &COUNT, &MODE, &ENDPOINT, 
 fn load(text: &str) -> Result<Store, Vec<ConfigError>> {
     let doc = ConfigDocument::parse(text).unwrap();
     let mut store = Store::default();
-    let mut errors = unknown_keys(&doc, SETTINGS, &["tables"]);
+    let mut errors = Vec::new();
     load_settings(SETTINGS, &doc, &mut store, &mut errors);
     if errors.is_empty() {
         Ok(store)
@@ -160,16 +161,26 @@ fn bad_values_are_errors_at_their_key() {
 // Owner: config settings
 #[test]
 fn unknown_keys_skip_owned_leaves_and_tables() {
-    let errors = load(
-        "[agents.helper]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\nextra = 1\n[tables.anything]\ndeep.key = true\n[group]\nflg = true\n",
+    let doc = ConfigDocument::parse(
+        "[agents.helper]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\nextra = 1\n[tables.anything]\ndeep.key = true\n[group]\nflg = true\n[grp]\nflag = true\n",
     )
-    .unwrap_err();
+    .unwrap();
     assert_eq!(
-        errors.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        [
-            "unknown key `agents.helper.extra` (line 4, column 1)",
-            "unknown key `group.flg` (line 8, column 1)"
-        ]
+        unknown_keys(&doc, SETTINGS, &["tables"]),
+        (
+            Vec::from(
+                [
+                    "unknown key `agents.helper.extra` (line 4, column 1)",
+                    "unknown key `grp.flag` (line 10, column 1)",
+                ]
+                .map(|placed| ConfigWarning::UnknownKey {
+                    placed: placed.into()
+                })
+            ),
+            vec![ConfigError::unkeyed(
+                "unknown key `group.flg`; did you mean `group.flag`? (line 8, column 1)"
+            )]
+        )
     );
 }
 

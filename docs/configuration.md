@@ -8,7 +8,7 @@ Change day-to-day settings from the TUI with `/config`, `/model`, `/login`, and 
 
 Secrets are never stored in config. See [authentication and models](/authentication-and-models).
 
-Unknown keys and out-of-range values in any of these files are load errors. Rho reports every bad key at once, with its limit and the value you set. Rho 2.x clamped some values. Rho 3 does not.
+Rho ignores unknown keys, such as those from a newer version, leaves them in the file, and warns you on startup. Three things are still errors: an invalid value for a known key, a key that looks like a typo of a known one, and an unknown key inside a hand-written table such as `[providers]`, `[openapi]` or `[internal_agents]`. Rho reports every error in a file at once, with its place and the limit. Rho 2.x clamped some values. Rho 3 does not.
 
 ## Upgrading from Rho 2.x
 
@@ -36,7 +36,7 @@ If `config.toml` links to a file in a read-only folder, such as the Nix store, R
 - `hosted = true` with `provider = "disabled"` becomes `mode = "off"`.
 - A value already set in `tui.toml` or `clients/tui.toml` wins.
 - Comments and key order stay for keys that do not move.
-- A key neither version knows stays put and is still a load error.
+- A key neither version knows stays put, and Rho warns you about it, or stops if it looks like a typo of a known one.
 
 ## File layout
 

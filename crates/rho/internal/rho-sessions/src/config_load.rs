@@ -5,7 +5,10 @@
 //! by hand. Cross-field rules (alias targets, provider profiles, the
 //! compaction pair) run once every key has loaded.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Mutex, PoisonError},
+};
 
 use serde::Deserialize;
 use toml_edit::{Array, Item, Value};
@@ -40,6 +43,12 @@ pub enum ConfigWarning {
     /// provider that later took its name. The built-in serves it now, so the
     /// table is skipped.
     ShadowedCustomProvider { name: String },
+    /// A key this Rho doesn't know, such as one a newer Rho wrote. It is
+    /// ignored and stays in the file.
+    UnknownKey {
+        /// The key and where it is, without its value.
+        placed: String,
+    },
 }
 
 impl ConfigWarning {
@@ -51,6 +60,9 @@ impl ConfigWarning {
             Self::ShadowedCustomProvider { name } => format!(
                 "config `providers.custom.{name}` is ignored: {name} is now a built-in provider; remove the table"
             ),
+            Self::UnknownKey { placed } => {
+                format!("ignoring {placed}; it may be misspelled or from a newer Rho")
+            }
         }
     }
 }
@@ -202,9 +214,15 @@ pub(super) fn file_only_tables() -> Vec<rho_protocol::FileOnlyTable> {
         .collect()
 }
 
-pub(super) fn emit_warnings(path_display: &str, warnings: &[ConfigWarning]) {
+/// Warns of each once in this process, however often it reads the file.
+pub fn emit_warnings(path_display: &str, warnings: &[ConfigWarning]) {
+    static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
     for warning in warnings {
-        crate::stdio::warn(&format!("{path_display}: {}", warning.message()));
+        let warning = format!("{path_display}: {}", warning.message());
+        let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+        if said.insert(warning.clone()) {
+            crate::stdio::warn(&warning);
+        }
     }
 }
 
@@ -225,11 +243,12 @@ pub fn check_loads(doc: &ConfigDocument) -> Result<(), String> {
         .map_err(|errors| errors_error(&errors).to_string())
 }
 
-/// Whether every key and value of `doc` is one rho takes, looked at alone.
+/// Whether `doc` holds only keys rho knows, with values it takes, looked at alone.
 /// Unlike [`resolve`] it registers no provider and reads no model cache, so it
 /// may look at a file that is still being saved.
 pub(super) fn has_valid_entries(doc: &ConfigDocument) -> bool {
-    read_entries(doc).is_ok()
+    let unknown = |warning: &ConfigWarning| matches!(warning, ConfigWarning::UnknownKey { .. });
+    read_entries(doc).is_ok_and(|entries| !entries.warnings.iter().any(unknown))
 }
 
 /// What the keys of a file say, before what concerns more than one of them or
@@ -242,14 +261,13 @@ struct Entries {
 
 fn read_entries(doc: &ConfigDocument) -> Result<Entries, Vec<ConfigError>> {
     let mut config = Config::default();
-    let mut warnings = Vec::new();
     let file_only_keys = FILE_ONLY.map(|table| table.key);
     // Older files can keep the removed setting without advertising or rewriting it.
     let mut non_registry_keys = Vec::from(file_only_keys);
     non_registry_keys.push("behavior.rtk");
     // Read by the model catalog, as `models.toml` is.
     non_registry_keys.push("models");
-    let mut errors = unknown_keys(doc, AGENT_SETTINGS, &non_registry_keys);
+    let (mut warnings, mut errors) = unknown_keys(doc, AGENT_SETTINGS, &non_registry_keys);
     load_settings(&registry_rows(), doc, &mut config, &mut errors);
 
     let mut internal_agents = None;

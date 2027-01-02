@@ -25,6 +25,10 @@ pub(crate) use model::{ConversationModelSetting, ModelSetting, ModelSpec};
 mod automatic;
 pub(crate) use automatic::AutomaticPercent;
 
+#[path = "config_setting_unknown.rs"]
+mod unknown;
+pub use unknown::unknown_keys;
+
 /// When a changed setting takes effect. The protocol's [`Applies`] is
 /// derived from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -286,28 +290,6 @@ pub(crate) fn save_settings<S>(
     for setting in settings {
         setting.save(before, after, doc);
     }
-}
-
-/// One error per key in `doc` that no setting owns and that is not inside
-/// one of the `tables` (dotted keys of hand-edited structured tables, or of
-/// settings since removed).
-pub fn unknown_keys<S>(
-    doc: &ConfigDocument,
-    settings: &[&dyn AnySetting<S>],
-    tables: &[&str],
-) -> Vec<ConfigError> {
-    doc.leaf_paths()
-        .into_iter()
-        .filter(|path| {
-            !tables.iter().any(|table| path_starts_with(path, table))
-                && !settings.iter().any(|setting| setting.owns(path))
-        })
-        .map(|path| {
-            let name = format!("unknown key `{}`", path.join("."));
-            let path = path.iter().map(String::as_str).collect::<Vec<_>>();
-            ConfigError::unkeyed(doc.placed_name(&path, name))
-        })
-        .collect()
 }
 
 /// Whether `path` is `key` or lies under it.

@@ -17,8 +17,8 @@ use serde::Deserialize;
 
 use rho_atomic_file::{link_destination, replace_if_unchanged, ReplacedAccess, Replacement};
 use rho_sessions::config::{
-    any_value, load_settings, unknown_keys, write_changes, AnySetting, Apply, ConfigDocument,
-    ConfigError, IconMode, IntegerSpec, Setting, SettingMeta, StreamingMode,
+    any_value, emit_warnings, load_settings, unknown_keys, write_changes, AnySetting, Apply,
+    ConfigDocument, ConfigError, IconMode, IntegerSpec, Setting, SettingMeta, StreamingMode,
 };
 use rho_sessions::edit_lock::acquire_edit_lock;
 use rho_sessions::keybindings::{EditingMode, Keybindings};
@@ -83,7 +83,8 @@ impl Default for TuiSettings {
 impl TuiSettings {
     /// Reads `tui.toml` under `rho_dir` and, where an earlier Rho kept the
     /// client settings apart, `clients/tui.toml`, which wins. Reports every
-    /// bad key of the first file with one.
+    /// wrong value of the first file with one, and warns of keys it
+    /// does not know.
     pub fn load(rho_dir: &Path) -> anyhow::Result<Self> {
         let mut settings = Self::default();
 
@@ -111,14 +112,21 @@ impl TuiSettings {
         }
 
         let client_path = rho_sessions::paths::client_settings_path(rho_dir, "tui");
+        let chords = Keybindings::names().into_iter();
+        let chords: Vec<_> = chords.map(|name| format!("keybindings.{name}")).collect();
+        let local_keys = ["theme", "cache_miss_notices"].into_iter();
+        let local_keys: Vec<_> = local_keys
+            .chain(chords.iter().map(String::as_str))
+            .collect();
         for path in [&local_path, &client_path] {
             let doc = ConfigDocument::read_client(path)?;
-            let others = if *path == local_path {
-                LOCAL_KEYS
+            let others: &[&str] = if *path == local_path {
+                &local_keys
             } else {
                 REMOVED_KEYS
             };
-            let mut errors = unknown_keys(&doc, TUI_SETTINGS, others);
+            let (warnings, mut errors) = unknown_keys(&doc, TUI_SETTINGS, others);
+            emit_warnings(&path.display().to_string(), &warnings);
             load_settings(TUI_SETTINGS, &doc, &mut settings, &mut errors);
             if !errors.is_empty() {
                 anyhow::bail!(
@@ -223,9 +231,6 @@ pub(crate) static TUI_SETTINGS: &[&dyn AnySetting<TuiSettings>] = &[
 /// Settings rho no longer has, which a file written before may still set.
 /// Loading skips them without a warning; an older rho still reads them.
 const REMOVED_KEYS: &[&str] = &["cache_miss_notices"];
-
-/// The keys of `tui.toml` that are no client setting.
-const LOCAL_KEYS: &[&str] = &["theme", "keybindings", "cache_miss_notices"];
 
 const fn meta(label: &'static str, help: &'static str) -> SettingMeta {
     SettingMeta {
