@@ -669,6 +669,66 @@ async fn next_event_virtual(run: &mut Run) -> RunEvent {
         .expect("run event stream closed")
 }
 
+// Covers: hosts hear a step's text once, before its calls run, whether the
+// provider streamed it or returned it whole.
+// Owner: sdk orchestration
+#[tokio::test]
+async fn a_reply_returned_whole_is_announced_like_a_streamed_one() {
+    let delta = |text: &str| ModelEvent::OutputDelta(text.into());
+    for (sent, first, last) in [
+        ("whole", Vec::new(), Vec::new()),
+        (
+            "whole after an empty delta",
+            vec![delta("")],
+            vec![delta("")],
+        ),
+        (
+            "streamed",
+            vec![delta("checking "), delta("the tests")],
+            vec![delta("they "), delta("pass")],
+        ),
+    ] {
+        let call = tool_call("call", "immediate");
+        let step = ModelResponse::Assistant(vec![
+            ContentBlock::Text("checking the tests".into()),
+            ContentBlock::ToolCall(call),
+        ]);
+        let answer = ModelResponse::Assistant(vec![ContentBlock::Text("they pass".into())]);
+        let session = Rho::builder()
+            .provider(ScriptedProvider::new(
+                ModelIdentity::new("scripted", "test", "scripted"),
+                [
+                    ScriptedTurn::streaming(first, step),
+                    ScriptedTurn::streaming(last, answer),
+                ],
+            ))
+            .tool(ImmediateTool {
+                name: "immediate",
+                called: Arc::default(),
+            })
+            .build()
+            .unwrap()
+            .session(SessionOptions::default())
+            .await
+            .unwrap();
+        let mut run = session.start(UserInput::text("start")).await.unwrap();
+
+        let mut heard = vec![String::new()];
+        loop {
+            match next_event(&mut run).await {
+                RunEvent::AssistantTextDelta { text } => {
+                    heard.last_mut().unwrap().push_str(&text);
+                }
+                RunEvent::ToolStarted { .. } => heard.push(String::new()),
+                RunEvent::Completed { .. } => break,
+                RunEvent::Failed { message, .. } => panic!("run failed: {message}"),
+                _ => {}
+            }
+        }
+        assert_eq!(heard, ["checking the tests", "they pass"], "{sent}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn retry_after_partial_stream_resets_output_and_reuses_request_history() {
     let failed_usage = ModelUsage {
