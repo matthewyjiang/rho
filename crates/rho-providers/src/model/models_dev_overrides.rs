@@ -1,8 +1,10 @@
 //! TOML model overrides parsing for models.dev catalog entries.
 //!
-//! Handles built-in `model_overrides.toml` and user-configured local `models.toml`.
+//! Handles built-in `model_overrides.toml` and user-configured local `models.toml`, or
+//! the `[models]` tables of `config.toml`.
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
@@ -85,12 +87,12 @@ pub(super) fn local_override_table(
     provider: &str,
     model: &str,
 ) -> Option<toml::map::Map<String, toml::Value>> {
-    let path = local_overrides_path()?;
-    local_override_table_at(&path, provider, model)
+    local_overrides_paths()
+        .iter()
+        .find_map(|path| local_override_table_at(path, provider, model))
 }
 
 struct LocalOverrides {
-    path: PathBuf,
     stamp: FileStamp,
     document: Option<toml::Table>,
 }
@@ -127,31 +129,28 @@ impl FileStamp {
 }
 
 fn local_override_table_at(path: &Path, provider: &str, model: &str) -> Option<toml::Table> {
-    // Only the active file is retained. Re-check metadata for every lookup so
+    // Re-check metadata for every lookup so
     // editing, deleting, or atomically replacing models.toml takes effect without
     // restarting. Invalid documents are cached too, until their metadata changes.
-    static CACHE: OnceLock<Mutex<Option<LocalOverrides>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<BTreeMap<PathBuf, LocalOverrides>>> = OnceLock::new();
     let mut cache = CACHE
-        .get_or_init(|| Mutex::new(None))
+        .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Ok(metadata) = fs::metadata(path) else {
-        *cache = None;
+        cache.remove(path);
         return None;
     };
     let Some(stamp) = FileStamp::from_metadata(&metadata) else {
-        *cache = None;
+        cache.remove(path);
         return fs::read_to_string(path)
             .ok()
             .and_then(|contents| model_override_from_document(&contents, provider, model));
     };
-    if let Some(cached) = cache
-        .as_ref()
-        .filter(|cached| cached.path == path && cached.stamp == stamp)
-    {
+    if let Some(cached) = cache.get(path).filter(|cached| cached.stamp == stamp) {
         return override_from_table(cached.document.as_ref()?, provider, model);
     }
-    *cache = None;
+    cache.remove(path);
     let contents = fs::read_to_string(path).ok()?;
     let document = contents.parse::<toml::Table>().ok();
     let table = document
@@ -159,11 +158,7 @@ fn local_override_table_at(path: &Path, provider: &str, model: &str) -> Option<t
         .and_then(|document| override_from_table(document, provider, model));
     // Do not associate a concurrent edit's metadata with the document just read.
     if FileStamp::read(path).as_ref() == Some(&stamp) {
-        *cache = Some(LocalOverrides {
-            path: path.to_path_buf(),
-            stamp,
-            document,
-        });
+        cache.insert(path.to_path_buf(), LocalOverrides { stamp, document });
     }
     table
 }
@@ -190,16 +185,24 @@ fn override_from_table(document: &toml::Table, provider: &str, model: &str) -> O
         .cloned()
 }
 
-fn local_overrides_path() -> Option<PathBuf> {
+/// The files with `[models]` tables, the first to name a model winning. Rho
+/// 4.0 moves those of `models.toml` into `config.toml`.
+fn local_overrides_paths() -> Vec<PathBuf> {
     // Unit tests must not read the developer's own models.toml; they pass
     // fixture paths to `local_override_table_at` instead.
     if cfg!(test) {
-        return None;
+        return Vec::new();
     }
     if let Some(path) = std::env::var_os("RHO_MODELS_PATH") {
-        return Some(path.into());
+        return vec![path.into()];
     }
-    Some(crate::paths::rho_dir().ok()?.join("models.toml"))
+    crate::paths::rho_dir()
+        .map(|home| {
+            ["models.toml", "config.toml"]
+                .map(|name| home.join(name))
+                .into()
+        })
+        .unwrap_or_default()
 }
 
 /// [`merge_toml_override`] when a table exists; `metadata` unchanged otherwise.

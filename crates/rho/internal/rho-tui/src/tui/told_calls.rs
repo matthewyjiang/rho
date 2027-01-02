@@ -11,7 +11,7 @@ use super::session_states::{asking, Call, Calling};
 use rho_atomic_file::{write_bytes_atomically_with_durability, WriteDurability};
 
 /// The file, under the rho home.
-const FILE: &str = "tui/told-calls.json";
+const FILE: &str = "told-calls.json";
 
 /// How long to wait for the lock: 50 ms in all, as the event loop waits
 /// with it. Measured (2026-12-23, debug build, 100 sessions, a busy machine):
@@ -37,8 +37,13 @@ struct Told {
 /// A file that cannot be used claims them all: twice is better
 /// than never.
 pub(super) fn claim(due: Vec<Calling>, calling: &[Calling]) -> Vec<Calling> {
-    let claimed = rho_other_agents::paths::rho_dir()
-        .and_then(|rho_home| Ok(claim_in(&rho_home.join(FILE), &due, calling)?));
+    let claimed = rho_other_agents::paths::rho_dir().and_then(|rho_home| {
+        Ok(claim_in(
+            &rho_other_agents::paths::state_path(&rho_home, "tui").join(FILE),
+            &due,
+            calling,
+        )?)
+    });
     match claimed {
         Ok(claimed) => claimed,
         Err(error) => {

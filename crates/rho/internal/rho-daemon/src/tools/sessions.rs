@@ -131,7 +131,7 @@ fn bundle(tool: LiveTool<'_>) -> StaticToolBundle {
 
 fn root() -> Result<std::path::PathBuf, String> {
     rho_other_agents::paths::rho_dir()
-        .map(|path| path.join("sessions"))
+        .map(|path| rho_sessions::session::session_root_in(&path))
         .map_err(|error| error.to_string())
 }
 

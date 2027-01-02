@@ -32,7 +32,7 @@ use rho_sessions::config::{client_specs_problem, spec_values, write_changes, Con
 
 /// Every registered client's namespace.
 pub(super) struct Clients {
-    dir: PathBuf,
+    rho_home: PathBuf,
     registered: Mutex<HashMap<ClientName, Arc<Mutex<Client>>>>,
 }
 
@@ -66,9 +66,9 @@ impl Default for Client {
 }
 
 impl Clients {
-    pub(super) fn new(dir: PathBuf) -> Self {
+    pub(super) fn new(rho_home: &Path) -> Self {
         Self {
-            dir,
+            rho_home: rho_home.to_owned(),
             registered: Mutex::default(),
         }
     }
@@ -149,7 +149,7 @@ impl Clients {
     }
 
     fn path(&self, name: &ClientName) -> PathBuf {
-        self.dir.join(format!("{name}.toml"))
+        rho_sessions::paths::client_settings_path(&self.rho_home, name.as_str())
     }
 }
 

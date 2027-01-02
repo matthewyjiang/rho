@@ -687,6 +687,7 @@ struct AutomationStartup<'a> {
 }
 
 async fn run_automation_startup(startup: AutomationStartup<'_>) -> anyhow::Result<()> {
+    let _home = rho_sessions::home_lock::share(&rho_other_agents::paths::rho_dir()?);
     // Its subagents run in this process, as many as the config allows.
     rho_daemon_link::daemon::raise_open_file_limit();
     let persistence = match &startup.cli.command {

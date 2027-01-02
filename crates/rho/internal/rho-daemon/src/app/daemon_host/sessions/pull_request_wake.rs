@@ -89,7 +89,10 @@ impl PullRequestWake {
     /// `rho_home`, reading pull requests through `forges`.
     pub(super) fn open(rho_home: &Path, forges: impl Into<ForgeRegistry>) -> Self {
         Self {
-            service: PullRequests::open(&rho_home.join("daemon"), forges),
+            service: PullRequests::open(
+                &rho_other_agents::paths::daemon_state_dir(rho_home),
+                forges,
+            ),
             folder_repos: Arc::default(),
             kept: Mutex::default(),
         }

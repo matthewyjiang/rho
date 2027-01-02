@@ -166,6 +166,6 @@ impl SeenOptionsCache {
     }
 
     fn path(&self) -> anyhow::Result<PathBuf> {
-        Ok(crate::paths::rho_dir()?.join("cache").join(self.file))
+        Ok(crate::paths::state_path(&crate::paths::rho_dir()?, "cache").join(self.file))
     }
 }

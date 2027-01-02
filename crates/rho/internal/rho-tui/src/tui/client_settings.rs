@@ -81,8 +81,9 @@ impl Default for TuiSettings {
 }
 
 impl TuiSettings {
-    /// Reads `clients/tui.toml` and `tui.toml` under `rho_dir`, reporting
-    /// every bad key in either.
+    /// Reads `tui.toml` under `rho_dir` and, where an earlier Rho kept the
+    /// client settings apart, `clients/tui.toml`, which wins. Reports every
+    /// bad key of the first file with one.
     pub fn load(rho_dir: &Path) -> anyhow::Result<Self> {
         let mut settings = Self::default();
 
@@ -109,20 +110,27 @@ impl TuiSettings {
             settings.keybindings = keybindings;
         }
 
-        let client_path = rho_dir.join("clients").join("tui.toml");
-        let doc = ConfigDocument::read_client(&client_path)?;
-        let mut errors = unknown_keys(&doc, TUI_SETTINGS, REMOVED_KEYS);
-        load_settings(TUI_SETTINGS, &doc, &mut settings, &mut errors);
-        if !errors.is_empty() {
-            anyhow::bail!(
-                "invalid {}:\n{}",
-                client_path.display(),
-                errors
-                    .iter()
-                    .map(ConfigError::to_string)
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            );
+        let client_path = rho_sessions::paths::client_settings_path(rho_dir, "tui");
+        for path in [&local_path, &client_path] {
+            let doc = ConfigDocument::read_client(path)?;
+            let others = if *path == local_path {
+                LOCAL_KEYS
+            } else {
+                REMOVED_KEYS
+            };
+            let mut errors = unknown_keys(&doc, TUI_SETTINGS, others);
+            load_settings(TUI_SETTINGS, &doc, &mut settings, &mut errors);
+            if !errors.is_empty() {
+                anyhow::bail!(
+                    "invalid {}:\n{}",
+                    path.display(),
+                    errors
+                        .iter()
+                        .map(ConfigError::to_string)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                );
+            }
         }
         Ok(settings)
     }
@@ -189,9 +197,8 @@ pub(crate) fn tui_setting_specs() -> Vec<SettingSpec> {
     TUI_SETTINGS.iter().map(|setting| setting.spec()).collect()
 }
 
-/// `~/.rho/tui.toml`.
+/// What `~/.rho/tui.toml` holds besides the client settings.
 #[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct TuiLocal {
     theme: Option<String>,
     keybindings: Option<Keybindings>,
@@ -216,6 +223,9 @@ pub(crate) static TUI_SETTINGS: &[&dyn AnySetting<TuiSettings>] = &[
 /// Settings rho no longer has, which a file written before may still set.
 /// Loading skips them without a warning; an older rho still reads them.
 const REMOVED_KEYS: &[&str] = &["cache_miss_notices"];
+
+/// The keys of `tui.toml` that are no client setting.
+const LOCAL_KEYS: &[&str] = &["theme", "keybindings", "cache_miss_notices"];
 
 const fn meta(label: &'static str, help: &'static str) -> SettingMeta {
     SettingMeta {

@@ -101,6 +101,8 @@ pub fn home_dir_from_env(mut var: impl FnMut(&str) -> Option<OsString>) -> Optio
     None
 }
 
+pub use rho_providers::paths::state_path;
+
 pub fn rho_dir() -> anyhow::Result<PathBuf> {
     rho_dir_from_env(|name| std::env::var_os(name))
 }
@@ -108,7 +110,7 @@ pub fn rho_dir() -> anyhow::Result<PathBuf> {
 /// Rho's own copy of Claude Code's adapter, an npm prefix:
 /// `$RHO_HOME/runtimes/claude-agent-acp` or `~/.rho/runtimes/claude-agent-acp`.
 pub fn claude_adapter_dir(rho_home: &Path) -> PathBuf {
-    rho_home.join("runtimes").join("claude-agent-acp")
+    state_path(rho_home, "runtimes").join("claude-agent-acp")
 }
 
 fn rho_dir_from_env(mut var: impl FnMut(&str) -> Option<OsString>) -> anyhow::Result<PathBuf> {
@@ -134,7 +136,7 @@ pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
 
 /// The daemon's state directory under `rho_home`.
 pub fn daemon_state_dir(rho_home: &Path) -> PathBuf {
-    rho_home.join("daemon")
+    state_path(rho_home, "daemon")
 }
 
 /// The last component of `path`, which names a workspace well enough.

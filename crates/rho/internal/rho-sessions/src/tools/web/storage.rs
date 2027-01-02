@@ -361,7 +361,7 @@ pub(super) fn available_selectors(stored: &StoredContent) -> String {
 
 fn default_web_access_cache_root() -> PathBuf {
     rho_other_agents::paths::rho_dir()
-        .map(|dir| dir.join("web-access"))
+        .map(|dir| rho_other_agents::paths::state_path(&dir, "web-access"))
         .unwrap_or_else(|_| std::env::temp_dir().join("rho-web-access"))
 }
 

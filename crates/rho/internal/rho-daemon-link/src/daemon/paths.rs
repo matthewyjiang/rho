@@ -92,7 +92,7 @@ impl DaemonPaths {
             lock: state_dir.join("daemon.lock"),
             info_file: state_dir.join("daemon.json"),
             reverse_key: state_dir.join("reverse.key"),
-            log_file: rho_home.join("logs").join("daemon.log"),
+            log_file: rho_other_agents::paths::state_path(rho_home, "logs").join("daemon.log"),
             state_dir,
             socket: endpoint.socket,
             runtime_dir: endpoint.runtime_dir,

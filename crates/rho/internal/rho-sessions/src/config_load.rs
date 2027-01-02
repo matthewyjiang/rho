@@ -247,6 +247,8 @@ fn read_entries(doc: &ConfigDocument) -> Result<Entries, Vec<ConfigError>> {
     // Older files can keep the removed setting without advertising or rewriting it.
     let mut non_registry_keys = Vec::from(file_only_keys);
     non_registry_keys.push("behavior.rtk");
+    // Read by the model catalog, as `models.toml` is.
+    non_registry_keys.push("models");
     let mut errors = unknown_keys(doc, AGENT_SETTINGS, &non_registry_keys);
     load_settings(&registry_rows(), doc, &mut config, &mut errors);
 

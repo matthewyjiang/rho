@@ -153,10 +153,16 @@ pub fn project_files_of(cwd: &Path) -> ProjectFiles {
 /// [`project_files_of`] `cwd` in a folder in this process's rho home's
 /// directory for worktrees that no record names; `None` anywhere else.
 fn unrecorded(cwd: &Path) -> Option<ProjectFiles> {
-    let root = canonical(&super::root(&rho_other_agents::paths::rho_dir().ok()?)).ok()?;
+    let home = rho_other_agents::paths::rho_dir().ok()?;
     // As it was typed, for a `rho run` in it; one that is gone, as written.
     let cwd = canonical(cwd).unwrap_or_else(|_| cwd.to_owned());
-    let folder = root.join(cwd.strip_prefix(&root).ok()?.iter().next()?);
+    // Rho 4.0 adds them in `work/worktrees`.
+    let folder = [super::root(&home), home.join("work/worktrees")]
+        .iter()
+        .find_map(|root| {
+            let root = canonical(root).ok()?;
+            Some(root.join(cwd.strip_prefix(&root).ok()?.iter().next()?))
+        })?;
     let own = in_repository_below(&folder, &cwd) || is_linked_from_outside(&folder);
     Some(match own {
         true => ProjectFiles::Own,

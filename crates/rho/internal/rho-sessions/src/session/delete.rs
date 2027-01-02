@@ -820,7 +820,7 @@ impl super::Session {
         };
         check_target_in_roots(
             &super::session_root()?,
-            &rho_other_agents::paths::rho_dir()?.join("subagents"),
+            &rho_other_agents::paths::state_path(&rho_other_agents::paths::rho_dir()?, "subagents"),
             &target,
             options,
             open,

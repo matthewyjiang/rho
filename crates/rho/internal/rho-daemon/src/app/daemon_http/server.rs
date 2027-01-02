@@ -526,6 +526,7 @@ pub async fn serve_http(
         );
     }
     let allowed = Allowed::on(ip, &options.allowed_hosts, &options.allowed_origins)?;
+    let _home = rho_sessions::home_lock::share(&rho_other_agents::paths::rho_dir()?);
     let state_dir = rho_daemon_link::daemon::DaemonPaths::of_this_process()
         .context("could not find the rho home's daemon state")?
         .state_dir;

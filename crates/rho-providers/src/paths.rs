@@ -1,4 +1,7 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 /// Returns the user's home directory using platform-appropriate environment variables.
 pub(crate) fn home_dir() -> Option<PathBuf> {
@@ -41,6 +44,18 @@ fn rho_dir_from_env(mut var: impl FnMut(&str) -> Option<OsString>) -> anyhow::Re
     let home = home_dir_from_env(&mut var)
         .ok_or_else(|| anyhow::anyhow!("could not determine home directory"))?;
     Ok(home.join(".rho"))
+}
+
+/// Where the Rho home `rho_home` keeps `name`, a file or folder that is Rho's
+/// own: `state/<name>` once Rho 4.0 moved it there, else `<name>`. Ask for it
+/// at each use rather than keep the answer, as another Rho may move it.
+pub fn state_path(rho_home: &Path, name: &str) -> PathBuf {
+    let moved = rho_home.join("state").join(name);
+    if moved.exists() {
+        moved
+    } else {
+        rho_home.join(name)
+    }
 }
 
 #[cfg(test)]

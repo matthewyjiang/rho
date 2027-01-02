@@ -37,7 +37,7 @@ pub fn executable(config: &BrowserConfig, rho_home: &Path, client: reqwest::Clie
     match &config.executable {
         Some(path) => Executable::Path(path.clone()),
         None => Executable::Pinned {
-            install: Install::new(rho_home.join("browser")),
+            install: Install::new(rho_other_agents::paths::state_path(rho_home, "browser")),
             client,
         },
     }

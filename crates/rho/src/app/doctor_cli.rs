@@ -89,7 +89,7 @@ pub(super) async fn run(json: bool, cli: &Cli) -> anyhow::Result<()> {
         credential_store: store.as_ref(),
         config_path: &config_path,
         home: home.as_deref(),
-        session_root: &rho_home.join("sessions"),
+        session_root: &rho_sessions::session::session_root_in(&rho_home),
         herdr: HerdrProbe::from_reporter(&HerdrReporter::from_env()),
         clipboard: &clipboard,
         mcp: DoctorMcp::Summary(mcp_report.summary()),

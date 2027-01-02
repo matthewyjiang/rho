@@ -24,7 +24,14 @@ pub enum BotRoot {
 impl BotRoot {
     pub fn folder(self, home: &Path) -> PathBuf {
         match self {
-            Self::Legacy => home.join(BOT),
+            // Rho 4.0 moves it into `bots` and leaves a link.
+            Self::Legacy => {
+                let bot = home.join(BOT);
+                match bot.is_symlink() {
+                    true => home_as_it_leads(&bot),
+                    false => bot,
+                }
+            }
             Self::Named(id) => home.join("bots").join(id.to_string()),
         }
     }
@@ -38,6 +45,9 @@ pub fn bot_address(cwd: &Path, rho_home: &Path) -> Option<(BotRoot, BotPlace)> {
         }
         _ => (cwd, BotPlace::Chat),
     };
+    if same(folder, &BotRoot::Legacy.folder(&home_as_it_leads(rho_home))) {
+        return Some((BotRoot::Legacy, place));
+    }
     let parent = folder.parent()?;
     let (home, root) = if folder.file_name()? == BOT {
         (parent, BotRoot::Legacy)

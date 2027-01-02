@@ -208,7 +208,7 @@ impl Owner {
         title: Option<String>,
     ) -> io::Result<Self> {
         let metadata = home.metadata()?;
-        let dir = home.join("process-v1");
+        let dir = rho_other_agents::paths::state_path(home, "process-v1");
         if let Err(error) = DirBuilder::new().mode(0o700).create(&dir) {
             if error.kind() != io::ErrorKind::AlreadyExists {
                 return Err(error);

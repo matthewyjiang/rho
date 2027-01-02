@@ -49,7 +49,11 @@ impl App {
         };
         let display_path = compact_cwd(&path);
         let saved = rho_other_agents::paths::rho_dir().and_then(|rho_dir| {
-            rho_sessions::prompt::agents_md::append_instruction(&path, &rho_dir.join("locks"), text)
+            rho_sessions::prompt::agents_md::append_instruction(
+                &path,
+                &rho_other_agents::paths::state_path(&rho_dir, "locks"),
+                text,
+            )
         });
         if let Err(error) = saved {
             self.insert_entry(&Entry::Error(format!(
