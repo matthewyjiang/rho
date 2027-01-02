@@ -87,11 +87,9 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Which daemon this is, which every hello's and status's answer names
-    /// ([`crate::HelloResponse::identity`]); `None`, the default, names none.
-    /// It runs in the connection's read loop, so it must return without waiting.
-    fn identity(&self) -> Option<DaemonIdentity> {
-        None
-    }
+    /// ([`crate::HelloResponse::identity`]). It runs in the connection's read
+    /// loop, so it must return without waiting.
+    fn identity(&self) -> DaemonIdentity;
 
     /// How the daemon ends, which each connection whose hello was accepted
     /// tells its client in [`crate::methods::DAEMON_STOPPING`] once the

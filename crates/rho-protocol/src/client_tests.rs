@@ -56,6 +56,7 @@ async fn accept_hello(reader: &mut DaemonReader, write: &mut DaemonWriter) {
             "result": {
                 "protocol": PROTOCOL_VERSION,
                 "daemon": {"version": "test", "pid": 1, "build": "daemon build"},
+                "identity": crate::DaemonIdentity::of_tests(),
                 "capabilities": [],
             },
         })],
@@ -89,6 +90,7 @@ async fn the_hello_answer_names_the_daemons_features() {
             let mut result = json!({
                 "protocol": PROTOCOL_VERSION,
                 "daemon": {"version": "test", "pid": 1, "build": "daemon build"},
+                "identity": crate::DaemonIdentity::of_tests(),
             });
             if let Some(features) = features {
                 result["features"] = features;
@@ -124,6 +126,7 @@ async fn an_answer_naming_a_codec_not_offered_fails_the_handshake() {
             let result = json!({
                 "protocol": PROTOCOL_VERSION,
                 "daemon": {"version": "test", "pid": 1, "build": "daemon build"},
+                "identity": crate::DaemonIdentity::of_tests(),
                 "compression": codec,
             });
             write_lines(
@@ -204,6 +207,7 @@ async fn handshake_maps_incompatible_daemons_to_version_mismatch() {
                 "result": {
                     "protocol": newer,
                     "daemon": {"version": "9.0.0", "pid": 1, "build": "daemon build"},
+                    "identity": crate::DaemonIdentity::of_tests(),
                     "capabilities": [],
                 },
             }),
@@ -217,6 +221,7 @@ async fn handshake_maps_incompatible_daemons_to_version_mismatch() {
                 "result": {
                     "protocol": PROTOCOL_VERSION,
                     "daemon": {"version": "9.0.0", "pid": 1},
+                    "identity": crate::DaemonIdentity::of_tests(),
                 },
             }),
             None,

@@ -292,20 +292,14 @@ pub struct HelloResponse {
     /// not be read: then ask [`super::HOST_INFO`], which says why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_info: Option<super::HostInfo>,
-    /// Which daemon answered: its stable id and its machine's name. Absent
-    /// from a daemon that predates it.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): require the identity of Service::identity, HelloResponse and DaemonStatus.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity: Option<super::DaemonIdentity>,
+    /// Which daemon answered: its stable id and its machine's name.
+    pub identity: super::DaemonIdentity,
 }
 
 impl HelloResponse {
     /// The answer of `daemon`, which names nothing it does that one of an
     /// earlier release may not, and compresses nothing.
-    pub fn new(daemon: DaemonInfo) -> Self {
+    pub fn new(daemon: DaemonInfo, identity: super::DaemonIdentity) -> Self {
         Self {
             protocol: crate::PROTOCOL_VERSION,
             daemon,
@@ -313,7 +307,7 @@ impl HelloResponse {
             features: BTreeSet::new(),
             compression: None,
             host_info: None,
-            identity: None,
+            identity,
         }
     }
 }
@@ -359,7 +353,7 @@ pub struct DaemonStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clients: Option<u64>,
     /// Which daemon answered, as [`HelloResponse::identity`] says. Absent from
-    /// a daemon that predates it.
+    /// a daemon that predates it, which a refused client can still ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<super::DaemonIdentity>,
     /// Where the daemon itself listens for other machines. Absent from a

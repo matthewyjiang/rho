@@ -70,9 +70,16 @@ const UNUSED: rho_protocol::RestartCost = rho_protocol::RestartCost {
     clients: 0,
 };
 
+fn test_identity() -> rho_protocol::DaemonIdentity {
+    rho_protocol::DaemonIdentity::new(
+        rho_protocol::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap(),
+        "test",
+    )
+}
+
 /// What [`StubHost`] reports, distinct from any real daemon's status.
 pub(super) fn test_status() -> DaemonStatus {
-    DaemonStatus::new(
+    let mut status = DaemonStatus::new(
         0,
         "test",
         "/test/daemon.sock",
@@ -81,7 +88,9 @@ pub(super) fn test_status() -> DaemonStatus {
             selected_by: StoreSelectedBy::Environment,
             unreachable: None,
         },
-    )
+    );
+    status.identity = Some(test_identity());
+    status
 }
 
 impl Service for StubHost {
@@ -95,6 +104,10 @@ impl Service for StubHost {
 
     async fn restart(&self) {
         self.shutdown.request(Ending::Restart, |_| {});
+    }
+
+    fn identity(&self) -> rho_protocol::DaemonIdentity {
+        test_identity()
     }
 
     async fn status(&self) -> DaemonStatus {

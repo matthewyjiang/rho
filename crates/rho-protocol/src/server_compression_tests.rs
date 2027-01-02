@@ -26,7 +26,7 @@ const DEADLINE: Duration = Duration::from_secs(10);
 struct StatusOnly;
 
 fn status() -> DaemonStatus {
-    DaemonStatus::new(
+    let mut status = DaemonStatus::new(
         7,
         "test",
         "/test/daemon.sock",
@@ -35,7 +35,9 @@ fn status() -> DaemonStatus {
             selected_by: StoreSelectedBy::Config,
             unreachable: None,
         },
-    )
+    );
+    status.identity = Some(crate::DaemonIdentity::of_tests());
+    status
 }
 
 impl Service for StatusOnly {
@@ -51,6 +53,10 @@ impl Service for StatusOnly {
             in_progress: 0,
             clients: 0,
         }
+    }
+
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
     }
 
     async fn status(&self) -> DaemonStatus {

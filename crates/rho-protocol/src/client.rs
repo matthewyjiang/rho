@@ -332,7 +332,7 @@ impl Client {
             // The reader switched to the codec it names, if any.
             Ok(hello) => {
                 self.features = hello.features.clone();
-                self.identity = hello.identity.clone();
+                self.identity = Some(hello.identity.clone());
                 hello
             }
             Err(ClientError::Rpc { method, error })
@@ -367,7 +367,7 @@ impl Client {
     }
 
     /// Which daemon the client reached, as its hello answer named it
-    /// ([`HelloResponse::identity`]): none from a daemon that predates it.
+    /// ([`HelloResponse::identity`]): none once the daemon refused the hello.
     pub fn daemon_identity(&self) -> Option<&DaemonIdentity> {
         self.identity.as_ref()
     }

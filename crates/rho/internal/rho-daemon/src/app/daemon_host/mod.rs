@@ -356,8 +356,8 @@ impl Service for DaemonHost {
         status
     }
 
-    fn identity(&self) -> Option<DaemonIdentity> {
-        Some(self.this_machine.identity())
+    fn identity(&self) -> DaemonIdentity {
+        self.this_machine.identity()
     }
 
     fn hello(&self, client: &ClientInfo) {

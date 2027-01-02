@@ -141,6 +141,10 @@ impl Service for FakeService {
         self.restart
     }
 
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
+
     async fn status(&self) -> DaemonStatus {
         test_status()
     }
@@ -187,6 +191,10 @@ fn buggy_status() -> DaemonStatus {
 impl Service for PanickingService {
     nobody_uses_it!();
 
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
+
     async fn status(&self) -> DaemonStatus {
         buggy_status()
     }
@@ -219,6 +227,10 @@ impl GatedService {
 
 impl Service for GatedService {
     nobody_uses_it!();
+
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
 
     async fn status(&self) -> DaemonStatus {
         self.release_status.notified().await;
@@ -1044,6 +1056,10 @@ struct DefaultsService;
 impl Service for DefaultsService {
     nobody_uses_it!();
 
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
+
     async fn status(&self) -> DaemonStatus {
         test_status()
     }
@@ -1190,6 +1206,10 @@ struct HostingService {
 
 impl Service for HostingService {
     nobody_uses_it!();
+
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
 
     async fn status(&self) -> DaemonStatus {
         test_status()
@@ -1622,6 +1642,10 @@ impl ShellRecorder {
 impl Service for ShellRecorder {
     nobody_uses_it!();
 
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
+
     async fn status(&self) -> DaemonStatus {
         test_status()
     }
@@ -1862,6 +1886,10 @@ struct StuckHost {
 impl Service for StuckHost {
     nobody_uses_it!();
 
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
+
     async fn status(&self) -> DaemonStatus {
         test_status()
     }
@@ -2013,7 +2041,7 @@ async fn hello_tells_a_client_of_another_version_or_build_what_to_change() {
     let accepted = |skew| {
         Ok(HelloResponse {
             skew,
-            ..HelloResponse::new(test_info())
+            ..HelloResponse::new(test_info(), crate::DaemonIdentity::of_tests())
         })
     };
     let refusal = |client, fix, restart| VersionMismatch {
@@ -2196,6 +2224,10 @@ impl Service for AttachService {
 
     fn ending(&self) -> Option<DaemonEnding> {
         self.ending.clone()
+    }
+
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
     }
 
     async fn status(&self) -> DaemonStatus {
@@ -2811,6 +2843,10 @@ fn login_prompt() -> LoginPrompt {
 impl Service for LoginService {
     nobody_uses_it!();
 
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
+
     async fn status(&self) -> DaemonStatus {
         test_status()
     }
@@ -2954,6 +2990,10 @@ impl BrowserService {
 
 impl Service for BrowserService {
     nobody_uses_it!();
+
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
 
     async fn status(&self) -> DaemonStatus {
         test_status()
@@ -3112,6 +3152,10 @@ struct ConfigService {
 }
 
 impl Service for ConfigService {
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
+
     async fn status(&self) -> DaemonStatus {
         test_status()
     }
@@ -3215,6 +3259,10 @@ struct ModelService {
 }
 
 impl Service for ModelService {
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
+
     async fn status(&self) -> DaemonStatus {
         test_status()
     }
@@ -3287,6 +3335,10 @@ struct JobService {
 }
 
 impl Service for JobService {
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
+
     async fn status(&self) -> DaemonStatus {
         test_status()
     }
@@ -3499,6 +3551,10 @@ struct ControlService {
 impl Service for ControlService {
     nobody_uses_it!();
 
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
+
     async fn status(&self) -> DaemonStatus {
         test_status()
     }
@@ -3569,6 +3625,10 @@ struct HeldControlService {
 
 impl Service for HeldControlService {
     nobody_uses_it!();
+
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
 
     async fn status(&self) -> DaemonStatus {
         test_status()

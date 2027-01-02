@@ -559,7 +559,7 @@ impl ServiceCall {
         match self {
             Self::Status => answer::<Status, _>(|| async move {
                 let mut answer = service.status().await;
-                answer.identity = answer.identity.or_else(|| service.identity());
+                answer.identity = Some(service.identity());
                 Ok(answer)
             }),
             Self::Stop => answer::<Stop, _>(|| async move {

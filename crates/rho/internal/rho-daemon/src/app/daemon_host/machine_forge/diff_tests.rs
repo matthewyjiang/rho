@@ -464,6 +464,13 @@ impl Service for Hosting {
         unreachable!("the client is of this build")
     }
 
+    fn identity(&self) -> rho_protocol::DaemonIdentity {
+        rho_protocol::DaemonIdentity::new(
+            rho_protocol::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap(),
+            "test",
+        )
+    }
+
     async fn status(&self) -> DaemonStatus {
         unreachable!("the client asks for no status")
     }

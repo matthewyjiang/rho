@@ -112,6 +112,13 @@ impl DaemonIdentity {
             name: name.into(),
         }
     }
+
+    /// The daemon the tests serve.
+    #[cfg(test)]
+    pub(crate) fn of_tests() -> Self {
+        let id = DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8");
+        Self::new(id.expect("a UUID"), "test")
+    }
 }
 
 /// Mint a one-time code that links another machine with this one.

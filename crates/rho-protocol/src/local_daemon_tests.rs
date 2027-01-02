@@ -36,6 +36,10 @@ impl Service for HandshakeOnly {
         }
     }
 
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
+
     async fn status(&self) -> DaemonStatus {
         DaemonStatus::new(
             7,

@@ -338,18 +338,13 @@ where
             })
         }
     };
-    match client.daemon_identity() {
-        Some(identity) if identity.id == *expected => {
-            Ok((client, notifications, answered.daemon.pid))
-        }
-        Some(identity) => Err(DialFailed::Unreachable(format!(
+    if answered.identity.id != *expected {
+        return Err(DialFailed::Unreachable(format!(
             "its daemon answered as another machine ({})",
-            identity.id
-        ))),
-        None => Err(DialFailed::Outdated {
-            version: Some(answered.daemon.version),
-        }),
+            answered.identity.id
+        )));
     }
+    Ok((client, notifications, answered.daemon.pid))
 }
 
 /// What every connection a link opens says it is. It offers no codec,
