@@ -9,9 +9,16 @@
 // shipping server still uses it.
 #![expect(deprecated)]
 
-use std::{collections::BTreeMap, path::Path, process::Stdio, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+};
 
 use anyhow::{bail, Context};
+use rho_other_agents::executable::search_folders;
 use rho_sdk::Workspace;
 use rmcp::{
     model::{LoggingLevel, SetLevelRequestParams},
@@ -456,6 +463,20 @@ async fn apply_log_level(
     }
 }
 
+/// The program a server's `command` names: a bare name on the session's
+/// `path`, by its extensions too on Windows, where `npx` is `npx.cmd`. A
+/// path with a separator resolves against this process's working directory.
+fn find_command(command: &str, path: Option<&OsStr>) -> anyhow::Result<PathBuf> {
+    let working_directory = std::env::current_dir()
+        .context("cannot read the working directory to find the MCP server's `command`")?;
+    let folders: Vec<_> = path.into_iter().flat_map(search_folders).collect();
+    // `which` reads an empty list as the working directory.
+    let folders = (!folders.is_empty())
+        .then(|| std::env::join_paths(folders))
+        .transpose()?;
+    Ok(which::which_in(command, folders, working_directory)?)
+}
+
 async fn establish_session(
     identity: &str,
     server: &McpServerConfig,
@@ -478,12 +499,7 @@ async fn establish_session(
             if command.trim().is_empty() {
                 bail!("stdio command must not be empty");
             }
-            // Looked up on the session's `PATH`; a path with a separator
-            // resolves against this process's working directory.
-            let working_directory = std::env::current_dir().with_context(|| {
-                "cannot read the working directory to find the MCP server's `command`"
-            })?;
-            let executable = which::which_in(command, environment.path(), working_directory)
+            let executable = find_command(command, environment.path().as_deref())
                 .context("the program the MCP server's `command` names was not found")
                 .map_err(McpStdioStartFailed)?;
             let mut command = tokio::process::Command::new(executable);

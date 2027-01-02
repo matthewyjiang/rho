@@ -1,4 +1,4 @@
-use std::{path::PathBuf, process::Stdio, time::Duration};
+use std::path::PathBuf;
 
 use rho_sdk::{
     tool::{ToolContext, ToolError, ToolErrorKind},
@@ -7,9 +7,11 @@ use rho_sdk::{
 };
 
 use super::{authorize, capability_source, map_app_tool_error};
-use crate::tools::web::{fetch::github, storage::WebAccessStore};
-
-const GIT_TIMEOUT: Duration = Duration::from_secs(60);
+use crate::{
+    git::{forbid_prompt_env, SshCommand},
+    git_source,
+    tools::web::{fetch::github, storage::WebAccessStore},
+};
 
 pub(super) struct GitHubClonePlan {
     requested: String,
@@ -100,8 +102,10 @@ impl GitHubClonePlan {
         // authenticated through git configuration passed in the environment so the
         // token never reaches the process table or the clone's remote URL.
         let credentials = github::clone_credential_environment(github_token);
+        // Nothing is ever put there.
+        let no_hooks = self.local_path.with_extension("no-hooks");
         for process in &self.processes {
-            run_process(process, &credentials).await?;
+            run_process(process, &no_hooks, &credentials).await?;
         }
         github::read_clone(&self.target, &self.local_path)
             .await
@@ -144,24 +148,22 @@ fn process_plan(
     }
     commands
         .into_iter()
-        .map(|mut arguments| {
-            // A cloned repository's links aren't created on Windows, whatever
-            // the user's own Git settings say.
-            if cfg!(windows) {
-                arguments.splice(0..0, ["-c".into(), "core.symlinks=false".into()]);
-            }
+        .map(|arguments| {
             ProcessExecution::new(
                 working_directory,
                 ProcessInvocation::executable_from_path("git", arguments),
                 process_environment.clone(),
-                ProcessOutputLimits::new(max_output_bytes, Some(GIT_TIMEOUT)),
+                ProcessOutputLimits::new(max_output_bytes, Some(git_source::CHECKOUT_TIMEOUT)),
             )
         })
         .collect()
 }
 
+/// Runs the authorized git command `execution`, confined further by options
+/// and variables that only take something away from it.
 async fn run_process(
     execution: &ProcessExecution,
+    no_hooks: &std::path::Path,
     credentials: &[(String, String)],
 ) -> Result<(), ToolError> {
     let ProcessInvocation::Executable {
@@ -176,31 +178,20 @@ async fn run_process(
         ));
     };
     let mut command = rho_tools::program_command(executable, execution);
-    command
-        .args(arguments)
-        .current_dir(execution.working_directory())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
     rho_tools::apply_process_environment(&mut command, execution.environment())
         .map_err(|error| ToolError::new(ToolErrorKind::Execution, error))?;
+    // The clone is over HTTPS, so which ssh Git would run doesn't matter.
+    forbid_prompt_env(command.as_std_mut(), SshCommand::UserConfigured);
+    git_source::confine(command.as_std_mut(), no_hooks);
+    command
+        .args(arguments)
+        .current_dir(execution.working_directory());
     for (name, value) in credentials {
         command.env(name, value);
     }
-    let timeout = execution.output_limits().timeout().unwrap_or(GIT_TIMEOUT);
-    let status = tokio::time::timeout(timeout, command.status())
+    git_source::transfer(&mut command, "clone")
         .await
-        .map_err(|_| ToolError::new(ToolErrorKind::Execution, "git operation timed out"))?
-        .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(ToolError::new(
-            ToolErrorKind::Execution,
-            format!("git operation failed with status {status}"),
-        ))
-    }
+        .map_err(|error| ToolError::new(ToolErrorKind::Execution, format!("{error:#}")))
 }
 
 #[cfg(test)]

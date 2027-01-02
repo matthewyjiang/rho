@@ -81,7 +81,8 @@ impl Drop for SupervisedTree {
 /// Runs `command` to its end with its output piped, in a [`SupervisedTree`]
 /// of its own: on Unix a session with no terminal, so nothing in it can
 /// prompt on one, and everything in it is killed once it ends or the caller
-/// stops waiting, as at a deadline.
+/// stops waiting, as at a deadline. A process that left the tree, as a
+/// daemon does, holds it up for `DRAIN_DEADLINE` at most.
 pub async fn supervised_output(command: &mut Command) -> io::Result<Output> {
     run_supervised(command, None).await
 }
@@ -102,13 +103,9 @@ pub async fn supervised_feed(
     command: &mut Command,
     mut take: impl FnMut(&[u8]),
 ) -> io::Result<Output> {
-    SupervisedTree::prepare(command);
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let _tree = SupervisedTree::attach(&child)?;
-    let stdout = child.stdout.take();
+    let (mut child, tree) = spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let mut errors = Vec::new();
     let feed = async move {
         if let Some(mut stdout) = stdout {
             let mut read = Vec::with_capacity(FEED_BYTES);
@@ -119,8 +116,13 @@ pub async fn supervised_feed(
         }
         Ok(())
     };
-    let ((), output) = tokio::try_join!(feed, child.wait_with_output())?;
-    Ok(output)
+    let pipes = async { tokio::try_join!(feed, read_all(stderr, &mut errors)).map(|_| ()) };
+    let status = run_to_end(child, tree, pipes, pending()).await??;
+    Ok(Output {
+        status,
+        stdout: Vec::new(),
+        stderr: errors,
+    })
 }
 
 /// How much [`supervised_feed`] reads at once: what a pipe holds on Linux.
@@ -162,8 +164,7 @@ pub enum HeadError<S> {
 /// [`supervised_output_with_input`] for a program that may print anything:
 /// it reads no more than `caps` allows. Everything the command started is
 /// killed as soon as the command itself ends, so one it left behind holding
-/// its output open keeps no caller waiting; one that left the tree, as a
-/// daemon does, holds it up for `DRAIN_DEADLINE`.
+/// its output open keeps no caller waiting.
 pub async fn supervised_output_capped(
     command: &mut Command,
     input: Vec<u8>,
@@ -245,12 +246,18 @@ pub async fn supervised_output_head<S>(
 
 /// Starts `command` in a tree of its own, with all three streams piped.
 fn spawn_piped(command: &mut Command) -> io::Result<(Child, SupervisedTree)> {
+    spawn(
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+}
+
+/// Starts `command` in a tree of its own.
+fn spawn(command: &mut Command) -> io::Result<(Child, SupervisedTree)> {
     SupervisedTree::prepare(command);
-    let child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    let child = command.spawn()?;
     let tree = SupervisedTree::attach(&child)?;
     Ok((child, tree))
 }
@@ -316,6 +323,14 @@ async fn read_whole(
     Ok(())
 }
 
+/// Reads all `pipe` gives into `read`.
+async fn read_all(pipe: Option<impl AsyncRead + Unpin>, read: &mut Vec<u8>) -> io::Result<()> {
+    if let Some(mut pipe) = pipe {
+        pipe.read_to_end(read).await?;
+    }
+    Ok(())
+}
+
 /// Reads all `pipe` gives, keeping the first `most` bytes in `head`.
 async fn read_head(
     pipe: Option<impl AsyncRead + Unpin>,
@@ -347,34 +362,34 @@ async fn read_tail(
 /// How `command` ended, run as [`supervised_output`] runs one but with what
 /// it prints discarded unread, as when that is a secret.
 pub async fn supervised_status(command: &mut Command) -> io::Result<ExitStatus> {
-    SupervisedTree::prepare(command);
-    let mut child = command
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let _tree = SupervisedTree::attach(&child)?;
+    let (mut child, _tree) = spawn(command.stdout(Stdio::null()).stderr(Stdio::null()))?;
     child.wait().await
 }
 
 async fn run_supervised(command: &mut Command, input: Option<Vec<u8>>) -> io::Result<Output> {
-    SupervisedTree::prepare(command);
     if input.is_some() {
         command.stdin(Stdio::piped());
     }
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let _tree = SupervisedTree::attach(&child)?;
-    let stdin = child.stdin.take();
-    let write = async move {
-        if let (Some(input), Some(mut stdin)) = (input, stdin) {
-            // A child that exits without reading all of it says why itself.
-            let _ = stdin.write_all(&input).await;
-        }
+    let (mut child, tree) = spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let (mut printed, mut errors) = (Vec::new(), Vec::new());
+    let pipes = async {
+        tokio::try_join!(
+            async {
+                write_input(stdin, &input.unwrap_or_default()).await;
+                Ok(())
+            },
+            read_all(stdout, &mut printed),
+            read_all(stderr, &mut errors),
+        )
+        .map(|_| ())
     };
-    let ((), output) = tokio::join!(write, child.wait_with_output());
-    output
+    let status = run_to_end(child, tree, pipes, pending()).await??;
+    Ok(Output {
+        status,
+        stdout: printed,
+        stderr: errors,
+    })
 }
 
 /// Kills the process group `leader` leads, with all it started in it: for

@@ -24,7 +24,7 @@ When no enabled server exists, Rho does not construct an MCP runtime, spawn a pr
 
 ## stdio servers
 
-Rho executes `command` directly and passes `args` as separate arguments. It never invokes a shell. Bare commands use the platform executable search path.
+Rho executes `command` directly and passes `args` as separate arguments. It never invokes a shell. Bare commands use the platform executable search path. Rho skips relative folders in it, such as `.`, so give the full path of a program that is only there.
 
 ```toml
 [mcp.servers.filesystem]
