@@ -1,4 +1,4 @@
-use std::{io, time::Duration};
+use std::{collections::HashMap, fmt, future::Future, io, time::Duration};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::{distr::Alphanumeric, RngExt};
@@ -9,6 +9,9 @@ use tokio::{
     time::timeout,
 };
 
+/// How long a connection may take to send its request. Browsers also open
+/// some they never use, and the wait goes on after those.
+pub(super) const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_REQUEST_SIZE: usize = 16 * 1024;
 const CHUNK_SIZE: usize = 2048;
 
@@ -73,11 +76,16 @@ pub(super) async fn accept_request(
     read_timeout: Duration,
 ) -> io::Result<(TcpStream, Option<String>)> {
     let (mut stream, _) = listener.accept().await?;
-    let request = match timeout(read_timeout, read_http_request(&mut stream)).await {
+    let request = read_request(&mut stream, read_timeout).await;
+    Ok((stream, request))
+}
+
+/// The request `stream` sends, `None` when it sends none within `read_timeout`.
+async fn read_request(stream: &mut TcpStream, read_timeout: Duration) -> Option<String> {
+    match timeout(read_timeout, read_http_request(stream)).await {
         Ok(Ok(request)) if !request.trim().is_empty() => Some(request),
         _ => None,
-    };
-    Ok((stream, request))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -106,7 +114,7 @@ pub(super) enum CallbackWaitError<E> {
 
 /// Dual-stack loopback bind used by Codex (`127.0.0.1` and `::1` on one port).
 pub(super) struct DualLoopback {
-    ipv4: Option<TcpListener>,
+    pub ipv4: Option<TcpListener>,
     ipv6: Option<TcpListener>,
 }
 
@@ -158,6 +166,87 @@ pub(super) async fn accept_dual(listeners: &DualLoopback) -> io::Result<TcpStrea
     .map(|(stream, _)| stream)
 }
 
+/// How the browser says a sign-in ended.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum SignInOutcome {
+    Code(String),
+    Denied(String),
+}
+
+impl fmt::Debug for SignInOutcome {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Code(_) => formatter.write_str("Code([REDACTED])"),
+            Self::Denied(_) => formatter.write_str("Denied([REDACTED])"),
+        }
+    }
+}
+
+/// The sign-in's own callback carried neither a code nor an error.
+#[derive(Debug)]
+pub(super) struct MissingCode;
+
+/// Waits for the callback of the sign-in `state` names, at `path`.
+///
+/// Any other request, also one to `path` with another `state` or none, is
+/// answered and the wait goes on (RFC 8252, section 8.9): a stray request or
+/// a crafted link must not end a sign-in, nor complete it.
+pub(super) async fn wait_for_sign_in<A>(
+    accept: impl Fn() -> A,
+    path: &str,
+    state: &str,
+    bodies: ResponseBodies<'_>,
+) -> Result<SignInOutcome, CallbackWaitError<MissingCode>>
+where
+    A: Future<Output = io::Result<TcpStream>>,
+{
+    let parse = |request: &str| sign_in_decision(request, path, state);
+    wait_for_callback_on(accept, parse, bodies, CALLBACK_READ_TIMEOUT).await
+}
+
+fn sign_in_decision(
+    request: &str,
+    path: &str,
+    state: &str,
+) -> CallbackDecision<SignInOutcome, MissingCode> {
+    let (head, body) = request
+        .split_once("\r\n\r\n")
+        .or_else(|| request.split_once("\n\n"))
+        .unwrap_or((request, ""));
+    let mut parts = head.split_whitespace();
+    let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
+        return CallbackDecision::Ignored;
+    };
+    let Ok(url) = url::Url::parse(&format!("http://127.0.0.1{target}")) else {
+        return CallbackDecision::Ignored;
+    };
+    if url.path() != path {
+        return CallbackDecision::Ignored;
+    }
+    let mut params: HashMap<_, _> = url.query_pairs().into_owned().collect();
+    match method {
+        "GET" | "HEAD" => {}
+        "POST" => params.extend(url::form_urlencoded::parse(body.as_bytes()).into_owned()),
+        _ => return CallbackDecision::Ignored,
+    }
+    if params.get("state").map(String::as_str) != Some(state) {
+        return CallbackDecision::Ignored;
+    }
+    if let Some(error) = params.remove("error") {
+        let why = params.remove("error_description").unwrap_or(error);
+        return CallbackDecision::Failure(SignInOutcome::Denied(why));
+    }
+    match params.remove("code").filter(|code| !code.is_empty()) {
+        Some(code) => CallbackDecision::Success(SignInOutcome::Code(code)),
+        None => CallbackDecision::Invalid(MissingCode),
+    }
+}
+
+/// Accepts the next connection on `listener`, for [`wait_for_sign_in`].
+pub(super) async fn accept_on(listener: &TcpListener) -> io::Result<TcpStream> {
+    listener.accept().await.map(|(stream, _)| stream)
+}
+
 /// Wait until a callback parse finishes or fails. Probe requests stay ignored.
 pub(super) async fn wait_for_oauth_callback<T, E>(
     listener: &TcpListener,
@@ -165,11 +254,22 @@ pub(super) async fn wait_for_oauth_callback<T, E>(
     bodies: ResponseBodies<'_>,
     timeout: Duration,
 ) -> Result<T, CallbackWaitError<E>> {
+    wait_for_callback_on(|| accept_on(listener), parse, bodies, timeout).await
+}
+
+/// [`wait_for_oauth_callback`] of the connections `accept` answers.
+async fn wait_for_callback_on<T, E, A>(
+    accept: impl Fn() -> A,
+    parse: impl Fn(&str) -> CallbackDecision<T, E>,
+    bodies: ResponseBodies<'_>,
+    timeout: Duration,
+) -> Result<T, CallbackWaitError<E>>
+where
+    A: Future<Output = io::Result<TcpStream>>,
+{
     loop {
-        let (mut stream, request) = accept_request(listener, timeout)
-            .await
-            .map_err(CallbackWaitError::Accept)?;
-        let Some(request) = request else {
+        let mut stream = accept().await.map_err(CallbackWaitError::Accept)?;
+        let Some(request) = read_request(&mut stream, timeout).await else {
             let _ = write_response(&mut stream, ResponseKind::Ignored, bodies).await;
             continue;
         };

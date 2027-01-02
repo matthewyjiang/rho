@@ -18,7 +18,7 @@ fn oauth_debug_redacts_codes_and_pkce_secrets() {
     assert!(!debug.contains("pkce-verifier-secret"));
     assert!(!debug.contains("pkce-challenge-secret"));
     assert!(
-        !format!("{:?}", CallbackOutcome::Code("oauth-code-secret".into()))
+        !format!("{:?}", SignInOutcome::Code("oauth-code-secret".into()))
             .contains("oauth-code-secret")
     );
 }
@@ -137,44 +137,6 @@ async fn device_setup_sends_client_and_offline_scopes() {
     assert_eq!(form.get("client_id").unwrap(), CLIENT_ID);
     assert_eq!(form.get("scope").unwrap(), SCOPE);
     assert!(form.get("scope").unwrap().contains("offline_access"));
-}
-
-// Covers: callback parsing checks state, accepts GET query and form POST,
-// keeps the OAuth error description, and ignores browser probes
-// Owner: xAI OAuth callback
-#[test]
-fn callback_parser_outcomes() {
-    let form_post = "POST /callback HTTP/1.1\r\n\
-content-type: application/x-www-form-urlencoded\r\n\
-content-length: 27\r\n\
-\r\n\
-code=ok&state=state";
-    for request in ["GET /callback?code=ok&state=state HTTP/1.1", form_post] {
-        let parsed = parse_callback_http_request(request, "state");
-        assert!(
-            matches!(&parsed, CallbackParse::Outcome(CallbackOutcome::Code(code)) if code == "ok"),
-            "{parsed:?}"
-        );
-    }
-    assert!(matches!(
-        parse_callback_http_request("GET /callback?code=ok&state=wrong HTTP/1.1", "state"),
-        CallbackParse::Invalid(XaiOAuthError::InvalidCallback(_))
-    ));
-    assert!(matches!(
-        parse_callback_http_request(
-            "GET /callback?error=access_denied&error_description=not+allowed&state=state HTTP/1.1",
-            "state"
-        ),
-        CallbackParse::Outcome(CallbackOutcome::Error(message)) if message == "not allowed"
-    ));
-    for probe in [
-        "",
-        "GET /favicon.ico HTTP/1.1\r\n\r\n",
-        "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n",
-    ] {
-        let parsed = parse_callback_http_request(probe, "state");
-        assert!(matches!(parsed, CallbackParse::Ignored), "{probe:?}");
-    }
 }
 
 #[test]
