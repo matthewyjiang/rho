@@ -153,7 +153,7 @@ pub use web_search::{
 
 #[path = "config_load.rs"]
 mod load;
-pub use load::{check_loads, resolve as resolve_document, ConfigWarning};
+pub use load::{check_loads, emit_warnings, resolve as resolve_document, ConfigWarning};
 
 pub use provider_config::{LoginRecord, ProviderConfigs, ProviderEndpointConfig, ProxySetup};
 

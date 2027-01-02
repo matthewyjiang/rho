@@ -121,6 +121,15 @@ impl Default for Keybindings {
 }
 
 impl Keybindings {
+    /// The keys `[keybindings]` takes.
+    pub fn names() -> Vec<String> {
+        // Unset by default, and two former names.
+        let unsaved = ["reset_conversation", "open_background", "open_sessions"];
+        let saved = toml::Table::try_from(Self::default()).unwrap_or_default();
+        let saved = saved.into_iter().map(|(name, _)| name);
+        saved.chain(unsaved.map(str::to_owned)).collect()
+    }
+
     /// Ctrl+Enter fallback for terminals that steal Alt+Enter (Windows Terminal,
     /// Windows Alacritty, WezTerm fullscreen). Always accepted in addition to
     /// the configured `queue_prompt` chord.
@@ -156,7 +165,6 @@ const PREVIOUS_MESSAGE: &str = "previous_message";
 const NEXT_MESSAGE: &str = "next_message";
 
 #[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields)]
 struct PartialKeybindings {
     // NEXT_MAJOR(config): drop the two aliases, the names `toggle_right_panel`
     // and `toggle_left_panel` had when each opened one panel.

@@ -14,7 +14,7 @@ use rho_protocol::{
 };
 use toml_edit::{Item, Value};
 
-use super::document::ConfigDocument;
+use super::{document::ConfigDocument, ConfigWarning};
 
 #[path = "config_setting_model.rs"]
 mod model;
@@ -288,26 +288,64 @@ pub(crate) fn save_settings<S>(
     }
 }
 
-/// One error per key in `doc` that no setting owns and that is not inside
-/// one of the `tables` (dotted keys of hand-edited structured tables, or of
-/// settings since removed).
+/// The keys in `doc` that no setting owns and that are not inside one of the
+/// `tables` (dotted keys of hand-edited structured tables, or of settings
+/// since removed): a warning for each, but an error for one a slip away from
+/// a known key, which would otherwise drop that setting.
 pub fn unknown_keys<S>(
     doc: &ConfigDocument,
     settings: &[&dyn AnySetting<S>],
     tables: &[&str],
-) -> Vec<ConfigError> {
-    doc.leaf_paths()
-        .into_iter()
-        .filter(|path| {
-            !tables.iter().any(|table| path_starts_with(path, table))
-                && !settings.iter().any(|setting| setting.owns(path))
-        })
-        .map(|path| {
-            let name = format!("unknown key `{}`", path.join("."));
-            let path = path.iter().map(String::as_str).collect::<Vec<_>>();
-            ConfigError::unkeyed(doc.placed_name(&path, name))
-        })
-        .collect()
+) -> (Vec<ConfigWarning>, Vec<ConfigError>) {
+    let (mut warnings, mut errors) = (Vec::new(), Vec::new());
+    for path in doc.leaf_paths() {
+        if tables.iter().any(|table| path_starts_with(&path, table))
+            || settings.iter().any(|setting| setting.owns(&path))
+        {
+            continue;
+        }
+        let in_table = &path[..path.len() - 1];
+        let leaves = MODEL_LEAVES
+            .map(|leaf| [in_table, &[leaf.to_owned()][..]].concat())
+            .into_iter()
+            .filter(|leaf| settings.iter().any(|setting| setting.owns(leaf)));
+        let meant = settings
+            .iter()
+            .map(|setting| setting.key())
+            .chain(tables.iter().copied())
+            .map(|key| key.split('.').map(str::to_owned).collect())
+            .chain(leaves)
+            .find(|known: &Vec<String>| is_slip(&path, known));
+        let name = format!("unknown key `{}`", path.join("."));
+        let path = path.iter().map(String::as_str).collect::<Vec<_>>();
+        match meant {
+            Some(known) => {
+                let reason = format!("{name}; did you mean `{}`?", known.join("."));
+                errors.push(ConfigError::unkeyed(doc.placed_name(&path, reason)));
+            }
+            None => warnings.push(ConfigWarning::UnknownKey {
+                placed: doc.placed_name(&path, name),
+            }),
+        }
+    }
+    (warnings, errors)
+}
+
+/// Whether `path` is `known`, or lies under it, but for up to two mistyped
+/// letters, at most one in four of a name.
+fn is_slip(path: &[String], known: &[String]) -> bool {
+    if path.len() < known.len() {
+        return false;
+    }
+    let mut slips = 0;
+    for (typed, name) in path.iter().zip(known) {
+        let here = strsim::damerau_levenshtein(typed, name);
+        if here * 4 > name.len() {
+            return false;
+        }
+        slips += here;
+    }
+    (1..=2).contains(&slips)
 }
 
 /// Whether `path` is `key` or lies under it.

@@ -2,7 +2,10 @@ use std::time::Duration;
 
 use pretty_assertions::assert_eq;
 
-use super::super::{CompactionLevels, CompactionPercents, Config, ConfigWarning};
+use super::{
+    super::{CompactionLevels, CompactionPercents, Config, ConfigDocument, ConfigWarning},
+    has_valid_entries,
+};
 use rho_providers::reasoning::ReasoningLevel;
 
 fn parse_settings(text: &str) -> anyhow::Result<(Config, Vec<ConfigWarning>)> {
@@ -119,34 +122,56 @@ fn out_of_range_values_name_the_key_limit_and_place() {
     }
 }
 
-// Covers: misspelled keys and 2.x spellings fail the load instead of being
-// silently ignored.
+// Covers: a key a newer Rho wrote keeps Rho from starting, goes
+// unsaid, or is gone from the file once Rho saves it; a look at a file that
+// may be half saved takes the key for one it knows.
 // Owner: config load
 #[test]
-fn unknown_and_2x_keys_are_rejected() {
+fn an_unknown_key_is_ignored_said_and_kept() {
+    let text = "telemetry = \"off\"\n\n[behavior]\nreleases = \"beta\"\n\n[newer.table]\nkey = 1\n";
+    let placed = [
+        "unknown key `telemetry` (line 1, column 1)",
+        "unknown key `behavior.releases` (line 4, column 1)",
+        "unknown key `newer.table.key` (line 7, column 1)",
+    ];
+    let (_, warnings) = parse_settings(text).unwrap();
+    assert_eq!(
+        warnings,
+        placed.map(|placed| ConfigWarning::UnknownKey {
+            placed: placed.into()
+        })
+    );
+    assert!(!has_valid_entries(&ConfigDocument::parse(text).unwrap()));
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, text).unwrap();
+    Config::edit(&path, |config| config.max_output_bytes = 5).unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(saved, format!("{text}\n[output]\nmax_output_bytes = 5\n"));
+}
+
+// Covers: a slip in a key, or a wrong value, drops a setting, such as the
+// permission mode, with only a warning.
+// Owner: config load
+#[test]
+fn a_slip_or_a_wrong_value_is_an_error() {
     for (text, expected) in [
-        ("provder = \"openai\"\n", "unknown key `provder` (line 1, column 1)"),
-        ("provider = \"openai\"\n", "unknown key `provider` (line 1, column 1)"),
-        ("title_model = \"gpt-5.5\"\n", "unknown key `title_model` (line 1, column 1)"),
         (
-            "[display]\nzen_mode = true\n",
-            "unknown key `display.zen_mode` (line 2, column 1)",
+            "[behavior]\npermision_mode = \"plan\"\n",
+            "unknown key `behavior.permision_mode`; did you mean `behavior.permission_mode`? (line 2, column 1)",
         ),
         (
-            "[display]\ntheme = \"dark\"\n",
-            "unknown key `display.theme` (line 2, column 1)",
+            "[behaviour]\npermission_mode = \"plan\"\n",
+            "unknown key `behaviour.permission_mode`; did you mean `behavior.permission_mode`? (line 2, column 1)",
         ),
         (
-            "[behavior]\ncheck_for_updates = false\n",
-            "unknown key `behavior.check_for_updates` (line 2, column 1)",
+            "[providrs.openai]\nauth = \"api-key\"\n",
+            "unknown key `providrs.openai.auth`; did you mean `providers`? (line 2, column 1)",
         ),
         (
-            "[web_search]\nhosted = true\n",
-            "unknown key `web_search.hosted` (line 2, column 1)",
-        ),
-        (
-            "[keybindings]\nopen_editor = \"ctrl+e\"\n",
-            "unknown key `keybindings.open_editor` (line 2, column 1)",
+            "[model]\nprovder = \"openai\"\n",
+            "unknown key `model.provder`; did you mean `model.provider`? (line 2, column 1)",
         ),
         (
             "model = \"gpt-5.5\"\n",
@@ -166,8 +191,8 @@ fn unknown_and_2x_keys_are_rejected() {
 #[test]
 fn every_bad_key_is_reported() {
     assert_eq!(
-        load_error("zen_mode = true\n[compaction]\ncompact_threshold_percent = 0\n"),
-        "unknown key `zen_mode` (line 1, column 1)\n`compaction.compact_threshold_percent`: must be at least 1 (line 3, column 29)"
+        load_error("[behavior]\nagent_concurrency = 0\n[compaction]\ncompact_threshold_percent = 0\n"),
+        "`behavior.agent_concurrency`: must be at least 1 (line 2, column 21)\n`compaction.compact_threshold_percent`: must be at least 1 (line 4, column 29)"
     );
 }
 

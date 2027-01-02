@@ -203,7 +203,9 @@ fn unknown_keys_still_fail_the_load() {
         let error = Config::load(Some(path)).unwrap_err();
         assert_eq!(
             error.root_cause().to_string(),
-            format!("unknown key `behavior.permision_mode` (line {line}, column 1)"),
+            format!(
+                "unknown key `behavior.permision_mode`; did you mean `behavior.permission_mode`? (line {line}, column 1)"
+            ),
             "{name}"
         );
     }
