@@ -314,7 +314,10 @@ fn review_details(
     if let Some(update) = update {
         let old = &update.previous;
         blocks.push(
-            if old.runs != definition.runs || old.writes != definition.writes {
+            if old.guard != definition.guard
+                || old.runs != definition.runs
+                || old.writes != definition.writes
+            {
                 DetailBlock::Warning("Permissions changed".into())
             } else {
                 DetailBlock::Muted("Permissions unchanged".into())
@@ -324,8 +327,13 @@ fn review_details(
             definition,
             pages::Previous::Installed(old),
         ));
-        if update.enabled && !definition.runs.is_empty() {
+        if !definition.runs.is_empty() {
             blocks.push(DetailBlock::Warning(pages::WARNING.into()));
+        }
+        if definition.guard {
+            blocks.push(DetailBlock::Warning(
+                rho_sessions::extensions::GUARD_SCOPE.into(),
+            ));
         }
         blocks.push(DetailBlock::Paragraph(
             if update.enabled {

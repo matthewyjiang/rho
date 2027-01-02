@@ -19,6 +19,8 @@ pub trait CommandHooks: Send + Sync {
 #[non_exhaustive]
 pub struct CommandInput {
     pub text: String,
+    /// Check the command without rewriting or annotating it.
+    pub guard_only: bool,
     pub cwd: PathBuf,
     pub environment: ProcessEnvironment,
     pub cancellation: CancellationToken,
@@ -33,6 +35,7 @@ impl CommandInput {
     ) -> Self {
         Self {
             text,
+            guard_only: false,
             cwd,
             environment,
             cancellation,
@@ -43,12 +46,17 @@ impl CommandInput {
 /// A command to authorize and its per-call result handler.
 pub struct CommandPlan {
     pub(crate) text: String,
+    pub restriction: Option<rho_sdk::CommandRestriction>,
     pub(crate) after: Box<dyn AfterCommand>,
 }
 
 impl CommandPlan {
     pub fn new(text: String, after: Box<dyn AfterCommand>) -> Self {
-        Self { text, after }
+        Self {
+            text,
+            after,
+            restriction: None,
+        }
     }
 }
 

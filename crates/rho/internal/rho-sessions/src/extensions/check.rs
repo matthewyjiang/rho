@@ -1,5 +1,5 @@
 //! Evaluate a single file with a synthetic result and no ambient authority.
-use super::{bounded, inventory, Invocation, Loaded};
+use super::{bounded, engine::Guard, inventory, Invocation, Loaded};
 use anyhow::Result;
 use rho_sdk::ProcessEnvironment;
 use rho_tools::{CommandInput, CommandResult};
@@ -19,6 +19,8 @@ pub(super) struct Preview {
 pub struct Sample {
     command: String,
     effective: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    guard: Option<Guard>,
     note: Option<String>,
     skipped_helper: Option<Vec<String>>,
     skipped_log: Option<String>,
@@ -50,19 +52,34 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
             input.clone(),
             &sample.command,
             /*changed*/ false,
-            /*result*/ None,
+            super::Stage::Before,
             deadline.clone(),
         );
         if preview.helper.get().is_none() {
             let text = before?.text.unwrap_or_else(|| sample.command.clone());
+            let guard = script.invoke(
+                input.clone(),
+                &text,
+                /*changed*/ text != sample.command,
+                super::Stage::Guard,
+                deadline.clone(),
+            );
+            sample.effective = Some(text.clone());
+            if let Some(helper) = preview.helper.get() {
+                sample.skipped_helper = Some(helper.clone());
+                return Ok(sample);
+            }
+            sample.guard = guard?.guard;
+            if matches!(sample.guard, Some(Guard::Stop(_))) {
+                return Ok(sample);
+            }
             let after = script.invoke(
                 input,
                 &text,
                 /*changed*/ text != sample.command,
-                Some(result),
+                super::Stage::After(result),
                 deadline,
             );
-            sample.effective = Some(text);
             if preview.helper.get().is_none() {
                 sample.note = after?.text;
             }

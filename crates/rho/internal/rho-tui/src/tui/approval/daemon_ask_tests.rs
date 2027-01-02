@@ -41,9 +41,9 @@ fn a_session_control_ask_names_its_target() {
             ),
             vec![
                 title,
+                "In a new git worktree",
                 "new session",
                 workspace,
-                "In a new git worktree",
                 r"run the\ntests",
             ],
         ),
@@ -54,11 +54,11 @@ fn a_session_control_ask_names_its_target() {
         // Pausing another session's trigger sends nothing.
         (
             ask(SessionControlAction::New, None, None, "Pause it"),
-            vec![title, "act on sessions", workspace, "Pause it"],
+            vec![title, "Pause it", "act on sessions", workspace],
         ),
         (
             ask(SessionControlAction::Prompt, Some("s-1"), None, "Pause it"),
-            vec![title, "act on session s-1", workspace, "Pause it"],
+            vec![title, "Pause it", "act on session s-1", workspace],
         ),
     ] {
         let prompt = ApprovalPrompt::of_daemon_ask(&ask);
@@ -72,7 +72,7 @@ fn a_session_control_ask_names_its_target() {
         );
         let drawn: Vec<String> = frame.lines[..expected.len()]
             .iter()
-            .map(|line| line.to_string().replace("reason ", ""))
+            .map(ToString::to_string)
             .collect();
         assert_eq!(drawn, expected);
         assert_eq!(prompt.summary(), expected);

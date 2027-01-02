@@ -75,7 +75,10 @@ pub fn set_setting(
 }
 
 pub(super) fn wire_definition(d: super::Definition) -> ExtensionDefinition {
-    ExtensionDefinition::new(d.name, d.description, d.version, d.api, d.runs, d.writes)
+    let mut definition =
+        ExtensionDefinition::new(d.name, d.description, d.version, d.api, d.runs, d.writes);
+    definition.guard = d.guard;
+    definition
 }
 
 fn wire_entry(entry: Entry) -> ExtensionEntry {
@@ -90,6 +93,10 @@ fn wire_entry(entry: Entry) -> ExtensionEntry {
         Status::NeedsApproval => ExtensionStatus::NeedsApproval,
         Status::Changed => ExtensionStatus::Changed,
         Status::CodeChanged => ExtensionStatus::CodeChanged,
+        Status::MissingGuard => ExtensionStatus::Invalid {
+            error: "guard file is missing".into(),
+            has_grant: true,
+        },
         Status::Invalid(error) | Status::Interrupted(error) => ExtensionStatus::Invalid {
             error,
             has_grant: entry.grant.is_file(),

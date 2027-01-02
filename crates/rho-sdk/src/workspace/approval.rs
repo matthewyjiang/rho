@@ -271,10 +271,17 @@ impl fmt::Debug for ApprovalSession {
 pub struct DenyApprovals;
 
 impl ApprovalHandler for DenyApprovals {
-    fn request<'a>(&'a self, _request: ApprovalRequest) -> ApprovalFuture<'a> {
-        Box::pin(async {
+    fn request<'a>(&'a self, request: ApprovalRequest) -> ApprovalFuture<'a> {
+        Box::pin(async move {
             ApprovalDecision::Deny {
-                reason: "no approval handler is configured".into(),
+                reason: if request.capability().command_restriction().is_some() {
+                    format!(
+                        "{}\nNo one is available to approve this. Retry in an interactive session.",
+                        request.reason()
+                    )
+                } else {
+                    "no approval handler is configured".into()
+                },
             }
         })
     }

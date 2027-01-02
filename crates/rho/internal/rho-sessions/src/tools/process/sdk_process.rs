@@ -18,6 +18,7 @@ pub(crate) struct SdkProcess {
     max_output_bytes: usize,
     environment: rho_tools::SharedProcessEnvironment,
     mutation_observer: Arc<dyn rho_tools::WorkspaceMutationObserver>,
+    hooks: Option<Arc<dyn rho_tools::CommandHooks>>,
 }
 
 impl SdkProcess {
@@ -27,7 +28,13 @@ impl SdkProcess {
         max_output_bytes: usize,
         environment: rho_sdk::ProcessEnvironment,
     ) -> Self {
-        Self::with_mutation_observer(process, max_output_bytes, environment.into(), Arc::new(()))
+        Self::with_mutation_observer(
+            process,
+            max_output_bytes,
+            environment.into(),
+            Arc::new(()),
+            /*hooks*/ None,
+        )
     }
 
     pub(crate) fn with_mutation_observer(
@@ -35,12 +42,14 @@ impl SdkProcess {
         max_output_bytes: usize,
         environment: rho_tools::SharedProcessEnvironment,
         mutation_observer: Arc<dyn rho_tools::WorkspaceMutationObserver>,
+        hooks: Option<Arc<dyn rho_tools::CommandHooks>>,
     ) -> Self {
         Self {
             process,
             max_output_bytes,
             environment,
             mutation_observer,
+            hooks,
         }
     }
 
@@ -105,12 +114,26 @@ impl SdkProcess {
         let cwd = workspace
             .resolve_for_read(workspace.root())
             .map_err(|error| ToolError::new(ToolErrorKind::PolicyDenied, error.to_string()))?;
+        let environment = self.environment.current();
+        let restriction = if let Some(hooks) = &self.hooks {
+            let mut input = rho_tools::CommandInput::new(
+                command.clone(),
+                cwd.path().to_owned(),
+                environment.clone(),
+                context.cancellation().clone(),
+            );
+            input.guard_only = true;
+            hooks.before(input).await.restriction
+        } else {
+            None
+        };
         let execution = ProcessExecution::new(
             cwd.path(),
             rho_tools::shell_invocation(command),
-            self.environment.current(),
+            environment,
             ProcessOutputLimits::new(self.max_output_bytes, timeout),
-        );
+        )
+        .with_restriction(restriction);
         context
             .authorize(CapabilityRequest::process(
                 execution.clone(),
@@ -322,11 +345,13 @@ pub(super) fn tool(
     max_output_bytes: usize,
     environment: rho_tools::SharedProcessEnvironment,
     mutation_observer: Arc<dyn rho_tools::WorkspaceMutationObserver>,
+    hooks: Option<Arc<dyn rho_tools::CommandHooks>>,
 ) -> Arc<dyn rho_sdk::tool::Tool> {
     Arc::new(SdkProcess::with_mutation_observer(
         process,
         max_output_bytes,
         environment,
         mutation_observer,
+        hooks,
     ))
 }

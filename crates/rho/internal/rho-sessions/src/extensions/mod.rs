@@ -16,22 +16,25 @@ use crate::session_secrets::SecretFilter;
 use anyhow::Result;
 pub use check::{check, Sample};
 pub use definition::Definition;
-use engine::{Loaded, DEADLINE};
+use engine::{Guard, Loaded, Stage, DEADLINE};
 pub use grant::Status;
 pub use install::{apply_install, prepare};
 pub use inventory::{inventory, set_enabled, Entry};
 pub use management::{apply, list, permission_list, set_setting};
+use rho_sdk::CommandRestriction;
 use rho_tools::{
     AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
 };
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    fs,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, Once, Weak},
     time::Instant,
 };
+
+pub const GUARD_SCOPE: &str = "Reads each shell command Rho is about to run, not other tools. If it breaks or its file changes, those commands are blocked until you review it or turn it off.";
+pub const GUARD_ACTION: &str = "can stop them or ask you";
 
 pub(crate) static AUTHORING_SKILL: LazyLock<String> = LazyLock::new(|| {
     let (_, reference) = include_str!("../../../../../../docs/integrations/extensions.md")
@@ -45,15 +48,21 @@ pub(crate) static AUTHORING_SKILL: LazyLock<String> = LazyLock::new(|| {
 });
 
 pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Option<Arc<dyn CommandHooks>> {
-    let home = rho_other_agents::paths::rho_dir().ok()?;
-    match inventory::active(&home, cwd) {
-        Ok(files) => Some(Arc::new(Extensions { files, secrets })),
+    match rho_other_agents::paths::rho_dir() {
+        Ok(home) => Some(Arc::new(Extensions {
+            files: inventory::Active::new(&home, cwd),
+            secrets,
+        })),
         Err(error) => {
             tracing::warn!(%error, "could not load extensions");
             None
         }
     }
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("review this guard before enabling it")]
+struct UnreviewedGuard;
 
 struct Source {
     entry: Entry,
@@ -101,16 +110,27 @@ impl Source {
         })
     }
 
-    fn load(&self, notices: &Mutex<Vec<String>>) -> Result<Option<Arc<Loaded>>> {
+    fn load(&self, input: &Invocation) -> Result<Option<Arc<Loaded>>> {
         let mut current = self
             .current
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Neither the script nor its grant is identified by a timestamp.
+        if let Status::Invalid(reason) = &self.entry.status {
+            anyhow::bail!("{reason}");
+        }
         let source = inventory::source(&self.entry.path)?;
         let digest = Sha256::digest(source.as_bytes()).into();
-        let grant = fs::read(&self.entry.grant)?;
+        let Some(grant) = inventory::grant_bytes(&self.entry.grant)? else {
+            return Ok(None);
+        };
         let approved = grant::Grant::approved_digest(self.entry.scope, &grant);
+        if let Some(expected) = self.entry.guard {
+            anyhow::ensure!(
+                approved == Some(expected) && digest == expected,
+                "changed since approval"
+            );
+        }
         {
             let mut last = self.reported_change.lock().unwrap();
             if approved != Some(digest) {
@@ -136,7 +156,7 @@ impl Source {
                     } else {
                         "open `/extensions`".to_owned()
                     };
-                    notices.lock().unwrap().push(format!(
+                    input.notices.lock().unwrap().push(format!(
                         "extension {id} is off because {reason}; {action} to review and approve it"
                     ));
                     *last = Some(pause);
@@ -145,10 +165,19 @@ impl Source {
             }
             *last = None;
         }
-        if let Some(version) = current.as_ref().filter(|v| v.digest == digest) {
+        if let Some(version) = current.as_ref().filter(|v| {
+            v.digest == digest && v.script.definition.guard == self.entry.guard.is_some()
+        }) {
             return Ok(Some(version.script.clone()));
         }
         let (ast, definition) = inventory::parse(&self.entry.path, source)?;
+        anyhow::ensure!(
+            definition.guard == self.entry.guard.is_some(),
+            UnreviewedGuard
+        );
+        if input.command.guard_only && !definition.guard {
+            return Ok(None);
+        }
         let script = Arc::new(Loaded::load(ast, definition)?);
         *current = Some(Version {
             digest,
@@ -225,6 +254,74 @@ async fn bounded<T: Send + 'static>(
     }
 }
 
+impl Completion {
+    fn plan(self, restriction: Option<CommandRestriction>) -> CommandPlan {
+        let mut plan = CommandPlan::new(self.text.clone(), Box::new(self));
+        plan.restriction = restriction;
+        plan
+    }
+
+    async fn guards(&self) -> Option<CommandRestriction> {
+        let mut asks = Vec::new();
+        let mut key = Sha256::new();
+        for pin in &self.callbacks {
+            let Some(digest) = pin.source.entry.guard else {
+                continue;
+            };
+            let script = pin.script.clone();
+            let input = self.input.clone();
+            let text = self.text.clone();
+            let changed = pin.changed;
+            let reply = match bounded(move |deadline| {
+                script.invoke(input, &text, changed, Stage::Guard, deadline)
+            })
+            .await
+            {
+                Ok(reply) => reply,
+                Err(error) => return Some(pin.source.failed(&self.input, error)),
+            };
+            let id = pin.source.entry.name().escape_debug();
+            let plain = |reason: &str| {
+                rho_other_agents::control_chars::escape_controls(
+                    &self.input.secrets.filter_str(reason),
+                    rho_other_agents::control_chars::LineBreaks::Escape,
+                )
+            };
+            match reply.guard {
+                None => continue,
+                Some(Guard::Stop(reason)) => {
+                    return Some(CommandRestriction::Stop(format!(
+                        "Command stopped by guard {id}: {}",
+                        plain(&reason)
+                    )))
+                }
+                Some(Guard::Ask(reason)) => asks.push(format!("{id}: {}", plain(&reason))),
+            }
+            key.update(pin.source.entry.id.as_bytes());
+            key.update(digest);
+            key.update(
+                serde_json::to_vec(&pin.script.settings).expect("serializable extension settings"),
+            );
+        }
+        (!asks.is_empty()).then(|| CommandRestriction::Ask {
+            reason: asks.join("\n"),
+            key: hex::encode(key.finalize()),
+        })
+    }
+}
+
+impl Source {
+    fn failed(&self, input: &Invocation, error: anyhow::Error) -> CommandRestriction {
+        let id = self.entry.id.escape_debug();
+        let detail = error.to_string();
+        let detail = input.secrets.filter_str(&detail);
+        CommandRestriction::Stop(format!(
+            "Command not run: guard {id} failed ({}). Open /extensions to review or turn it off, then retry.",
+            detail.escape_debug()
+        ))
+    }
+}
+
 impl CommandHooks for Extensions {
     fn before(&self, input: CommandInput) -> CommandFuture<'_, CommandPlan> {
         Box::pin(async move {
@@ -242,23 +339,40 @@ impl CommandHooks for Extensions {
             let files = match bounded(move |_| inventory.current()).await {
                 Ok(files) => files,
                 Err(error) => {
-                    tracing::warn!(%error, "could not load extensions");
-                    return CommandPlan::new(completion.text.clone(), Box::new(completion));
+                    return completion.plan(Some(CommandRestriction::Stop(format!(
+                        "Could not check command guards: {error:#}. Restore read access to the grants and retry."
+                    ))));
                 }
             };
             for source in files {
+                if source.entry.status == Status::MissingGuard {
+                    let id = source.entry.id.escape_debug();
+                    return completion.plan(Some(CommandRestriction::Stop(format!(
+                        "Command not run: guard {id} is missing. Turn it off in /extensions, then retry."
+                    ))));
+                }
                 let file = source.clone();
                 let input = completion.input.clone();
                 let command = completion.text.clone();
                 let result = bounded(move |deadline| {
-                    let Some(script) = file.load(&input.notices)? else {
+                    let Some(script) = file.load(&input)? else {
                         return Ok(None);
                     };
                     let script = script.configure(Some(&file.entry.settings_path))?;
-                    let change = script.invoke(
-                        input, &command, /*changed*/ false, /*result*/ None, deadline,
-                    )?;
-                    Ok(Some((script, change.text)))
+                    let change = if input.command.guard_only {
+                        None
+                    } else {
+                        script
+                            .invoke(
+                                input,
+                                &command,
+                                /*changed*/ false,
+                                Stage::Before,
+                                deadline,
+                            )?
+                            .text
+                    };
+                    Ok(Some((script, change)))
                 })
                 .await;
                 match result {
@@ -274,10 +388,15 @@ impl CommandHooks for Extensions {
                         });
                     }
                     Ok(None) => {}
+                    Err(error) if source.entry.guard.is_some() || error.is::<UnreviewedGuard>() => {
+                        let stop = source.failed(&completion.input, error);
+                        return completion.plan(Some(stop));
+                    }
                     Err(error) => source.warn(&completion.input.notices, Issue::Skipped(error)),
                 }
             }
-            CommandPlan::new(completion.text.clone(), Box::new(completion))
+            let restriction = completion.guards().await;
+            completion.plan(restriction)
         })
     }
 }
@@ -292,7 +411,7 @@ impl AfterCommand for Completion {
                 let text = self.text.clone();
                 let input = self.input.clone();
                 match bounded(move |deadline| {
-                    script.invoke(input, &text, changed, Some(result), deadline)
+                    script.invoke(input, &text, changed, Stage::After(result), deadline)
                 })
                 .await
                 {

@@ -10,7 +10,7 @@ use std::{
     fs,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,6 +31,7 @@ pub struct Entry {
     pub(super) settings_path: PathBuf,
     pub settings: Option<rho_protocol::ExtensionSettings>,
     pub(super) grant: PathBuf,
+    pub(super) guard: Option<[u8; 32]>,
     pub(super) scope: Scope,
     pub(super) revision: Option<String>,
 }
@@ -51,12 +52,16 @@ pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
         let reviewed = entry.revision.as_ref().context("invalid extension")?;
         let (digest, definition) = entry.read()?;
         ensure!(
-            entry.revision_for(digest, entry.grant_bytes()?.as_deref()) == *reviewed,
+            entry.revision_for(digest, grant_bytes(&entry.grant)?.as_deref()) == *reviewed,
             "{STALE}"
         );
         rho_atomic_file::write_bytes_atomically(
             &entry.grant,
-            &serde_json::to_vec(&Grant::new(digest, definition))?,
+            &serde_json::to_vec(&Grant::new(
+                entry.id.split_once('/').unwrap().1,
+                digest,
+                definition,
+            ))?,
         )?;
     } else if let Err(error) = fs::remove_file(&entry.grant) {
         if error.kind() != ErrorKind::NotFound {
@@ -64,6 +69,13 @@ pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub(super) fn grant_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound && !path.is_symlink() => Ok(None),
+        result => result.map(Some).with_context(|| path.display().to_string()),
+    }
 }
 
 impl Entry {
@@ -79,7 +91,7 @@ impl Entry {
     fn review(&mut self) -> Result<()> {
         let (digest, definition) = self.read()?;
         self.install = super::install::recorded_source(&self.receipt, Some(digest));
-        let grant = self.grant_bytes()?;
+        let grant = grant_bytes(&self.grant)?;
         if let Some(bytes) = &grant {
             self.status = Grant::status(self.scope, bytes, digest, &definition);
         }
@@ -93,16 +105,8 @@ impl Entry {
         let source = source(&self.path)?;
         Ok(self.revision_for(
             Sha256::digest(source.as_bytes()).into(),
-            self.grant_bytes()?.as_deref(),
+            grant_bytes(&self.grant)?.as_deref(),
         ))
-    }
-
-    fn grant_bytes(&self) -> Result<Option<Vec<u8>>> {
-        match fs::read(&self.grant) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
     }
 
     // Include both the resolved script and the scoped grant path: two user
@@ -155,34 +159,59 @@ pub(super) fn parse(path: &Path, source: String) -> Result<(AstModule, Definitio
 }
 
 pub(super) struct Active {
-    roots: Roots,
+    home: PathBuf,
+    cwd: PathBuf,
+    roots: OnceLock<Roots>,
     selection: Mutex<BTreeMap<String, Arc<Source>>>,
 }
 
-pub(super) fn active(home: &Path, cwd: &Path) -> Result<Arc<Active>> {
-    Ok(Arc::new(Active {
-        roots: Roots::new(home, Some(cwd))?,
-        selection: Mutex::default(),
-    }))
-}
-
 impl Active {
+    pub fn new(home: &Path, cwd: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            home: home.to_owned(),
+            cwd: cwd.to_owned(),
+            roots: OnceLock::new(),
+            selection: Mutex::default(),
+        })
+    }
+
     /// Recheck membership on each command: folder contents and symlink targets
     /// can change without touching the install directory's timestamp.
     pub fn current(&self) -> Result<Vec<Arc<Source>>> {
-        let entries = self.roots.candidates()?;
+        // Pin only successful lookups so a repaired home works on the next command.
+        let roots = match self.roots.get() {
+            Some(roots) => roots,
+            None => {
+                let home = match self.home.canonicalize() {
+                    Err(error)
+                        if error.kind() == ErrorKind::NotFound && !self.home.is_symlink() =>
+                    {
+                        return Ok(Vec::new())
+                    }
+                    result => result.with_context(|| self.home.display().to_string())?,
+                };
+                self.roots.get_or_init(|| Roots::at(home, Some(&self.cwd)))
+            }
+        };
+        let entries = roots.candidates()?;
         let mut previous = self
             .selection
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *previous = entries
             .into_iter()
-            .filter(|entry| matches!(entry.status, Status::Disabled) && entry.grant.is_file())
+            .filter(|entry| {
+                entry.guard.is_some()
+                    || matches!(entry.status, Status::Disabled) && entry.grant.is_file()
+            })
             .map(|entry| {
                 let source = previous
                     .remove(&entry.id)
                     .filter(|file| {
-                        file.entry.path == entry.path && file.entry.ambiguous == entry.ambiguous
+                        file.entry.path == entry.path
+                            && file.entry.ambiguous == entry.ambiguous
+                            && file.entry.guard == entry.guard
+                            && file.entry.status == entry.status
                     })
                     .unwrap_or_else(|| Source::shared(entry));
                 (source.entry.id.clone(), source)
@@ -210,6 +239,102 @@ pub(super) struct Root {
 }
 
 impl Root {
+    fn scripts(&self, files: fs::ReadDir, entries: &mut BTreeMap<String, Entry>) -> Result<()> {
+        let scope = self.scope;
+        for file in files {
+            let file = file?;
+            let path = file.path();
+            let kind = file.file_type()?;
+            let single = path.extension().is_some_and(|e| e == "star");
+            let link = kind.is_symlink();
+            let backup = if kind.is_dir() {
+                super::install::interrupted_backup(&path)
+            } else {
+                None
+            };
+            let interrupted = backup.is_some();
+            let (name, script, folder) = if let Some(previous) = backup {
+                (path.file_name(), previous, false)
+            } else if kind.is_dir() || (link && path.is_dir()) {
+                let script = path.join("extension.star");
+                if !script.is_symlink() && !script.is_file() {
+                    continue;
+                }
+                (path.file_name(), script, true)
+            } else if single && (link || kind.is_file()) {
+                (path.file_stem(), path.clone(), false)
+            } else {
+                continue;
+            };
+            let (script, status) = if interrupted {
+                let reason = format!(
+                    "update interrupted; the previous copy is at {}",
+                    script.to_string_lossy().escape_debug()
+                );
+                (script, Status::Interrupted(reason))
+            } else {
+                match scope {
+                    Scope::Project if link || script.is_symlink() => {
+                        let reason = "project extensions cannot be symlinks; use a copy or put the symlink in ~/.rho/extensions";
+                        (script, Status::Invalid(reason.to_owned()))
+                    }
+                    Scope::Project => (script, Status::Disabled),
+                    Scope::User => match script.canonicalize() {
+                        Ok(resolved) => (resolved, Status::Disabled),
+                        Err(error) => (
+                            script,
+                            Status::Invalid(format!("could not resolve symlink target: {error}")),
+                        ),
+                    },
+                }
+            };
+            let pending = if folder && matches!(status, Status::Disabled) {
+                ["skills", "agents", "prompts"]
+                    .into_iter()
+                    .filter(|name| path.join(name).is_dir())
+                    .map(str::to_owned)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let Some(name) = name.and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let entry = Entry {
+                pending,
+                ..self.entry(name, script, status)
+            };
+            let id = entry.id.clone();
+            entries
+                .entry(id)
+                .and_modify(|other: &mut Entry| {
+                    other.status =
+                        Status::Invalid("both a file and a folder define this extension".into())
+                })
+                .or_insert(entry);
+        }
+        Ok(())
+    }
+
+    fn entry(&self, name: &str, path: PathBuf, status: Status) -> Entry {
+        Entry {
+            id: format!("{}/{name}", self.scope.prefix()),
+            ambiguous: false,
+            path,
+            status,
+            definition: None,
+            pending: Vec::new(),
+            settings_path: self.settings(name),
+            receipt: self.receipt(name),
+            install: None,
+            settings: None,
+            grant: self.grant(name),
+            guard: None,
+            scope: self.scope,
+            revision: None,
+        }
+    }
+
     pub fn grant(&self, name: &str) -> PathBuf {
         let key = hex::encode(Sha256::digest(
             self.dir.join(name).as_os_str().as_encoded_bytes(),
@@ -236,6 +361,10 @@ impl Roots {
             Err(error) if error.kind() == ErrorKind::NotFound => std::path::absolute(home)?,
             Err(error) => return Err(error.into()),
         };
+        Ok(Self::at(home, cwd))
+    }
+
+    fn at(home: PathBuf, cwd: Option<&Path>) -> Self {
         let root = |scope: Scope, dir: PathBuf, key: PathBuf| Root {
             scope,
             dir,
@@ -256,10 +385,10 @@ impl Roots {
                 project_root = Some(project);
             }
         }
-        Ok(Self {
+        Self {
             locations: roots,
             project: project_root,
-        })
+        }
     }
 
     pub(super) fn for_scope(&self, scope: Scope) -> Result<&Root> {
@@ -290,107 +419,50 @@ impl Roots {
         for location in &self.locations {
             let root = &location.dir;
             let scope = location.scope;
-            let files = match fs::read_dir(root) {
-                Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                result => result?,
+            let scripts = match fs::read_dir(root) {
+                Ok(files) => location.scripts(files, &mut entries),
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error.into()),
             };
-            for file in files {
-                let file = file?;
-                let path = file.path();
-                let kind = file.file_type()?;
-                let single = path.extension().is_some_and(|e| e == "star");
-                let link = kind.is_symlink();
-                let backup = if kind.is_dir() {
-                    super::install::interrupted_backup(&path)
-                } else {
-                    None
-                };
-                let interrupted = backup.is_some();
-                let (name, script, folder) = if let Some(previous) = backup {
-                    (path.file_name(), previous, false)
-                } else if kind.is_dir() || (link && path.is_dir()) {
-                    let script = path.join("extension.star");
-                    if !script.is_symlink() && !script.is_file() {
-                        continue;
-                    }
-                    (path.file_name(), script, true)
-                } else if single && (link || kind.is_file()) {
-                    (path.file_stem(), path.clone(), false)
-                } else {
+            if let Err(error) = scripts {
+                tracing::warn!(%error, path = %root.display(), "could not read extensions");
+            }
+            // A missing or invalid script must not silently remove a guard.
+            let grants = match fs::read_dir(&location.grants) {
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                result => result.with_context(|| location.grants.display().to_string())?,
+            };
+            for file in grants {
+                let file = file.with_context(|| location.grants.display().to_string())?;
+                if file.file_name().as_encoded_bytes().starts_with(b".") {
                     continue;
-                };
-                let (script, status) = if interrupted {
-                    let reason = format!(
-                        "update interrupted; the previous copy is at {}",
-                        script.to_string_lossy().escape_debug()
-                    );
-                    (script, Status::Interrupted(reason))
-                } else {
-                    match scope {
-                        Scope::Project if link || script.is_symlink() => {
-                            let reason = "project extensions cannot be symlinks; use a copy or put the symlink in ~/.rho/extensions";
-                            (script, Status::Invalid(reason.to_owned()))
-                        }
-                        Scope::Project => (script, Status::Disabled),
-                        Scope::User => match script.canonicalize() {
-                            Ok(resolved) => (resolved, Status::Disabled),
-                            Err(error) => (
-                                script,
-                                Status::Invalid(format!(
-                                    "could not resolve symlink target: {error}"
-                                )),
-                            ),
-                        },
-                    }
-                };
-                let pending = if folder && matches!(status, Status::Disabled) {
-                    ["skills", "agents", "prompts"]
-                        .into_iter()
-                        .filter(|name| path.join(name).is_dir())
-                        .map(str::to_owned)
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                let Some(name) = name.and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                let prefix = scope.prefix();
-                let id = format!("{prefix}/{name}");
-                // Both layouts have the same ID. Disable must revoke either layout,
-                // even when both are present and activation is refused.
-                let grant = location.grant(name);
-                // The user directory is scanned before the project directory.
-                let user = match scope {
-                    Scope::User => None,
-                    Scope::Project => entries.get_mut(&format!("user/{name}")),
-                };
-                let ambiguous = user.is_some();
-                if let Some(user) = user {
-                    user.ambiguous = true;
                 }
-                let entry = Entry {
-                    id: id.clone(),
-                    ambiguous,
-                    path: script,
-                    status,
-                    definition: None,
-                    pending,
-                    settings_path: location.settings(name),
-                    receipt: location.receipt(name),
-                    install: None,
-                    settings: None,
-                    grant,
-                    scope,
-                    revision: None,
+                let path = file.path();
+                let Some(bytes) = grant_bytes(&path)? else {
+                    continue;
                 };
-                entries
-                    .entry(id)
-                    .and_modify(|other: &mut Entry| {
-                        other.status =
-                            Status::Invalid("both a file and a folder define this extension".into())
-                    })
-                    .or_insert(entry);
+                let Ok(approved) = serde_json::from_slice::<Grant>(&bytes) else {
+                    continue;
+                };
+                let Some(name) = approved.guard else { continue };
+                if location.grant(&name) != path {
+                    continue;
+                }
+                let id = format!("{}/{name}", scope.prefix());
+                let entry = entries.entry(id).or_insert_with(|| {
+                    location.entry(&name, root.join(&name), Status::MissingGuard)
+                });
+                entry.guard = Some(approved.digest);
+            }
+        }
+        let mut seen = BTreeMap::<&str, &mut bool>::new();
+        for entry in entries.values_mut() {
+            let name = entry.id.split_once('/').unwrap().1;
+            if let Some(other) = seen.remove(name) {
+                *other = true;
+                entry.ambiguous = true;
+            } else {
+                seen.insert(name, &mut entry.ambiguous);
             }
         }
         Ok(entries.into_values().collect())

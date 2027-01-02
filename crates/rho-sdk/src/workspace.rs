@@ -17,9 +17,10 @@ pub(crate) use approval::{ApprovalAuditLog, SessionApprovals};
 pub(crate) use authorization::authorize;
 pub(crate) use authorization::{authorize_for_call, AuthorizationScope, AuthorizationServices};
 pub use capability::{
-    CapabilityKind, CapabilityOperation, CapabilityRequest, CapabilitySource, EnvironmentVariables,
-    ExecutableSelection, NetworkTarget, PathScope, ProcessEnvironment, ProcessExecution,
-    ProcessInvocation, ProcessOutputLimits, SessionControlAction, SessionControlTarget,
+    CapabilityKind, CapabilityOperation, CapabilityRequest, CapabilitySource, CommandRestriction,
+    EnvironmentVariables, ExecutableSelection, NetworkTarget, PathScope, ProcessEnvironment,
+    ProcessExecution, ProcessInvocation, ProcessOutputLimits, SessionControlAction,
+    SessionControlTarget,
 };
 pub use path::{
     ResolvedWorkspacePath, Workspace, WorkspacePathError, WorkspacePathErrorKind,

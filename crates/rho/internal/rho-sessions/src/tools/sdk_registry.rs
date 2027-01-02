@@ -367,6 +367,7 @@ impl AppToolSet {
                 process_environment.clone(),
                 tool_set.checkpoint_tracker.clone(),
                 process_keep_warm,
+                command_hooks.clone(),
                 caller,
                 Arc::new(tool_set.secrets.filter()),
             )

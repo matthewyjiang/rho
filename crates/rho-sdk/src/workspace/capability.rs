@@ -288,6 +288,18 @@ impl ProcessOutputLimits {
     }
 }
 
+/// A host check can narrow process permission, never grant it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CommandRestriction {
+    /// Ask a person. The key distinguishes revisions of the same check.
+    Ask {
+        reason: String,
+        key: String,
+    },
+    Stop(String),
+}
+
 /// Complete, structured process facts presented to policy and approval handlers.
 ///
 /// Equality ignores [`Self::requested_command`]: approval identity, including
@@ -299,6 +311,7 @@ pub struct ProcessExecution {
     environment: ProcessEnvironment,
     output_limits: ProcessOutputLimits,
     requested_command: Option<String>,
+    restriction: Option<Arc<CommandRestriction>>,
 }
 
 impl PartialEq for ProcessExecution {
@@ -307,6 +320,7 @@ impl PartialEq for ProcessExecution {
             && self.invocation == other.invocation
             && self.environment == other.environment
             && self.output_limits == other.output_limits
+            && self.restriction == other.restriction
     }
 }
 
@@ -325,7 +339,13 @@ impl ProcessExecution {
             environment,
             output_limits,
             requested_command: None,
+            restriction: None,
         }
+    }
+
+    pub fn with_restriction(mut self, restriction: Option<CommandRestriction>) -> Self {
+        self.restriction = restriction.map(Arc::new);
+        self
     }
 
     /// Records the command the model asked for when the host rewrote it into
@@ -528,6 +548,13 @@ pub struct CapabilityRequest {
 }
 
 impl CapabilityRequest {
+    pub fn command_restriction(&self) -> Option<&CommandRestriction> {
+        match &self.operation {
+            CapabilityOperation::ExecuteProcess(process) => process.restriction.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn new(operation: CapabilityOperation, source: CapabilitySource) -> Self {
         Self {
             operation,

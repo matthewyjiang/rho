@@ -8,6 +8,7 @@ use rho_sdk::{
 };
 use rho_tools::{shell_tool, ShellToolOptions};
 use serde_json::json;
+use std::fs;
 
 const HEADER: &str = "extension(name='demo', api='experimental-1', version='1')\n";
 
@@ -19,7 +20,7 @@ pub(crate) fn hooks(home: &Path, body: &str) -> Arc<dyn CommandHooks> {
     let entries = inventory::inspect(&home, Some(&home)).unwrap();
     set_enabled(&entries[0], /*enabled*/ true).unwrap();
     Arc::new(Extensions {
-        files: inventory::active(&home, &home).unwrap(),
+        files: inventory::Active::new(&home, &home),
         secrets: Default::default(),
     })
 }
@@ -49,8 +50,7 @@ async fn project_grants_bind_path_and_bytes_and_never_run_during_inspection() {
     assert!(set_enabled(&reviewed, /*enabled*/ true).is_err());
     fs::write(&reviewed.path, &body).unwrap();
     set_enabled(&reviewed, /*enabled*/ true).unwrap();
-    assert!(inventory::active(&home, &other)
-        .unwrap()
+    assert!(inventory::Active::new(&home, &other)
         .current()
         .unwrap()
         .is_empty());
@@ -59,7 +59,7 @@ async fn project_grants_bind_path_and_bytes_and_never_run_during_inspection() {
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: inventory::active(&home, &project).unwrap(),
+                files: inventory::Active::new(&home, &project),
                 secrets: Default::default(),
             },
         ))))
@@ -116,6 +116,10 @@ impl ApprovalHandler for Review {
             Some("printf approved | tee ran")
         );
         assert_eq!(execution.requested_command(), Some("printf original"));
+        assert_eq!(
+            request.reason().lines().next(),
+            Some("demo: Review final command")
+        );
         fs::write(
             &self.0,
             format!("{HEADER}def before_command(cmd):\n    return change('printf later')\n"),
@@ -135,6 +139,10 @@ async fn codemode_authorizes_the_pinned_rewrite_and_denies_the_original() {
         root.path(),
         r#"def before_command(cmd):
     return change('printf approved | tee ran')
+def guard_command(cmd):
+    if cmd.text == 'printf approved | tee ran':
+        return ask('Review final command')
+    return stop('Wrong command')
 def after_command(cmd, result):
     if cmd.changed:
         return note('first version')
@@ -207,7 +215,7 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: inventory::active(&home, &home).unwrap(),
+                files: inventory::Active::new(&home, &home),
                 secrets: Default::default(),
             },
         ))))
@@ -364,7 +372,7 @@ def after_command(cmd,result):
     )
     .unwrap();
     let hooks = Extensions {
-        files: inventory::active(&home, &home).unwrap(),
+        files: inventory::Active::new(&home, &home),
         secrets: environment.secrets_view().filter(),
     };
     let host = ToolHost::builder()
@@ -425,7 +433,7 @@ exit 3
         .collect(),
     };
     let hooks = Extensions {
-        files: inventory::active(&home, &cwd).unwrap(),
+        files: inventory::Active::new(&home, &cwd),
         secrets: Default::default(),
     };
     let host = ToolHost::builder()
@@ -583,7 +591,7 @@ def after_command(cmd, result):
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: inventory::active(&home, &home).unwrap(),
+                files: inventory::Active::new(&home, &home),
                 secrets: Default::default(),
             },
         ))))
@@ -678,5 +686,207 @@ fn unusable_settings_cannot_be_approved() {
         let entry = inventory::inspect(&home, /*cwd*/ None).unwrap().remove(0);
         assert!(matches!(entry.status, Status::Invalid(_)), "{case}");
         assert!(set_enabled(&entry, /*enabled*/ true).is_err(), "{case}");
+    }
+}
+
+// Covers: a guard silently turns into an optional helper after an edit or deletion.
+// Owner: SDK process authorization and the live extension inventory.
+#[tokio::test]
+async fn unattended_shell_fails_closed_until_the_guard_is_disabled() {
+    let root = tempfile::tempdir().unwrap();
+    let hooks = hooks(
+        root.path(),
+        "def guard_command(cmd):\n    return ask('Shared GPU')\n",
+    );
+    let host = ToolHost::builder()
+        .workspace(Workspace::new(root.path()).unwrap())
+        .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+        .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(hooks)))
+        .build()
+        .unwrap();
+    let call = || host.invoke(ToolHostCall::new("bash", json!({"command":"touch ran"})));
+    let path = root.path().join("extensions/demo.star");
+    let entry = || inventory::inspect(root.path(), None).unwrap().remove(0);
+    for (reply, reason) in [
+        ("ask('Shared GPU')", "No one is available"),
+        ("stop('Simulation only')", "Simulation only"),
+        ("42", "/extensions"),
+    ] {
+        fs::write(
+            &path,
+            format!("{HEADER}def guard_command(cmd):\n    return {reply}\n"),
+        )
+        .unwrap();
+        set_enabled(&entry(), /*enabled*/ true).unwrap();
+        let error = call().await.unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
+    }
+    fs::write(&path, HEADER).unwrap();
+    assert!(call()
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("changed since approval"));
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&path, &path).unwrap();
+    assert!(call()
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("/extensions"));
+    fs::remove_file(&path).unwrap();
+    assert!(call().await.unwrap_err().to_string().contains("missing"));
+    assert!(!root.path().join("ran").exists());
+    set_enabled(&entry(), /*enabled*/ false).unwrap();
+    call().await.unwrap();
+    assert!(root.path().join("ran").exists());
+}
+
+// Covers: a session answer silently authorizes a different guard, or hides a later stop.
+// Owner: the shell's request identity through the SDK approval session.
+#[tokio::test]
+async fn session_answers_cover_only_the_same_asking_guards() {
+    struct Person(Mutex<Vec<String>>);
+    impl ApprovalHandler for Person {
+        fn request<'a>(&'a self, request: ApprovalRequest) -> ApprovalFuture<'a> {
+            self.0.lock().unwrap().push(request.reason().into());
+            Box::pin(std::future::ready(ApprovalDecision::AllowForSession))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let first = "def guard_command(cmd):\n    return ask('First')\n";
+    let person = Arc::new(Person(Mutex::default()));
+    let host = ToolHost::builder()
+        .workspace(Workspace::new(&home).unwrap())
+        .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+        .approval_handler_shared(person.clone())
+        .tool_shared(shell_tool(
+            ShellToolOptions::new().command_hooks(hooks(&home, first)),
+        ))
+        .build()
+        .unwrap();
+    let call = || {
+        host.invoke(ToolHostCall::new(
+            "bash",
+            json!({"command":"printf x >> ran"}),
+        ))
+    };
+    call().await.unwrap();
+    call().await.unwrap();
+    let change = |filename: &str, body: &str| {
+        fs::write(
+            home.join("extensions").join(format!("{filename}.star")),
+            format!("{HEADER}{body}"),
+        )
+        .unwrap();
+        let entry = inventory::inspect(&home, None)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.name() == filename)
+            .unwrap();
+        set_enabled(&entry, /*enabled*/ true).unwrap();
+    };
+    change("demo", &format!("{first}# reviewed revision\n"));
+    call().await.unwrap();
+    change("lab", "def guard_command(cmd):\n    return ask('Second')\n");
+    call().await.unwrap();
+    change("lab", "def guard_command(cmd):\n    return stop('Busy')\n");
+    assert!(call().await.unwrap_err().to_string().contains("Busy"));
+    assert_eq!(fs::read_to_string(home.join("ran")).unwrap(), "xxxx");
+    assert_eq!(
+        *person.0.lock().unwrap(),
+        ["demo: First", "demo: First", "demo: First\nlab: Second"]
+    );
+}
+
+// Covers: a damaged helper directory disables every shell, or an unreadable grant quietly grants access.
+// Owner: live discovery through a shell that would otherwise run without prompting.
+#[tokio::test]
+async fn only_possible_guards_block_commands_when_inventory_is_unreadable() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().canonicalize().unwrap();
+    let parent = cwd.join("config");
+    let home = parent.join("home");
+    fs::write(&parent, "not a directory").unwrap();
+    let scripts = home.join("extensions");
+    let host = ToolHost::builder()
+        .workspace(Workspace::new(&cwd).unwrap())
+        .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+        .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
+            Extensions {
+                files: inventory::Active::new(&home, &cwd),
+                secrets: Default::default(),
+            },
+        ))))
+        .build()
+        .unwrap();
+    let call = || {
+        host.invoke(ToolHostCall::new(
+            "bash",
+            json!({"command":"printf x >> ran"}),
+        ))
+    };
+    let error = call().await.unwrap_err().to_string();
+    assert!(error.contains(home.to_str().unwrap()), "{error}");
+    fs::remove_file(&parent).unwrap();
+    call().await.unwrap();
+    let restored = cwd.join("restored");
+    fs::create_dir_all(restored.join("home")).unwrap();
+    std::os::unix::fs::symlink(&restored, &parent).unwrap();
+    fs::write(&scripts, "not a directory").unwrap();
+    call().await.unwrap();
+    fs::remove_file(&scripts).unwrap();
+    let _ = hooks(&home, "def before_command(cmd):\n    pass\n");
+    fs::rename(&scripts, home.join("saved")).unwrap();
+    fs::write(&scripts, "not a directory").unwrap();
+    call().await.unwrap();
+    fs::remove_file(&scripts).unwrap();
+    let _ = hooks(
+        &home,
+        "def guard_command(cmd):\n    return stop('Restored')\n",
+    );
+    let error = call().await.unwrap_err().to_string();
+    assert!(error.contains("Restored"), "{error}");
+    let grants = restored.join("home/extension-grants/user");
+    let unreadable = grants.join("a".repeat(64));
+    fs::create_dir(&unreadable).unwrap();
+    let error = call().await.unwrap_err().to_string();
+    assert!(error.contains(unreadable.to_str().unwrap()), "{error}");
+    fs::rename(&grants, home.join("saved-grants")).unwrap();
+    fs::write(&grants, "not a directory").unwrap();
+    let error = call().await.unwrap_err().to_string();
+    assert!(error.contains(grants.to_str().unwrap()), "{error}");
+    assert_eq!(fs::read_to_string(cwd.join("ran")).unwrap(), "xxx");
+}
+
+// Covers: a pre-guard CLI approved the bytes but never showed the guard permission.
+// Owner: live command preparation, including process start's guard-only path.
+#[tokio::test]
+async fn an_old_grant_cannot_run_or_silently_skip_a_guard() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap();
+    let check = hooks(
+        &home,
+        "fail('must not evaluate')\ndef guard_command(cmd):\n    return stop('busy')\n",
+    );
+    let grant = inventory::inspect(&home, None).unwrap().remove(0).grant;
+    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&grant).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("guard");
+    fs::write(&grant, serde_json::to_vec(&old).unwrap()).unwrap();
+    for guard_only in [false, true] {
+        let mut input = CommandInput::new(
+            "true".into(),
+            home.clone(),
+            rho_sdk::ProcessEnvironment::Empty,
+            rho_sdk::CancellationToken::new(),
+        );
+        input.guard_only = guard_only;
+        let plan = check.before(input).await;
+        assert!(
+            matches!(plan.restriction,Some(CommandRestriction::Stop(ref reason)) if reason.contains("review") && !reason.contains("must not evaluate")),
+            "{:?}",
+            plan.restriction
+        );
     }
 }

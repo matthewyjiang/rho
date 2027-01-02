@@ -35,7 +35,6 @@ pub(super) struct ApprovalDetails {
 pub(in crate::tui) struct ApprovalPrompt {
     pub(super) title: String,
     pub(super) details: ApprovalDetails,
-    pub(super) reason: String,
     pub(super) offer: Offer,
 }
 
@@ -45,14 +44,11 @@ impl ApprovalPrompt {
     }
 
     /// The prompt as plain lines, for a view that lists it rather than
-    /// opens it: its title, what it would allow with the context the full
-    /// prompt shows, such as a command's directory, and the policy's
-    /// reason.
+    /// opens it: title, reason, target and context such as the working directory.
     pub(in crate::tui) fn summary(&self) -> Vec<String> {
         std::iter::once(self.title.clone())
             .chain(self.details.primary.iter().cloned())
             .chain(self.details.meta.iter().cloned())
-            .chain((!self.reason.is_empty()).then(|| self.reason.clone()))
             .chain(self.details.sent.clone())
             .collect()
     }
@@ -203,15 +199,6 @@ fn wrapped_detail_lines(prompt: &ApprovalPrompt, width: usize) -> Vec<Line<'stat
     }
     for text in &prompt.details.meta {
         push_wrapped_text(&mut lines, text, width, Theme::dim(), LineFill::Natural);
-    }
-    if !prompt.reason.is_empty() {
-        push_wrapped_text(
-            &mut lines,
-            &format!("reason {}", prompt.reason),
-            width,
-            Theme::dim(),
-            LineFill::Natural,
-        );
     }
     if let Some(text) = &prompt.details.sent {
         push_indented(&mut lines, text, width, Theme::text());
