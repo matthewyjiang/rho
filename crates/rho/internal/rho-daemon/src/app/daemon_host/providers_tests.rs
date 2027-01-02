@@ -139,7 +139,7 @@ fn setup_covers_the_provider_table_and_both_creation_routes() {
     let catalog = super::offers::Catalog {
         config: &config,
         store: &MemoryCredentialStore::default(),
-        selection: StoreSelection::resolve(None, None),
+        selection: StoreSelection::resolve(/*environment*/ None, /*config*/ None),
     };
     let entries = catalog.entries().unwrap();
     let offers: Vec<_> = entries

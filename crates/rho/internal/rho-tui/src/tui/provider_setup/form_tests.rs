@@ -29,7 +29,7 @@ fn reordered_secret_slot_stays_private_across_resize_and_tab() {
     form.paste(&mut choice, "work");
     for width in [44, 102] {
         let screen = form
-            .frame(&choice, width, 16)
+            .frame(&choice, width, /*room*/ 16)
             .lines
             .into_iter()
             .map(|line| line.to_string())

@@ -221,7 +221,7 @@ impl App {
     }
 
     pub(super) fn open_login_picker(&mut self, purpose: provider_picker::LoginPurpose) {
-        self.load_providers(purpose, None);
+        self.load_providers(purpose, /*requested*/ None);
     }
 
     pub(super) fn show_login_choice(&mut self, choice: InlineChoice, pending: InlineChoicePending) {

@@ -132,7 +132,7 @@ impl Form {
         if self.method.fields.is_empty() && self.manual.is_none() {
             lines.extend(indented_wrapped_lines(
                 &self.method.label,
-                2,
+                /*indent*/ 2,
                 width,
                 Theme::dim(),
             ));
@@ -172,7 +172,7 @@ impl Form {
             if let Some((help, style)) = self.help(id) {
                 let mut detail = indented_wrapped_lines(help, column, width, style);
                 if width == 44 && detail.len() > 3 {
-                    detail = indented_wrapped_lines(help, 2, width, style);
+                    detail = indented_wrapped_lines(help, /*indent*/ 2, width, style);
                 }
                 lines.extend(detail);
             }
