@@ -49,9 +49,11 @@ fn rho_dir_from_env(mut var: impl FnMut(&str) -> Option<OsString>) -> anyhow::Re
 /// What Rho keeps in `state/` of its home, and moves there from the top of an
 /// older one. Everything else that is Rho's own follows.
 #[doc(hidden)]
-pub const KEPT_IN_STATE: [&str; 6] = [
+pub const KEPT_IN_STATE: [&str; 8] = [
     "cache",
     "cliproxyapi-monitor",
+    "cliproxyapi-monitor.epoch",
+    "cliproxyapi-monitor.pending",
     "locks",
     "logs",
     "plugins.toml",

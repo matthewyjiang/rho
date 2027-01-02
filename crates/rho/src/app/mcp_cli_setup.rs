@@ -96,7 +96,7 @@ async fn wait_serving(listen: SocketAddr) -> anyhow::Result<()> {
         }
         if started.elapsed() >= PROBE_TIMEOUT {
             let why = found.and_then(|on| on.problem);
-            let why = why.unwrap_or_else(|| "see ~/.rho/state/logs/daemon.log".to_owned());
+            let why = why.unwrap_or_else(|| format!("see {}", DaemonPaths::shown_log()));
             anyhow::bail!("the daemon did not serve MCP on {listen} within PROBE_TIMEOUT ({PROBE_TIMEOUT:?}): {why}");
         }
         tokio::time::sleep(PROBE_INTERVAL).await;
