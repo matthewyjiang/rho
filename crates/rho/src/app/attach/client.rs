@@ -356,11 +356,13 @@ async fn request_attach(
 ) -> Result<SessionAttachResponse, ClientError> {
     match target {
         Target::Session(session) => {
-            let params = // Only a session the attach reopens takes it (#1659).
-                SessionAttachParams::new(session.clone(), rho_protocol::ClientEnvironment::of_this_process()).with_after(after.cloned());
+            // Only a session the attach reopens takes it (#1659).
+            let environment = rho_protocol::ClientEnvironment::of_this_process();
             // It prints no warning, so it opens no session that has one.
-            let query = params.unattended();
-            let answer = client.request::<SessionAttach>(&query).await?;
+            let params = SessionAttachParams::new(session.clone(), environment)
+                .with_after(after.cloned())
+                .unattended();
+            let answer = client.request::<SessionAttach>(&params).await?;
             Ok(answer)
         }
         Target::Run { session, .. } => {

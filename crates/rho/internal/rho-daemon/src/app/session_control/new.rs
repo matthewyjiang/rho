@@ -154,17 +154,25 @@ impl SessionControl {
             .max_mode
             .map_or(PermissionMode::Bypass, |cap| cap.0);
         let limited_to = chosen.filter(|mode| !ModeCap(*mode).allows(own_cap));
-        let mut query = // A job of this machine's; another machine's session names
-                // its starter by address instead.
-                SessionNewParams::new(workspace.clone(), environment).agent(params.agent).setup(SessionSetup {
-                    model,
-                    additional_directories: params.projects,
-                    ..SessionSetup::default()
-                }).parent(match &reached {
-                    Reached::Local(_) => caller.session.clone(),
-                    Reached::Peer { .. } => None,
-                }).grant(Some(grant.into())).worktree(params.worktree.wanted()).runtime(params.runtime.map(Into::into))
-        .runtime_options(params.options);
+        let setup = SessionSetup {
+            model,
+            additional_directories: params.projects,
+            ..SessionSetup::default()
+        };
+        // A job of this machine's; another machine's session names its
+        // starter by address instead.
+        let parent = match &reached {
+            Reached::Local(_) => caller.session.clone(),
+            Reached::Peer { .. } => None,
+        };
+        let mut query = SessionNewParams::new(workspace.clone(), environment)
+            .agent(params.agent)
+            .setup(setup)
+            .parent(parent)
+            .grant(Some(grant.into()))
+            .worktree(params.worktree.wanted())
+            .runtime(params.runtime.map(Into::into))
+            .runtime_options(params.options);
         query.worktree_repos = params.worktree.repos().to_vec();
         match &started_by {
             Some(PeerStarter::Session(session)) => query = query.started_by(session.clone()),

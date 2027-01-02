@@ -472,12 +472,18 @@ impl Sessions {
                 Some(limits.fold(ModeCap::from_wire(mode), ModeCap::lower))
             }
         };
-        let mut query = // Hooks follow the setting, for an agent's trigger as far as its
-            // session trusts them.
-            SessionNewParams::new(folder, untrusting(self.login.environment().await).knowing_hooks_setting()).agent(agent).setup(SessionSetup {
-                idle_wake: IdleWake::Turn,
-                ..SessionSetup::default()
-            }).parent(parent).grant(limit.map(held_to));
+        // Hooks follow the setting, for an agent's trigger as far as its
+        // session trusts them.
+        let environment = untrusting(self.login.environment().await).knowing_hooks_setting();
+        let setup = SessionSetup {
+            idle_wake: IdleWake::Turn,
+            ..SessionSetup::default()
+        };
+        let mut query = SessionNewParams::new(folder, environment)
+            .agent(agent)
+            .setup(setup)
+            .parent(parent)
+            .grant(limit.map(held_to));
         query.permission_mode = mode.map(|mode| mode.0.into());
         // Boxed, as `open_new` is: opening keeps much on the stack.
         let session = Box::pin(self.open_new_for(query, Opener::Trigger))

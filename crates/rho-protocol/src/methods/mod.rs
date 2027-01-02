@@ -63,7 +63,7 @@
 //! | [`SESSION_CONTROL_ACT`] | [`SessionControlActParams`] | [`SessionControlActResponse`] |
 //! | [`SESSION_HOLD`] | [`SessionHoldParams`] | [`SessionHoldResponse`] |
 //! | [`SESSION_SURFACE_ACTION`] | [`SessionSurfaceActionParams`] | [`SessionSurfaceActionResponse`] |
-//! | [`SESSION_ATTACH`] | [`SessionAttachParams`] | [`SessionAttachResponse`]: [`SessionAttachResponse`], with where the replay resumed and what it left out beside it |
+//! | [`SESSION_ATTACH`] | [`SessionAttachParams`] | [`SessionAttachResponse`] |
 //! | [`SESSION_OBSERVE`] | [`SessionObserveParams`] | [`SessionAttachResponse`] |
 //! | [`SESSION_EXPORT_BEGIN`] | [`SessionExportBeginParams`] | [`SessionExportBeginResponse`] |
 //! | [`SESSION_EXPORT_READ`] | [`SessionExportReadParams`] | [`SessionExportReadResponse`] |
@@ -242,7 +242,7 @@
 //!
 //! | Notification | Params |
 //! |---|---|
-//! | [`SESSION_EVENT`] | [`SessionEventParams`]: [`SessionEventParams`], with the event's time, notification, entry and origin beside it |
+//! | [`SESSION_EVENT`] | [`SessionEventParams`] |
 //! | [`SESSION_DETACHED`] | [`SessionDetachedParams`] |
 //! | [`AUTH_LOGIN_PROMPT`] | [`AuthLoginPromptParams`] |
 //! | [`AUTH_LOGIN_FINISHED`] | [`AuthLoginFinishedParams`] |
@@ -495,10 +495,8 @@ pub trait Method {
 /// A notification the daemon sends, typed like [`Method`].
 ///
 /// Implemented by the zero-sized markers this module declares. The daemon
-/// encodes, and [`crate::Client`] decodes, most notifications with their
-/// params type; one declared `as` a wire type travels as that type instead,
-/// which adds keys beside the params' own: [`SessionEventNotification`]
-/// travels as [`SessionEventParams`], which the client decodes whole.
+/// encodes, and [`crate::Client`] decodes, a notification with its params
+/// type.
 pub trait Notification {
     const NAME: &'static str;
     type Params: Serialize + DeserializeOwned + JsonSchema;
@@ -512,9 +510,7 @@ pub(crate) trait Visitor {
     /// answers `M` with: `M::Result`, or a type that reads as it and
     /// carries more.
     fn method<M: Method, Params: JsonSchema, Wire: JsonSchema>(&mut self);
-    /// `Wire` is what the daemon sends as `N`'s params: `N::Params`, or a
-    /// type that reads as it and carries more.
-    fn notification<N: Notification, Wire: JsonSchema>(&mut self);
+    fn notification<N: Notification>(&mut self);
 }
 
 /// Declares the method and notification markers and [`visit`] from one list,
@@ -530,7 +526,7 @@ macro_rules! protocol {
             $($method:ident = $method_name:ident: $params:ty $(as $params_wire:ty)? => $result:ty $(as $result_wire:ty)? $([$feature:ident if $p:ident => $condition:expr])?,)+
         }
         notifications {
-            $($notification:ident = $notification_name:ident: $notification_params:ty $(as $notification_wire:ty)?,)+
+            $($notification:ident = $notification_name:ident: $notification_params:ty,)+
         }
     ) => {
         $(
@@ -563,7 +559,7 @@ macro_rules! protocol {
                 protocol!(@wire $params $(, $params_wire)?),
                 protocol!(@wire $result $(, $result_wire)?),
             >();)+
-            $(visitor.notification::<$notification, protocol!(@wire $notification_params $(, $notification_wire)?)>();)+
+            $(visitor.notification::<$notification>();)+
         }
     };
 }

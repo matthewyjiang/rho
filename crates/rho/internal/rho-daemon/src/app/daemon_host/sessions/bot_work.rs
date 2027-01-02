@@ -182,12 +182,19 @@ impl Sessions {
             let why = format!("This can't start while {}.", wrong_hook(&problem));
             return Err(NotOpened::failed(why));
         }
-        let mut query = // Nobody approves what its mode lets it do, so it starts, prompts and
-            // steers no session in a looser mode, as one on a linked machine.
-            SessionNewParams::new(work.folder.clone(), untrusting(self.login.environment().await).knowing_hooks_setting()).setup(SessionSetup {
-                idle_wake: IdleWake::Turn,
-                ..SessionSetup::default()
-            }).parent(Some(session_to_wire(chat.id.clone()))).grant(Some(at_most(work.mode).into())).worktree(true);
+        let environment = untrusting(self.login.environment().await).knowing_hooks_setting();
+        let setup = SessionSetup {
+            idle_wake: IdleWake::Turn,
+            ..SessionSetup::default()
+        };
+        // Nobody approves what its mode lets it do, so it starts, prompts and
+        // steers no session in a looser mode, as one on a linked machine.
+        let grant = at_most(work.mode).into();
+        let mut query = SessionNewParams::new(work.folder.clone(), environment)
+            .setup(setup)
+            .parent(Some(session_to_wire(chat.id.clone())))
+            .grant(Some(grant))
+            .worktree(true);
         // As the question said, whatever is set by now.
         query.permission_mode = Some(work.mode.into());
         // Boxed, as `open_new` is: opening keeps much on the stack.
