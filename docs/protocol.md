@@ -520,8 +520,7 @@ interruption, verification failure or connection change.
 
 ### Session attachments
 
-Require `session_uploads` in
-this connection's hello answer and a frontend declaring `answer`. Use the same
+Require a frontend declaring `answer`. Use the same
 connection over a socket, SSH forwarding or the paired WebSocket bridge.
 A linked machine cannot call them. No new endpoint or destination argument.
 
@@ -531,20 +530,18 @@ UI thread. Implement `UploadSource` only for user selections, checking identity
 when opening each regular file and for changes through EOF. Keep the original
 draft until dispatch is confirmed. Never infer a selection from a received link.
 If unsupported or interrupted, do not send a partial message or retry silently.
-Recheck on reconnect. If the feature is missing or a method is unknown, keep
-the draft. Offer to remove the attachments or update an older remote daemon.
-On a current daemon, check the startup log for failed staging recovery and
-resolve the storage problem before restarting. Do not create a new session
-just to test for support.
+A daemon that can't store files answers `-32601` (`UploadError::Unsupported`).
+Keep the draft and offer to remove the attachments. Check the startup log for
+failed staging recovery and resolve the storage problem before restarting. Do
+not create a new session just to test for support.
 
 1. Begin with an ordered, nonempty list of `{bytes, extension?}`. Bytes are
    unsigned 64-bit lengths. Send an extension only if it contains 1–246 ASCII
    letters or digits, without a dot. Omit other extensions. The daemon reserves
    nine bytes of a 255-byte component for the generated name and dot.
-   Only with `upload_names` in this connection’s hello may an entry also carry
-   `name`, the selected basename without directories. Earlier daemons reject
-   unknown fields. Native clients give it as `UploadFile::name`; the client
-   omits it for older daemons.
+   An entry may also carry `name`, the selected basename without directories.
+   Native clients give it as `UploadFile::name`; the client omits one over
+   255 bytes.
    The daemon keeps a portable name that fits the path and receipt. Missing,
    unsafe or duplicate names fall back to the numbered slot with its extension.
    Case and canonically equivalent Unicode spellings count as duplicates.
@@ -568,9 +565,8 @@ Use the returned `uri` and include the exact native `path` in the description
 (the model sees the description, or the name when absent). A Windows path
 stays a Windows path even on a Unix client. Never open it locally. Leave inline
 resources and images as they are. Use `SessionPromptParams.content` or,
-with `steer_attachments`, `SessionSteerQuery.attachments`. On a connection
-with `session_uploads`, use `with_expected_turn` for a delayed steer. A stale
-turn is a refusal, not permission to redirect the steer. A receipt means staged,
+with `steer_attachments`, `SessionSteerQuery.attachments`. Use
+`with_expected_turn` for a delayed steer. A stale turn is a refusal, not permission to redirect the steer. A receipt means staged,
 not applied. When supported, use a stable idempotency key per prepared send;
 check `rho/session/prompt_sent` for an uncertain prompt. Never reuse a key for
 edited input. If unresolved, check the conversation before sending again.
