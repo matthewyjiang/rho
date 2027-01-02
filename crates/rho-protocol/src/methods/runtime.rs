@@ -24,7 +24,7 @@ use super::{ClientEnvironment, ModelChoice, ModelRef, PermissionMode};
 pub const RUNTIME_LIST: &str = "rho/runtime/list";
 
 /// Install the program a runtime's sessions run, on the daemon's machine,
-/// where [`RuntimeInfo::install`] offers it. It answers once the install is
+/// where [`RuntimeUnavailable::install`] offers it. It answers once the install is
 /// over: success means the daemon found the program and it ran, so the next
 /// [`RUNTIME_LIST`] shows what the client can open. That can take minutes on
 /// a slow link, and other requests on the connection go on meanwhile.
@@ -333,25 +333,11 @@ pub struct RuntimeInfo {
     /// Accepts entries in [`super::ConfigTable::RuntimeDefaults`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub defaults: bool,
-    /// Why this machine cannot run a session on it now, for a person, such
-    /// as a program that is not installed on the client's `PATH`. Absent
-    /// when it can. A [`super::SESSION_NEW`] on a runtime with a reason is
-    /// refused with [`crate::ErrorCode::SessionOpenFailed`].
+    /// Why this machine cannot run a session on it now. Absent when it can.
+    /// A [`super::SESSION_NEW`] on a runtime with a reason is refused with
+    /// [`crate::ErrorCode::SessionOpenFailed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unavailable: Option<String>,
-    /// How to install the runtime's program, present exactly when it is
-    /// missing and this daemon serves [`RUNTIME_INSTALL`] for it, so a
-    /// client offers to install it where this is present. Absent from a
-    /// daemon of an earlier minor, which serves no install.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): make RuntimeInfo::unavailable an object of the reason and an optional install, and remove RuntimeInfo::install.
-    ///
-    /// `unavailable` is a string on the wire, so a minor cannot nest this in
-    /// it, though it is only ever present beside a reason.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub install: Option<RuntimeInstall>,
+    pub unavailable: Option<RuntimeUnavailable>,
     /// How to sign in before the first turn. Unlike [`Self::unavailable`],
     /// this does not prevent opening a session. A list with
     /// [`RuntimeListParams::probe_sign_in`] returns the last known reason
@@ -399,7 +385,11 @@ pub struct RuntimeInfo {
 impl RuntimeInfo {
     /// Builds it from each of its fields, with no options seen and no
     /// permission modes known.
-    pub fn new(runtime: AgentRuntime, unavailable: Option<String>, models: RuntimeModels) -> Self {
+    pub fn new(
+        runtime: AgentRuntime,
+        unavailable: Option<RuntimeUnavailable>,
+        models: RuntimeModels,
+    ) -> Self {
         Self {
             runtime,
             name: None,
@@ -407,20 +397,12 @@ impl RuntimeInfo {
             account: false,
             defaults: false,
             unavailable,
-            install: None,
             signed_out: None,
             models,
             options: None,
             preview: false,
             permission_modes: None,
         }
-    }
-
-    /// It, with how to install its program, when [`RUNTIME_INSTALL`] can
-    /// ([`Self::install`]).
-    #[must_use]
-    pub fn with_install(self, install: Option<RuntimeInstall>) -> Self {
-        Self { install, ..self }
     }
 
     /// Include the sign-in hint ([`Self::signed_out`]).
@@ -455,7 +437,32 @@ impl RuntimeInfo {
     }
 }
 
-/// How to install a runtime's missing program ([`RuntimeInfo::install`]).
+/// Why a machine cannot run a session on a runtime.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeUnavailable {
+    /// Why, for a person, such as a program that is not installed on the
+    /// client's `PATH`.
+    pub reason: String,
+    /// How to install the runtime's program, present exactly when it is
+    /// missing and this daemon serves [`RUNTIME_INSTALL`] for it, so a
+    /// client offers to install it where this is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<RuntimeInstall>,
+}
+
+impl RuntimeUnavailable {
+    /// Builds it from each of its fields.
+    pub fn new(reason: impl Into<String>, install: Option<RuntimeInstall>) -> Self {
+        Self {
+            reason: reason.into(),
+            install,
+        }
+    }
+}
+
+/// How to install a runtime's missing program
+/// ([`RuntimeUnavailable::install`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct RuntimeInstall {

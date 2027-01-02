@@ -636,6 +636,7 @@ pub use crate::methods::RuntimeOptionValue;
 pub use crate::methods::RuntimeSignInState;
 pub use crate::methods::RuntimeSignInStatusParams;
 pub use crate::methods::RuntimeSignInStatusResponse;
+pub use crate::methods::RuntimeUnavailable;
 pub use crate::methods::SealRecipient;
 pub use crate::methods::SealSuite;
 pub use crate::methods::SealedSecrets;
