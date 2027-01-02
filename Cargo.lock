@@ -5305,7 +5305,7 @@ dependencies = [
 
 [[package]]
 name = "rho-coding-agent"
-version = "3.46.0"
+version = "4.0.0-beta.1"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
