@@ -101,7 +101,7 @@ A model provider with one base URL, model list, and pricing source.
 | `session_header` | text, optional | Request header that carries an ID for the conversation, for providers that use it for routing and caching. |
 | `max_state_tokens` | whole number, optional | Maximum state size to send for `Format.SYSTEM_ONE`, measured in Rho's estimated tokens. |
 | `limits` | [`limits()`](#limits), optional | Endpoint and parser for showing plan usage in `/limits`. |
-| `gzip` | list of text, optional | URL paths under `url` that accept gzip-compressed request bodies. |
+| `gzip` | list of text, optional | URL paths under `url` that accept gzip-compressed request bodies; each path may include one `*` matching a single path segment without `/` (such as a model name). |
 | `prompt_cache_seconds` | whole number, optional | How many seconds the provider keeps a cached prompt after its last use. |
 
 ### `prices()`
@@ -210,6 +210,7 @@ API wire format used for provider requests.
 | --- | --- |
 | `Format.CHAT_COMPLETIONS` | OpenAI Chat Completions API, supported by most providers. |
 | `Format.ANTHROPIC` | Anthropic Messages API. |
+| `Format.GEMINI` | Google Gemini `generateContent` API. |
 | `Format.SYSTEM_ONE` | TypeSafe's System One API, for models that pick from given options instead of writing text, such as Jev. |
 
 ### `ToolCalls`

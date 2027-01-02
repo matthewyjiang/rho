@@ -7,7 +7,6 @@
 use crate::{openai_compatible_dialect::OpenAiCompatibleDialect, system_one::SystemOneLimits};
 
 pub(crate) const OPENAI_API_KEY_ACCOUNT: &str = "provider:openai:api-key";
-pub(crate) const GOOGLE_API_KEY_ACCOUNT: &str = "provider:google:api-key";
 pub(crate) const CODEX_TOKENS_ACCOUNT: &str = "provider:openai-codex:tokens";
 pub(crate) const GITHUB_COPILOT_TOKENS_ACCOUNT: &str = "provider:github-copilot:tokens";
 pub(crate) const XAI_API_KEY_ACCOUNT: &str = "provider:xai:api-key";
@@ -70,7 +69,6 @@ pub(crate) enum ProviderRuntime {
     /// Anthropic models on Bedrock: the runtime's Messages API, signed with
     /// SigV4 from AWS CLI credentials.
     Bedrock,
-    Google,
     GithubCopilot,
     Xai,
     /// A decision-model host: it serves the System One API
@@ -93,7 +91,6 @@ impl ProviderRuntime {
             } => catalog_construction,
             Self::OpenAi { .. }
             | Self::Bedrock
-            | Self::Google
             | Self::GithubCopilot
             | Self::Xai
             | Self::SystemOne { .. } => CatalogConstruction::Runtime,
@@ -109,11 +106,7 @@ impl ProviderRuntime {
             | Self::SystemOne {
                 default_api_base, ..
             } => Some(default_api_base),
-            Self::OpenAi { .. }
-            | Self::Bedrock
-            | Self::Google
-            | Self::GithubCopilot
-            | Self::Xai => None,
+            Self::OpenAi { .. } | Self::Bedrock | Self::GithubCopilot | Self::Xai => None,
         }
     }
 }

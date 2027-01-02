@@ -471,7 +471,9 @@ async fn fetch_model_records(
             records_from_models(fetch_openai_models(provider, store).await?)
         }
         Some(ProviderModelRefreshKind::Google) => {
-            records_from_models(google::fetch(provider, load_api_key_auth(provider, store)?).await?)
+            let api_base = discovery_api_base(descriptor, endpoint)?;
+            let key = load_api_key_auth(provider, store)?;
+            records_from_models(google::fetch(provider, api_base, key).await?)
         }
         Some(ProviderModelRefreshKind::GithubCopilot) => {
             records_from_models(fetch_github_copilot_models(provider, store).await?)

@@ -133,11 +133,12 @@ async fn complete_turn_uses_google_header_and_generate_content_endpoint() {
         socket.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{response}", response.len()).as_bytes()).await.unwrap();
         String::from_utf8(request).unwrap()
     });
-    let provider = GoogleProvider::new_with_transport(
+    let provider = GoogleProvider::new_with_identity(
         "gemini-2.5-pro".into(),
         "secret-key".into(),
         crate::reqwest_client(),
         format!("http://{address}/v1beta"),
+        "google",
     );
     let messages = [Message::user_text("hi")];
     let tools = [sample_tool()];
@@ -196,11 +197,12 @@ async fn stream_turn_parses_sse_and_uses_stream_endpoint() {
         socket.write_all(&body.as_bytes()[split..]).await.unwrap();
         String::from_utf8(request).unwrap()
     });
-    let provider = GoogleProvider::new_with_transport(
+    let provider = GoogleProvider::new_with_identity(
         "gemini-2.5-flash".into(),
         "secret-key".into(),
         crate::reqwest_client(),
         format!("http://{address}/v1beta"),
+        "google",
     );
     let messages = [Message::user_text("hi")];
     let mut events = Vec::new();

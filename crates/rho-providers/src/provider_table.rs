@@ -8,10 +8,9 @@ use super::{
     AuthMode, CatalogConstruction, CatalogLookupMode, CatalogReasoningPolicy, ModelIdCodec,
     OpenAiCompatibleApi, OpenAiRuntimeAuth, ProviderAuthKind, ProviderDescriptor,
     ProviderModelRefreshKind, ProviderModelSource, ProviderRuntime, AWS_BEDROCK_API_KEY_ACCOUNT,
-    CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT, GOOGLE_API_KEY_ACCOUNT, META_API_BASE,
-    META_API_KEY_ACCOUNT, META_MUSE_TOKENS_ACCOUNT, OLLAMA_API_BASE, OLLAMA_API_KEY_ACCOUNT,
-    OLLAMA_CLOUD_API_BASE, OLLAMA_CLOUD_API_KEY_ACCOUNT, OPENAI_API_KEY_ACCOUNT,
-    XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
+    CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT, META_API_BASE, META_API_KEY_ACCOUNT,
+    META_MUSE_TOKENS_ACCOUNT, OLLAMA_API_BASE, OLLAMA_API_KEY_ACCOUNT, OLLAMA_CLOUD_API_BASE,
+    OLLAMA_CLOUD_API_KEY_ACCOUNT, OPENAI_API_KEY_ACCOUNT, XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
 };
 use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
@@ -202,34 +201,6 @@ pub(super) const IN_RUST: &[ProviderDescriptor] = &[
         openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
         catalog_reasoning: CatalogReasoningPolicy::Unknown,
         default_model: None,
-    },
-    ProviderDescriptor {
-        runtime: ProviderRuntime::Google,
-        name: "google",
-        display_name: "Google",
-        auth_modes: &[
-        AuthMode {
-            id: "google-api-key",
-            login_label: "Gemini API key",
-            auth_kind: ProviderAuthKind::ApiKey {
-            env_var: "GEMINI_API_KEY",
-            account: GOOGLE_API_KEY_ACCOUNT,
-            entry_label: "Gemini API key",
-            missing_message: "missing Gemini API key; run /login google in the TUI or set GEMINI_API_KEY as a CI/dev override",
-        },
-        }
-        ],
-        model_source: ProviderModelSource::CachedProviderModels,
-        model_refresh: Some(ProviderModelRefreshKind::Google),
-        model_id_codec: ModelIdCodec::Plain,
-        login_entry: None,
-        prices: None,
-        metadata_upstream: "google",
-        catalog_lookup: CatalogLookupMode::Slug,
-        bound_endpoint: None,
-        openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
-        catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
-        default_model: Some("gemini-3.1-flash-lite"),
     },
     ProviderDescriptor {
         runtime: ProviderRuntime::GithubCopilot,

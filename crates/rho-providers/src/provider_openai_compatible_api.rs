@@ -3,8 +3,7 @@
 /// Wire API an OpenAI-compatible table row speaks.
 ///
 /// Custom hosts persist Chat Completions or Responses via `api`.
-/// [`Self::AnthropicMessages`] is the declared Messages path for first-party
-/// Anthropic-compatible bases. It is not a custom-host config value.
+/// The others are declared by built-in providers and are no config values.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OpenAiCompatibleApi {
     /// POST `{base}/chat/completions`.
@@ -14,6 +13,8 @@ pub enum OpenAiCompatibleApi {
     Responses,
     /// POST `{base}/messages` with Anthropic `x-api-key` auth.
     AnthropicMessages,
+    /// POST `{base}/models/{model}:generateContent` with `x-goog-api-key` auth.
+    GeminiGenerateContent,
 }
 
 impl OpenAiCompatibleApi {
@@ -22,16 +23,17 @@ impl OpenAiCompatibleApi {
             Self::ChatCompletions => "chat-completions",
             Self::Responses => "responses",
             Self::AnthropicMessages => "anthropic-messages",
+            Self::GeminiGenerateContent => "gemini-generate-content",
         }
     }
 
     /// Value written to custom-host `api` config.
     ///
-    /// First-party [`Self::AnthropicMessages`] is table-declared only, so it is
-    /// omitted the same way as the Chat Completions default.
+    /// Only built-in providers declare [`Self::AnthropicMessages`] and
+    /// [`Self::GeminiGenerateContent`], so those are omitted as the default is.
     pub fn persisted_custom_host_value(self) -> Option<&'static str> {
         match self {
-            Self::ChatCompletions | Self::AnthropicMessages => None,
+            Self::ChatCompletions | Self::AnthropicMessages | Self::GeminiGenerateContent => None,
             Self::Responses => Some(self.as_str()),
         }
     }

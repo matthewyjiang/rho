@@ -26,6 +26,7 @@ const FILES: &[(&str, &str)] = &[
         "anthropic.star",
         include_str!("../providers/anthropic.star"),
     ),
+    ("google.star", include_str!("../providers/google.star")),
     (
         "kimi-code.star",
         include_str!("../providers/kimi-code.star"),
@@ -183,8 +184,18 @@ pub(crate) fn accepts_gzip(url: &url::Url) -> bool {
     let url = &url[..url::Position::AfterPath];
     DECLARED.iter().any(|provider| {
         url.strip_prefix(&provider.url)
-            .is_some_and(|path| provider.gzip.iter().any(|gzip| gzip == path))
+            .is_some_and(|path| provider.gzip.iter().any(|known| is_path(known, path)))
     })
+}
+
+/// Whether `path` is `known`, in which one `*` is a piece without a slash.
+fn is_path(known: &str, path: &str) -> bool {
+    let Some((start, end)) = known.split_once('*') else {
+        return known == path;
+    };
+    path.strip_prefix(start)
+        .and_then(|rest| rest.strip_suffix(end))
+        .is_some_and(|piece| !piece.is_empty() && !piece.contains('/'))
 }
 
 /// The levels a provider offers, and the request fields each one adds.
@@ -298,6 +309,10 @@ impl Declared {
                 Some(ProviderModelRefreshKind::Anthropic),
                 OpenAiCompatibleApi::AnthropicMessages,
             ),
+            Format::Gemini => (
+                Some(ProviderModelRefreshKind::Google),
+                OpenAiCompatibleApi::GeminiGenerateContent,
+            ),
             // Its models answer questions and are listed apart from chat.
             Format::SystemOne => (None, OpenAiCompatibleApi::ChatCompletions),
         };
@@ -314,22 +329,24 @@ impl Declared {
                     state_budget: self.max_state_tokens,
                 },
             },
-            Format::ChatCompletions | Format::Anthropic => ProviderRuntime::OpenAiCompatible {
-                dialect: OpenAiCompatibleDialect::Declared {
-                    lenient_tool_calls: self.tool_calls == ToolCalls::Lenient,
-                    thinking,
-                    past_thinking: match self.past_thinking {
-                        PastThinking::ReasoningContent => ChatReasoningReplay::ReasoningContent,
-                        PastThinking::Content => ChatReasoningReplay::ThinkingPart,
+            Format::ChatCompletions | Format::Anthropic | Format::Gemini => {
+                ProviderRuntime::OpenAiCompatible {
+                    dialect: OpenAiCompatibleDialect::Declared {
+                        lenient_tool_calls: self.tool_calls == ToolCalls::Lenient,
+                        thinking,
+                        past_thinking: match self.past_thinking {
+                            PastThinking::ReasoningContent => ChatReasoningReplay::ReasoningContent,
+                            PastThinking::Content => ChatReasoningReplay::ThinkingPart,
+                        },
                     },
-                },
-                default_api_base: &self.url,
-                catalog_construction: if self.formats_by_model {
-                    CatalogConstruction::PreferModelsDevNpm
-                } else {
-                    CatalogConstruction::Runtime
-                },
-            },
+                    default_api_base: &self.url,
+                    catalog_construction: if self.formats_by_model {
+                        CatalogConstruction::PreferModelsDevNpm
+                    } else {
+                        CatalogConstruction::Runtime
+                    },
+                }
+            }
         };
         ProviderDescriptor {
             runtime,

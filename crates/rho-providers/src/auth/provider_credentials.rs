@@ -1,7 +1,5 @@
 use std::sync::Arc;
 
-use rho_sdk::SecretString;
-
 use crate::{
     auth::{
         account_token::AccountAuthManager,
@@ -87,9 +85,6 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
                     _ => environment,
                 }))
             }
-            ProviderRuntime::Google => Ok(ProviderCredential::GoogleApiKey(SecretString::new(
-                load_api_key_for_mode(selected.auth_kind, self.store.as_ref())?,
-            ))),
             ProviderRuntime::GithubCopilot => Ok(ProviderCredential::GitHubCopilot(
                 GitHubCopilotAuthManager::new(self.store.clone())?,
             )),

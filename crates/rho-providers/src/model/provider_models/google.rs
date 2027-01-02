@@ -13,18 +13,18 @@ pub(crate) use policy::{
     is_text_chat_model, reasoning_capabilities, thinking_policy, ThinkingPolicy,
 };
 
-const MODELS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 const LIST_TIMEOUT: Duration = Duration::from_secs(5);
 const DEPRECATION_LOOKUP_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub(super) async fn fetch(
     provider: &str,
+    api_base: &url::Url,
     api_key: String,
 ) -> Result<Vec<ProviderModel>, ModelError> {
     fetch_from(
         provider,
         api_key,
-        MODELS_URL,
+        &format!("{}/models", api_base.as_str().trim_end_matches('/')),
         models_dev::fetch_deprecated_provider_models(provider),
     )
     .await

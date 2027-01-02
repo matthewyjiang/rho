@@ -107,7 +107,7 @@ pub struct Provider {
     pub max_state_tokens: Option<u64>,
     /// Endpoint and parser for showing plan usage in `/limits`.
     pub limits: Option<Call<Limits>>,
-    /// URL paths under `url` that accept gzip-compressed request bodies.
+    /// URL paths under `url` that accept gzip-compressed request bodies; each path may include one `*` matching a single path segment without `/` (such as a model name).
     #[serde(default)]
     pub gzip: Vec<String>,
     /// How many seconds the provider keeps a cached prompt after its last use.
@@ -123,6 +123,9 @@ pub enum Format {
     /// Anthropic Messages API.
     #[serde(rename = "Format.ANTHROPIC")]
     Anthropic,
+    /// Google Gemini `generateContent` API.
+    #[serde(rename = "Format.GEMINI")]
+    Gemini,
     /// TypeSafe's System One API, for models that pick from given options instead of writing text, such as Jev.
     #[serde(rename = "Format.SYSTEM_ONE")]
     SystemOne,
