@@ -707,7 +707,7 @@ impl App {
                 self.put_request_aside();
             }
             self.leave_cards();
-            if !self.message_focused() {
+            if !self.message_focused() && !matches!(self.window.focused(), View::Right(_)) {
                 return false;
             }
             self.flush_pending_paste_burst();

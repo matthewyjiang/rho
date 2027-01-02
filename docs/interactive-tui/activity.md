@@ -34,7 +34,7 @@ Finished rows show until their result reaches the transcript. The row leaves in 
 
 - `Enter` opens the selected one: a process's output, a subagent's [read-only view](#watch-a-subagent), or a workflow run. A workflow run opens only between turns.
 - `s` asks whether to stop the selected one; `Enter` stops it.
-- `Esc` or `Alt+J` closes the list.
+- `Esc` returns to the chat. `q` closes the panel. `Alt+J` also closes it from the chat.
 
 A process's output replaces the session until you press `Esc`, and follows new lines while you are at the end. The parent session keeps running. Up, Down, Page Up, Page Down, Home, and End scroll, and `c` copies all of it. Rho can drop a process's output 30 minutes after it ended, sooner once the session has run more than 64 processes, and when the daemon stops; the view then says `output no longer kept`.
 

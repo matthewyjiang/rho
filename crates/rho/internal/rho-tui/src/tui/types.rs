@@ -251,8 +251,6 @@ pub(super) enum PanelOverlay {
     Info(Box<super::info_overlay::InfoOverlay>),
     Context(Box<super::context_overlay::ContextOverlay>),
     Spend(Box<super::spend_overlay::SpendOverlay>),
-    Todo(super::todo_overlay::TodoOverlay),
-    Background(Box<super::background_view::BackgroundView>),
     Triggers(Box<super::triggers_view::TriggersView>),
     PullRequest(Box<super::pull_request_view::PullRequestView>),
 }

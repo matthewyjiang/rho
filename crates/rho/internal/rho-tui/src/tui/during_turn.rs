@@ -455,7 +455,7 @@ impl App {
                 Ok(())
             }
             CommandId::Spend => self.execute_spend_command(),
-            CommandId::Todo => self.execute_todo_command(terminal),
+            CommandId::Todo => self.execute_todo_command(),
             CommandId::Side => self.execute_side_command(invocation).await,
             CommandId::Model
             | CommandId::Advisor

@@ -12,7 +12,7 @@ use rho_protocol::{
     SessionBackgroundEndedResponse,
 };
 
-use super::{agent_rail::RailState, App, DefaultTerminal};
+use super::{agent_rail::RailState, App};
 use rho_other_agents::subagent;
 
 /// What the daemon said about the session's background work.
@@ -246,11 +246,7 @@ impl SessionBackground {
 }
 
 impl App {
-    pub(super) fn show_background_update(
-        &mut self,
-        update: BackgroundUpdate,
-        terminal: &DefaultTerminal,
-    ) {
+    pub(super) fn show_background_update(&mut self, update: BackgroundUpdate) {
         let background = &mut self.daemon_rail.background;
         match update {
             BackgroundUpdate::Work(work) => {
@@ -276,7 +272,7 @@ impl App {
                 }
             }
         }
-        self.refresh_background_view(terminal);
+        self.refresh_background_view();
     }
 
     /// Asks for what ended; the answer arrives as

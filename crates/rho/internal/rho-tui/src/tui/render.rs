@@ -82,7 +82,7 @@ pub(super) fn session_header_lines(
     bot: Option<String>,
     update_notice: Option<&str>,
     setup: SetupState,
-    header_hints: HeaderHints,
+    header_hints: &HeaderHints,
     width: usize,
 ) -> Vec<Line<'static>> {
     let title = match bot {
@@ -127,7 +127,7 @@ pub(super) fn session_header_lines(
 fn push_session_header_hints(lines: &mut Vec<Line<'static>>, hints: &[Hint], width: usize) {
     for hint in hints {
         lines.push(Line::from(Span::styled(
-            truncate_one_line(hint.text, width),
+            truncate_one_line(&hint.text, width),
             hint.style(),
         )));
     }

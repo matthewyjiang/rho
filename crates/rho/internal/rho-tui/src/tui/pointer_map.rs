@@ -25,6 +25,7 @@ use super::{
 #[derive(Clone)]
 pub(super) enum PointerMap {
     Session(Arc<SessionHits>),
+    Right(Arc<super::right_dock::DockHits>),
     Sessions(Arc<super::sessions_view::DockHits>),
     Setup {
         body: Rect,
@@ -36,9 +37,9 @@ pub(super) enum PointerMap {
 }
 
 pub(super) struct SessionHits {
-    pub(super) screen: Rect,
+    pub(super) columns: super::window::Columns,
+    pub(super) right: Option<super::right_dock::DockHits>,
     pub(super) left: Option<super::sessions_view::DockHits>,
-    pub(super) area: Rect,
     pub(super) layout: ScreenLayout,
     pub(super) settings: HistoryRenderSettings,
     pub(super) history_start: usize,
@@ -62,7 +63,11 @@ impl PointerMap {
             Self::Setup { body, copy } => {
                 copy.as_ref()?.text_at(*body, /*start*/ 0, column, row)
             }
-            Self::Sessions(_) | Self::Picker(_) | Self::Panel(_) | Self::Side(_) => None,
+            Self::Right(_)
+            | Self::Sessions(_)
+            | Self::Picker(_)
+            | Self::Panel(_)
+            | Self::Side(_) => None,
         }
     }
 }

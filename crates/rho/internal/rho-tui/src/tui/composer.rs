@@ -539,6 +539,9 @@ impl App {
     }
 
     pub(super) fn insert_paste(&mut self, text: &str) {
+        if matches!(self.window.focused(), super::host_view::View::Right(_)) {
+            return;
+        }
         if let super::host_view::View::Sessions(list) = self.window.focused_mut() {
             list.paste(text);
             return;
@@ -553,8 +556,6 @@ impl App {
                 | PanelOverlay::Info(_)
                 | PanelOverlay::Context(_)
                 | PanelOverlay::Spend(_)
-                | PanelOverlay::Todo(_)
-                | PanelOverlay::Background(_)
                 | PanelOverlay::Triggers(_) => {}
             }
             return;

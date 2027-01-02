@@ -82,7 +82,7 @@ pub(super) const BACKGROUND_WORK_SCENARIO: Scenario = Scenario::new(
         Step::Key(Key::Enter),
         Step::Custom(|harness| wait_for_selected(harness, "stopped")),
         Step::Phase("quit_with_one_running"),
-        Step::Key(Key::Esc),
+        Step::Key(Key::Alt('j')),
         Step::WaitTextGone {
             text: "→ stopped",
             timeout: SETTLE,
