@@ -39,6 +39,7 @@ pub struct Launch {
 /// The host `rho acp` was launched for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LaunchHost {
+    // NEXT_MAJOR(cli): remove LaunchHost with `--t3code`; every host gets what Other gets (#3526).
     /// `--t3code`: child agents run as T3 threads, and T3's wrapping of
     /// each prompt reaches the model as context, not the user message.
     T3Code,

@@ -1,6 +1,8 @@
 //! Runs an adapter: finds its program, gives it its environment, and runs
 //! one process per call, in the user's home and with no shell.
 
+// NEXT_MAJOR(config): remove adapter programs with `[forges]`; an extension answers the same questions (#3528).
+
 use std::{
     fmt,
     path::PathBuf,

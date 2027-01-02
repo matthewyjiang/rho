@@ -3,6 +3,8 @@
 //! own `config.toml` holds this table. `rho/config/table/*` edits it entry
 //! by entry in the host.
 
+// NEXT_MAJOR(config): remove `[forges]`; extensions add hosts, and their settings hold a server's address and the path of `gh` (#3528).
+
 use std::{
     collections::BTreeMap,
     path::{Component, Path, PathBuf},
