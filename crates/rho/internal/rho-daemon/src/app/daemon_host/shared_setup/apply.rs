@@ -172,18 +172,18 @@ enum Write {
 impl SharedStore {
     pub(in crate::app::daemon_host) async fn set(
         &self,
-        query: impl Into<SharedSetQuery>,
+        params: SharedSetParams,
     ) -> Result<SharedItem, RpcError> {
-        let query = query.into();
         let _guard = self.lock.lock().await;
         let (mut state, snapshot) = self.read().await?;
-        let (record, source) = match query.params {
+        let (record, source) = match params {
             SharedSetParams::Edit {
                 writer,
                 item,
                 seen,
                 value,
                 local,
+                replaces,
             } => {
                 let active = state.active(&writer)?;
                 let previous = active.items.entry(item.clone()).or_default();
@@ -193,7 +193,7 @@ impl SharedStore {
                         return Err(conflict());
                     }
                 }
-                if let Some(seen) = query.replaces {
+                if let Some(seen) = replaces {
                     let current = snapshot.values.get(&item);
                     if current.map(|value| previous.local(value)) != Some(seen) {
                         return Err(moved(SharedMoved::Local));
@@ -208,9 +208,6 @@ impl SharedStore {
                     records::stamp(&previous.records, author, item, seen, value)?,
                     Source::Edit,
                 )
-            }
-            SharedSetParams::Deliver { .. } if query.replaces.is_some() => {
-                return Err(invalid("Only an edit can name the value it replaces"));
             }
             SharedSetParams::Deliver { writer, mut record } => {
                 state.active(&writer)?;

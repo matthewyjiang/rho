@@ -576,6 +576,7 @@ async fn share_mode(machine: &Machine, to: &str) {
         seen: shared.counts,
         value,
         local: None,
+        replaces: None,
     };
     (machine.client).request::<SharedSet>(&edit).await.unwrap();
 }

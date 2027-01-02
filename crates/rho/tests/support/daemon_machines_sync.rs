@@ -152,6 +152,7 @@ pub(super) async fn make_stricter(node: &Machine, workstation: &Machine) -> Shar
         seen: shared.records[0].counts.clone(),
         value: value.clone(),
         local: None,
+        replaces: None,
     };
     (workstation.client)
         .request::<SharedSet>(&stricter)

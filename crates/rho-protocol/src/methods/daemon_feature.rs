@@ -514,7 +514,7 @@ pub enum DaemonFeature {
     /// and which machines still have to stop
     /// ([`super::SharedSetup::stopping`]), and checks what the person saw
     /// ([`super::SharedStopParams::allows`],
-    /// [`super::SharedSetQuery::replaces`]). An earlier daemon leaves the
+    /// `replaces` of [`super::SharedSetParams::Edit`]). An earlier daemon leaves the
     /// first two out and ignores the others.
     ///
     /// # Next major

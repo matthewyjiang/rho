@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use rho_protocol::{
     methods::{
         ConfigSchemaAnswered, MeshList, SharedFollow, SharedGet, SharedGetParams, SharedMoved,
-        SharedOnlyHere, SharedSetQueried, SharedStart, SharedStartParams, SharedStatus,
+        SharedOnlyHere, SharedSet, SharedStart, SharedStartParams, SharedStatus,
     },
     Client, ClientError, ConfigSchemaParams, ErrorCode, LinkState, MeshListParams,
 };
@@ -334,7 +334,7 @@ pub async fn decide(
         .request(setting, writer)
         .ok_or(SyncError::Changed)?;
     let answered = match &request {
-        Request::Publish(params) => client.request::<SharedSetQueried>(params).await,
+        Request::Publish(params) => client.request::<SharedSet>(params).await,
         Request::Follow(params) => client.request::<SharedFollow>(params).await,
         Request::OnlyHere(params) => client.request::<SharedOnlyHere>(params).await,
     };
