@@ -167,6 +167,9 @@ fn operation(operation: &wire::Operation) -> String {
         wire::Operation::ControlSession { workspace, .. } => {
             format!("Act on a session in {}", workspace.display())
         }
+        wire::Operation::UseTool { name, arguments } => {
+            one_line(&format!("Run {name} with {arguments}"))
+        }
         wire::Operation::AgentTool { title } => first_line(title),
         _ => String::new(),
     }

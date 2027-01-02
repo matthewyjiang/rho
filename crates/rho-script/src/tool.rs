@@ -17,8 +17,9 @@ impl Tool {
     pub fn check(&self) -> Result<()> {
         let name = &self.name;
         ensure!(
-            is_name(name) && name.len() <= MAX_NAME_BYTES,
-            "tool name {name:?}: use lowercase letters, digits and _, starting with a letter, at most {MAX_NAME_BYTES} characters"
+            // `__` is for the tools of MCP servers and OpenAPI sources.
+            is_name(name) && !name.contains("__") && name.len() <= MAX_NAME_BYTES,
+            "tool name {name:?}: use lowercase letters, digits and single _, starting with a letter, at most {MAX_NAME_BYTES} characters"
         );
         ensure!(
             !self.description.trim().is_empty(),

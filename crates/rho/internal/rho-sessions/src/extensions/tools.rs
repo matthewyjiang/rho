@@ -42,6 +42,14 @@ pub(crate) struct ExtensionTools {
 }
 
 impl ExtensionTools {
+    /// The tools whose names aren't `taken`.
+    pub(crate) fn without(mut self, taken: impl Fn(&str) -> bool) -> Self {
+        for tools in [&mut self.always, &mut self.on_demand] {
+            tools.retain(|tool| !taken(&tool.spec().name));
+        }
+        self
+    }
+
     pub(crate) fn bundles(self) -> impl Iterator<Item = StaticToolBundle> {
         let always = (!self.always.is_empty()).then(|| StaticToolBundle::new(self.always));
         let names: Vec<_> = self
@@ -78,6 +86,12 @@ fn list(sources: Vec<Arc<Source>>, session: &Session) -> Vec<ExtensionTools> {
     let mut names = std::collections::HashSet::new();
     let mut extensions = Vec::new();
     for file in sources {
+        // Most extensions have none, and aren't worth evaluating yet.
+        let declared = inventory::source(&file.entry.path)
+            .and_then(|source| inventory::parse(&file.entry.path, source));
+        if declared.is_ok_and(|(_, definition)| definition.tools.is_empty()) {
+            continue;
+        }
         let loaded = match file.load(&Default::default(), /*guard_only*/ false) {
             Ok(Some(loaded)) => loaded,
             Ok(None) => continue,

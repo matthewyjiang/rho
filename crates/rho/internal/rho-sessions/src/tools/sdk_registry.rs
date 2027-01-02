@@ -662,10 +662,12 @@ impl AppToolSet {
         &mut self,
         extensions: Vec<crate::extensions::ExtensionTools>,
     ) {
-        for bundle in extensions.into_iter().flat_map(|it| it.bundles()) {
-            self.inventory
-                .extend_yielding(bundle.tools(), bundle.context_exposure());
-            self.bundles.push(Box::new(bundle));
+        for extension in extensions {
+            for bundle in extension.without(|name| self.contains(name)).bundles() {
+                self.inventory
+                    .extend_yielding(bundle.tools(), bundle.context_exposure());
+                self.bundles.push(Box::new(bundle));
+            }
         }
     }
 
