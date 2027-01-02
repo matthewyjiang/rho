@@ -3,7 +3,7 @@
 //! credential helpers do. `config.toml` is the only file that sets a
 //! provider, so no project, plugin or repository can name one.
 //!
-//! rho runs it as it runs a forge adapter ([`ProgramRunner`]): the program
+//! rho runs it as it runs an extension ([`ProgramRunner`]): the program
 //! and its arguments, no shell, the base environment of the user's login
 //! shell and nothing else, from the user's home, with empty input, in a
 //! process group of its own that is killed after [`CREDENTIAL_LIMITS`]'s
@@ -140,7 +140,7 @@ pub(crate) fn register_all(hosts: &BTreeMap<String, ProviderEndpointConfig>) {
 }
 
 /// Runs a program the user named for something it prints, such as a
-/// credential, as a forge adapter runs: found and run with the environment
+/// credential, as an extension runs: found and run with the environment
 /// of the user's login shell (`login`), so a daemon started with a shorter
 /// `PATH` finds what the user's terminal does.
 pub(crate) struct ProgramRunner {

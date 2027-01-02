@@ -1,164 +1,8 @@
-//! `[forges]`: what serves each source control host the user configured,
-//! by host. The daemon runs the program an entry names, so only the user's
-//! own `config.toml` holds this table. `rho/config/table/*` edits it entry
-//! by entry in the host.
+//! The names of hosts and programs, as rho takes them from a person.
 
-// NEXT_MAJOR(config): remove `[forges]`; extensions add hosts, and their settings hold a server's address and the path of `gh` (#3528).
-
-use std::{
-    collections::BTreeMap,
-    path::{Component, Path, PathBuf},
-};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-
-/// Each configured host's forge.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(
-    try_from = "BTreeMap<ForgeHost, ForgeConfig>",
-    into = "BTreeMap<ForgeHost, ForgeConfig>"
-)]
-pub struct ForgesConfig(BTreeMap<ForgeHost, ForgeConfig>);
-
-impl TryFrom<BTreeMap<ForgeHost, ForgeConfig>> for ForgesConfig {
-    type Error = String;
-
-    fn try_from(forges: BTreeMap<ForgeHost, ForgeConfig>) -> Result<Self, String> {
-        for (host, forge) in &forges {
-            forge.may_serve(host)?;
-        }
-        Ok(Self(forges))
-    }
-}
-
-impl From<ForgesConfig> for BTreeMap<ForgeHost, ForgeConfig> {
-    fn from(forges: ForgesConfig) -> Self {
-        forges.0
-    }
-}
-
-impl ForgesConfig {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Every entry, by host.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &ForgeConfig)> {
-        self.0.iter().map(|(host, forge)| (host.0.as_str(), forge))
-    }
-}
-
-/// One `[forges."<host>"]` entry.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(try_from = "ForgeEntry", into = "ForgeEntry")]
-pub enum ForgeConfig {
-    /// The built-in `gh` forge, run as this program.
-    Gh(ForgeProgram),
-    /// An adapter: a program that connects another forge.
-    Adapter(AdapterConfig),
-}
-
-/// How to run an adapter. rho adds the verb as the last argument.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AdapterConfig {
-    pub program: ForgeProgram,
-    pub args: Vec<String>,
-    /// The variables it gets besides the base set, by the name it sees:
-    /// each one's name in the login environment, as for an MCP server.
-    pub env_from_env: BTreeMap<String, String>,
-}
-
-/// A [`ForgeConfig`] as `config.toml` holds it.
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct ForgeEntry {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    gh: Option<ForgeProgram>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    command: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    env_from_env: BTreeMap<String, String>,
-}
-
-impl ForgeConfig {
-    /// Refuses an adapter for github.com, which rho serves itself.
-    pub fn may_serve(&self, host: &ForgeHost) -> Result<(), String> {
-        match self {
-            Self::Adapter(_) if host.0 == "github.com" => Err(
-                "rho reads github.com itself, so its entry takes `gh` and no `command`".to_owned(),
-            ),
-            Self::Adapter(_) | Self::Gh(_) => Ok(()),
-        }
-    }
-}
-
-impl AdapterConfig {
-    /// `command`, the program and its arguments, given `env_from_env`.
-    pub fn new(
-        command: Vec<String>,
-        env_from_env: BTreeMap<String, String>,
-    ) -> Result<Self, String> {
-        let mut words = command.into_iter();
-        let program = words
-            .next()
-            .ok_or("`command` names no program; give it as the first of the list")?;
-        rho_host_process::child_env::ChildVariables::validate(&BTreeMap::new(), &env_from_env)
-            .map_err(|error| error.to_string())?;
-        Ok(Self {
-            program: ForgeProgram::try_from(program)?,
-            args: words.collect(),
-            env_from_env,
-        })
-    }
-}
-
-impl TryFrom<ForgeEntry> for ForgeConfig {
-    type Error = String;
-
-    fn try_from(entry: ForgeEntry) -> Result<Self, String> {
-        match entry {
-            ForgeEntry {
-                gh: Some(gh),
-                command: None,
-                env_from_env,
-            } if env_from_env.is_empty() => Ok(Self::Gh(gh)),
-            ForgeEntry {
-                gh: Some(_),
-                command: None,
-                ..
-            } => Err("`env_from_env` goes with `command`; `gh` gets the login environment".into()),
-            ForgeEntry {
-                gh: None,
-                command: Some(command),
-                env_from_env,
-            } => AdapterConfig::new(command, env_from_env).map(Self::Adapter),
-            ForgeEntry { .. } => {
-                Err("a forge has either `gh` or `command`, and not both".to_owned())
-            }
-        }
-    }
-}
-
-impl From<ForgeConfig> for ForgeEntry {
-    fn from(forge: ForgeConfig) -> Self {
-        match forge {
-            ForgeConfig::Gh(gh) => Self {
-                gh: Some(gh),
-                command: None,
-                env_from_env: BTreeMap::new(),
-            },
-            ForgeConfig::Adapter(AdapterConfig {
-                program,
-                args,
-                env_from_env,
-            }) => Self {
-                gh: None,
-                command: Some(std::iter::once(program.into()).chain(args).collect()),
-                env_from_env,
-            },
-        }
-    }
-}
 
 /// A forge's host as rho keeps every host: in lowercase, with no scheme,
 /// user, port or path.
@@ -201,7 +45,7 @@ impl std::fmt::Display for ForgeProgram {
     }
 }
 
-/// A program an entry names. Never a path relative to a working directory,
+/// A program a person names. Never a path relative to a working directory,
 /// which a repository could then supply.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "String", into = "String")]
@@ -213,13 +57,6 @@ pub enum ForgeProgram {
     /// A bare name, found where a terminal finds it. It holds only what
     /// `is_plain_name` allows, so a login shell reads it as one word.
     Named(String),
-}
-
-impl ForgeProgram {
-    /// The `gh` a terminal runs, which the built-in forge does.
-    pub fn gh() -> Self {
-        Self::Named("gh".to_owned())
-    }
 }
 
 /// Whether `name` is a word no shell expands or reads as an option.

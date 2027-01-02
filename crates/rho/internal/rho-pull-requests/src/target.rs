@@ -4,7 +4,6 @@
 
 use std::path::Path;
 
-use futures_util::future::join_all;
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use rho_protocol::forge_adapter::WebUrl;
 
@@ -17,7 +16,7 @@ use super::{
     model::RepoId,
     record::Link,
     registry::ForgeRegistry,
-    script::{call::FailedAs, too_long, web_host, Claim},
+    script::{call::FailedAs, too_long, web_host},
 };
 use rho_git::git::remote::without_user;
 
@@ -57,21 +56,8 @@ pub(super) async fn resolve(
         });
     }
     match claimed(forges, target).await? {
-        Claimed::By(named) => Ok(named),
-        Claimed::ByNone => by_form(forges, target, workspace).await,
-        Claimed::Unsaid(why) => match web_host(target) {
-            // rho's own forms may read it as another repository's, which a
-            // link would then keep.
-            Some(host) if forges.script(&host).await.is_some() => Err(PullRequestError::Read(why)),
-            // It names its host, so they can't read it as another forge's.
-            Some(_) => {
-                let named = by_form(forges, target, workspace).await;
-                named.map_err(|error| PullRequestError::InvalidTarget(format!("{error} {why}")))
-            }
-            None => Err(PullRequestError::Read(format!(
-                "{why} Give the pull request's URL instead."
-            ))),
-        },
+        Some(named) => Ok(named),
+        None => by_form(forges, target, workspace).await,
     }
 }
 
@@ -92,12 +78,17 @@ async fn by_form(
             return Ok(named);
         }
     }
-    // An unconfigured Enterprise host may still serve its own origin. Without
+    // A server only a sign-in names may still serve its own origin. Without
     // an origin, qualified shorthand defaults to github.com.
     let origin = origin(forges, workspace).await.unwrap_or_default();
-    if let Some(origin) = origin.as_ref().filter(|_| !target.contains("://")) {
-        if let Some(forge) = forges.trusted_host(&origin.host).await {
-            return forge.reference(target, Some(origin)).map_err(invalid);
+    if let Some(origin) = &origin {
+        let url_host = split_url(target).map(|(host, _)| host);
+        if let Some(forge) = match &url_host {
+            Some(host) if *host != origin.host => None,
+            Some(_) | None => forges.of_origin(&origin.host).await,
+        } {
+            let shorthand_in = url_host.is_none().then_some(origin);
+            return forge.reference(target, shorthand_in).map_err(invalid);
         }
     }
     let pr = PrId::parse(target, None)
@@ -120,21 +111,11 @@ async fn by_form(
     )))
 }
 
-/// What the adapters say of a text.
-enum Claimed {
-    /// One claims it, and its `resolve` says which PR it names.
-    By(Named),
-    ByNone,
-    /// None that says claims it, and one that may didn't say: which and why,
-    /// for people.
-    Unsaid(String),
-}
-
-/// Asks the adapters, all at once, whether `target` is one of their forge's
-/// links or ids ([`ScriptForge::claims`]), and the `resolve` of the one
-/// that claims it, which alone may say what it names. A URL on a trusted
+/// Looks which adapter says `target` is one of their forge's
+/// links or ids ([`ScriptForge::claims`]), and asks the `resolve` of that
+/// one, which alone may say what it names; `None` when none does. A URL on a trusted
 /// host is that host's own: no other adapter may claim it, so none is asked.
-async fn claimed(forges: &ForgeRegistry, target: &str) -> Result<Claimed, PullRequestError> {
+async fn claimed(forges: &ForgeRegistry, target: &str) -> Result<Option<Named>, PullRequestError> {
     let adapters = match web_host(target) {
         Some(host) if forges.trusts(&host).await => {
             let own = forges.script(&host).await;
@@ -142,31 +123,17 @@ async fn claimed(forges: &ForgeRegistry, target: &str) -> Result<Claimed, PullRe
         }
         Some(_) | None => forges.scripts().await,
     };
-    let asked = adapters.iter().map(|(_, adapter)| adapter.claims(target));
-    let said = join_all(asked).await;
-    let mut claims = Vec::new();
-    let mut unsaid = None;
-    for ((host, adapter), claim) in adapters.into_iter().zip(said) {
-        match claim {
-            Claim::Yes => claims.push((host, adapter)),
-            Claim::No => {}
-            Claim::Unsaid(failed) => {
-                unsaid.get_or_insert_with(|| {
-                    format!(
-                        "The forge adapter for {host} may know it, but doesn't say what it can do: {}",
-                        failed.message
-                    )
-                });
-            }
-        }
-    }
+    let mut claims: Vec<_> = adapters
+        .into_iter()
+        .filter(|(_, adapter)| adapter.claims(target))
+        .collect();
     let (host, adapter) = match claims.len() {
-        0 => return Ok(unsaid.map_or(Claimed::ByNone, Claimed::Unsaid)),
+        0 => return Ok(None),
         1 => claims.remove(0),
         _ => {
             let hosts: Vec<&str> = claims.iter().map(|(host, _)| host.as_str()).collect();
             return Err(PullRequestError::InvalidTarget(format!(
-                "The forge adapters for {} all claim that reference, so rho can't tell which forge's it is. Change one's link_hosts or reference_pattern in its adapter.",
+                "The extensions for {} claim that reference, so Rho can't tell which one owns it. Update link_hosts or reference_pattern in one of them.",
                 hosts.join(" and ")
             )));
         }
@@ -183,10 +150,10 @@ async fn claimed(forges: &ForgeRegistry, target: &str) -> Result<Claimed, PullRe
                 .and_then(page)
                 .or_else(|| made_up(&pr))
                 .ok_or_else(|| PullRequestError::InvalidTarget(SHORT_FORMS.to_owned()))?;
-            Ok(Claimed::By(Named { pr, url }))
+            Ok(Some(Named { pr, url }))
         }
         Ok(None) => Err(PullRequestError::NotFound(format!(
-            "The forge adapter for {host} says that is none of its pull requests."
+            "The extension for {host} says that is none of its pull requests."
         ))),
         Err(failed) => Err(match failed.kind {
             FailedAs::NotFound => PullRequestError::NotFound(failed.message),

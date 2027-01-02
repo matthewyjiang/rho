@@ -30,6 +30,10 @@ use super::{
     ModelKind,
 };
 
+/// The table that named a program for each Git host until Rho 4.0. Extensions
+/// replace it. It stays in the file, which Rho 3.46 still reads.
+const REMOVED_FORGES: &str = "forges";
+
 /// Non-fatal issue found while loading config.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfigWarning {
@@ -43,6 +47,9 @@ pub enum ConfigWarning {
     /// provider that later took its name. The built-in serves it now, so the
     /// table is skipped.
     ShadowedCustomProvider { name: String },
+    /// [`REMOVED_FORGES`] is there. Its hosts may be private, and `rho
+    /// settings` shows this too, so it names none.
+    RemovedForges,
     /// A key this Rho doesn't know, such as one a newer Rho wrote. It is
     /// ignored and stays in the file.
     UnknownKey {
@@ -66,6 +73,7 @@ impl ConfigWarning {
             Self::ShadowedCustomProvider { name } => format!(
                 "config `providers.custom.{name}` is ignored: {name} is now a built-in provider; remove the table"
             ),
+            Self::RemovedForges => "config `[forges]` no longer works; see https://matthewyjiang.github.io/rho/moving-to-4/files#git-hosts".to_owned(),
             Self::UnknownKey { placed } => {
                 format!("ignoring {placed}; it may be misspelled or from a newer Rho")
             }
@@ -88,7 +96,7 @@ struct FileOnly {
 
 /// Keys that keep their own serde types instead of registry rows. Loading
 /// each is spelled out in [`resolve`].
-const FILE_ONLY: [FileOnly; 10] = [
+const FILE_ONLY: [FileOnly; 9] = [
     FileOnly {
         key: "model.aliases",
         label: "Model aliases",
@@ -168,12 +176,6 @@ const FILE_ONLY: [FileOnly; 10] = [
         label: "Runtime defaults",
         docs: "/configuration#runtime-defaults",
         encode: |config| non_empty(&config.runtime_defaults, BTreeMap::is_empty),
-    },
-    FileOnly {
-        key: "forges",
-        label: "Source control forges",
-        docs: "/configuration#source-control-forges",
-        encode: |config| non_empty(&config.forges, rho_pull_requests::ForgesConfig::is_empty),
     },
     FileOnly {
         key: "prompt_templates",
@@ -274,6 +276,7 @@ fn read_entries(doc: &ConfigDocument) -> Result<Entries, Vec<ConfigError>> {
     // Older files can keep the removed setting without advertising or rewriting it.
     let mut non_registry_keys = Vec::from(file_only_keys);
     non_registry_keys.push("behavior.rtk");
+    non_registry_keys.push(REMOVED_FORGES);
     // Read by the model catalog, as `models.toml` is.
     non_registry_keys.push("models");
     let (mut warnings, mut errors) = unknown_keys(
@@ -281,6 +284,10 @@ fn read_entries(doc: &ConfigDocument) -> Result<Entries, Vec<ConfigError>> {
         AGENT_SETTINGS,
         &non_registry_keys,
         /*renamed*/ &[],
+    );
+    warnings.extend(
+        doc.get(REMOVED_FORGES)
+            .map(|_| ConfigWarning::RemovedForges),
     );
     load_settings(&registry_rows(), doc, &mut config, &mut errors);
 
@@ -333,7 +340,6 @@ fn read_entries(doc: &ConfigDocument) -> Result<Entries, Vec<ConfigError>> {
                 .decode(key, item)
                 .map(|browser| config.browser = browser),
             "runtime_defaults" => doc.decode(key, item).map(|defaults| config.runtime_defaults = defaults),
-            "forges" => doc.decode(key, item).map(|forges| config.forges = forges),
             "prompt_templates" => doc.decode(key, item).and_then(|templates| {
                 crate::prompt_templates::validate(&templates).map_err(|misfit| {
                     doc.placed_name(&["prompt_templates", &misfit.name], misfit.reason)

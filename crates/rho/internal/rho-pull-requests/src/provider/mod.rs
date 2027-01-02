@@ -18,7 +18,6 @@ use super::{
     holds_sign_in, quiet_gh, script::ScriptForge, Changes, ForgeListing, ForgeLogin, ForgeRegistry,
     GhCli, MachineForge, PrId,
 };
-use crate::forges::ForgeProgram;
 use rho_other_agents::client_variables;
 use tokio::process::Command;
 
@@ -38,7 +37,7 @@ impl ForgeLogin {
         host: &str,
     ) -> Result<Arc<dyn MachineForge + Send + Sync>, RpcError> {
         let signed_in = || async {
-            let gh = self.locate(ForgeProgram::gh(), host).await?;
+            let gh = self.locate(host).await?;
             let held = holds_sign_in(gh_command(&gh, &self.environment), host).await;
             held.map_err(|error| RpcError::new(ErrorCode::HostCallFailed, error.to_string()))
         };
@@ -50,14 +49,13 @@ impl ForgeLogin {
         Ok(served.forge)
     }
 
-    /// Where `program`, a `gh` to run for `host`, is.
-    async fn locate(&self, program: ForgeProgram, host: &str) -> Result<PathBuf, RpcError> {
-        let shown = program.to_string();
-        let found = status::find(program, &self.environment, self.origin).await?;
+    /// Where the `gh` to run for `host` is.
+    async fn locate(&self, host: &str) -> Result<PathBuf, RpcError> {
+        let found = status::find(&self.environment, self.origin).await?;
         found.map(|(gh, _)| gh).ok_or_else(|| {
             RpcError::new(
                 ErrorCode::HostCallFailed,
-                format!("There's no {shown} on this machine to run for {host}."),
+                format!("There's no gh on this machine to run for {host}."),
             )
         })
     }
@@ -79,7 +77,7 @@ impl MachineForge for GhCli {
                 ));
             }
             let command = act::pr(action)?;
-            let gh = login.locate(self.program.clone(), &pr.host).await?;
+            let gh = login.locate(&pr.host).await?;
             act::run(&gh, &login.environment, pr, command).await
         })
     }
@@ -91,7 +89,7 @@ impl MachineForge for GhCli {
         limit: u64,
     ) -> BoxFuture<'a, Result<Option<Changes>, RpcError>> {
         Box::pin(async move {
-            let gh = login.locate(self.program.clone(), &pr.host).await?;
+            let gh = login.locate(&pr.host).await?;
             github::read(&gh, &login.environment, pr, limit)
                 .await
                 .map(Some)
@@ -104,7 +102,7 @@ impl MachineForge for GhCli {
         pr: &'a PullRequestId,
     ) -> BoxFuture<'a, Result<Vec<PullRequestArtifact>, RpcError>> {
         Box::pin(async move {
-            let gh = login.locate(self.program.clone(), &pr.host).await?;
+            let gh = login.locate(&pr.host).await?;
             artifacts::read(&gh, &login.environment, pr).await
         })
     }
@@ -115,7 +113,7 @@ impl MachineForge for GhCli {
         host: &'a str,
         source: ForgeSource,
     ) -> BoxFuture<'a, ListedForge> {
-        Box::pin(async move { listing.github(host, source, self.program.clone()).await })
+        Box::pin(async move { listing.github(host, source).await })
     }
 }
 
@@ -130,7 +128,7 @@ impl MachineForge for ScriptForge {
         Box::pin(async move {
             self.act(&PrId::from(pr), action, seen)
                 .await
-                .map_err(|error| RpcError::new(ErrorCode::HostCallFailed, error.message))
+                .map_err(RpcError::from)
         })
     }
 
@@ -143,7 +141,7 @@ impl MachineForge for ScriptForge {
         Box::pin(async move {
             self.diff(&PrId::from(pr), limit)
                 .await
-                .map_err(|error| RpcError::new(ErrorCode::HostCallFailed, error.message))
+                .map_err(RpcError::from)
         })
     }
 

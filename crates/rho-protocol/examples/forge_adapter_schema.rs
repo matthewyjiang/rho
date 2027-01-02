@@ -1,4 +1,4 @@
-//! Prints the forge adapter format's JSON Schema;
+//! Prints the extension format's JSON Schema;
 //! `schema/forge-adapter.json` is its output.
 
 fn main() {

@@ -1,5 +1,5 @@
 //! `/pr`: reading, merging, commenting on, linking and unlinking a pull
-//! request, through a forge adapter that is a script over a folder of files.
+//! request, through an extension that asks a script over a folder of files.
 
 use std::{
     fs::File,
@@ -12,7 +12,7 @@ use anyhow::{ensure, Context, Result};
 
 use super::{DEFAULT_SIZE, STARTUP, STREAM};
 use crate::{
-    env::IsolatedHome,
+    env::{resolve_rho_binary, IsolatedHome},
     keys::Key,
     scenario::{Scenario, Step},
     PtyHarness,
@@ -489,7 +489,6 @@ fn set_up_forge(home: &IsolatedHome) -> Result<()> {
         format!(
             r#"request=$(cat)
 case "$1 $request" in
-describe*) echo '{{"protocol":1,"name":"Fixture","verbs":["detail"],"actions":["comment","merge"]}}' ;;
 act*)
   printf '%s\n' "$request" >> '{dir}/acts'
   case "$request" in
@@ -504,12 +503,42 @@ esac
 "#
         ),
     )?;
-    let command = serde_json::to_string(&["/bin/sh", &script.display().to_string()])?;
-    let mut config = std::fs::read_to_string(&home.config_path)?;
-    config.push_str(&format!(
-        "\n[forges.\"git.example.com\"]\ncommand = {command}\n"
-    ));
-    std::fs::write(&home.config_path, config)?;
+    connect_host(home, &script, &["comment", "merge"])
+}
+
+/// Turns on an extension that connects git.example.com through the shell script
+/// `program`, which answers a verb with what it reads.
+pub(super) fn connect_host(home: &IsolatedHome, program: &Path, actions: &[&str]) -> Result<()> {
+    let extensions = home.rho_home().join("extensions");
+    std::fs::create_dir_all(&extensions)?;
+    let source = format!(
+        r#"extension(
+    name = "Fixture",
+    version = "0.1.0",
+    api = "experimental-1",
+    runs = ["sh"],
+    git_hosts = {{"git.example.com": {{"name": "Fixture", "actions": {actions:?}}}}},
+)
+
+def answer(verb, ask):
+    return json.decode(run(["sh", {program:?}, verb], stdin = json.encode(ask)).out)
+
+def branch(ask): return answer("branch", ask)
+def summary(ask): return answer("summary", ask)
+def detail(ask): return answer("detail", ask)
+def act(ask): return answer("act", ask)
+"#
+    );
+    std::fs::write(extensions.join("fixture.star"), source)?;
+    let enabled = home
+        .command(resolve_rho_binary()?)
+        .args(["extensions", "enable", "fixture", "--yes"])
+        .output()?;
+    ensure!(
+        enabled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&enabled.stderr)
+    );
     Ok(())
 }
 

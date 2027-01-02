@@ -58,11 +58,6 @@
     },
     "Acted": {
       "description": "What `act` answers: the forge took the action. A merge the forge put in\na queue counts, and the pull request stays open until it merges.",
-      "properties": {
-        "error": {
-          "type": "null"
-        }
-      },
       "type": "object"
     },
     "Action": {
@@ -187,32 +182,6 @@
         "merge"
       ],
       "type": "string"
-    },
-    "AdapterError": {
-      "description": "Why an adapter could not answer.",
-      "properties": {
-        "kind": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FailureKind"
-            },
-            {
-              "description": "Any other value: one a later rho knows, or a mistake.",
-              "type": "string"
-            }
-          ],
-          "description": "rho reads a kind it does not know as `failed`."
-        },
-        "message": {
-          "description": "What went wrong, for people. Never include a token.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "kind",
-        "message"
-      ],
-      "type": "object"
     },
     "BranchRequest": {
       "description": "What `branch` reads.",
@@ -908,38 +877,6 @@
         "patch"
       ],
       "type": "object"
-    },
-    "Failure": {
-      "description": "What an adapter prints when it exits nonzero.",
-      "properties": {
-        "error": {
-          "$ref": "#/$defs/AdapterError"
-        }
-      },
-      "required": [
-        "error"
-      ],
-      "type": "object"
-    },
-    "FailureKind": {
-      "description": "What kind of failure it is.",
-      "oneOf": [
-        {
-          "const": "signed_out",
-          "description": "The adapter has no sign-in for the host, or the forge refused it.",
-          "type": "string"
-        },
-        {
-          "const": "not_found",
-          "description": "The forge has no such repository or pull request, or the account\ncan't see it.",
-          "type": "string"
-        },
-        {
-          "const": "failed",
-          "description": "Anything else.",
-          "type": "string"
-        }
-      ]
     },
     "HostRequest": {
       "description": "What `describe` and `status` read.",
@@ -1667,9 +1604,6 @@
     },
     "diff_output": {
       "$ref": "#/$defs/Diff"
-    },
-    "failure": {
-      "$ref": "#/$defs/Failure"
     },
     "resolve_input": {
       "$ref": "#/$defs/ResolveRequest"

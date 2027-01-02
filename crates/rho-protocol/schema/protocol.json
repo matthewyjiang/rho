@@ -3271,7 +3271,7 @@
           "type": "object"
         },
         {
-          "description": "The repository has no `origin` on a host whose branches the daemon\nlooks up: github.com, and each with an entry in `[forges]` of\n`config.toml`.",
+          "description": "The repository has no `origin` on a host whose branches the daemon\nlooks up: github.com, gitlab.com, and each an extension names.",
           "properties": {
             "kind": {
               "const": "no_forge",
@@ -5586,11 +5586,6 @@
           "type": "string"
         },
         {
-          "const": "forges",
-          "description": "`[forges]`, by host; each value says what serves the host, such as\n`{\"gh\": \"gh\"}`. Only a daemon that names\n[`super::DaemonFeature::Forges`] knows it.",
-          "type": "string"
-        },
-        {
           "const": "runtime_defaults",
           "description": "This machine's model and option defaults by external runtime id.",
           "type": "string"
@@ -6602,7 +6597,7 @@
         },
         {
           "const": "forges",
-          "description": "It chooses the forge that serves a pull request's host: it serves\n[`super::FORGE_LIST`] and [`super::FORGE_ACT`], gives\n[`super::PullRequestDetail::actions`], and edits\n[`super::ConfigTable::Forges`]. An earlier daemon answers the methods\nwith [`crate::ErrorCode::MethodNotFound`], so a client that needs\nthem asks for rho to be updated.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Forges and HostForge feature gates; every daemon serves rho/forge/*.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "description": "It chooses the forge that serves a pull request's host: it serves\n[`super::FORGE_LIST`] and [`super::FORGE_ACT`], and gives\n[`super::PullRequestDetail::actions`]. An earlier daemon answers the methods\nwith [`crate::ErrorCode::MethodNotFound`], so a client that needs\nthem asks for rho to be updated.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Forges and HostForge feature gates; every daemon serves rho/forge/*.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
         },
         {
@@ -8089,7 +8084,7 @@
           "type": "array"
         },
         "git_hosts": {
-          "description": "Git hosts whose pull requests Rho reads through the extension.",
+          "description": "Git hosts whose pull requests Rho reads through the extension. `*` is\nevery server the first of its programs is signed in to.",
           "items": {
             "type": "string"
           },
@@ -9072,7 +9067,7 @@
           "type": "object"
         },
         {
-          "description": "A program connecting another forge, built in or configured by the user.",
+          "description": "A program connecting another forge, which an extension runs.",
           "properties": {
             "kind": {
               "const": "adapter",
@@ -9080,7 +9075,7 @@
             },
             "program": {
               "$ref": "#/$defs/HostPath",
-              "description": "The program, or its name as the config gives it when it was not\nfound; never its arguments."
+              "description": "The program, or its name when it was not found."
             }
           },
           "required": [
@@ -9251,18 +9246,13 @@
           "type": "string"
         },
         {
-          "const": "config",
-          "description": "Its entry in `[forges]` of `config.toml`\n([`super::ConfigTable::Forges`]).",
-          "type": "string"
-        },
-        {
           "const": "extension",
           "description": "An extension the user turned on connects it.",
           "type": "string"
         },
         {
           "const": "signed_in",
-          "description": "It has no entry, and `gh` holds a sign-in for it.",
+          "description": "No extension names it, and a program Rho reads pull requests with is\nsigned in to it.",
           "type": "string"
         },
         {
@@ -21845,7 +21835,7 @@
               "type": "null"
             }
           ],
-          "description": "Whether it merges into its base. `undetermined` while the forge\nworks that out, as for a moment after a push to the base: show\nnothing then. Absent once it merged or closed, when a forge adapter\ndoes not say, and from a daemon that does not send it."
+          "description": "Whether it merges into its base. `undetermined` while the forge\nworks that out, as for a moment after a push to the base: show\nnothing then. Absent once it merged or closed, when an extension\ndoes not say, and from a daemon that does not send it."
         },
         "repos": {
           "description": "Each repository it changes, its own among them, with its head there,\nwhen it changes more than one. Empty when it changes one.",
@@ -22152,7 +22142,7 @@
           "type": "object"
         },
         {
-          "description": "No forge on the daemon's machine serves `host`: it has no entry in\n`[forges]` of `config.toml`, and `gh` holds no sign-in for it.",
+          "description": "No forge on the daemon's machine serves `host`: no extension names\nit, and no program is signed in to it.",
           "properties": {
             "host": {
               "type": "string"
@@ -28604,7 +28594,7 @@
           "type": "array"
         },
         "repos": {
-          "description": "When the workspace is in no repository but holds some, up to two\nfolders below it, those on a branch other than their `origin`'s\ndefault, or that a forge adapter looks up by commit, most recently\nused first, as many as the daemon follows; `branch` is then\n[`BranchLookup::NotGit`]. Their pull requests are shown, never\nlinked by the daemon. Each folder is as [`super::GitFolder::repos`]\nnames it. Absent otherwise, and from a daemon before it.",
+          "description": "When the workspace is in no repository but holds some, up to two\nfolders below it, those on a branch other than their `origin`'s\ndefault, or that an extension looks up by commit, most recently\nused first, as many as the daemon follows; `branch` is then\n[`BranchLookup::NotGit`]. Their pull requests are shown, never\nlinked by the daemon. Each folder is as [`super::GitFolder::repos`]\nnames it. Absent otherwise, and from a daemon before it.",
           "items": {
             "$ref": "#/$defs/RepoPullRequest"
           },

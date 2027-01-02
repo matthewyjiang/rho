@@ -2,7 +2,6 @@
 use pretty_assertions::assert_eq;
 use rho_host_process::user_login::{Login, UserLogin};
 use rho_protocol::methods::ForgeState;
-use rho_sdk::SessionId;
 use serde_json::{json, Value as Json};
 use tempfile::TempDir;
 
@@ -11,11 +10,8 @@ use crate::{
     forge::{Forge, ForgeListing},
     gh::ReadError,
     model::{Batch, BranchId, FetchPlan, Found, Head, PrDetail, PrState, RepoId, Rollup},
-    record::LinkOrigin,
     registry::ForgeRegistry,
     script::ScriptForge,
-    service::PullRequests,
-    LINKED_POLL,
 };
 
 /// A home whose `PATH` holds one fake CLI, and the forge of a host there.
@@ -49,7 +45,7 @@ impl Fixture {
             .find(|script| script.host == host)
             .unwrap();
         Self {
-            forge: ScriptForge::scripted(script, Arc::clone(&login)),
+            forge: ScriptForge::new(script, Arc::clone(&login)),
             login,
             home,
             host,
@@ -81,7 +77,7 @@ impl Fixture {
              case \"$*\" in\n{}\n*) echo \"unexpected: $*\" >&2; exit 1 ;;\nesac\n",
             self.cases.join("\n")
         );
-        let program = self.forge.named().to_string();
+        let program = self.forge.program().to_owned();
         rho_tui_pty::write_program(&self.home.path().join(program), &script);
         self
     }
@@ -204,7 +200,7 @@ def summary(ask):
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
         let login = Arc::new(UserLogin::given(environment.collect()));
         let script = HostScript::read("demo", SOURCE).unwrap().remove(0);
-        let source = crate::script::call::Source::script(script, login);
+        let source = crate::script::call::Source::new(script, login);
         let ready = source.ready().await?;
         ready
             .answer(Verb::Summary, &json!({"text": "a comment"}))
@@ -262,10 +258,6 @@ async fn tea_uses_the_exact_server_not_the_login_name_or_default() {
     for (logins, expected) in [
         (
             vec![login("work", "https://codeberg.org.example")],
-            FailedAs::SignedOut,
-        ),
-        (
-            vec![login("work", "http://codeberg.org")],
             FailedAs::SignedOut,
         ),
         (
@@ -345,33 +337,6 @@ async fn the_default_branch_has_no_pull_request() {
 fn forges(login: &Arc<UserLogin>) -> ForgeRegistry {
     ForgeRegistry::for_daemon(Arc::clone(login))
         .with_scripts(Box::new(|| Box::pin(std::future::ready(built_in()))))
-}
-
-// Covers: a linked pull request nobody touched for a day is read again after
-// the usual time, as before these hosts had scripts, not once an hour as
-// through an adapter program.
-// Owner: PR service
-#[tokio::test]
-async fn a_quiet_pull_request_keeps_its_pace() {
-    let now = 1_800_000_000_000;
-    let fixture = Fixture::codeberg().api(
-        "/repos/team/project/pulls/1",
-        OK,
-        &candidate(/*number*/ 1, /*repo_id*/ 1),
-    );
-    let service = PullRequests::open(&fixture.home.path().join("state"), forges(&fixture.login));
-    let inbox = service.inbox(&SessionId::new(), fixture.home.path());
-    let url = "https://codeberg.org/team/project/pulls/1";
-    inbox.link(url, LinkOrigin::Agent, now).await.unwrap();
-    let reads = || {
-        let asked = std::fs::read_to_string(fixture.home.path().join("asked")).unwrap();
-        asked.lines().filter(|line| line.ends_with("/1")).count()
-    };
-    service.tick(now).await;
-    assert_eq!(reads(), 1);
-    let next = now + u64::try_from(LINKED_POLL.as_millis()).unwrap();
-    service.tick(next).await;
-    assert_eq!(reads(), 2);
 }
 
 // Covers: listing the hosts runs the login shell again for each program most
@@ -526,6 +491,17 @@ fn a_file_says_why_it_cannot_connect_a_host() {
             "act()",
         ),
         (file("git_hosts = {\"a.example\": {}}", branch), "name"),
+        (
+            file("git_hosts = {\"*\": {\"name\": \"x\"}}", branch),
+            "signed_in()",
+        ),
+        (
+            file(
+                "git_hosts = {\"a.example\": {\"name\": \"x\"}}",
+                "def branch(a): return None\ndef signed_in(a): return True",
+            ),
+            "\"*\"",
+        ),
         (
             file("git_hosts = {name: {} for name in []}", branch),
             "without running",

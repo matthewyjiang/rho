@@ -12,12 +12,10 @@ use std::{
 use tokio::{sync::oneshot, task::JoinHandle};
 
 use super::{
-    checkout::Checkout,
-    due::{self, ShowOf},
-    model::{Budget, FetchPlan, Found, PrId},
+    model::{BranchId, Budget, FetchPlan, Found, PrId},
     reader::Reader,
     reads::{read_into, Read, Reads},
-    service::{Shared, ShowRead},
+    service::Shared,
 };
 
 /// Every host's line, by host.
@@ -51,10 +49,8 @@ struct Ask {
 /// What a read outside the poll asks.
 pub(super) enum Want {
     Detail(PrId),
-    /// The pull request of a checkout's branch, in full. One kept with its
-    /// commit on a host that goes by branch is read only if that branch is
-    /// due for this show too, as it may have been looked up already.
-    Branch(Checkout, ShowRead),
+    /// The pull request of a branch, in full.
+    Branch(BranchId),
 }
 
 /// What the batch an [`Ask`] went in learned.
@@ -65,9 +61,6 @@ pub(super) struct Answer {
     pub(super) at: u64,
     /// The host's budget, when it was paused as the batch ended.
     pub(super) paused: Option<Budget>,
-    /// Whether the host's adapter goes by branch, if a checkout of the batch
-    /// has a commit.
-    pub(super) by_branch: bool,
 }
 
 /// A poll pass that waits.
@@ -160,52 +153,17 @@ impl Shared {
     /// Reads all that `asks` want in one go, each thing once, with the detail
     /// of a pull request a lookup found anew in a second query, keeps it as
     /// [`Self::keep_unjudged`] does, and answers each.
-    async fn answer(&self, reader: &mut Reader, mut asks: Vec<Ask>, at: u64) {
-        let host = reader.host().to_owned();
+    async fn answer(&self, reader: &mut Reader, asks: Vec<Ask>, at: u64) {
         let mut reads = Reads::default();
         let mut plan = FetchPlan::default();
-        let by_commit = asks.iter().any(|ask| match &ask.want {
-            Want::Branch(checkout, _) => checkout.by_commit_on().is_some(),
-            Want::Detail(_) => false,
-        });
-        let goes_by_branch = if by_commit && reader.paused(at).is_none() {
-            reader.goes_by_branch().await
-        } else {
-            Ok(false)
-        };
-        for ask in &mut asks {
-            let (checkout, read) = match &mut ask.want {
-                Want::Detail(pr) => {
-                    plan.details.push(pr.clone());
-                    continue;
+        for ask in &asks {
+            match &ask.want {
+                Want::Detail(pr) => plan.details.push(pr.clone()),
+                Want::Branch(branch) => {
+                    plan.details.extend(self.state().found(branch).cloned());
+                    plan.branches.push(branch.clone());
                 }
-                Want::Branch(checkout, read) => (checkout, *read),
-            };
-            let had_commit = checkout.by_commit_on().is_some();
-            if had_commit && matches!(goes_by_branch, Ok(true)) {
-                checkout.go_by_branch(&host);
             }
-            let Some(branch) = checkout.branch() else {
-                continue;
-            };
-            match &goes_by_branch {
-                Ok(true) if had_commit => {
-                    if !due::show_reads(&self.state(), ShowOf::Branch(branch), read, at) {
-                        continue;
-                    }
-                }
-                Err(error) if had_commit => {
-                    let plan = FetchPlan {
-                        branches: vec![branch.clone()],
-                        ..FetchPlan::default()
-                    };
-                    reads.fail(&host, &plan, error);
-                    continue;
-                }
-                Ok(_) | Err(_) => {}
-            }
-            plan.details.extend(self.state().found(branch).cloned());
-            plan.branches.push(branch.clone());
         }
         once_each(&mut plan.branches);
         once_each(&mut plan.details);
@@ -232,7 +190,6 @@ impl Shared {
                 reads: Arc::clone(&reads),
                 at,
                 paused: paused.clone(),
-                by_branch: matches!(goes_by_branch, Ok(true)),
             });
         }
     }

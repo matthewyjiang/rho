@@ -7,7 +7,7 @@
 //! - `forge`: the provider interface for reads and machine operations.
 //! - `provider`: machine operations using the login captured by the host.
 //! - `gh`: `GhCli`, which runs `gh` for GitHub.
-//! - `script`: what connects other forges: scripts, and adapter programs.
+//! - `script`: what connects other forges: scripts.
 //! - `registry`: `ForgeRegistry`, which forge serves a host.
 //! - `target`: which pull request a text names.
 //! - `watch`: the pure evaluator of one watch against one read.
@@ -58,19 +58,21 @@ mod store;
 mod target;
 #[cfg(any(test, feature = "test-support"))]
 mod test_forge;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_script;
 mod watch;
 mod wire;
 
 // The surface the daemon's wiring and the PR tools consume.
 use self::{
     forge::MachineForge,
-    gh::{holds_sign_in, is_http_refusal, login_shell_finds, quiet_gh, GhCli, Sought},
+    gh::{holds_sign_in, is_http_refusal, login_shell_finds, quiet_gh, GhCli},
     patch::{quoted, Cutter},
     registry::Served,
 };
 pub use self::{
     forge::{ForgeListing, ForgeLogin},
-    forges::{AdapterConfig, ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig},
+    forges::{ForgeHost, ForgeProgram},
     gh::{gh_failure, GH_ACTIONS, GH_TOKEN_DEADLINE},
     inbox::{
         CheckCounts, LastRead, Linked, ListedPullRequest, NewsBatch, PullRequestError,
@@ -82,7 +84,7 @@ pub use self::{
     patch::{Changes, Cut},
     poller::{LINKED_POLL, WATCH_POLL},
     record::{LinkOrigin, NEWS_PER_SESSION},
-    registry::{ForgeRegistry, ReadForges, ReadScripts},
+    registry::{ForgeRegistry, ReadScripts},
     service::{PullRequests, ShowRead, ShowTarget, Standing},
     state::{Gate, News},
     target::adapter_url as url_on_adapter,

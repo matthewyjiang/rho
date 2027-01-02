@@ -36,11 +36,11 @@ use super::{
     due::{self, ShowOf},
     gh::ReadError,
     inbox::{refusal, PullRequestError, PullRequestInbox},
-    interest::{Cadence, Interest, Lease, Shown},
+    interest::{Interest, Lease, Shown},
     line::Lines,
     model::{BranchId, Found, Head, PrDetail, PrId, PrSummary, RepoId},
     poller::Budgets,
-    record::{SessionRecord, Stood},
+    record::SessionRecord,
     registry::ForgeRegistry,
     state::News,
     store::PullRequestStore,
@@ -748,32 +748,6 @@ impl PullRequests {
         self.0.leased(lease);
     }
 
-    /// A client opened `session` at `now` (unix milliseconds): its unmerged
-    /// links that wait for their hour as `due::quiet` ones are due now,
-    /// unless they were read within [`super::poller::LINKED_POLL`].
-    pub fn opened(&self, session: &SessionId, now: u64) {
-        let mut state = self.0.state();
-        let State {
-            sessions,
-            snapshots,
-            ..
-        } = &mut *state;
-        let links = sessions
-            .get(session)
-            .map_or(&[][..], |entry| entry.record.links());
-        for link in links
-            .iter()
-            .filter(|link| link.stood != Some(Stood::Merged))
-        {
-            if let Some(read) = snapshots.get_mut(&link.pr) {
-                if due::quiet(read) && Cadence::Linked.due(read.asked_at, now) {
-                    read.asked_at = None;
-                    self.0.poke.notify_one();
-                }
-            }
-        }
-    }
-
     /// A client shows `target` of `session` at `now` (unix milliseconds);
     /// `look` is what its workspace was found to have checked out. Answers
     /// the target's detail: the branch's PR's or the linked PR's, `None`
@@ -820,9 +794,9 @@ impl PullRequests {
                 ShowTarget::Repo(folder) => Shown::Repo(folder),
             };
         // The checkout it shows, of those the view after it names.
-        let mut look = look.into();
+        let look = look.into();
         let known = self.0.state().interest.known(session, look.clone());
-        let mut own = shown.of(&known).cloned();
+        let own = shown.of(&known).cloned();
         if let (Shown::Repo(folder), None) = (&shown, &own) {
             return Err(PullRequestError::InvalidTarget(format!(
                 "{} is not a repository on a branch in this session's folder{}",
@@ -836,16 +810,10 @@ impl PullRequests {
         }
         let reads = show_of(&shown, own.as_ref())
             .is_some_and(|of| due::show_reads(&self.0.state(), of, read, now));
-        let fresh = match (&shown, &mut own) {
+        let fresh = match (&shown, &own) {
             (Shown::Linked(pr), _) if reads => self.0.read_detail(pr, now).await.ok(),
             (Shown::Branch | Shown::Repo(_), Some(own)) if reads => {
-                let by_commit_on = own.by_commit_on().map(str::to_owned);
-                let looked = self.0.read_branch(own, read, now).await;
-                // Its host's adapter goes by branch.
-                if let (Some(host), None) = (by_commit_on, own.by_commit_on()) {
-                    look.checkout.go_by_branch(&host);
-                    self.0.update(|state| state.interest.go_by_branch(&host));
-                }
+                let looked = self.0.read_branch(own, now).await;
                 looked.ok().and_then(|looked| looked.detail)
             }
             (Shown::Linked(_) | Shown::Branch | Shown::Repo(_), _) => None,

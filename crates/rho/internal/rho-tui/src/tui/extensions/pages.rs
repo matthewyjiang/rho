@@ -9,7 +9,7 @@ use crate::tui::{
     PickerLayout, UiPicker,
 };
 use rho_protocol::{
-    ExtensionDefinition, ExtensionEntry, ExtensionOrigin, ExtensionStatus as Status,
+    connects_to, ExtensionDefinition, ExtensionEntry, ExtensionOrigin, ExtensionStatus as Status,
     ExtensionsListResponse,
 };
 use rho_sessions::extensions::permission_list;
@@ -228,12 +228,16 @@ fn review(previous: Previous<'_>, definition: &ExtensionDefinition) -> Vec<Permi
         row("Can write to", &definition.writes, writes),
     ];
     let (old_hosts, old_env) = match previous {
-        Previous::Installed(old) => (Some(old.git_hosts.as_slice()), Some(old.env.as_slice())),
+        Previous::Installed(old) => (
+            Some(connects_to(&old.git_hosts, &old.runs)),
+            Some(old.env.as_slice()),
+        ),
         _ => (None, None),
     };
+    let hosts = connects_to(&definition.git_hosts, &definition.runs);
     for (at, label, values, old) in [
         (1, "Passes to programs", &definition.env, old_env),
-        (0, "Connects to", &definition.git_hosts, old_hosts),
+        (0, "Connects to", &hosts, old_hosts.as_deref()),
     ] {
         if !values.is_empty() || old.is_some_and(|old| !old.is_empty()) {
             rows.insert(at, row(label, values, old));

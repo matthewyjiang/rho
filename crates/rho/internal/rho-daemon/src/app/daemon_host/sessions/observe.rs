@@ -23,7 +23,6 @@ use super::{
     unloaded::Unloaded,
     ResumeFrom, Sessions,
 };
-use rho_sessions::app::unix_ms;
 
 impl Sessions {
     /// Subscribes a client to a session's events without loading it: a
@@ -35,7 +34,6 @@ impl Sessions {
     ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
         self.refuse_when_stopping()?;
         let id = parse_session(&params.session)?;
-        self.pull_request_service().opened(&id, unix_ms());
         let after = params.after.as_ref();
         let from = ResumeFrom {
             after,

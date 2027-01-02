@@ -13,6 +13,7 @@ use rho_protocol::methods::{GitHead, GitRepo};
 use rho_protocol::ClientEnvironment;
 #[cfg(unix)]
 use rho_sdk::SessionId;
+use serde_json::json;
 use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -22,11 +23,9 @@ use rho_host_process::user_login::UserLogin;
 #[cfg(unix)]
 use rho_pull_requests::{checkout::resolve, PullRequests};
 use rho_pull_requests::{
-    ForgesConfig,
-    {
-        checkout::{Checkout, CutShort, HeldRepo, Worktree, MAX_REPOS},
-        BranchId, ForgeRegistry, Head, RepoId, ScriptedForge,
-    },
+    checkout::{Checkout, CutShort, HeldRepo, Worktree, MAX_REPOS},
+    test_script::{asking, on},
+    BranchId, ForgeRegistry, Head, RepoId, ScriptedForge,
 };
 #[cfg(unix)]
 use rho_tui_pty::write_program;
@@ -383,13 +382,12 @@ async fn each_look_searches_the_folder_anew() {
     );
 }
 
-// Covers: on the host of an adapter, a folder's repositories are looked up
-// as a single checkout is: with the commit each is at, a detached head with
-// a commit of its own too, one at `origin`'s commit not at all; and an
-// adapter that hangs holds up no look at the folder. Once it says it goes
-// by commit, that commit is asked about; once it says it goes by branch,
-// the branch is, and the detached head goes. Otherwise a change pushed from
-// a detached head never shows in a folder, or one dead adapter stalls every
+// Covers: on the host of an extension, a folder's repositories are looked up
+// as a single checkout is: when it goes by commit, with the commit each is
+// at, a detached head with a commit of its own too, and one at `origin`'s
+// commit not at all; when it goes by branch, the branch alone. And no look at
+// the folder asks the extension anything. Otherwise a change pushed from a
+// detached head never shows in a folder, or one dead program stalls every
 // list.
 // Owner: daemon host (`folder_repos`), OS/process (git)
 // Unix only: the adapter is a shell script.
@@ -416,33 +414,26 @@ async fn a_folders_repositories_are_looked_up_by_commit_as_a_single_one_is() {
             git(&folder, &commit);
         }
     }
-    let config: ForgesConfig = toml_edit::de::from_str(&format!(
-        r#""git.example.com".command = ["{}"]"#,
-        adapter.display()
-    ))
-    .unwrap();
     let home = dir.path().to_str().unwrap();
-    let login: ClientEnvironment = [("HOME", home), ("PATH", "/usr/bin:/bin")]
+    let path = format!("{home}:/usr/bin:/bin");
+    let login: ClientEnvironment = [("HOME", home), ("PATH", &path)]
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
         .collect();
     let oid = |name: &str| git(&root.join(name), &["rev-parse", "HEAD"]);
-    let both = vec!["detached", "feature"];
 
-    for (says, asks, left) in [
+    for (says, asks, looked_up) in [
         (
-            r#","lookup":"commit""#,
+            json!({"lookup": "commit"}),
             vec![oid("detached"), oid("feature")],
-            both.clone(),
+            vec!["detached", "feature"],
         ),
-        ("", vec!["feature".to_owned()], vec!["feature"]),
+        (json!({}), vec!["feature".to_owned()], vec!["feature"]),
     ] {
         write_program(&adapter, "#!/bin/sh\nexec sleep 600\n");
-        let config = config.clone();
+        let file = asking(&["adapter"], "git.example.com", &says);
         let forges = ForgeRegistry::for_daemon(Arc::new(UserLogin::given(login.clone())))
-            .following(Box::new(move || {
-                Box::pin(std::future::ready(config.clone()))
-            }));
+            .with_scripts(on(vec![file]));
         let state = TempDir::new().unwrap();
         let service = PullRequests::open(state.path(), forges);
         let session = SessionId::new();
@@ -465,21 +456,18 @@ async fn a_folders_repositories_are_looked_up_by_commit_as_a_single_one_is() {
             let single = resolve(service.forges(), &repo.folder, Worktree::Shared)
                 .await
                 .unwrap();
-            let looked_up = !repo.folder.ends_with("behind");
-            assert_eq!(repo.checkout, looked_up.then_some(single), "{says}");
+            let wanted = looked_up.iter().any(|name| repo.folder.ends_with(name));
+            assert_eq!(repo.checkout, wanted.then_some(single), "{says}");
         }
         let look = found
             .checkout(service.forges(), &root, Worktree::Shared)
             .await;
         service.list(&session, look, NOW);
-        assert_eq!(folders(NOW), both, "{says}: before it described itself");
+        assert_eq!(folders(NOW), looked_up, "{says}");
 
         write_program(
             &adapter,
-            &format!(
-                "#!/bin/sh\nif [ \"$1\" = describe ]; then cat > /dev/null; echo '{{\"protocol\":1,\"name\":\"Fake\"{says}}}'; else cat >> '{}'; echo null; fi\n",
-                asked.display()
-            ),
+            &format!("#!/bin/sh\ncat >> '{}'\necho null\n", asked.display()),
         );
         service.tick(NOW).await;
         let requests = std::fs::read_to_string(&asked).unwrap();
@@ -488,29 +476,28 @@ async fn a_folders_repositories_are_looked_up_by_commit_as_a_single_one_is() {
         for ask in asks {
             assert!(requests.contains(&ask), "{says}: {ask} in {requests}");
         }
-        assert_eq!(folders(NOW), left, "{says}: once it did");
     }
 }
 
-// Covers: a search of many repositories reads the config once, not for each
+// Covers: a search of many repositories reads the extensions once, not for each
 // answer, and the next search reads it again.
 // Owner: daemon host (`folder_repos`)
 #[tokio::test]
-async fn a_search_reads_the_config_once() {
+async fn a_search_reads_the_extensions_once() {
     let dir = TempDir::new().unwrap();
     for name in ["one", "two", "three"] {
         let origin = format!("https://git.example.com/acme/{name}.git");
         let folder = dir.path().join(name);
         repo(&folder, "feature", Some(&origin), Some("main"), 0);
     }
-    let entry: ForgesConfig = toml_edit::de::from_str(r#""git.example.com".gh = "gh""#).unwrap();
+    let file = asking(&["adapter"], "git.example.com", &json!({}));
     let reads = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&reads);
-    // Its entry is added after the first read.
-    let forges = ForgeRegistry::from(ScriptedForge::new()).following(Box::new(move || {
+    // It is turned on after the first read.
+    let forges = ForgeRegistry::from(ScriptedForge::new()).with_scripts(Box::new(move || {
         let now = match count.fetch_add(1, Ordering::SeqCst) {
-            0 => ForgesConfig::default(),
-            _ => entry.clone(),
+            0 => Vec::new(),
+            _ => vec![file.clone()],
         };
         Box::pin(std::future::ready(now))
     }));

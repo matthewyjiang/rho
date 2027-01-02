@@ -1,8 +1,6 @@
-//! The JSON a forge adapter speaks to rho: a program that connects a source
-//! control forge, such as Gitea or GitLab, by wrapping its API or its CLI.
-//!
-//! rho runs one process per call, `<command> <verb>`, writes one request to
-//! its stdin and reads one answer from its stdout:
+//! The JSON an extension that connects a Git host, such as Gitea or GitLab,
+//! answers rho with. Each function of its script is a verb, which gets a
+//! request and returns an answer:
 //!
 //! | Verb | Request | Answer | Read with |
 //! | --- | --- | --- | --- |
@@ -16,14 +14,14 @@
 //! | `act` | [`ActRequest`] | [`Acted`] | [`read_acted`] |
 //!
 //! `describe`, `branch` and `summary` are required, and the rest are the
-//! ones [`Description`] lists. An adapter that fails exits nonzero with a
-//! [`Failure`] ([`read_failure`]).
+//! ones the script has. rho makes the [`Description`] from what the script
+//! declares.
 //!
 //! This is a format of its own, versioned by [`PROTOCOL`] and apart from the
 //! daemon's [`crate::PROTOCOL_VERSION`]. Unlike the daemon's types, a state
 //! or status rho does not know is an error that names its field, since an
 //! adapter translates its forge's words into rho's. Only what an adapter
-//! offers, and the kind of a [`Failure`], may hold a value from a later rho
+//! offers may hold a value from a later rho
 //! ([`OrLater`]). Fields rho does not know are ignored, and an optional field
 //! may be `null`.
 //!
@@ -44,8 +42,8 @@ mod scalar;
 pub mod schema;
 
 pub use answer::{
-    Account, Acted, ActionKind, AdapterError, Description, Failure, FailureKind, Lookup,
-    OptionalVerb, PullRequestState, Rollup, Status, Summary,
+    Account, Acted, ActionKind, Description, Lookup, OptionalVerb, PullRequestState, Rollup,
+    Status, Summary,
 };
 pub use custom::{
     CustomAction, CustomAvailability, CustomGroup, CustomId, InvalidCustomId, InvalidText, Label,
@@ -59,8 +57,8 @@ pub use link::{
     InvalidLinkHost, LinkHost, ResolveRequest, Resolved, PATTERN_MAX_CHARS, REFERENCE_MAX_CHARS,
 };
 pub use read::{
-    read_acted, read_branch, read_description, read_detail, read_diff, read_failure, read_resolved,
-    read_status, read_summary, AnswerError,
+    read_acted, read_branch, read_description, read_detail, read_diff, read_resolved, read_status,
+    read_summary, AnswerError,
 };
 pub use request::{
     ActRequest, Action, BranchRequest, HostRequest, MergeMethod, PullRequestRequest, Repo, RepoHead,

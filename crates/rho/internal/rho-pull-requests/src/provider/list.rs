@@ -15,7 +15,7 @@ use super::{
     status::{find, state_of, Accounts},
 };
 use crate::{
-    forges::{ForgeHost, ForgeProgram},
+    forges::ForgeHost,
     holds_sign_in,
     script::{
         call::{CallFailed, FailedAs},
@@ -48,18 +48,13 @@ impl ForgeListing<'_> {
         served.forge.list(self, &served.host, served.source).await
     }
 
-    pub(super) async fn github(
-        &self,
-        host: &str,
-        source: ForgeSource,
-        program: ForgeProgram,
-    ) -> ListedForge {
-        let mut said = self.ask(program, Accounts::On(host)).await;
+    pub(super) async fn github(&self, host: &str, source: ForgeSource) -> ListedForge {
+        let mut said = self.ask(Accounts::On(host)).await;
         let accounts = std::mem::take(&mut said.accounts);
         listed(host, source, &said, accounts)
     }
 
-    /// The entry of `host`, which `adapter` serves, as it says now.
+    /// The forge of `host`, which `adapter` is, as it says now.
     pub(super) async fn script(
         &self,
         host: &str,
@@ -67,13 +62,8 @@ impl ForgeListing<'_> {
         adapter: &ScriptForge,
     ) -> ListedForge {
         let looked = timeout_at(self.deadline, adapter.look(self)).await;
-        let Look {
-            program,
-            offers,
-            status,
-        } = looked.unwrap_or_else(|_| Look {
+        let Look { program, status } = looked.unwrap_or_else(|_| Look {
             program: None,
-            offers: None,
             status: Err(CallFailed {
                 kind: FailedAs::TimedOut,
                 message: out_of_time().message,
@@ -81,7 +71,7 @@ impl ForgeListing<'_> {
         });
         let program = program
             .and_then(|program| program.to_str().map(HostPath::new))
-            .unwrap_or_else(|| HostPath::new(adapter.named().to_string()));
+            .unwrap_or_else(|| HostPath::new(adapter.program()));
         let account = |login: String, active, refused: Option<String>| {
             let auth = refused.map_or(GhAuth::SignedIn, |why| GhAuth::Refused { why });
             GhAccount::new(host, login, active, auth)
@@ -95,7 +85,7 @@ impl ForgeListing<'_> {
                 version, accounts, ..
             })) => {
                 let accounts = if accounts.is_empty() {
-                    signed_out("The adapter says it is signed out.".to_owned())
+                    signed_out("The extension says it is signed out.".to_owned())
                 } else {
                     let accounts = accounts.into_iter();
                     accounts
@@ -114,20 +104,23 @@ impl ForgeListing<'_> {
             }) => (ForgeState::Missing, Vec::new()),
             Err(CallFailed { message, .. }) => (ForgeState::Broken { why: message }, Vec::new()),
         };
-        let (label, actions) = offers.map_or_else(
-            || ("Forge adapter".to_owned(), Vec::new()),
-            |offers| (offers.name.clone(), offers.actions.clone()),
-        );
-        ListedForge::new(host, label, ForgeKind::Adapter { program }, source, state)
-            .with_accounts(accounts)
-            .with_actions(actions)
+        let offers = adapter.offers();
+        ListedForge::new(
+            host,
+            &offers.name,
+            ForgeKind::Adapter { program },
+            source,
+            state,
+        )
+        .with_accounts(accounts)
+        .with_actions(offers.actions.clone())
     }
 
     /// The forges of the hosts but `trusted` that the built-in `gh` holds a
     /// sign-in for. `gh` names them only once it asked each about its
     /// accounts, so none is listed when one hangs past the deadline.
     async fn signed_in_besides(&self, trusted: &[Served]) -> Vec<ListedForge> {
-        let mut said = self.ask(ForgeProgram::gh(), Accounts::OfEveryHost).await;
+        let mut said = self.ask(Accounts::OfEveryHost).await;
         if let ForgeState::Broken { why } = &said.state {
             tracing::warn!(target: "rho_coding_agent::app::pull_requests::provider::list", "could not list the hosts gh is signed in to: {why}");
         }
@@ -158,8 +151,8 @@ impl ForgeListing<'_> {
         join_all(asked).await.into_iter().flatten().collect()
     }
 
-    /// Asks `program`, a `gh`, for its state and the accounts it has.
-    async fn ask(&self, program: ForgeProgram, of: Accounts<'_>) -> Said {
+    /// Asks `gh` for its state and the accounts it has.
+    async fn ask(&self, of: Accounts<'_>) -> Said {
         let said = |found, state| Said {
             found,
             state,
@@ -167,7 +160,7 @@ impl ForgeListing<'_> {
         };
         let broken = |why| ForgeState::Broken { why };
         let late = || broken(out_of_time().message);
-        let looked = find(program, self.environment, self.origin);
+        let looked = find(self.environment, self.origin);
         let found = match timeout_at(self.deadline, looked).await {
             Ok(Ok(Some(found))) => found,
             Ok(Ok(None)) => return said(None, ForgeState::Missing),

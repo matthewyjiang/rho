@@ -379,7 +379,7 @@ fn checks_text(checks: &CheckCounts, rollup: Rollup, gate: Gate, gate_checks: u3
     };
     if total == 0 {
         return match rollup {
-            Rollup::Unsaid => "checks unknown, as the forge adapter doesn't give them".to_owned(),
+            Rollup::Unsaid => "checks unknown, as the extension doesn't give them".to_owned(),
             Rollup::None | Rollup::Pending | Rollup::Passing | Rollup::Failing => {
                 format!("no checks yet{queued}")
             }

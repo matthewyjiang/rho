@@ -21,6 +21,8 @@ pub use definition::Definition;
 use engine::{Guard, Loaded, Stage, DEADLINE};
 pub use grant::Status;
 pub use install::{apply_install, prepare};
+#[cfg(any(test, feature = "test-support"))]
+pub use inventory::turn_on;
 pub use inventory::{inventory, set_enabled, Entry};
 pub use management::{apply, list, permission_list, set_setting};
 use rho_sdk::{CancellationToken, CommandRestriction};

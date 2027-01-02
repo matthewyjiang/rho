@@ -1,5 +1,5 @@
 //! The pull request number on the status line, which the daemon reads
-//! through a forge adapter: a script that prints what the scenario put in
+//! through an extension: a script that prints what the scenario put in
 //! its files.
 
 use std::{
@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{ensure, Context, Result};
 
-use super::{DEFAULT_SIZE, STARTUP, STREAM};
+use super::{pull_request_view::connect_host, DEFAULT_SIZE, STARTUP, STREAM};
 use crate::{
     artifacts::ArtifactWriter,
     env::{IsolatedHome, RhoLaunchPlan},
@@ -29,7 +29,7 @@ const TOUCH: &str = "!!true gh pr";
 const FOCUS_GAINED: &[u8] = b"\x1b[I";
 const FOCUS_LOST: &[u8] = b"\x1b[O";
 
-// Covers: the number comes through `[forges]`; its color follows checks and
+// Covers: the number comes through an extension; its color follows checks and
 // conflicts, and a merged one says so; a new session shows it before its
 // first prompt; a branch without one shows the pull request the agent
 // links, from the daemon's event, until it gets one of its own. A `gh pr`
@@ -229,7 +229,6 @@ fn setup(home: &IsolatedHome) -> Result<()> {
         format!(
             r#"request=$(cat)
 case "$1 $request" in
-describe*) echo '{{"protocol":1,"name":"Fixture","verbs":["detail"]}}' ;;
 branch*'"fix"'*) cat '{dir}/12.json' ;;
 branch*) cat '{dir}/20.json' 2>/dev/null || echo null ;;
 *'"number":15'*) cat '{dir}/15.json' ;;
@@ -239,12 +238,7 @@ esac
 "#
         ),
     )?;
-    let command = serde_json::to_string(&["/bin/sh", &script.display().to_string()])?;
-    let mut config = std::fs::read_to_string(&home.config_path)?;
-    config.push_str(&format!(
-        "\n[forges.\"git.example.com\"]\ncommand = {command}\n"
-    ));
-    std::fs::write(&home.config_path, config)?;
+    connect_host(home, &script, &[])?;
     for args in [
         &["init", "--quiet", "--initial-branch=fix"][..],
         &[

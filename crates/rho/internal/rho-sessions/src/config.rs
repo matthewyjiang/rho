@@ -64,8 +64,6 @@ pub mod entries;
 mod file_mode;
 pub(crate) use file_mode::{permission_mode_in, FileMode};
 
-use rho_pull_requests::ForgesConfig;
-
 #[path = "config_mcp.rs"]
 pub mod mcp;
 #[path = "config_openapi.rs"]
@@ -294,7 +292,6 @@ pub struct Config {
     pub openapi: crate::config::openapi::OpenApiConfig,
     pub browser: crate::browser::config::BrowserConfig,
     pub runtime_defaults: BTreeMap<String, RuntimeDefaults>,
-    pub forges: ForgesConfig,
 }
 
 pub fn default_inline_shell() -> String {
@@ -343,7 +340,6 @@ impl Default for Config {
             openapi: Default::default(),
             browser: Default::default(),
             runtime_defaults: BTreeMap::new(),
-            forges: ForgesConfig::default(),
         }
     }
 }

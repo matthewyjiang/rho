@@ -1,5 +1,5 @@
 //! The environment the user's login shell gives, which the daemon runs
-//! programs for the user with: git, `gh`, forge adapters and installers. The
+//! programs for the user with: git, `gh`, extensions and installers. The
 //! daemon's own may lack what the user's shell finds, as one started from a
 //! desktop launcher does.
 

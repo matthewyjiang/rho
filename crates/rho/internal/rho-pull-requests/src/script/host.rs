@@ -20,6 +20,7 @@ use tokio::process::Command;
 use super::{
     answer::Offers,
     call::{CallFailed, FailedAs, Ready, Verb, ANSWER_MAX_BYTES, CALL_DEADLINE},
+    links::Links,
 };
 use crate::{
     forges::{ForgeHost, ForgeProgram},
@@ -64,16 +65,20 @@ const CLI_VARIABLES: [&str; 15] = [
 /// such as `true`, also stands in ordinary answers.
 const MASKED_FROM_CHARS: usize = 8;
 
+/// In `git_hosts`, every server the file's `signed_in` says its program is
+/// signed in to.
+pub(crate) const ANY_HOST: &str = "*";
+
 /// One host of a script.
+#[derive(Clone)]
 pub struct HostScript {
+    /// [`ANY_HOST`] until [`Self::at`] says which.
     pub host: String,
-    /// The programs it may run.
+    /// The programs it may run, the first of which it can't do without.
     runs: Vec<String>,
     /// The login environment's variables they get, by name.
     env: Vec<String>,
-    /// The first program, which it can't do without.
-    pub(super) program: ForgeProgram,
-    /// What an adapter's `describe` prints.
+    /// What it declares of its host, as the format's `describe` answer.
     description: Json,
     pub(super) offers: Arc<Offers>,
     /// The path of a pull request's page, such as
@@ -140,7 +145,6 @@ impl HostScript {
     pub fn read(name: &str, source: &str) -> anyhow::Result<Vec<Arc<Self>>> {
         let ast = rho_script::parse(name, source.to_owned())?;
         let (Programs { runs, env }, hosts) = declared(&ast)?;
-        let program = ForgeProgram::try_from(runs[0].clone()).map_err(anyhow::Error::msg)?;
         let script = Script::load(ast)
             .map(Arc::new)
             .map_err(|error| format!("{error:#}"));
@@ -151,7 +155,6 @@ impl HostScript {
                     host: declared.host,
                     runs: runs.clone(),
                     env: env.clone(),
-                    program: program.clone(),
                     description: declared.description,
                     offers: declared.offers,
                     page: declared.page,
@@ -159,6 +162,28 @@ impl HostScript {
                 })
             })
             .collect())
+    }
+
+    /// The one of `scripts` for `host`: that names it, or else its `"*"`.
+    pub fn covering(scripts: &[Arc<Self>], host: &str) -> Option<Arc<Self>> {
+        let of = |named: &str| scripts.iter().find(|script| script.host == named);
+        match of(host) {
+            Some(script) => Some(Arc::clone(script)),
+            None => of(ANY_HOST).map(|script| script.at(host)),
+        }
+    }
+
+    /// This script for `host`, which its `"*"` covers.
+    pub(crate) fn at(&self, host: &str) -> Arc<Self> {
+        Arc::new(Self {
+            host: host.to_owned(),
+            ..self.clone()
+        })
+    }
+
+    /// The program it can't do without.
+    pub fn program(&self) -> &str {
+        &self.runs[0]
     }
 
     /// The variables its programs get, with their values.
@@ -256,7 +281,13 @@ fn declared(ast: &AstModule) -> anyhow::Result<(Programs, Vec<Declared>)> {
     ensure!(!hosts.is_empty(), "git_hosts must name a host");
     let runs: Vec<String> = serde_json::from_value(runs).context("runs")?;
     let program = runs.first().context("runs must name the host's program")?;
-    ForgeProgram::try_from(program.clone()).map_err(anyhow::Error::msg)?;
+    ensure!(
+        matches!(
+            ForgeProgram::try_from(program.clone()),
+            Ok(ForgeProgram::Named(_))
+        ),
+        "runs must hold names of programs on the PATH"
+    );
     let env = serde_json::from_value(env)
         .ok()
         .filter(|names: &Vec<String>| names.iter().all(|name| is_variable_name(name)))
@@ -272,10 +303,19 @@ fn declared(ast: &AstModule) -> anyhow::Result<(Programs, Vec<Declared>)> {
         .map(Verb::word)
         .collect();
     let acts = has(Verb::Act);
+    ensure!(
+        hosts.contains_key(ANY_HOST) == has(Verb::SignedIn),
+        r#"signed_in() and "*" in git_hosts need each other"#
+    );
     let hosts = hosts
         .into_iter()
         .map(|(host, mut description)| {
-            let host = String::from(ForgeHost::try_from(host).map_err(anyhow::Error::msg)?);
+            let host = match host.as_str() {
+                ANY_HOST => host,
+                _ => ForgeHost::try_from(host)
+                    .map_err(anyhow::Error::msg)?
+                    .into(),
+            };
             ensure!(host != GITHUB, "{GITHUB} is handled by Rho itself");
             let fields = description
                 .as_object_mut()
@@ -290,6 +330,10 @@ fn declared(ast: &AstModule) -> anyhow::Result<(Programs, Vec<Declared>)> {
             let described = read_description(description.to_string().as_bytes())
                 .map_err(|error| anyhow::anyhow!("{host}: {error}"))?;
             let offers = Offers::try_from(described).map_err(anyhow::Error::msg)?;
+            ensure!(
+                host != ANY_HOST || offers.links == Links::default(),
+                r#"link_hosts and reference_pattern need a host's name, not "*""#
+            );
             ensure!(
                 acts || offers.actions.is_empty(),
                 "{host} offers actions, so it needs act()"

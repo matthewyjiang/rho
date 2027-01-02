@@ -38,16 +38,12 @@ use super::{
     errors::stopping,
     reopen::{parse_session, saved_workspace},
     store::store_blocking,
-    ConfigStore, Sessions,
+    Sessions,
 };
 use crate::app::daemon_host::machine_git::FolderRepos;
 use rho_pull_requests::{
-    ForgesConfig,
-    {
-        checkout::{Looked, Worktree, RESOLVES_AT_ONCE},
-        ForgeRegistry, LinkOrigin, PullRequestError, PullRequests, ReadForges, ReadScripts,
-        ShowRead, ShowTarget,
-    },
+    checkout::{Looked, Worktree, RESOLVES_AT_ONCE},
+    ForgeRegistry, LinkOrigin, PullRequestError, PullRequests, ReadScripts, ShowRead, ShowTarget,
 };
 use rho_sessions::session::Session as StoredSession;
 
@@ -66,20 +62,6 @@ use rho_sessions::session::Session as StoredSession;
 // the request schema's `maxItems`; this check serves clients that do not
 // validate against the schema.
 const LISTED_SESSIONS: usize = wire::SessionPullRequestListParams::MAX_SESSIONS;
-
-/// Reads `[forges]` through `settings`, which reads `config.toml` again
-/// once it changed and keeps the last that loaded.
-pub(super) fn read_forges(settings: &Arc<ConfigStore>) -> ReadForges {
-    let settings = Arc::clone(settings);
-    Box::new(move || {
-        let settings = Arc::clone(&settings);
-        Box::pin(async move {
-            let config = settings.agent_config().await;
-            // None has loaded yet, so there are no entries to keep.
-            config.map_or_else(|_| ForgesConfig::default(), |config| config.forges.clone())
-        })
-    })
-}
 
 /// Reads the Git host scripts that are on, so turning one on or off counts
 /// at once.
@@ -268,7 +250,7 @@ impl Sessions {
         let id = parse_session(&params.session)?;
         let workspace = self.required_workspace(&id).await?;
         let inbox = self.pull_requests.inbox(&id, &workspace);
-        // May wait minutes for a forge adapter, so before the lock, which
+        // May wait minutes for an extension, so before the lock, which
         // opening, forking and deleting the session wait for.
         let named = inbox.resolve(&params.pull_request).await;
         let named = named.map_err(refusal)?;

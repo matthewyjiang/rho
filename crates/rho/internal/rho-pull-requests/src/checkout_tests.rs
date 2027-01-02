@@ -1,29 +1,20 @@
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
-use std::sync::{Arc, Mutex};
 
 use pretty_assertions::assert_eq;
-#[cfg(unix)]
-use rho_protocol::ClientEnvironment;
-#[cfg(unix)]
-use rho_sdk::SessionId;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use super::{
     resolve, ByCommit, Checkout, CutShort, HeldRepo, Looked, Unanswered, Worktree, MAX_REPOS,
 };
-use crate::forges::ForgesConfig;
-#[cfg(unix)]
-use crate::service::{PullRequests, ShowRead, ShowTarget};
 use crate::{
     model::{BranchId, Head, RepoId},
     registry::ForgeRegistry,
     test_forge::ScriptedForge,
+    test_script::{self, asking},
 };
 use rho_git::git::test_git::git;
 use rho_host_process::user_login::UserLogin;
-#[cfg(unix)]
-use rho_tui_pty::write_program;
 
 /// How a test's workspace is made.
 enum Given {
@@ -209,11 +200,9 @@ async fn gitlab_checkout_and_links_keep_the_subgroup() {
 // Owner: OS/process (git)
 #[tokio::test]
 async fn an_adapters_checkout_has_a_nested_owner_and_gits_default_branch() {
-    let config: ForgesConfig =
-        toml_edit::de::from_str(r#""git.example.com".command = ["gitea"]"#).unwrap();
-    let forges = ForgeRegistry::from(ScriptedForge::new()).following(Box::new(move || {
-        Box::pin(std::future::ready(config.clone()))
-    }));
+    let file = asking(&["gitea"], "git.example.com", &json!({}));
+    let forges =
+        ForgeRegistry::from(ScriptedForge::new()).with_scripts(test_script::on(vec![file]));
     let dir = TempDir::new().unwrap();
     let workspace = dir.path();
     let origin = Some("git@git.example.com:group/sub/app.git");
@@ -260,8 +249,6 @@ async fn an_adapters_checkout_has_a_nested_owner_and_gits_default_branch() {
 // looked up, and an adapter that goes by branch gets the branch alone, as
 // before, and nothing for a detached head.
 // Owner: OS/process (git)
-// Unix only: the adapter is a shell script.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_checkout_is_looked_up_by_commit_when_the_adapter_goes_by_commit() {
     /// What the checkout ends on.
@@ -270,36 +257,24 @@ async fn a_checkout_is_looked_up_by_commit_when_the_adapter_goes_by_commit() {
         Default,
         Branch,
     }
-    /// A checkout made by running `then` after `own`, for an adapter whose
-    /// `describe` adds `described`: what it ends `on`, whether it is
+    /// A checkout made by running `then` after `own`, for a script that
+    /// declares `described`: what it ends `on`, whether it is
     /// `looked_up` by commit, and how many commits it builds on `below` it.
     struct Case<'a> {
         name: &'a str,
-        described: &'a str,
+        described: &'a Value,
         then: Vec<&'a [&'a str]>,
         on: On,
         looked_up: bool,
         below: usize,
     }
-    let dir = TempDir::new().unwrap();
-    let adapter = dir.path().join("adapter");
-    let config: ForgesConfig = toml_edit::de::from_str(&format!(
-        r#""git.example.com".command = ["{}"]"#,
-        adapter.display()
-    ))
-    .unwrap();
-    let home = dir.path().to_str().unwrap();
-    let login: ClientEnvironment = [("HOME", home), ("PATH", "/usr/bin:/bin")]
-        .into_iter()
-        .map(|(name, value)| (name.to_owned(), value.to_owned()))
-        .collect();
     let repo = RepoId {
         host: "git.example.com".to_owned(),
         owner: "group/sub".to_owned(),
         name: "app".to_owned(),
     };
-    let by_commit = r#","lookup":"commit""#;
-    let by_branch = r#","verbs":["detail"]"#;
+    let by_commit = &json!({"lookup": "commit"});
+    let by_branch = &json!({"verbs": ["detail"]});
     let more: &[&str] = &["commit", "--quiet", "--allow-empty", "-m", "more"];
     let detach: &[&str] = &["checkout", "--quiet", "--detach"];
     let local: &[&str] = &["checkout", "--quiet", "-b", "local"];
@@ -362,24 +337,9 @@ async fn a_checkout_is_looked_up_by_commit_when_the_adapter_goes_by_commit() {
         below,
     } in cases
     {
-        write_program(
-            &adapter,
-            &format!("#!/bin/sh\necho '{{\"protocol\":1,\"name\":\"Fake\"{described}}}'\n"),
-        );
-        let config = config.clone();
-        let user = Arc::new(UserLogin::given(login.clone()));
-        let forges = ForgeRegistry::for_daemon(Arc::clone(&user)).following(Box::new(move || {
-            Box::pin(std::future::ready(config.clone()))
-        }));
-        let (environment, origin) = user.environment_and_origin().await;
-        let listing = crate::forge::ForgeListing {
-            environment: &environment,
-            origin,
-            deadline: tokio::time::Instant::now() + crate::script::call::CALL_DEADLINE,
-        };
-        let forge = forges.script("git.example.com").await.unwrap();
-        let look = forge.look(&listing).await;
-        assert!(look.offers.is_some(), "{name}: it describes");
+        let file = asking(&["adapter"], "git.example.com", described);
+        let forges =
+            ForgeRegistry::from(ScriptedForge::new()).with_scripts(test_script::on(vec![file]));
         let workspace = TempDir::new().unwrap();
         let workspace = workspace.path();
         git(workspace, &["init", "--quiet", "--initial-branch=main"]);
@@ -454,207 +414,6 @@ async fn a_checkout_is_looked_up_by_commit_when_the_adapter_goes_by_commit() {
             expected,
             "{name}"
         );
-    }
-}
-
-// Covers: the first lookups after the daemon starts, before anything asked
-// the adapter `describe`. Resolving a checkout never runs the adapter, so
-// one that hangs holds up no list. The read then asks `describe` once and
-// looks a checkout up as it says: with its commit from the first request on
-// when the adapter goes by commit; by name alone when it goes by branch, not
-// the same branch again when a list resolved before `describe` answered is
-// kept after, when the next resolve finds it so, after a local commit, or
-// when the entry is edited, and the default branch never. An adapter that fails `describe` is
-// asked nothing more in that read. A client's list and its show do the same.
-// Owner: OS/process (git)
-// Unix only: the adapter is a shell script.
-#[cfg(unix)]
-#[tokio::test]
-async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
-    /// How a client looks at a session.
-    #[derive(Clone, Copy, Debug)]
-    enum Look {
-        List,
-        /// Lists it, then shows it while the tick the list woke waits for
-        /// the host.
-        Show,
-    }
-    const NOW: u64 = 1_800_000_000_000;
-    let dir = TempDir::new().unwrap();
-    let adapter = dir.path().join("adapter");
-    let asked = dir.path().join("asked");
-    let config = |argument: &str| -> ForgesConfig {
-        let adapter = adapter.display();
-        let entry = format!(r#""git.example.com".command = ["{adapter}", "{argument}"]"#);
-        toml_edit::de::from_str(&entry).unwrap()
-    };
-    let home = dir.path().to_str().unwrap();
-    let login: ClientEnvironment = [("HOME", home), ("PATH", "/usr/bin:/bin")]
-        .into_iter()
-        .map(|(name, value)| (name.to_owned(), value.to_owned()))
-        .collect();
-    let commit = |workspace: &Path| {
-        let args = ["commit", "--quiet", "--allow-empty", "-m", "own"];
-        git(workspace, &args);
-        git(workspace, &["rev-parse", "HEAD"])
-    };
-    // Each request the adapter got since the last call: its verb, and for
-    // `branch` the branch and the commit it named.
-    let requests = || {
-        let ran = std::fs::read_to_string(&asked).unwrap_or_default();
-        let _ = std::fs::remove_file(&asked);
-        let mut ran: Vec<String> = ran
-            .lines()
-            .map(|line| {
-                let (verb, request) = line.split_once(' ').unwrap();
-                let request: serde_json::Value = serde_json::from_str(request).unwrap();
-                let named = ["branch", "head_oid"].map(|field| request[field].as_str());
-                let named = named.into_iter().flatten().map(|named| format!(" {named}"));
-                format!("{verb}{}", named.collect::<String>())
-            })
-            .collect();
-        ran.sort();
-        ran
-    };
-    let answering = |describes: &str| {
-        format!(
-            "#!/bin/sh\nprintf '%s %s\\n' \"$2\" \"$(cat)\" >> '{}'\nif [ \"$2\" = describe ]; then {describes}; else echo null; fi\n",
-            asked.display()
-        )
-    };
-    let by_commit = r#"echo '{"protocol":1,"name":"Fake","lookup":"commit"}'"#;
-    let by_branch = r#"echo '{"protocol":1,"name":"Fake"}'"#;
-
-    for (describes, look) in [
-        (by_commit, Look::List),
-        (by_commit, Look::Show),
-        (by_branch, Look::List),
-        (by_branch, Look::Show),
-        ("exit 1", Look::List),
-        ("exit 1", Look::Show),
-    ] {
-        let case = format!("{describes}, {look:?}");
-        write_program(&adapter, "#!/bin/sh\nexec sleep 600\n");
-        let entry = Arc::new(Mutex::new(config("first")));
-        let reads = Arc::clone(&entry);
-        let forges = ForgeRegistry::for_daemon(Arc::new(UserLogin::given(login.clone())))
-            .following(Box::new(move || {
-                Box::pin(std::future::ready(reads.lock().unwrap().clone()))
-            }));
-        let state = TempDir::new().unwrap();
-        let service = PullRequests::open(state.path(), forges);
-        // On `local`, and on the default branch `main` with a commit of its
-        // own.
-        let sessions = ["local", "main"].map(|branch| {
-            let workspace = TempDir::new().unwrap();
-            let initial = format!("--initial-branch={branch}");
-            git(workspace.path(), &["init", "--quiet", &initial]);
-            let origin = "git@git.example.com:group/sub/app.git";
-            git(workspace.path(), &["remote", "add", "origin", origin]);
-            let head = "refs/remotes/origin/HEAD";
-            let args = ["symbolic-ref", head, "refs/remotes/origin/main"];
-            git(workspace.path(), &args);
-            let oid = commit(workspace.path());
-            (SessionId::new(), workspace, oid)
-        });
-        let resolve_each = || async {
-            let mut checkouts = Vec::new();
-            for (_, workspace, _) in &sessions {
-                let workspace = workspace.path();
-                checkouts.push(
-                    resolve(service.forges(), workspace, Worktree::Shared)
-                        .await
-                        .unwrap(),
-                );
-            }
-            checkouts
-        };
-        let look_up = |checkouts: Vec<Checkout>| async {
-            for ((session, ..), checkout) in sessions.iter().zip(&checkouts) {
-                service.list(session, checkout.clone(), NOW);
-            }
-            for ((session, ..), checkout) in sessions.iter().zip(checkouts) {
-                match look {
-                    Look::List => {}
-                    Look::Show => {
-                        let (target, read) = (ShowTarget::Branch, ShowRead::Cached);
-                        let shown = service.show(session, checkout, target, read, NOW);
-                        let (shown, ()) = tokio::join!(shown, service.tick(NOW));
-                        shown.unwrap();
-                    }
-                }
-            }
-            service.tick(NOW).await;
-        };
-
-        // This would wait for the adapter's `sleep` if it asked it.
-        let first = resolve_each().await;
-        let overlapping = resolve_each().await;
-        let carried: Vec<_> = first
-            .iter()
-            .map(|checkout| checkout.branch().and_then(|branch| branch.head.oid()))
-            .collect();
-        let heads: Vec<_> = sessions
-            .iter()
-            .map(|(.., oid)| Some(oid.as_str()))
-            .collect();
-        assert_eq!(carried, heads, "{case}: each has its commit");
-
-        write_program(&adapter, &answering(describes));
-        look_up(first).await;
-        let [(_, local, local_oid), (.., main_oid)] = &sessions;
-        let expected = match (describes, look) {
-            (says, _) if says == by_commit => vec![
-                format!("branch local {local_oid}"),
-                format!("branch main {main_oid}"),
-                "describe".to_owned(),
-            ],
-            (says, _) if says == by_branch => {
-                vec!["branch local".to_owned(), "describe".to_owned()]
-            }
-            // One read of both, and a read of each.
-            (_, Look::List) => vec!["describe".to_owned()],
-            (_, Look::Show) => vec!["describe".to_owned(); 2],
-        };
-        assert_eq!(requests(), expected, "{case}: the first lookups");
-        if describes == "exit 1" {
-            continue;
-        }
-
-        for (checkouts, when) in [
-            (overlapping, "resolved before it described itself"),
-            (resolve_each().await, "resolved again"),
-        ] {
-            look_up(checkouts).await;
-            assert_eq!(requests(), Vec::<String>::new(), "{case}: {when}");
-        }
-
-        let oid = commit(local.path());
-        look_up(resolve_each().await).await;
-        let expected = if describes == by_commit {
-            vec![format!("branch local {oid}")]
-        } else {
-            Vec::new()
-        };
-        assert_eq!(requests(), expected, "{case}: after a local commit");
-
-        if describes == by_commit {
-            continue;
-        }
-        // The default branch asks an edited entry how it goes now, and only
-        // one that goes by commit is asked about it.
-        for (edited, expected) in [
-            (by_branch, vec!["describe".to_owned()]),
-            (
-                by_commit,
-                vec![format!("branch main {main_oid}"), "describe".to_owned()],
-            ),
-        ] {
-            write_program(&adapter, &answering(edited));
-            *entry.lock().unwrap() = config(if edited == by_branch { "a" } else { "b" });
-            look_up(resolve_each().await).await;
-            assert_eq!(requests(), expected, "{case}: edited to {edited}");
-        }
     }
 }
 

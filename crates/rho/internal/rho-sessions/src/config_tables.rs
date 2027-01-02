@@ -1,5 +1,5 @@
 //! The tables `rho/config/table/*` edits entry by entry: provider profiles,
-//! model aliases, favorite models, and forges. This module says where each table
+//! model aliases, favorite models, and runtime defaults. This module says where each table
 //! keeps its entries in `config.toml` and how a put is checked: the entry is
 //! decoded with the serde type the loader reads it with, then the whole file
 //! is loaded ([`entries::load_edited`]) before anything is saved.
@@ -20,7 +20,6 @@ use super::{
     Config, ConfigDocument, ConfigError, ConfigWarning,
 };
 use crate::model_aliases::ModelAliases;
-use rho_pull_requests::{ForgeConfig, ForgeHost};
 
 /// A table `rho/config/table/*` edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,8 +33,6 @@ pub enum EditableTable {
     /// `model.favorite_models`, each reference in list order, with no value.
     FavoriteModels,
     RuntimeDefaults,
-    /// `[forges]`, each entry by its host.
-    Forges,
 }
 
 const PROVIDERS: &str = "providers";
@@ -46,7 +43,6 @@ const BUILTIN_ENTRIES: [&str; 2] = [OLLAMA, AWS_BEDROCK];
 const CUSTOM_PROVIDERS: [&str; 2] = [PROVIDERS, "custom"];
 const ALIASES: [&str; 2] = ["model", "aliases"];
 const RUNTIME_DEFAULTS: [&str; 1] = ["runtime_defaults"];
-const FORGES: [&str; 1] = ["forges"];
 const FAVORITES: [&str; 2] = ["model", "favorite_models"];
 
 impl EditableTable {
@@ -58,7 +54,6 @@ impl EditableTable {
             ConfigTable::ModelAliases => Some(Self::ModelAliases),
             ConfigTable::FavoriteModels => Some(Self::FavoriteModels),
             ConfigTable::RuntimeDefaults => Some(Self::RuntimeDefaults),
-            ConfigTable::Forges => Some(Self::Forges),
             _ => None,
         }
     }
@@ -68,7 +63,7 @@ impl EditableTable {
     fn label(self, key: &str) -> String {
         match self {
             Self::FavoriteModels => format!("{}[{}]", FAVORITES.join("."), Json::from(key)),
-            Self::Providers | Self::ModelAliases | Self::RuntimeDefaults | Self::Forges => {
+            Self::Providers | Self::ModelAliases | Self::RuntimeDefaults => {
                 entries::dotted_key(&self.entry_path(key))
             }
         }
@@ -83,14 +78,13 @@ impl EditableTable {
             Self::Providers => entries::entry_path(&CUSTOM_PROVIDERS, key),
             Self::ModelAliases => entries::entry_path(&ALIASES, key),
             Self::RuntimeDefaults => entries::entry_path(&RUNTIME_DEFAULTS, key),
-            Self::Forges => entries::entry_path(&FORGES, key),
             Self::FavoriteModels => FAVORITES.to_vec(),
         }
     }
 }
 
 /// The entries of `table` that `doc` holds, and their revision: provider
-/// profiles, aliases and forges by key, favorites in list order as the loader reads
+/// profiles, aliases and defaults by key, favorites in list order as the loader reads
 /// them.
 pub fn read_table(doc: &ConfigDocument, table: EditableTable) -> (ConfigRevision, Vec<TableEntry>) {
     let entries = table_entries(doc, table);
@@ -125,7 +119,6 @@ fn table_entries(doc: &ConfigDocument, table: EditableTable) -> Vec<TableEntry> 
         }
         EditableTable::ModelAliases => keyed(entries::keyed_entries(doc, &ALIASES)),
         EditableTable::RuntimeDefaults => keyed(entries::keyed_entries(doc, &RUNTIME_DEFAULTS)),
-        EditableTable::Forges => keyed(entries::keyed_entries(doc, &FORGES)),
         EditableTable::FavoriteModels => favorite_model_values(&favorites(doc))
             .into_iter()
             .map(|key| TableEntry::new(key, Json::Null))
@@ -213,15 +206,8 @@ fn apply(
             doc.set_item_at(&path, Some(item));
             Ok(())
         }
-        (EditableTable::Forges, TableChange::Put { key, value }) => {
-            let item = entries::to_item(value)?;
-            let host = ForgeHost::try_from(key.to_owned())?;
-            decode_table::<ForgeConfig>(&item)?.may_serve(&host)?;
-            doc.set_item_at(&table.entry_path(key), Some(item));
-            Ok(())
-        }
         (
-            EditableTable::Providers | EditableTable::ModelAliases | EditableTable::RuntimeDefaults | EditableTable::Forges,
+            EditableTable::Providers | EditableTable::ModelAliases | EditableTable::RuntimeDefaults,
             TableChange::Remove { key },
         ) => {
             let path = table.entry_path(key);

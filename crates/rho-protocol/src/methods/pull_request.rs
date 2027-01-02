@@ -288,7 +288,7 @@ pub struct SessionPullRequests {
     pub linked: Vec<LinkedPullRequest>,
     /// When the workspace is in no repository but holds some, up to two
     /// folders below it, those on a branch other than their `origin`'s
-    /// default, or that a forge adapter looks up by commit, most recently
+    /// default, or that an extension looks up by commit, most recently
     /// used first, as many as the daemon follows; `branch` is then
     /// [`BranchLookup::NotGit`]. Their pull requests are shown, never
     /// linked by the daemon. Each folder is as [`super::GitFolder::repos`]
@@ -425,8 +425,7 @@ pub enum BranchLookup {
     /// The checkout is on no branch, at `commit` (abbreviated).
     Detached { commit: String },
     /// The repository has no `origin` on a host whose branches the daemon
-    /// looks up: github.com, and each with an entry in `[forges]` of
-    /// `config.toml`.
+    /// looks up: github.com, gitlab.com, and each an extension names.
     NoForge,
     /// The branch is the repository's default branch, which has no pull
     /// request of its own; nothing is looked up.
@@ -563,7 +562,7 @@ pub struct PullRequestSummary {
     pub updated_at: String,
     /// Whether it merges into its base. `undetermined` while the forge
     /// works that out, as for a moment after a push to the base: show
-    /// nothing then. Absent once it merged or closed, when a forge adapter
+    /// nothing then. Absent once it merged or closed, when an extension
     /// does not say, and from a daemon that does not send it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mergeable: Option<PullRequestMergeable>,
@@ -699,8 +698,8 @@ pub enum PullRequestTrouble {
     NotFound { message: String },
     /// Any other failure.
     Failed { message: String },
-    /// No forge on the daemon's machine serves `host`: it has no entry in
-    /// `[forges]` of `config.toml`, and `gh` holds no sign-in for it.
+    /// No forge on the daemon's machine serves `host`: no extension names
+    /// it, and no program is signed in to it.
     NoForge { host: String },
     /// A kind a newer daemon sends.
     #[serde(other)]

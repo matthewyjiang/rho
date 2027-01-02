@@ -90,9 +90,7 @@ pub enum Head {
     /// A branch, for the pull request that merges from it.
     Branch(String),
     /// The commit HEAD is at, by its whole id, on `branch` or on none, for
-    /// an adapter whose `describe` says its `branch` finds pull requests by
-    /// commit too, or that hasn't described itself yet. Only an adapter that
-    /// says so is asked by one.
+    /// a script that says its `branch` finds pull requests by commit too.
     Commit { oid: String, branch: Option<String> },
 }
 
@@ -162,7 +160,7 @@ impl PrId {
         const FORMS: &str = "Give the pull request's URL, owner/name#number, or #number.";
         const NOT_A_PR_URL: &str = "That URL is not a GitHub pull request's, such as \
                                     https://github.com/owner/name/pull/12. For another forge, \
-                                    name an adapter under its host in [forges] in config.toml.";
+                                    turn on an extension that connects its host.";
         let text = text.trim();
         let number = |text: &str| text.parse::<u32>().ok().filter(|&number| number > 0);
         if let Some((_, rest)) = text.split_once("://") {
@@ -592,13 +590,6 @@ impl FetchPlan {
             (!plan.is_empty()).then_some(plan)
         };
         std::iter::from_fn(next).collect()
-    }
-
-    /// Whether it looks any checkout up by its commit.
-    pub(crate) fn goes_by_commit(&self) -> bool {
-        self.branches
-            .iter()
-            .any(|branch| branch.head.oid().is_some())
     }
 }
 

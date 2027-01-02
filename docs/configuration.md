@@ -98,7 +98,7 @@ If the file changes during those two seconds, Rho then needs only a quarter of a
 | Permission mode | [Permission modes](/configuration/permissions) |
 | Concurrent agents, subagents, session depth, rewind | [Behavior](#behavior) |
 | Where session worktrees start | [Git](#git) |
-| Pull requests on GitHub Enterprise, Gitea, GitLab and other forges | [Source control forges](#source-control-forges) |
+| Pull requests on GitHub, GitLab, Gitea and other Git hosts | [Git hosts](#git-hosts) |
 | Questionnaire timeout | [Questionnaire timeout](#questionnaire-timeout) |
 | Push notification grace period | [Push notifications](#push-notifications) |
 | Prompt templates | [Prompt templates](#prompt-templates) |
@@ -476,65 +476,28 @@ platform = "macos"
 - **Unavailable values.** If a saved model or option is no longer offered when a new session opens, Rho falls back to the program's default for that field and shows a notice without changing `config.toml`. If no list has been seen yet, the saved value is passed through as configured. If a runtime only advertises an option after a model is selected (such as Kiro's `effortLevel`), a saved value for it is passed through instead of discarded.
 - **Per machine.** Runtime defaults stay on this machine and are not copied by settings sync.
 
-## Source control forges
+## Git hosts
 
-The [daemon](/daemon#pull-requests) uses `gh` on github.com and `glab` on gitlab.com without a `[forges]` entry. Install the CLI on the daemon machine and sign in there.
-
-For GitCafe, Gitea and Forgejo on Codeberg, install the CLI on the daemon machine and sign in once as the user running rho. No `[forges]` entry or token export is needed. Explicit entries take precedence.
+Rho reads pull requests with each host's own CLI. Install it on the machine the [daemon](/daemon#pull-requests) runs on and sign in there. There is nothing to set in `config.toml`.
 
 | Host | CLI | Sign in |
 | --- | --- | --- |
+| github.com | `gh` | `gh auth login` |
+| gitlab.com | `glab` | `glab auth login --hostname gitlab.com` |
 | git.cafe | `cafe` | `cafe auth login` |
-| gitea.com | `tea` with `tea api` | `tea login add` and select `https://gitea.com` |
-| codeberg.org | `tea` with `tea api` | `tea login add` and select `https://codeberg.org` |
+| gitea.com | `tea` | `tea login add` and select `https://gitea.com` |
+| codeberg.org | `tea` | `tea login add` and select `https://codeberg.org` |
+| Your own Gitea or Forgejo server | `tea` | `tea login add` and give its address |
+| GitHub Enterprise | `gh` | `gh auth login --hostname HOST` |
+| Any other | | [An extension](/integrations/forge-adapters) |
 
-On Windows, rho looks for `cafe.exe` on the daemon’s `PATH`. Check that `cafe --version` prints a version. The standalone Windows 0.14.1 executable returned no output in testing, so GitCafe support on Windows is unverified.
+**Your own servers.** Rho asks the CLI on your machine whether it is signed in to a server, and never sends anything to one it isn't signed in to. You can open, link and act on pull requests there from a folder whose `origin` is on that server. Rho doesn't look up the pull request of a branch there by itself. A new sign-in is picked up within a minute. A token in `GH_ENTERPRISE_TOKEN` names no host, so it doesn't count as a sign-in.
 
-Rho uses the saved `tea` login whose URL matches the host, not the default login. Use `tea login list` to check that there is one matching login. For another Gitea or Forgejo server, copy Rho's script and change the host (see [Git host scripts](/integrations/forge-adapters#git-host-scripts)), or use a [forge adapter](/integrations/forge-adapters).
+**Gitea, Forgejo and GitCafe.** Rho uses the saved `tea` login whose address is on the host, not the default one. Check with `tea login list` that there is only one. Rho reads state, description, branches and change counts. It doesn't fetch checks, comments or diffs, or make changes. For a fork, link the pull request by URL (`/pull/42` on GitCafe and `/pulls/42` on the others). For Gitea and Forgejo, branch lookup checks the 100 newest open pull requests and then the 100 newest closed ones. If that isn't enough, link the pull request by URL. GitCafe on Windows is unverified: the standalone `cafe.exe` 0.14.1 printed nothing in testing.
 
-These three providers read PR state, description, branches and change counts. They don't fetch checks, comments or diffs, or make changes. For a fork, link the pull request by URL (`/pull/42` on GitCafe and `/pulls/42` on Gitea and Codeberg). Branch discovery on Gitea and Codeberg checks up to 100 open and then 100 closed PRs. If the search is incomplete, link the PR by URL.
+**GitLab.** Link a merge request by URL, or use `!42` or `group/subgroup/project!42` in a GitLab checkout. Rho shows jobs from the current head pipeline, comments, review threads and the diff. It can post comments and mark a merge request as draft or ready. To prevent GitLab quick actions, quote lines starting with `/` in comments.
 
-For GitLab.com, run `glab auth login --hostname gitlab.com`. Link a merge request by URL, or use `!42` or `group/subgroup/project!42` in a GitLab checkout. Rho shows jobs from the current head pipeline, comments, review threads and the diff. It can post comments and mark a merge request as draft or ready. To prevent GitLab quick actions, quote lines starting with `/` in comments.
-
-Rho offers a plain merge commit only when it can confirm that the project and merge request allow it without squashing, auto-merge or source branch deletion. It checks the settings again before merging and sends GitLab the reviewed head SHA. Use GitLab directly for other merge methods. An explicit gitlab.com entry overrides the built-in integration. For self-managed GitLab, use an adapter.
-
-`[forges]` adds another host. Each entry is named by its host and has either `gh`, for a GitHub Enterprise server, or `command`, for any other forge.
-
-`gh` says which `gh` to run:
-
-```toml
-[forges."ghe.example.com"]
-gh = "gh"
-```
-
-`gh` is one of:
-
-- A name, such as `"gh"` or `"gh-work"`: the program your terminal would run, [found as `gh` is for github.com](/daemon#pull-requests).
-- An absolute path, or one from your home, such as `"~/bin/gh"`.
-
-Sign that `gh` in to the host on the daemon's machine with `gh auth login --hostname ghe.example.com`.
-
-A github.com entry replaces the `gh` rho finds by itself:
-
-```toml
-[forges."github.com"]
-gh = "/opt/gh/bin/gh"
-```
-
-`command` runs a [forge adapter](/integrations/forge-adapters), a program that connects a forge such as Gitea or GitLab:
-
-```toml
-[forges."git.example.com"]
-command = ["rho-forge-gitea", "--url", "https://git.example.com"]
-env_from_env = { GITEA_TOKEN = "GITEA_TOKEN" }
-```
-
-- `command` is the program and its arguments. The program is a name on your login `PATH`, an absolute path, or one from your home. rho runs it without a shell, from your home folder. github.com takes no `command`.
-- `env_from_env` is optional. It names the variables the adapter gets from your login environment, as for an [MCP server](/integrations/mcp#stdio-servers): each key is the name the adapter sees, and its value the name in your environment. The adapter gets no other variables but the base ones, such as `PATH` and `HOME`. Put a token in your environment, never in `command`.
-
-A host without an entry works in part while `gh` holds a sign-in for it: clients can act on its pull requests, and a session can link one from a workspace whose `origin` is there. A token in `GH_ENTERPRISE_TOKEN` names no host, so it does not count as a sign-in: add an entry for the host you use it with. The daemon looks up the pull request of a session's branch only on built-in hosts and hosts with an entry.
-
-Write the host in lowercase, with no scheme, port or path. A change applies without a restart. Only your own `~/.rho/config.toml` can hold these entries, never a repository's files, since each names a program the daemon runs. A rho older than this section refuses a config that has it, and one older than `command` refuses an entry with that, so remove them before going back to one.
+Rho offers a plain merge commit only when it can confirm that the project and merge request allow it without squashing, auto-merge or source branch deletion. It checks the settings again before merging and sends GitLab the reviewed head SHA. Use GitLab directly for other merge methods. For self-managed GitLab, use an [extension](/integrations/forge-adapters).
 
 ## Codemode
 

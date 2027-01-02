@@ -20,6 +20,7 @@ For people who run `rho` from scripts or as a service. See [Moving to 4.0](/movi
 | `rho daemon serve --http ADDR` | `rho daemon bridge setup --http ADDR` |
 | `rho mcp serve --http ADDR` | `rho mcp setup --http ADDR` |
 | `rho mcp remote` | `rho machines link` |
+| `rho forge check LINK -- COMMAND` and `--env` | `rho forge check LINK FILE`, with an [extension that asks the command](/integrations/forge-adapters#ask-a-program) |
 
 `rho mcp serve` without `--http` stays.
 

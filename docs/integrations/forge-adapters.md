@@ -1,42 +1,16 @@
 ---
-title: Forge adapters
+title: Git hosts
 ---
 
-A forge adapter connects a source control forge, such as Gitea, GitLab or Bitbucket, to rho. It is a program you write in any language. It wraps the forge's API or CLI and prints a fixed JSON format, and rho shows the forge's pull requests from that. "Pull request" here also means a GitLab merge request.
+An extension can connect a Git host that Rho doesn't support out of the box, such as Bitbucket. It is a single `.star` file with a function for each verb Rho calls. It runs the host's own CLI, which holds your sign-in, and returns JSON that Rho shows as pull requests. "Pull request" here also means a GitLab merge request.
+
+Your own Gitea or Forgejo server needs no file: [sign `tea` in to it](/configuration#git-hosts). The same goes for GitHub Enterprise and `gh`.
 
 The whole format is in one JSON Schema, [`forge-adapter.json`](https://github.com/matthewyjiang/rho/blob/main/crates/rho-protocol/schema/forge-adapter.json).
 
-## How rho runs an adapter
-
-rho starts one process for each call. It runs your command with the verb as the last argument, writes one JSON object to its stdin, and reads one JSON value from its stdout:
-
-```bash
-echo '{"host": "git.example.com"}' | rho-forge-gitea --url https://git.example.com describe
-```
-
-An adapter that answers exits 0. One that can't answer exits nonzero and prints an [error](#errors). A call has 60 seconds, and an answer may be up to 8 MiB. rho then stops the adapter and everything it started. It reads with up to 8 calls of one adapter at once, and what a person does, such as a merge, doesn't wait for those. Reads that wait for your forge, such as those of agents that start to watch a pull request, go out together, and one that several ask for is one call.
-
-You add an adapter under its host in `~/.rho/config.toml`, on the machine whose sessions use it:
-
-```toml
-[forges."git.example.com"]
-command = ["rho-forge-gitea", "--url", "https://git.example.com"]
-env_from_env = { GITEA_TOKEN = "GITEA_TOKEN" }
-```
-
-- **Program.** Give an absolute path, a path that starts with `~/`, or a name to find on the login `PATH`. rho skips relative `PATH` entries. It runs the program without a shell, from your home folder, so a repository can't supply it.
-- **Environment.** The environment starts empty. rho sets the same base variables as for [hooks](/hooks/protocol) and [MCP servers](/integrations/mcp#stdio-servers), such as `PATH`, `HOME` and the locale, from your login environment. Then it sets the variables `env_from_env` names. Its keys are the names your adapter sees, and its values are the names in your login environment.
-- **Credentials.** rho passes nothing from its credential store. Your adapter reads its token from a variable you list, or uses the sign-in of the CLI it wraps.
-- **Logs.** rho logs the host, the verb, the pull request, how long the call took and the kind of error. It never logs stdin, stdout, stderr or the command's arguments.
-- **github.com.** rho reads github.com itself and refuses an adapter for it.
-
-An edit of the entry applies to the next call. rho reads your login environment once, so after you change the value of a variable, restart the daemon with `rho daemon stop`. A variable or program that was missing is looked for again.
-
-An adapter runs in the background, with no client connected, so an adapter must never ask a question.
-
 ## Git host scripts
 
-You can also connect a forge with a `.star` script instead of an adapter program. It handles the same verbs and JSON shapes as Starlark functions: `branch(ask)` and `summary(ask)` are required, while `detail`, `diff`, `status`, `resolve` and `act` are optional. Each function takes the request dictionary `ask` and returns the response as a dictionary. There is no `describe` function: put its fields under the host in `git_hosts`, leaving out `protocol` and `verbs`, which Rho fills in. The script runs the forge's own CLI, which holds your sign-in. Rho never passes the script a token.
+`branch(ask)` and `summary(ask)` are required, while `detail`, `diff`, `status`, `resolve` and `act` are optional. Each function takes the request dictionary `ask` and returns the response as a dictionary. What the host offers ([`describe`](#describe)) goes under the host in `git_hosts`, leaving out `protocol` and `verbs`, which Rho fills in.
 
 ```python
 extension(
@@ -78,35 +52,71 @@ def branch(ask):
 ```
 
 - `git_hosts`: Hosts this script handles, each with the fields of `describe`. `page` is the path of a pull request's page, so `#12` links to the right place.
+- `"*"` in `git_hosts`: Matches any server the first program is signed in to that no other extension names. Requires `signed_in(host)`, which returns `True` or `False` from local CLI state without contacting the server (kept for one minute). Rho reads these servers only when you ask for a pull request there, never automatically.
 - `runs`: Programs the script may start. Rho requires the first one. They run from your home folder with only base environment variables, proxy settings, and CLI config variables.
 - `env`: Environment variable names to pass from your login environment to declared programs, such as `["GITLAB_TOKEN"]`. Every listed variable must be set. Rho shows the names before you enable the script. The script never receives the values directly, and Rho masks any value of 8 characters or more in program output as `[secret NAME]`.
 - `run([...], stdin = text)`: Starts a declared program, passes `text` on standard input, and returns `code`, `out`, and `err`. Omit `stdin` for empty input. Prefer `stdin` for user-written text such as comments, since command-line arguments can be visible to other processes on the machine.
 - `json.decode`, `json.encode`, and `quote(text)`: Parse or format JSON, and escape one URL path part.
 - `signed_out(message)`, `not_found(message)`, and `failed(message)`: End the call and show `message` to the user.
-- Limits: 60 seconds per call and 8 MiB of output per program, the same as adapters.
+- Limits: 60 seconds per call and 8 MiB of output per program. Rho runs up to 8 calls at once. Nobody is there to answer, so programs must never prompt for input.
 - `extension()` values must be written as literals, because Rho reads them without running the file.
 
-Check a script before turning it on:
+Check a script before turning it on. For a link that isn't on the host itself, name the host with `--host`:
 
 ```sh
-rho forge check https://bitbucket.org/team/app/pull-requests/12 -- ./bitbucket.star
+rho forge check https://bitbucket.org/team/app/pull-requests/12 ./bitbucket.star
 ```
 
 This needs no approval, runs the script's programs for real, and never calls `act`.
 
-The built-in scripts for Codeberg, Gitea and GitCafe are good starting points ([on GitHub](https://github.com/matthewyjiang/rho/tree/main/crates/rho/internal/rho-pull-requests/scripts)). For your own Gitea or Forgejo server, copy `gitea.star` and change the host.
+The built-in scripts for Codeberg, Gitea and GitCafe are good starting points ([on GitHub](https://github.com/matthewyjiang/rho/tree/main/crates/rho/internal/rho-pull-requests/scripts)).
+
+### Ask a program
+
+If you already have a program that speaks this format (such as an adapter from Rho 3), keep it and wrap it in a short script:
+
+```python
+extension(
+    name = "My host",
+    version = "0.1.0",
+    api = "experimental-1",
+    description = "Show pull requests from git.example.com",
+    runs = ["rho-forge-gitea"],
+    env = ["GITEA_TOKEN"],
+    git_hosts = {
+        # What `describe` prints, without `protocol` and `verbs`.
+        "git.example.com": {"name": "Gitea", "actions": ["comment", "merge"]},
+    },
+)
+
+def ask_program(verb, ask):
+    answer = run(["rho-forge-gitea", "--url", "https://git.example.com", verb], stdin = json.encode(ask))
+    said = json.decode(answer.out) if answer.out.startswith("{") else None
+    if said and "error" in said:
+        why = said["error"]
+        {"signed_out": signed_out, "not_found": not_found}.get(why["kind"], failed)(why["message"])
+    if answer.code != 0:
+        failed(answer.err.strip().split("\n")[-1] or "The program exited with %d." % answer.code)
+    return said
+
+def branch(ask): return ask_program("branch", ask)
+def summary(ask): return ask_program("summary", ask)
+
+# Only what your program has:
+def detail(ask): return ask_program("detail", ask)
+def act(ask): return ask_program("act", ask)
+```
 
 ## Verbs
 
-| Verb | Reads | Prints | Required |
+| Verb | Reads | Returns | Required |
 | --- | --- | --- | --- |
-| `describe` | `host` | What the adapter can do | Yes |
 | `branch` | `host`, `repo`, `branch`, `head_oid` | A summary, or `null` | Yes |
 | `summary` | `host`, `repo`, `number` | A summary | Yes |
-| `detail` | `host`, `repo`, `number` | A summary with more fields | If `verbs` lists it |
-| `diff` | `host`, `repo`, `number` | What the pull request changes | If `verbs` lists it |
-| `status` | `host` | The accounts it is signed in with | If `verbs` lists it |
-| `resolve` | `host`, `reference` | The pull request a link or id names, or `null` | If `verbs` lists it |
+| `detail` | `host`, `repo`, `number` | A summary with more fields | No |
+| `diff` | `host`, `repo`, `number` | What the pull request changes | No |
+| `status` | `host` | The accounts it is signed in with | No |
+| `resolve` | `host`, `reference` | The pull request a link or id names, or `null` | No |
 | `act` | `host`, `repo`, `number`, `action` | `{}` | If `actions` lists anything |
 
 `repo` is `{"owner": "group/subgroup", "name": "app"}`. The owner is everything before the repository's name, so it may contain `/`.
@@ -123,16 +133,15 @@ Rules for every answer:
 
 ### `describe`
 
-```json
-{
-  "protocol": 1,
-  "name": "Gitea",
-  "verbs": ["detail", "status"],
-  "actions": ["comment", "ready", "draft", "merge"]
+What a script can do stands under the host in `git_hosts`, where Rho reads it without running the file:
+
+```python
+git_hosts = {
+    "git.example.com": {"name": "Gitea", "actions": ["comment", "ready", "draft", "merge"]},
 }
 ```
 
-`protocol` and `name` are required. `protocol` is `1`, the version of this format. An adapter may also offer [custom actions](#custom-actions) in `custom_actions`, and the menus they show in in `groups`. `"lookup": "commit"` says that `branch` can find a pull request by its commit too ([by commit](#by-commit)).
+`name` is required. A script may also offer [custom actions](#custom-actions) in `custom_actions`, and the menus they show in in `groups`. `"lookup": "commit"` says that `branch` can find a pull request by its commit too ([by commit](#by-commit)). `page` is the path of a pull request's page.
 
 ### `branch`
 
@@ -152,7 +161,7 @@ The summary's `repo` is the one the pull request is in. That may be another repo
 
 #### By commit
 
-On some forges a review comes from commits rather than from a branch: a change is pushed for review from a detached head, or from commits on the default branch, or from a local branch the forge never sees. An adapter for such a forge gives `"lookup": "commit"` in `describe`. rho runs `describe` before its first `branch` request, so even the first one after the daemon starts has the commit. It then sends `head_oid`, the commit the checkout's head is at, whole, in every `branch` request, and also asks `branch`:
+On some forges a review comes from commits rather than from a branch: a change is pushed for review from a detached head, or from commits on the default branch, or from a local branch the forge never sees. A script for such a forge gives `"lookup": "commit"` in `git_hosts`. Rho then sends `head_oid`, the commit the checkout's head is at, whole, in every `branch` request, and also asks `branch`:
 
 - for a detached head, with `branch` left out, unless `origin`'s default branch has the commit;
 - for the default branch, when it has a commit that `origin`'s doesn't. At `origin`'s commit, rho asks nothing.
@@ -169,7 +178,7 @@ Print the summary of the pull request whose head is that commit, or that the com
 
 After another local commit, the forge may not know the new head yet. While that lookup finds nothing, rho keeps showing the pull request it found for the nearest of the up to 64 commits below the head that `origin`'s default branch doesn't have. Once the head no longer builds on that commit, as after a rebase, it shows what the head's own lookup finds.
 
-An adapter without `lookup`, or with `"lookup": "branch"`, gets `branch` requests as before: always with `branch`, never with `head_oid`. rho never looks a commit up on github.com.
+A script without `lookup`, or with `"lookup": "branch"`, gets `branch` requests as before: always with `branch`, never with `head_oid`. rho never looks a commit up on github.com.
 
 ### `summary`
 
@@ -232,7 +241,7 @@ It prints:
 | `checks_total` | How many checks it has, when `checks` leaves some out. |
 | `posts`, `older_posts` | Its newest comments and reviews, oldest first, and how many older ones you left out. |
 | `threads`, `older_threads` | Its newest threads on the code, oldest first, and how many older ones you left out. |
-| `viewer` | The login the adapter is signed in as. rho doesn't report that account's own posts as news. |
+| `viewer` | The login the script is signed in as. rho doesn't report that account's own posts as news. |
 | `merged_by`, `merge_commit` | Who merged it, and the commit it merged as. |
 | `custom_actions`, `scheduled` | Which [custom actions](#custom-actions) the account can't do now, and what the forge will do on its own. |
 
@@ -336,7 +345,7 @@ What some forges give:
 }
 ```
 
-`accounts` is required, and empty when the adapter is signed out. An account may have `active`, which is `false` for one the adapter isn't using, and `error`, which says why it doesn't work.
+`accounts` is required, and empty when the script is signed out. An account may have `active`, which is `false` for one the script isn't using, and `error`, which says why it doesn't work.
 
 ### `act`
 
@@ -359,13 +368,13 @@ What some forges give:
 | `merge` | Merge it with `method`, only at `head_oid`. |
 | `custom` | Do the [custom action](#custom-actions) `id`, only at `head_oid` when it is `pinned`. |
 
-Print `{}` once the forge has taken the action. That includes a merge the forge put in a queue. The pull request stays `open` until it merges. An answer with an `error` counts as a failure even if the adapter exits 0.
+Print `{}` once the forge has taken the action. That includes a merge the forge put in a queue. The pull request stays `open` until it merges.
 
 ## Merging
 
 rho merges only the commit the person saw:
 
-1. An adapter that lists `merge` gives `head_oid` for every pull request that is `open` or `draft`, and one with a `pinned` custom action for every one in a state it offers that action for. rho reports an error when it is missing. An adapter that lists `merge` also answers `detail`, whose `merge_methods` are the methods rho offers.
+1. A script that lists `merge` gives `head_oid` for every pull request that is `open` or `draft`, and one with a `pinned` custom action for every one in a state it offers that action for. rho reports an error when it is missing. A script that lists `merge` also answers `detail`, whose `merge_methods` are the methods rho offers.
 2. Just before a merge, rho reads the summary again and refuses if `head_oid` has changed.
 3. rho runs `act`:
 
@@ -386,7 +395,7 @@ Pass `head_oid` to the forge, so that it refuses a commit pushed after rho looke
 
 ## Pull requests across repositories
 
-Some forges have one review for a change to several repositories. An adapter for one lists the repositories in each summary of such a review:
+Some forges have one review for a change to several repositories. A script for one lists the repositories in each summary of such a review:
 
 ```json
 {
@@ -403,7 +412,7 @@ Some forges have one review for a change to several repositories. An adapter for
 }
 ```
 
-- **`repos`.** Each repository the pull request changes, each once, with `head_oid`, its head there. It may hold `repo`. Each `head_oid` is required when `head_oid` is: when the adapter can [merge](#merging) or offers a `pinned` action.
+- **`repos`.** Each repository the pull request changes, each once, with `head_oid`, its head there. It may hold `repo`. Each `head_oid` is required when `head_oid` is: when the script can [merge](#merging) or offers a `pinned` action.
 - **Its head.** `head_oid` stays the head in `repo`, and clients show it as the pull request's head. They also get `repos`, so they show every repository it changes. rho reads the detail again when any repository's head moves, and refuses a merge or a pinned action that the person saw before that push.
 - **`act`.** A merge, or a pinned custom action, sends the summary's own `head_oid`, which the person saw, and `repos`, each with the head the person saw there. Pass each to the forge as you would `head_oid`.
 
@@ -434,16 +443,14 @@ rho reads a pull request's URL in its own forms on the forge's host ([below](#wh
 
 ```json
 {
-  "protocol": 1,
   "name": "Review",
-  "verbs": ["detail", "resolve"],
   "link_hosts": ["review.example.com", "*.review.example.com"],
   "reference_pattern": "PR-[0-9]+"
 }
 ```
 
-- `link_hosts` are the hosts of its links, in lowercase, with no scheme, port or path. `*.review.example.com` is each subdomain of `review.example.com`, not that host itself. Links on hosts handled by another forge (github.com, gitlab.com, an enabled extension's host, or a host configured in `[forges]`) always belong to that forge and are never sent to another adapter.
-- `reference_pattern` is a regular expression, of up to 512 characters, in the syntax of Rust's `regex` crate. rho matches it against the whole reference, trimmed, as if it began with `^` and ended with `$`, and refuses a `describe` whose pattern doesn't compile by itself or is too large.
+- `link_hosts` are the hosts of its links, in lowercase, with no scheme, port or path. `*.review.example.com` is each subdomain of `review.example.com`, not that host itself. Links on hosts handled by another forge (github.com, gitlab.com, an enabled extension's host) always belong to that forge and are never sent to another script.
+- `reference_pattern` is a regular expression, of up to 512 characters, in the syntax of Rust's `regex` crate. rho matches it against the whole reference, trimmed, as if it began with `^` and ended with `$`, and refuses a script whose pattern doesn't compile by itself or is too large.
 
 rho asks `resolve` about each link on one of `link_hosts`, and each text the pattern matches, wherever a pull request is named: by a person, a client, or a session's agent. It reads:
 
@@ -451,21 +458,20 @@ rho asks `resolve` about each link on one of `link_hosts`, and each text the pat
 { "host": "git.example.com", "reference": "https://review.example.com/reviews/PR-123/revisions/1#/details" }
 ```
 
-`host` is the host of the entry, and `reference` the text as given, trimmed, with a URL's query and fragment. Read it as data: anyone may have written it, and rho sends one of up to 2048 characters. Print the pull request it names, or `null` when it names none of yours:
+`host` is the one in `git_hosts`, and `reference` the text as given, trimmed, with a URL's query and fragment. Read it as data: anyone may have written it, and rho sends one of up to 2048 characters. Print the pull request it names, or `null` when it names none of yours:
 
 ```json
 { "repo": { "owner": "team", "name": "app" }, "number": 123 }
 ```
 
-The pull request is then on the entry's host, and the other verbs read it by that `repo` and `number`. A reference an adapter claims is never read as GitHub's or another forge's: when `resolve` answers `null` or fails, rho says so. While `describe` fails, what it last answered still holds. If it hasn't answered since the daemon started or its entry changed, rho can't tell what the adapter claims, so it refuses `#12`, `owner/name#12` and URLs on the entry's host. rho asks a failing adapter again after 30 seconds. When two adapters claim one reference, rho refuses it and names both. Claims come only from the adapters in your own `config.toml`, never from a repository.
+The pull request is then on that host, and the other verbs read it by that `repo` and `number`. A reference a script claims is never read as GitHub's or another forge's: when `resolve` answers `null` or fails, rho says so. When two scripts claim one reference, rho refuses it and names both. Claims come only from extensions you turned on, never from a repository.
 
 ## Custom actions
 
-A forge may do more than rho's own actions: merge once the pipeline succeeds, merge without the approvals it requires, or publish once its checks pass. rho knows none of these. The adapter names each in `describe`, rho shows it to clients as the adapter gave it, and sends its `id` back to `act`.
+A forge may do more than rho's own actions: merge once the pipeline succeeds, merge without the approvals it requires, or publish once its checks pass. rho knows none of these. The script names each in `describe`, rho shows it to clients as the script gave it, and sends its `id` back to `act`.
 
 ```json
 {
-  "protocol": 1,
   "name": "GitLab",
   "verbs": ["detail"],
   "actions": ["comment", "merge"],
@@ -515,11 +521,11 @@ A forge may do more than rho's own actions: merge once the pipeline succeeds, me
 
 Only a person can. rho offers custom actions to a person's client, which does one when they press it, through `rho/forge/act`. They are not tools of a session's model, and an agent's connection or a linked machine is refused that call. A pull request's comments and titles are text anyone may write, and a model that reads them must not be talked into an action the forge defines, such as a merge that skips its approvals.
 
-The actions come from the adapter in your own `config.toml`, never from a repository. rho asks `act` only for an `id` that `describe` offers, checks the head of a `pinned` one as it does for a merge, and clients ask before a `destructive` one.
+The actions come from an extension you turned on, never from a repository. rho asks `act` only for an `id` that `describe` offers, checks the head of a `pinned` one as it does for a merge, and clients ask before a `destructive` one.
 
 ### Groups
 
-A group is a menu, such as a split button. Each in `groups` has an `id`, spelled as an action's, a `label` and an `order` among the groups and the actions on their own. An action naming a group that `groups` doesn't list shows on its own. rho leaves out a group whose actions are all unavailable, with those actions. It keeps those in `merge`, with each `reason`, while the adapter can merge the pull request, because the merge control shows anyway: when the adapter lists `merge` and `detail`, and the pull request is `open` or `draft`.
+A group is a menu, such as a split button. Each in `groups` has an `id`, spelled as an action's, a `label` and an `order` among the groups and the actions on their own. An action naming a group that `groups` doesn't list shows on its own. rho leaves out a group whose actions are all unavailable, with those actions. It keeps those in `merge`, with each `reason`, while the script can merge the pull request, because the merge control shows anyway: when the script lists `merge` and `detail`, and the pull request is `open` or `draft`.
 
 The group `merge` is the merge control: its actions show in one menu with the methods of `merge_methods`. It needs no entry in `groups`, and an entry names its button. rho's own methods are at `order` 0, so they come first unless an action's `order` is below 0. In the example, the Merge menu holds the repository's merge methods, then "Merge when the pipeline succeeds" and "Merge without approvals".
 
@@ -565,110 +571,23 @@ An action `detail` leaves out is available. An entry has `id` and `available`, b
 
 ## Errors
 
-An adapter that can't answer exits nonzero and prints:
+A script that can't answer calls one of these, which ends the call:
 
-```json
-{ "error": { "kind": "signed_out", "message": "Set GITEA_TOKEN to a Gitea access token." } }
-```
-
-| `kind` | When |
+| Call | When |
 | --- | --- |
-| `signed_out` | There is no sign-in for the host, or the forge refused it. |
-| `not_found` | There is no such repository or pull request, or the account can't see it. |
-| `failed` | Anything else. |
+| `signed_out(message)` | There is no sign-in for the host, or the forge refused it. |
+| `not_found(message)` | There is no such repository or pull request, or the account can't see it. |
+| `failed(message)` | Anything else. |
 
-The person sees `message`, so say what to do about it, and never put a token in it. If stdout isn't JSON, rho reports `failed` with the last line of stderr that isn't empty. For a Python traceback, that is the error itself.
-
-## The smallest useful adapter
-
-This Python program answers the three required verbs for a Gitea or Forgejo server. It takes the server's address as `--url`:
-
-```python
-#!/usr/bin/env python3
-import json, os, sys, urllib.error, urllib.parse, urllib.request
-
-request = json.load(sys.stdin)
-server = sys.argv[sys.argv.index("--url") + 1].rstrip("/")
-
-
-def fail(kind, message):
-    print(json.dumps({"error": {"kind": kind, "message": message}}))
-    sys.exit(1)
-
-
-def get(path):
-    call = urllib.request.Request(f"{server}/api/v1/{path}")
-    if token := os.environ.get("GITEA_TOKEN"):
-        call.add_header("Authorization", f"token {token}")
-    try:
-        with urllib.request.urlopen(call, timeout=30) as answer:
-            return json.load(answer)
-    except urllib.error.HTTPError as error:
-        kind = {401: "signed_out", 404: "not_found"}.get(error.code, "failed")
-        fail(kind, f"Gitea answered {error.code} {error.reason}.")
-    except OSError as error:
-        fail("failed", f"Could not reach {server}: {error}")
-    except ValueError:
-        fail("failed", f"{server} did not answer with JSON.")
-
-
-def summary(pull):
-    if pull["merged"]:
-        state = "merged"
-    elif pull["state"] == "closed":
-        state = "closed"
-    else:
-        state = "draft" if pull["draft"] else "open"
-    return {
-        "repo": request["repo"],
-        "number": pull["number"],
-        "title": pull["title"],
-        "url": pull["html_url"],
-        "state": state,
-        "head_oid": pull["head"]["sha"],
-        "updated_at": pull["updated_at"],
-        "opened_at": pull["created_at"],
-        "merged_at": pull["merged_at"],
-    }
-
-
-def pulls():
-    repo = request["repo"]
-    owner, name = (urllib.parse.quote(repo[key], safe="") for key in ("owner", "name"))
-    return f"repos/{owner}/{name}/pulls"
-
-
-match sys.argv[-1]:
-    case "describe":
-        answer = {"protocol": 1, "name": "Gitea"}
-    case "summary":
-        answer = summary(get(f"{pulls()}/{request['number']}"))
-    case "branch":
-        # Looks at the 50 pull requests that changed last, in this repository
-        # only: a fork's pull request in its parent repository is not found.
-        found = [
-            pull
-            for pull in get(f"{pulls()}?state=all&sort=recentupdate&limit=50")
-            if pull["head"]["label"] == request["branch"]
-            and pull["head"]["repo_id"] == pull["base"]["repo_id"]
-        ]
-        found.sort(key=lambda pull: (pull["state"] == "open", pull["number"]), reverse=True)
-        answer = summary(found[0]) if found else None
-    case verb:
-        fail("failed", f"This adapter has no {verb}.")
-
-print(json.dumps(answer))
-```
-
-With only these verbs rho shows the pull request's title, state and link, and can tell a session when it merges or closes. Add `detail` to show its description, checks and conversation, then `act`.
+The person sees `message`, so say what to do about it, and never put a token in it.
 
 ## What rho does with it
 
-- **Links.** On a host with an adapter, rho takes a pull request's URL when it ends in `/pull/12`, `/pulls/12`, `/merge_requests/12` or `/pull-requests/12`, or has a tab after that. In a workspace whose `origin` is there, `#12` and `owner/name#12` work too.
-- **rho's own URL.** For a pull request named by `#12`, `owner/name#12`, an id, or a link that `resolve` reads and that has a query or fragment, rho makes up a URL, `https://git.example.com/owner/name#12`, until it has read the one your adapter gives. In the owner and the name it percent-encodes all but ASCII letters, digits, `-`, `.`, `_`, `~` and the owner's `/`. That URL names the pull request in any session on the machine while one of them has it linked. Otherwise rho reads it as any other URL, and it is refused or, when `resolve` answers `null`, not found: it may as well be line 12 of a file.
+- **Links.** On a host with a script, rho takes a pull request's URL when it ends in `/pull/12`, `/pulls/12`, `/merge_requests/12` or `/pull-requests/12`, or has a tab after that. In a workspace whose `origin` is there, `#12` and `owner/name#12` work too.
+- **rho's own URL.** For a pull request named by `#12`, `owner/name#12`, an id, or a link that `resolve` reads and that has a query or fragment, rho makes up a URL, `https://git.example.com/owner/name#12`, until it has read the one your script gives. In the owner and the name it percent-encodes all but ASCII letters, digits, `-`, `.`, `_`, `~` and the owner's `/`. That URL names the pull request in any session on the machine while one of them has it linked. Otherwise rho reads it as any other URL, and it is refused or, when `resolve` answers `null`, not found: it may as well be line 12 of a file.
 - **Branches.** rho asks `branch` for the branch a session has checked out, unless git says it is the default branch of `origin`. With `"lookup": "commit"` it also asks for a detached head and the default branch ([by commit](#by-commit)).
 - **Checks.** Without `rollup` and `checks`, rho says that the checks are unknown. With `rollup` alone it shows one check for them all, and with a `rollup` of `failing` and no failed check it adds one. While `checks_total` is more than `checks` lists, or `rollup` is `pending`, rho never tells a session that they all passed.
-- **How often.** rho reads a watched pull request's summary every minute, one on screen every 30 seconds, and one in a list every 5 minutes, every minute while `mergeable` is `undetermined`, or every hour once it has merged. One that is neither watched nor on screen, and whose `updated_at` was a day old at the last read, is read every hour, and at once when a client opens its session. It reads the detail when the summary has changed, while checks run, and otherwise every 10 minutes. Give `updated_at`, or a new comment may take those 10 minutes to show
+- **How often.** rho reads a watched pull request's summary every minute, one on screen every 30 seconds, and one in a list every 5 minutes, every minute while `mergeable` is `undetermined`, or every hour once it has merged. It reads the detail when the summary has changed, while checks run, and otherwise every 10 minutes. Give `updated_at`, or a new comment may take those 10 minutes to show
 - **When the forge is down.** A call that takes 5 seconds or more and then fails may mean that the forge is down, unless its answer was `not_found`, `signed_out` or JSON that breaks the format. Once every running call has failed that way, rho tries one call for each of up to 8 other repositories. If those fail that way too, or there are none, the rest of that read fails without a call, until the next read. Give your requests a timeout: giving up takes one or two times that long, and without one up to 2 minutes.
 
 ### Addresses rho misreads
@@ -680,43 +599,18 @@ Without `resolve`, rho takes everything between the host and the repository's na
 | A forge served under a path: `https://git.example.com/git/team/app/pulls/12` | `git/team` | `team` |
 | Bitbucket Data Center: `https://git.example.com/projects/TEAM/repos/app/pull-requests/12` | `projects/TEAM/repos` | `TEAM` |
 
-rho then asks your adapter for a repository that normally doesn't exist. rho still links the pull request, and clients get your adapter's error for it, not its state. `watch_pull_request` refuses with that error.
+rho then asks your script for a repository that normally doesn't exist. rho still links the pull request, and clients get your script's error for it, not its state. `watch_pull_request` refuses with that error.
 
 To have them read right, list the forge's own host in `link_hosts` and answer [`resolve`](#links-and-references). Otherwise, name the pull request as `team/app#12`, in a workspace whose `origin` is on that host. This works in both cases. Unlink the misread one if it was linked: it never reads as merged, so it keeps rho from marking the session done.
 
-An HTTPS `origin` with such a path, such as `https://git.example.com/git/team/app.git` or Bitbucket's `https://git.example.com/scm/team/app.git`, is misread the same way. `#12` alone then fails too, and `branch` gets the wrong owner. An `origin` without the path, as SSH ones usually are, is read correctly. Your adapter can also drop the path from the owner `branch` gives it, and answer with the right `repo`: rho uses that one for this pull request from then on.
+An HTTPS `origin` with such a path, such as `https://git.example.com/git/team/app.git` or Bitbucket's `https://git.example.com/scm/team/app.git`, is misread the same way. `#12` alone then fails too, and `branch` gets the wrong owner. An `origin` without the path, as SSH ones usually are, is read correctly. Your script can also drop the path from the owner `branch` gives it, and answer with the right `repo`: rho uses that one for this pull request from then on.
 
-## Checking an adapter
+## Checking a script
 
-`rho forge check` runs an adapter as the daemon would, against a pull request you give:
-
-```bash
-rho forge check https://git.example.com/team/app/pulls/12 -- rho-forge-gitea --url https://git.example.com
-```
-
-It runs `describe`, then each verb that `describe` lists, `resolve` only when the adapter claims what you give. With `"lookup": "commit"` it also asks `branch`, with no `branch`, about a commit no repository has, which must find nothing, and about the pull request's `head_oid`, which should find it. When the adapter claims what you give, the check reads the pull request through `resolve`, as the daemon does. For a link on another host, or an id, name the entry's host: `rho forge check --host git.example.com PR-123 -- <command>`. It names every field that doesn't match the format, warns about fields rho doesn't know, which are often typos, and checks the rules that span answers. It never runs `act`, which would change the pull request. It exits 1 when anything is wrong.
-
-It gives the adapter the variables that `env_from_env` names under the host in `config.toml`. Before you have an entry, name them with `--env GITEA_TOKEN`, or `--env GITEA_TOKEN=WORK_TOKEN` to read another one.
-
-Any JSON Schema validator that knows draft 2020-12 can check an adapter. The schema has a definition for what each verb reads and prints, such as `summary_input` and `summary_output`, and one for an error, `failure`. The file as a whole accepts anything, so point a small schema at the definition you want:
+`rho forge check` runs a script as the daemon would, against a pull request you give, whether or not the script is turned on:
 
 ```bash
-echo '{ "$ref": "forge-adapter.json#/$defs/summary_output" }' > summary.json
-echo '{"host": "gitea.com", "repo": {"owner": "gitea", "name": "tea"}, "number": 1}' \
-  | rho-forge-gitea --url https://gitea.com summary > answer.json
-check-jsonschema --schemafile summary.json answer.json
+rho forge check https://git.example.com/team/app/pulls/12 ./my-host.star
 ```
 
-A schema can't check the rules that span two answers: `head_oid` when the adapter can merge, and a `repo` and `number` that match the request.
-
-## What was tried
-
-One adapter was tried with rho, on Gitea 28.5.0. It answered every verb, and rho showed, commented on, drafted, readied and squash-merged its pull requests. Gitea refused a merge when a commit was pushed after rho looked. The small program above was tried there too.
-
-Nothing else was tried:
-
-- No adapter was written for GitLab, Bitbucket or Forgejo. What this page says about them comes from their documentation.
-- On Gitea, these were not tried: merging with `merge` or `rebase`, a merge that has conflicts or that branch protection holds back, a scheduled merge, resolved and outdated threads, and a server behind HTTPS.
-- [Custom actions](#custom-actions) were tried only with the test adapters in rho's own tests, not on a forge.
-- [`diff`](#diff) was tried only with the test adapters in rho's own tests. The calls its table names were read once each on gitlab.com, codeberg.org and bitbucket.org.
-- [Lookups by commit](#by-commit) were tried only with the test adapters in rho's own tests, not on a forge.
+It runs each function the script has, `resolve` only when the script claims what you give. With `"lookup": "commit"` it also asks `branch`, with no `branch`, about a commit no repository has, which must find nothing, and about the pull request's `head_oid`, which should find it. For a link on another host, or an id, name the host: `rho forge check --host git.example.com PR-123 ./my-host.star`. It names every field that doesn't match the format, warns about fields rho doesn't know, which are often typos, and checks the rules that span answers. It never runs `act`, which would change the pull request. It exits 1 when anything is wrong.

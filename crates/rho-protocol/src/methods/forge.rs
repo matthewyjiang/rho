@@ -184,10 +184,9 @@ pub enum ForgeKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         found_by: Option<GhFoundBy>,
     },
-    /// A program connecting another forge, built in or configured by the user.
+    /// A program connecting another forge, which an extension runs.
     Adapter {
-        /// The program, or its name as the config gives it when it was not
-        /// found; never its arguments.
+        /// The program, or its name when it was not found.
         program: HostPath,
     },
     /// A kind a newer daemon names that this crate does not know.
@@ -203,12 +202,10 @@ pub enum ForgeKind {
 pub enum ForgeSource {
     /// Rho serves this host without configuration.
     BuiltIn,
-    /// Its entry in `[forges]` of `config.toml`
-    /// ([`super::ConfigTable::Forges`]).
-    Config,
     /// An extension the user turned on connects it.
     Extension,
-    /// It has no entry, and `gh` holds a sign-in for it.
+    /// No extension names it, and a program Rho reads pull requests with is
+    /// signed in to it.
     SignedIn,
     /// A source a newer daemon names that this crate does not know.
     #[serde(other)]
