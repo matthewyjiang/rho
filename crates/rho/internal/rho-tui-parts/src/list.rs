@@ -2,7 +2,12 @@
 //! items at paint time. A detail can expand below one item without reindexing.
 use std::ops::Range;
 
-use ratatui::{layout::Rect, text::Line, widgets::Paragraph, Frame};
+use ratatui::{
+    layout::{Position, Rect},
+    text::Line,
+    widgets::Paragraph,
+    Frame,
+};
 
 use crate::{Action, Hits, RowFill};
 
@@ -106,15 +111,46 @@ pub struct Viewport {
     pub selected_visible: bool,
 }
 
+/// What to paint of one item of a [`List`].
+pub struct Item<'a> {
+    /// For the row above the item.
+    pub heading: Option<Line<'a>>,
+    pub lines: Vec<Line<'a>>,
+    /// Its fill while it is selected.
+    pub selected: Option<RowFill>,
+    /// The pointer, and the fill of the item under it.
+    pub hover: Option<(Position, RowFill)>,
+}
+
 impl Viewport {
-    pub fn contains(&self, start: usize, count: usize, point: ratatui::layout::Position) -> bool {
+    /// Paints `item`, whose own rows begin at `start`.
+    pub fn item<T: Action>(
+        &self,
+        frame: &mut Frame<'_>,
+        start: usize,
+        item: Item<'_>,
+        target: Option<(&mut Hits<T>, T)>,
+    ) {
+        if let Some(heading) = item.heading {
+            let fill = RowFill::default();
+            self.paint::<T>(frame, start - 1, vec![heading], fill, /*target*/ None);
+        }
+        let hover = item
+            .hover
+            .filter(|(at, _)| self.contains(start, item.lines.len(), *at))
+            .map(|(_, fill)| fill);
+        let fill = item.selected.or(hover).unwrap_or_default();
+        self.paint(frame, start, item.lines, fill, target);
+    }
+
+    fn contains(&self, start: usize, count: usize, point: Position) -> bool {
         self.area.contains(point)
             && (start..start + count)
                 .contains(&(self.visible.start + usize::from(point.y - self.area.y)))
     }
 
     /// Paint the visible slice and register its actual cells, not the unclipped row.
-    pub fn paint<T: Action>(
+    fn paint<T: Action>(
         &self,
         frame: &mut Frame<'_>,
         start: usize,
@@ -149,5 +185,10 @@ impl Viewport {
 impl List {
     pub fn start(&self, index: usize) -> usize {
         self.items[index].start
+    }
+
+    /// The rows of all items.
+    pub fn height(&self) -> usize {
+        self.height
     }
 }

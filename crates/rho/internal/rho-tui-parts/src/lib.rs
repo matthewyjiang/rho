@@ -66,7 +66,10 @@ impl RowFill {
 }
 
 mod list;
-pub use list::{List, Scroll, Viewport};
+pub use list::{Item, List, Scroll, Viewport};
+
+mod text;
+pub use text::Text;
 
 mod pane;
 pub use pane::Pane;

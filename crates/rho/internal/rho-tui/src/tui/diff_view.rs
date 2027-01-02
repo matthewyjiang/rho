@@ -15,7 +15,7 @@ use ratatui::{
     Frame,
 };
 use rho_protocol::display::DiffRow;
-use rho_tui_parts::{List, Pane, RowFill, Scroll};
+use rho_tui_parts::{Item, List, Pane, Scroll, Text};
 use tokio::task::JoinError;
 
 use super::{
@@ -110,21 +110,14 @@ pub(super) struct DiffView {
     stale: bool,
     selected: usize,
     /// The selected file's. The last one stays while it is read again.
-    patch: Option<Patch>,
+    patch: Option<Result<Vec<DiffRow>, String>>,
+    patch_text: Text,
     patch_stale: bool,
     /// The patch has the whole panel.
     alone: bool,
     files: Scroll,
     /// Where the last frame drew the files.
     files_area: Rect,
-    patch_scroll: Scroll,
-}
-
-struct Patch {
-    rows: Result<Vec<DiffRow>, String>,
-    lines: Vec<Line<'static>>,
-    /// The width and the theme of `lines`.
-    drawn: Option<(usize, String)>,
 }
 
 /// What one task reads.
@@ -158,11 +151,11 @@ impl DiffView {
             stale: true,
             selected: 0,
             patch: None,
+            patch_text: Text::default(),
             patch_stale: false,
             alone: false,
             files: Scroll::default(),
             files_area: Rect::default(),
-            patch_scroll: Scroll::default(),
         }
     }
 
@@ -189,7 +182,7 @@ impl DiffView {
     fn forget_patch(&mut self) {
         self.patch = None;
         self.patch_stale = true;
-        self.patch_scroll = Scroll::default();
+        self.patch_text = Text::default();
         self.alone = false;
     }
 
@@ -228,11 +221,8 @@ impl DiffView {
                     .selected_file()
                     .is_some_and(|now| now.id() == file.id())
                 {
-                    self.patch = Some(Patch {
-                        rows: rows.map_err(|error| error.to_string()),
-                        lines: Vec::new(),
-                        drawn: None,
-                    });
+                    self.patch = Some(rows.map_err(|error| error.to_string()));
+                    self.patch_text.changed();
                 }
             }
         }
@@ -242,7 +232,7 @@ impl DiffView {
         let Some(Ok(WorktreeStatus { files, .. })) = &self.changes else {
             return;
         };
-        let (list, _) = measured(files);
+        let list = measured(files);
         let viewport = list.viewport(area, &mut self.files, Some(self.selected), /*extra*/ 0);
         let width = usize::from(area.width);
         let count_width = |count: fn((u64, u64)) -> u64| {
@@ -251,68 +241,49 @@ impl DiffView {
         };
         let widths = (count_width(|stats| stats.0), count_width(|stats| stats.1));
         for at in viewport.items.clone() {
-            let start = list.start(at);
-            if starts_section(files, at) {
+            let heading = starts_section(files, at).then(|| {
                 let label = match files[at].section {
                     DiffSection::Staged => " Staged",
                     DiffSection::Unstaged => " Unstaged",
                     DiffSection::Untracked => " Untracked",
                 };
-                viewport.paint::<Click<Self>>(
-                    frame,
-                    start - 1,
-                    vec![Line::styled(label, Theme::dim())],
-                    RowFill::default(),
-                    /*target*/ None,
-                );
-            }
-            let hovered = paint
-                .pointer
-                .is_some_and(|point| viewport.contains(start, /*count*/ 1, point));
-            let fill = match at == self.selected {
-                true if paint.focused => Theme::list_selection(),
+                Line::styled(label, Theme::dim())
+            });
+            let item = Item {
+                heading,
+                lines: vec![file_line(&files[at], widths, width)],
                 // Without the keyboard too, as its patch is the one below.
-                true => Theme::list_hover(),
-                false if hovered => Theme::list_hover(),
-                false => RowFill::default(),
+                selected: (at == self.selected).then(|| match paint.focused {
+                    true => Theme::list_selection(),
+                    false => Theme::list_hover(),
+                }),
+                hover: paint.pointer.map(|at| (at, Theme::list_hover())),
             };
             let click = Click {
                 row: Some(at),
                 action: Do::Open,
             };
-            let line = file_line(&files[at], widths, width);
             let target = Some((&mut *paint.clicks, click));
-            viewport.paint(frame, start, vec![line], fill, target);
+            viewport.item(frame, list.start(at), item, target);
         }
     }
 
     fn draw_patch(&mut self, frame: &mut Frame<'_>, pane: &Pane) {
-        let width = usize::from(pane.body.width);
-        let Some(Ok(status)) = &self.changes else {
-            return;
-        };
-        let (Some(file), Some(patch)) = (status.files.get(self.selected), &mut self.patch) else {
+        let path = self.selected_file().map(|file| file.path.clone());
+        let (Some(path), Some(patch)) = (path, &self.patch) else {
             return pane.empty(frame, Line::styled(" Loading…", Theme::dim()));
         };
-        let drawn = Some((width, Theme::active_id()));
-        if patch.drawn != drawn {
-            patch.lines = match &patch.rows {
-                Ok(rows) if rows.is_empty() => {
-                    vec![Line::styled(" No text changes", Theme::dim())]
-                }
-                Ok(rows) => patch_lines(&file.path, rows, width),
-                Err(error) => {
-                    let text = format!("could not read patch: {error}");
-                    indented_wrapped_lines(&text, /*indent*/ 1, width, Theme::error())
-                }
-            };
-            patch.drawn = drawn;
-        }
-        let height = usize::from(pane.body.height);
-        let visible = self
-            .patch_scroll
-            .visible(patch.lines.len(), height, /*reveal*/ None);
-        pane.lines(frame, &patch.lines[visible]);
+        let wrap = |width| match patch {
+            Ok(rows) if rows.is_empty() => vec![Line::styled(" No text changes", Theme::dim())],
+            Ok(rows) => patch_lines(&path, rows, width),
+            Err(error) => {
+                let text = format!("could not read patch: {error}");
+                indented_wrapped_lines(&text, /*indent*/ 1, width, Theme::error())
+            }
+        };
+        let width = usize::from(pane.body.width);
+        self.patch_text.wrap(width, Theme::generation(), wrap);
+        self.patch_text.draw(frame, pane, /*reveal*/ None);
     }
 }
 
@@ -321,7 +292,7 @@ impl View for DiffView {
         if !self.alone && self.files_area.contains(at) {
             &mut self.files
         } else {
-            &mut self.patch_scroll
+            &mut self.patch_text.scroll
         }
     }
 
@@ -353,8 +324,8 @@ impl Panel for DiffView {
             Do::First => self.select_index(0),
             Do::Last => self.select_index(usize::MAX),
             Do::Open => self.alone = true,
-            Do::PageBelow(pages) | Do::Page(pages) => self.patch_scroll.page(pages),
-            Do::Scroll(by) => self.patch_scroll.by(by),
+            Do::PageBelow(pages) | Do::Page(pages) => self.patch_text.scroll.page(pages),
+            Do::Scroll(by) => self.patch_text.scroll.by(by),
             Do::Back => self.alone = false,
         }
         None
@@ -395,7 +366,7 @@ impl Panel for DiffView {
             pane.body = patch;
             return self.draw_patch(frame, pane);
         }
-        let (_, rows) = measured(files);
+        let rows = measured(files).height();
         // Two fifths leave the patch the larger part.
         let most = (pane.body.height * 2 / 5).max(3);
         let [_, list, rule, patch] = Layout::vertical([
@@ -420,11 +391,9 @@ fn starts_section(files: &[ChangedFile], at: usize) -> bool {
     at == 0 || files[at - 1].section != files[at].section
 }
 
-/// The files with a heading over each section and a gap between two, and how
-/// many rows that takes.
-fn measured(files: &[ChangedFile]) -> (List, usize) {
+/// The files with a heading over each section and a gap between two.
+fn measured(files: &[ChangedFile]) -> List {
     let mut list = List::default();
-    let mut rows = 0;
     for at in 0..files.len() {
         let above = match starts_section(files, at) {
             true if at == 0 => 1,
@@ -432,9 +401,8 @@ fn measured(files: &[ChangedFile]) -> (List, usize) {
             false => 0,
         };
         list.measure(above, /*rows*/ 1);
-        rows += above + 1;
     }
-    (list, rows)
+    list
 }
 
 /// `3 files +64 -97`. Git doesn't count the lines of untracked files.

@@ -14,7 +14,7 @@ use ratatui::{
     Frame,
 };
 use rho_sessions::tools::todo::{TodoList, TodoStatus};
-use rho_tui_parts::{Pane, Scroll};
+use rho_tui_parts::{Pane, Scroll, Text};
 use std::{borrow::Cow, sync::LazyLock};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,14 +63,14 @@ pub(super) const KIND: Kind = Kind {
 #[derive(Default)]
 pub(super) struct TodoView {
     list: Option<TodoList>,
-    width: usize,
-    lines: Vec<Line<'static>>,
-    scroll: Scroll,
+    text: Text,
+    /// The task in progress was brought into view.
+    revealed: bool,
 }
 
 impl View for TodoView {
     fn scroll(&mut self, _at: Position) -> &mut Scroll {
-        &mut self.scroll
+        &mut self.text.scroll
     }
 }
 
@@ -88,26 +88,22 @@ impl Panel for TodoView {
 
     fn act(&mut self, action: Offered<Do>) -> Then {
         match action.action() {
-            Do::Scroll(by) => self.scroll.by(by),
-            Do::Page(pages) => self.scroll.page(pages),
+            Do::Scroll(by) => self.text.scroll.by(by),
+            Do::Page(pages) => self.text.scroll.page(pages),
         }
         None
     }
 
     fn draw(&mut self, frame: &mut Frame<'_>, pane: &mut Pane, _paint: Paint<'_, Self>) {
         let width = usize::from(pane.body.width);
-        let height = usize::from(pane.body.height);
-        let mut reveal = None;
-        if width != self.width {
-            let (lines, current) = Self::rows(self.list.as_ref(), width);
-            self.width = width;
-            if self.lines.is_empty() {
-                reveal = current.map(|row| row..row + 1);
-            }
-            self.lines = lines;
-        }
-        let visible = self.scroll.visible(self.lines.len(), height, reveal);
-        pane.lines(frame, &self.lines[visible]);
+        let mut current = None;
+        self.text.wrap(width, Theme::generation(), |width| {
+            let (lines, row) = Self::rows(self.list.as_ref(), width);
+            current = row;
+            lines
+        });
+        let reveal = current.filter(|_| !std::mem::replace(&mut self.revealed, true));
+        self.text.draw(frame, pane, reveal.map(|row| row..row + 1));
     }
 }
 
@@ -172,7 +168,7 @@ impl App {
         self.todo_list = list;
         if let Some(view) = self.window.docked_mut::<TodoView>() {
             view.list.clone_from(&self.todo_list);
-            view.width = 0;
+            view.text.changed();
             return true;
         }
         false

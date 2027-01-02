@@ -5,7 +5,7 @@ use crate::tui::{
 };
 use pretty_assertions::assert_eq;
 use ratatui::{backend::TestBackend, text::Span, Terminal};
-use rho_tui_parts::{List, Scroll};
+use rho_tui_parts::{Item, List, Scroll};
 use std::collections::HashMap;
 
 fn palette(background: Rgb, bright_black: Option<Rgb>) -> TerminalPalette {
@@ -557,13 +557,13 @@ fn text_reads_on_a_filled_row_in_every_theme() {
                     /*selected*/ None,
                     /*extra*/ 0,
                 );
-                viewport.paint::<HostClick>(
-                    frame,
-                    /*start*/ 0,
-                    vec![Line::from_iter(inks.map(|ink| Span::styled("x", ink)))],
-                    fill,
-                    /*target*/ None,
-                );
+                let item = Item {
+                    heading: None,
+                    lines: vec![Line::from_iter(inks.map(|ink| Span::styled("x", ink)))],
+                    selected: Some(fill),
+                    hover: None,
+                };
+                viewport.item::<HostClick>(frame, /*start*/ 0, item, /*target*/ None);
             });
             for (at, cell) in drawn.unwrap().buffer.content().iter().enumerate() {
                 let what = format!("{}, {:?}", theme.id(), inks[at]);
@@ -573,7 +573,7 @@ fn text_reads_on_a_filled_row_in_every_theme() {
                         assert!(contrast >= 4.5, "{what}: {contrast}");
                     }
                     // The terminal's own colors, unknown here.
-                    (ink, ground) => assert_ne!(ink, ground, "{what}"),
+                    (ink, _) => assert_eq!(ink, Color::Reset, "{what}"),
                 }
             }
         }

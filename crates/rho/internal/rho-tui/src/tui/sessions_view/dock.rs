@@ -14,7 +14,7 @@ use ratatui::{
     text::{Line, Span},
     Frame,
 };
-use rho_tui_parts::{Pane, RowFill, Viewport};
+use rho_tui_parts::{Item, Pane, Viewport};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -204,38 +204,30 @@ impl SessionsView {
                 } else {
                     0
                 };
-            if let Some(group) = row.heading {
+            let heading = row.heading.map(|group| {
                 let label = match group {
                     Group::Bots => " Bots",
                     Group::NeedsYou => " Needs you",
                     Group::Working => " Working",
                     Group::Recent => " Recent",
                 };
-                viewport.paint::<Click<Self>>(
-                    frame,
-                    start - 1,
-                    vec![Line::styled(label, Theme::dim())],
-                    RowFill::default(),
-                    None,
-                );
-            }
+                Line::styled(label, Theme::dim())
+            });
             let mut lines = node.dock_item(width, row);
             let selected = selected == Some(at);
             if selected {
                 lines.extend_from_slice(&detail);
             }
-            let style = if focused && selected {
-                Theme::list_selection()
-            } else if pointer.is_some_and(|point| viewport.contains(start, lines.len(), point)) {
-                Theme::list_hover()
-            } else {
-                RowFill::default()
+            let item = Item {
+                heading,
+                lines,
+                selected: (focused && selected).then(Theme::list_selection),
+                hover: pointer.map(|at| (at, Theme::list_hover())),
             };
-            viewport.paint(
+            viewport.item(
                 frame,
                 start,
-                lines,
-                style,
+                item,
                 open.then(|| {
                     let row = Some(node.key.clone());
                     let action = Do::Open;
