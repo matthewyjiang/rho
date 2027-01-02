@@ -15,13 +15,7 @@ use rho_protocol::{
     MeshUnlinkParams, SessionId, SessionListDetailedResponse, SessionListParams,
     SessionObserveParams, TurnId,
 };
-use rmcp::{
-    model::{
-        CallToolRequest, CallToolRequestParams, ClientRequest, RequestMetaObject, ServerResult,
-    },
-    service::PeerRequestOptions,
-};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use super::{
     super::{
@@ -36,7 +30,7 @@ use super::{
 use crate::mcp::{
     bash, call, http_client, rotate, stdio_server,
     webhooks::{add_webhook, receiver},
-    McpClient, Sandbox, BLOCKED, DEADLINE,
+    Sandbox, BLOCKED, DEADLINE,
 };
 use crate::mesh::online;
 
@@ -572,46 +566,11 @@ async fn a_held_agent_steers_only_a_linked_machine_whose_rho_checks_the_mode() {
     );
 }
 
-/// What `client`'s call of `tool` with `arguments` answered, marked as a
-/// hub marks a call it forwards (`rho/forwarded`): its text, and whether it
-/// is an error.
-async fn forwarded(client: &McpClient, tool: &str, arguments: Value) -> (String, Option<bool>) {
-    let Value::Object(arguments) = arguments else {
-        panic!("arguments are an object");
-    };
-    // A hub's call, rather than its watch's check (`remotes::Asked`).
-    let meta = Map::from_iter([("rho/forwarded".to_owned(), json!("call"))]);
-    let request =
-        CallToolRequest::new(CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments));
-    let answer = tokio::time::timeout(DEADLINE, async {
-        client
-            .peer()
-            .send_request_with_option(
-                ClientRequest::CallToolRequest(request),
-                PeerRequestOptions::no_options().with_meta(RequestMetaObject(meta.into())),
-            )
-            .await
-            .unwrap()
-            .await_response()
-            .await
-            .unwrap()
-    })
-    .await
-    .expect("the tool answers");
-    let ServerResult::CallToolResult(result) = answer else {
-        panic!("a tool result, not {answer:?}");
-    };
-    let text = result.content[0].as_text().unwrap().text.clone();
-    (text, result.is_error)
-}
-
 // Covers: a token whose reach on `b` names one folder there may start a
 // session on `b` only in that folder, refused at `a` before `b` is asked;
 // one whose folder is a symlink there is refused by `b`, which resolves
 // the session's folder, so no session starts that `a` would then hold out
-// of the token's reach; a call naming both a remote server and a linked machine is refused, and
-// so is a hub's forwarded call naming a linked machine, which is served on
-// `a`'s sessions only.
+// of the token's reach.
 // Owner: rho mcp serve routing and token reach on linked machines,
 // through the actual binary and two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -675,16 +634,8 @@ async fn a_tokens_reach_on_a_linked_machine_holds_its_calls() {
         json!({"machine": "b", "workspace": via, "prompt": "hello"}),
     )
     .await;
-    let both = call(
-        &outside.client,
-        "list",
-        json!({"machine": "b", "server": "a"}),
-    )
-    .await;
-    let hub_forwarded = forwarded(&outside.client, "list", json!({"machine": "b"})).await;
-
     assert_eq!(
-        (outside_folder, in_folder, symlinked, both, hub_forwarded),
+        (outside_folder, in_folder, symlinked),
         (
             Err(format!(
                 "token \"narrow\" may not reach workspace {}; it may reach: {}",
@@ -697,11 +648,6 @@ async fn a_tokens_reach_on_a_linked_machine_holds_its_calls() {
                 allowed.display(),
                 via.display()
             )),
-            Err("name the machine one way: `server` names a remote server, `machine` or a session id `<machine>:<id>` a machine linked with this one; `list` names both".to_owned()),
-            (
-                "a call a hub forwards is served on this machine's sessions only, never on a machine linked with it".to_owned(),
-                Some(true)
-            ),
         ),
         "a's log:\n{}\nb's log:\n{}",
         linked.a.isolated.daemon_log(),

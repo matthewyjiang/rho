@@ -6,29 +6,24 @@ use anyhow::Context as _;
 use crossterm::style::Stylize;
 use futures_util::FutureExt as _;
 use rho_protocol::{
-    methods, Bot, BotAccount, BotChannel, BotChannelCanReadParams, BotChannelLeadParams,
-    BotChannelLevelParams, BotChannelParams, BotChannelsParams, BotConnection, BotDiscord,
-    BotDiscordAddParams, BotDiscordRemoveParams, BotFace, BotFolder, BotGetParams, BotId, BotLevel,
-    BotOpenParams, BotPart, BotRemoval, BotRemovalParams, BotRemoveParams, BotSetParams, BotState,
+    methods, Bot, BotAccount, BotChannel, BotChannelCanReadParams, BotChannelLevelParams,
+    BotChannelParams, BotChannelsParams, BotConnection, BotDiscord, BotDiscordAddParams,
+    BotDiscordRemoveParams, BotFace, BotFolder, BotGetParams, BotId, BotLevel, BotOpenParams,
+    BotPart, BotRemoval, BotRemovalParams, BotRemoveParams, BotSetParams, BotState,
     BotVisibleChannel, Client, ClientError, DaemonFeature, DaemonIdentity, DaemonNotification,
     MeshListParams, Notifications, SecretValue, SessionId,
 };
 use rho_providers::auth::browser::{self, BrowserAvailability};
 
-use super::automation::AutomationExit;
 use super::{
     inline_rows::{choose, Row, Turn},
     secret_input,
 };
-use crate::cli::{
-    bot_terminal as in_terminal, BotArgs, BotChannelCommand, BotCommand, BotFaceName, BotLevelName,
-    BotLooks, BotServiceName, BotTarget,
-};
+use crate::cli::{bot_terminal as in_terminal, BotArgs, BotCommand, BotFaceName, BotTarget};
 use rho_bot::Refused;
 use rho_daemon_link::daemon::{ConnectAs, Connection};
 use rho_daemon_link::daemon_connect::{self, Reach};
 use rho_other_agents::paths::shown_folder;
-use rho_sessions::app::automation_protocol::TerminalReason;
 use rho_sessions::caller_context::SESSION_ID_ENV;
 use rho_sessions::presentation::label::plural;
 use selection::Pick;
@@ -43,10 +38,6 @@ mod web;
 /// Where an app is created and its token copied.
 const APPS: &str = "https://discord.com/developers/applications";
 
-/// Ends `rho bot add` in a script when the bot is added but not connected
-/// yet: `EX_TEMPFAIL` of `sysexits.h`, for what a later try can settle.
-const NOT_YET: u8 = 75;
-
 const REMOVED: &str = "the bot was removed meanwhile";
 
 /// Whether this runs in the shell of an agent's session, or in what one
@@ -58,53 +49,13 @@ fn of_an_agent() -> bool {
 
 /// What `command` does that only a person may: it lets the bot reach more, or
 /// others reach it, or removes what was said. An agent could be talked into
-/// it by what it reads. Only the owner may even see a designated lead.
+/// it by what it reads.
 fn for_a_person(command: &BotCommand) -> Option<&'static str> {
     match command {
         BotCommand::Settings { .. } => Some("change bot settings"),
-        BotCommand::New { .. } | BotCommand::Add { service: None, .. } => Some("add a bot"),
-        BotCommand::Add {
-            service: Some(BotServiceName::Discord),
-            ..
-        } => Some("put the bot on Discord"),
-        BotCommand::Remove { .. } | BotCommand::Rm { service: None, .. } => Some("delete the bot"),
-        BotCommand::Rm {
-            service: Some(BotServiceName::Discord),
-            ..
-        } => Some("take the bot off Discord"),
-        BotCommand::Channel {
-            command: Some(BotChannelCommand::Add { .. }),
-        } => Some("add a channel"),
-        BotCommand::Channel {
-            command: Some(BotChannelCommand::Rm { .. }),
-        } => Some("remove a channel"),
-        BotCommand::Access {
-            level: Some(BotLevelName::Ask | BotLevelName::Work),
-            ..
-        } => Some("give someone access"),
-        BotCommand::Lead { .. } => Some("see or change a channel's lead"),
-        BotCommand::Approval { what: Some(_), .. } => Some("change what needs approval"),
-        BotCommand::Mode { mode: Some(_), .. } => Some("change the mode work runs in"),
-        BotCommand::Shell {
-            allowed: Some(_), ..
-        } => Some("change shell access"),
-        BotCommand::Web {
-            allowed: Some(_), ..
-        } => Some("change web access"),
-        BotCommand::CanRead { rm: false, .. } => Some("let the bot read a folder"),
-        BotCommand::Access {
-            level: Some(BotLevelName::None) | None,
-            ..
-        }
-        | BotCommand::Approval { what: None, .. }
-        | BotCommand::Mode { mode: None, .. }
-        | BotCommand::Shell { allowed: None, .. }
-        | BotCommand::Web { allowed: None, .. }
-        | BotCommand::CanRead { rm: true, .. }
-        | BotCommand::Channel { command: None }
-        | BotCommand::List
-        | BotCommand::Open { .. }
-        | BotCommand::Set { .. } => None,
+        BotCommand::New { .. } => Some("add a bot"),
+        BotCommand::Remove { .. } => Some("delete the bot"),
+        BotCommand::List | BotCommand::Open { .. } => None,
     }
 }
 
@@ -136,239 +87,109 @@ async fn connect() -> anyhow::Result<Connection> {
 
 async fn ask(rho: &mut Connection, args: &BotArgs) -> anyhow::Result<()> {
     let target = args.target()?;
-    let command = args.command.clone().unwrap_or_else(|| {
-        if args.opens_chat() {
-            BotCommand::Open {
-                name: args.name.clone(),
-            }
-        } else {
-            BotCommand::List
-        }
-    });
-    if matches!(command, BotCommand::List) {
-        anyhow::ensure!(
-            target == BotTarget::Any,
-            "`rho bot list` shows all bots. Leave out the name or ID."
-        );
-        let state = state(&rho.client).await?;
-        match args.json {
-            true => println!("{}", serde_json::to_string_pretty(&state)?),
-            false => print!("{}", text(&state)),
-        }
-        return Ok(());
-    };
     let client = &rho.client;
-    if let BotCommand::Add {
-        service: None,
-        looks: BotLooks { name, face },
-    }
-    | BotCommand::New { name, face } = command
-    {
-        anyhow::ensure!(args.id.is_none(), "omit --id to create a new bot");
-        let (new, name) = Selected::create(client, name, face).await?;
-        let chat = if matches!(args.command, Some(BotCommand::Add { .. })) {
-            println!("Added {name}");
-            new.id.map_or_else(
-                || "rho bot chat".to_owned(),
-                |id| format!("rho bot --id {id} chat"),
-            )
-        } else {
+    let yes = match &args.command {
+        None if !args.opens_chat() => return list(client, target, args.json).await,
+        Some(BotCommand::List) => return list(client, target, args.json).await,
+        Some(BotCommand::New { name, face }) => {
+            anyhow::ensure!(args.id.is_none(), "omit --id to create a new bot");
+            let (_, name) = Selected::create(client, name.clone(), *face).await?;
             println!("Created {name}");
             let separator = if name.starts_with('-') { "-- " } else { "" };
-            format!("rho bot open {separator}{}", shell_words::quote(&name))
-        };
-        println!("Talk to it with {}", chat.cyan());
-        return Ok(());
-    }
-    let selected = Selected::resolve(client, target, Pick::Existing).await?;
-    if matches!(
-        command,
-        BotCommand::Add {
-            service: Some(_),
-            ..
+            let chat = format!("rho bot open {separator}{}", shell_words::quote(&name));
+            println!("Talk to it with {}", chat.cyan());
+            return Ok(());
         }
-    ) {
-        anyhow::ensure!(
-            client
-                .daemon_features()
-                .contains(&DaemonFeature::MultipleBots)
-                || selected.is_some(),
-            "the running daemon cannot safely create a bot from Discord; {RESTART}"
-        );
-        return add_discord(client, selected, &mut rho.notifications).await;
-    }
-    let client = &match target {
-        BotTarget::Script => selected.ok_or(Refused::NoBot)?,
-        BotTarget::Any | BotTarget::Id(_) | BotTarget::Name(_) => {
-            selected.context("No bots yet. Run `rho bot new`.")?
+        None | Some(BotCommand::Open { .. }) => {
+            anyhow::bail!("`rho bot open` needs a terminal.")
         }
+        Some(BotCommand::Settings { .. }) => None,
+        Some(BotCommand::Remove { yes, .. }) => Some(*yes),
     };
-    match command {
-        BotCommand::Open { .. } => anyhow::bail!("`rho bot open` needs a terminal."),
-        BotCommand::Settings { .. } => {
+    let client = &Selected::resolve(client, target, Pick::Existing)
+        .await?
+        .context("No bots yet. Run `rho bot new`.")?;
+    match yes {
+        Some(yes) => remove(client, yes).await,
+        None => {
             anyhow::ensure!(in_terminal(), "`rho bot settings` needs a terminal.");
             settings::run(client, &mut rho.notifications).await
         }
-        command => apply(client, command).await,
     }
 }
 
-async fn apply(client: &Selected<'_>, command: BotCommand) -> anyhow::Result<()> {
-    match command {
-        BotCommand::List
-        | BotCommand::New { .. }
-        | BotCommand::Add { .. }
-        | BotCommand::Open { .. }
-        | BotCommand::Settings { .. } => unreachable!(),
-        BotCommand::Set { looks } => {
-            let mut params = BotSetParams::new(looks.name, looks.face.map(face));
-            if params == BotSetParams::default() {
-                anyhow::bail!("say what to change, with `--name` or `--face`");
-            }
-            params.bot_id = client.id.clone();
-            let set = client.rpc.request::<methods::BotSet>(&params).await?;
-            println!("Changed {}", bot(client).await?.name);
-            if let Some(why) = set.discord_picture_failed {
-                println!("Discord didn't take the picture: {why}");
-            }
-        }
-        BotCommand::Remove { yes, .. } | BotCommand::Rm { service: None, yes } => {
-            let name = bot(client).await?.name;
-            if yes || agreed(client, BotPart::Whole, &format!("Delete {name}?")).await? {
-                let mut params = BotRemoveParams::default();
-                params.bot_id = client.id.clone();
-                client.rpc.request::<methods::BotRemove>(&params).await?;
-                println!("Deleted {name}");
-            }
-        }
-        BotCommand::Rm {
-            service: Some(BotServiceName::Discord),
-            yes,
-        } => {
-            let name = bot(client).await?.name;
-            let question = format!("Take {name} off Discord?");
-            if yes || agreed(client, BotPart::Discord, &question).await? {
-                let mut params = BotDiscordRemoveParams::default();
-                params.bot_id = client.id.clone();
-                client
-                    .rpc
-                    .request::<methods::BotDiscordRemove>(&params)
-                    .await?;
-                println!("Took {name} off Discord");
-            }
-        }
-        BotCommand::Channel { command: None } => {
-            for channel in visible(client).await? {
-                println!("#{}  {}  {}", channel.name, channel.server.name, channel.id);
-            }
-        }
-        BotCommand::Channel {
-            command: Some(BotChannelCommand::Add { channel: None }),
-        } if in_terminal() => set_up_channel(client, choices(client).await?).await?,
-        BotCommand::Channel {
-            command: Some(BotChannelCommand::Add { channel }),
-        } => {
-            let named = channel.context("name the channel; `rho bot channel` lists them")?;
-            let visible = visible(client).await?;
-            let channel = one_of(&visible, &named, |channel| (&channel.id, &channel.name))?;
-            let mut params = BotChannelParams::new(&channel.id);
-            params.bot_id = client.id.clone();
-            client
-                .rpc
-                .request::<methods::BotChannelAdd>(&params)
-                .await?;
-            println!("Added #{}", channel.name);
-        }
-        BotCommand::Channel {
-            command: Some(BotChannelCommand::Rm { channel, yes }),
-        } => {
-            let channel = added(client, &channel).await?;
-            let part = BotPart::Channel {
-                channel: channel.id.clone(),
-            };
-            if yes || agreed(client, part, &format!("Remove #{}?", channel.name)).await? {
-                let mut params = BotChannelParams::new(&channel.id);
-                params.bot_id = client.id.clone();
-                client
-                    .rpc
-                    .request::<methods::BotChannelRemove>(&params)
-                    .await?;
-                println!("Removed #{}", channel.name);
-            }
-        }
-        BotCommand::Access {
-            channel,
-            account,
-            level,
-        } => {
-            let channel = added(client, &channel).await?;
-            match (account, level) {
-                (Some(account), Some(level)) => {
-                    set_access(client, &channel, &account, level).await?
-                }
-                _ if in_terminal() => choose_access(client, &channel.id).await?,
-                _ => {
-                    for account in writers(client, &channel.id).await? {
-                        println!("{}  {}  {}", account.name, access(&account), account.id);
-                    }
-                }
-            }
-        }
-        BotCommand::Lead {
-            channel,
-            session,
-            rm,
-        } => {
-            let channel = added(client, &channel).await?.id;
-            let bot_id = client.id.clone().context(RESTART)?;
-            let params = match session {
-                Some(session) => BotChannelLeadParams::Set {
-                    bot_id,
-                    channel,
-                    session: SessionId::new(session),
-                },
-                None if rm => BotChannelLeadParams::Remove { bot_id, channel },
-                None => BotChannelLeadParams::Status { bot_id, channel },
-            };
-            let lead = client
-                .rpc
-                .request::<methods::BotChannelLead>(&params)
-                .await?;
-            match lead.session {
-                Some(session) => println!("{}", session.as_str()),
-                None => println!("No lead designated"),
-            }
-        }
-        BotCommand::Approval {
-            channel,
-            what,
-            required,
-        } => {
-            let set = what.zip(required);
-            println!("{}", approval::run(client, &channel, set).await?);
-        }
-        BotCommand::Mode { channel, mode } => {
-            println!("{}", mode::run(client, &channel, mode).await?);
-        }
-        BotCommand::Shell { channel, allowed } => {
-            println!("{}", shell::run(client, &channel, allowed).await?);
-        }
-        BotCommand::Web { channel, allowed } => {
-            println!("{}", web::run(client, &channel, allowed).await?);
-        }
-        BotCommand::CanRead {
-            channel,
-            folder,
-            rm,
-        } => {
-            let channel = added(client, &channel).await?;
-            if rm {
-                no_longer_read(client, &channel, &folder).await?;
-            } else {
-                can_read(client, &channel.id, &folder).await?;
-            }
-            println!("{}", can_read_line(&added(client, &channel.id).await?));
-        }
+async fn list(client: &Client, target: BotTarget<'_>, json: bool) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        target == BotTarget::Any,
+        "`rho bot list` shows all bots. Leave out the name or ID."
+    );
+    let state = state(client).await?;
+    match json {
+        true => println!("{}", serde_json::to_string_pretty(&state)?),
+        false => print!("{}", text(&state)),
+    }
+    Ok(())
+}
+
+/// Changes what the bot is called and how it is drawn, where given.
+async fn set_looks(
+    client: &Selected<'_>,
+    name: Option<String>,
+    look: Option<BotFaceName>,
+) -> anyhow::Result<()> {
+    let mut params = BotSetParams::new(name, look.map(face));
+    params.bot_id = client.id.clone();
+    let set = client.rpc.request::<methods::BotSet>(&params).await?;
+    println!("Changed {}", bot(client).await?.name);
+    if let Some(why) = set.discord_picture_failed {
+        println!("Discord didn't take the picture: {why}");
+    }
+    Ok(())
+}
+
+/// Deletes the bot and everything Rho holds of it, asking first unless `yes`.
+async fn remove(client: &Selected<'_>, yes: bool) -> anyhow::Result<()> {
+    let name = bot(client).await?.name;
+    if yes || agreed(client, BotPart::Whole, &format!("Delete {name}?")).await? {
+        let mut params = BotRemoveParams::default();
+        params.bot_id = client.id.clone();
+        client.rpc.request::<methods::BotRemove>(&params).await?;
+        println!("Deleted {name}");
+    }
+    Ok(())
+}
+
+/// Takes the bot off Discord, once the person agrees: its Rho chat and
+/// memory stay.
+async fn remove_discord(client: &Selected<'_>) -> anyhow::Result<()> {
+    let name = bot(client).await?.name;
+    let question = format!("Take {name} off Discord?");
+    if agreed(client, BotPart::Discord, &question).await? {
+        let mut params = BotDiscordRemoveParams::default();
+        params.bot_id = client.id.clone();
+        client
+            .rpc
+            .request::<methods::BotDiscordRemove>(&params)
+            .await?;
+        println!("Took {name} off Discord");
+    }
+    Ok(())
+}
+
+/// Removes `channel` with its conversations and folder, once the person
+/// agrees.
+async fn remove_channel(client: &Selected<'_>, channel: &BotChannel) -> anyhow::Result<()> {
+    let part = BotPart::Channel {
+        channel: channel.id.clone(),
+    };
+    if agreed(client, part, &format!("Remove #{}?", channel.name)).await? {
+        let mut params = BotChannelParams::new(&channel.id);
+        params.bot_id = client.id.clone();
+        client
+            .rpc
+            .request::<methods::BotChannelRemove>(&params)
+            .await?;
+        println!("Removed #{}", channel.name);
     }
     Ok(())
 }
@@ -468,52 +289,25 @@ async fn typed(label: &str) -> anyhow::Result<String> {
     Ok(line.await??.trim().to_owned())
 }
 
-/// Signs in, and in a terminal goes on to the bot's first channel.
+/// Signs in, then goes on to the bot's first channel.
 async fn add_discord(
-    rpc: &Client,
-    selected: Option<Selected<'_>>,
+    client: &Selected<'_>,
     notifications: &mut Notifications,
 ) -> anyhow::Result<()> {
-    let in_terminal = in_terminal();
-    let token = if in_terminal {
-        println!("Opening {}", APPS.cyan());
-        let _ = browser::try_open(APPS, BrowserAvailability::from_process());
-        println!("Create an app and copy its token");
-        secret_input::read_prompted("Token", &format!("Token {}: ", "(hidden)".dim())).await?
-    } else {
-        secret_input::read_or_stdin("the token").await?
-    };
+    println!("Opening {}", APPS.cyan());
+    let _ = browser::try_open(APPS, BrowserAvailability::from_process());
+    println!("Create an app and copy its token");
+    let token =
+        secret_input::read_prompted("Token", &format!("Token {}: ", "(hidden)".dim())).await?;
     let mut params = BotDiscordAddParams::new(SecretValue::new(token));
-    match &selected {
-        Some(client) => params.bot_id = client.id.clone(),
-        None => params = params.create_only(),
-    }
-    let added = rpc.request::<methods::BotDiscordAdd>(&params).await?;
-    let client = &match selected {
-        Some(client) => client,
-        None => {
-            let [entry] = added.bots.as_slice() else {
-                anyhow::bail!("daemon didn't return the new bot");
-            };
-            Selected {
-                rpc,
-                id: Some(entry.id.clone()),
-            }
-        }
-    };
+    params.bot_id = client.id.clone();
+    let added = client
+        .rpc
+        .request::<methods::BotDiscordAdd>(&params)
+        .await?;
     let bot = client.read_bot(added)?;
     let signed_in = format!("Signed in as {}", bot.name);
     let discord = on_discord(bot)?;
-    if !in_terminal {
-        println!("{signed_in} · yours, {}", discord.owner);
-        println!("Add it to a server: {}", discord.invite);
-        // So that the next command of a script finds it connected.
-        let later = |why: &str| {
-            let why = format!("could not connect to Discord yet: {why}. Rho keeps trying");
-            Err(AutomationExit::new(NOT_YET, TerminalReason::OtherError, why).into())
-        };
-        return connected(client, notifications, later).await.map(drop);
-    }
     println!("{} · yours, {}\n", signed_in.green(), discord.owner);
     let mut told = false;
     let wait = |why: &str| {
@@ -689,38 +483,9 @@ async fn can_read(client: &Selected<'_>, channel: &str, folder: &Path) -> anyhow
     } else {
         Vec::new()
     };
-    let machines = machines
+    let mut machines = machines
         .into_iter()
         .map(|machine| DaemonIdentity::new(machine.identity.id, machine.name));
-    set_can_read(client, channel, folder, machines, /*allowed*/ true).await
-}
-
-/// Lets it no longer. The channel's own folders say which machine is meant,
-/// which may be linked no more.
-async fn no_longer_read(
-    client: &Selected<'_>,
-    channel: &BotChannel,
-    folder: &Path,
-) -> anyhow::Result<()> {
-    let folders = channel.can_read.iter();
-    let machines = folders.filter_map(|folder| folder.machine.clone());
-    set_can_read(
-        client,
-        &channel.id,
-        folder,
-        machines,
-        /*allowed*/ false,
-    )
-    .await
-}
-
-async fn set_can_read(
-    client: &Selected<'_>,
-    channel: &str,
-    folder: &Path,
-    mut machines: impl Iterator<Item = DaemonIdentity>,
-    allowed: bool,
-) -> anyhow::Result<()> {
     let there = folder.to_str().and_then(|folder| {
         let (name, path) = folder.split_once(':')?;
         Some((machines.find(|machine| machine.name == name)?.id, path))
@@ -735,9 +500,9 @@ async fn set_can_read(
             {
                 anyhow::bail!("the Rho that runs is older than this one and reads on no linked machine; {RESTART}");
             }
-            BotChannelCanReadParams::new(channel, path.into(), allowed).on(machine)
+            BotChannelCanReadParams::new(channel, path.into(), /*allowed*/ true).on(machine)
         }
-        None => BotChannelCanReadParams::new(channel, full(folder)?, allowed),
+        None => BotChannelCanReadParams::new(channel, full(folder)?, /*allowed*/ true),
     };
     params.bot_id = client.id.clone();
     let read = client.rpc.request::<methods::BotChannelCanRead>(&params);
@@ -753,37 +518,6 @@ fn full(folder: &Path) -> anyhow::Result<PathBuf> {
         (Ok(rest), Some(home)) => Ok(home.join(rest)),
         _ => Ok(std::env::current_dir()?.join(folder)),
     }
-}
-
-async fn set_access(
-    client: &Selected<'_>,
-    channel: &BotChannel,
-    named: &str,
-    level: BotLevelName,
-) -> anyhow::Result<()> {
-    // An id needs no message of his there.
-    let id = match named.parse::<u64>() {
-        Ok(_) => named.to_owned(),
-        Err(_) => {
-            let accounts = writers(client, &channel.id).await?;
-            one_of(&accounts, named, |account| (&account.id, &account.name))?
-                .id
-                .clone()
-        }
-    };
-    let level = match level {
-        BotLevelName::None => BotLevel::None,
-        BotLevelName::Ask => BotLevel::Ask,
-        BotLevelName::Work => BotLevel::Work,
-    };
-    let mut params = BotChannelLevelParams::new(&channel.id, id, level);
-    params.bot_id = client.id.clone();
-    client
-        .rpc
-        .request::<methods::BotChannelSetLevel>(&params)
-        .await?;
-    println!("{named}: {} in #{}", level_words(level), channel.name);
-    Ok(())
 }
 
 /// One selection for the whole command, including every prompt and watch update.
@@ -832,7 +566,7 @@ async fn bot(client: &Selected<'_>) -> anyhow::Result<Bot> {
 async fn choices(client: &Selected<'_>) -> anyhow::Result<Vec<BotVisibleChannel>> {
     let channels = visible(client).await?;
     if channels.is_empty() {
-        anyhow::bail!("the bot sees no channel; let its role view one on Discord, then run `rho bot channel add`");
+        anyhow::bail!("the bot sees no channels; let its role view one on Discord, then try again");
     }
     Ok(channels)
 }

@@ -171,21 +171,6 @@ pub enum DaemonBridgeCommand {
     /// unless --http or --url says otherwise. Running it again rotates the
     /// token and prints a new pairing string; the old one stops working.
     Setup(BridgeSetupArgs),
-    // NEXT_MAJOR(cli): remove rho daemon bridge pair; rho machines pair replaces it.
-    /// Deprecated, replaced by `rho machines pair`: pair another device with
-    /// the bridge setup turned on, giving it token NAME, and print a pairing
-    /// string for it, once. Leaves the service as it is.
-    ///
-    /// Use one name per device. Pairing a name again rotates its token, so
-    /// the device it paired before stops reaching the bridge. `rho machines
-    /// pair --name NAME` pairs with a one-time code instead of a long-lived
-    /// token; a script adds --json.
-    Pair {
-        /// The device's token name, which `rho daemon token list` shows and
-        /// `rho daemon token revoke` unpairs.
-        #[arg(value_name = "NAME")]
-        name: String,
-    },
     /// Turn the bridge off, and revoke its token. Deletes the service too once
     /// Rho listens for nothing else.
     Remove {

@@ -40,9 +40,9 @@ pub type LeadName = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 /// Why a request about the bot was refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Refused {
-    #[error("this Rho has no bot; add one with `rho bot add`")]
+    #[error("this Rho has no bot; add one with `rho bot new`")]
     NoBot,
-    #[error("choose a bot with `rho bot --id <id>`; `rho bot list` shows their IDs")]
+    #[error("choose a bot by ID; `rho bot list` shows them")]
     ChooseBot,
     #[error("a bot is being added; try again in a moment")]
     Creating,
@@ -58,7 +58,7 @@ pub enum Refused {
     UnknownFace,
     #[error("{0}")]
     Picture(String),
-    #[error("the bot is not on Discord; add it there with `rho bot add discord`")]
+    #[error("the bot is not on Discord; connect it in `rho bot settings`")]
     NotOnDiscord,
     #[error("that is not a token; copy it from the Bot page of your app")]
     NotAToken,
@@ -93,8 +93,8 @@ pub enum Refused {
     #[error("that account can't start work there")]
     MayNotStart,
     #[error(
-        "this channel has no designated lead; the bot's owner sets one with \
-         `rho bot lead <channel> <session>`"
+        "this channel has no designated lead; the bot's owner can set one in \
+         `rho bot settings`"
     )]
     NoLead,
     #[error(

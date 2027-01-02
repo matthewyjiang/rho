@@ -9,7 +9,6 @@ use std::sync::Arc;
 use crate::config::mcp::McpConfig;
 use crate::session_environment::SessionEnvironment;
 
-pub mod bearer_client;
 mod bundle;
 pub mod catalog;
 pub(crate) mod client;

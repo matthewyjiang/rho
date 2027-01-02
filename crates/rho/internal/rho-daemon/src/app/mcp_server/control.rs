@@ -7,7 +7,7 @@
 //! them, counting each holder's sessions in one table across every server.
 //!
 //! A call may start the daemon when none runs, as any client does. A check
-//! nobody's call asked for, as before a webhook POST or for a hub's watch,
+//! nobody's call asked for, as before a webhook POST,
 //! reaches only a daemon already running ([`DaemonControl::running_only`]),
 //! so it never starts one a person stopped. A daemon from before
 //! `rho/session_control/act` is told apart by its hello and refused with
@@ -21,7 +21,6 @@ use rho_protocol::{
 };
 use serde_json::{Map, Value};
 
-use super::lasts::{denies, lasts_of, Lasts};
 use crate::app::session_control::{messaged, unanswered, ControlError, OutsideCaller, Reach};
 use rho_daemon_link::daemon::ConnectAs;
 use rho_daemon_link::daemon_client::{Daemon, DaemonError};
@@ -67,15 +66,6 @@ impl From<DaemonError> for ActError {
 }
 
 impl ActError {
-    /// Whether calling again could change the error ([`lasts_of`]); a
-    /// daemon restarts.
-    pub(crate) fn lasts(&self) -> Lasts {
-        match self {
-            Self::Failed { kind, .. } => lasts_of(*kind),
-            Self::Outdated | Self::Daemon(_) => Lasts::ForNow,
-        }
-    }
-
     /// This error of a call that sent `session` a message: one that leaves
     /// unknown whether the message arrived says so.
     fn of_message_to(self, session: SessionId) -> Self {
@@ -97,10 +87,14 @@ impl ActError {
         }
     }
 
-    /// Whether a check that failed so never passes again ([`denies`]).
+    /// Whether a check that failed so denies a watch's session for good: the
+    /// call was refused, or named a session the daemon does not know.
     pub(crate) fn denies(&self) -> bool {
         match self {
-            Self::Failed { kind, .. } => denies(*kind),
+            Self::Failed { kind, .. } => matches!(
+                kind,
+                ControlFailureKind::Refused | ControlFailureKind::UnknownSession
+            ),
             Self::Outdated | Self::Daemon(_) => false,
         }
     }

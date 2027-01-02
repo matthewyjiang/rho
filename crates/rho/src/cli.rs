@@ -21,11 +21,8 @@ mod mcp;
 #[path = "cli_triggers.rs"]
 mod triggers;
 
-pub(crate) use bot::{in_terminal as bot_terminal, BotLooks, Target as BotTarget};
-pub use bot::{
-    BotApprovalName, BotArgs, BotChannelCommand, BotCommand, BotFaceName, BotLevelName,
-    BotModeName, BotServiceName,
-};
+pub(crate) use bot::{in_terminal as bot_terminal, Target as BotTarget};
+pub use bot::{BotArgs, BotCommand, BotFaceName};
 pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
     DaemonServiceCommand, DaemonTokenCommand, ProxyMonitorCommand,
@@ -34,8 +31,7 @@ pub use extensions::ExtensionsCommand;
 pub use forge::ForgeCommand;
 pub use machines::{MachinesCommand, SyncCommand, VouchSetting};
 pub use mcp::{
-    McpCommand, McpRemoteCommand, McpSecretCommand, McpServeArgs, McpTokenCommand, McpTokenScope,
-    McpWebhookCommand,
+    McpCommand, McpSecretCommand, McpServeArgs, McpTokenCommand, McpTokenScope, McpWebhookCommand,
 };
 pub use triggers::TriggersCommand;
 

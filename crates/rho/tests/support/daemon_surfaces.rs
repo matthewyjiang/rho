@@ -356,7 +356,7 @@ async fn the_bots_private_chat_shows_surfaces_and_never_waits_on_one() {
     let sandbox = Sandbox::new();
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
     let mut add = sandbox.rho("tool-call");
-    let added = add.args(["bot", "add", "--name", "Pip"]).output().unwrap();
+    let added = add.args(["bot", "new", "Pip"]).output().unwrap();
     assert!(added.status.success(), "{added:?}");
     let opened = client.request::<BotOpen>(&BotOpenParams::default()).await;
     let chat = opened.unwrap().session;

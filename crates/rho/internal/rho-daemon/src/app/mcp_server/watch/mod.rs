@@ -29,12 +29,10 @@
 //! what it decides: the calls, the watchers' tasks, and the writes of its
 //! snapshots, which wait on the disk off that mutex.
 //!
-//! A hub watches its remotes' sessions too (`remote_follow.rs`): it follows
-//! each through its remote's `wait` and POSTs its news itself, naming the
-//! remote as `server`, so a remote needs no webhook of its own. A session
-//! of a machine linked with this one, `<machine>:<id>`, it follows the same
-//! way through its daemon's `wait`, which reaches that machine over the
-//! link; the POST still goes from this machine.
+//! A session of a machine linked with this one, `<machine>:<id>`, is
+//! followed through this machine's daemon's `wait`, which reaches that
+//! machine over the link (`remote_follow.rs`); the POST still goes from this
+//! machine.
 
 use std::{
     collections::HashMap,
@@ -48,16 +46,17 @@ use serde_json::{Map, Value};
 use tokio::task::AbortHandle;
 
 use super::{
-    control::DaemonControl,
-    lasts::{control_lasts, Lasts},
-    remotes::{RouteError, Target},
+    control::{ActError, DaemonControl},
     token_store::Accounts,
     tool::ServedTool,
     webhooks::{Unbound, WebhookSet},
     Asker, Terms,
 };
 use crate::app::session_control::{ControlError, OutsideCaller};
-use rho_sessions::session::command::{parse_arguments, Action};
+use rho_sessions::session::command::{
+    params::{wait_arguments, WaitResult},
+    parse_arguments, Action,
+};
 
 mod book;
 mod delivery;
@@ -104,7 +103,7 @@ pub(crate) enum WatchError {
     #[error(transparent)]
     Control(#[from] ControlError),
     #[error(transparent)]
-    Route(#[from] RouteError),
+    Act(#[from] ActError),
     #[error(transparent)]
     Unbound(#[from] Unbound),
     #[error(transparent)]
@@ -114,19 +113,6 @@ pub(crate) enum WatchError {
     Off(WhyOff),
     #[error("{0}")]
     Failed(String),
-}
-
-impl WatchError {
-    /// Whether calling again could change the error: not when the call was
-    /// refused or named what is not there.
-    pub(crate) fn lasts(&self) -> Lasts {
-        match self {
-            Self::Control(error) => control_lasts(error),
-            Self::Route(error) => error.lasts(),
-            Self::Unbound(_) | Self::Off(_) => Lasts::ForGood,
-            Self::Budget(_) | Self::Failed(_) => Lasts::ForNow,
-        }
-    }
 }
 
 /// Whether the HTTP server keeps the rho home's watches.
@@ -150,23 +136,22 @@ pub(crate) enum WhyOff {
 }
 
 impl WatchMode {
-    /// Answers `tool` for `call`'s caller on `target`: the watch tools and
-    /// a call with `notify` with the watches, or refused when off; every
-    /// other call where `target` is.
+    /// Answers `tool` for `call`'s caller: the watch tools and a call with
+    /// `notify` with the watches, or refused when off; every other call
+    /// through the daemon.
     pub(crate) async fn call(
         &self,
         call: Asker<'_>,
         tool: ServedTool,
         mut arguments: Map<String, Value>,
-        target: &Target,
     ) -> Result<Value, WatchError> {
         match self {
-            Self::On(watches) => watches.call(call, tool, arguments, target).await,
+            Self::On(watches) => watches.call(call, tool, arguments).await,
             Self::Off(why) => match tool {
                 ServedTool::Watch | ServedTool::Unwatch => Err(WatchError::Off(*why)),
                 ServedTool::Core(action) => match take_notify(action, &mut arguments)? {
                     Some(_) => Err(WatchError::Off(*why)),
-                    None => Ok(target.call(call, action, arguments).await?),
+                    None => Ok(call.control.call(call.caller, action, arguments).await?),
                 },
             },
         }
@@ -177,7 +162,7 @@ impl WatchMode {
 pub(crate) struct Watches {
     /// How the watchers reach the daemon, outside any call.
     control: DaemonControl,
-    /// Where the tokens, the webhook targets and the remotes are.
+    /// Where the tokens and the webhook targets are.
     accounts: Accounts,
     /// The name news says it is from (`--name`).
     server: String,
@@ -271,12 +256,6 @@ impl Watches {
         }
     }
 
-    /// The name news says it is from: the remote's the session is on, or
-    /// this server's.
-    fn name_of<'a>(&'a self, remote: Option<&'a str>) -> &'a str {
-        remote.unwrap_or(&self.server)
-    }
-
     /// What the server's instructions add about watches.
     pub(crate) fn instructions(&self) -> String {
         format!(
@@ -287,14 +266,13 @@ impl Watches {
         )
     }
 
-    /// Answers `tool` for `call`'s caller on `target`: the watch tools and
-    /// a call with `notify` here, every other call where `target` is.
+    /// Answers `tool` for `call`'s caller: the watch tools and a call with
+    /// `notify` here, every other call through the daemon.
     pub(crate) async fn call(
         self: &Arc<Self>,
         call: Asker<'_>,
         tool: ServedTool,
         mut arguments: Map<String, Value>,
-        target: &Target,
     ) -> Result<Value, WatchError> {
         match tool {
             ServedTool::Watch => {
@@ -302,7 +280,6 @@ impl Watches {
                     call,
                     parse_arguments(ServedTool::Watch.name(), arguments)
                         .map_err(ControlError::from)?,
-                    target,
                 )
                 .await
             }
@@ -315,8 +292,8 @@ impl Watches {
                 .await
             }
             ServedTool::Core(action) => match take_notify(action, &mut arguments)? {
-                Some(webhook) => self.notify(call, action, arguments, webhook, target).await,
-                None => Ok(target.call(call, action, arguments).await?),
+                Some(webhook) => self.notify(call, action, arguments, webhook).await,
+                None => Ok(call.control.call(call.caller, action, arguments).await?),
             },
         }
     }
@@ -328,26 +305,33 @@ impl Watches {
         self: &Arc<Self>,
         call: Asker<'_>,
         params: WatchParams,
-        target: &Target,
     ) -> Result<Value, WatchError> {
         let token = token_of(call.caller)?;
-        target.check_follow(call, &params.session).await?;
+        let now = || {
+            wait_arguments(
+                &params.session,
+                /*timeout_secs*/ 0,
+                /*cursor*/ None,
+            )
+        };
+        call.control.check(call.caller, Action::Wait, now()).await?;
         self.load_webhooks()
             .await?
             .for_token(token, &params.webhook)?;
-        let key = (token.to_owned(), params.session);
+        let key = (token.to_owned(), params.session.clone());
         // Before `now`, so a call that changes the watch meanwhile, as a
         // `notify` starting a turn after `now` saw the session settled,
         // decides it.
         let read = lock(&self.state).book.revision(&key);
-        let now = target.now(call, &key.1).await?;
-        let server = target.remote_name().map(str::to_owned);
+        let now = call.control.call(call.caller, Action::Wait, now()).await?;
+        let now: WaitResult = serde_json::from_value(now).map_err(|error| {
+            ControlError::Invalid(format!(
+                "the daemon's `wait` answered something else: {error}"
+            ))
+        })?;
         let (watching, snapshot) = {
             let mut state = lock(&self.state);
-            match state
-                .book
-                .watch(token, params.webhook, server, &now, read)?
-            {
+            match state.book.watch(token, params.webhook, &now, read)? {
                 Watched::Unchanged { watching } => (watching, None),
                 Watched::Removed => {
                     state.abort(&key);
@@ -359,7 +343,7 @@ impl Watches {
                 }
             }
         };
-        let mut result = watcher::body(self.name_of(target.remote_name()), &now);
+        let mut result = watcher::body(&self.server, &now);
         result.insert("watching".to_owned(), Value::Bool(watching));
         if let Some(snapshot) = snapshot {
             self.save_into(snapshot, &mut result).await;
@@ -399,7 +383,6 @@ impl Watches {
         action: Action,
         arguments: Map<String, Value>,
         webhook: String,
-        target: &Target,
     ) -> Result<Value, WatchError> {
         let token = token_of(call.caller)?;
         self.load_webhooks().await?.for_token(token, &webhook)?;
@@ -410,7 +393,7 @@ impl Watches {
             .filter(|_| action == Action::Prompt)
             .map(SessionId::new);
         let reservation = Reservation::hold(&self.state, token, prompted.as_ref())?;
-        let mut result = match target.call(call, action, arguments).await? {
+        let mut result = match call.control.call(call.caller, action, arguments).await? {
             Value::Object(result) => result,
             other => return Ok(other),
         };
@@ -432,10 +415,7 @@ impl Watches {
         };
         let snapshot = {
             let mut state = lock(&self.state);
-            let server = target.remote_name().map(str::to_owned);
-            let start = state
-                .book
-                .notify(reservation.take(), session, webhook, server);
+            let start = state.book.notify(reservation.take(), session, webhook);
             self.spawn(&mut state, start);
             state.book.snapshot()
         };
@@ -460,13 +440,11 @@ impl Watches {
             watches: Arc::clone(self),
             key: key.clone(),
             webhook: watching.webhook.clone(),
-            server: watching.server.clone(),
             generation,
         };
         let task = tokio::spawn(async move {
             let watches = &ports.watches;
-            let server = watches.name_of(ports.server.as_deref());
-            let end = watcher::run(&ports, watches.schedule, server, watching).await;
+            let end = watcher::run(&ports, watches.schedule, &watches.server, watching).await;
             ports.finish(end).await;
         });
         state.tasks.insert(key, task.abort_handle());

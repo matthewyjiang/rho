@@ -1,11 +1,11 @@
 use std::{collections::VecDeque, sync::Mutex};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{JobState, TurnId};
+use rho_protocol::{JobState, SessionId, TurnId};
 
 use super::*;
 
-/// A remote that answers each `wait` from a script, recording the cursor
+/// A linked machine that answers each `wait` from a script, recording the cursor
 /// each was called from and every sleep.
 #[derive(Default)]
 struct Scripted {
@@ -89,12 +89,12 @@ async fn follow(script: Vec<Result<WaitResult, WaitFailed>>, nexts: usize) -> Fo
 // returned; asks again at once while the turn makes progress, but only
 // after IDLE_POLL when a `wait` brings nothing new, as a session waiting
 // for a person repeating its news or a dropped follow from the same
-// cursor; retries an unreachable remote on its schedule and stalls once
+// cursor; retries a failed `wait` on its schedule and stalls once
 // that runs out, but waits for an asleep machine however long, keeping why
 // until it answers, and asks a busy one again after IDLE_POLL; drops the
-// watch when the remote ends it, and detaches it once its machine is no
+// watch when its machine ends it, and detaches it once its machine is no
 // longer linked.
-// Owner: hub webhook watches of remote sessions.
+// Owner: webhook watches of linked machines' sessions.
 #[tokio::test]
 async fn a_remote_follow_reports_each_new_news_and_backs_off_on_none() {
     let idle = IDLE_POLL;
@@ -211,7 +211,7 @@ async fn a_remote_follow_reports_each_new_news_and_backs_off_on_none() {
             },
         ),
         (
-            "ended by the remote",
+            "ended by its machine",
             vec![Err(WaitFailed::Ended("no session s".to_owned()))],
             1,
             Followed {
@@ -225,38 +225,6 @@ async fn a_remote_follow_reports_each_new_news_and_backs_off_on_none() {
     for (name, script, nexts, expected) in cases {
         assert_eq!(follow(script, nexts).await, expected, "{name}");
     }
-}
-
-// Covers: a remote that is down, slow, refusing the secret, as while `rho
-// mcp remote add` rotates it, or answering an error that may pass, as with
-// its daemon down, is asked again; one that answers an error it marks
-// lasting, as for a session it does not know, ends the follow.
-// Owner: hub webhook watches of remote sessions.
-#[test]
-fn only_an_answered_error_ends_a_remote_follow() {
-    let server = || "lab-box".to_owned();
-    let errors = [
-        RemoteError::Unreachable {
-            server: server(),
-            detail: "connection refused".to_owned(),
-        },
-        RemoteError::Refused { server: server() },
-        RemoteError::Failed {
-            server: server(),
-            message: "could not reach the rho daemon".to_owned(),
-            lasts: Lasts::ForNow,
-        },
-        RemoteError::Failed {
-            server: server(),
-            message: "no session s is known to the rho daemon".to_owned(),
-            lasts: Lasts::ForGood,
-        },
-    ];
-    let ended: Vec<bool> = errors
-        .into_iter()
-        .map(|error| matches!(WaitFailed::from(error), WaitFailed::Ended(_)))
-        .collect();
-    assert_eq!(ended, vec![false, false, false, true]);
 }
 
 // Covers: a linked machine's `wait` that fails because the machine is out

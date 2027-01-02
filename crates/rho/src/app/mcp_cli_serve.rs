@@ -7,7 +7,6 @@
 
 use rho_protocol::ClientEnvironment;
 
-use super::remote;
 use crate::app::separate_servers::{note_deprecated, Server};
 use crate::cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope};
 use rho_daemon::app::{
@@ -37,20 +36,12 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
         None => {
             let context = CallerContext::from_env(|name| std::env::var_os(name))?;
             let access = args.scope.map_or(Access::Write, access);
-            // The remotes live in the credential store. A host whose store
-            // cannot open still drives this machine's sessions.
-            match open_credential_store(cli) {
-                Ok(()) => remote::note_if_configured().await,
-                Err(error) => {
-                    tracing::warn!(error = %format!("{error:#}"), "could not open the credential store; serving this machine only");
-                }
-            }
             mcp_server::serve_stdio(control, access, context, environment, terms, &dir).await
         }
         Some(address) => {
             note_deprecated(Server::Mcp);
+            // The tokens and webhooks live in the credential store.
             open_credential_store(cli)?;
-            remote::note_if_configured().await;
             mcp_server::serve_http(
                 control,
                 HttpOptions {

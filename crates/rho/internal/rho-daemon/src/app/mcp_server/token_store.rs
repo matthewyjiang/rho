@@ -1,6 +1,6 @@
 //! Cross-process transactions for the MCP server's credential accounts:
-//! its tokens (`tokens.rs`), its webhook targets (`webhooks.rs`), and the
-//! remotes a hub reaches (`remotes/store.rs`), each one JSON entry.
+//! its tokens (`tokens.rs`) and its webhook targets (`webhooks.rs`), each one
+//! JSON entry.
 //!
 //! The OS credential account is shared across rho homes. Serialize mutations
 //! per OS user, including file-backed stores, rather than keying a lock by
@@ -23,8 +23,8 @@ use rho_sessions::credential_store::UntrackedCredentialStore;
 /// the rename change the accounts at once.
 const LOCK_FILE: &str = ".rho-mcp-tokens.lock";
 
-/// What the lock guards, as its errors name it: the tokens, the webhook
-/// targets, and the remotes.
+/// What the lock guards, as its errors name it: the tokens and the webhook
+/// targets.
 const GUARDED: &str = "MCP server credentials";
 
 /// A set kept as one JSON entry in the credential store, changed only in

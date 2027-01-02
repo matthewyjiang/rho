@@ -65,7 +65,7 @@ impl<'a> Selected<'a> {
                         && bot.name.to_lowercase().starts_with(&name.to_lowercase())),
                     "No bot matches {name}. Run `rho bot list`."
                 ),
-                BotTarget::Script | BotTarget::Any => {}
+                BotTarget::Any => {}
             }
             return Ok(snapshot.bot.map(|_| Self { rpc, id: None }));
         }
@@ -123,9 +123,6 @@ impl<'a> Selected<'a> {
                 if let BotTarget::Name(name) = target {
                     anyhow::bail!("Several bots match {name}. Use an ID: {ids}");
                 }
-                if target == BotTarget::Script {
-                    anyhow::bail!("Choose a bot with `rho bot --id <id>`: {ids}");
-                }
                 anyhow::bail!("Choose a bot by name or ID: {ids}");
             }
         };
@@ -144,7 +141,7 @@ pub(super) fn candidates<'a>(
         .iter()
         .filter_map(|entry| Some((&entry.id, entry.bot.as_ref()?)));
     let name = match target {
-        BotTarget::Script | BotTarget::Any => return Ok(live.collect()),
+        BotTarget::Any => return Ok(live.collect()),
         BotTarget::Name(name) | BotTarget::Id(name) => name,
     };
     if let Some(entry) = entries.iter().find(|entry| entry.id.as_str() == name) {

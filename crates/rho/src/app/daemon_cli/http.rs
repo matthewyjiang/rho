@@ -108,7 +108,6 @@ pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<(
 pub(crate) async fn bridge(command: &DaemonBridgeCommand, cli: &Cli) -> anyhow::Result<()> {
     match command {
         DaemonBridgeCommand::Setup(args) => super::setup::setup(args, cli.config.clone()).await,
-        DaemonBridgeCommand::Pair { name } => super::setup::pair(name, cli.config.clone()).await,
         DaemonBridgeCommand::Remove { token } => super::setup::remove(token, cli.config.clone()),
     }
 }

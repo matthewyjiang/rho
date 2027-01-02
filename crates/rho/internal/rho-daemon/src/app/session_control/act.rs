@@ -109,15 +109,6 @@ impl OutsideCaller {
         }
     }
 
-    /// The caller of a call a hub forwarded: served on this machine only,
-    /// never sent on over a link.
-    pub(crate) fn here_only(mut self) -> Self {
-        if let MachineReach::Named(_) = self.caller.grant.machines {
-            self.caller.grant.machines = MachineReach::none();
-        }
-        self
-    }
-
     /// The token it holds; `None` for a stdio server's caller.
     pub(crate) fn token(&self) -> Option<&str> {
         match &self.holder {

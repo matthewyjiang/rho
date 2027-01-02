@@ -41,7 +41,7 @@ pub(super) fn validate(cli: &Cli) -> anyhow::Result<()> {
         anyhow::bail!("--continue is only supported for interactive sessions");
     }
     if cli.agent.is_some() && cli.opens_bot_chat() {
-        anyhow::bail!("--agent is not supported with rho bot chat: the bot is its own agent");
+        anyhow::bail!("--agent is not supported with rho bot open: the bot is its own agent");
     }
     if let Some(prompt) = &cli.prompt {
         if cli.command.is_some() {

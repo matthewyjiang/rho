@@ -1,7 +1,6 @@
 //! A watch's [`Ports`] on the server: its session through the daemon,
-//! through the daemon's `wait` of a linked machine's session, or through
-//! its remote's `wait`; the tokens, targets, and remotes in the credential
-//! store, HTTP, and the watch store.
+//! or through the daemon's `wait` of a linked machine's session; the tokens
+//! and targets in the credential store, HTTP, and the watch store.
 
 use std::{sync::Arc, time::Duration};
 
@@ -12,13 +11,12 @@ use super::{
     book::Key,
     delivery::Answer,
     lock,
-    remote_follow::{MeshWaits, RemoteFollow, ServerWaits, REACH_RETRY},
+    remote_follow::{MeshWaits, RemoteFollow, REACH_RETRY},
     watcher::{Denied, End, FollowPort, Ports, Reconnect, Record, Unfollowed},
     Watches,
 };
 use crate::app::{
     mcp_server::{
-        remotes::RemoteSet,
         tokens::TokenSet,
         webhooks::{WebhookSet, WebhookTarget},
     },
@@ -35,14 +33,12 @@ fn unix_now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// One watch's ports: the watch's key, webhook, and remote, and the task
+/// One watch's ports: the watch's key and webhook, and the task
 /// generation running it.
 pub(super) struct ServerPorts {
     pub(super) watches: Arc<Watches>,
     pub(super) key: Key,
     pub(super) webhook: String,
-    /// The remote the session is on, by name; none for this server's own.
-    pub(super) server: Option<String>,
     pub(super) generation: u64,
 }
 
@@ -50,7 +46,7 @@ impl ServerPorts {
     /// Whether the session is a machine's linked with this one, which the
     /// daemon's `wait` follows, as `<machine>:<id>` names it.
     fn on_linked_machine(&self) -> bool {
-        self.server.is_none() && handles::split_qualified(self.key.1.as_str()).is_some()
+        handles::split_qualified(self.key.1.as_str()).is_some()
     }
 
     /// Applies how the watch ended, unless it was replaced or removed
@@ -80,12 +76,11 @@ impl ServerPorts {
     }
 }
 
-/// A watch's follow of its session, on this server's daemon, on a machine
-/// linked with this one, or on a remote.
+/// A watch's follow of its session, on this server's daemon or on a
+/// machine linked with this one.
 pub(super) enum ServerFollow {
     Local(Box<Follow>),
     Linked(Box<RemoteFollow<MeshWaits>>),
-    Remote(Box<RemoteFollow<ServerWaits>>),
 }
 
 impl FollowPort for ServerFollow {
@@ -93,7 +88,6 @@ impl FollowPort for ServerFollow {
         match self {
             Self::Local(follow) => Ok(follow.next().await),
             Self::Linked(follow) => follow.next().await.map(Followed::News),
-            Self::Remote(follow) => follow.next().await.map(Followed::News),
         }
     }
 
@@ -102,7 +96,7 @@ impl FollowPort for ServerFollow {
             Self::Local(follow) => follow.progressed(),
             // Never asked: a `wait`'s follow ends only with an error,
             // which ends the watch, never with a detach to reopen after.
-            Self::Linked(_) | Self::Remote(_) => true,
+            Self::Linked(_) => true,
         }
     }
 }
@@ -111,17 +105,6 @@ impl Ports for ServerPorts {
     type Follow = ServerFollow;
 
     async fn follow(&self, connect: Reconnect) -> Result<ServerFollow, Unfollowed> {
-        if let Some(server) = &self.server {
-            let waits = ServerWaits {
-                accounts: self.watches.accounts.clone(),
-                server: server.clone(),
-                session: self.key.1.clone(),
-            };
-            return Ok(ServerFollow::Remote(Box::new(RemoteFollow::new(
-                waits,
-                REACH_RETRY,
-            ))));
-        }
         if self.on_linked_machine() {
             let waits = MeshWaits {
                 watches: Arc::clone(&self.watches),
@@ -154,14 +137,10 @@ impl Ports for ServerPorts {
     async fn authorize(&self) -> Result<WebhookTarget, Denied> {
         let accounts = self.watches.accounts.clone();
         let sets = tokio::task::spawn_blocking(move || {
-            anyhow::Ok((
-                accounts.load::<TokenSet>()?,
-                accounts.load::<WebhookSet>()?,
-                accounts.load::<RemoteSet>()?,
-            ))
+            anyhow::Ok((accounts.load::<TokenSet>()?, accounts.load::<WebhookSet>()?))
         })
         .await;
-        let (tokens, webhooks, remotes) = match sets {
+        let (tokens, webhooks) = match sets {
             Ok(Ok(sets)) => sets,
             Ok(Err(error)) => return Err(Denied::Stall(format!("{error:#}"))),
             Err(error) => return Err(Denied::Stall(error.to_string())),
@@ -174,12 +153,6 @@ impl Ports for ServerPorts {
             .for_token(name, &self.webhook)
             .map_err(|unbound| Denied::Drop(unbound.to_string()))?
             .clone();
-        if let Some(server) = &self.server {
-            // The remote holds the hub to its workspaces on every `wait`
-            // the follow makes; here it only has to be there still.
-            remotes.require(server).map_err(Denied::Drop)?;
-            return Ok(target);
-        }
         // Every `wait` of the follow holds the token to its reach on that
         // machine, and that machine's grant holds this one, so news is
         // POSTed as the `wait` that brought it allowed; an unlinked machine

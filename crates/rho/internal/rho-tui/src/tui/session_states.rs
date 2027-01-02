@@ -74,7 +74,7 @@ fn turn_state(job: &JobSummary, ends_are_news: bool) -> SessionState {
 }
 
 /// Whether the sessions list may show a session in `state`: any but the bot's
-/// private chat, which `rho bot chat` opens and which is there only while it
+/// private chat, which `rho bot open` opens and which is there only while it
 /// waits on the person, who has to find it.
 pub(super) fn is_listed(is_bot_chat: bool, state: SessionState) -> bool {
     !is_bot_chat || state == SessionState::NeedsYou

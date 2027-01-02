@@ -324,23 +324,8 @@ async fn guest_waits_for_open_files(sandbox: &Sandbox, browser: &Browser) {
 async fn device_rotation(sandbox: &Sandbox, owner: &rho_protocol::Client, browser: &Browser) {
     use super::devices::{connect_over_bridge, serve_bridge};
     let (_bridge, address) = serve_bridge(sandbox).await;
-    let pair = || {
-        let result = sandbox
-            .rho("fixed")
-            .args(["daemon", "bridge", "pair", "tablet"])
-            .stdout(std::process::Stdio::piped())
-            .output()
-            .unwrap();
-        assert!(result.status.success());
-        let Ok(rho_protocol::AnyPairing::Token(pairing)) =
-            std::str::from_utf8(&result.stdout).unwrap().trim().parse()
-        else {
-            panic!("expected paired token")
-        };
-        pairing
-    };
-    let first = pair();
-    let (device, _closed) = connect_over_bridge(&address, first.token.secret(), "forged").await;
+    let first = super::network::token(sandbox, "tablet").await;
+    let (device, _closed) = connect_over_bridge(&address, &first, "forged").await;
     // Served to a device over the bridge; a newer pack answers at once, so
     // this downloads nothing.
     let record = sandbox
@@ -369,7 +354,7 @@ async fn device_rotation(sandbox: &Sandbox, owner: &rho_protocol::Client, browse
             .status(),
         200
     );
-    drop(pair());
+    super::network::token(sandbox, "tablet").await;
     sandbox
         .poll_until("credential rotation to revoke the link", async || {
             let status = owner

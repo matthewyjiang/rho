@@ -55,7 +55,8 @@ pub struct WatchRecord {
     pub session: SessionId,
     pub token: String,
     pub webhook: String,
-    /// The remote the session is on, by name; none for this server's own.
+    /// The remote a 3.x hub watched the session on, by name, which nothing
+    /// follows now; none for every watch this server adds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) server: Option<String>,
     /// The news last delivered, or returned by the `watch` call itself,
@@ -70,6 +71,14 @@ pub struct WatchRecord {
     /// that machine cannot be reached, as while it sleeps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<String>,
+}
+
+impl WatchRecord {
+    /// Whether this server follows it: not a 3.x hub's watch of a remote's
+    /// session.
+    pub fn is_own(&self) -> bool {
+        self.server.is_none()
+    }
 }
 
 /// A webhook's last delivery.

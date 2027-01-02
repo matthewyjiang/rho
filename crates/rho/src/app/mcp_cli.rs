@@ -1,6 +1,6 @@
 //! CLI handlers for `rho mcp`: `list` and `show` inspect the MCP servers
-//! rho connects to, and `secret` stores what they read; `serve`, `token`,
-//! `webhook`, and `remote` run rho's sessions as one (`rho_daemon::app::mcp_server`).
+//! rho connects to, and `secret` stores what they read; `serve`, `token`
+//! and `webhook` run rho's sessions as one (`rho_daemon::app::mcp_server`).
 
 use serde::Serialize;
 
@@ -17,8 +17,6 @@ use rho_sessions::{
 
 use rho_sessions::app::{config_repository::ConfigRepository, configured_mcp::ConfiguredMcp};
 
-#[path = "mcp_cli_remote.rs"]
-mod remote;
 #[path = "mcp_cli_secret.rs"]
 mod secret;
 #[path = "mcp_cli_serve.rs"]
@@ -41,7 +39,6 @@ pub(super) async fn run(command: &McpCommand, cli: &Cli) -> anyhow::Result<()> {
         McpCommand::Remove => setup::remove(),
         McpCommand::Token { command } => serve::token(command, cli),
         McpCommand::Webhook { command } => webhook::webhook(command, cli),
-        McpCommand::Remote { command } => remote::remote(command, cli).await,
         McpCommand::Secret { command } => secret::secret(command).await,
     }
 }
