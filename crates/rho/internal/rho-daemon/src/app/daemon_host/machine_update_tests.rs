@@ -7,7 +7,7 @@ use rho_protocol::{HostStreamEnd, HostStreamReadParams};
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::update::{By, Lookups, ScoopFolder, UpdateInfo};
+use crate::update::{By, Lookups, ScoopFolder, Target, UpdateInfo};
 use rho_daemon_link::daemon::Ending;
 
 /// What the stand-in installer does next.
@@ -31,6 +31,7 @@ impl Install for Driven {
     fn install<'a>(
         &'a self,
         _: ClientEnvironment,
+        _: Option<Releases>,
         replaced: Option<String>,
         progress: &'a mut Progress,
     ) -> impl Future<Output = anyhow::Result<Unattended>> + Send + 'a {
@@ -358,6 +359,23 @@ async fn the_result_waits_for_the_update_and_holds_the_watch_until_then() {
     }
 }
 
+// Covers: a channel a newer client names is refused, rather than taken for
+// an update of the releases the machine follows.
+// Owner: daemon update host calls.
+#[tokio::test]
+async fn a_channel_the_daemon_does_not_know_starts_no_update() {
+    let driving = driving(0, None);
+
+    let refused = driving.updates.start(
+        caller(1, "rho-ui"),
+        DaemonUpdateParams::new(UpdateRestart::WhenIdle).switching_to(ReleaseChannel::Unknown),
+        ClientEnvironment::default(),
+    );
+
+    assert_eq!(refused.unwrap_err().code, ErrorCode::InvalidParams.code());
+    assert_eq!(driving.updates.follow(), Follow::Watch);
+}
+
 // Covers: a failed update answers an error that says why and ends with the
 // last OUTPUT_TAIL_BYTES of its output, not its first, marked cut, and
 // leaves the daemon as it was: nothing for the upgrade watch to do. The
@@ -657,6 +675,7 @@ fn a_check_answers_as_rho_update_check_json() {
             latest_tag: "rho-coding-agent-v3.12.0".to_owned(),
             latest_version: "3.12.0".to_owned(),
             current_version: current.to_owned(),
+            target: Target::Follow(Releases::Stable),
         };
         let lookups = Lookups::Found {
             cargo_root: None,

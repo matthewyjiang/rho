@@ -2,7 +2,8 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::{InstallMethod, Lookups, UpdateCheck, UpdateInfo};
-use crate::update::{By, ScoopFolder};
+use crate::update::{By, ScoopFolder, Target};
+use rho_sessions::config::Releases;
 
 // Covers: the `rho update --check --json` object rho-ui parses: field and
 // method names, `update_available` from the version order, the command
@@ -17,6 +18,7 @@ fn check_report_is_the_client_contract() {
         latest_tag: LATEST_TAG.into(),
         latest_version: "3.1.1".into(),
         current_version: current.into(),
+        target: Target::Follow(Releases::Stable),
     };
     let script_command = InstallMethod::Script
         .update_command(LATEST_TAG)
@@ -32,6 +34,7 @@ fn check_report_is_the_client_contract() {
                 "method": "pacman",
                 "command": "sudo pacman -Sy mjiang-extras/rho-coding-agent",
                 "needs_terminal": true,
+                "channel": "stable",
             }),
         ),
         (
@@ -44,6 +47,7 @@ fn check_report_is_the_client_contract() {
                 "method": "dnf",
                 "command": "sudo dnf upgrade --refresh rho-coding-agent",
                 "needs_terminal": true,
+                "channel": "stable",
             }),
         ),
         (
@@ -56,6 +60,7 @@ fn check_report_is_the_client_contract() {
                 "method": "scoop-global",
                 "command": null,
                 "needs_terminal": cfg!(windows),
+                "channel": "stable",
             }),
         ),
         (
@@ -70,6 +75,7 @@ fn check_report_is_the_client_contract() {
                 // On Windows `rho update` replaces the install script's
                 // rho itself.
                 "needs_terminal": false,
+                "channel": "stable",
             }),
         ),
     ];
@@ -95,6 +101,7 @@ fn check_command_names_what_the_lookups_found() {
         latest_tag: "rho-coding-agent-v3.1.1".into(),
         latest_version: "3.1.1".into(),
         current_version: current.into(),
+        target: Target::Follow(Releases::Stable),
     };
     let found = |mise_tool: Result<&str, &str>| Lookups::Found {
         cargo_root: None,

@@ -124,6 +124,7 @@ edit_tool = "auto" # auto, str_replace, or apply_patch
 permission_mode = "bypass" # bypass, auto, allow_edits, plan, or supervised
 inline_shell = "bash" # bash default on macOS/Linux; powershell on Windows
 # credential_store = "os" # or "file"; omit until first /login chooses
+# releases = "beta" # the 4.0 beta; set by `rho update --beta`, Stable without it
 # trust_project_hooks = true # run projects' .rho/hooks.toml; off until you set it
 
 [prompt_templates]

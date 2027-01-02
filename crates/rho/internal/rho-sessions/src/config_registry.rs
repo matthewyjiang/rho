@@ -15,7 +15,7 @@ use super::setting::{
 };
 use super::{
     AuthOrigin, AuthSource, CodemodeMode, Config, EditTool, ExaSearchConnection,
-    InternalAgentModelConfig, InternalAgentTarget, OpenAiSearchConnection, SearchBackend,
+    InternalAgentModelConfig, InternalAgentTarget, OpenAiSearchConnection, Releases, SearchBackend,
     WebSearchMode,
 };
 use {
@@ -66,6 +66,7 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &PUSH_GRACE,
     &CREDENTIAL_STORE,
     &TRUST_PROJECT_HOOKS,
+    &RELEASES,
 ];
 
 const fn meta(
@@ -814,6 +815,26 @@ static TRUST_PROJECT_HOOKS: Setting<Config, Option<bool>> = Setting {
     spec: (),
     get: |config| config.trust_project_hooks,
     set: |config, trusted| config.trust_project_hooks = trusted,
+    validate: any_value,
+};
+
+/// Changed only through `rho/daemon/update`, which saves it once this
+/// machine's rho switched.
+static RELEASES: Setting<Config, Option<Releases>> = Setting {
+    key: "behavior.releases",
+    meta: read_only(
+        per_machine(daemon_wide(meta(
+            "agent",
+            None,
+            "Releases",
+            "",
+            Apply::Immediately,
+        ))),
+        "rho/daemon/update",
+    ),
+    spec: (),
+    get: |config| config.releases,
+    set: |config, releases| config.releases = releases,
     validate: any_value,
 };
 

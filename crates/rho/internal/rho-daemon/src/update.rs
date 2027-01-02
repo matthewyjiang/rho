@@ -1,5 +1,5 @@
 use rho_daemon_link::{
-    release_lookup::{latest_release_tag, release_tag_to_version, ARCHIVE, CRATE_NAME},
+    release_lookup::{newest_release_tag, release_tag_to_version, ARCHIVE, CRATE_NAME},
     scoop::ScoopInstallScope,
     version::version_is_newer,
 };
@@ -17,6 +17,7 @@ use crate::installation::{
 use anyhow::Context;
 #[cfg(not(windows))]
 use rho_protocol::ClientEnvironment;
+use rho_sessions::config::Releases;
 use serde::Serialize;
 #[cfg(not(windows))]
 use tokio::process::Command;
@@ -25,6 +26,8 @@ use tokio::process::Command;
 mod check;
 #[path = "update_in_place.rs"]
 mod in_place;
+#[path = "update_releases.rs"]
+mod releases;
 #[path = "update_scoop.rs"]
 mod scoop;
 pub(crate) use scoop::ScoopFolder;
@@ -34,6 +37,7 @@ pub use check::UpdateCheck;
 #[cfg(windows)]
 pub use in_place::remove_update_leftovers;
 pub(crate) use in_place::{hold_swaps, process_runs, verify_checksum};
+pub use releases::{check_switched, finish_switch, following, only_stable, Switched, Target};
 pub(crate) use unattended::{
     check_unattended, is_copy, scoop_rho_of_copy, update_unattended, Lands, Unattended,
 };
@@ -46,13 +50,18 @@ const REPOSITORY: &str = "https://github.com/matthewyjiang/rho";
 const MISE_CRATES_IO_TOOL: &str = "cargo:rho-coding-agent";
 /// Shell command that fetches and runs `install.sh` from `git_ref`. Pinned to
 /// the release tag being installed so an update runs reviewed, released code
-/// rather than whatever `main` holds at that moment.
+/// rather than whatever `main` holds at that moment, and installs that
+/// release: left to itself, the script installs the latest stable one.
 #[cfg(not(windows))]
 fn script_install_sh_command(git_ref: &str) -> String {
+    let version = match release_tag_to_version(git_ref) {
+        Some(_) => format!("RHO_VERSION={git_ref} "),
+        None => String::new(),
+    };
     format!(
         "tmp=$(mktemp) || exit; curl --proto '=https' --tlsv1.2 -LsSf \
          https://raw.githubusercontent.com/matthewyjiang/rho/{git_ref}/scripts/install.sh \
-         -o \"$tmp\"; status=$?; if [ $status -eq 0 ]; then sh \"$tmp\"; status=$?; fi; \
+         -o \"$tmp\"; status=$?; if [ $status -eq 0 ]; then {version}sh \"$tmp\"; status=$?; fi; \
          rm -f \"$tmp\"; exit $status"
     )
 }
@@ -60,8 +69,12 @@ fn script_install_sh_command(git_ref: &str) -> String {
 /// PowerShell equivalent of [`script_install_sh_command`], pinned to `git_ref`.
 #[cfg(windows)]
 fn script_install_ps1_command(git_ref: &str) -> String {
+    let version = match release_tag_to_version(git_ref) {
+        Some(_) => format!("$env:RHO_VERSION='{git_ref}'; "),
+        None => String::new(),
+    };
     format!(
-        "irm https://raw.githubusercontent.com/matthewyjiang/rho/{git_ref}/scripts/install.ps1 | iex"
+        "{version}irm https://raw.githubusercontent.com/matthewyjiang/rho/{git_ref}/scripts/install.ps1 | iex"
     )
 }
 
@@ -80,18 +93,23 @@ fn install_script_ref(tag: String) -> String {
     }
 }
 
-/// The newest published rho release, next to the running version.
+/// The newest published rho release an update takes, next to the running
+/// version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateInfo {
     pub latest_tag: String,
     pub latest_version: String,
     pub current_version: String,
+    pub target: Target,
 }
 
 impl UpdateInfo {
-    /// Whether the latest release is newer than the running rho.
+    /// Whether an update installs the latest release: it is newer than the
+    /// running rho, or a person goes back to it from a beta.
     pub fn is_available(&self) -> bool {
         version_is_newer(&self.latest_version, &self.current_version)
+            || (self.target.goes_back_from(&self.current_version)
+                && self.latest_version != self.current_version)
     }
 }
 
@@ -119,6 +137,16 @@ impl InstallMethod {
             Self::Scoop => "Scoop",
             Self::ScoopGlobal => "Scoop (global)",
             Self::Script => "install script",
+        }
+    }
+
+    /// Whether betas reach this method: the package managers only get
+    /// stable releases.
+    fn has_beta(self) -> bool {
+        match self {
+            Self::Script => true,
+            Self::Cargo => !self.leaves_cargo(),
+            Self::Mise | Self::Pacman | Self::Dnf | Self::Scoop | Self::ScoopGlobal => false,
         }
     }
 
@@ -285,10 +313,10 @@ impl Printed {
     }
 }
 
-/// Looks up the newest published release. `rho update`, `rho update --check`,
+/// Looks up the newest published release of `target`'s. `rho update`, `rho update --check`,
 /// and the TUI's update notice all ask this.
-pub async fn latest_release(current_version: &str) -> anyhow::Result<UpdateInfo> {
-    let latest_tag = latest_release_tag().await?;
+pub async fn latest_release(current_version: &str, target: Target) -> anyhow::Result<UpdateInfo> {
+    let latest_tag = newest_release_tag(target.releases()).await?;
     let Some(latest_version) = release_tag_to_version(&latest_tag) else {
         anyhow::bail!("latest release tag '{latest_tag}' does not contain a version");
     };
@@ -296,11 +324,22 @@ pub async fn latest_release(current_version: &str) -> anyhow::Result<UpdateInfo>
         latest_tag,
         latest_version,
         current_version: current_version.to_string(),
+        target,
     })
 }
 
 pub async fn update_notice(current_version: &str) -> Option<String> {
-    match tokio::time::timeout(Duration::from_millis(900), latest_release(current_version)).await {
+    // How rho was installed takes programs to find out, and only tells
+    // where the beta is chosen.
+    let (target, limit) = match releases::saved() {
+        Releases::Stable => (Target::Follow(Releases::Stable), Duration::from_millis(900)),
+        // The API's whole list is a longer answer than the website's.
+        Releases::Beta => (
+            Target::followed(detect_install_method()),
+            Duration::from_secs(10),
+        ),
+    };
+    match tokio::time::timeout(limit, latest_release(current_version, target)).await {
         Ok(Ok(update)) if update.is_available() => {
             let method = detect_install_method();
             Some(format!(
@@ -448,19 +487,21 @@ impl Plan {
     }
 }
 
-/// Looks up the latest release for `method`, saying so to `report` as `rho
+/// Looks up the latest release of `target`'s for `method`, saying so to `report` as `rho
 /// update` does, and plans the update `by` runs; `None` once rho is up to
 /// date. Both `rho update` and the daemon's update ([`update_unattended`])
-/// start here.
+/// start here. Only an update of a stable rho to Stable goes on without the
+/// release: the commands it then runs know of no other.
 pub async fn prepare(
     method: InstallMethod,
     by: By,
+    target: Target,
     current_version: &str,
     report: &mut impl Report,
 ) -> anyhow::Result<Option<Plan>> {
     report.say(&format!("detected install method: {}", method.label()));
 
-    let latest = match latest_release(current_version).await {
+    let latest = match latest_release(current_version, target).await {
         Ok(update) if update.is_available() => {
             report.say(&format!(
                 "rho v{} is available (current v{}).",
@@ -471,6 +512,9 @@ pub async fn prepare(
         Ok(_) => {
             report.say(&format!("rho is up to date (v{current_version})."));
             return Ok(None);
+        }
+        Err(err) if !target.updates_blindly(current_version) => {
+            return Err(err.context("could not check the latest rho release"));
         }
         Err(err) => Err(err),
     };

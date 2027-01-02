@@ -125,6 +125,8 @@ fn validate_cli_rejects_session_flags_with_non_interactive_commands() {
             Command::Update {
                 check: false,
                 json: false,
+                beta: false,
+                stable: false,
             },
         ] {
             let cli = Cli {

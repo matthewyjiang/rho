@@ -377,6 +377,14 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
         /// Print the `--check` report as one JSON object.
         #[arg(long, requires = "check")]
         json: bool,
+        /// Switch this machine to 4.0 beta releases and update.
+        /// With `--check`, only report what that would install.
+        #[arg(long, conflicts_with = "stable")]
+        beta: bool,
+        /// Switch this machine to Stable releases and update.
+        /// With `--check`, only report what that would install.
+        #[arg(long)]
+        stable: bool,
     },
     /// Uninstall Rho after confirmation, preserving user data by default.
     Uninstall {

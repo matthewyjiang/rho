@@ -2,25 +2,31 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 
-use super::{is_copy, newer};
+use super::{expected, is_copy};
 
 // Covers: an installer that finished without changing the version, as
 // mise holding a pinned version does, is an error naming the file and the
 // version it still prints, not an update "installed" to the version the
-// daemon runs; a newer one is the version the update answers.
+// daemon runs; a newer one is the version the update answers. A switch takes
+// the version it asked for, an older one too, and no other.
 // Owner: unattended update, probe of the installed rho.
 #[test]
 fn an_installed_rho_no_newer_than_the_running_one_is_an_error() {
     let path = Path::new("/opt/rho/bin/rho");
 
-    let same = newer(path, "3.10.0".to_owned(), "3.10.0").unwrap_err();
-    let newer_one = newer(path, "3.11.0".to_owned(), "3.10.0").unwrap();
+    let same = expected(path, "3.10.0".to_owned(), "3.10.0", None).unwrap_err();
+    let newer_one = expected(path, "3.11.0".to_owned(), "3.10.0", None).unwrap();
+    let beta = "4.0.0-beta.1";
+    let back = expected(path, "3.46.0".to_owned(), beta, Some("3.46.0")).unwrap();
+    let another = expected(path, "3.47.0".to_owned(), beta, Some("3.46.0"));
 
     assert_eq!(
         same.to_string(),
         "the installer finished, but /opt/rho/bin/rho still reports rho 3.10.0"
     );
     assert_eq!(newer_one, "3.11.0");
+    assert_eq!(back, "3.46.0");
+    assert!(another.is_err());
 }
 
 // Covers: the daemon tells it runs from its own copy of rho, as for a

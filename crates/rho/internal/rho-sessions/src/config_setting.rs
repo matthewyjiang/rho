@@ -744,6 +744,7 @@ choice_setting_types!(
     super::ExaSearchConnection,
     super::CodemodeMode,
     super::EditTool,
+    super::Releases,
     rho_providers::credentials::CredentialStoreBackend,
     super::StreamingMode,
     super::IconMode,
@@ -865,6 +866,24 @@ impl Choice for super::EditTool {
     }
     fn choice_help(self) -> Option<&'static str> {
         Some(self.detail())
+    }
+}
+
+impl Choice for super::Releases {
+    fn choices() -> Vec<Self> {
+        vec![Self::Stable, Self::Beta]
+    }
+    fn choice_value(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+        }
+    }
+    fn choice_label(self) -> &'static str {
+        match self {
+            Self::Stable => "Stable",
+            Self::Beta => "4.0 beta",
+        }
     }
 }
 

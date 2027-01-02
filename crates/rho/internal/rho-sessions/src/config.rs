@@ -292,6 +292,8 @@ pub struct Config {
     /// say. `None` until someone chose: no, but unlike `Some(false)` it
     /// takes nothing from a session Rho opens again by itself.
     pub trust_project_hooks: Option<bool>,
+    /// Which releases this machine's rho updates to; `None` is Stable.
+    pub releases: Option<Releases>,
     pub inline_shell: String,
     pub prompt_templates: crate::prompt_templates::PromptTemplates,
     pub providers: ProviderConfigs,
@@ -340,6 +342,7 @@ impl Default for Config {
             permission_mode: PermissionMode::Bypass,
             credential_store: None,
             trust_project_hooks: None,
+            releases: None,
             inline_shell: default_inline_shell(),
             prompt_templates: Default::default(),
             providers: ProviderConfigs::default(),
@@ -466,6 +469,16 @@ pub enum EditTool {
     Auto,
     /// Pin one concrete model-facing edit format.
     Pinned(rho_tools::EditFormat),
+}
+
+/// The releases a rho updates to (`behavior.releases`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Releases {
+    #[default]
+    Stable,
+    /// The newest release, betas included.
+    Beta,
 }
 
 impl EditTool {
@@ -641,7 +654,7 @@ impl Config {
     /// another writer holds it. Nothing is written when the file does not
     /// load before the edit, or would not load after it. What an editor
     /// saves meanwhile, which takes no lock, stays beside the change.
-    pub(crate) fn edit<T>(path: &Path, edit: impl FnOnce(&mut Config) -> T) -> anyhow::Result<T> {
+    pub fn edit<T>(path: &Path, edit: impl FnOnce(&mut Config) -> T) -> anyhow::Result<T> {
         // Waits out a save under way before the lock, which refuses others.
         ConfigDocument::read(path)?;
         let _lock = crate::edit_lock::acquire_edit_lock(path)

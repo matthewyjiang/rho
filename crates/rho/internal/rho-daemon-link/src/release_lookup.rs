@@ -9,6 +9,9 @@
 //! one. The API's release list is asked only when the website names no
 //! complete rho release or does not answer. `scripts/install.sh` and
 //! `scripts/install.ps1` look a release up the same way.
+//!
+//! The website names no prerelease, so the newest beta is looked up in the
+//! API's list alone.
 
 use std::time::Duration;
 
@@ -16,9 +19,10 @@ use reqwest::{
     header::{HeaderMap, ACCEPT, LOCATION, RETRY_AFTER},
     redirect, Client, Response, StatusCode,
 };
+use rho_sessions::config::Releases;
 use serde::Deserialize;
 
-use crate::version::parse_version;
+use crate::version::{is_prerelease, parse_version};
 
 pub const CRATE_NAME: &str = "rho-coding-agent";
 const RELEASE_TAG_PREFIX: &str = "rho-coding-agent-v";
@@ -169,18 +173,36 @@ pub fn release_tag_to_version(tag: &str) -> Option<String> {
         .then(|| version.to_string())
 }
 
-/// The tag of the newest complete rho release.
+/// Whether `tag` is a stable rho release's. GitHub's own marks are not
+/// enough: a beta marked Latest by mistake would reach everyone.
+fn is_stable(tag: &str) -> bool {
+    release_tag_to_version(tag).is_some_and(|version| !is_prerelease(&version))
+}
+
+/// The tag of the newest complete stable rho release.
 pub async fn latest_release_tag() -> Result<String, LookupError> {
+    newest_release_tag(Releases::Stable).await
+}
+
+/// The tag of the newest complete rho release among `releases`.
+pub async fn newest_release_tag(releases: Releases) -> Result<String, LookupError> {
     Repository {
         website: "https://github.com/matthewyjiang/rho".to_owned(),
         api: "https://api.github.com/repos/matthewyjiang/rho".to_owned(),
         archive: ARCHIVE,
     }
-    .latest_tag()
+    .newest_tag(releases)
     .await
 }
 
 impl Repository {
+    async fn newest_tag(&self, releases: Releases) -> Result<String, LookupError> {
+        match releases {
+            Releases::Stable => self.latest_tag().await,
+            Releases::Beta => self.tag_from_api(Releases::Beta).await,
+        }
+    }
+
     async fn latest_tag(&self) -> Result<String, LookupError> {
         match tokio::time::timeout(REQUEST_TIMEOUT, self.tag_from_website()).await {
             Ok(Ok(Some(tag))) => return Ok(tag),
@@ -194,7 +216,7 @@ impl Repository {
                 tracing::debug!(target: "rho_coding_agent::update::lookup", "GitHub's website did not answer in time")
             }
         }
-        self.tag_from_api().await
+        self.tag_from_api(Releases::Stable).await
     }
 
     /// The release marked Latest, if it is a rho release with this machine's
@@ -206,8 +228,7 @@ impl Repository {
             .head(format!("{}/releases/latest", self.website))
             .send()
             .await?;
-        let Some(tag) = redirected_tag(&latest).filter(|tag| release_tag_to_version(tag).is_some())
-        else {
+        let Some(tag) = redirected_tag(&latest).filter(|tag| is_stable(tag)) else {
             return Ok(None);
         };
         if let Some(archive) = self.archive {
@@ -225,8 +246,10 @@ impl Repository {
         Ok(Some(tag.to_owned()))
     }
 
-    /// The first complete rho release in the API's list, newest first.
-    async fn tag_from_api(&self) -> Result<String, LookupError> {
+    /// The newest complete rho release in the API's list: the first stable
+    /// one, as it lists the newest first, or the highest version where betas
+    /// count, since one may come out after a stable release it precedes.
+    async fn tag_from_api(&self, which: Releases) -> Result<String, LookupError> {
         let client = client(redirect::Policy::default())?;
         let mut page = 1_usize;
         loop {
@@ -241,10 +264,19 @@ impl Repository {
             }
             let releases = answer.json::<Vec<Release>>().await?;
             let listed = releases.len();
-            if let Some(release) = releases
+            let mut complete = releases
                 .into_iter()
-                .find(|release| release.is_complete(self.archive))
-            {
+                .filter(|release| release.is_complete(self.archive));
+            let newest = match which {
+                Releases::Stable => {
+                    complete.find(|release| !release.prerelease && is_stable(&release.tag_name))
+                }
+                Releases::Beta => complete.max_by_key(|release| {
+                    release_tag_to_version(&release.tag_name)
+                        .and_then(|version| parse_version(&version))
+                }),
+            };
+            if let Some(release) = newest {
                 return Ok(release.tag_name);
             }
             if listed < RELEASES_PER_PAGE {
@@ -283,7 +315,6 @@ impl Release {
     fn is_complete(&self, archive: Option<&str>) -> bool {
         let has = |name: &str| self.assets.iter().any(|asset| asset.name == name);
         !self.draft
-            && !self.prerelease
             && release_tag_to_version(&self.tag_name).is_some()
             && archive.is_none_or(|archive| has(archive) && has(&format!("{archive}.sha256")))
     }
