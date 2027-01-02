@@ -12,12 +12,14 @@ use crate::{
 };
 
 fn cycle_to_the_other_running_subagent(harness: &mut PtyHarness) -> anyhow::Result<()> {
-    let screen = harness.screen().contents();
-    let on_explorer = screen.contains(" · explorer");
-    let on_worker = screen.contains(" · worker");
-    if on_explorer == on_worker {
-        anyhow::bail!("attach view should show exactly one of worker or explorer:\n{screen}");
-    }
+    // The view opens with its footer, and names its agent once the run's
+    // status arrives.
+    harness.wait_for_screen(
+        "exactly one of worker and explorer",
+        WaitTimeout::secs(10, "the attached run's status"),
+        |screen| screen.contains_text(" · explorer") != screen.contains_text(" · worker"),
+    )?;
+    let on_worker = harness.screen().contents().contains(" · worker");
     harness.inject_key(&Key::Tab)?;
     let next = if on_worker {
         " · explorer"
