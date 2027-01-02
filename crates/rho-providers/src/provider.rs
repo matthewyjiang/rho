@@ -4,62 +4,64 @@
 //! [`ProviderDescriptor`] owns its runtime shape and optional default model so
 //! new providers are table rows rather than parallel match arms.
 
-pub const OPENAI_API_KEY_ACCOUNT: &str = "provider:openai:api-key";
-pub const ANTHROPIC_API_KEY_ACCOUNT: &str = "provider:anthropic:api-key";
-pub const GOOGLE_API_KEY_ACCOUNT: &str = "provider:google:api-key";
-pub const CODEX_TOKENS_ACCOUNT: &str = "provider:openai-codex:tokens";
-pub const GITHUB_COPILOT_TOKENS_ACCOUNT: &str = "provider:github-copilot:tokens";
-pub const XAI_API_KEY_ACCOUNT: &str = "provider:xai:api-key";
+use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
+
+pub(crate) const OPENAI_API_KEY_ACCOUNT: &str = "provider:openai:api-key";
+pub(crate) const ANTHROPIC_API_KEY_ACCOUNT: &str = "provider:anthropic:api-key";
+pub(crate) const GOOGLE_API_KEY_ACCOUNT: &str = "provider:google:api-key";
+pub(crate) const CODEX_TOKENS_ACCOUNT: &str = "provider:openai-codex:tokens";
+pub(crate) const GITHUB_COPILOT_TOKENS_ACCOUNT: &str = "provider:github-copilot:tokens";
+pub(crate) const XAI_API_KEY_ACCOUNT: &str = "provider:xai:api-key";
 pub const XAI_TOKENS_ACCOUNT: &str = "provider:xai:tokens";
-pub const MOONSHOT_API_KEY_ACCOUNT: &str = "provider:moonshot:api-key";
-pub const OLLAMA_API_KEY_ACCOUNT: &str = "provider:ollama:api-key";
-pub const OLLAMA_CLOUD_API_KEY_ACCOUNT: &str = "provider:ollama-cloud:api-key";
-pub const POOLSIDE_API_KEY_ACCOUNT: &str = "provider:poolside:api-key";
-pub const OPENROUTER_API_KEY_ACCOUNT: &str = "provider:openrouter:api-key";
-pub const OPENROUTER_OAUTH_KEY_ACCOUNT: &str = "provider:openrouter:oauth-key";
+pub(crate) const MOONSHOT_API_KEY_ACCOUNT: &str = "provider:moonshot:api-key";
+pub(crate) const OLLAMA_API_KEY_ACCOUNT: &str = "provider:ollama:api-key";
+pub(crate) const OLLAMA_CLOUD_API_KEY_ACCOUNT: &str = "provider:ollama-cloud:api-key";
+pub(crate) const POOLSIDE_API_KEY_ACCOUNT: &str = "provider:poolside:api-key";
+pub(crate) const OPENROUTER_API_KEY_ACCOUNT: &str = "provider:openrouter:api-key";
+pub(crate) const OPENROUTER_OAUTH_KEY_ACCOUNT: &str = "provider:openrouter:oauth-key";
 pub const KIMI_TOKENS_ACCOUNT: &str = "provider:kimi-code:tokens";
-pub const QWEN_TOKEN_PLAN_API_KEY_ACCOUNT: &str = "provider:qwen-token-plan:api-key";
-pub const META_API_KEY_ACCOUNT: &str = "provider:meta:api-key";
-pub const META_MUSE_TOKENS_ACCOUNT: &str = "provider:meta:muse";
-pub const OPENCODE_GO_API_KEY_ACCOUNT: &str = "provider:opencode-go:api-key";
-pub const OPENCODE_API_KEY_ACCOUNT: &str = "provider:opencode:api-key";
-pub const MINIMAX_API_KEY_ACCOUNT: &str = "provider:minimax:api-key";
-pub const TYPESAFE_API_KEY_ACCOUNT: &str = "provider:typesafe:api-key";
-pub const MISTRAL_API_KEY_ACCOUNT: &str = "provider:mistral:api-key";
-pub const AWS_BEDROCK_API_KEY_ACCOUNT: &str = "provider:aws-bedrock:api-key";
+pub(crate) const QWEN_TOKEN_PLAN_API_KEY_ACCOUNT: &str = "provider:qwen-token-plan:api-key";
+pub(crate) const META_API_KEY_ACCOUNT: &str = "provider:meta:api-key";
+pub(crate) const META_MUSE_TOKENS_ACCOUNT: &str = "provider:meta:muse";
+pub(crate) const OPENCODE_GO_API_KEY_ACCOUNT: &str = "provider:opencode-go:api-key";
+pub(crate) const OPENCODE_API_KEY_ACCOUNT: &str = "provider:opencode:api-key";
+pub(crate) const MINIMAX_API_KEY_ACCOUNT: &str = "provider:minimax:api-key";
+pub(crate) const TYPESAFE_API_KEY_ACCOUNT: &str = "provider:typesafe:api-key";
+pub(crate) const MISTRAL_API_KEY_ACCOUNT: &str = "provider:mistral:api-key";
+pub(crate) const AWS_BEDROCK_API_KEY_ACCOUNT: &str = "provider:aws-bedrock:api-key";
 
 /// Auth profile id meaning "this provider needs no credential".
 pub const KEYLESS_AUTH: &str = "none";
 
-pub const OLLAMA_API_BASE: &str = "http://127.0.0.1:11434/v1";
-pub const OLLAMA_CLOUD_API_BASE: &str = "https://ollama.com/v1";
-pub const MOONSHOT_API_BASE: &str = "https://api.moonshot.ai/v1";
-pub const POOLSIDE_API_BASE: &str = "https://inference.poolside.ai/v1";
-pub const OPENROUTER_API_BASE: &str = "https://openrouter.ai/api/v1";
-pub const KIMI_CODE_API_BASE: &str = "https://api.kimi.com/coding/v1";
+pub(crate) const OLLAMA_API_BASE: &str = "http://127.0.0.1:11434/v1";
+pub(crate) const OLLAMA_CLOUD_API_BASE: &str = "https://ollama.com/v1";
+pub(crate) const MOONSHOT_API_BASE: &str = "https://api.moonshot.ai/v1";
+pub(crate) const POOLSIDE_API_BASE: &str = "https://inference.poolside.ai/v1";
+pub(crate) const OPENROUTER_API_BASE: &str = "https://openrouter.ai/api/v1";
+pub(crate) const KIMI_CODE_API_BASE: &str = "https://api.kimi.com/coding/v1";
 /// Default OpenAI-compatible Token Plan base (Singapore / international).
-pub const QWEN_TOKEN_PLAN_API_BASE: &str =
+pub(crate) const QWEN_TOKEN_PLAN_API_BASE: &str =
     "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1";
 /// Meta Model API OpenAI-compatible base (Chat Completions and `/models`).
-pub const META_API_BASE: &str = "https://api.meta.ai/v1";
+pub(crate) const META_API_BASE: &str = "https://api.meta.ai/v1";
 /// OpenCode Go base (Chat Completions, Responses, Messages, Gemini
 /// `generateContent`, `/models`). The older `/zen/go/v1` base serves the first
 /// three but returns 404 for Gemini.
-pub const OPENCODE_GO_API_BASE: &str = "https://opencode.ai/inference/go/v1";
+pub(crate) const OPENCODE_GO_API_BASE: &str = "https://opencode.ai/inference/go/v1";
 /// OpenCode Zen pay-as-you-go base (Chat Completions, Responses, Messages,
 /// Gemini `generateContent`, `/models`).
-pub const OPENCODE_API_BASE: &str = "https://opencode.ai/zen/v1";
+pub(crate) const OPENCODE_API_BASE: &str = "https://opencode.ai/zen/v1";
 /// MiniMax Anthropic-compatible base (`/messages` and `/models`).
-pub const MINIMAX_API_BASE: &str = "https://api.minimax.io/anthropic/v1";
+pub(crate) const MINIMAX_API_BASE: &str = "https://api.minimax.io/anthropic/v1";
 /// TypeSafe System One base (`/systemone`), which serves the Jev decision models.
-pub const TYPESAFE_API_BASE: &str = "https://api.typesafe.ai/v1";
+pub(crate) const TYPESAFE_API_BASE: &str = "https://api.typesafe.ai/v1";
 /// Mistral La Plateforme base (Chat Completions and `/models`).
-pub const MISTRAL_API_BASE: &str = "https://api.mistral.ai/v1";
+pub(crate) const MISTRAL_API_BASE: &str = "https://api.mistral.ai/v1";
 /// Placeholder only. Config-defined hosts must take their API base from application config.
-pub const OPENAI_COMPATIBLE_API_BASE: &str = "http://127.0.0.1:0/v1";
+pub(crate) const OPENAI_COMPATIBLE_API_BASE: &str = "http://127.0.0.1:0/v1";
 
 /// Ollama's OpenAI-compatible API accepts only these effort values.
-pub const OLLAMA_UNKNOWN_REASONING_LEVELS: &[crate::reasoning::ReasoningLevel] = &[
+pub(crate) const OLLAMA_UNKNOWN_REASONING_LEVELS: &[crate::reasoning::ReasoningLevel] = &[
     crate::reasoning::ReasoningLevel::Off,
     crate::reasoning::ReasoningLevel::Low,
     crate::reasoning::ReasoningLevel::Medium,
@@ -69,7 +71,7 @@ pub const OLLAMA_UNKNOWN_REASONING_LEVELS: &[crate::reasoning::ReasoningLevel] =
 
 /// OpenAI API-key vs Codex OAuth runtime auth selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OpenAiRuntimeAuth {
+pub(crate) enum OpenAiRuntimeAuth {
     ApiKey,
     Codex,
 }
@@ -82,7 +84,7 @@ pub enum OpenAiRuntimeAuth {
 /// Non-exhaustive: new runtimes land in minor releases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum ProviderRuntime {
+pub(crate) enum ProviderRuntime {
     OpenAi {
         auth_mode: OpenAiRuntimeAuth,
     },
@@ -95,7 +97,7 @@ pub enum ProviderRuntime {
     /// other first-party compatible hosts. `dialect` is only read on the Chat
     /// Completions construction path.
     OpenAiCompatible {
-        dialect: crate::openai_compatible_dialect::OpenAiCompatibleDialect,
+        dialect: OpenAiCompatibleDialect,
         default_api_base: &'static str,
         /// Whether Chat Completions construction may follow the catalog's
         /// models.dev `npm` mapping. Declared Responses and Anthropic Messages
@@ -164,7 +166,7 @@ impl ProviderRuntime {
 /// unnecessary; similarly `kimi-code` wants to be an auth mode on `moonshot`
 /// rather than a separate provider with a different API base, which is why
 /// `catalog::CROSS_PROVIDER_LOGIN_GROUPS` exists.
-const AUTH_FAMILY_GROUPS: &[&[ProviderId]] = &[&[ProviderId::OpenAi, ProviderId::OpenAiCodex]];
+const AUTH_FAMILY_GROUPS: &[&[&str]] = &[&["openai", "openai-codex"]];
 
 /// API-key auth profiles that one key unlocks. OpenCode's console issues a
 /// single key for Zen and Go.
@@ -181,40 +183,6 @@ pub(crate) fn shared_api_key_auths(auth: &str) -> impl Iterator<Item = &'static 
         .filter(move |group| group.contains(&auth))
         .flat_map(|group| group.iter().copied())
         .filter(move |sibling| *sibling != auth)
-}
-
-/// Stable provider identity.
-///
-/// Config-defined OpenAI-compatible hosts share [`Self::OpenAiCompatible`].
-/// Distinguish those hosts by [`ProviderDescriptor::name`].
-///
-/// Non-exhaustive: new providers land in minor releases. Put per-provider
-/// behavior on a descriptor field or a method here instead of matching on the
-/// id outside this crate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum ProviderId {
-    Ollama,
-    OllamaCloud,
-    OpenAi,
-    OpenAiCodex,
-    Anthropic,
-    Bedrock,
-    Google,
-    GithubCopilot,
-    Xai,
-    Moonshot,
-    Poolside,
-    OpenRouter,
-    KimiCode,
-    QwenTokenPlan,
-    Meta,
-    OpenCodeGo,
-    OpenCode,
-    MiniMax,
-    TypeSafe,
-    Mistral,
-    OpenAiCompatible,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,7 +211,7 @@ pub enum ProviderModelSource {
 
 /// Defines how raw models.dev reasoning controls become application capabilities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CatalogReasoningPolicy {
+pub(crate) enum CatalogReasoningPolicy {
     /// Provider-specific protocol details cannot yet be represented safely.
     Unknown,
     /// This provider path does not forward a user reasoning control.
@@ -268,7 +236,7 @@ pub enum CatalogReasoningPolicy {
 /// construction policy. [`PreferModelsDevNpm`] is the only path that consults
 /// catalog npm mapping, and only as a Chat Completions fallback.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CatalogConstruction {
+pub(crate) enum CatalogConstruction {
     #[default]
     Runtime,
     PreferModelsDevNpm,
@@ -276,7 +244,7 @@ pub enum CatalogConstruction {
 
 /// What to serialize when a Standard-dialect model is missing catalog metadata.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UnknownEffortPolicy {
+pub(crate) enum UnknownEffortPolicy {
     /// Omit the field so the host applies its own default.
     Omit,
     /// Send the requested level, including `Off` as `"none"`.
@@ -322,7 +290,7 @@ impl ProviderModelRefreshKind {
 /// Discovery, selection, and request construction should use this policy instead
 /// of hard-coding provider names at call sites.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum ModelIdCodec {
+pub(crate) enum ModelIdCodec {
     /// Cache, config, identity, and wire IDs all use the same model string.
     #[default]
     Plain,
@@ -438,9 +406,9 @@ impl ProviderDescriptor {
     /// Provider model discovery remains authoritative. This only bridges model
     /// names when the provider API and metadata catalog use different IDs.
     pub fn metadata_model<'a>(&self, model: &'a str) -> &'a str {
-        match (self.id, model) {
-            (ProviderId::KimiCode, "k3") => "kimi-k3",
-            (ProviderId::OpenRouter, model) => model
+        match (self.name, model) {
+            ("kimi-code", "k3") => "kimi-k3",
+            ("openrouter", model) => model
                 .split_once('/')
                 .map(|(_, upstream_model)| upstream_model)
                 .unwrap_or(model),
@@ -450,8 +418,8 @@ impl ProviderDescriptor {
 
     /// Resolves an aggregator model ID to its models.dev provider.
     pub fn metadata_upstream_for_model<'a>(&self, model: &'a str) -> &'a str {
-        match self.id {
-            ProviderId::OpenRouter => model
+        match self.name {
+            "openrouter" => model
                 .split_once('/')
                 .map(|(upstream, _)| upstream)
                 .unwrap_or(self.metadata_upstream),
@@ -461,14 +429,15 @@ impl ProviderDescriptor {
 
     /// Returns a safe effective context when account-scoped model metadata is unavailable.
     pub fn effective_context_fallback(&self, model: &str) -> Option<u64> {
-        match (self.id, model) {
-            (ProviderId::KimiCode, "k3") => Some(262_144),
+        match (self.name, model) {
+            ("kimi-code", "k3") => Some(262_144),
             _ => None,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AuthMode {
     pub id: &'static str,
     pub login_label: &'static str,
@@ -477,16 +446,17 @@ pub struct AuthMode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProviderDescriptor {
-    pub id: ProviderId,
     /// Runtime construction shape (dialect, default API base, backend kind).
-    pub runtime: ProviderRuntime,
+    pub(crate) runtime: ProviderRuntime,
+    /// Unique across built-in and config-defined hosts: the provider half of a
+    /// model reference.
     pub name: &'static str,
     pub display_name: &'static str,
     /// Non-empty. First entry is the default auth mode.
     pub auth_modes: &'static [AuthMode],
     pub model_source: ProviderModelSource,
     pub(crate) model_refresh: Option<ProviderModelRefreshKind>,
-    pub model_id_codec: ModelIdCodec,
+    pub(crate) model_id_codec: ModelIdCodec,
     pub metadata_upstream: &'static str,
     /// How this host rematches models.dev rows. Built-ins are always [`CatalogLookupMode::Slug`].
     ///
@@ -498,7 +468,7 @@ pub struct ProviderDescriptor {
     ///
     /// `pub(crate)` for the same 1.x reason as [`Self::catalog_lookup`].
     pub(crate) openai_compatible_api: OpenAiCompatibleApi,
-    pub catalog_reasoning: CatalogReasoningPolicy,
+    pub(crate) catalog_reasoning: CatalogReasoningPolicy,
     /// Preferred model when the provider lists this id or its alias.
     pub default_model: Option<&'static str>,
 }
@@ -558,23 +528,29 @@ impl ProviderDescriptor {
 
     /// Config-defined OpenAI-compatible hosts are named providers, not a single built-in.
     pub fn is_custom_openai_compatible(self) -> bool {
-        self.id == ProviderId::OpenAiCompatible
+        matches!(
+            self.runtime,
+            ProviderRuntime::OpenAiCompatible {
+                dialect: OpenAiCompatibleDialect::Custom,
+                ..
+            }
+        )
     }
 
     /// Whether these descriptors share one backend for auth-profile switching.
     ///
-    /// Custom OpenAI-compatible hosts all use [`ProviderId::OpenAiCompatible`]
-    /// but are distinct backends, so this is false when either side is custom.
+    /// False when either side is a custom host: two registrations of one name
+    /// can be distinct backends.
     pub fn shares_auth_family(self, other: Self) -> bool {
         if self.is_custom_openai_compatible() || other.is_custom_openai_compatible() {
             return false;
         }
-        if self.id == other.id {
+        if self.name == other.name {
             return true;
         }
         AUTH_FAMILY_GROUPS
             .iter()
-            .any(|group| group.contains(&self.id) && group.contains(&other.id))
+            .any(|group| group.contains(&self.name) && group.contains(&other.name))
     }
 
     /// How this host rematches models.dev rows.
@@ -652,30 +628,13 @@ impl ProviderDescriptor {
     }
 
     /// Wire policy for Standard-dialect hosts when models.dev has no row.
-    pub fn unknown_effort(self) -> UnknownEffortPolicy {
-        match self.id {
-            ProviderId::OpenAiCompatible => UnknownEffortPolicy::SendRequested,
-            ProviderId::Ollama | ProviderId::OllamaCloud => {
+    pub(crate) fn unknown_effort(self) -> UnknownEffortPolicy {
+        match self.name {
+            _ if self.is_custom_openai_compatible() => UnknownEffortPolicy::SendRequested,
+            "ollama" | "ollama-cloud" => {
                 UnknownEffortPolicy::Constrain(OLLAMA_UNKNOWN_REASONING_LEVELS)
             }
-            ProviderId::OpenAi
-            | ProviderId::OpenAiCodex
-            | ProviderId::Anthropic
-            | ProviderId::Bedrock
-            | ProviderId::Google
-            | ProviderId::GithubCopilot
-            | ProviderId::Xai
-            | ProviderId::Moonshot
-            | ProviderId::Poolside
-            | ProviderId::OpenRouter
-            | ProviderId::KimiCode
-            | ProviderId::QwenTokenPlan
-            | ProviderId::Meta
-            | ProviderId::OpenCodeGo
-            | ProviderId::OpenCode
-            | ProviderId::MiniMax
-            | ProviderId::TypeSafe
-            | ProviderId::Mistral => UnknownEffortPolicy::Omit,
+            _ => UnknownEffortPolicy::Omit,
         }
     }
 }
@@ -695,7 +654,7 @@ pub use custom_openai_compatible::{
     validate_custom_provider_name, CliProxyApi, CliProxyApiKey, CustomHostAuth, CustomProviderSpec,
     CustomProviderThreadScope,
 };
-pub use provider_table::PROVIDERS;
+use provider_table::PROVIDERS;
 
 /// Built-in provider table, excluding config-defined hosts.
 pub fn builtin_providers() -> &'static [ProviderDescriptor] {
@@ -761,7 +720,7 @@ pub(crate) fn credential_env_vars_from(
 
 /// Auth profile names accepted by CLI `--auth` and config `auth`.
 ///
-/// Derived from [`PROVIDERS`] so newly registered profiles are included
+/// Derived from [`builtin_providers`] so newly registered profiles are included
 /// automatically. Keyless providers use `auth = "none"` and are omitted.
 pub fn auth_profiles() -> &'static [&'static str] {
     use std::sync::OnceLock;
@@ -950,21 +909,6 @@ pub enum ProfileResolutionError {
     UnknownAuth(String),
     #[error("auth '{auth}' is not valid for provider '{provider}'")]
     AuthNotValidForProvider { provider: String, auth: String },
-}
-
-/// Table-backed descriptor for `id`.
-///
-/// Custom OpenAI-compatible hosts share [`ProviderId::OpenAiCompatible`] and
-/// have no table row; resolve those by name instead.
-///
-/// # Panics
-///
-/// Panics if `id` is not a table-backed provider.
-pub fn provider_descriptor_by_id(id: ProviderId) -> &'static ProviderDescriptor {
-    builtin_providers()
-        .iter()
-        .find(|descriptor| descriptor.id == id)
-        .expect("table-backed provider IDs have a descriptor; custom hosts resolve by name")
 }
 
 #[cfg(test)]

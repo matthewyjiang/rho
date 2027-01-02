@@ -12,11 +12,7 @@ use reqwest::Url;
 use rusqlite::params;
 use serde::Deserialize;
 
-use crate::{
-    credentials::CredentialStore,
-    model::ModelError,
-    provider::{self, ProviderId},
-};
+use crate::{credentials::CredentialStore, model::ModelError, provider};
 
 use super::provider_models::{
     authorized_models_get, ollama::native_root, provider_models_client, with_provider_models_cache,
@@ -27,7 +23,7 @@ use super::provider_models::{
 /// none.
 pub fn cached_decision_models(provider: &str) -> Vec<String> {
     if let Some(models) = provider::provider_descriptor(provider)
-        .and_then(|descriptor| fixed_decision_models(descriptor.id))
+        .and_then(|descriptor| fixed_decision_models(descriptor.name))
     {
         return models.iter().map(|&model| model.to_owned()).collect();
     }
@@ -56,7 +52,7 @@ pub async fn refresh_decision_models_with_store(
 ) -> Result<Vec<String>, ModelError> {
     let descriptor = provider::provider_descriptor(provider)
         .ok_or_else(|| ModelError::UnsupportedProvider(provider.into()))?;
-    let host = discovery_host(descriptor.id)
+    let host = discovery_host(descriptor.name)
         .ok_or_else(|| ModelError::UnsupportedProvider(provider.into()))?;
     let auth_mode = descriptor.auth_mode(auth).ok_or_else(|| {
         ModelError::InvalidResponse(format!(
@@ -127,7 +123,7 @@ pub async fn refresh_decision_models_with_store(
 /// typesafe), so a model refresh refreshes them too.
 pub fn lists_decision_models(provider: &str) -> bool {
     provider::provider_descriptor(provider)
-        .and_then(|descriptor| discovery_host(descriptor.id))
+        .and_then(|descriptor| discovery_host(descriptor.name))
         .is_some()
 }
 
@@ -135,7 +131,8 @@ pub fn lists_decision_models(provider: &str) -> bool {
 /// them, or has a fixed list (openai).
 pub fn serves_decision_models(provider: &str) -> bool {
     provider::provider_descriptor(provider).is_some_and(|descriptor| {
-        discovery_host(descriptor.id).is_some() || fixed_decision_models(descriptor.id).is_some()
+        discovery_host(descriptor.name).is_some()
+            || fixed_decision_models(descriptor.name).is_some()
     })
 }
 
@@ -143,30 +140,8 @@ pub fn serves_decision_models(provider: &str) -> bool {
 /// only model currently available".
 const OPENAI_DECISION_MODELS: &[&str] = &["gpt-6-luna"];
 
-fn fixed_decision_models(id: ProviderId) -> Option<&'static [&'static str]> {
-    match id {
-        ProviderId::OpenAi => Some(OPENAI_DECISION_MODELS),
-        ProviderId::Ollama
-        | ProviderId::TypeSafe
-        | ProviderId::OllamaCloud
-        | ProviderId::OpenAiCodex
-        | ProviderId::Anthropic
-        | ProviderId::Bedrock
-        | ProviderId::Google
-        | ProviderId::GithubCopilot
-        | ProviderId::Xai
-        | ProviderId::Moonshot
-        | ProviderId::Poolside
-        | ProviderId::OpenRouter
-        | ProviderId::KimiCode
-        | ProviderId::QwenTokenPlan
-        | ProviderId::Meta
-        | ProviderId::OpenCodeGo
-        | ProviderId::OpenCode
-        | ProviderId::MiniMax
-        | ProviderId::Mistral
-        | ProviderId::OpenAiCompatible => None,
-    }
+fn fixed_decision_models(provider: &str) -> Option<&'static [&'static str]> {
+    (provider == "openai").then_some(OPENAI_DECISION_MODELS)
 }
 
 /// Replaces `provider`'s cached decision models through the production write path.
@@ -184,29 +159,11 @@ enum DiscoveryHost {
     TypeSafe,
 }
 
-fn discovery_host(id: ProviderId) -> Option<DiscoveryHost> {
-    match id {
-        ProviderId::Ollama => Some(DiscoveryHost::Ollama),
-        ProviderId::TypeSafe => Some(DiscoveryHost::TypeSafe),
-        ProviderId::OllamaCloud
-        | ProviderId::OpenAi
-        | ProviderId::OpenAiCodex
-        | ProviderId::Anthropic
-        | ProviderId::Bedrock
-        | ProviderId::Google
-        | ProviderId::GithubCopilot
-        | ProviderId::Xai
-        | ProviderId::Moonshot
-        | ProviderId::Poolside
-        | ProviderId::OpenRouter
-        | ProviderId::KimiCode
-        | ProviderId::QwenTokenPlan
-        | ProviderId::Meta
-        | ProviderId::OpenCodeGo
-        | ProviderId::OpenCode
-        | ProviderId::MiniMax
-        | ProviderId::Mistral
-        | ProviderId::OpenAiCompatible => None,
+fn discovery_host(provider: &str) -> Option<DiscoveryHost> {
+    match provider {
+        "ollama" => Some(DiscoveryHost::Ollama),
+        "typesafe" => Some(DiscoveryHost::TypeSafe),
+        _ => None,
     }
 }
 

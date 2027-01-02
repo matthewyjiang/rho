@@ -1,5 +1,5 @@
 use super::super::{
-    CatalogReasoningPolicy, OpenAiCompatibleApi, ProviderAuthKind, ProviderId, ProviderModelSource,
+    CatalogReasoningPolicy, OpenAiCompatibleApi, ProviderAuthKind, ProviderModelSource,
     ProviderRuntime, UnknownEffortPolicy,
 };
 use super::{
@@ -59,7 +59,7 @@ fn install_custom_providers_makes_openai_compatible_hosts() {
     install_custom_openai_compatible_providers(["composer", "vllm"]).unwrap();
 
     let composer = custom_openai_compatible_provider("composer").expect("composer");
-    assert_eq!(composer.id, ProviderId::OpenAiCompatible);
+    assert!(composer.is_custom_openai_compatible());
     assert_eq!(composer.name, "composer");
     assert_eq!(composer.display_name, "composer");
     assert_eq!(

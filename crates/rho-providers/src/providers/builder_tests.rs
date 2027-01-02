@@ -1,10 +1,13 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use rho_sdk::SecretString;
 use url::Url;
 
 use super::{ProviderBuildOptions, ProviderBuilder, ProviderCredential};
-use crate::{providers::openai_compatible::CompatibleAuth, reasoning::ReasoningLevel};
+use crate::{
+    auth::provider_credentials::ApplicationCredentialSource, credentials::MemoryCredentialStore,
+    providers::openai_compatible::CompatibleAuth, reasoning::ReasoningLevel,
+};
 
 struct RestoreCustomProviders;
 impl Drop for RestoreCustomProviders {
@@ -29,7 +32,7 @@ fn options_reject_invalid_states_and_accept_typed_overrides() {
         .unwrap();
 
     assert_eq!(options.provider(), "openai-codex");
-    assert_eq!(options.auth(), "codex");
+    assert_eq!(options.profile().auth_id(), "codex");
     assert_eq!(options.model(), "model");
     assert!(
         ProviderBuildOptions::new("openai", "model", ReasoningLevel::Off)
@@ -107,12 +110,9 @@ fn custom_host_build_survives_dropped_thread_scope() {
         crate::provider::provider_descriptor("composer").is_none(),
         "scope drop must hide the name from process-wide lookup"
     );
-    ProviderBuilder::new(
-        options,
-        ProviderCredential::OpenAiCompatible(CompatibleAuth::None),
-    )
-    .build()
-    .expect("interned custom host must still build after the constructing scope drops");
+    let source = ApplicationCredentialSource::new(Arc::new(MemoryCredentialStore::default()));
+    crate::providers::build_sdk_provider_with_source(options, &source)
+        .expect("a custom host must still build after the constructing scope drops");
 }
 
 // Covers: PreferModelsDevNpm must construct the adapter named by catalog npm

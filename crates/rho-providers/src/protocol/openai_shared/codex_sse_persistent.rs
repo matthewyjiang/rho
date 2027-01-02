@@ -56,7 +56,6 @@ use rho_sdk::provider::PersistentReasoningTurn;
 use serde_json::Value;
 use std::time::SystemTime;
 
-// NEXT_MAJOR(rho-providers): add a typed reasoning-deadline error to ModelError.
 pub(crate) fn expired() -> ModelError {
     ModelError::ProviderReported {
         kind: crate::model::ProviderReportedErrorKind::Timeout,
