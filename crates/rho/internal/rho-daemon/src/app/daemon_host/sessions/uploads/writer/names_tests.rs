@@ -36,10 +36,9 @@ fn upload_names_are_portable_and_unique() {
     let entries: Vec<_> = names
         .iter()
         .map(|name| {
-            let mut file = NamedUploadFile::new(0);
-            file.name = Some((*name).into());
-            file.extension = Some("pdf".into());
-            file
+            UploadFile::new(0)
+                .with_extension(Some("pdf".into()))
+                .with_name(Some((*name).into()))
         })
         .collect();
     let (result, _) = receipt(dir.path(), &entries).unwrap();

@@ -14,13 +14,9 @@ struct Source(Vec<u8>);
 impl UploadSource for Source {
     type Reader = Cursor<Vec<u8>>;
     fn descriptor(&self) -> UploadFile {
-        UploadFile {
-            bytes: self.0.len() as u64,
-            extension: Some("bin".to_owned()),
-        }
-    }
-    fn name(&self) -> Option<&str> {
-        Some("Küste.bin")
+        UploadFile::new(self.0.len() as u64)
+            .with_extension(Some("bin".to_owned()))
+            .with_name(Some("Küste.bin".to_owned()))
     }
     async fn open(self) -> std::io::Result<Self::Reader> {
         Ok(Cursor::new(self.0))
@@ -225,13 +221,7 @@ async fn unavailable_storage_refuses_even_a_direct_upload() {
     let client = sandbox.start_daemon("fixed").await;
     let session = sandbox.new_session(&client).await;
     let error = client
-        .request::<UploadBegin>(&UploadBeginParams {
-            session,
-            files: vec![UploadFile {
-                bytes: 1,
-                extension: None,
-            }],
-        })
+        .request::<UploadBegin>(&UploadBeginParams::new(session, vec![UploadFile::new(1)]))
         .await
         .unwrap_err();
     assert_eq!(error.error_code(), Some(ErrorCode::MethodNotFound));

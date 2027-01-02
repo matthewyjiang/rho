@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use futures_util::FutureExt;
 use rho_protocol::{
-    methods::NamedUploadBeginParams, Caller, ConnectionId, ErrorCode, RpcError, SessionCapability,
-    UploadAbortParams, UploadAbortResponse, UploadBeginResponse, UploadBudget, UploadFinishParams,
+    Caller, ConnectionId, ErrorCode, RpcError, SessionCapability, UploadAbortParams,
+    UploadAbortResponse, UploadBeginResponse, UploadBudget, UploadFinishParams,
     UploadFinishResponse, UploadId, UploadLimit, UploadService, UploadWriteParams,
     UploadWriteResponse,
 };
@@ -391,10 +391,10 @@ impl UploadService for Service {
             .transpose()
     }
 
-    async fn begin_named(
+    async fn begin(
         &self,
         caller: Caller,
-        params: NamedUploadBeginParams,
+        params: UploadBeginParams,
     ) -> Result<UploadBeginResponse, RpcError> {
         let sessions = self.sessions(&caller)?;
         let id = parse_session(&params.session)?;

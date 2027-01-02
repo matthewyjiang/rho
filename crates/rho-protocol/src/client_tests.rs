@@ -670,13 +670,7 @@ async fn upload_observes_correlated_begin_even_after_a_null_id_error() {
     impl crate::UploadSource for Unopened {
         type Reader = tokio::io::Empty;
         fn descriptor(&self) -> UploadFile {
-            UploadFile {
-                bytes: 0,
-                extension: None,
-            }
-        }
-        fn name(&self) -> Option<&str> {
-            Some("coast-guide.pdf")
+            UploadFile::new(0).with_name(Some("coast-guide.pdf".to_owned()))
         }
         async fn open(self) -> std::io::Result<Self::Reader> {
             panic!("opened after failed begin")
@@ -689,8 +683,9 @@ async fn upload_observes_correlated_begin_even_after_a_null_id_error() {
         accept_hello(&mut reader, &mut write).await;
         let id = "01234567-89ab-cdef-0123-456789abcdef";
         let first = read_request(&mut reader).await;
-        // This daemon advertises uploads but refuses unknown fields.
-        serde_json::from_value::<UploadBeginParams>(first.params.unwrap()).unwrap();
+        // This daemon advertises uploads but not their names.
+        let sent = first.params.unwrap();
+        assert_eq!(sent["files"], json!([{"bytes": 0}]));
         write_lines(
             &mut write,
             &[json!({"jsonrpc":"2.0","id":first.id,"result":[id,1]})],
@@ -741,10 +736,7 @@ async fn upload_cancel_from_progress_precedes_the_next_ready_chunk() {
     impl crate::UploadSource for Ready {
         type Reader = &'static [u8];
         fn descriptor(&self) -> UploadFile {
-            UploadFile {
-                bytes: 3,
-                extension: None,
-            }
+            UploadFile::new(3)
         }
         async fn open(self) -> std::io::Result<Self::Reader> {
             Ok(&[1, 2, 3])

@@ -2,8 +2,7 @@
 use std::{collections::HashSet, path::Path};
 
 use rho_protocol::{
-    methods::NamedUploadFile, HostPath, RpcError, UploadBudget, UploadFinishResponse,
-    UploadedAttachment,
+    HostPath, RpcError, UploadBudget, UploadFile, UploadFinishResponse, UploadedAttachment,
 };
 use unicase::UniCase;
 use unicode_normalization::UnicodeNormalization;
@@ -12,7 +11,7 @@ use super::{check, invalid};
 
 pub(super) fn receipt(
     target: &Path,
-    entries: &[NamedUploadFile],
+    entries: &[UploadFile],
 ) -> Result<(UploadFinishResponse, Vec<UploadedAttachment>), RpcError> {
     // Reserve every numbered fallback first: a suggestion may be a later slot's name.
     let mut used = HashSet::new();

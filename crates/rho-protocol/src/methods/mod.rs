@@ -818,7 +818,8 @@ protocol! {
         BrowserClose = BROWSER_CLOSE: BrowserCloseParams => BrowserCloseResponse,
         HostInfoMethod = HOST_INFO: HostInfoParams => HostInfo,
         HostStreamRead = HOST_STREAM_READ: HostStreamReadParams => HostStreamReadResponse,
-        UploadBegin = HOST_UPLOAD_BEGIN: UploadBeginParams as NamedUploadBeginParams => UploadBeginResponse,
+        UploadBegin = HOST_UPLOAD_BEGIN: UploadBeginParams => UploadBeginResponse
+            [UploadNames if p => p.files.iter().any(|file| file.name.is_some())],
         UploadWrite = HOST_UPLOAD_WRITE: UploadWriteParams => UploadWriteResponse,
         UploadFinish = HOST_UPLOAD_FINISH: UploadFinishParams => UploadFinishResponse,
         UploadAbort = HOST_UPLOAD_ABORT: UploadAbortParams => UploadAbortResponse,

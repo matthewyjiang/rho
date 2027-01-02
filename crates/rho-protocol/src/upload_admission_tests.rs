@@ -60,13 +60,7 @@ async fn upload_admission_across_connections() {
     });
     let first = connect(host.clone()).await;
     let second = connect(host.clone()).await;
-    let manifest = UploadBeginParams {
-        session: SessionId::new("s"),
-        files: vec![UploadFile {
-            bytes: 1,
-            extension: None,
-        }],
-    };
+    let manifest = UploadBeginParams::new(SessionId::new("s"), vec![UploadFile::new(1)]);
     let mut begin = Box::pin(first.request::<UploadBegin>(&manifest));
     tokio::select! {
         _ = &mut begin => panic!("unexpected reply"),
