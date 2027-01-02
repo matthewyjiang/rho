@@ -75,7 +75,7 @@ async fn run(
     // First: it clears the environment.
     rho_host_process::child_env::apply_base(
         &mut command,
-        rho_host_process::child_env::rho_home().as_deref(),
+        rho_other_agents::paths::rho_home().as_deref(),
         |name| ready.environment.read_os(name),
     );
     command

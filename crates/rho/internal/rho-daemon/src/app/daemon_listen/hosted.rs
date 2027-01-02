@@ -19,7 +19,7 @@ use crate::app::{
     http_newcomers::{Newcomers, Progress},
     mcp_server::{HttpMcp, HttpMcpAddress, Registration, ENDPOINT},
 };
-use rho_other_agents::client_variables::same_name;
+use rho_host_process::child_env::same_name;
 use rho_sessions::{caller_context::SESSION_NAMES, workspace::ProjectTrusts};
 
 /// What runs behind the addresses.

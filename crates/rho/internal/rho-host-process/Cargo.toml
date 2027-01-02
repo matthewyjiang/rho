@@ -13,7 +13,6 @@ test-support = []
 anyhow = "1"
 fs2 = "0.4.3"
 rho-atomic-file = { path = "../rho-atomic-file" }
-rho-other-agents = { path = "../rho-other-agents" }
 rho-protocol = { path = "../../../rho-protocol" }
 rho-tools = { path = "../../../rho-tools", package = "rho-agent-tools", default-features = false }
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }

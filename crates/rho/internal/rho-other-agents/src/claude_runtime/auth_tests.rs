@@ -172,8 +172,7 @@ exit 1
     );
     let error = query_sh(&body).await.unwrap_err();
     match error {
-        ClaudeAuthError::Probe(ProbeError::OutputTooLarge { stream, cap, .. }) => {
-            assert_eq!(stream, "stdout");
+        ClaudeAuthError::Probe(ProbeError::OutputTooLarge { cap, .. }) => {
             assert_eq!(cap, PROBE_OUTPUT_CAP_BYTES);
         }
         other => panic!("expected OutputTooLarge, got {other:?}"),

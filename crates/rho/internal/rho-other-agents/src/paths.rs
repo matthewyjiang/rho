@@ -107,6 +107,16 @@ pub fn rho_dir() -> anyhow::Result<PathBuf> {
     rho_dir_from_env(|name| std::env::var_os(name))
 }
 
+/// This process's rho home, as the daemon's spawner pins it: canonical, so
+/// it names the same directory from a child's working directory, and created
+/// first when it is missing. `None` when it does not resolve; only a nested
+/// `rho` reads it, so that keeps no child from starting.
+pub fn rho_home() -> Option<PathBuf> {
+    rho_dir()
+        .ok()
+        .and_then(|home| rho_host_process::child_env::real_home(&home).ok())
+}
+
 /// Rho's own copy of Claude Code's adapter, an npm prefix:
 /// `$RHO_HOME/runtimes/claude-agent-acp` or `~/.rho/runtimes/claude-agent-acp`.
 pub fn claude_adapter_dir(rho_home: &Path) -> PathBuf {

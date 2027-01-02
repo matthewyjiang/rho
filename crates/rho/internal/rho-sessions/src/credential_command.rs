@@ -170,7 +170,7 @@ impl ProgramRunner {
         // First: it clears the environment.
         rho_host_process::child_env::apply_base(
             &mut command,
-            rho_host_process::child_env::rho_home().as_deref(),
+            rho_other_agents::paths::rho_home().as_deref(),
             |name| variables.get(name).map(OsString::from),
         );
         command.args(&self.command[1..]).current_dir(&home);

@@ -11,6 +11,8 @@
 
 use std::collections::BTreeMap;
 
+use rho_host_process::child_env::same_name;
+
 /// A daemon client's variables, each under the name it was sent with, its
 /// lookups and removals matching names as [`same_name`] does.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -66,17 +68,6 @@ pub fn find<'a>(
         .filter(|(set, _)| same_name(set, name))
         .last()
         .map(|(_, value)| value)
-}
-
-/// Whether a variable set as `set` is the one named `name`: on Windows,
-/// which ignores case in names, `Path` is `PATH`; elsewhere names must be
-/// equal. Only ASCII case is folded, enough for every name rho reads.
-pub fn same_name(set: &str, name: &str) -> bool {
-    if cfg!(windows) {
-        set.eq_ignore_ascii_case(name)
-    } else {
-        set == name
-    }
 }
 
 #[cfg(test)]
