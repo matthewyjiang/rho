@@ -15,6 +15,7 @@ use rho_providers::{
     model::catalog::{self, LoginTarget},
     provider::KEYLESS_AUTH,
 };
+use zeroize::Zeroize;
 
 impl Form {
     fn login_target(&self, provider: &str) -> LoginTarget {
@@ -45,7 +46,8 @@ impl App {
         method: SetupMethod,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if !matches!(method.kind, SetupKind::Form | SetupKind::Login)
+        if matches!(method.target.key, SetupKey::Unknown)
+            || !matches!(method.kind, SetupKind::Form | SetupKind::Login)
             || method.fields.iter().any(|f| {
                 !matches!(
                     f.input,
@@ -154,11 +156,10 @@ impl App {
         }
         if value == "clear" {
             form.clear = true;
+            form.secret.value.zeroize();
             form.secret = LineEditor::new("");
             choice = form.choice();
             choice.focus_option(choice.options.len() - 1);
-        } else if value == "name" {
-            choice.focus_option(1);
         } else if submit {
             let params = form.params();
             if params.key.as_ref().is_some_and(|key| !key.is_empty())

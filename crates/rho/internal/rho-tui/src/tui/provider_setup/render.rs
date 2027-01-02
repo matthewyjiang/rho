@@ -35,8 +35,7 @@ impl Form {
             return None;
         }
         if let SetupInput::Key { obtain, .. } = &field.input {
-            if self.method.target.key == SetupKey::Stored && self.method.target.id != "+cliproxyapi"
-            {
+            if self.method.target.key == SetupKey::Stored && !self.endpoint_bound() {
                 if self.moved() {
                     return Some(("New host or port: saved key won't be sent. Leave blank to remove it, or enter a new key.",Theme::warning()));
                 }
@@ -130,6 +129,14 @@ impl Form {
                 || (self.method.fields.len() >= 3
                     && !self.method.target.saved.contains_key("api")));
         let mut lines = vec![Line::styled(choice.title.clone(), Theme::text_strong())];
+        if self.method.fields.is_empty() && self.manual.is_none() {
+            lines.extend(indented_wrapped_lines(
+                &self.method.label,
+                2,
+                width,
+                Theme::dim(),
+            ));
+        }
         let mut hits = Hits::default();
         let mut list = List::default();
         let mut targets = Vec::new();

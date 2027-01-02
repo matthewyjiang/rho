@@ -81,6 +81,11 @@ impl Form {
             .is_some_and(|field| matches!(field.input, SetupInput::Key { .. }))
     }
 
+    pub(super) fn endpoint_bound(&self) -> bool {
+        self.method.provider.as_deref() == Some(rho_providers::provider::CliProxyApi::NAME)
+            && self.method.auth.is_none()
+    }
+
     pub(super) fn moved(&self) -> bool {
         let Some(address) = self.editors.get("address") else {
             return false;
@@ -91,7 +96,11 @@ impl Form {
         let (Ok(old), Ok(new)) = (Url::parse(old), Url::parse(&address.value)) else {
             return false;
         };
-        old.host() != new.host() || old.port_or_known_default() != new.port_or_known_default()
+        if self.endpoint_bound() {
+            old.as_str().trim_end_matches('/') != new.as_str().trim_end_matches('/')
+        } else {
+            old.host() != new.host() || old.port_or_known_default() != new.port_or_known_default()
+        }
     }
 
     pub(super) fn retained(&self) -> bool {
@@ -111,6 +120,7 @@ impl Form {
                 .collect()
         };
         if self.manual.is_none()
+            && !self.endpoint_bound()
             && self.retained()
             && self
                 .method
@@ -239,7 +249,8 @@ impl Form {
         );
         if !self.secret.value.is_empty()
             || self.clear
-            || (self.moved()
+            || (!self.endpoint_bound()
+                && self.moved()
                 && self.method.target.saved.contains_key("address")
                 && self.method.target.key == SetupKey::Stored)
         {

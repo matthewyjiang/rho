@@ -115,7 +115,13 @@ impl Draft {
                         old.host() != new.host()
                             || old.port_or_known_default() != new.port_or_known_default()
                     });
-            if env && (changed || params.key.is_some() || method.target.id == CREATE) {
+            if method.target.id == PROXY && params.key.as_deref() == Some("") {
+                return Err(invalid("key", "Leave blank to keep the saved key."));
+            }
+            if env && changed {
+                return Err(invalid("address", "Can't change address while an environment key is set. Clear it first, or add a new server."));
+            }
+            if env && (params.key.is_some() || method.target.id == CREATE) {
                 return Err(invalid(
                     "key",
                     "Set by an environment variable; can't be changed here.",
