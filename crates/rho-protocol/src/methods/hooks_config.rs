@@ -43,47 +43,6 @@ pub enum HooksConfigScope {
     Project { workspace: PathBuf },
 }
 
-/// Which sessions a write of a hooks file reaches. The daemon reads it, so it
-/// has no `Unknown`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum HooksReach {
-    /// Those opened from then on. The ones already open keep their hooks
-    /// until they reload them ([`super::SESSION_HOOKS_RELOAD`]).
-    #[default]
-    NewSessions,
-    /// Also those the daemon has loaded that load the file: each runs what
-    /// the write changed once its turn has ended, or at once between turns.
-    /// It takes nothing else the file holds by then, such as an edit an agent
-    /// made. A daemon that predates it changes no open session, and its
-    /// answer has no [`HooksInOpenSessions`].
-    OpenSessions,
-}
-
-impl HooksReach {
-    pub(super) fn is_new_sessions(&self) -> bool {
-        *self == Self::NewSessions
-    }
-}
-
-/// What a write with [`HooksReach::OpenSessions`] comes to in the sessions
-/// that are open.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct HooksInOpenSessions {
-    /// The sessions that started without this kind of hook (blocking or
-    /// observing). They keep the hooks they run until they are opened again;
-    /// every other one takes the change.
-    pub needs_reopen: Vec<SessionId>,
-}
-
-impl HooksInOpenSessions {
-    /// Builds it from each of its fields.
-    pub fn new(needs_reopen: Vec<SessionId>) -> Self {
-        Self { needs_reopen }
-    }
-}
-
 /// One `[[hook]]` of a hooks file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -184,13 +143,10 @@ pub struct HooksConfigSetParams {
     pub revision: ConfigRevision,
     /// Applied in order.
     pub changes: Vec<HookConfigChange>,
-    /// Absent reads as [`HooksReach::NewSessions`].
-    #[serde(default, skip_serializing_if = "HooksReach::is_new_sessions")]
-    pub reach: HooksReach,
 }
 
 impl HooksConfigSetParams {
-    /// Builds it, for the sessions opened from then on.
+    /// Builds it from each of its fields.
     pub fn new(
         scope: HooksConfigScope,
         revision: ConfigRevision,
@@ -200,14 +156,7 @@ impl HooksConfigSetParams {
             scope,
             revision,
             changes,
-            reach: HooksReach::default(),
         }
-    }
-
-    /// Reaches the sessions `reach` names.
-    pub fn reaching(mut self, reach: HooksReach) -> Self {
-        self.reach = reach;
-        self
     }
 }
 
@@ -217,24 +166,21 @@ impl HooksConfigSetParams {
 pub struct HooksConfigSetResponse {
     /// The file's revision with the changes.
     pub revision: ConfigRevision,
-    /// What the changes come to in open sessions, when
-    /// [`HooksConfigSetParams::reach`] asked for them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub open_sessions: Option<HooksInOpenSessions>,
+    /// The open sessions that keep the hooks they run until they are opened
+    /// again, as they started without this kind of hook (blocking or
+    /// observing). Every other one that loads the file takes what was saved
+    /// once its turn has ended, or at once between turns, and nothing else
+    /// the file holds by then, such as an edit an agent made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs_reopen: Vec<SessionId>,
 }
 
 impl HooksConfigSetResponse {
-    /// Builds it, saying nothing of open sessions.
-    pub fn new(revision: ConfigRevision) -> Self {
+    /// Builds it from each of its fields.
+    pub fn new(revision: ConfigRevision, needs_reopen: Vec<SessionId>) -> Self {
         Self {
             revision,
-            open_sessions: None,
+            needs_reopen,
         }
-    }
-
-    /// Says what the changes come to in open sessions.
-    pub fn in_open_sessions(mut self, open: Option<HooksInOpenSessions>) -> Self {
-        self.open_sessions = open;
-        self
     }
 }

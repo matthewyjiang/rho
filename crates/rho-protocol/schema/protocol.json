@@ -11758,10 +11758,6 @@
           },
           "type": "array"
         },
-        "reach": {
-          "$ref": "#/$defs/HooksReach",
-          "description": "Absent reads as [`HooksReach::NewSessions`]."
-        },
         "revision": {
           "$ref": "#/$defs/ConfigRevision",
           "description": "The revision the changes were made against. A stale one is refused\nwith [`crate::ErrorCode::ConfigConflict`]."
@@ -11780,16 +11776,12 @@
     "HooksConfigSetResponse": {
       "description": "Result of [`HOOKS_CONFIG_SET`].",
       "properties": {
-        "open_sessions": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/HooksInOpenSessions"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "What the changes come to in open sessions, when\n[`HooksConfigSetParams::reach`] asked for them."
+        "needs_reopen": {
+          "description": "The open sessions that keep the hooks they run until they are opened\nagain, as they started without this kind of hook (blocking or\nobserving). Every other one that loads the file takes what was saved\nonce its turn has ended, or at once between turns, and nothing else\nthe file holds by then, such as an edit an agent made.",
+          "items": {
+            "$ref": "#/$defs/SessionId"
+          },
+          "type": "array"
         },
         "revision": {
           "$ref": "#/$defs/ConfigRevision",
@@ -11899,10 +11891,6 @@
     "HooksFileSetParams": {
       "description": "Params of [`HOOKS_FILE_SET`].",
       "properties": {
-        "reach": {
-          "$ref": "#/$defs/HooksReach",
-          "description": "Absent reads as [`HooksReach::NewSessions`]."
-        },
         "revision": {
           "$ref": "#/$defs/ConfigRevision",
           "description": "The revision the text replaces. A stale one is refused with\n[`crate::ErrorCode::ConfigConflict`]."
@@ -11923,16 +11911,12 @@
     "HooksFileSetResponse": {
       "description": "Result of [`HOOKS_FILE_SET`].",
       "properties": {
-        "open_sessions": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/HooksInOpenSessions"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "What the text comes to in open sessions, when\n[`HooksFileSetParams::reach`] asked for them."
+        "needs_reopen": {
+          "description": "The open sessions that keep the hooks they run until they are opened\nagain, as they started without this kind of hook (blocking or\nobserving). Every other one that loads the file takes what was saved\nonce its turn has ended, or at once between turns, and nothing else\nthe file holds by then, such as an edit an agent made.",
+          "items": {
+            "$ref": "#/$defs/SessionId"
+          },
+          "type": "array"
         },
         "revision": {
           "$ref": "#/$defs/ConfigRevision",
@@ -12041,22 +12025,6 @@
       ],
       "description": "Whether a session would load a hooks file."
     },
-    "HooksInOpenSessions": {
-      "description": "What a write with [`HooksReach::OpenSessions`] comes to in the sessions\nthat are open.",
-      "properties": {
-        "needs_reopen": {
-          "description": "The sessions that started without this kind of hook (blocking or\nobserving). They keep the hooks they run until they are opened again;\nevery other one takes the change.",
-          "items": {
-            "$ref": "#/$defs/SessionId"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "needs_reopen"
-      ],
-      "type": "object"
-    },
     "HooksListParams": {
       "description": "Params of [`HOOKS_LIST`].",
       "properties": {
@@ -12109,21 +12077,6 @@
         }
       ],
       "description": "Whether the asking client trusts a project, so a session it opens loads\nthe project's hooks file: its environment sets\n`RHO_TRUST_PROJECT_HOOKS=1`, as [`HooksListParams::environment`] says."
-    },
-    "HooksReach": {
-      "description": "Which sessions a write of a hooks file reaches. The daemon reads it, so it\nhas no `Unknown`.",
-      "oneOf": [
-        {
-          "const": "new_sessions",
-          "description": "Those opened from then on. The ones already open keep their hooks\nuntil they reload them ([`super::SESSION_HOOKS_RELOAD`]).",
-          "type": "string"
-        },
-        {
-          "const": "open_sessions",
-          "description": "Also those the daemon has loaded that load the file: each runs what\nthe write changed once its turn has ended, or at once between turns.\nIt takes nothing else the file holds by then, such as an edit an agent\nmade. A daemon that predates it changes no open session, and its\nanswer has no [`HooksInOpenSessions`].",
-          "type": "string"
-        }
-      ]
     },
     "HooksReloadOutcome": {
       "anyOf": [

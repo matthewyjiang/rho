@@ -1,5 +1,5 @@
 //! A daemon session's hooks: reading its hooks report never changes them,
-//! and only `rho/session/hooks/reload` and a save that asks for it do.
+//! and only `rho/session/hooks/reload` and a save do.
 
 use std::path::Path;
 
@@ -10,10 +10,9 @@ use rho_protocol::{
         SessionNew, SessionObserve, SessionReportRead,
     },
     Client, HookConfigChange, HookStatus, HooksConfigGetParams, HooksConfigScope,
-    HooksConfigSetParams, HooksReach, HooksReloadOutcome, JobKind, JobListParams,
-    SessionAttachParams, SessionCancelParams, SessionHooksReloadParams, SessionHooksReport,
-    SessionId, SessionNewParams, SessionObserveParams, SessionReport, SessionReportData,
-    SessionReportParams,
+    HooksConfigSetParams, HooksReloadOutcome, JobKind, JobListParams, SessionAttachParams,
+    SessionCancelParams, SessionHooksReloadParams, SessionHooksReport, SessionId, SessionNewParams,
+    SessionObserveParams, SessionReport, SessionReportData, SessionReportParams,
 };
 use serde_json::json;
 
@@ -292,9 +291,9 @@ async fn an_observer_is_told_of_a_missing_blocking_hook() {
     );
 }
 
-// Covers: a hook saved with reach `open_sessions` while a session's turn runs
-// reaching it only at the next reload, or during that turn; the session that
-// can't take it left unnamed; and a plain write reaching open sessions.
+// Covers: a hook saved while a session's turn runs reaching it only at the
+// next reload, or during that turn; and the session that can't take it left
+// unnamed.
 // Owner: daemon hooks config protocol.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -306,7 +305,7 @@ async fn a_saved_hook_reaches_open_sessions_once_their_turn_has_ended() {
     // The fixture makes the call the prompt spells out as JSON.
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
-    let save = async |word: &str, on: &str, reach: HooksReach| {
+    let save = async |word: &str, on: &str| {
         let read = client
             .request::<HooksConfigGet>(&HooksConfigGetParams::new(HooksConfigScope::User))
             .await
@@ -323,11 +322,8 @@ async fn a_saved_hook_reaches_open_sessions_once_their_turn_has_ended() {
             value,
         }];
         let params = HooksConfigSetParams::new(HooksConfigScope::User, read.revision, changes);
-        let saved = client
-            .request::<HooksConfigSet>(&params.reaching(reach))
-            .await
-            .unwrap();
-        saved.open_sessions.map(|open| open.needs_reopen)
+        let saved = client.request::<HooksConfigSet>(&params).await.unwrap();
+        saved.needs_reopen
     };
     let words = async || {
         let report = hooks_report(&client, &session).await;
@@ -338,9 +334,6 @@ async fn a_saved_hook_reaches_open_sessions_once_their_turn_has_ended() {
             .collect::<Vec<_>>()
     };
 
-    let plain = save("plain", "run_completed", HooksReach::NewSessions).await;
-    let after_plain = words().await;
-
     // It asks and waits, so its turn is under way through the saves.
     let ask = json!({
         "id": "ask",
@@ -348,8 +341,8 @@ async fn a_saved_hook_reaches_open_sessions_once_their_turn_has_ended() {
         "arguments": {"questions": [{"id": "color", "question": "Which color?", "choices": ["Red"]}]},
     });
     sandbox.prompt_tool_call(&client, &session, &ask).await;
-    let taken = save("new", "run_completed", HooksReach::OpenSessions).await;
-    let blocking = save("guard", "before_tool_use", HooksReach::OpenSessions).await;
+    let taken = save("new", "run_completed").await;
+    let blocking = save("guard", "before_tool_use").await;
     client
         .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
@@ -363,14 +356,8 @@ async fn a_saved_hook_reaches_open_sessions_once_their_turn_has_ended() {
         .await;
 
     assert_eq!(
-        (plain, after_plain, taken, blocking, after),
-        (
-            None,
-            vec!["old".to_owned()],
-            Some(vec![]),
-            Some(vec![session]),
-            vec!["new".to_owned()],
-        ),
+        (taken, blocking, after),
+        (vec![], vec![session], vec!["new".to_owned()]),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

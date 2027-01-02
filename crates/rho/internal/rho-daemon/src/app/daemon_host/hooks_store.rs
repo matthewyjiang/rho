@@ -8,8 +8,8 @@
 //! A file's revision is the SHA-256 of its bytes. A write lands only when
 //! it adds no wrong entry ([`HooksSave`]): one that was wrong before may stay
 //! as it was, so a file with several is fixed one at a time. Sessions read
-//! the file as they open and on `rho/session/hooks/reload`. A write whose
-//! client asks for it also reaches the loaded ones ([`Saved`]).
+//! the file as they open and on `rho/session/hooks/reload`. A write also
+//! reaches the loaded ones ([`Saved`]).
 //!
 //! An edit holds the file's edit lock from the read its revision is checked
 //! against through its write, as a `config.toml` edit does, so no other rho
