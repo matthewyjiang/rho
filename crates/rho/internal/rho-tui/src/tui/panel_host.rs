@@ -286,8 +286,8 @@ impl App {
         };
         let step = super::HISTORY_MOUSE_SCROLL_LINES as isize;
         match kind {
-            MouseEventKind::ScrollUp => dock.panel.scroll().by(-step),
-            MouseEventKind::ScrollDown => dock.panel.scroll().by(step),
+            MouseEventKind::ScrollUp => dock.panel.scroll(at).by(-step),
+            MouseEventKind::ScrollDown => dock.panel.scroll(at).by(step),
             _ if !pressed => {}
             _ => match hits.clicks.at(at) {
                 Some(HostClick::Close) => self.close_side(hits.side),

@@ -79,7 +79,7 @@ mod daemon_transcript;
 mod daemon_turn;
 mod daemon_workflows;
 mod diff_pane;
-mod diff_viewer;
+mod diff_view;
 mod divider;
 mod doctor_overlay;
 mod drafts;
@@ -634,8 +634,6 @@ struct App {
     /// Last `/spend` reports; outlives the overlay.
     spend: spend_overlay::SpendCache,
     pending_limits: Option<limits_command::PendingLimits>,
-    /// Open `/diff` popup state; dropped once its picker closes.
-    diff_viewer: Option<diff_viewer::DiffViewer>,
     usage: UsageUi,
     model_metadata: Option<ModelMetadata>,
     prompt_history: prompt_history::PromptHistory,

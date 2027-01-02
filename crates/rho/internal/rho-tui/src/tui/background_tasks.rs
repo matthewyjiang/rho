@@ -50,8 +50,8 @@ pub(super) enum TaskId {
     InfoRuntimes,
     InfoTree,
     SpendLoad,
-    /// Patch load for the selected `/diff` file.
-    DiffPatch,
+    /// The one read of the Diff panel.
+    Diff,
     Changelog,
     /// Which transcript path mentions are workspace files.
     PathCheck,
@@ -78,7 +78,7 @@ pub(super) enum UiOutput {
     InfoRuntimes(Result<Vec<String>, JoinError>),
     InfoTree(Result<anyhow::Result<rho_sessions::session::tree::SessionTreeFacts>, JoinError>),
     SpendLoad(super::spend_overlay::LoadResult),
-    DiffPatch(usize, anyhow::Result<Vec<rho_protocol::display::DiffRow>>),
+    Diff(Result<super::diff_view::DiffRead, JoinError>),
     Changelog(Result<ChangelogFetchResult, JoinError>),
     PathCheck(Result<super::path_links::CheckedPaths, JoinError>),
     Machines(Box<super::machines::MachinesOutput>),
@@ -338,7 +338,7 @@ impl App {
             UiOutput::InfoRuntimes(result) => self.apply_info_runtimes_result(result),
             UiOutput::InfoTree(result) => self.apply_info_tree_result(result),
             UiOutput::SpendLoad(result) => self.apply_spend_load(result),
-            UiOutput::DiffPatch(index, result) => self.apply_diff_patch(index, result),
+            UiOutput::Diff(result) => self.apply_diff(result),
             UiOutput::Changelog(result) => self.apply_changelog_fetch(result),
             UiOutput::PathCheck(result) => self.apply_path_check(result),
             UiOutput::Machines(output) => self.apply_machines(*output),

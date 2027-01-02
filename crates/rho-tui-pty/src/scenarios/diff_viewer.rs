@@ -1,4 +1,4 @@
-//! `/diff` popup: changed files grouped by git area, one file's patch at a time.
+//! The Diff panel: changed files grouped by git area, one file's patch at a time.
 
 use std::{fs, path::Path, process::Command};
 
@@ -16,7 +16,7 @@ use super::{SETTLE, STARTUP};
 
 pub(super) const DIFF_VIEWER_SCENARIO: Scenario = Scenario::new(
     "diff_viewer",
-    "Browse staged, unstaged, and untracked files in the /diff popup",
+    "Browse staged, unstaged, and untracked files in the Diff panel",
     PtySize {
         rows: 30,
         cols: 120,
@@ -69,37 +69,65 @@ const DIFF_VIEWER_STEPS: &[Step] = &[
     Step::Phase("open_on_first_staged_file"),
     Step::SubmitText("/diff"),
     Step::WaitText {
-        text: "Unstaged",
+        text: "2 files  +2 -2",
         timeout: SETTLE,
     },
     Step::WaitText {
         text: "index-copy",
         timeout: SETTLE,
     },
-    Step::Phase("tab_to_unstaged_copy"),
-    Step::Key(Key::Tab),
+    Step::Phase("select_unstaged_copy"),
+    Step::Key(Key::Down),
     Step::WaitText {
         text: "worktree-copy",
         timeout: SETTLE,
     },
-    Step::Phase("filter_to_untracked_file"),
-    Step::TypeIntoField("notes"),
+    Step::Phase("open_untracked_patch"),
+    Step::Key(Key::End),
     Step::WaitText {
         text: "untracked-body",
         timeout: SETTLE,
     },
-    Step::Phase("close"),
+    Step::Key(Key::Enter),
+    Step::WaitTextGone {
+        text: "Unstaged",
+        timeout: SETTLE,
+    },
+    Step::AssertText("untracked-body"),
+    Step::Phase("back_to_files"),
     Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "Unstaged",
+        timeout: SETTLE,
+    },
+    // The panel stays beside the chat and follows what runs there.
+    Step::Phase("follows_the_chat"),
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "? all keys",
+        timeout: SETTLE,
+    },
+    Step::SubmitText("!git add -A"),
     Step::WaitTextGone {
         text: "Untracked",
         timeout: SETTLE,
     },
-    Step::Custom(commit_everything),
-    Step::Phase("clean_worktree_opens_empty_popup"),
-    Step::SubmitText("/diff"),
-    // The popup title, not the status line, which also says "clean".
+    Step::AssertText("notes.md"),
+    Step::Phase("clean_worktree"),
+    Step::Key(Key::Alt('j')),
     Step::WaitText {
-        text: "Diff · main · clean",
+        text: "? all keys",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Char('q')),
+    Step::WaitTextGone {
+        text: "notes.md",
+        timeout: SETTLE,
+    },
+    Step::Custom(commit_everything),
+    Step::SubmitText("/diff"),
+    Step::WaitText {
+        text: "No changes",
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),

@@ -109,7 +109,7 @@ impl View for Builds {
         self.focus_lost += 1;
     }
 
-    fn scroll(&mut self) -> &mut Scroll {
+    fn scroll(&mut self, _at: Position) -> &mut Scroll {
         &mut self.scroll
     }
 }

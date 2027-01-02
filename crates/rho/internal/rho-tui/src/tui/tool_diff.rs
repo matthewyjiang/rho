@@ -12,8 +12,8 @@ use super::{
 };
 
 /// Where one painted diff row sits: leading indent, number gutter width, and
-/// total row width. Tool cards indent under their tree; the `/diff` popup
-/// paints flush in its pane.
+/// total row width. Tool cards indent under their tree; the Diff
+/// panel keeps one column free.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct DiffRowFrame<'a> {
     pub(super) indent: &'a str,
@@ -104,8 +104,7 @@ pub(super) fn push_diff_content_row(
 
 /// Width of the line-number gutter for a diff body.
 ///
-/// Zero when no row carries a number, so patch text without numbering (the
-/// `/diff` command) renders without an empty column.
+/// Zero when no row carries a number, so patch text without numbering renders without an empty column.
 pub(super) fn gutter_width(rows: &[DiffRow]) -> usize {
     rows.iter()
         .filter_map(|row| row.line)
@@ -169,7 +168,7 @@ impl DiffSyntax {
     }
 
     /// Highlighter for one known file whose rows are exact, such as the
-    /// `/diff` popup's per-file parse. Header lookalikes stay content.
+    /// Diff panel's per-file parse. Header lookalikes stay content.
     pub(super) fn for_file(path: &str) -> Self {
         let mut syntax = Self::new(Some(path));
         syntax.pinned = true;

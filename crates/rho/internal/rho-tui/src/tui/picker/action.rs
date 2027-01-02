@@ -31,9 +31,6 @@ pub(in crate::tui) enum PickerAction {
     EditAgent,
     Workflow,
     AttachAgent,
-    /// Read-only `/diff` viewer. Distinct from `Dismiss` so selection changes
-    /// can load the highlighted file's patch.
-    ViewDiff,
     Dismiss,
 }
 
@@ -96,7 +93,6 @@ impl PickerAction {
             | PickerAction::EditAgent
             | PickerAction::Workflow
             | PickerAction::AttachAgent
-            | PickerAction::ViewDiff
             | PickerAction::Dismiss => PickerFilterMode::Regex,
         }
     }
@@ -104,10 +100,7 @@ impl PickerAction {
     pub(in crate::tui) fn default_confirm_verb(&self) -> &'static str {
         match self {
             PickerAction::Config => "change",
-            PickerAction::Dismiss
-            | PickerAction::Mcp(_)
-            | PickerAction::ViewAgent
-            | PickerAction::ViewDiff => "close",
+            PickerAction::Dismiss | PickerAction::Mcp(_) | PickerAction::ViewAgent => "close",
             PickerAction::CopyOutput => "copy",
             PickerAction::SelectModel
             | PickerAction::SelectInternalAgentModel
@@ -170,9 +163,7 @@ impl PickerAction {
             | PickerAction::Extensions(_)
             | PickerAction::SelectModel
             | PickerAction::SelectTheme => DuringTurnSelect::Apply,
-            PickerAction::Dismiss | PickerAction::ViewAgent | PickerAction::ViewDiff => {
-                DuringTurnSelect::CloseOnly
-            }
+            PickerAction::Dismiss | PickerAction::ViewAgent => DuringTurnSelect::CloseOnly,
             PickerAction::SelectInternalAgentModel | PickerAction::EditAgent => {
                 DuringTurnSelect::Unavailable(
                     "agent editing is unavailable while a model turn is running",
@@ -215,7 +206,6 @@ impl PickerAction {
             | PickerAction::EditAgent
             | PickerAction::Workflow
             | PickerAction::AttachAgent
-            | PickerAction::ViewDiff
             | PickerAction::Dismiss => None,
         }
     }

@@ -214,7 +214,7 @@ impl App {
             }
             PickerAction::Extensions(page) => self.commit_extension(*page, value),
             PickerAction::Mcp(page) => self.commit_mcp_page(*page, value, commit.turn()),
-            PickerAction::Dismiss | PickerAction::ViewDiff => Ok(()),
+            PickerAction::Dismiss => Ok(()),
         }
     }
 
@@ -346,7 +346,6 @@ impl App {
             | PickerAction::SelectTheme
             | PickerAction::EditAgent
             | PickerAction::AttachAgent
-            | PickerAction::ViewDiff
             | PickerAction::Dismiss => Ok(()),
         }
     }

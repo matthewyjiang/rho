@@ -179,7 +179,7 @@ fn nav_body_rect_right_edge_is_scrollbar_column() {
     assert!(detail.x > nav.x + nav.width);
 }
 
-// Covers: the viewer shape (`/diff`) must fill the height even with few rows
+// Covers: the viewer shape (`/help`) must fill the height even with few rows
 // and give the nav its wider path column, while compact overlays keep theirs.
 // Owner: pure unit (overlay geometry)
 #[test]

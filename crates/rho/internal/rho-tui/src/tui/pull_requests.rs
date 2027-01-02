@@ -761,6 +761,7 @@ impl App {
     /// Focus: HEAD may have moved in the background. The focus itself makes
     /// the next ask a show.
     pub(super) fn refresh_workspace_on_focus(&mut self) {
+        self.mark_diff_stale();
         if self.statusline.refresh_git_branch() {
             self.owe_pull_requests(PullRequestRead::Cached);
         }
@@ -782,6 +783,7 @@ impl App {
     /// and for a fresh read when the command itself can create or change
     /// the branch's pull request.
     pub(super) fn refresh_git_after_command(&mut self, command: Option<&str>) {
+        self.mark_diff_stale();
         let moved = self.statusline.refresh_git_branch();
         if command.is_some_and(command_may_change_pr) {
             self.owe_pull_requests(PullRequestRead::Fresh);

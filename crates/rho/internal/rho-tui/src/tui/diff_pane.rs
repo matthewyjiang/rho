@@ -1,14 +1,14 @@
-//! One file's git patch as detail-pane rows for the `/diff` viewer.
+//! One file's git patch as rows of the Diff panel.
 //!
 //! [`patch_rows`] turns `git diff` output for a single file into numbered
-//! [`DiffRow`]s; [`diff_pane_lines`] paints them with the same row painter as
+//! [`DiffRow`]s; [`patch_lines`] paints them with the same row painter as
 //! tool cards, without the card's tree indent.
 
 use ratatui::text::{Line, Span};
 use rho_protocol::display::{DiffRow, DiffRowKind};
 
 use super::{
-    render::{truncate_keep_end, wrap_line_hard},
+    render::wrap_line_hard,
     theme::Theme,
     tool_diff::{gutter_width, push_diff_content_row, DiffRowFrame, DiffSyntax},
 };
@@ -20,7 +20,7 @@ use rho_other_agents::presentation::diff::Hunk;
 /// line (git's function context is useful when jumping between hunks).
 /// Header facts worth seeing (new/deleted mode, renames, binary notices) become
 /// [`DiffRowKind::Meta`] rows; `diff --git`, `index`, and `---`/`+++` are
-/// dropped because the pane heading already names the file.
+/// dropped because the panel already names the file.
 pub(super) fn patch_rows(patch: &str) -> Vec<DiffRow> {
     let mut rows = Vec::new();
     let mut hunk = Hunk::default();
@@ -43,26 +43,12 @@ pub(super) fn patch_rows(patch: &str) -> Vec<DiffRow> {
     rows
 }
 
-/// Styled pane rows: the heading, then the patch rows at `width`.
-pub(super) fn diff_pane_lines(
-    heading: &str,
-    path: &str,
-    rows: &[DiffRow],
-    width: usize,
-) -> Vec<Line<'static>> {
-    let mut lines = vec![
-        Line::from(Span::styled(
-            truncate_keep_end(heading, width),
-            Theme::tool_path(),
-        )),
-        Line::raw(""),
-    ];
-    if rows.is_empty() {
-        lines.push(Line::from(Span::styled("no textual changes", Theme::dim())));
-        return lines;
-    }
+/// Styled rows at `width`, one column in from the left.
+pub(super) fn patch_lines(path: &str, rows: &[DiffRow], width: usize) -> Vec<Line<'static>> {
+    let indent = " ";
+    let mut lines = Vec::new();
     let frame = DiffRowFrame {
-        indent: "",
+        indent,
         gutter: gutter_width(rows),
         width,
     };
@@ -83,15 +69,15 @@ pub(super) fn diff_pane_lines(
             _ => Theme::dim(),
         };
         lines.extend(
-            wrap_line_hard(&row.text, width)
+            wrap_line_hard(&row.text, width.saturating_sub(indent.len()).max(1))
                 .into_iter()
-                .map(|chunk| Line::from(Span::styled(chunk.to_string(), style))),
+                .map(|chunk| Line::from(Span::styled(format!("{indent}{chunk}"), style))),
         );
     }
     lines
 }
 
-/// Header lines the pane heading already covers.
+/// Header lines the name of the file already covers.
 fn is_hidden_header(line: &str) -> bool {
     line.starts_with("diff --git ")
         || line.starts_with("index ")

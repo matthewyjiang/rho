@@ -10,9 +10,7 @@ use super::*;
 /// staged, binary `bin.dat` staged, `del.txt` staged deletion, `link` turned
 /// into a symlink (type change), `old.txt` renamed with `git mv` and then
 /// edited, and an untracked file whose path has a space and a glob character.
-const MIXED_STATUS: &[u8] = b"# branch.oid 542a8d53d8a56c5e28be851801f21d0f589205a1\0\
-    # branch.head main\0\
-    1 MM N... 100644 100644 100644 78981922613b2afb6025042ff6bd878ac1994e85 9ad2ebbaff6f3397bb65002dcf4294d8d6243982 a.txt\0\
+const MIXED_STATUS: &[u8] = b"1 MM N... 100644 100644 100644 78981922613b2afb6025042ff6bd878ac1994e85 9ad2ebbaff6f3397bb65002dcf4294d8d6243982 a.txt\0\
     1 A. N... 000000 100644 100644 0000000000000000000000000000000000000000 3e757656cf36eca53338e520d134963a44f793f8 added.txt\0\
     1 M. N... 100644 100644 100644 bdc955b7b2e610ad5a72302b139a2e6cb325519a 40d36f1cb4d063007c75d68c47b44fb356f164dd bin.dat\0\
     1 D. N... 100644 000000 000000 587be6b4c3f93f93c489c0111bba5596147a26cb 0000000000000000000000000000000000000000 del.txt\0\
@@ -32,20 +30,14 @@ const MIXED_STAGED_NUMSTAT: &[u8] = b"1\t0\ta.txt\0\
 
 /// Detached HEAD with an intent-to-add file (`git add -N`) that git pairs
 /// with a deleted tracked file as an unstaged-only rename.
-const DETACHED_STATUS: &[u8] = b"# branch.oid d7c7adf1a4e973ac68a80dc8a4df229e191934fc\0\
-    # branch.head (detached)\0\
-    2 .R N... 100644 100644 100644 4cb29ea38f70d7c61b2a3a25b02e3bdf44905402 4cb29ea38f70d7c61b2a3a25b02e3bdf44905402 R100 moved c.txt\0\
+const DETACHED_STATUS: &[u8] = b"2 .R N... 100644 100644 100644 4cb29ea38f70d7c61b2a3a25b02e3bdf44905402 4cb29ea38f70d7c61b2a3a25b02e3bdf44905402 R100 moved c.txt\0\
     c.txt\0";
 
 /// Before the first commit, with one staged file.
-const UNBORN_STATUS: &[u8] = b"# branch.oid (initial)\0\
-    # branch.head main\0\
-    1 A. N... 000000 100644 100644 0000000000000000000000000000000000000000 45b983be36b73c0788dc9cbcb76cbb80fc7bb057 a.txt\0";
+const UNBORN_STATUS: &[u8] = b"1 A. N... 000000 100644 100644 0000000000000000000000000000000000000000 45b983be36b73c0788dc9cbcb76cbb80fc7bb057 a.txt\0";
 
 /// Both sides of a merge modified `c.txt`.
-const CONFLICT_STATUS: &[u8] = b"# branch.oid 645edccfe1693672925d8eefffafb10e5852f7a7\0\
-    # branch.head main\0\
-    u UU N... 100644 100644 100644 100644 df967b96a579e45a18b8251732d16804b2e56a55 b19a1e93bec1317dc6097229e12afaffbfa74dc2 950b81b7eee953d050aa05a641f8e056c85dd1bd c.txt\0";
+const CONFLICT_STATUS: &[u8] = b"u UU N... 100644 100644 100644 100644 df967b96a579e45a18b8251732d16804b2e56a55 b19a1e93bec1317dc6097229e12afaffbfa74dc2 950b81b7eee953d050aa05a641f8e056c85dd1bd c.txt\0";
 
 /// `git diff --numstat -z -M` for the conflict: one record against the
 /// merge base, then one against "ours".
@@ -63,7 +55,7 @@ fn changed(section: DiffSection, change: FileChange, path: &str) -> ChangedFile 
 }
 
 // Covers: section split (one path in both Staged and Unstaged), status letter
-// mapping, rename source pairing, paths with spaces, and branch detection.
+// mapping, rename source pairing, and paths with spaces.
 // Owner: porcelain v2 parser.
 #[test]
 fn parse_status_groups_entries_by_section_in_git_order() {
@@ -73,7 +65,6 @@ fn parse_status_groups_entries_by_section_in_git_order() {
         (
             "mixed worktree",
             MIXED_STATUS,
-            Some("main"),
             vec![
                 changed(Staged, FileChange::Modified, "a.txt"),
                 changed(Staged, FileChange::Added, "added.txt"),
@@ -92,7 +83,6 @@ fn parse_status_groups_entries_by_section_in_git_order() {
         (
             "detached head with unstaged rename",
             DETACHED_STATUS,
-            None,
             vec![ChangedFile {
                 orig_path: Some("c.txt".into()),
                 ..changed(Unstaged, FileChange::Renamed, "moved c.txt")
@@ -101,29 +91,18 @@ fn parse_status_groups_entries_by_section_in_git_order() {
         (
             "unborn head",
             UNBORN_STATUS,
-            Some("main"),
             vec![changed(Staged, FileChange::Added, "a.txt")],
         ),
         (
             "merge conflict",
             CONFLICT_STATUS,
-            Some("main"),
             vec![changed(Unstaged, FileChange::Unmerged, "c.txt")],
         ),
-        (
-            "clean worktree",
-            b"# branch.head main\0".as_slice(),
-            Some("main"),
-            vec![],
-        ),
+        ("clean worktree", b"".as_slice(), vec![]),
     ];
 
-    for (name, bytes, branch, files) in cases {
-        assert_eq!(
-            parse_status(bytes).unwrap(),
-            (branch.map(str::to_string), files),
-            "{name}"
-        );
+    for (name, bytes, files) in cases {
+        assert_eq!(parse_status(bytes).unwrap(), files, "{name}");
     }
 }
 
@@ -276,10 +255,7 @@ fn collect_status_and_file_patch_cover_whole_repo_from_subdirectory() {
         },
         changed(Untracked, FileChange::Untracked, "sub dir/new file.txt"),
     ];
-    assert_eq!(
-        (status.branch.as_deref(), &status.files),
-        (Some("main"), &expected_files)
-    );
+    assert_eq!(status.files, expected_files);
 
     let patches: Vec<String> = status
         .files

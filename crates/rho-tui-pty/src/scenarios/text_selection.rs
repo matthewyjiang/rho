@@ -244,7 +244,7 @@ pub(super) const TEXT_SELECTION_DRAG_STEPS: &[Step] = &[
     Step::Phase("drag_and_check_highlight"),
     Step::Custom(assert_drag_updates_highlight_before_release),
     Step::Phase("drag_copy_skips_gutters"),
-    Step::Key(crate::keys::Key::Alt('j')),
+    Step::SubmitText("/background"),
     Step::WaitText {
         text: "Nothing in the background",
         timeout: SETTLE,

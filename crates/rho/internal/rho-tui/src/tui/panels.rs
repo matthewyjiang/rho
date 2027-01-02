@@ -151,7 +151,8 @@ pub(super) struct Paint<'a, P: Panel> {
 
 /// The part of a panel that does not depend on its actions.
 pub(super) trait View: Any + Send {
-    fn scroll(&mut self) -> &mut Scroll;
+    /// What the wheel moves at `at`.
+    fn scroll(&mut self, at: Position) -> &mut Scroll;
     fn typing(&self) -> Typing {
         Typing::Nothing
     }
@@ -187,7 +188,8 @@ pub(super) trait Panel: View + Sized {
     /// Whether `action` would do something now.
     fn offers(&self, action: Self::Action) -> bool;
     fn act(&mut self, action: Offered<Self::Action>) -> Then;
-    /// Selects the row a click is on; `false` when it is gone.
+    /// Selects the row a click is on; `false` when that is all the click does,
+    /// or the row is gone.
     fn select(&mut self, _row: Self::Row) -> bool {
         true
     }
@@ -263,8 +265,8 @@ pub(super) trait AnyPanel: Send {
     fn key(&mut self, key: KeyEvent, tabs: usize) -> Press;
     fn click(&mut self, at: Position) -> Then;
     fn draw(&mut self, frame: &mut Frame<'_>, area: Rect, dock: Dock<'_>) -> Hits<HostClick>;
-    /// What the wheel moves: the panel, or its `?` list.
-    fn scroll(&mut self) -> &mut Scroll;
+    /// What the wheel moves at `at`: the panel, or its `?` list.
+    fn scroll(&mut self, at: Position) -> &mut Scroll;
     fn view(&self) -> &dyn View;
     fn view_mut(&mut self) -> &mut dyn View;
 }
@@ -510,10 +512,10 @@ impl<P: Panel> AnyPanel for Docked<P> {
         host
     }
 
-    fn scroll(&mut self) -> &mut Scroll {
+    fn scroll(&mut self, at: Position) -> &mut Scroll {
         match &mut self.keys {
             Some(list) => list,
-            None => self.panel.scroll(),
+            None => self.panel.scroll(at),
         }
     }
 
@@ -547,6 +549,7 @@ impl Default for Panels {
         Self {
             kinds: vec![
                 super::sessions_view::KIND,
+                super::diff_view::KIND,
                 super::background_view::KIND,
                 super::todo_view::KIND,
             ],

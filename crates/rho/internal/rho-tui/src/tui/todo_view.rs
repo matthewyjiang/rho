@@ -8,6 +8,7 @@ use super::{
 };
 use crossterm::event::KeyCode;
 use ratatui::{
+    layout::Position,
     style::Modifier,
     text::{Line, Span},
     Frame,
@@ -68,7 +69,7 @@ pub(super) struct TodoView {
 }
 
 impl View for TodoView {
-    fn scroll(&mut self) -> &mut Scroll {
+    fn scroll(&mut self, _at: Position) -> &mut Scroll {
         &mut self.scroll
     }
 }
