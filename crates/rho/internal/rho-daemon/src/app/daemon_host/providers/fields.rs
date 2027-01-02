@@ -35,7 +35,10 @@ pub(super) fn key(
     };
     let page = key_page(provider).or(in_rust.map(|url| KeyPage { url, hint: None }));
     let obtain = match (provider, page) {
-        (_, Some(KeyPage { url, hint })) => format!("{} {url}", hint.unwrap_or("Get a key at")),
+        (_, Some(KeyPage { url, hint })) => {
+            let hint = hint.unwrap_or("Get a key at");
+            format!("{hint} {url}")
+        }
         ("anthropic", _) => "Paste a key from your Anthropic Console.".into(),
         ("openai", _) => "Paste a key from the OpenAI API platform.".into(),
         ("aws-bedrock", _) => "Paste an Amazon Bedrock API key.".into(),
