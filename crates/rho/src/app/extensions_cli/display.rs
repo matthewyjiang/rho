@@ -170,14 +170,14 @@ pub(super) fn review(
     }) {
         writeln!(out, "  Permissions unchanged")?;
     }
-    for (label, values, previous) in [
-        ("Connects to", &current.git_hosts, old.map(|d| &d.git_hosts)),
+    let old_hosts = old.map(|d| &d.git_hosts);
+    let connects = !current.git_hosts.is_empty() || old_hosts.is_some_and(|old| !old.is_empty());
+    let hosts = connects.then_some(("Connects to", &current.git_hosts, old_hosts));
+    let permissions = [
         ("Can run", &current.runs, old.map(|d| &d.runs)),
         ("Can write to", &current.writes, old.map(|d| &d.writes)),
-    ] {
-        if label == "Connects to" && values.is_empty() && previous.is_none_or(|p| p.is_empty()) {
-            continue;
-        }
+    ];
+    for (label, values, previous) in hosts.into_iter().chain(permissions) {
         write!(out, "  {label}: {}", permission_list(values))?;
         if let Some(before) = previous.filter(|p| *p != values) {
             write!(out, " (was: {})", permission_list(before))?;

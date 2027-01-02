@@ -975,6 +975,11 @@ fn a_built_in_extension_is_on_until_turned_off_or_replaced() {
     assert_eq!(on(), ["built-in/gitcafe"]);
     fs::remove_file(&own).unwrap();
     assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
+
+    // Nor does a folder that can't be listed take them away.
+    fs::remove_dir(own.parent().unwrap()).unwrap();
+    fs::write(own.parent().unwrap(), "").unwrap();
+    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
 }
 
 // Covers: a repository sending the person's sign-in to a host it names, two
@@ -1031,5 +1036,8 @@ fn who_may_connect_a_host() {
     let scripts = host_scripts(&home).unwrap();
     assert!(scripts.iter().all(|script| script.name != "user/b"));
     set_enabled(&entry("user/a"), /*enabled*/ false).unwrap();
+    assert_eq!(entry("user/b").status, Status::Enabled);
+    // Nor does one that comes first in the list take it from b.
+    assert!(set_enabled(&entry("user/a"), /*enabled*/ true).is_err());
     assert_eq!(entry("user/b").status, Status::Enabled);
 }

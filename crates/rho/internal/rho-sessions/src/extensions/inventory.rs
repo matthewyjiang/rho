@@ -154,9 +154,12 @@ impl Entry {
     }
 
     fn source(&self) -> Result<String> {
-        match (self.scope, &self.text) {
-            (Scope::BuiltIn, Some(text)) => Ok(text.clone()),
-            _ => source(&self.path),
+        match self.scope {
+            Scope::BuiltIn => self
+                .text
+                .clone()
+                .context("a built-in extension has no text"),
+            Scope::User | Scope::Project => source(&self.path),
         }
     }
 
